@@ -274,7 +274,7 @@ export function PatientCasePanel({ caseRow, patientId }: { caseRow: CaseRow; pat
       toast({
         title: "أُغلقت الحالة",
         description: "خرجت من طوابير العمل، وكلُّ سجلّها محفوظ."
-          + (refunded > 0 ? ` واسترُجع ${refunded.toLocaleString()} د.ع بحركة مالية مستقلة.` : ""),
+          + (refunded > 0 ? ` واسترُجع ${refunded.toLocaleString("en-US")} د.ع بحركة مالية مستقلة.` : ""),
       });
     },
     onError: (err: any) => toast({

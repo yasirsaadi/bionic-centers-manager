@@ -774,7 +774,7 @@ function RecentPurchases() {
                   </span>
                 </Link>
                 <span className="font-medium" data-testid={`text-purchase-price-${r.followupId}`}>
-                  {r.finalPrice.toLocaleString()} د.ع
+                  {r.finalPrice.toLocaleString("en-US")} د.ع
                 </span>
               </div>
               <div className="text-muted-foreground mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
@@ -792,7 +792,7 @@ function RecentPurchases() {
                 {/*  وسعرُ معاينته هو، فيرى الفرقَ بلا حساب — ولا يُطلَب منه شيء. */}
                 {r.examDeviceCost !== null && r.examDeviceCost !== r.finalPrice && (
                   <span data-testid={`text-exam-price-${r.followupId}`}>
-                    سعر المعاينة كان: {r.examDeviceCost.toLocaleString()} د.ع
+                    سعر المعاينة كان: {r.examDeviceCost.toLocaleString("en-US")} د.ع
                   </span>
                 )}
               </div>

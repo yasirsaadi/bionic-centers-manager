@@ -1,5 +1,6 @@
 // Daily income briefing — computed per branch for a given Baghdad-time date,
 // and optionally emailed via the same Gmail transport used by backup.ts.
+import { toEnglishDigits } from "@shared/digits";
 import nodemailer from "nodemailer";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
@@ -136,7 +137,7 @@ function buildHtml(data: DailyIncomeData): string {
       </thead>
       <tbody>${branchRows}</tbody>
     </table>
-    <p style="color:#999;font-size:12px;text-align:center;margin-top:12px">رسالة تلقائية — كل ليلة الساعة ١١ مساءً بتوقيت بغداد</p>
+    <p style="color:#999;font-size:12px;text-align:center;margin-top:12px">رسالة تلقائية — كل ليلة الساعة 11 مساءً بتوقيت بغداد</p>
   </div>`;
 }
 
@@ -161,8 +162,9 @@ export async function sendDailyIncomeEmail(targetDate?: string): Promise<{ succe
     await transporter.sendMail({
       from: gmailUser,
       to: BRIEFING_EMAIL,
-      subject: `التقرير اليومي للدخل - ${data.date}`,
-      html,
+      subject: toEnglishDigits(`التقرير اليومي للدخل - ${data.date}`),
+      //  الأرقامُ لاتينية في البريد كلّه (§4.hg) — ومنها أسماءٌ وملاحظاتٌ مخزَّنة.
+      html: toEnglishDigits(html),
     });
 
     console.log(`[DailyIncome] Briefing email sent for ${data.date}`);

@@ -101,7 +101,7 @@ export function RequestCorrectionDialog({ target, onClose }: { target: Correctio
               </>
             )}
             <label className="grid gap-1">سبب التصحيح (يقرؤه المسؤول)
-              <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="مثلاً: كتبتُ ٥٠٠٠٠٠ والصحيح ٥٠٠٠٠" data-testid="correction-reason" />
+              <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="مثلاً: كتبتُ 500000 والصحيح 50000" data-testid="correction-reason" />
             </label>
           </div>
         )}

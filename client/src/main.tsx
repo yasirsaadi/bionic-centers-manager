@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
 import { toEnglishDigits } from "./lib/utils";
+import { caretAfterConversion, digitFieldValue, isDigitInput } from "./lib/numeric_input";
 import { toast } from "./hooks/use-toast";
 import { pushExamQueued } from "./components/ExamQueuedNotice";
 import { EXAM_QUEUED_HEADER, decodeExamQueued } from "@shared/exam_queued_notice";
@@ -83,10 +84,13 @@ document.addEventListener('input', (e) => {
   const target = e.target as HTMLInputElement | HTMLTextAreaElement;
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
     const originalValue = target.value;
-    const convertedValue = toEnglishDigits(originalValue);
+    //  خانةُ الأرقام (الهاتفُ والمبلغ): «٬» يُنزع لا يصير «,» (§4.hg) — وغيرُها: الأرقامُ وحدها وفواصلُها.
+    const convert = target.tagName === 'INPUT' && isDigitInput(target as HTMLInputElement) ? digitFieldValue : toEnglishDigits;
+    const convertedValue = convert(originalValue);
     if (originalValue !== convertedValue) {
       isConverting = true;
-      const cursorPosition = target.selectionStart || 0;
+      //  المؤشّرُ بطول ما قبله بعد التحويل (قد يقصر بنزع «٬»).
+      const cursorPosition = caretAfterConversion(originalValue, target.selectionStart, convert) ?? convertedValue.length;
       
       // Use native value setter to properly trigger React's onChange
       const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
@@ -101,7 +105,7 @@ document.addEventListener('input', (e) => {
       }
       
       // Restore cursor position
-      target.setSelectionRange(cursorPosition, cursorPosition);
+      try { target.setSelectionRange(cursorPosition, cursorPosition); } catch { /* نوعٌ بلا مؤشّر */ }
       
       // Trigger React's onChange with the converted value
       target.dispatchEvent(new Event('input', { bubbles: true }));

@@ -1447,7 +1447,7 @@ export async function listLegacyOpen(scope: number[] | null): Promise<ChargeCard
       JOIN patients p ON p.id = c.patient_id
       LEFT JOIN branches b ON b.id = c.branch_id
      WHERE c.status = 'pending_review'
-       -- **والمحذوفُ يخرج من الطابور** (ترحيل ٠٦٨): صفُّه باقٍ كما هو
+       -- **والمحذوفُ يخرج من الطابور** (ترحيل 068): صفُّه باقٍ كما هو
        -- ويعود بعينه عند الاستعادة، لكنّه لا يُعرَض ليُقيَّد مالٌ على ملفٍّ
        -- أُخرج من النظام.
        AND p.deleted_at IS NULL

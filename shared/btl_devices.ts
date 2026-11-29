@@ -51,7 +51,7 @@ export const BTL_MODELS: readonly BtlModel[] = [
       { key: "shocks", labelEn: "Shocks per session", labelAr: "عدد النبضات", unit: "shocks", min: 1, max: 9999, step: 1, source: RSWT },
     ],
     crossRules: [{ id: "rswt_pressure_frequency", whenKey: "pressure_bar", whenAbove: 5.0, limitKey: "frequency_hz", max: 10,
-      textEn: "At 5.1–6.0 bar the maximum frequency is 10 Hz", textAr: "فوق ٥ بار (٥٫١–٦) لا يتجاوز التردّدُ ١٠ هرتز", source: RSWT }],
+      textEn: "At 5.1–6.0 bar the maximum frequency is 10 Hz", textAr: "فوق 5 بار (5.1–6) لا يتجاوز التردّدُ 10 هرتز", source: RSWT }],
     noteEn: "Start at a lower intensity and increase after patient tolerance (manual).",
   },
   {
@@ -64,7 +64,7 @@ export const BTL_MODELS: readonly BtlModel[] = [
       { key: "shocks", labelEn: "Shocks per session", labelAr: "عدد النبضات", unit: "shocks", min: 1, max: 9999, step: 100, source: FSWT },
     ],
     crossRules: [{ id: "fswt_frequency_intensity", whenKey: "frequency_hz", whenAbove: 10, limitKey: "intensity_pct", max: 95,
-      textEn: "Above 10 Hz the maximum intensity drops from 95% (to 30% at 25 Hz)", textAr: "فوق ١٠ هرتز تنزل الشدّةُ القصوى عن ٩٥٪ (حتى ٣٠٪ عند ٢٥ هرتز)", source: FSWT }],
+      textEn: "Above 10 Hz the maximum intensity drops from 95% (to 30% at 25 Hz)", textAr: "فوق 10 هرتز تنزل الشدّةُ القصوى عن 95% (حتى 30% عند 25 هرتز)", source: FSWT }],
     noteEn: "Older manual text reads 1–20 Hz; check MENU > unit information on the device.",
   },
   {
@@ -151,7 +151,7 @@ export const NO_MODEL_DEVICE_CODES: readonly string[] = ["exercise", "needle", "
 
 /** **الوحدةُ بالعربية** لما يُعرض للمعالج والمعتمِد — والإنكليزيّةُ (`unit`) للنموذج والبوّابة. */
 export const UNIT_AR: Record<string, string> = {
-  bar: "بار", Hz: "هرتز", MHz: "ميغاهرتز", shocks: "نبضة", "%": "٪", "mJ/mm2": "ملّي جول/مم²", W: "واط", "J/cm2": "جول/سم²", cm2: "سم²",
+  bar: "بار", Hz: "هرتز", MHz: "ميغاهرتز", shocks: "نبضة", "%": "%", "mJ/mm2": "ملّي جول/مم²", W: "واط", "J/cm2": "جول/سم²", cm2: "سم²",
   mm: "مم", us: "ميكروثانية", mA: "ملّي أمبير", uA: "ميكرو أمبير", "W/cm2": "واط/سم²", kg: "كغم", s: "ثانية", min: "دقيقة",
 };
 export const unitAr = (u: string | null | undefined): string => (u ? UNIT_AR[u] ?? u : "");

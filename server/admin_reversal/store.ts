@@ -119,7 +119,7 @@ export async function resolveOperation(
            wo.status AS order_status, wo.current_stage, wo.started_at, wo.completed_at,
            wo.admin_void_reversal_id AS order_void
       FROM post_exam_followups f
-      -- **والمحذوفُ لا تُفتَح عليه نافذةُ تصحيح** (ترحيل ٠٦٨): بابُه
+      -- **والمحذوفُ لا تُفتَح عليه نافذةُ تصحيح** (ترحيل 068): بابُه
       -- الاستعادةُ أوّلاً، ثمّ تصحيحُ عمليته كأيّ ملفٍّ حيّ.
       JOIN patients p ON p.id = f.patient_id AND p.deleted_at IS NULL
       LEFT JOIN patient_device_episodes e ON e.id = f.device_episode_id

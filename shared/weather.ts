@@ -11,6 +11,7 @@
 //      الساعية لكلّ مطار (`parseMetar`) فيها الغبارُ العالق والمتصاعد والعاصفةُ الترابية والسديمُ والضبابُ والمطرُ والرعد،
 //      والحرارةُ المرصودة؛ وقاعدةُ الجمع (`combineWeather`) تأخذ الظاهرةَ من أقرب مطارٍ يرصد ضمن ١٠٠ كم، والحرارةَ منه إن كان
 //      ضمن ٣٠ كم، وإلّا فمن التوقّع. والليلُ من ارتفاع الشمس (`isNightAt`) لا من رمز التوقّع.
+import { toEnglishDigits } from "./digits";
 import { normalizeWithMap } from "./protocol_search";
 
 export interface WeatherCity {
@@ -142,8 +143,8 @@ export function currentFromSeries(series: WeatherPoint[], nowMs: number): { temp
   return { temp, symbol: a.symbol, at: a.at };
 }
 
-const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
-export const toArabicDigits = (s: string) => s.replace(/[0-9]/g, (d) => AR_DIGITS[Number(d)]);
+/** كان يحوّل إلى أرقامٍ هنديّة — والآن لاتينية بقرار المالك (`shared/digits.ts`). */
+export const toArabicDigits = (s: string) => toEnglishDigits(s);
 
 /** فرقُ بغداد عن التوقيت العالميّ — ثابتٌ بلا توقيتٍ صيفيّ منذ ٢٠٠٨. */
 export const BAGHDAD_OFFSET_MS = 3 * 60 * 60 * 1000;

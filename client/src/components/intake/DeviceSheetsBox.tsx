@@ -4,6 +4,7 @@
 // واضحاً بمساحةٍ ليست كبيرة لمراجعة أنواع أطراف ومساند المرضى بسهولة». و«لا يوجد زرّ معاينة الاستمارة ليشاهدها الموظّفُ والطبيبُ ومديرُ الفرع».
 // فلكلّ جهازٍ سطرٌ مضغوط: رقمُه والمطلوبُ وحالُه، ثمّ خاناتُه الخمس (أو نوعُ المسند) كما في ورقته، وزرُّ «عرض الاستمارة» يفتح الورقةَ مكتملةً
 // ومنها «طباعة». والمصدرُ بابُ الخادم الواحد — الطبيبُ أوّلاً وما ملأه الاستعلاماتُ يسدّ الفراغ — فلا يختلف المستطيلُ عن الورقة.
+import { amputationSiteWithEnglish } from "@shared/medical_terms_en";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { navigate } from "wouter/use-browser-location";
@@ -116,7 +117,7 @@ export function DeviceSheetsBox({ patientId, caseType }: { patientId: number; ca
           </div>
           {(s.amputationSite || s.injurySide) && (
             <p className="text-xs text-muted-foreground mt-0.5" data-testid={`device-site-${s.episodeId}`}>
-              {s.amputationSite ? `موقع البتر: ${s.amputationSite}` : `الجهة: ${s.injurySide}`}
+              {s.amputationSite ? `موقع البتر: ${amputationSiteWithEnglish(s.amputationSite)}` : `الجهة: ${s.injurySide}`}
             </p>
           )}
           {sheetSpecView(s).mode === "identical" && (

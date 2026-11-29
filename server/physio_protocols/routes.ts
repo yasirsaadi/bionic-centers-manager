@@ -57,8 +57,8 @@ export function parseProtocolBody(b: any): store.ProtocolInput | string {
   const durationWeeks = intIn(b?.durationWeeks, 1, 104);
   const sessionMinutes = intIn(b?.sessionMinutes, 5, 240);
   const totalSessions = intIn(b?.totalSessions, 1, TOTAL_SESSIONS_MAX);
-  if (sessionsPerWeek === "bad" || durationWeeks === "bad" || sessionMinutes === "bad") return "الجلسات في الأسبوع ١–١٤، والأسابيع ١–١٠٤، والدقائق ٥–٢٤٠";
-  if (totalSessions === "bad") return `عددُ الجلسات ١–${TOTAL_SESSIONS_MAX}`;
+  if (sessionsPerWeek === "bad" || durationWeeks === "bad" || sessionMinutes === "bad") return "الجلسات في الأسبوع 1–14، والأسابيع 1–104، والدقائق 5–240";
+  if (totalSessions === "bad") return `عددُ الجلسات 1–${TOTAL_SESSIONS_MAX}`;
   //  ترحيل ١٢٣ (§4.dd) — عددُ الجلسات أساسُ الجرعة، والأسابيعُ تُشتقّ منه.
   const dose = normalizeDose({ sessionsPerWeek, durationWeeks, totalSessions });
   const tooLong = doseError(dose);
@@ -75,7 +75,7 @@ export function parseProtocolBody(b: any): store.ProtocolInput | string {
     //  «استعمالُ المركز» (ترحيل ١٢٢): أساسيّ · مساعد · لا يُستخدم — والغائبُ (شاشةٌ أقدم) يُشتقّ من درجة الدليل كما كان.
     if (d?.centreUse !== undefined && d.centreUse !== null && !isCentreUse(d.centreUse)) return "استعمالُ المركز: أساسيّ · مساعد · لا يُستخدم";
     const minutes = intIn(d?.minutes, 1, 120);
-    if (minutes === "bad") return "دقائقُ الجهاز ١–١٢٠";
+    if (minutes === "bad") return "دقائقُ الجهاز 1–120";
     //  خاناتُ الجهاز (§4.cx) — كائنٌ بقيمٍ قصيرة؛ ومطابقتُها لرمز الجهاز في `assertDevices`.
     const params = d?.params ?? {};
     if (typeof params !== "object" || Array.isArray(params)) return "معاملاتُ الجهاز غير صالحة";
@@ -284,7 +284,7 @@ export function registerPhysioProtocolRoutes(app: Express, isAuthenticated: any)
 
   app.post("/api/physio/protocols/:id/images", isAuthenticated, (req: any, res, next) => {
     imageUpload.single("file")(req, res, (err: any) => {
-      if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "الصورةُ أكبر من ٥ ميغابايت" });
+      if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "الصورةُ أكبر من 5 ميغابايت" });
       if (err) return next(err);
       next();
     });

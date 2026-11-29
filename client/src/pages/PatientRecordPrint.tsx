@@ -9,6 +9,7 @@
 // مهما كانت الشاشة، ثمّ تُقطَّع زياراتُها على صفحات (`packRowsIntoPages`) — في أوّلها الترويسةُ والبيانات، وفي كلّ صفحةٍ تاليةٍ رأسٌ
 // مختصر (الاسم ورقمُ الملف) ورأسُ الجدول، وفي أسفل كلّ صفحة «صفحة ٢ من ٥»، والزياراتُ مرقّمة. وما يُرى هو ما يُطبع وما يُصنع ملفّاً.
 // والبياناتُ من البابين اللذين تقرؤهما صفحةُ المريض نفسُها (`/api/patients/:id` و`intake-sheets`) — شاشةٌ لا تحسب شيئاً يُعتمد.
+import { amputationSiteWithEnglish, injuryTypesWithEnglish } from "@shared/medical_terms_en";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Loader2, Printer } from "lucide-react";
 import { navigate } from "wouter/use-browser-location";
@@ -130,7 +131,7 @@ export default function PatientRecordPrint() {
   const departments = p ? [p.isAmputee && "أطراف صناعية", p.isMedicalSupport && "مساند طبية", p.isPhysiotherapy && "علاج طبيعي"].filter(Boolean).join(" · ") : "";
   //  حالةُ العلاج الطبيعي من حقوله — لا `medicalCondition` (رمزُ القسم الداخليّ «amputee»/«physiotherapy» لا يُطبع للمريض).
   const has = (x: unknown): x is string => typeof x === "string" && x.trim() !== "";
-  const condition = p ? [has(p.diseaseType) ? p.diseaseType : null, has(p.injuryType) ? `نوع الإصابة: ${p.injuryType}` : null,
+  const condition = p ? [has(p.diseaseType) ? p.diseaseType : null, has(p.injuryType) ? `نوع الإصابة: ${injuryTypesWithEnglish(p.injuryType)}` : null,
     has(p.injuryArea) ? `منطقة الإصابة: ${p.injuryArea}` : null].filter(Boolean).join(" — ") : "";
   const support = p ? [p.supportType, p.injurySide && `الجهة: ${p.injurySide}`].filter(Boolean).join(" — ") : "";
   const referral = p ? [p.referralSource, p.referralSubSource].filter(Boolean).join(" — ") : "";
@@ -156,7 +157,7 @@ export default function PatientRecordPrint() {
           <tr><td className="k">سبب الإصابة</td><V>{p.injuryCause}</V><td className="k">تاريخ الإصابة</td>
             <V>{p.injuryDate ? formatDateIraq(p.injuryDate) : injuryDateDisplay(null, p.injuryDateStatus)}</V></tr>
           <tr><td className="k">الأقسام</td><td className="v" colSpan={3} data-testid="record-v-departments">{departments || "—"}</td></tr>
-          {p.isAmputee && <tr><td className="k">البتر</td><td className="v" colSpan={3}>{p.amputationSite || "—"}</td></tr>}
+          {p.isAmputee && <tr><td className="k">البتر</td><td className="v" colSpan={3}>{p.amputationSite ? amputationSiteWithEnglish(p.amputationSite) : "—"}</td></tr>}
           {p.isMedicalSupport && <tr><td className="k">المسند</td><td className="v" colSpan={3}>{support || "—"}</td></tr>}
           {p.isPhysiotherapy && <tr><td className="k">الحالة المرضية</td><td className="v" colSpan={3} data-testid="record-v-condition">{condition || "—"}</td></tr>}
           <tr><td className="k">الجهة المحوِّلة</td><td className="v" colSpan={3}>{referral || "—"}</td></tr>
@@ -251,7 +252,7 @@ export default function PatientRecordPrint() {
             {firstBlock}
             {contBlock}
             {visitsTable(numbered, true)}
-            <footer className="rp-foot"><span>طُبع في {printedAt}{by}</span><span>صفحة ١ من ١</span></footer>
+            <footer className="rp-foot"><span>طُبع في {printedAt}{by}</span><span>صفحة 1 من 1</span></footer>
           </section>
         </div>
       )}

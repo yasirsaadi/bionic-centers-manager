@@ -150,7 +150,7 @@ export default function StaffNotificationsTab() {
         <DialogContent className="max-w-sm" dir="rtl">
           <DialogHeader>
             <DialogTitle>رمز ربط {link?.name}</DialogTitle>
-            <DialogDescription>يمسحه الموظف بكاميرا هاتفه ثم يضغط «ابدأ». صالح ٢٤ ساعة ولمرة واحدة.</DialogDescription>
+            <DialogDescription>يمسحه الموظف بكاميرا هاتفه ثم يضغط «ابدأ». صالح 24 ساعة ولمرة واحدة.</DialogDescription>
           </DialogHeader>
           {link && (
             <div className="flex flex-col items-center gap-3">

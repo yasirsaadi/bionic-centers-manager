@@ -258,7 +258,7 @@ async function main() {
       [sent4.includes("ألمٌ في الرقبة ينزل إلى الذراع منذ شهر"), sent4.includes("تقييم-سرّيّ"), sent4.includes("07705556667")], [true, false, false]);
     const info4 = (await call("GET", `/api/patients/${pt4}/physio-plans`, S.spec)).json?.suggest;
     same("ت.٤ **وبجانب اختيار البروتوكول سطرُ التقييم وبنودُ خطّة العلاج وأسوأُ الألم**", info4?.assessment,
-      { summary: "الألم 3–7 من ١٠ · الرقبة · مستمرّ · الإحساس ضعيف · بنود خطة العلاج: 2", planItems: ["تمارين علاجية", "الشدّ"], painWorst: 7 });
+      { summary: "الألم 3–7 من 10 · الرقبة · مستمرّ · الإحساس ضعيف · بنود خطة العلاج: 2", planItems: ["تمارين علاجية", "الشدّ"], painWorst: 7 });
     same("ت.٥ ومعاينةٌ بلا تقييم ⟵ لا سطرَ تقييم", (await call("GET", `/api/patients/${pt.id}/physio-plans`, S.spec)).json?.suggest?.assessment, null);
     //  **والمعاينةُ الإلزامية `BC-PT-02`** (§4.gz) — كلُّ خاناتها تصل المساعد: النواةُ ووحدةُ المجموعة والعلاماتُ بأجوبتها والموانعُ الحتمية.
     const pt5 = (await q(`INSERT INTO patients (name, phone, referral_source, age, medical_condition, branch_id, is_physiotherapy, presenting_complaint)
@@ -287,7 +287,7 @@ async function main() {
         sent5.includes("إلزامية-سرّيّة"), sent5.includes("07705556668")], [true, true, true, true, false, false]);
     same("ت.٧ب **وملاحظةُ الاعتماد تصل المساعدَ قيداً**", sent5.includes("redFlagApprovalNote") && sent5.includes("بلا شدّ"), true);
     const info5 = (await call("GET", `/api/patients/${pt5}/physio-plans`, S.spec)).json?.suggest?.assessment;
-    same("ت.٨ وبجانب الاختيار سطرُها وأسوأُ ألم الأسبوع", [/أسفل الظهر/.test(info5?.summary ?? ""), /علاماتٌ حمراء: ١/.test(info5?.summary ?? ""), info5?.painWorst], [true, true, 8]);
+    same("ت.8 وبجانب الاختيار سطرُها وأسوأُ ألم الأسبوع", [/أسفل الظهر/.test(info5?.summary ?? ""), /علاماتٌ حمراء: 1/.test(info5?.summary ?? ""), info5?.painWorst], [true, true, 8]);
     //  **البوّابةُ الحتمية بعد النموذج** (مراجعةُ Codex على #770): مراهقٌ في الخامسة عشرة ⟵ صفائحُ النموّ تمنع الليزر —
     //  فلا يراه المساعدُ ولا يدخل الاقتراح ولو لم يحذفه، ويُكتب حذفاً بسببه؛ وعند الفتح يُفحص ثانيةً.
     const pt6 = (await q(`INSERT INTO patients (name, phone, referral_source, age, medical_condition, branch_id, is_physiotherapy, presenting_complaint)

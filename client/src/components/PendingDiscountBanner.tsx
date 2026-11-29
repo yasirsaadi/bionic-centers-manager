@@ -30,7 +30,7 @@ const money = (n: number) => Number(n || 0).toLocaleString("en-US");
 const fmt = (iso: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? ""
-    : d.toLocaleString("ar-IQ", { dateStyle: "medium", timeStyle: "short" });
+    : d.toLocaleString("ar-IQ-u-nu-latn", { dateStyle: "medium", timeStyle: "short" });
 };
 
 export function PendingDiscountBanner({ patientId }: { patientId: number }) {

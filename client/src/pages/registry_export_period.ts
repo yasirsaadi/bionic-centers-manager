@@ -17,8 +17,8 @@ export const EXPORT_PERIODS: { key: ExportPeriodKind; label: string }[] = [
   { key: "day", label: "يوم محدد" },
   { key: "week", label: "أسبوع محدد" },
   { key: "month", label: "شهر محدد" },
-  { key: "3m", label: "آخر ٣ أشهر" },
-  { key: "6m", label: "آخر ٦ أشهر" },
+  { key: "3m", label: "آخر 3 أشهر" },
+  { key: "6m", label: "آخر 6 أشهر" },
   { key: "12m", label: "آخر سنة" },
 ];
 

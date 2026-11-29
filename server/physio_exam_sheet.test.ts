@@ -120,7 +120,7 @@ async function main() {
   same("ق.١٠ تاريخُ العملية لا يكون في المستقبل",
     parseInitialAssessment({ ...GOOD(), surgeryDate: "2099-01-01" }, { today: "2026-10-09" }).ok, false);
   same("ق.١١ الملخّصُ بالعربية", assessmentSummaryAr((parseInitialAssessment(GOOD()) as any).value),
-    "الألم 3–7 من ١٠ · الظهر · متقطّع · الإحساس سليم · بنود خطة العلاج: 3");
+    "الألم 3–7 من 10 · الظهر · متقطّع · الإحساس سليم · بنود خطة العلاج: 3");
   same("ق.١٢ الفارغُ بلا محتوى، وبندُ خطّةٍ واحد محتوى",
     [assessmentHasContent(emptyInitialAssessment()), assessmentHasContent({ ...emptyInitialAssessment(), plan: ["rom"] })], [false, true]);
   same("ق.١٣ **مَن يكتب معاينةَ العلاج الطبيعي بدوره**: الأخصائيّ والمسؤولُ والمشرفُ العامّ — لا المعالجُ ولا الاستقبال",

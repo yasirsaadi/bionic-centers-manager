@@ -265,10 +265,10 @@ export async function closeCaseWithHistoryTx(
 export function closureAuditNote(o: CaseClosureOutcome): string {
   const parts = [
     `إغلاق حالة ${CLOSURE_SERVICE_LABEL[o.caseType]} (#${o.caseId})`,
-    `صافي المقبوض: ${o.money.netPaid.toLocaleString()} د.ع`,
+    `صافي المقبوض: ${o.money.netPaid.toLocaleString("en-US")} د.ع`,
   ];
   if (o.money.refundAmount > 0) {
-    parts.push(`استُرجع: ${o.money.refundAmount.toLocaleString()} د.ع`
+    parts.push(`استُرجع: ${o.money.refundAmount.toLocaleString("en-US")} د.ع`
       + (o.refundPaymentId ? ` (حركة #${o.refundPaymentId})` : ""));
     if (o.refundReason) parts.push(`سبب الاسترجاع: ${o.refundReason}`);
     //  نقصُ إعدادٍ يُقال في التدقيق — لا يُكتشَف بعد أشهرٍ من فجوةٍ في اليومية.
@@ -277,7 +277,7 @@ export function closureAuditNote(o: CaseClosureOutcome): string {
     parts.push("لم يُسترجَع شيء");
   }
   if (o.money.retainedAmount > 0) {
-    parts.push(`احتُفظ بـ: ${o.money.retainedAmount.toLocaleString()} د.ع`);
+    parts.push(`احتُفظ بـ: ${o.money.retainedAmount.toLocaleString("en-US")} د.ع`);
     if (o.retainedReason) parts.push(`سبب الاحتفاظ: ${o.retainedReason}`);
   }
   parts.push(`السبب: ${o.reason}`);

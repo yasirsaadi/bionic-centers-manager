@@ -184,9 +184,9 @@ export function physioPlanLine(p: PhysioSheetPlan): { main: string; sub: string 
 /** سطرُ التقدّم: الألمُ أوّلاً وآخراً، والأهداف، وآخرُ قرار. */
 export function physioProgressLine(p: PhysioSheetProgress): string {
   const parts: string[] = [];
-  if (p.firstPain !== null && p.lastPain !== null && p.count > 1) parts.push(`الألم ${p.firstPain} ⟵ ${p.lastPain} من ١٠`);
-  else if (p.firstPain !== null) parts.push(`الألم ${p.firstPain} من ١٠`);
-  if (p.goalsPct !== null) parts.push(`الأهداف ${p.goalsPct}٪`);
+  if (p.firstPain !== null && p.lastPain !== null && p.count > 1) parts.push(`الألم ${p.firstPain} ⟵ ${p.lastPain} من 10`);
+  else if (p.firstPain !== null) parts.push(`الألم ${p.firstPain} من 10`);
+  if (p.goalsPct !== null) parts.push(`الأهداف ${p.goalsPct}%`);
   if (p.lastDecision) parts.push(`آخر قرار: ${p.lastDecision}`);
   parts.push(`التقييمات: ${p.count}`);
   return parts.join(" · ");

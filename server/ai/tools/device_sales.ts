@@ -285,7 +285,7 @@ export async function getDeviceSalesSummary(params: {
          AND ep.admin_void_reversal_id IS NULL
          AND ${branchScopeSql("wo.branch_id", scope)}
          AND wo.created_at >= ${startTs} AND wo.created_at < ${endExclusiveTs}
-      --  **والأجزاءُ الجاهزةُ المبيعةُ بلا أمر تصنيع** (ترحيل ١١٧، §4.cu): لا أمرَ يُعدّ عنها، فلحظةُ بيعها
+      --  **والأجزاءُ الجاهزةُ المبيعةُ بلا أمر تصنيع** (ترحيل 117، §4.cu): لا أمرَ يُعدّ عنها، فلحظةُ بيعها
       --  sold_ready_at على جهازها — وحارسا «بِيع» نفساهما: غيرُ مُبطَلٍ إدارياً، وفي النطاق والمدى.
       UNION ALL
       SELECT 'prosthetic' AS service_type,

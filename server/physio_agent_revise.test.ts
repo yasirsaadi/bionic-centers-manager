@@ -158,7 +158,7 @@ async function main() {
     return d.sections.map((s) => [s.key, s.changes.map((c) => c.by)]); })(), [["dose", ["approver"]], ["devices", ["gate"]], ["precautions", ["approver"]]]);
   same("P.4 ملخّصُ الفرق: أربعٌ ثمّ «و… أخرى» بالأرقام الهنديّة", (() => {
     const a = baseSnap(); const b = baseSnap(); b.totalSessions = 10; b.sessionsPerWeek = 5; b.sessionMinutes = 40; b.startingPhase = 2; b.texts.precautionsAr = "x"; b.texts.stopRulesAr = "y"; b.texts.rationaleAr = "z";
-    return diffSummaryAr(diffSnapshots(a, b)).endsWith("و٣ تغييرات أخرى"); })(), true);
+    return diffSummaryAr(diffSnapshots(a, b)).endsWith("و3 تغييرات أخرى"); })(), true);
   same("P.5 **جسمُ التعديل صارم** — مفتاحٌ مجهول في كلّ مستوى خطأ، وناقصٌ خطأ، والصحيحُ يُقبل", (() => {
     const good = editFromSnapshot(baseSnap());
     const r = (x: any) => parsePlanEdit(x).ok;
@@ -220,7 +220,7 @@ async function main() {
     return [no.blocking.map((b) => b.code), yes.blocking.length, yes.warnings.map((w) => w.code)]; })(), [["exercise_off_protocol"], 0, ["exercise_off_protocol_reasoned"]]);
   same("P.7h **EG17**: حدٌّ ضاق منذ النسخة (السقفُ نزل) ⟵ مانعٌ بنصّ «تغيّر حدٌّ منذ النسخة ١» وإن لم يُمسّ العدد", (() => {
     const r = dgate(edited((e) => { e.texts.precautionsAr = "x"; }), { protocol: proto({ totalSessions: 8, maxTotalSessions: 8 }) });
-    return [r.blocking.map((b) => b.code), r.blocking.every((b) => /تغيّر حدٌّ منذ النسخة ١/.test(b.reasonAr))]; })(), [["sessions_clamped", "phase_ranges_fixed"], true]);
+    return [r.blocking.map((b) => b.code), r.blocking.every((b) => /تغيّر حدٌّ منذ النسخة 1/.test(b.reasonAr))]; })(), [["sessions_clamped", "phase_ranges_fixed"], true]);
   same("P.7i والعددُ دون ما نُفّذ مانعٌ في كلّ سياسة", [dgate(edited((e) => { e.totalSessions = 3; e.phases[0].sessionTo = 2; e.phases[1].sessionFrom = 3; e.phases[1].sessionTo = 3; }), { sessionsDone: 5 }).blocking.some((b) => b.code === "total_below_done"),
     applyEditGates(edited((e) => { e.totalSessions = 3; }), ectx({ sessionsDone: 5 }), "opus_amend", baseSnap()).blocking.some((b) => b.code === "total_below_done")], [true, true]);
   same("P.8 **تعديلُ Bionic AI في المكتبة فرقٌ على النسخة النافذة**: التبديلُ على مراحلها والنطاقاتُ بنسبة العدد", (() => {
@@ -508,7 +508,7 @@ async function main() {
     same("DE.2 **الحفظُ ⟵ النسخة ٢** بسببها ومَن، والصفوفُ الحيّة، وسطرُ تدقيق، وتنبيهُ الفاحص والمعتمِدين بلا كاتب التعديل",
       [sv.status, sv.json?.version, v2?.how, v2?.reason, pA3.opus_version, /مراقبة الضغط/.test(pA3.precautions ?? ""), (pA3.precautions ?? "").includes(FORBIDDEN_LINE_PREFIX),
         (await q(`SELECT count(*)::int n FROM audit_log WHERE entity_type = 'physio_plan' AND entity_id = $1 AND action = 'opus_version'`, [planA]))[0].n,
-        ob.length, (ob[0]?.target_user_ids ?? []).map(Number).includes(SPEC), Number(ob[0]?.exclude_user_id), /النسخة ٢/.test(ob[0]?.text ?? "")],
+        ob.length, (ob[0]?.target_user_ids ?? []).map(Number).includes(SPEC), Number(ob[0]?.exclude_user_id), /النسخة 2/.test(ob[0]?.text ?? "")],
       [200, 2, "direct_edit", "إضافة احتياط الضغط", 2, true, true, 1, 1, true, SUP, true]);
     same("DE.3b **بلا تغيير ⟵ ٤٠٠ `no_change`**", (await call("POST", `/api/physio/plans/${planA}/opus-edit`, S.sup, { baseVersion: 2, edit: editPrec(), reason: "لا شيء",
       gateHash: (await call("POST", `/api/physio/plans/${planA}/opus-edit/preview`, S.sup, { baseVersion: 2, edit: editPrec() })).json.gateHash })).json?.code, "no_change");
@@ -528,7 +528,7 @@ async function main() {
     {
       const e = editPrec(); e.texts.stopRulesAr = "توقّف إذا ارتفع الضغط";
       const p = (await call("POST", `/api/physio/plans/${planA}/opus-edit/preview`, S.sup, { baseVersion: 2, edit: e })).json;
-      same("DE.4f **السقفُ نزل منذ النسخة ⟵ مانعٌ «تغيّر حدٌّ منذ النسخة ٢»** وإن لم يُمسّ العدد", [p.blocking?.map((b: any) => b.code)[0], /تغيّر حدٌّ منذ النسخة ٢/.test(p.blocking?.[0]?.reasonAr ?? "")],
+      same("DE.4f **السقفُ نزل منذ النسخة ⟵ مانعٌ «تغيّر حدٌّ منذ النسخة 2»** وإن لم يُمسّ العدد", [p.blocking?.map((b: any) => b.code)[0], /تغيّر حدٌّ منذ النسخة 2/.test(p.blocking?.[0]?.reasonAr ?? "")],
         ["sessions_clamped", true]);
     }
     await q(`UPDATE physio_protocols SET total_sessions = 12, max_total_sessions = 18 WHERE id = $1`, [P]);
@@ -756,7 +756,7 @@ async function main() {
     same("C.1 **أقصى العدد: دون العدد ٤٠٠ · فوق ٣٠٠ ٤٠٠ · الصحيحُ يُحفظ بسطر تدقيق · رفعُ العدد فوقه ٤٠٠ · والغائبُ يبقى**",
       [r1.status, r1.json?.error, r2.status, r3.status, r3.json?.maxTotalSessions, (await q(`SELECT count(*)::int n FROM audit_log WHERE entity_type = 'physio_protocol' AND entity_id = $1 AND action = 'max_total_sessions'`, [String(C1)]))[0].n,
         r4.status, r4.json?.error, r5.status, (await q(`SELECT max_total_sessions FROM physio_protocols WHERE id = $1`, [C1]))[0].max_total_sessions],
-      [400, "أقصى عدد الجلسات بين عدد الجلسات و٣٠٠", 400, 200, 18, 1, 400, "عددُ الجلسات فوق الأقصى المكتوب — يرفعه المسؤولُ أو المشرفُ العام", 200, 18]);
+      [400, "أقصى عدد الجلسات بين عدد الجلسات و300", 400, 200, 18, 1, 400, "عددُ الجلسات فوق الأقصى المكتوب — يرفعه المسؤولُ أو المشرفُ العام", 200, 18]);
 
     console.log("\n── هـ. إعادةُ البوّابات عند الاعتماد، والتزامن، وحذفُ الخطّة ──");
     const pD = await patient("سجاد عباس");

@@ -1,3 +1,4 @@
+import { redFlagEnglish } from "@shared/medical_terms_en";
 // **اعتمادُ العلامة الحمراء في معاينة العلاج الطبيعي** (ترحيل ١٩٨، §4.gz — قرارُ المالك ٢٠٢٦-١١-٢٧) — طبقةُ البيانات.
 //
 // المعاينةُ مختومة (ترحيل ٠٢٨): **لا يُكتب صفُّ `medical_exams` هنا أبداً** — قراءةٌ وقفلٌ وحدهما. والطلبُ وقرارُه صفٌّ مستقلّ،
@@ -116,7 +117,7 @@ const decidedText = (status: "approved" | "rejected", who: string, note: string,
   ? `✅ اعتُمدت العلامةُ الحمراء في المعاينة: ${who}\nملاحظةُ الاعتماد: ${note}${by ? `\n— ${by}` : ""}`
   : `⛔ رُفضت العلامةُ الحمراء في المعاينة: ${who}\nتتوقّف المعاينةُ والإحالةُ قائمة.\nالملاحظة: ${note}${by ? `\n— ${by}` : ""}`;
 const flagsText = (flags: RedFlagReviewSummary["flags"]) =>
-  flags.map((f) => `• ${f.questionAr.slice(0, 140)}\n  الإجراء: ${f.actionAr} (${RED_FLAG_URGENCY_AR[f.urgency as keyof typeof RED_FLAG_URGENCY_AR] ?? f.urgency})`).join("\n");
+  flags.map((f) => `• ${f.questionAr.slice(0, 140)}${redFlagEnglish(f.key) ? ` (${redFlagEnglish(f.key)})` : ""}\n  الإجراء: ${f.actionAr} (${RED_FLAG_URGENCY_AR[f.urgency as keyof typeof RED_FLAG_URGENCY_AR] ?? f.urgency})`).join("\n");
 
 /**
  * **«أرسل للاعتماد»** — بيد كاتب المعاينة أو معتمِد، وبملاحظةٍ إلزامية، وحين في المعاينة علامةٌ «نعم» وحدها.

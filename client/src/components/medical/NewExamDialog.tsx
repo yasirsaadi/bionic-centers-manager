@@ -1,3 +1,4 @@
+import { toEnglishDigits } from "@shared/digits";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseAmputationSite, parseInjuries } from "@shared/case_fields";
@@ -73,7 +74,7 @@ import { opusPost } from "@/lib/opus_agent";
 function v2Prefill(sheet: Record<string, unknown> | null, injuriesJson: string | null): { core: Record<string, any>; keys: string[] } {
   const core: Record<string, any> = {};
   const n = (v: unknown, min: number, max: number) => {
-    const x = Number(String(v ?? "").replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace("٫", ".").trim());
+    const x = Number(String(v ?? "").replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c)).trim());
     return Number.isFinite(x) && x >= min && x <= max && String(v ?? "").trim() !== "" ? x : null;
   };
   const age = n(sheet?.age, 0, 120);

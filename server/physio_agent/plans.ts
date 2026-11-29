@@ -379,11 +379,11 @@ export async function opusProposal(planId: number) {
 /** **طابورُ خطط Opus** — المنتظرةُ الطازجة، والقديمةُ، والمقرَّرة. */
 /** اقتراحاتُ Opus المنتظرة على خططٍ معتمَدة قائمة (§4.hb) — لتبويب «تعديلاتٌ مقترحة» وشارته. */
 export async function listOpusProposals(limit = 200) {
-  const r = rows(await db.execute(sql`SELECT j.id AS job_id, j.base_version, j.revise_note, j.requested_by_name, j.finished_at, pl.id, pl.patient_id, pl.branch_id, pl.title_ar,
+  const r = rows(await db.execute(sql`SELECT j.id AS job_id, j.base_version, j.revise_note, j.requested_by_name, j.finished_at, pl.id, pl.patient_id, pl.branch_id, pl.title_ar, pl.title_en,
       pl.opus_version, p.name AS patient_name, p.patient_code, b.name AS branch_name, j.result->'final'->'revision'->>'diffSummaryAr' AS diff_summary
     FROM physio_agent_jobs j JOIN physio_plans pl ON pl.id = j.plan_id JOIN patients p ON p.id = pl.patient_id LEFT JOIN branches b ON b.id = pl.branch_id
     WHERE j.proposal_status = 'pending' AND p.deleted_at IS NULL ORDER BY j.finished_at, j.id LIMIT ${limit}`));
-  return r.map((x) => ({ jobId: Number(x.job_id), planId: Number(x.id), patientId: Number(x.patient_id), branchId: x.branch_id, branchName: x.branch_name, titleAr: x.title_ar,
+  return r.map((x) => ({ jobId: Number(x.job_id), planId: Number(x.id), patientId: Number(x.patient_id), branchId: x.branch_id, branchName: x.branch_name, titleAr: x.title_ar, titleEn: x.title_en ?? null,
     baseVersion: x.base_version, currentVersion: x.opus_version, stale: x.base_version !== x.opus_version, request: x.revise_note, requestedByName: x.requested_by_name,
     finishedAt: x.finished_at, diffSummaryAr: x.diff_summary ?? null, patientName: x.patient_name, patientCode: x.patient_code }));
 }
@@ -397,13 +397,13 @@ export async function listOpusPlans(view: "pending" | "stale" | "decided", limit
   const cond = view === "pending" ? sql`pl.status = 'pending' AND pl.opus_stale_reason IS NULL`
     : view === "stale" ? sql`pl.status IN ('draft','pending','returned') AND pl.opus_stale_reason IS NOT NULL`
       : sql`pl.status NOT IN ('draft','pending','returned')`;
-  const r = rows(await db.execute(sql`SELECT pl.id, pl.patient_id, pl.branch_id, pl.status, pl.title_ar, pl.out_of_library, pl.opus_stale_reason, pl.created_at,
+  const r = rows(await db.execute(sql`SELECT pl.id, pl.patient_id, pl.branch_id, pl.status, pl.title_ar, pl.title_en, pl.out_of_library, pl.opus_stale_reason, pl.created_at,
       pl.decided_by_name, pl.decided_at, pl.created_by_name, p.name AS patient_name, p.patient_code, b.name AS branch_name,
       EXISTS (SELECT 1 FROM physio_agent_jobs j WHERE j.plan_id = pl.id AND j.kind = 'revise' AND j.status IN ('queued','running','needs_answers')) AS revising,
       (SELECT me.assessment->'aiAssisted' FROM physio_agent_jobs j JOIN medical_exams me ON me.id = j.exam_id WHERE j.id = pl.agent_job_id) AS ai_assisted
     FROM physio_plans pl JOIN patients p ON p.id = pl.patient_id LEFT JOIN branches b ON b.id = pl.branch_id
     WHERE pl.origin = 'opus' AND p.deleted_at IS NULL AND ${cond} ORDER BY pl.created_at ${view === "decided" ? sql`DESC` : sql`ASC`}, pl.id LIMIT ${limit}`));
-  return r.map((x) => ({ id: Number(x.id), patientId: Number(x.patient_id), branchId: x.branch_id, branchName: x.branch_name, status: x.status, titleAr: x.title_ar,
+  return r.map((x) => ({ id: Number(x.id), patientId: Number(x.patient_id), branchId: x.branch_id, branchName: x.branch_name, status: x.status, titleAr: x.title_ar, titleEn: x.title_en ?? null,
     outOfLibrary: x.out_of_library, staleReason: x.opus_stale_reason ?? null, createdAt: x.created_at, decidedByName: x.decided_by_name, decidedAt: x.decided_at,
     examinerName: x.created_by_name, patientName: x.patient_name, patientCode: x.patient_code, revising: Boolean(x.revising),
     //  §4.he — وسمُ المعاينة التي كُتبت منها (ضُغط زرُّ Bionic AI فيها أم طُلبت الخطّةُ من بطاقتها بعد التوقيع).

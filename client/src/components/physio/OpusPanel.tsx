@@ -17,7 +17,7 @@ import {
   V3_GROUPS, answerFollowUps, conditionOf, examV2MissingLabel, isExamV2, moduleOf, parseExamV2, V2_MODULES, V2_RED_FLAGS, RED_FLAG_URGENCY_AR,
   type AgentGate, type PhysioExamV2, type V2Field, type V2Value,
 } from "@shared/physio_exam_v2";
-import { FieldBox, FieldInput, segBtn } from "@/components/physio/ExamFields";
+import { FieldBox, FieldInput, segBtn, RedFlagQuestion } from "@/components/physio/ExamFields";
 import { examFieldOf } from "@/components/physio/ExamV3Form";
 import { ar, opusGet, opusJobKey, opusPost, stageStates, type OpusJobResponse, type OpusJobSummary, type OpusJobView } from "@/lib/opus_agent";
 import { BionicAiGate } from "@/components/physio/BionicAiGate";
@@ -504,7 +504,7 @@ function RedFlagFollowUps({ keys, vals, setVal, missing, qid }: { keys: string[]
             <label className={cn("flex items-start gap-2 py-1 cursor-pointer min-w-0", missing.includes(k) && "bg-red-100 rounded")} data-testid={`opus-rf-${q.key}`} data-answer={typeof a === "string" ? a : ""}>
               <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-red-600" checked={a === "yes"} onChange={(e) => setVal(k, e.target.checked ? "yes" : null)}
                 data-testid={`opus-rf-${q.key}-yes`} />
-              <span className="text-xs text-slate-800 min-w-0 flex-1">{q.questionAr}</span>
+              <RedFlagQuestion flagKey={q.key} questionAr={q.questionAr} className="text-xs text-slate-800 flex-1" />
               {a === "no" && <span className="shrink-0 text-[11px] font-semibold text-emerald-700">لا</span>}
             </label>
             {a === "yes" && (

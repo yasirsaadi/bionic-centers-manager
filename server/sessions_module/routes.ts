@@ -331,7 +331,7 @@ export function registerSessionTrackingRoutes(
       } catch (err: any) {
         if (err instanceof ReceptionWindowError) {
           return res.status(403).json({
-            message: "انتهت مدّة التعديل (٢٤ ساعة). يرجى مراجعة المدير.",
+            message: "انتهت مدّة التعديل (24 ساعة). يرجى مراجعة المدير.",
           });
         }
         console.error("[session-tracking] /daily/upsert error", err);

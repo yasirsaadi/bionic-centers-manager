@@ -239,7 +239,7 @@ export async function costThresholdNotices(ex: any = db, at: Date = new Date()):
       await enqueueStaffEvent(ex, { event: "physio_opus_plan_ready", targetUserIds: targets, linkPath: "/physio/ai-cost",
         text: level >= 100
           ? `⚠️ ${AI_CAP_REACHED_TEXT} (${spent.toFixed(2)} من ${cap.toFixed(2)} دولار) — لا يبدأ غيرُك وظيفةً جديدة حتى بداية الدورة التالية (${c.endDay}) أو ترفع الحدّ`
-          : `⚠️ بلغت كلفةُ Bionic AI في هذه الدورة (من ${c.startDay}) ${level}٪ من الحدّ (${spent.toFixed(2)} من ${cap.toFixed(2)} دولار)` });
+          : `⚠️ بلغت كلفةُ Bionic AI في هذه الدورة (من ${c.startDay}) ${level}% من الحدّ (${spent.toFixed(2)} من ${cap.toFixed(2)} دولار)` });
     }
     sent.push(level);
   }

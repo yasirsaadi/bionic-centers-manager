@@ -320,7 +320,7 @@ export function validateAdjustments(raw: unknown, allowed: AllowedLine[], dose: 
     const l = lineOf.get(id);
     if (!l || !kept.has(id)) { out.rejected.push({ what: `دقائق جهاز #${x?.deviceId}`, whyAr: "ليس من أجهزة الخطّة" }); continue; }
     const cap = l.minutes ?? DEVICE_MINUTES_CAP;
-    if (!Number.isInteger(to) || to < 1 || to > cap) { out.rejected.push({ what: `${l.nameAr}: ${x?.minutes} د`, whyAr: `خارج الحدود (١–${cap})` }); continue; }
+    if (!Number.isInteger(to) || to < 1 || to > cap) { out.rejected.push({ what: `${l.nameAr}: ${x?.minutes} د`, whyAr: `خارج الحدود (1–${cap})` }); continue; }
     if (to === kept.get(id)) continue;
     if (!reasonAr) { out.rejected.push({ what: `${l.nameAr}: ${to} د`, whyAr: "بلا سبب" }); continue; }
     out.changes.push({ kind: "minutes", deviceId: id, nameAr: l.nameAr, nameEn: l.nameEn, from: kept.get(id) ?? null, to, reasonAr, reasonEn: clipText(x?.reasonEn, 500) });
@@ -332,7 +332,7 @@ export function validateAdjustments(raw: unknown, allowed: AllowedLine[], dose: 
     const reasonAr = clipText(x?.reasonAr, 500);
     if (!(DOSE_FIELDS as readonly string[]).includes(field)) { out.rejected.push({ what: `جرعة «${x?.field}»`, whyAr: "حقلٌ غيرُ معروف" }); continue; }
     const cap = dose[field] ?? DOSE_CAP[field];
-    if (!Number.isInteger(to) || to < 1 || to > cap) { out.rejected.push({ what: `${field}: ${x?.value}`, whyAr: `خارج الحدود (١–${cap})` }); continue; }
+    if (!Number.isInteger(to) || to < 1 || to > cap) { out.rejected.push({ what: `${field}: ${x?.value}`, whyAr: `خارج الحدود (1–${cap})` }); continue; }
     if (to === out.dose[field]) continue;
     if (!reasonAr) { out.rejected.push({ what: `${field}: ${to}`, whyAr: "بلا سبب" }); continue; }
     out.changes.push({ kind: "dose", field, from: out.dose[field], to, reasonAr, reasonEn: clipText(x?.reasonEn, 500) });

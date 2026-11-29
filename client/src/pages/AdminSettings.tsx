@@ -500,7 +500,7 @@ function BackupStatusCard() {
   const formatLastBackup = (dateStr: string | null) => {
     if (!dateStr) return t.adminSettings.neverSent;
     const date = new Date(dateStr);
-    const locale = t.dir === "rtl" ? "ar-IQ" : "en-US";
+    const locale = t.dir === "rtl" ? "ar-IQ-u-nu-latn" : "en-US";
     return new Intl.DateTimeFormat(locale, {
       year: "numeric",
       month: "2-digit",
@@ -745,7 +745,7 @@ function relativeTime(iso: string | null): string {
   if (hours < 24) return `قبل ${hours} ساعة`;
   const days = Math.floor(hours / 24);
   if (days < 30) return `قبل ${days} يوماً`;
-  return new Date(iso).toLocaleDateString("ar-IQ");
+  return new Date(iso).toLocaleDateString("ar-IQ-u-nu-latn");
 }
 
 const ROLE_ORDER = ["reception", "doctor", "branch_manager", "accountant", "physio_specialist", "therapist", "physio_technician", "physio_trainer", "surveyor", "prosthetics_expert", "admin"];
@@ -893,7 +893,7 @@ function AiConversationsTab() {
               <span className="font-semibold text-slate-700">{r.userName}</span>
               {r.userRole && <span>· {r.userRole}</span>}
               {r.branchName && <span>· {r.branchName}</span>}
-              <span>· {new Date(r.createdAt).toLocaleString("ar-IQ")}</span>
+              <span>· {new Date(r.createdAt).toLocaleString("ar-IQ-u-nu-latn")}</span>
               {r.mode === "financial" && (
                 <span className="rounded bg-amber-100 text-amber-800 px-1.5 py-0.5">مالي</span>
               )}
@@ -1099,7 +1099,7 @@ function EmployeeAccuracyTab() {
 
         {unknownRow && unknownRow.totalEntries > 0 && (
           <div className="mt-4 text-xs text-muted-foreground border-t pt-3">
-            ملاحظة: يوجد {unknownRow.totalEntries.toLocaleString("ar-IQ")} إدخالاً قديماً قبل تفعيل تتبّع المُنشِئ، ولا يمكن نسبتها لموظّف محدّد.
+            ملاحظة: يوجد {unknownRow.totalEntries.toLocaleString("ar-IQ-u-nu-latn")} إدخالاً قديماً قبل تفعيل تتبّع المُنشِئ، ولا يمكن نسبتها لموظّف محدّد.
           </div>
         )}
       </Card>
@@ -1111,24 +1111,24 @@ function EmployeeAccuracyTab() {
         </h3>
         <ul className="text-xs text-muted-foreground space-y-1 list-disc pr-5">
           <li>
-            <span className="font-semibold text-foreground">الإنتاجية (٤٠ نقطة)</span> — إدخالاتك (مرضى + زيارات + دفعات + عمل محاسبي)
+            <span className="font-semibold text-foreground">الإنتاجية (40 نقطة)</span> — إدخالاتك (مرضى + زيارات + دفعات + عمل محاسبي)
             مقارنةً بهدف دورك الشهري. بلوغ الهدف = كامل النقاط، وتجاوزه لا يمنح أكثر من الكامل.
           </li>
           <li>
-            <span className="font-semibold text-foreground">الانتظام اليومي (٢٠ نقطة)</span> — عدد الأيام التي عملت فيها فعلاً خلال الشهر
+            <span className="font-semibold text-foreground">الانتظام اليومي (20 نقطة)</span> — عدد الأيام التي عملت فيها فعلاً خلال الشهر
             مقارنةً بأيام العمل المستهدفة. العمل الموزّع على أيام الشهر أفضل من دفعة واحدة.
           </li>
           <li>
-            <span className="font-semibold text-foreground">متابعة المرضى (١٥ نقطة)</span> — عدد اتصالات المتابعة التي سجّلتها
+            <span className="font-semibold text-foreground">متابعة المرضى (15 نقطة)</span> — عدد اتصالات المتابعة التي سجّلتها
             مقارنةً بالهدف (يُطبّق على الأدوار المعنيّة فقط).
           </li>
           <li>
-            <span className="font-semibold text-foreground">جودة البيانات (٢٥ نقطة)</span> — اكتمال بيانات المرضى الذين أدخلتهم
+            <span className="font-semibold text-foreground">جودة البيانات (25 نقطة)</span> — اكتمال بيانات المرضى الذين أدخلتهم
             (وجود رقم الهاتف) مع قلّة عمليّات الحذف.
           </li>
           <li>
             <span className="font-semibold text-foreground">عدل بين الأدوار</span>: أيّ بُعد لا ينطبق على دورك (هدفه صفر) يُستبعَد
-            ويُعاد توزيع وزنه، فيبقى تقييم كل دور من ١٠٠. والمقارنة دائماً بين كل دور ومثيله.
+            ويُعاد توزيع وزنه، فيبقى تقييم كل دور من 100. والمقارنة دائماً بين كل دور ومثيله.
           </li>
         </ul>
       </Card>
@@ -1287,7 +1287,7 @@ function MetricBox({
     <div className={`rounded-md border px-3 py-2 ${toneClass}`}>
       <div className="text-muted-foreground text-[11px]">{label}</div>
       <div className="font-bold tabular-nums text-sm">
-        {safeCount.toLocaleString("ar-IQ")}
+        {safeCount.toLocaleString("ar-IQ-u-nu-latn")}
       </div>
       {amount !== undefined && amount > 0 && (
         <div className="text-[10px] text-muted-foreground tabular-nums">
@@ -1744,7 +1744,7 @@ function AiKnowledgeTab() {
                     {s.submittedByName}
                     {s.submittedByRole && <span className="text-muted-foreground font-normal"> — {s.submittedByRole}</span>}
                   </div>
-                  <span className="text-xs text-muted-foreground">{new Date(s.submittedAt).toLocaleString("ar-IQ")}</span>
+                  <span className="text-xs text-muted-foreground">{new Date(s.submittedAt).toLocaleString("ar-IQ-u-nu-latn")}</span>
                 </div>
                 {s.sourceQuestion && (
                   <p className="text-xs text-muted-foreground">سؤال الموظّف: {s.sourceQuestion}</p>
@@ -2446,7 +2446,7 @@ function TrainingAdminTab() {
                   {e.branchName ? <span className="text-xs text-muted-foreground mr-2">— {e.branchName}</span> : null}
                 </div>
                 <span className="text-[11px] text-muted-foreground">
-                  {e.lastActivityAt ? `آخر نشاط: ${new Date(e.lastActivityAt).toLocaleDateString("ar-IQ")}` : "بلا نشاطٍ بعد"}
+                  {e.lastActivityAt ? `آخر نشاط: ${new Date(e.lastActivityAt).toLocaleDateString("ar-IQ-u-nu-latn")}` : "بلا نشاطٍ بعد"}
                 </span>
               </div>
               {e.tracks.length === 0 ? (
@@ -4450,10 +4450,10 @@ export default function AdminSettings() {
                           onCheckedChange={(checked) => setUserFormData(prev => ({ ...prev, canBackdateVisits: checked }))}
                           data-testid="switch-canBackdateVisits"
                         />
-                        <Label htmlFor="canBackdateVisits" className="text-sm">تسجيل وتعديل زيارات أقدم من ٣ أيام</Label>
+                        <Label htmlFor="canBackdateVisits" className="text-sm">تسجيل وتعديل زيارات أقدم من 3 أيام</Label>
                       </div>
                       <p className="text-xs text-muted-foreground mt-1">
-                        بلا هذا المفتاح يسجّل الموظف الزيارة أو يعدّل تاريخها حتى ٣ أيام قبل اليوم فقط، وما هو أقدم للمسؤول العام.
+                        بلا هذا المفتاح يسجّل الموظف الزيارة أو يعدّل تاريخها حتى 3 أيام قبل اليوم فقط، وما هو أقدم للمسؤول العام.
                       </p>
                     </div>
                     {/* «ملخص مرضى اليوم» (ترحيل ١٩٧، §4.gy) — قرارُ المالك: هو يحدّد مَن يراها. والمبالغُ فيها لمن يملك «عرض المدفوعات» وحده. */}

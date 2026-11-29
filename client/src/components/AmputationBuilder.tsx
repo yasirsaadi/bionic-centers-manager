@@ -1,3 +1,4 @@
+import { amputationLevelWithEnglish, limbDetailLabel } from "@shared/medical_terms_en";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -67,7 +68,7 @@ export function AmputationBuilder({ value, onChange, testIdPrefix = "amp" }: Pro
         </SelectTrigger>
         <SelectContent>
           {detailOptions(limb).map((d) => (
-            <SelectItem key={d} value={d}>{d}</SelectItem>
+            <SelectItem key={d} value={d}>{amputationLevelWithEnglish(d)}</SelectItem>
           ))}
         </SelectContent>
       </Select>
@@ -338,7 +339,7 @@ function MultiLimbs({ limbs, onLimbs, id }: { limbs: AmputationLimb[]; onLimbs: 
                 <SelectTrigger className="bg-white" data-testid={id(`multi-detail-${i}`)}>
                   <SelectValue placeholder={l.kind === "silicone" || l.region === "face" ? "القطعة" : "المستوى"} />
                 </SelectTrigger>
-                <SelectContent>{limbDetailOptions(l).map((d) => <SelectItem key={d} value={d}>{d}</SelectItem>)}</SelectContent>
+                <SelectContent>{limbDetailOptions(l).map((d) => <SelectItem key={d} value={d}>{limbDetailLabel(l, d)}</SelectItem>)}</SelectContent>
               </Select>
               {limbNeedsSide(l) && (
                 <Select value={l.side ?? ""} onValueChange={(v) => put(i, { side: v })}>

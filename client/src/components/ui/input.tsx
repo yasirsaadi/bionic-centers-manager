@@ -1,7 +1,7 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
-import { sanitizeNumericInput } from "@/lib/numeric_input"
+import { caretAfterConversion, digitFieldValue, sanitizeNumericInput } from "@/lib/numeric_input"
 
 // `allowNegative` — إذنٌ صريح بالإشارة السالبة لخانة أرقامٍ بعينها (مقاييسُ التقفّع §4.cp)؛ والافتراضُ كما كان: لا سالب.
 type InputProps = React.ComponentProps<"input"> & { allowNegative?: boolean }
@@ -15,23 +15,30 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
     // character is stripped. Downstream handlers always receive a clean ASCII
     // numeric string, so react-hook-form / Number() coercion keeps working.
     const isNumeric = type === "number";
+    //  خاناتُ الأرقام بلا `type="number"` (الهاتفُ والمبلغُ والعدد بلوحة الأرقام): الأرقامُ العربية والفارسية و«٫» تصير إنكليزية وهي تُكتب
+    //  (قرارُ المالك ٢٠٢٦-١١-٢٩ — `shared/digits.ts`)، وما سواها كما كُتب (فـ«+» الهاتف باقية).
+    const isDigitField = !isNumeric && (type === "tel" || inputMode === "numeric" || inputMode === "decimal" || inputMode === "tel");
 
     const handleChange = React.useCallback(
       (e: React.ChangeEvent<HTMLInputElement>) => {
-        if (isNumeric) {
+        if (isNumeric || isDigitField) {
           const raw = e.target.value;
-          const cleaned = sanitizeNumericInput(raw, allowNegative);
+          const convert = isNumeric ? (s: string) => sanitizeNumericInput(s, allowNegative) : digitFieldValue;
+          const cleaned = convert(raw);
           if (cleaned !== raw) {
+            //  المؤشّرُ يبقى حيث كان (§4.hg) — رقمٌ عربيّ يُكتب وسطَ الهاتف لا يرمي المؤشّرَ إلى آخره.
+            const caret = isNumeric ? null : caretAfterConversion(raw, e.target.selectionStart, convert);
             const setter = Object.getOwnPropertyDescriptor(
               HTMLInputElement.prototype,
               "value"
             )?.set;
             setter?.call(e.target, cleaned);
+            if (caret !== null) { try { e.target.setSelectionRange(caret, caret); } catch { /* نوعٌ بلا مؤشّر */ } }
           }
         }
         onChange?.(e);
       },
-      [isNumeric, onChange, allowNegative]
+      [isNumeric, isDigitField, onChange, allowNegative]
     );
 
     // h-9 to match icon buttons and default buttons.

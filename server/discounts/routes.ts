@@ -72,7 +72,7 @@ function fail(res: any, err: unknown): boolean {
 const str = (v: unknown): string | null =>
   typeof v === "string" && v.trim() ? v.trim() : null;
 
-const money = (n: number) => Number(n || 0).toLocaleString();
+const money = (n: number) => Number(n || 0).toLocaleString("en-US");
 
 /** سطرُ التدقيق — يُقرأ بعد سنة بلا فتح الجدول. */
 export function discountAuditNote(r: store.DiscountRow, verb: string): string {

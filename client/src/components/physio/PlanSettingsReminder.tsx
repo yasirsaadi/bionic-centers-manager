@@ -20,7 +20,7 @@ const errText = (e: any): string => {
   try { return JSON.parse(raw)?.error ?? raw; } catch { return raw; }
 };
 
-const when = (iso: string) => new Date(iso).toLocaleString("ar-IQ", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const when = (iso: string) => new Date(iso).toLocaleString("ar-IQ-u-nu-latn", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export function PlanSettingsReminder({ planId, protocolId, view, onSent }: { planId: number; protocolId: number | null; view: PlanSettingsGapsView; onSent: () => void }) {
   const { toast } = useToast();

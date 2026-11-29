@@ -102,7 +102,7 @@ export function RequestWithdrawalDialog({ reserve, branchId, book, balance, pend
           )}
           <label className="grid gap-1">الغرض — أين يذهب المبلغ؟
             <Textarea value={purpose} onChange={(e) => setPurpose(e.target.value)} maxLength={PURPOSE_MAX} rows={3}
-              placeholder={reserve === "materials" ? "مثلاً: مواد سيليكون من المورّد" : "مثلاً: رواتب شهر ١١"} data-testid="withdrawal-purpose" />
+              placeholder={reserve === "materials" ? "مثلاً: مواد سيليكون من المورّد" : "مثلاً: رواتب شهر 11"} data-testid="withdrawal-purpose" />
           </label>
         </div>
         <DialogFooter>

@@ -2,6 +2,7 @@
 // حالاتُ الوظيفة ومراحلُها بالعربية، وأشكالُ ما يرسله النموذجُ (مخطّطاتُ الأدوات) ومحلّلاتُها التي **تعيد التحقّق من كلّ شيء** —
 // فالمخطّطُ على السلك بلا حدودٍ رقمية (`STRICT_TOOLS` = false)، والحدودُ هنا وفي البوّابات (`physio_agent_gates.ts`).
 // ومَن يرى خطّةَ Opus المنتظرة (`planAccessFor`): المعتمِدُ كاملةً، وغيرُه سطراً واحداً «خطّة Opus بانتظار الاعتماد».
+import { digitText } from "./digits";
 import { arabicPluralCategory, type CountForms } from "./staff_greeting";
 import { canApproveProtocols, type ProtocolSessionLike, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
 import { canReadPlans, planVisibleTo } from "./physio_plans";
@@ -77,9 +78,9 @@ export function webHardCapFor(budget: number, mode: WebMode): number {
  *  (نافذةُ Opus مليونُ رمز، وكلُّ صفحةٍ تُفتح تبقى في المحادثة). */
 export const CONTEXT_SOFT_LIMIT_TOKENS = 650_000;
 
-/** الأرقامُ الهنديّة في نصوص Opus المعروضة (كلُّ اللوح بها، فلا يجتمع «٢» و«2» في سطرٍ واحد). */
-export const arDigits = (n: number | string): string => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
-/** المعدودُ بجمعه العربيّ وأرقامٍ هنديّة: «جلسة واحدة» · «جلستان» · «٣ جلسات» · «١٢ جلسةً» · «١٠٠ جلسة». */
+/** الأرقامُ في نصوص Bionic AI المعروضة — **لاتينية** بقرار المالك ٢٠٢٦-١١-٢٩ (`shared/digits.ts`)، فلا يجتمع «٢» و«2» في سطرٍ واحد. */
+export const arDigits = (n: number | string): string => digitText(n);
+/** المعدودُ بجمعه العربيّ وأرقامٍ لاتينية: «جلسة واحدة» · «جلستان» · «٣ جلسات» · «١٢ جلسةً» · «١٠٠ جلسة». */
 export function arCount(n: number, f: CountForms): string {
   const c = arabicPluralCategory(n);
   if (c === "one") return f.one;

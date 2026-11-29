@@ -63,7 +63,7 @@ async function main() {
   console.log("\n── ق. القواعدُ الصافية ──");
   same("ق.١ سطرُ الجرعة بالعربية: مجموعات × تكرار لكلّ جانب · ثبات · راحة · ملاحظة",
     doseLine({ sets: 3, reps: 8, holdSeconds: 10, restSeconds: 30, doseNote: "يومياً" }, true, "ar"),
-    "٣ × ٨ تكرار لكلّ جانب · ثبات ١٠ ث · راحة ٣٠ ث · يومياً");
+    "3 × 8 تكرار لكلّ جانب · ثبات 10 ث · راحة 30 ث · يومياً");
   same("ق.٢ وبالإنكليزية، والملاحظةُ الغائبة تقع على الأخرى",
     doseLine({ sets: 3, reps: 8, holdSeconds: null, restSeconds: null, doseNote: "يومياً", doseNoteEn: null }, false, "en"),
     "3 × 8 reps · يومياً");
@@ -81,7 +81,7 @@ async function main() {
   const good = { code: "x-ex", nameAr: "تمرين", nameEn: "Ex", kind: "strength", region: "hip", steps: "خطوة" };
   same("ق.٧ البطاقة: الخطواتُ إلزامية، والنوعُ والمنطقةُ من القائمة، والجرعةُ في حدودها",
     [typeof parseExerciseBody(good), parseExerciseBody({ ...good, steps: "" }), parseExerciseBody({ ...good, kind: "yoga" }), parseExerciseBody({ ...good, sets: 11 })],
-    ["object", "اكتب خطواتِ الأداء — سطرٌ لكلّ خطوة", "اختر نوعَ التمرين", "المجموعات من ١ إلى ١٠"]);
+    ["object", "اكتب خطواتِ الأداء — سطرٌ لكلّ خطوة", "اختر نوعَ التمرين", "المجموعات من 1 إلى 10"]);
   same("ق.٨ الصور: رمزٌ صالحٌ غيرُ مكرّر ووصفٌ لكلّ صورة",
     [normalizeImagePlans([{ key: "Bad Key", captionAr: "x" }]), normalizeImagePlans([{ key: "ab-1", captionAr: "x" }, { key: "ab-1", captionAr: "y" }]),
       normalizeImagePlans([{ key: "ab-1" }]), (normalizeImagePlans([{ key: "ab-1", captionEn: "x", search: "s" }]) as any).length],
@@ -199,7 +199,7 @@ async function main() {
     const brief = await call("GET", `/api/physio/protocols/${pid}/brief?lang=ar`, S.spec);
     same("ج.٧ الموجزُ يحمل المراحلَ وتمارينَها بسطر الجرعة",
       [brief.json?.protocol?.phases?.[0]?.name, brief.json?.protocol?.phases?.[0]?.exercises?.[0]?.dose],
-      ["الأولى", "٣ × ٦ تكرار"]);
+      ["الأولى", "3 × 6 تكرار"]);
 
     // ══ د — الأرشفة ══════════════════════════════════════════════════════════════════════
     console.log("\n── د. الأرشفة ──");

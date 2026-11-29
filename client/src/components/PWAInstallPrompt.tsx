@@ -205,7 +205,7 @@ export function PWAInstallPrompt() {
                 <p>على iPhone و iPad، الخطوات ثلاثة فقط:</p>
                 <ol className="space-y-3">
                   <li className="flex items-start gap-3">
-                    <span className="shrink-0 w-7 h-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-sm font-bold">١</span>
+                    <span className="shrink-0 w-7 h-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-sm font-bold">1</span>
                     <div className="flex-1">
                       اضغط زرّ المشاركة من شريط Safari السفلي.
                       <div className="mt-1 inline-flex items-center gap-1.5 rounded bg-muted px-2 py-1 text-xs">
@@ -215,13 +215,13 @@ export function PWAInstallPrompt() {
                     </div>
                   </li>
                   <li className="flex items-start gap-3">
-                    <span className="shrink-0 w-7 h-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-sm font-bold">٢</span>
+                    <span className="shrink-0 w-7 h-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-sm font-bold">2</span>
                     <div className="flex-1">
                       اختر <span className="font-medium">"إضافة إلى الشاشة الرئيسيّة"</span>.
                     </div>
                   </li>
                   <li className="flex items-start gap-3">
-                    <span className="shrink-0 w-7 h-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-sm font-bold">٣</span>
+                    <span className="shrink-0 w-7 h-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-sm font-bold">3</span>
                     <div className="flex-1">
                       اضغط <span className="font-medium">"إضافة"</span> في الأعلى لتأكيد التثبيت.
                     </div>

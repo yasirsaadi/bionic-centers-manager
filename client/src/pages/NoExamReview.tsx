@@ -56,7 +56,7 @@ export const fmtStamp = (iso: string | null) => {
   if (!iso) return "—";
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "—"
-    : d.toLocaleString("ar-IQ", { dateStyle: "medium", timeStyle: "short" });
+    : d.toLocaleString("ar-IQ-u-nu-latn", { dateStyle: "medium", timeStyle: "short" });
 };
 
 const SERVICE_LABELS: Record<string, string> = {

@@ -1,3 +1,4 @@
+import { protocolTitleBoth } from "@shared/medical_terms_en";
 // **نسخُ خطّة Opus المرقّمة في الواجهة** (ترحيل ٢٠٠، §4.hb ١٠.٢ — قرارُ المالك ٦: «كلُّ حفظٍ نسخةٌ بمَن ومتى ولماذا»).
 //
 //  • `PlanDiffView` — الفرقُ بين نسختين بالأقسام (الجرعة · الأجهزة · المراحل · التمارين · النصوص · المقاييس · المصادر · الممنوع)، وكلُّ تغييرٍ
@@ -261,7 +262,7 @@ export function VersionSnapshotView({ s }: { s: PlanSnapshot }) {
   const weeks = s.totalSessions && s.sessionsPerWeek ? Math.ceil(s.totalSessions / s.sessionsPerWeek) : null;
   return (
     <div className="space-y-3 min-w-0" data-testid="version-snapshot">
-      <div className="text-sm font-semibold" dir="auto">{s.titleAr}</div>
+      <div className="text-sm font-semibold" dir="auto">{protocolTitleBoth(s.titleAr, s.titleEn)}</div>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <Fact label="الجلسات" value={`${s.totalSessions ? arCount(s.totalSessions, COUNT_FORMS.session) : "—"}${s.sessionsPerWeek ? `، ${ar(s.sessionsPerWeek)} في الأسبوع` : ""}${weeks ? `، نحو ${arCount(weeks, COUNT_FORMS.week)}` : ""}`} />
         <Fact label="مدّة الجلسة" value={s.sessionMinutes ? arCount(s.sessionMinutes, COUNT_FORMS.minute) : "—"} />

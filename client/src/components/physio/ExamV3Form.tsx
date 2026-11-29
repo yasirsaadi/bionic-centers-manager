@@ -7,6 +7,7 @@
 //   ٤. **تفاصيلُ اختيارية** مطويّة — ما يحتاجه Bionic AI قبل الخطّة أوّلاً، ثمّ خاناتُ الوحدة وبقيّةُ النواة.
 // والقراءةُ (بلا `onChange`): التشخيصُ، وورقةُ السلامة، وما مُلئ وحده، و«نعم» بالأحمر، و«باقي العلامات: لا»، ومَن أضاف الخانةَ بجوابٍ لـ Bionic AI.
 // والقواعدُ كلُّها من `shared/physio_exam_v2.ts` — والخادمُ يحكم.
+import { MedicalTerm } from "@/components/MedicalTerm";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, Siren, ChevronDown, Sparkles, Check, X } from "lucide-react";
 import {
@@ -19,7 +20,7 @@ import { PT_SENSATION, sensationNeedsRegions } from "@shared/physio_initial_asse
 import { otherGroupTextConflicts, textSafetyHitsOf } from "@shared/physio_exam_text_safety";
 import { arDigits } from "@shared/physio_exercises";
 import { cn } from "@/lib/utils";
-import { Card, FieldBox, FieldInput, segBtn } from "@/components/physio/ExamFields";
+import { Card, FieldBox, FieldInput, segBtn, fieldLabel, RedFlagQuestion } from "@/components/physio/ExamFields";
 import type { ExamFormProps } from "@/components/physio/ExamV2Form";
 
 const CORE = coreFieldsFor("v3");
@@ -160,7 +161,7 @@ export function ExamV3Form({
     const id = key.replace(".", "-");
     const src = <SourceMark a={value} k={key} tid={tid(`src-${id}`)} />;
     return (
-      <FieldBox key={key} label={f.ar} required={edit && (opts.required ?? fieldRequired(f, ctx))} missing={miss(key)} asked={isAsked(key)} testId={tid(id)} inline={opts.inline ?? true}
+      <FieldBox key={key} label={fieldLabel(f)} required={edit && (opts.required ?? fieldRequired(f, ctx))} missing={miss(key)} asked={isAsked(key)} testId={tid(id)} inline={opts.inline ?? true}
         hint={opts.hint || value.fieldSources?.[key] ? <>{opts.hint}{opts.hint && value.fieldSources?.[key] ? " · " : ""}{src}</> : undefined}>
         <FieldInput f={f} value={v} onChange={edit ? (x) => setKey(key, x) : undefined} testId={tid(`${id}-in`)} />
       </FieldBox>
@@ -247,12 +248,12 @@ export function ExamV3Form({
             a === "yes" && "bg-red-50/60", !a && isAsked(`redFlags.${q.key}`) && "bg-violet-50 ring-2 ring-violet-400 rounded-md px-1")} data-testid={tid(`rf-${q.key}`)} data-missing={miss(`redFlags.${q.key}`) ? "1" : undefined} data-answer={a ?? ""}>
             <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-red-600" checked={a === "yes"}
               onChange={(e) => setFlag(q.key, e.target.checked ? "yes" : bulkUsed && requiredKeys.has(q.key) ? "no" : null)} data-testid={tid(`rf-${q.key}-yes`)} />
-            <span className="text-sm text-slate-800 min-w-0 flex-1">{q.questionAr}</span>
+            <RedFlagQuestion flagKey={q.key} questionAr={q.questionAr} className="text-sm text-slate-800 flex-1" />
             {a === "no" && <span className="shrink-0 text-xs font-semibold text-emerald-700 inline-flex items-center gap-0.5" data-testid={tid(`rf-${q.key}-isno`)}><Check className="w-3.5 h-3.5" />لا</span>}
           </label>
         ) : (
           <div className="flex items-start justify-between gap-2 border-b border-slate-100 py-1.5" data-testid={tid(`rf-${q.key}`)}>
-            <span className="text-sm text-slate-800 min-w-0">{q.questionAr}</span><span className="text-sm font-bold text-red-700 shrink-0">نعم</span>
+            <RedFlagQuestion flagKey={q.key} questionAr={q.questionAr} className="text-sm text-slate-800" /><span className="text-sm font-bold text-red-700 shrink-0">نعم</span>
           </div>
         )}
         {h && (
@@ -331,7 +332,7 @@ export function ExamV3Form({
                   <button key={o.code} type="button" aria-pressed={on} className={cn(segBtn(on), "text-xs leading-5 px-2 py-0.5 inline-flex items-center gap-1", o.code === V3_OTHER_GROUP && "border-dashed")}
                     title={on ? "اضغطها ثانيةً لإلغاء الاختيار" : undefined}
                     onClick={() => setCore("group", on ? null : o.code)} data-testid={tid(`core-group-in-${o.code}`)}>
-                    {o.ar}{on && <X className="w-3 h-3 shrink-0" aria-label="إلغاء الاختيار" />}
+                    {o.code === V3_OTHER_GROUP ? o.ar : <MedicalTerm ar={o.ar} en={o.en} inline />}{on && <X className="w-3 h-3 shrink-0" aria-label="إلغاء الاختيار" />}
                   </button>
                 );
               })}

@@ -488,7 +488,7 @@ export function NewServiceModal({
                       )}
 
                       <div className="text-sm font-mono text-muted-foreground">
-                        {entry.cost.toLocaleString()}
+                        {entry.cost.toLocaleString("en-US")}
                       </div>
 
                       {treatmentEntries.length > 1 && isAdmin && (
@@ -613,15 +613,15 @@ export function NewServiceModal({
             <div className="bg-slate-50 p-3 rounded-lg text-sm">
               <div className="flex justify-between gap-2 text-amber-700 font-semibold mb-1">
                 <span>المتبقّي على المريض من هذه الخدمة</span>
-                <span className="font-mono">{remainingAfter.toLocaleString()} {t.patientDetails.currency}</span>
+                <span className="font-mono">{remainingAfter.toLocaleString("en-US")} {t.patientDetails.currency}</span>
               </div>
               <div className="flex justify-between gap-2 text-muted-foreground">
                 <span>{t.modals.currentTotalCost}</span>
-                <span className="font-mono">{currentTotalCost.toLocaleString()} {t.patientDetails.currency}</span>
+                <span className="font-mono">{currentTotalCost.toLocaleString("en-US")} {t.patientDetails.currency}</span>
               </div>
               <div className="flex justify-between gap-2 font-semibold text-primary mt-1">
                 <span>{t.modals.newTotalCost}</span>
-                <span className="font-mono">{newTotal.toLocaleString()} {t.patientDetails.currency}</span>
+                <span className="font-mono">{newTotal.toLocaleString("en-US")} {t.patientDetails.currency}</span>
               </div>
             </div>
 

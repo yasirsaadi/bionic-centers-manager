@@ -12,6 +12,15 @@
 
 import { hasRole } from "./user_roles";
 
+/** **نصوصُ النسبة المخزَّنة بحرفها القديم** (§4.hg): تدخل بصمةَ ورقة الدفتر المطبوعة (`sheetFingerprint`) وتُكتب في الصفّ،
+ *  فتبقى «٪» كما طُبعت — وإلّا عُلّمت كلُّ ورقةٍ قبل يوم القطع «عُدّلت بعد الطباعة» وما تغيّر فيها شيء. والعرضُ يحوّلها
+ *  إلى «%» في ردّ الخادم (`installEnglishDigitsJson`). */
+export const LEGACY_PCT_SIGN = "٪"; // keep-arabic-digits: بصمةُ ما طُبع
+export const drRatioAutoNote = (pct: number | string | null) => `عزل — ${pct}${LEGACY_PCT_SIGN} من وارد اليوم`;
+export const drRatioEntryNote = (pct: number | string | null) => `نسبة الدكتور ${pct}${LEGACY_PCT_SIGN} من وارد اليوم`;
+export const hospitalRatioManualNote = (pct: number | string | null) => `نسبة المستشفى ${pct}${LEGACY_PCT_SIGN} من وارد اليوم`;
+export const hospitalRatioAutoNote = (pct: number | string | null) => `نسبة مستشفى العين ${pct}${LEGACY_PCT_SIGN} من وارد اليوم — تُعزل تلقائياً`;
+
 export type CashBook = "devices" | "physio";
 export const CASH_BOOKS: readonly CashBook[] = ["devices", "physio"];
 export const CASH_BOOK_LABELS: Record<CashBook, string> = {
@@ -131,7 +140,7 @@ export const INCOME_OTHER_LABEL = "وارد آخر";
  */
 export const DR_BOX_WITHDRAWAL_CATEGORY = "branch_withdrawal";
 export const DR_BOX_WITHDRAWAL_LABEL = "سحب من قاصة الدكتور";
-export const DR_BOX_WITHDRAWAL_NOTE_ERROR = "اكتب ما هو السحب في الملاحظات — مثلاً: رواتب شهر ٩";
+export const DR_BOX_WITHDRAWAL_NOTE_ERROR = "اكتب ما هو السحب في الملاحظات — مثلاً: رواتب شهر 9";
 
 /** فئتا المصروف للنسبتين — `shrine_percentage` قائمةٌ أصلاً في فئات المصاريف («نسبة العتبة»). */
 export const HOSPITAL_RATIO_CATEGORY = "hospital_percentage";

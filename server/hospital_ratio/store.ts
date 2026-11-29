@@ -13,7 +13,7 @@ import { payments, patients, patientCases, expenses, cashBookEntries, patientRef
 import { activePatientDrizzle } from "../patients/active_patient";
 import { baghdadDayBounds } from "../storage";
 import { createJournalForExpense, reverseJournalForSource } from "../accounting/auto_journal";
-import { BOOK_EXPENSE_SECTION, HOSPITAL_RATIO_CATEGORY, branchCashConfig, type BranchCashConfig, type CashBook } from "@shared/cash_book";
+import { BOOK_EXPENSE_SECTION, HOSPITAL_RATIO_CATEGORY, hospitalRatioAutoNote, branchCashConfig, type BranchCashConfig, type CashBook } from "@shared/cash_book";
 import {
   HOSPITAL_AUTO_START, hospitalAutoApplies, hospitalBox, hospitalSeries, type HospitalDayInput, type HospitalDayRow,
 } from "@shared/hospital_ratio";
@@ -132,7 +132,7 @@ async function reconcileBranchNow(branchId: number, today: string): Promise<numb
           await tx.execute(sql`DELETE FROM expenses WHERE id = ${x.id}`);
           changed.push({ id: x.id, kind: "delete" });
         }
-        const description = `نسبة مستشفى العين ${cfg.hospitalRatioPct}٪ من وارد اليوم — تُعزل تلقائياً`;
+        const description = hospitalRatioAutoNote(cfg.hospitalRatioPct);
         if (amount <= 0) {
           if (first) {
             await tx.execute(sql`DELETE FROM expenses WHERE id = ${first.id}`);

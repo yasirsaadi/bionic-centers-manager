@@ -52,7 +52,7 @@ export function ProtocolMeasuresSection({ protocolId, measures, status, approved
       </div>
       <p className="text-[11px] text-muted-foreground">
         {en ? "Recorded at every reassessment of a plan built on this protocol — with pain (0–10) and plan-goal attainment for every patient."
-          : "تُسجَّل في كلّ تقييمٍ لخطّةٍ مبنيّةٍ على هذا البروتوكول — ومعها لكلّ مريض: الألمُ ٠–١٠ وتحقّقُ أهداف خطّته."}
+          : "تُسجَّل في كلّ تقييمٍ لخطّةٍ مبنيّةٍ على هذا البروتوكول — ومعها لكلّ مريض: الألمُ 0–10 وتحقّقُ أهداف خطّته."}
       </p>
       <div className="overflow-x-auto rounded-md border">
         <table className="w-full text-sm">

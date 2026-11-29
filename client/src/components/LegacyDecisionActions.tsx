@@ -214,7 +214,7 @@ export function LegacyDecisionActions({
                   needsFirstPrice ? "السعر الأصلي" : null,
                   needsExpert ? "الخبير المسؤول" : null,
                 ].filter(Boolean).join(" و")}.</>
-                : <>السعر المعتمد: <b>{(followup.approvedPrice ?? 0).toLocaleString()} د.ع</b>.</>}
+                : <>السعر المعتمد: <b>{(followup.approvedPrice ?? 0).toLocaleString("en-US")} د.ع</b>.</>}
               {" "}يُفتح أمر التصنيع وتُقيَّد الكلفة على حساب المريض في الحال.
             </p>
 

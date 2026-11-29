@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import { toEnglishDigits } from "@shared/digits";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import cron from "node-cron";
 import { db } from "./db";
@@ -84,9 +85,10 @@ function formatDate(date: Date | null): string {
   }).format(date);
 }
 
-function escapeCSV(value: string | number | null | undefined): string {
+export function escapeCSV(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";
-  const str = String(value);
+  //  الأرقامُ لاتينية في الملفّ (§4.hg) — ولو كُتبت في القاعدة هنديّة.
+  const str = toEnglishDigits(String(value));
   if (str.includes(",") || str.includes('"') || str.includes("\n")) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -153,7 +155,7 @@ async function generatePatientCSV(filter: BackupFilter = { type: "all" }): Promi
     const todayStart = new Date(todayStr + "T00:00:00Z");
     const todayStartUTC = new Date(todayStart.getTime() - baghdadOffset);
     const todayEndUTC = new Date(todayStartUTC.getTime() + 24 * 60 * 60 * 1000);
-    const dateFormatted = new Intl.DateTimeFormat("ar-IQ", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Baghdad" }).format(baghdadNow);
+    const dateFormatted = new Intl.DateTimeFormat("ar-IQ-u-nu-latn", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Baghdad" }).format(baghdadNow);
 
     if (filter.type === "today") {
       allPatients = allPatients.filter(p => {
@@ -231,19 +233,19 @@ async function sendBackupEmail(filter: BackupFilter = { type: "all" }): Promise<
     await transporter.sendMail({
       from: gmailUser,
       to: BACKUP_EMAIL,
-      subject: `نسخة احتياطية - ${filterDescription} - ${baghdadDate}`,
-      html: `
+      subject: toEnglishDigits(`نسخة احتياطية - ${filterDescription} - ${baghdadDate}`),
+      html: toEnglishDigits(`
         <div dir="rtl" style="font-family: Arial, sans-serif;">
           <h2>نسخة احتياطية</h2>
           <p>مرفق ملف CSV يحتوي على بيانات المرضى.</p>
           <p><strong>الفلتر:</strong> ${filterDescription}</p>
           <p><strong>عدد المرضى:</strong> ${count}</p>
           <p><strong>تاريخ النسخة:</strong> ${baghdadDate}</p>
-          <p><strong>الوقت:</strong> ${new Intl.DateTimeFormat("ar-IQ", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Baghdad" }).format(now)}</p>
+          <p><strong>الوقت:</strong> ${new Intl.DateTimeFormat("ar-IQ-u-nu-latn", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Baghdad" }).format(now)}</p>
           <hr>
           <p style="color: #666; font-size: 12px;">هذه رسالة تلقائية من نظام إدارة مراكز الدكتور ياسر الساعدي</p>
         </div>
-      `,
+      `),
       attachments: [{
         filename: `patients_backup_${baghdadDate}.csv`,
         content: csvContent,
@@ -353,7 +355,7 @@ export async function getNightlyReportData(): Promise<NightlyReportData> {
 }
 
 function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat("ar-IQ").format(amount) + " د.ع";
+  return new Intl.NumberFormat("ar-IQ-u-nu-latn").format(amount) + " د.ع";
 }
 
 async function generateNightlyReportHTML(): Promise<string> {
@@ -370,7 +372,7 @@ async function generateNightlyReportHTML(): Promise<string> {
         <td style="padding:8px 12px;border:1px solid #ddd;text-align:center">${b.physiotherapy}</td>
       </tr>`).join("");
 
-  const timeStr = new Intl.DateTimeFormat("ar-IQ", {
+  const timeStr = new Intl.DateTimeFormat("ar-IQ-u-nu-latn", {
     hour: "2-digit", minute: "2-digit", timeZone: "Asia/Baghdad",
   }).format(now);
 
@@ -426,8 +428,8 @@ async function sendNightlyReport(): Promise<void> {
     await transporter.sendMail({
       from: gmailUser,
       to: BACKUP_EMAIL,
-      subject: `التقرير الليلي - ${baghdadDate}`,
-      html,
+      subject: toEnglishDigits(`التقرير الليلي - ${baghdadDate}`),
+      html: toEnglishDigits(html),
     });
 
     console.log(`[Report] Nightly report sent for ${baghdadDate}`);

@@ -74,7 +74,7 @@ export function PatientWorkOrderCard({ patientId }: { patientId: number }) {
   if (isExpert || !orders || orders.length === 0) return null;
 
   const fmtD = (iso: string | null) =>
-    iso ? new Date(iso).toLocaleDateString("ar-IQ", { year: "numeric", month: "short", day: "numeric" }) : "—";
+    iso ? new Date(iso).toLocaleDateString("ar-IQ-u-nu-latn", { year: "numeric", month: "short", day: "numeric" }) : "—";
 
   return (
     //  مرساةُ «فتح العملية الحالية» حين يوجد أمرُ تصنيع — وصفحةُ الأمر

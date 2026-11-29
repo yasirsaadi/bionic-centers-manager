@@ -9,6 +9,7 @@
 //    وما يحسبه الخادمُ لا يُقرأ من الجسم أبداً (الوضعُ والبروتوكولُ والممنوعُ ونصوصُ البروتوكول والبطاقات والأسماءُ و`basis`).
 //  • `snapshotFromAmendDelta` / `snapshotFromAmendFull` — تعديلُ Opus: في المكتبة **فرقٌ** على مراحل النسخة النافذة، وخارجَها الخطّةُ كاملة.
 //  • `diffSnapshots` / `diffSummaryAr` — الفرقُ بين نسختين بالأقسام، وكلُّ تغييرٍ بمن أحدثه (البوّابات · Opus · المعتمِد).
+import { toEnglishDigits } from "./digits";
 import { btlLineText, rescalePhaseRanges, type BtlLine, type GateProtocolDevice } from "./physio_agent_gates";
 import { btlModelById } from "./btl_devices";
 import { arCount, arDigits, normalizeSourceUrl, type AgentSource, type PlanMeasure, type SubmittedPlan } from "./physio_agent";
@@ -132,7 +133,8 @@ export function snapshotContent(s: PlanSnapshot): Omit<PlanSnapshot, "basis" | "
   const { basis: _b, removed: _r, ...rest } = s;
   return rest;
 }
-export const sameContent = (a: PlanSnapshot, b: PlanSnapshot): boolean => canonicalJson(snapshotContent(a)) === canonicalJson(snapshotContent(b));
+//  المقارنةُ لا ترى فرقَ «٣» و«3» (قرارُ المالك ٢٠٢٦-١١-٢٩): ما خُزّن بأرقامٍ هنديّة يصل الشاشةَ لاتينياً ويعود منها كذلك — فليس تغييراً. والبصمةُ كما هي.
+export const sameContent = (a: PlanSnapshot, b: PlanSnapshot): boolean => toEnglishDigits(canonicalJson(snapshotContent(a))) === toEnglishDigits(canonicalJson(snapshotContent(b)));
 export const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
 // ══ جسمُ «تعديل الخطّة» ════════════════════════════════════════════════════════════════════════════════
@@ -182,7 +184,7 @@ export function parsePlanEdit(raw: unknown): { ok: true; value: PlanEdit } | { o
   if (!isObj(raw)) return bad("جسمُ التعديل غيرُ صالح");
   let e = keysOk(raw, EDIT_KEYS, "التعديل"); if (e) return bad(e);
   const totalSessions = int(raw.totalSessions, 1, 300), sessionsPerWeek = int(raw.sessionsPerWeek, 1, 14), sessionMinutes = int(raw.sessionMinutes, 5, 240);
-  if (totalSessions === undefined || sessionsPerWeek === undefined || sessionMinutes === undefined) return bad("الجرعة: العددُ ١–٣٠٠، وجلساتُ الأسبوع ١–١٤، والدقائقُ ٥–٢٤٠");
+  if (totalSessions === undefined || sessionsPerWeek === undefined || sessionMinutes === undefined) return bad("الجرعة: العددُ 1–300، وجلساتُ الأسبوع 1–14، والدقائقُ 5–240");
   const startingPhase = int(raw.startingPhase, 1, 100);
   if (startingPhase === undefined || startingPhase === null) return bad("مرحلةُ البدء رقمٌ صحيح");
   if (!Array.isArray(raw.devices) || raw.devices.length > 40) return bad("قائمةُ الأجهزة غيرُ صالحة");
@@ -524,7 +526,7 @@ export function diffSnapshots(a: PlanSnapshot, b: PlanSnapshot, gateLog: readonl
   const gateTargets = gateLog.filter((g) => g.target && g.kind !== "info" && g.kind !== "warning").map((g) => String(g.target));
   const who = (target: string): ChangeBy => (gateTargets.some((g) => g === target || g.startsWith(`${target}:`) || target.startsWith(`${g}:`)) ? "gate" : by);
   const add = (sec: DiffSection, c: Omit<Change, "by">) => { const l = out.get(sec) ?? []; l.push({ ...c, by: who(c.target) }); out.set(sec, l); };
-  const eq = (x: unknown, y: unknown) => canonicalJson(x) === canonicalJson(y);
+  const eq = (x: unknown, y: unknown) => toEnglishDigits(canonicalJson(x)) === toEnglishDigits(canonicalJson(y));
   //  **كلُّ حقلٍ محفوظ له مكانٌ في الفرق** (مراجعةُ Codex على #775): ما لا يقارنه سطرٌ مسمّى أدناه يقارنه هذا بحقله — فلا يُحفظ ما لم يُرَ.
   const rest = (sec: DiffSection, target: string, prefix: string, x: Record<string, unknown>, y: Record<string, unknown>, handled: readonly string[]) => {
     for (const k of Array.from(new Set([...Object.keys(x), ...Object.keys(y)])).sort()) {

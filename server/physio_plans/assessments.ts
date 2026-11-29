@@ -112,7 +112,7 @@ export async function dueList(p: { branchIds: number[] | null; createdBy: number
   if (p.branchIds) conds.push(p.branchIds.length ? inArray(physioPlans.branchId, p.branchIds) : sql`false`);
   if (p.createdBy) conds.push(eq(physioPlans.createdBy, p.createdBy));
   const rows = await db.select({
-    planId: physioPlans.id, titleAr: physioPlans.titleAr, branchId: physioPlans.branchId, branchName: branches.name,
+    planId: physioPlans.id, titleAr: physioPlans.titleAr, titleEn: physioPlans.titleEn, branchId: physioPlans.branchId, branchName: branches.name,
     patientId: patients.id, patientName: patients.name, patientCode: patients.patientCode,
     createdBy: physioPlans.createdBy, createdByName: physioPlans.createdByName, decidedAt: physioPlans.decidedAt, durationWeeks: physioPlans.durationWeeks,
     totalSessions: physioPlans.totalSessions, sessionsPerWeek: physioPlans.sessionsPerWeek,

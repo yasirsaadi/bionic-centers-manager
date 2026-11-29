@@ -46,7 +46,7 @@ function DashboardContent() {
   const privacy = useDashboardPrivacy(isAdmin ? branchSession?.userId : null);
   const hide = privacy.hidden;
   const num = (v: number) => masked(hide, v);
-  const money = (v: number) => masked(hide, v.toLocaleString(), t.dashboard.currencyIQD);
+  const money = (v: number) => masked(hide, v.toLocaleString("en-US"), t.dashboard.currencyIQD);
   
   const todayISO = useMemo(() => {
     const now = new Date();

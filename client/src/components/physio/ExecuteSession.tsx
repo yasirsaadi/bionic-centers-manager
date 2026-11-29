@@ -1,3 +1,4 @@
+import { protocolTitleBoth } from "@shared/medical_terms_en";
 // **«إنهاء الجلسة»** (§4.cn — المرحلةُ الرابعة): المعالجُ يسجّل ما نُفّذ من الخطّة المعتمَدة بنداً بنداً — نُفّذ أم لا، والدقائقُ الفعلية،
 // وسببُ ما لم يُنفَّذ — و«ملاحظة للأخصائيّ». لا يضيف جهازاً ولا يحذف بنداً. والحفظُ يكتب زيارةَ الجلسة (تُخصم من المدفوعة).
 import { useEffect, useState } from "react";
@@ -26,7 +27,7 @@ interface PlanDevice {
   everyDays?: number | null; times?: number | null;
 }
 interface PlanLite {
-  id: number; patientId: number; titleAr: string; devices: PlanDevice[]; patient?: { name: string; code: string | null } | null;
+  id: number; patientId: number; titleAr: string; titleEn?: string | null; devices: PlanDevice[]; patient?: { name: string; code: string | null } | null;
   /** دورُ المساعد في هذه الجلسة (ترحيل ١٢٢) — يحسبه الخادمُ بالقاعدة نفسِها التي يحكم بها الحفظ. */
   rotation?: { sessionsSoFar: number; turnDeviceId: number | null };
   /** §4.dn — أيّامُ تنفيذ كلّ بندٍ دوريّ؛ منها يُحسب هل حان موعدُه بتاريخ الجلسة — بالقاعدة نفسِها التي يحكم بها الحفظ. */
@@ -209,7 +210,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
         <DialogHeader><DialogTitle>تنفيذ جلسة</DialogTitle></DialogHeader>
         {q.isLoading || !q.data ? <div className="text-sm text-muted-foreground">جارٍ التحميل…</div> : (
           <div className="space-y-3">
-            <div className="text-sm"><b>{q.data.patient?.name}</b>{q.data.patient?.code ? ` (${q.data.patient.code})` : ""} — {q.data.titleAr}</div>
+            <div className="text-sm"><b>{q.data.patient?.name}</b>{q.data.patient?.code ? ` (${q.data.patient.code})` : ""} — {protocolTitleBoth(q.data.titleAr, q.data.titleEn)}</div>
             {q.data.origin === "opus" && shownVersion !== null && (
               <p className="text-[11px] text-violet-900 m-0" data-testid="exec-plan-version">تُنفَّذ على النسخة {arDigits(shownVersion)} من الخطّة.</p>
             )}
@@ -476,7 +477,7 @@ export function PlanSessionsHistory({ planId }: { planId: number }) {
 // ══ ما اختلف عن الخطّة — لكاتبي الخطط (آخر ثلاثين يوماً) ═══════════════════════════════════════════════════
 interface DeviationRow {
   id: number; planId: number; sessionDate: string; executedByName: string | null; noteToSpecialist: string | null;
-  patientName: string; patientCode: string | null; titleAr: string; branchName: string | null;
+  patientName: string; patientCode: string | null; titleAr: string; titleEn?: string | null; branchName: string | null;
   differences: { done: boolean; minutes: number | null; plannedMinutes: number | null; note: string | null; nameAr: string; kind?: "exercise" | "missing_part" }[];
 }
 
@@ -495,7 +496,7 @@ export function DeviationsList() {
         <Link key={r.id} href={`/physio/plans/${r.planId}`} className="block rounded-lg border bg-white px-3 py-2.5 hover:border-primary/40 hover:bg-slate-50" data-testid={`deviation-row-${r.id}`}>
           <div className="flex items-center gap-2 flex-wrap text-sm">
             <span className="font-semibold">{r.patientName}{r.patientCode ? ` (${r.patientCode})` : ""}</span>
-            <span>— {r.titleAr}</span>
+            <span>— {protocolTitleBoth(r.titleAr, r.titleEn)}</span>
           </div>
           <div className="text-[11px] text-muted-foreground">{r.sessionDate} · {r.branchName ?? "—"} · نفّذها {r.executedByName ?? "—"}</div>
           <ul className="mt-1 text-sm">

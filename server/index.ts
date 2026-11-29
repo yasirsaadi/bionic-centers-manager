@@ -15,6 +15,7 @@ import { startInstallmentReminders } from "./installments/reminders";
 import { startHospitalRatioReconcile } from "./hospital_ratio/scheduler";
 import { installJsonParsers } from "./json_body";
 import { installAiBrandJson } from "./ai_brand_json";
+import { installEnglishDigitsJson } from "./english_digits_json";
 
 // Resilience: a single failing request must NEVER take down the whole service.
 // In Express, an async handler that rejects (or any stray promise rejection)
@@ -65,6 +66,8 @@ app.use(express.urlencoded({ extended: false }));
 
 //  «Bionic AI» لا «Opus» في كلّ ردّ — والمخزَّنُ بالاسم القديم يُبدَّل عند العرض وحده (`server/ai_brand_json.ts`).
 installAiBrandJson(app);
+//  أرقامٌ إنكليزية في كلّ ردّ (قرارُ المالك ٢٠٢٦-١١-٢٩) — والمخزَّنُ كما هو (`server/english_digits_json.ts`).
+installEnglishDigitsJson(app);
 
 export function log(message: string, source = "express") {
   const formattedTime = new Date().toLocaleTimeString("en-US", {

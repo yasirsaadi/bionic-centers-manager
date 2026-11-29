@@ -71,8 +71,8 @@ export function HospitalBox({ box, branchId, isAdmin, canWrite, canRequest, pend
           <History className="w-4 h-4 mr-auto text-teal-700 shrink-0" />
         </div>
         {/*  الأسطرُ تُجمع إلى «مجموع اليوم»: حين يكون خصمٌ يُعرض عُشرُ الوارد قبله، ثمّ الخصمُ، ثمّ ما يُؤجَّل. */}
-        {physio && <Row label={`عزل العلاج الطبيعي (${box.pct}٪)`} value={adjusted ? physio.gross : physio.amount} testid="hospital-physio" />}
-        {devices && <Row label={`عزل الأطراف والمساند (${box.pct}٪)`} value={adjusted ? devices.gross : devices.amount} testid="hospital-devices" />}
+        {physio && <Row label={`عزل العلاج الطبيعي (${box.pct}%)`} value={adjusted ? physio.gross : physio.amount} testid="hospital-physio" />}
+        {devices && <Row label={`عزل الأطراف والمساند (${box.pct}%)`} value={adjusted ? devices.gross : devices.amount} testid="hospital-devices" />}
         {box.deductionToday > 0 && <Row label="خصمُ استرجاع (بقرارك)" value={-box.deductionToday} danger testid="hospital-deduction" />}
         {box.carriedToday > 0 && <Row label="خصمٌ مؤجَّل من أيّامٍ قبله" value={-box.carriedToday} danger testid="hospital-carried" />}
         {box.deferred > 0 && <Row label="ما زاد من الخصم — يُؤجَّل إلى الغد" value={box.deferred} testid="hospital-deferred-line" />}

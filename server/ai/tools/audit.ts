@@ -265,9 +265,9 @@ export async function financialAudit(params: { branchId: number | undefined; sta
       : { code: "book_negative", label: `متبقّي القاصة لم ينزل تحت الصفر — ${where}`, status: "ok", detail: `أدنى متبقٍّ ${money(x.lowest?.remaining ?? x.endRemaining)}` });
     if (x.hospitalRatioPct) {
       checks.push(x.hospitalMismatches.length
-        ? { code: "hospital_ratio", label: `نسبة المستشفى المسجَّلة = ${x.hospitalRatioPct}٪ من وارد كلّ يوم — ${where}`, status: "warn",
+        ? { code: "hospital_ratio", label: `نسبة المستشفى المسجَّلة = ${x.hospitalRatioPct}% من وارد كلّ يوم — ${where}`, status: "warn",
             detail: `${x.hospitalMismatches.length} يوماً لا تطابق` }
-        : { code: "hospital_ratio", label: `نسبة المستشفى المسجَّلة = ${x.hospitalRatioPct}٪ من وارد كلّ يوم — ${where}`, status: "ok", detail: "كلُّ الأيام مطابقة" });
+        : { code: "hospital_ratio", label: `نسبة المستشفى المسجَّلة = ${x.hospitalRatioPct}% من وارد كلّ يوم — ${where}`, status: "ok", detail: "كلُّ الأيام مطابقة" });
     }
   }
   checks.push(duplicates.length

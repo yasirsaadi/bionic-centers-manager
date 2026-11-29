@@ -35,7 +35,7 @@ interface CommunicationState { activeContacts: ActiveContact[] }
 function formatDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("ar-IQ", { year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Baghdad" });
+  return d.toLocaleDateString("ar-IQ-u-nu-latn", { year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Baghdad" });
 }
 
 export default function PatientCommunicationCard({ patientId, enabled, hasPhone = true, isAdmin = false }: PatientCommunicationCardProps) {

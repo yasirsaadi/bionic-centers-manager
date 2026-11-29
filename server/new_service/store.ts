@@ -303,7 +303,7 @@ export async function executeNewService(params: {
           treatmentType: entry.treatmentType,
           details: "خدمة جديدة",
           notes: `${serviceLabel} - ${entry.treatmentType} (${entry.sessionCount} جلسة)`
-            + ` (تكلفة: ${entry.cost.toLocaleString()} د.ع)${notes ? ` - ${notes}` : ""}`,
+            + ` (تكلفة: ${entry.cost.toLocaleString("en-US")} د.ع)${notes ? ` - ${notes}` : ""}`,
         } as any, tx);
 
         //  ══ **الجلسةُ تُسجَّل ولو كان نصيبُها من المال صفراً** ═══════════
@@ -350,7 +350,7 @@ export async function executeNewService(params: {
         treatmentType: params.paymentTreatmentType || null,
         details: "خدمة جديدة",
         notes: `${serviceLabel}${sc ? ` (${sc} جلسة)` : ""}`
-          + ` (تكلفة: ${serviceCost.toLocaleString()} د.ع)${notes ? ` - ${notes}` : ""}`,
+          + ` (تكلفة: ${serviceCost.toLocaleString("en-US")} د.ع)${notes ? ` - ${notes}` : ""}`,
       } as any, tx);
 
       // Record ONLY the amount actually paid now (may be partial or zero).
@@ -380,7 +380,7 @@ export async function executeNewService(params: {
       branchId: opBranchId ?? patient.branchId,
       ipAddress: params.audit?.ipAddress ?? null,
       userAgent: params.audit?.userAgent ?? null,
-      notes: `خدمة جديدة (${serviceLabel}) بكلفة ${serviceCost.toLocaleString()} د.ع`
+      notes: `خدمة جديدة (${serviceLabel}) بكلفة ${serviceCost.toLocaleString("en-US")} د.ع`
         + `${isFree ? " — مجّانية (تبرع معتمد)" : ""}`
         + `${openedPhysioCase ? " — وفُتحت حالة علاج طبيعي للمريض" : ""}`
         + `${reopenedPhysioCase ? " — وأُعيد فتح حالة العلاج الطبيعي المغلقة" : ""}`,

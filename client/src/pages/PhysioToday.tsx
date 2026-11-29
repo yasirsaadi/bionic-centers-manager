@@ -1,3 +1,4 @@
+import { protocolTitleBoth } from "@shared/medical_terms_en";
 // **جلساتُ اليوم** (§4.cn — المرحلةُ الرابعة): الخططُ المعتمَدة في فرع المعالج، المسنَدةُ إليه أوّلاً — وأيُّ منفّذٍ من القسم في الفرع
 // يستطيع تنفيذ الخطّة اليدوية (قرارُ المالك: المسنَدُ افتراضيٌّ لا حصر). «تنفيذ» تفتح «إنهاء الجلسة»، و«سُجّلت اليوم» تمنع التكرارَ سهواً لا قسراً.
 // **وخطّةُ Bionic AI** (§4.hc — قرارُ المالك ٧): كلُّ جزءٍ لمُسنَده أو بديله المعتمَد — رقائقُ الأجزاء بمَن يسجّلها وما سُجّل اليوم، و«إكمال الجلسة»
@@ -23,7 +24,7 @@ import { AI_BRAND } from "@shared/ai_brand";
 
 interface TodayPart { part: PlanPart; required: boolean; holderName: string | null; holderEligible: boolean; recordedToday: { byName: string | null; at: string | null } | null }
 interface TodayRow {
-  planId: number; titleAr: string; branchId: number; branchName: string | null; patientId: number; patientName: string; patientCode: string | null;
+  planId: number; titleAr: string; titleEn?: string | null; branchId: number; branchName: string | null; patientId: number; patientName: string; patientCode: string | null;
   assignedToMe: boolean; assignees: string[]; doneToday: boolean; lastSession: string | null; sessionCount: number;
   origin?: string | null; readOnly?: boolean;
   /** §4.hc — خطّةُ Bionic AI وحدها. */
@@ -90,7 +91,7 @@ export default function PhysioToday() {
       <Link href={`/physio/plans/${r.planId}`} className="flex-1 min-w-0 hover:underline">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="font-semibold text-sm">{r.patientName}{r.patientCode ? ` (${r.patientCode})` : ""}</span>
-          <span className="text-sm text-muted-foreground min-w-0 break-words">— {r.titleAr}</span>
+          <span className="text-sm text-muted-foreground min-w-0 break-words">— {protocolTitleBoth(r.titleAr, r.titleEn)}</span>
           {r.doneToday && <Badge variant="outline" className="bg-emerald-100 text-emerald-800 border-emerald-300" data-testid={`today-done-${r.planId}`}>سُجّلت اليوم</Badge>}
           {r.unseen && <Badge className="bg-sky-600 hover:bg-sky-600" data-testid={`today-unseen-${r.planId}`}>جديد</Badge>}
         </div>
@@ -142,7 +143,7 @@ export default function PhysioToday() {
           {awaiting.map((r) => (
             <div key={r.planId} className="flex items-center gap-2 rounded-md border bg-white px-3 py-2">
               <Link href={`/physio/plans/${r.planId}?assign=1`} className="flex flex-1 min-w-0 items-center gap-2 hover:underline" data-testid={`today-assign-${r.planId}`}>
-                <span className="flex-1 min-w-0 text-sm"><b>{r.patientName}</b>{r.patientCode ? ` (${r.patientCode})` : ""} <span className="text-muted-foreground">— {r.titleAr}</span></span>
+                <span className="flex-1 min-w-0 text-sm"><b>{r.patientName}</b>{r.patientCode ? ` (${r.patientCode})` : ""} <span className="text-muted-foreground">— {protocolTitleBoth(r.titleAr, r.titleEn)}</span></span>
                 <span className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-violet-800"><UserPlus className="w-4 h-4" /> إسناد</span>
               </Link>
               {/* المعتمِدُ ينفّذها حتى تُسنَد — من هنا، فلا تتكرّر في «بقيّة خطط الفرع». */}

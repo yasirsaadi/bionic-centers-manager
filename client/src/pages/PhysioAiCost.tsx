@@ -2,6 +2,7 @@
 // وظيفةٍ جديدة لغيره)، وعددُ الوظائف ومتوسّطُ الخطّة المكتملة، وصفٌّ لكلّ وظيفة (التاريخ · النوع · الحال · رمزُ الملفّ · الدولار · الرموز · البحث)؛
 // و**«أعِد التجربة بالإعدادات الحالية»**: تجربةٌ على المعاينة نفسِها بلا خطّةٍ ولا نسخةٍ ولا كتابةٍ ولا تنبيه، ونتيجتُها جنباً إلى جنب مع الأصل.
 // الأرقامُ من الخادم (`cost_usd` يُجمع بعد كلّ جولة — والمنتهيةُ قبل النشر تقديرٌ معلَّم «≈»). والأسعارُ في `shared/ai_pricing.ts`.
+import { toEnglishDigits } from "@shared/digits";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -130,7 +131,7 @@ export default function PhysioAiCost() {
     if (q.data && capInput === "") setCapInput(String(q.data.capUsd));
     if (q.data && dayInput === "") setDayInput(String(q.data.cycleDay));
   }, [q.data]);
-  const toLatin = (v: string) => v.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace("٫", ".");
+  const toLatin = (v: string) => v.replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c));
   const saveDay = useMutation({
     mutationFn: () => draftFetch<{ day: number }>("/api/physio/ai-cost/cycle-day", "PUT", { day: Number(toLatin(dayInput.trim())) }),
     //  اليومُ يغيّر حدودَ كلّ دورة ⟵ العودةُ إلى الحاليّة بحدودها الجديدة.
@@ -139,7 +140,7 @@ export default function PhysioAiCost() {
     onError: (e: any) => toast({ title: "خطأ", description: e.message, variant: "destructive" }),
   });
   const saveCap = useMutation({
-    mutationFn: () => draftFetch<{ capUsd: number }>("/api/physio/ai-cost/cap", "PUT", { capUsd: Number(capInput.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace("٫", ".")) }),
+    mutationFn: () => draftFetch<{ capUsd: number }>("/api/physio/ai-cost/cap", "PUT", { capUsd: Number(capInput.replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c))) }),
     onSuccess: (r) => { setCapInput(String(r.capUsd)); qc.invalidateQueries({ queryKey: AI_COST_KEY(month) }); toast({ title: "حُفظ الحدّ الشهريّ", description: usd(r.capUsd) }); },
     onError: (e: any) => toast({ title: "خطأ", description: e.message, variant: "destructive" }),
   });
@@ -172,7 +173,7 @@ export default function PhysioAiCost() {
               <div className="text-xs text-slate-600">مجموع الدورة</div>
               <div className="text-2xl font-bold" dir="ltr">{usd(r.totalUsd)}</div>
               <div className="mt-1 h-2 rounded bg-slate-100 overflow-hidden"><div className={cn("h-full", pct >= 100 ? "bg-red-600" : pct >= 80 ? "bg-amber-500" : "bg-emerald-600")} style={{ width: `${pct}%` }} /></div>
-              <div className="text-[11px] text-slate-600 mt-0.5">{pct}٪ من الحدّ {usd(r.capUsd)}</div>
+              <div className="text-[11px] text-slate-600 mt-0.5">{pct}% من الحدّ {usd(r.capUsd)}</div>
             </Card>
             <Card className="p-3"><div className="text-xs text-slate-600">الوظائف</div><div className="text-2xl font-bold">{r.jobs}</div></Card>
             <Card className="p-3"><div className="text-xs text-slate-600">خططٌ اكتملت</div><div className="text-2xl font-bold">{r.finishedPlans}</div></Card>
@@ -201,8 +202,8 @@ export default function PhysioAiCost() {
               </div>
               <Button size="sm" variant="outline" disabled={saveDay.isPending} onClick={() => saveDay.mutate()} data-testid="button-save-ai-cycle-day">حفظ اليوم</Button>
             </div>
-            <p className="m-0 text-xs text-slate-600 basis-full">الدورةُ تبدأ هذا اليوم من كلّ شهر (١–٢٨) في منتصف ليل بغداد — اجعله يومَ تجدّد رصيد Anthropic. الحدُّ ومجموعُ الدورة والتنبيهُ تُحسب بها، وتغييرُ اليوم يعيد حسابَ كلّ دورةٍ بدقّة (الكلفةُ محفوظةٌ لكلّ يوم).</p>
-            <p className="m-0 text-xs text-slate-600 basis-full">عند بلوغ الحدّ: لا يبدأ غيرُك وظيفةً جديدة، وتصلك رسالةٌ عند ٨٠٪ و١٠٠٪ مرّةً في الدورة. والرصيدُ المدفوع مقدّماً في حساب Anthropic شيءٌ آخر — نفادُه يوقف Bionic AI لكلّ أحد.</p>
+            <p className="m-0 text-xs text-slate-600 basis-full">الدورةُ تبدأ هذا اليوم من كلّ شهر (1–28) في منتصف ليل بغداد — اجعله يومَ تجدّد رصيد Anthropic. الحدُّ ومجموعُ الدورة والتنبيهُ تُحسب بها، وتغييرُ اليوم يعيد حسابَ كلّ دورةٍ بدقّة (الكلفةُ محفوظةٌ لكلّ يوم).</p>
+            <p className="m-0 text-xs text-slate-600 basis-full">عند بلوغ الحدّ: لا يبدأ غيرُك وظيفةً جديدة، وتصلك رسالةٌ عند 80% و100% مرّةً في الدورة. والرصيدُ المدفوع مقدّماً في حساب Anthropic شيءٌ آخر — نفادُه يوقف Bionic AI لكلّ أحد.</p>
           </Card>
 
           <div className="space-y-2" data-testid="ai-cost-rows">
@@ -241,7 +242,7 @@ export default function PhysioAiCost() {
               );
             })}
           </div>
-          <p className="text-[11px] text-slate-500">«≈» تقديرٌ لوظيفةٍ انتهت قبل حفظ الكلفة بعد كلّ جولة. والأسعار: إدخال ٤ · إخراج ٢٠ · قراءةُ المخزَّن ٠٫٢٠ · كتابتُه ٥ (٥ دقائق) أو ٨ (ساعة) دولارات لكلّ مليون رمز، والبحثُ ١٠ لكلّ ألف. <Link href="/physio/approvals" className="underline">اعتمادات العلاج الطبيعي</Link></p>
+          <p className="text-[11px] text-slate-500">«≈» تقديرٌ لوظيفةٍ انتهت قبل حفظ الكلفة بعد كلّ جولة. والأسعار: إدخال 4 · إخراج 20 · قراءةُ المخزَّن 0.20 · كتابتُه 5 (5 دقائق) أو 8 (ساعة) دولارات لكلّ مليون رمز، والبحثُ 10 لكلّ ألف. <Link href="/physio/approvals" className="underline">اعتمادات العلاج الطبيعي</Link></p>
         </>
       )}
       <CompareDialog jobId={compareId} onClose={() => setCompareId(null)} />

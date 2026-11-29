@@ -220,7 +220,7 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
     try {
       const before = await cost.cycleDay();
       const day = await cost.setCycleDay(req.body?.day).catch(() => null);
-      if (day === null) return res.status(400).json({ error: "اكتب يوماً من ١ إلى ٢٨", code: "cycle_day_invalid" });
+      if (day === null) return res.status(400).json({ error: "اكتب يوماً من 1 إلى 28", code: "cycle_day_invalid" });
       const { logAudit } = await import("../accounting/ledger");
       const a = actorOf(req);
       await logAudit({ entityType: "system_setting", entityId: 0, action: "update", userId: a.userId, userName: a.name, branchId: null,

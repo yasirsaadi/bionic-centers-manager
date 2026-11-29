@@ -235,9 +235,9 @@ async function main() {
       dose: { total_sessions: 40, sessions_per_week: 6, session_minutes: 50, why_en: null } }));
     const reason = (c: string) => r.log.find((e) => e.code === c)?.reasonAr ?? "";
     const el = r.plan.devices.find((d) => d.deviceCode === "electro");
-    return [reason("param_out_of_range"), /[A-Za-z0-9]/.test(reason("param_cross_rule").split(":").slice(1).join(":")), reason("sessions_clamped"),
-      /عرض النبضة ٢٠٠ ميكروثانية/.test(el?.parameters ?? ""), /\bus\b|pulse/i.test(el?.parameters?.split("\n").pop() ?? "")]; })(),
-    ["خارجَ نطاق الشركة المصنّعة — حُذفت ولم تُقصّ (٠–١٤٠ ملّي أمبير)", false, "عددُ الجلسات خارجَ حدود البروتوكول (١–١٨)", true, false]);
+    return [reason("param_out_of_range"), /[A-Za-z]/.test(reason("param_cross_rule").split(":").slice(1).join(":")), reason("sessions_clamped"),
+      /عرض النبضة 200 ميكروثانية/.test(el?.parameters ?? ""), /\bus\b|pulse/i.test(el?.parameters?.split("\n").pop() ?? "")]; })(),
+    ["خارجَ نطاق الشركة المصنّعة — حُذفت ولم تُقصّ (0–140 ملّي أمبير)", false, "عددُ الجلسات خارجَ حدود البروتوكول (1–18)", true, false]);
   {
     const H = (h: Record<string, string> = {}) => new Headers(h);
     const sock = Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" });

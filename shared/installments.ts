@@ -82,7 +82,7 @@ export function parseInstallmentInput(
   }
   if (!opts.partial || has("reminderTime")) {
     const t = typeof r.reminderTime === "string" && r.reminderTime ? r.reminderTime : opts.partial ? "" : "10:00";
-    if (!HHMM.test(t)) return { ok: false, error: "اكتب ساعة التذكير بصيغة ١٠:٠٠" };
+    if (!HHMM.test(t)) return { ok: false, error: "اكتب ساعة التذكير بصيغة 10:00" };
     out.reminderTime = t;
   }
   if (!opts.partial || has("guarantorName")) out.guarantorName = text(r.guarantorName, 120);

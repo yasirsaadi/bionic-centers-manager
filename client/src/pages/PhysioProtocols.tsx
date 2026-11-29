@@ -2,6 +2,7 @@
 //   /physio/protocols       — المكتبة (بحثٌ وفئةٌ وعمرٌ وحالة) + «توفّر الأجهزة بالفروع».
 //   /physio/protocols/:id   — البروتوكولُ كاملاً: الأجهزةُ بدرجة دليلها وتوفّرِها، والتمارين، والموانع، والمراجع، والصور.
 // العربيةُ للنصّ، والمصطلحُ الطبيّ بالإنكليزية بجانبه (قرارُ المالك). وكلُّ قرار صلاحيةٍ من الخادم (`canEdit`/`canApprove`).
+import { toEnglishDigits } from "@shared/digits";
 import { useMemo, useState } from "react";
 import { Link, useLocation, useRoute } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -212,8 +213,8 @@ function Library({ canEdit, lang }: { canEdit: boolean; lang: ProtocolLang }) {
       {all.data && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm" data-testid="protocols-detailed-count">
           <span className="inline-block h-3 w-3 rounded-sm bg-indigo-600" />
-          <b className="text-indigo-900">{lang === "en" ? `Fully detailed: ${detailedAll.length} of ${all.data.length}` : `المفصَّلة بالكامل: ${detailedAll.length.toLocaleString("ar-IQ")} من ${all.data.length.toLocaleString("ar-IQ")}`}</b>
-          <span className="text-indigo-900/80">{lang === "en" ? `· approved: ${detailedAll.filter((r) => r.status === "approved").length}` : `· المعتمَدُ منها: ${detailedAll.filter((r) => r.status === "approved").length.toLocaleString("ar-IQ")}`}</span>
+          <b className="text-indigo-900">{lang === "en" ? `Fully detailed: ${detailedAll.length} of ${all.data.length}` : `المفصَّلة بالكامل: ${detailedAll.length.toLocaleString("ar-IQ-u-nu-latn")} من ${all.data.length.toLocaleString("ar-IQ-u-nu-latn")}`}</b>
+          <span className="text-indigo-900/80">{lang === "en" ? `· approved: ${detailedAll.filter((r) => r.status === "approved").length}` : `· المعتمَدُ منها: ${detailedAll.filter((r) => r.status === "approved").length.toLocaleString("ar-IQ-u-nu-latn")}`}</span>
           <span className="text-xs text-indigo-900/70">{lang === "en" ? "— framed in blue below, ready for the supervisor's approval" : "— مؤطَّرةٌ بالأزرق أدناه، وجاهزةٌ لاعتماد المشرف العام"}</span>
         </div>
       )}
@@ -288,7 +289,7 @@ function Library({ canEdit, lang }: { canEdit: boolean; lang: ProtocolLang }) {
                     )}
                     {(r.openItems ?? 0) > 0 && (
                       <Badge variant="outline" className="border-indigo-400 text-indigo-900" data-testid={`protocol-open-items-${r.id}`}>
-                        {lang === "en" ? `Questions for Saleem: ${r.openItems}` : `أسئلةٌ لسليم: ${(r.openItems ?? 0).toLocaleString("ar-IQ")}`}</Badge>
+                        {lang === "en" ? `Questions for Saleem: ${r.openItems}` : `أسئلةٌ لسليم: ${(r.openItems ?? 0).toLocaleString("ar-IQ-u-nu-latn")}`}</Badge>
                     )}
                     <span className="text-muted-foreground">{T[lang].deviceCount(r.deviceCount, r.recommendedCount)}</span>
                     {(r.settingsMissing ?? 0) > 0 && (
@@ -415,7 +416,7 @@ export function PhysioProtocolDetail() {
           {(p.settingsReminder?.count ?? 0) > 0 && p.settingsReminder?.lastAt && (
             <p className="text-xs font-semibold text-red-900" data-testid="protocol-settings-reminded">
               🔔 ذُكِّر المشرفُ بها من الخطط {p.settingsReminder.count === 1 ? "مرّةً" : `${p.settingsReminder.count} مرّات`} — آخرُها من {p.settingsReminder.lastByName ?? "—"}
-              {" · "}{new Date(p.settingsReminder.lastAt).toLocaleString("ar-IQ", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+              {" · "}{new Date(p.settingsReminder.lastAt).toLocaleString("ar-IQ-u-nu-latn", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
             </p>
           )}
         </div>
@@ -574,11 +575,11 @@ function ProtocolEditor({ initial, onClose }: { initial: Protocol | null; onClos
   const maxInitial = initial?.maxTotalSessions ? String(initial.maxTotalSessions) : "";
   const [maxTotal, setMaxTotal] = useState(maxInitial);
   const canMax = Boolean(initial?.canApprove);
-  const maxDigits = maxTotal.trim().replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+  const maxDigits = maxTotal.trim().replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c));
   const maxParsed: number | null = maxDigits === "" ? null : /^\d+$/.test(maxDigits) ? Number(maxDigits) : NaN;
-  const totalNow = Number(String(f.totalSessions).trim().replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))) || 0;
+  const totalNow = Number(String(f.totalSessions).trim().replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c))) || 0;
   const maxInvalid: string | null = maxParsed === null ? null : !Number.isInteger(maxParsed) ? "أقصى عدد الجلسات رقمٌ صحيح بلا كلمات ولا فواصل — أو اتركه فارغاً"
-    : maxParsed > 300 || (totalNow > 0 && maxParsed < totalNow) ? "أقصى عدد الجلسات بين عدد الجلسات و٣٠٠" : null;
+    : maxParsed > 300 || (totalNow > 0 && maxParsed < totalNow) ? "أقصى عدد الجلسات بين عدد الجلسات و300" : null;
   const [lines, setLines] = useState<DeviceLine[]>(() => (initial?.devices ?? []).map((d) => ({
     deviceId: d.deviceId, evidence: d.evidence, parameters: d.parameters, minutes: d.minutes, note: d.note,
     parametersEn: d.parametersEn ?? null, noteEn: d.noteEn ?? null, params: d.params ?? {},
@@ -660,7 +661,7 @@ function ProtocolEditor({ initial, onClose }: { initial: Protocol | null; onClos
                 {maxInvalid && <span className="text-[11px] text-red-700" data-testid="protocol-max-invalid">{maxInvalid}</span>}</label>
               <p className="text-[11px] text-muted-foreground m-0 sm:pt-6">
                 {canMax
-                  ? "السقفُ الذي لا تتجاوزه خطّةُ Bionic AI لهذا البروتوكول — بين عدد الجلسات و٣٠٠. اتركه فارغاً إن لم يُكتب تمديد، فيكون السقفُ عددَ الجلسات."
+                  ? "السقفُ الذي لا تتجاوزه خطّةُ Bionic AI لهذا البروتوكول — بين عدد الجلسات و300. اتركه فارغاً إن لم يُكتب تمديد، فيكون السقفُ عددَ الجلسات."
                   : "يغيّره المسؤولُ أو المشرفُ العام."}
               </p>
             </div>

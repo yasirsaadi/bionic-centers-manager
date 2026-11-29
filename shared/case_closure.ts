@@ -62,8 +62,8 @@ export const CLOSURE_MESSAGES = {
   refundNegative: "مبلغ الاسترجاع لا يكون سالباً — اتركه صفراً إن لم يُردّ شيء.",
   /** **الرفضُ يسمّي الرقمين** فيعرف الموظّف كم يملك أن يردّ فعلاً. */
   refundOverNet: (net: number, asked: number) =>
-    `مبلغ الاسترجاع (${asked.toLocaleString()} د.ع) أكبر من صافي المقبوض على هذه الحالة`
-    + ` (${net.toLocaleString()} د.ع) — لا يُردّ أكثر ممّا قُبض.`,
+    `مبلغ الاسترجاع (${asked.toLocaleString("en-US")} د.ع) أكبر من صافي المقبوض على هذه الحالة`
+    + ` (${net.toLocaleString("en-US")} د.ع) — لا يُردّ أكثر ممّا قُبض.`,
   refundWithoutMoney:
     "لا يوجد مبلغ مقبوض على هذه الحالة — لا استرجاع يُسجَّل.",
   reasonRequired: "سبب الإغلاق إلزامي.",

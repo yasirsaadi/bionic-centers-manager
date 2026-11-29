@@ -1,7 +1,10 @@
 // **خاناتُ معاينة العلاج الطبيعي** — مشتركةٌ بين الاستمارة الثانية (`ExamV2Form`) والثالثة (`ExamV3Form`) ولوح أسئلة Bionic AI (§4.hd):
 // الخانةُ نفسُها والقيمُ نفسُها من `shared/physio_exam_v2.ts`، فما يُكتب جواباً في اللوح يُكتب كما لو كُتب في المعاينة.
+import { toEnglishDigits } from "@shared/digits";
 import type { ReactNode } from "react";
-import { examV2ValueText, type V2Field, type V2Value } from "@shared/physio_exam_v2";
+import { examV2ValueText, isMedicalChoiceField, type V2Field, type V2Value } from "@shared/physio_exam_v2";
+import { MedicalTerm } from "@/components/MedicalTerm";
+import { DISEASE_CORE_FIELD_KEYS, redFlagEnglish } from "@shared/medical_terms_en";
 import { cn } from "@/lib/utils";
 
 export const segBtn = (on: boolean, tone: "accent" | "bad" | "ok" = "accent") => cn(
@@ -29,7 +32,7 @@ export function Card({ title, sub, children, testId, tone }: { title: ReactNode;
 }
 
 export function FieldBox({ label, required, missing, hint, children, testId, inline, asked }: {
-  label: string; required: boolean; missing: boolean; hint?: ReactNode; children: ReactNode; testId: string;
+  label: ReactNode; required: boolean; missing: boolean; hint?: ReactNode; children: ReactNode; testId: string;
   /** السؤالُ وأزرارُه في سطرٍ واحد حين يتّسع (ورقةُ السلامة — §4.hd)، ويلتفّ تحته حين لا يتّسع. */
   inline?: boolean;
   /** §4.he — سأل عنها Bionic AI وتُجاب هنا في الاستمارة (إطارٌ بنفسجيّ، لا أحمر: ليست خطأً). */
@@ -48,6 +51,20 @@ export function FieldBox({ label, required, missing, hint, children, testId, inl
   );
 }
 
+/** اسمُ الخانة — وخانةُ المرض (السكّري، الصرع، الورم، …) بمصطلحها الإنكليزيّ (`shared/medical_terms_en.ts`). */
+export const fieldLabel = (f: V2Field): ReactNode => (DISEASE_CORE_FIELD_KEYS.includes(f.key) ? <MedicalTerm ar={f.ar} en={f.en} inline /> : f.ar);
+
+/** سؤالُ العلامة الحمراء ومصطلحُها الإنكليزيّ تحته. */
+export function RedFlagQuestion({ flagKey, questionAr, className }: { flagKey: string; questionAr: string; className?: string }) {
+  const en = redFlagEnglish(flagKey);
+  return (
+    <span className={cn("min-w-0", className)}>
+      {questionAr}
+      {en && <bdi dir="ltr" className="block text-xs font-semibold text-red-800/80" data-medical-en="">{en}</bdi>}
+    </span>
+  );
+}
+
 export function FieldInput({ f, value, onChange, testId }: { f: V2Field; value: V2Value; onChange?: (v: V2Value) => void; testId: string }) {
   if (!onChange) {
     const t = examV2ValueText(f, value, "ar");
@@ -59,7 +76,7 @@ export function FieldInput({ f, value, onChange, testId }: { f: V2Field; value: 
       return (
         <select className={inputCls} value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value || null)} data-testid={testId}>
           <option value="">— اختر —</option>
-          {opts.map((o) => <option key={o.code} value={o.code}>{o.ar}</option>)}
+          {opts.map((o) => <option key={o.code} value={o.code}>{isMedicalChoiceField(f) && o.en && o.code !== "other" ? `${o.ar} — ${o.en}` : o.ar}</option>)}
         </select>
       );
     }
@@ -67,7 +84,7 @@ export function FieldInput({ f, value, onChange, testId }: { f: V2Field; value: 
       <div className="flex flex-wrap gap-1.5" role="group" aria-label={f.ar}>
         {opts.map((o) => (
           <button key={o.code} type="button" aria-pressed={value === o.code} className={segBtn(value === o.code)}
-            onClick={() => onChange(value === o.code ? null : o.code)} data-testid={`${testId}-${o.code}`}>{o.ar}</button>
+            onClick={() => onChange(value === o.code ? null : o.code)} data-testid={`${testId}-${o.code}`}>{isMedicalChoiceField(f) && o.code !== "other" ? <MedicalTerm ar={o.ar} en={o.en} inline /> : o.ar}</button>
         ))}
       </div>
     );
@@ -100,7 +117,7 @@ export function FieldInput({ f, value, onChange, testId }: { f: V2Field; value: 
           onChange={(e) => {
             //  رقمٌ مكتمل ⟵ رقم؛ وما يُكتب بعدُ («4.» أو «٤٫») يبقى نصّاً كما كُتب — والخادمُ يطبّع ويفحص.
             //  §4.hf (التكملة) — والأرقامُ الفارسية (لوحةُ بعض الهواتف) والفاصلةُ العشرية «,» كالعربية — بقاعدة الخادم نفسِها (`normalizeField`).
-            const raw = e.target.value.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+            const raw = e.target.value.replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c))
               .replace("٫", ".").replace(",", ".").trim();
             if (raw === "") return onChange(null);
             onChange(/^\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw);

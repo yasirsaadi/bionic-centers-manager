@@ -148,10 +148,10 @@ const STATUS_TONE: Record<string, string> = {
 };
 
 const fmt = (v: string | null) =>
-  v ? new Date(v).toLocaleDateString("ar-IQ", { year: "numeric", month: "2-digit", day: "2-digit" }) : "—";
+  v ? new Date(v).toLocaleDateString("ar-IQ-u-nu-latn", { year: "numeric", month: "2-digit", day: "2-digit" }) : "—";
 /** «متى» سؤالٌ عن اللحظة لا عن اليوم وحده — فالساعةُ معه. */
 const fmtDateTime = (v: string | null) =>
-  v ? new Date(v).toLocaleString("ar-IQ", {
+  v ? new Date(v).toLocaleString("ar-IQ-u-nu-latn", {
     year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit",
   }) : "—";
@@ -371,7 +371,7 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
           <CardContent className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
             <Field label="الطلب السابق"
               value={requestedItemLabel(active.requestedItem, active.serviceType)} />
-            <Field label="السعر السابق" value={`${active.approvedPrice.toLocaleString()} د.ع`}
+            <Field label="السعر السابق" value={`${active.approvedPrice.toLocaleString("en-US")} د.ع`}
               hint="عُكس بقيد معاكس" />
             <Field label="أمر التصنيع السابق"
               value={active.convertedWorkOrderId ? `#${active.convertedWorkOrderId}` : "—"} />
@@ -500,7 +500,7 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
             hint={active.selectedExpertName || active.needsExpert === false ? undefined : "يختاره الاستعلامات"} />
           {/*  والنصُّ من `shared/followup` وحدها — لا استنتاجَ في الشاشة. */}
           <Field label="السعر المعتمد"
-            value={`${active.approvedPrice.toLocaleString()} د.ع`}
+            value={`${active.approvedPrice.toLocaleString("en-US")} د.ع`}
             hint={priceSourceShort(active.priceSource)} />
           <Field label="آخر تواصل" value={fmt(active.lastContactAt)} />
           <Field label="المتابعة القادمة"
@@ -599,15 +599,15 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
             {examPath && active.priceKind && (
               <div className="grid gap-1.5 text-xs sm:grid-cols-4" data-testid="grid-sale-summary">
                 <SaleField label="السعر الأصلي"
-                  value={`${Number(active.originalPrice ?? active.approvedPrice).toLocaleString()} د.ع`}
+                  value={`${Number(active.originalPrice ?? active.approvedPrice).toLocaleString("en-US")} د.ع`}
                   testId="text-sale-original" />
                 <SaleField label="الخصم"
                   value={`${Math.max(0, Number(active.originalPrice ?? 0) - active.approvedPrice)
-                    .toLocaleString()} د.ع`}
+                    .toLocaleString("en-US")} د.ع`}
                   testId="text-sale-discount" />
                 <SaleField label="السعر النهائي"
                   value={active.priceKind === "free"
-                    ? "مجاني (٠ د.ع)" : `${active.approvedPrice.toLocaleString()} د.ع`}
+                    ? "مجاني (0 د.ع)" : `${active.approvedPrice.toLocaleString("en-US")} د.ع`}
                   testId="text-sale-final" />
                 <SaleField label="الخبير"
                   value={active.soldReadyAt ? "لا خبير — جاهز"
@@ -654,7 +654,7 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
           <p className="rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-800"
             data-testid="text-awaiting-price-approval">
             طلبٌ قديمٌ معلَّق — يحسمه الطبيب المخوَّل أو المسؤول العام
-            {pendingRequest && ` — المقترح ${pendingRequest.proposedPrice?.toLocaleString()} د.ع`}
+            {pendingRequest && ` — المقترح ${pendingRequest.proposedPrice?.toLocaleString("en-US")} د.ع`}
           </p>
         )}
         {/*  صفٌّ محتجزٌ من قبل التبسيط — يُستأنف بضغطةٍ واحدة لا بانتظارِ أحد. */}
@@ -796,7 +796,7 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
                   {SERVICE_LABELS[f.serviceType] ?? f.serviceType}
                   {f.requestedItem ? ` — ${requestedItemLabel(f.requestedItem, f.serviceType)}` : ""}
                   {f.convertedWorkOrderId ? ` (أمر التصنيع #${f.convertedWorkOrderId})` : ""}
-                  {" — "}<b>{f.approvedPrice.toLocaleString()} د.ع</b>
+                  {" — "}<b>{f.approvedPrice.toLocaleString("en-US")} د.ع</b>
                 </span>
                 <SalePriceCorrection followupId={f.id} patientId={patientId}
                   originalPrice={f.originalPrice ?? null} approvedPrice={f.approvedPrice}
@@ -927,7 +927,7 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
           <DialogHeader><DialogTitle>تحديد السعر التجاري النهائي</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              السعر الحالي: <b>{active.approvedPrice.toLocaleString()} د.ع</b>{" "}
+              السعر الحالي: <b>{active.approvedPrice.toLocaleString("en-US")} د.ع</b>{" "}
               ({priceSourceShort(active.priceSource)}).
               قرارُك يُحفظ فوراً بلا اعتمادٍ من أحد — <b>ولا يقيّد كلفةً ولا
               يبدأ تصنيعاً</b>. المال يتحرّك حين يؤكّد الموظّف الشراء.
@@ -945,8 +945,8 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
                   {preview.changed ? (
                     <>
                       <div>الفرق: <b data-testid="text-price-difference">
-                        {preview.difference > 0 ? "+" : ""}{preview.difference.toLocaleString()} د.ع</b>
-                        {" "}({preview.percentageDifference > 0 ? "+" : ""}{preview.percentageDifference}٪)</div>
+                        {preview.difference > 0 ? "+" : ""}{preview.difference.toLocaleString("en-US")} د.ع</b>
+                        {" "}({preview.percentageDifference > 0 ? "+" : ""}{preview.percentageDifference}%)</div>
                       <div className="text-muted-foreground text-xs mt-0.5">
                         {preview.difference < 0 ? "تخفيض عن السعر الحالي" : "زيادة عن السعر الحالي"}
                       </div>

@@ -48,6 +48,7 @@ import { formatDateIraq, formatDateTimeIraq, formatTimeIraq, getTodayIraq } from
 import { useTranslation, useLanguage } from "@/i18n/LanguageContext";
 import { onlyRoles } from "@shared/user_roles";
 import { patientHeaderBranches } from "./patient_header_branches";
+import { amputationSiteWithEnglish, problemTextWithEnglish } from "@shared/medical_terms_en";
 
 function isSameDay(date1: Date, date2: Date): boolean {
   return date1.getFullYear() === date2.getFullYear() &&
@@ -534,8 +535,8 @@ export default function PatientsList() {
               const paymentCells = permissions.canViewPayments
                 ? (() => {
                     const money = registryExportMoney({ totalCost: patient.scopedCost ?? patient.totalCost, totalPaid: patient.scopedPaid ?? patient.totalPaid ?? null });
-                    return `<td>${money.totalPaid.toLocaleString()}</td>
-                <td style="color: ${money.remaining > 0 ? '#dc2626' : '#16a34a'}; font-weight: bold;">${money.remaining.toLocaleString()}</td>`;
+                    return `<td>${money.totalPaid.toLocaleString("en-US")}</td>
+                <td style="color: ${money.remaining > 0 ? '#dc2626' : '#16a34a'}; font-weight: bold;">${money.remaining.toLocaleString("en-US")}</td>`;
                   })()
                 : "";
               return `
@@ -549,7 +550,7 @@ export default function PatientsList() {
                 <td>${patient.patientClassification === "new" ? "جديد" : patient.patientClassification === "past" ? "قديم" : "-"}</td>
                 <td>${getBranchName(patient.branchId)}</td>
                 <td>${patient.lastVisitReason ? `${esc(patient.lastVisitReason)}${patient.lastVisitAt ? `<br><small>${formatDateIraq(new Date(patient.lastVisitAt))}</small>` : ""}` : "-"}</td>
-                <td>${totalCost.toLocaleString()}</td>
+                <td>${totalCost.toLocaleString("en-US")}</td>
                 ${paymentCells}
                 <td>${patient.createdAt ? formatDateTimeIraq(new Date(patient.createdAt)) : ""}</td>
               </tr>`;
@@ -732,7 +733,7 @@ export default function PatientsList() {
                         <CaseTypeBadges patient={patient} labels={{ amputee: t.patients.amputee, physiotherapy: t.patients.physiotherapy, medicalSupport: t.patients.medicalSupportLabel }} pending={pendingByPatient[patient.id] ?? []} decided={visibleDecided(patient, decidedByPatient[patient.id] ?? [])} assignments={patient.activeDeviceAssignments ?? []} unrouted={unroutedByPatient[patient.id] ?? []} />
                       </div>
                       <p className="text-xs text-slate-600 line-clamp-1 mb-2">
-                        {patient.isAmputee ? `${t.patients.amputeePrefix} ${patient.amputationSite}` : patient.isMedicalSupport ? patient.supportType : patient.diseaseType || '-'}
+                        {patient.isAmputee ? `${t.patients.amputeePrefix} ${amputationSiteWithEnglish(patient.amputationSite)}` : patient.isMedicalSupport ? patient.supportType : problemTextWithEnglish(patient.diseaseType) || '-'}
                       </p>
                       <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100">
                         <span className="text-xs text-slate-400 font-mono">
@@ -847,10 +848,10 @@ export default function PatientsList() {
                         <TableCell className="text-slate-600 min-w-[190px] max-w-[340px]">
                           <div
                             className="line-clamp-3 break-words leading-relaxed"
-                            title={patient.isAmputee ? `${t.patients.amputeePrefix} ${patient.amputationSite}` : patient.isMedicalSupport ? (patient.supportType ?? "") : (patient.diseaseType || "-")}
+                            title={patient.isAmputee ? `${t.patients.amputeePrefix} ${amputationSiteWithEnglish(patient.amputationSite)}` : patient.isMedicalSupport ? (patient.supportType ?? "") : (problemTextWithEnglish(patient.diseaseType) || "-")}
                             data-testid={`text-patient-details-${patient.id}`}
                           >
-                            {patient.isAmputee ? `${t.patients.amputeePrefix} ${patient.amputationSite}` : patient.isMedicalSupport ? patient.supportType : patient.diseaseType || '-'}
+                            {patient.isAmputee ? `${t.patients.amputeePrefix} ${amputationSiteWithEnglish(patient.amputationSite)}` : patient.isMedicalSupport ? patient.supportType : problemTextWithEnglish(patient.diseaseType) || '-'}
                           </div>
                         </TableCell>
                         <TableCell className="text-slate-600 text-sm whitespace-nowrap">

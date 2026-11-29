@@ -109,7 +109,7 @@ async function main() {
   same("ق.٦ **خطواتُ البطاقة سطراً لكلّ خطوة** بلا ترقيمٍ مكتوب", stepLines("1. استلقِ\n٢) ارفع الساق\n• ثبّت\n\n"), ["استلقِ", "ارفع الساق", "ثبّت"]);
   const cap = homeSheetCaption({ centerName: "مركز بايونك", city: "بغداد", phaseName: "التهدئة", count: 3 });
   same("ق.٧ **نصُّ الرسالة واسمُ الملفّ**: البرنامجُ والمرحلةُ والعددُ والمركزُ ومدينتُه، واسمٌ لاتينيّ برمز الملفّ أو برقم الخطّة",
-    [cap.includes("برنامج تمارينك المنزلية"), cap.includes("التهدئة — ٣ تمارين"), cap.includes("مركز بايونك — بغداد"),
+    [cap.includes("برنامج تمارينك المنزلية"), cap.includes("التهدئة — 3 تمارين"), cap.includes("مركز بايونك — بغداد"),
       homeSheetFileName("BG-0012", 5), homeSheetFileName("ب-١", 5), homeSheetFileName(null, 5)],
     [true, true, true, "home-exercises-BG-0012.pdf", "home-exercises-plan-5.pdf", "home-exercises-plan-5.pdf"]);
 

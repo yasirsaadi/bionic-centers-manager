@@ -4,6 +4,7 @@
 // «تتمّة» بالاسم ورقم الملف، **والأخيرةُ التقييمُ الأوّليّ** بهيئة الورقتين ولغتهما. وفي أسفل كلّ صفحة «صفحة ٢ من ٤» ومتى طُبعت ومَن طبعها.
 // والتقطيعُ نفسُه في «السجلّ الكامل» (§4.cw): الورقةُ تُقاس بعرض A4 ثابتاً مهما كانت الشاشة، ثمّ تُقطَّع سطورُ المراجعات (`packRowsIntoPages`).
 // والبياناتُ من باب الخادم الواحد (`physio-sheet`) الذي تقرؤه «عرض الاستمارة» — فما يُطبع هو ما يُرى.
+import { DISEASE_CORE_FIELD_KEYS, injuryTypeWithEnglish, redFlagEnglish, withEnglish } from "@shared/medical_terms_en";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Loader2, Printer } from "lucide-react";
@@ -35,6 +36,9 @@ import { baghdadTodayYmd } from "@shared/visit_date";
 import bionicLogo from "@/assets/intake/bionic.jpg";
 import warithLogo from "@/assets/intake/warith.jpg";
 import { summaryWithoutDiagnosis } from "@/components/physio/ExamV3Form";
+
+/** خانةُ ورقة السلامة التي هي مرضٌ بمصطلحها في الطباعة كما في الشاشة (`fieldLabel` — §4.hg). */
+const coreLabel = (f: { key: string; ar: string; en?: string }): string => (DISEASE_CORE_FIELD_KEYS.includes(f.key) ? withEnglish(f.ar, f.en) : f.ar);
 
 const stamp = (d: Date) => d.toLocaleString("en-GB", { timeZone: "Asia/Baghdad", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 const SAFETY_MM = 10;
@@ -113,7 +117,7 @@ export default function PhysioSheetPrint() {
 
   const p = data?.patient;
   const referral = p ? [p.referralSource, p.referralSubSource, p.referralNotes].filter(Boolean).join(" — ") : "";
-  const injuries = p ? p.injuries.map((i) => [i.type, i.area, i.side].filter(Boolean).join(" — ")).filter(Boolean).join(" · ") : "";
+  const injuries = p ? p.injuries.map((i) => [i.type && injuryTypeWithEnglish(i.type), i.area, i.side].filter(Boolean).join(" — ")).filter(Boolean).join(" · ") : "";
 
   const firstBlock = data && p && (
     <div className="rp-first">
@@ -257,7 +261,7 @@ export default function PhysioSheetPrint() {
             {firstBlock}
             {contBlock}
             {visitsTable(rows)}
-            <footer className="rp-foot"><span>طُبع في {printedAt}{by}</span><span>صفحة ١ من ١</span></footer>
+            <footer className="rp-foot"><span>طُبع في {printedAt}{by}</span><span>صفحة 1 من 1</span></footer>
           </section>
         </div>
       )}
@@ -393,7 +397,7 @@ function ExamV2PrintBody({ a, diagnosis, examiner, signedAt }: { a: PhysioExamV2
   );
   //  الإلزاميُّ الظاهرُ كلُّه، والاختياريُّ حين كُتب وحده — فتتّسع الصفحةُ لأطول وحدة.
   const shown = (f: V2Field, v: V2Value | undefined) => fieldApplies(f, ctx) && (fieldRequired(f, ctx) || examV2ValueText(f, v ?? null, "ar") !== "");
-  const coreRows = V2_CORE_FIELDS.filter((f) => shown(f, a.core?.[f.key])).map((f) => cell(f.ar, examV2ValueText(f, a.core?.[f.key] ?? null, "ar")
+  const coreRows = V2_CORE_FIELDS.filter((f) => shown(f, a.core?.[f.key])).map((f) => cell(coreLabel(f), examV2ValueText(f, a.core?.[f.key] ?? null, "ar")
     + (f.key === "onsetDate" && acuity ? ` — ${acuity.ar}` : "")));
   const half = Math.ceil(coreRows.length / 2);
   return (
@@ -417,7 +421,7 @@ function ExamV2PrintBody({ a, diagnosis, examiner, signedAt }: { a: PhysioExamV2
       <table className="pa-t pa-rtl"><tbody>
         <tr><th colSpan={2}>العلاماتُ الحمراء — أُجيب عن {flags.length}: «نعم» {hits.length} و«لا» {flags.length - hits.length}</th></tr>
         {hits.length === 0 && <tr><td colSpan={2}>لا شيء ممّا سبق</td></tr>}
-        {hits.map((h) => <tr key={h.key}><td className="k">{h.questionAr}</td><td><b>{RED_FLAG_URGENCY_AR[h.urgency]}:</b> {h.actionAr}</td></tr>)}
+        {hits.map((h) => <tr key={h.key}><td className="k">{h.questionAr}{redFlagEnglish(h.key) ? <><br /><bdi dir="ltr">{redFlagEnglish(h.key)}</bdi></> : null}</td><td><b>{RED_FLAG_URGENCY_AR[h.urgency]}:</b> {h.actionAr}</td></tr>)}
       </tbody></table>
       {forbidden.length > 0 && (
         <table className="pa-t pa-rtl"><tbody>
@@ -450,7 +454,7 @@ function ExamV3Print({ a, diagnosis, examiner, signedAt }: { a: PhysioExamV2; di
   );
   const val = (f: V2Field, part: "core" | "module") => examV2ValueText(f, (part === "core" ? a.core?.[f.key] : a.module?.[f.key]) ?? null, "ar");
   const safety = core.filter((f) => V3_REQUIRED_CORE.has(f.key) && fieldApplies(f, ctx))
-    .map((f) => cell(f.ar, val(f, "core") + (f.key === "onsetDate" && acuity ? ` — ${acuity.ar}` : ""), `core.${f.key}`));
+    .map((f) => cell(coreLabel(f), val(f, "core") + (f.key === "onsetDate" && acuity ? ` — ${acuity.ar}` : ""), `core.${f.key}`));
   safety.splice(Math.min(7, safety.length), 0, cell("الإحساس في منطقة العلاج", `${PT_SENSATION.find((o) => o.code === a.sensation)?.ar ?? ""}${a.sensationRegions ? ` — ${a.sensationRegions}` : ""}`));
   const half = Math.ceil(safety.length / 2);
   const optionalCore = core.filter((f) => f.key !== "group" && !V3_REQUIRED_CORE.has(f.key) && fieldApplies(f, ctx) && val(f, "core"));
@@ -473,7 +477,7 @@ function ExamV3Print({ a, diagnosis, examiner, signedAt }: { a: PhysioExamV2; di
       </div>
       <table className="pa-t pa-rtl"><tbody>
         <tr><th colSpan={2}>العلاماتُ الحمراء — العامّةُ وعلاماتُ مجموعة المعاينة ({flags.length})</th></tr>
-        {hits.map((h) => <tr key={h.key}><td className="k">{h.questionAr}</td><td><b>نعم — {RED_FLAG_URGENCY_AR[h.urgency]}:</b> {h.actionAr}</td></tr>)}
+        {hits.map((h) => <tr key={h.key}><td className="k">{h.questionAr}{redFlagEnglish(h.key) ? <><br /><bdi dir="ltr">{redFlagEnglish(h.key)}</bdi></> : null}</td><td><b>نعم — {RED_FLAG_URGENCY_AR[h.urgency]}:</b> {h.actionAr}</td></tr>)}
         <tr><td colSpan={2} data-testid="psp-v3-rf-rest">{hits.length ? `باقي العلامات (${noCount}): لا` : `العلاماتُ كلُّها (${noCount}): لا`}</td></tr>
       </tbody></table>
       {forbidden.length > 0 && (
@@ -488,7 +492,7 @@ function ExamV3Print({ a, diagnosis, examiner, signedAt }: { a: PhysioExamV2; di
       {(optionalCore.length > 0 || moduleRows.length > 0) && (
         <table className="pa-t pa-rtl"><tbody>
           <tr><th colSpan={2}>تفاصيل مسجَّلة</th></tr>
-          {optionalCore.map((f) => cell(f.ar, val(f, "core"), `core.${f.key}`))}
+          {optionalCore.map((f) => cell(coreLabel(f), val(f, "core"), `core.${f.key}`))}
           {moduleRows.filter((f) => f.key !== "condition").map((f) => cell(f.ar, val(f, "module"), `module.${f.key}`))}
         </tbody></table>
       )}

@@ -1,4 +1,5 @@
 // **مكتبةُ بروتوكولات العلاج الطبيعي** (ترحيل ١٠٦، §4.cj) — طبقةُ البيانات. القواعدُ في `shared/physio_protocols.ts`.
+import { digitText } from "@shared/digits";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
@@ -237,7 +238,7 @@ export async function createProtocol(input: ProtocolInput, actor: Actor) {
  * تعديلٌ كامل — والحالةُ بعده يقرّرها المُنادي (`statusAfterEdit`). يُرجع ما قبلُ وما بعدُ لسطر التدقيق.
  * **ولا يبقى معتمَداً وفيه جهازٌ مستعمَلٌ ناقصُ الإعدادات** (§4.dn): يعود مسوّدةً ويقول لماذا (`settingsBlockers`).
  */
-export const MAX_TOTAL_RANGE_ERROR = "أقصى عدد الجلسات بين عدد الجلسات و٣٠٠";
+export const MAX_TOTAL_RANGE_ERROR = "أقصى عدد الجلسات بين عدد الجلسات و300";
 export const TOTAL_ABOVE_MAX_ERROR = "عددُ الجلسات فوق الأقصى المكتوب — يرفعه المسؤولُ أو المشرفُ العام";
 export async function updateProtocol(id: number, input: ProtocolInput, requestedStatus: ProtocolStatus, actor: Actor,
   opts: { maxTotalSessions?: number | null } = {}) {
@@ -271,7 +272,7 @@ export async function updateProtocol(id: number, input: ProtocolInput, requested
       if (maxGiven && opts.maxTotalSessions !== before.maxTotalSessions) {
         const over = await tx.execute(sql`SELECT pl.id, pl.total_sessions, p.name FROM physio_plans pl JOIN patients p ON p.id = pl.patient_id
             WHERE pl.protocol_id = ${id} AND pl.origin = 'opus' AND pl.status = 'approved' AND NOT pl.out_of_library AND pl.total_sessions > ${ceiling}`);
-        for (const r of (over as any).rows ?? []) warnings.push(`خطّة المريض ${r.name} فيها ${String(r.total_sessions).replace(/\d/g, (d: string) => "٠١٢٣٤٥٦٧٨٩"[Number(d)])} جلسة — تبقى كما هي حتى تُعدَّل`);
+        for (const r of (over as any).rows ?? []) warnings.push(`خطّة المريض ${r.name} فيها ${digitText(r.total_sessions)} جلسة — تبقى كما هي حتى تُعدَّل`);
         await logAudit({ entityType: "physio_protocol", entityId: id, action: "max_total_sessions", userId: actor.userId, userName: actor.name,
           oldValues: { maxTotalSessions: before.maxTotalSessions }, newValues: { maxTotalSessions: opts.maxTotalSessions, overPlans: warnings.length },
           notes: "أقصى عدد الجلسات مع التمديد المكتوب", tx });

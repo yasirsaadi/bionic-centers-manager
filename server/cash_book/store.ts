@@ -14,6 +14,7 @@ import { db } from "../db";
 import {
   payments, patients, patientCases, expenses, branches, cashBookEntries, cashBookOpenings, cashBookReserves, type Expense,
 } from "@shared/schema";
+import { drRatioAutoNote, drRatioEntryNote, hospitalRatioManualNote } from "@shared/cash_book";
 import { activePatientDrizzle } from "../patients/active_patient";
 import { HOSPITAL_AUTO_START, hospitalAutoApplies } from "@shared/hospital_ratio";
 import { baghdadDayBounds } from "../storage";
@@ -315,7 +316,7 @@ export async function getSheet(branchId: number, book: CashBook, day: string) {
   //  **ومن يوم القطع لا نسبة** (قرارُ المالك ٢٠٢٦-١٠-١١، §4.dj): ما كانت تأخذه يبقى في القاصة، وبدلها مصروفُ «أجور مواد» و«رواتب وإيجار».
   const todayDrRatio = drRatioApplies(day) ? ratioAmount(income, cfg.drRatioPct) : 0;
   if (todayDrRatio > 0) {
-    outflow.push({ source: "auto", id: 0, column: "expense", kind: "dr_ratio", amount: todayDrRatio, note: `عزل — ${cfg.drRatioPct}٪ من وارد اليوم`,
+    outflow.push({ source: "auto", id: 0, column: "expense", kind: "dr_ratio", amount: todayDrRatio, note: drRatioAutoNote(cfg.drRatioPct),
       category: null, unsectioned: false, createdBy: null, at: null });
   }
   rows.push(...outflow);
@@ -453,7 +454,7 @@ export async function syncRatio(p: {
       const [cur] = await tx.select().from(cashBookEntries).where(and(
         eq(cashBookEntries.branchId, p.branchId), eq(cashBookEntries.book, p.book), eq(cashBookEntries.entryDate, p.day),
         eq(cashBookEntries.kind, "dr_ratio"), sql`${cashBookEntries.deletedAt} IS NULL`));
-      const note = `نسبة الدكتور ${pct}٪ من وارد اليوم`;
+      const note = drRatioEntryNote(pct);
       if (cur) {
         await tx.update(cashBookEntries).set({ amount, note, updatedAt: new Date() }).where(eq(cashBookEntries.id, cur.id));
         return { amount, before: cur.amount, source: "entry" as const, id: cur.id };
@@ -471,7 +472,7 @@ export async function syncRatio(p: {
     const [cur] = await tx.select().from(expenses).where(and(
       eq(expenses.branchId, p.branchId), eq(expenses.expenseDate, p.day), eq(expenses.category, HOSPITAL_RATIO_CATEGORY),
       eq(expenses.section, BOOK_EXPENSE_SECTION[p.book])));
-    const description = `نسبة المستشفى ${pct}٪ من وارد اليوم`;
+    const description = hospitalRatioManualNote(pct);
     if (cur) {
       const [row] = await tx.update(expenses).set({ amount, description }).where(eq(expenses.id, cur.id)).returning();
       return { row, before: cur.amount as number | null, updated: true };

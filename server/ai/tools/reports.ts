@@ -254,7 +254,7 @@ async function countPeriodMetrics(
          --  زيارةٌ عاديةٌ بلا details/notes (الحالة الغالبة) تجعل تلك
          --  المقارنةَ NULL لا FALSE، وNOT NULL يبقى NULL — أي أن WHERE
          --  يستبعدها رغم أنها زيارةٌ حقيقية. أُمسكت حيّاً في
-         --  test:ai-tools-reports (فحصٌ ب.٧) قبل أن تصل الإنتاج.
+         --  test:ai-tools-reports (فحصٌ ب.7) قبل أن تصل الإنتاج.
          AND ${attendanceOnlySql("v.details")}
          AND COALESCE(v.notes, '') NOT LIKE 'خدمة جديدة:%'
          AND v.treatment_type IS DISTINCT FROM 'استشارة طبية'
@@ -292,7 +292,7 @@ export async function getOperationalSummary(params: {
         COUNT(*) FILTER (WHERE current_stage = 'ready_for_fitting')::int AS ready_for_fitting
       FROM prosthetic_work_orders
       WHERE status NOT IN ('completed','cancelled') AND ${branchScopeSql("branch_id", scope)}
-        --  مرضى السلّة خارجَ العدّ — كلوحة التصنيع وقائمتها (٢٠٢٦-٠٩-٢٥).
+        --  مرضى السلّة خارجَ العدّ — كلوحة التصنيع وقائمتها (2026-09-25).
         AND ${belongsToActivePatientSql("prosthetic_work_orders")}
     `),
     //  ══ مرضى علاجٍ طبيعيّ نشطون **الآن** — نفسُ حقيقة `my_worklist` بالحرف

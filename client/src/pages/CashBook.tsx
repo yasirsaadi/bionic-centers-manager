@@ -400,7 +400,7 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
             <Button variant="outline" size="sm" className="gap-1" data-testid="cash-hospital-ratio"
               onClick={() => write.mutate({ method: "POST", url: "/api/cash-book/ratio", body: { branchId, book, date: day, kind: "hospital_ratio" } })}>
               <RefreshCw className="w-3.5 h-3.5" />
-              {sheet.expected.hospitalRatio.recorded === null ? "أضف" : "حدّث"} نسبة المستشفى ({sheet.expected.hospitalRatio.pct}٪ = {fmt(sheet.expected.hospitalRatio.amount)})
+              {sheet.expected.hospitalRatio.recorded === null ? "أضف" : "حدّث"} نسبة المستشفى ({sheet.expected.hospitalRatio.pct}% = {fmt(sheet.expected.hospitalRatio.amount)})
             </Button>
           )}
           {stale(sheet.expected.hospitalRatio) && (
@@ -435,7 +435,7 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
           <h3 className="font-bold text-base text-emerald-800">نسبة العزل للدكتور</h3>
           {/*  النسبةُ من وارد اليوم بنسبة الفرع — كما يحسبها الخادم (`ratioAmount`)، فتُقرأ تحت الرقم. */}
           <BoxLine label="نسبة اليوم" value={sheet.ratio.today}
-            hint={sheet.branch.config.drRatioPct ? `(${sheet.branch.config.drRatioPct}٪ من الوارد)` : undefined}
+            hint={sheet.branch.config.drRatioPct ? `(${sheet.branch.config.drRatioPct}% من الوارد)` : undefined}
             valueHint={sheet.branch.config.drRatioPct ? `${fmt(sheet.totals.income - (sheet.refundTotal ?? 0))} × ${sheet.branch.config.drRatioPct}%` : undefined}
             testid="ratio-today" />
           <BoxLine label="المتبقي من نسبة أمس" value={sheet.ratio.prev} />
@@ -519,7 +519,7 @@ function AddRow({ sheet, branchId, book, day, write }: { sheet: Sheet; branchId:
       <label className="grid gap-1 text-xs flex-1 min-w-[12rem]">الملاحظات
         <Input id="cash-add-note" value={note} onChange={(e) => setNote(e.target.value)}
           placeholder={kind === "dr_transfer" ? "مثلاً: يوم أمس / اليوم" : kind === "income_other" ? "مصدر الوارد"
-            : kind === "dr_box_withdrawal" ? "ما هو السحب — مثلاً: رواتب شهر ٩" : "تفصيل"} />
+            : kind === "dr_box_withdrawal" ? "ما هو السحب — مثلاً: رواتب شهر 9" : "تفصيل"} />
       </label>
       <Button type="submit" disabled={!amount || (kind === "expense" && !category) || (kind === "dr_box_withdrawal" && !note.trim()) || write.isPending}
         data-testid="cash-add-save">أضف</Button>
@@ -606,7 +606,7 @@ function ReserveBox({ k, box, sheet, branchId, book, day, write }: {
 }
 
 /** مثالُ ملاحظة السحب لكلّ قاصة — «أين ذهب المبلغ». */
-const WITHDRAW_NOTE_HINT: Record<ReserveKey, string> = { materials: "مثلاً: مواد من المورّد", payroll: "مثلاً: رواتب شهر ٩" };
+const WITHDRAW_NOTE_HINT: Record<ReserveKey, string> = { materials: "مثلاً: مواد من المورّد", payroll: "مثلاً: رواتب شهر 9" };
 
 /**
  * **سطرُ سحبٍ في المربّع** — المبلغُ وملاحظتُه، وللمالك قلمٌ يكتب الملاحظةَ أو يعدّلها (سحبٌ سُجّل بلا ملاحظة يأخذها بعده — §4.dj التكملة) وزرُّ حذف.
