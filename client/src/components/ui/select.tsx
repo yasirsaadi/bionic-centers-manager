@@ -67,10 +67,35 @@ const SelectScrollDownButton = React.forwardRef<
 SelectScrollDownButton.displayName =
   SelectPrimitive.ScrollDownButton.displayName
 
+/**
+ * **القائمةُ المنسدلة بين المنطقتين الآمنتين** (ملاحظةُ المالك ٢٠٢٦-١١-٢٩ في دفتر القاصة: «أوّلُ بندٍ — رواتب وإيجار — ملتصقٌ بحافّة
+ * الشاشة ولا يُضغط إلّا بصعوبة»): التطبيقُ المثبَّت يمتدّ تحت شريط الحالة (`viewport-fit=cover`)، والقائمةُ التي تنفتح إلى الأعلى كانت
+ * تقف على بُعد ١٠ نقاطٍ من حافّة الشاشة — أي تحت الجزيرة، حيث يأخذ النظامُ اللمسةَ لنفسه. فمسافةُ التصادم تُحسب من المنطقة الآمنة
+ * (`env(safe-area-inset-*)` يُقرأ من عنصرٍ خفيّ — Radix يأخذ أرقاماً لا CSS)، وارتفاعُ القائمة (`--radix-select-content-available-height`)
+ * يُحسب منها فلا يتجاوزها. وفي المتصفّح العاديّ والحاسوب المنطقتان صفرٌ فتبقى المسافةُ كما كانت تقريباً. (§4.ca التكملة)
+ */
+//  ١٢ لا ٨: القائمةُ تُزاح ٤ نقاطٍ عن زرّها (`-translate-y-1`) بعد حساب التصادم، فيبقى بينها وبين الحافّة ٨.
+const SELECT_EDGE_GAP = 12
+let safeAreaProbe: HTMLDivElement | null = null
+function selectCollisionPadding() {
+  if (typeof document === "undefined") return SELECT_EDGE_GAP
+  if (!safeAreaProbe || !safeAreaProbe.isConnected) {
+    safeAreaProbe = document.createElement("div")
+    safeAreaProbe.setAttribute("aria-hidden", "true")
+    safeAreaProbe.style.cssText =
+      "position:fixed;visibility:hidden;pointer-events:none;inset:0 auto auto 0;width:0;height:0;" +
+      "padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)"
+    document.body.appendChild(safeAreaProbe)
+  }
+  const cs = getComputedStyle(safeAreaProbe)
+  const px = (v: string) => (parseFloat(v) || 0) + SELECT_EDGE_GAP
+  return { top: px(cs.paddingTop), right: px(cs.paddingRight), bottom: px(cs.paddingBottom), left: px(cs.paddingLeft) }
+}
+
 const SelectContent = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
->(({ className, children, position = "popper", ...props }, ref) => (
+>(({ className, children, position = "popper", collisionPadding, ...props }, ref) => (
   <SelectPrimitive.Portal>
     <SelectPrimitive.Content
       ref={ref}
@@ -81,12 +106,13 @@ const SelectContent = React.forwardRef<
         className
       )}
       position={position}
+      collisionPadding={collisionPadding ?? selectCollisionPadding()}
       {...props}
     >
       <SelectScrollUpButton />
       <SelectPrimitive.Viewport
         className={cn(
-          "p-1",
+          "p-1 overscroll-contain",
           position === "popper" &&
             "h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]"
         )}
@@ -118,7 +144,7 @@ const SelectItem = React.forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      "relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+      "relative flex w-full cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm outline-none [@media(pointer:coarse)]:py-2.5 focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
       className
     )}
     {...props}
