@@ -935,7 +935,8 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
               }
             },
             after: async (tx, row) => {
-              const actor = { userId: session.userId ?? null, name: doctorName, ip: req.ip ?? null, userAgent: req.get("user-agent") ?? null };
+              //  `isAdmin` — المصالحةُ في التوقيع بصفة الموقِّع: المسؤولُ مُعفى من الحدّ الشهريّ (مراجعةُ Codex على #782).
+              const actor = { userId: session.userId ?? null, name: doctorName, ip: req.ip ?? null, userAgent: req.get("user-agent") ?? null, isAdmin: Boolean(session.isAdmin) };
               if (draft) {
                 signOut.v = await signDraftTx(tx, { draftId: draft.id, draftVersion: draftRef.draftVersion!, patientId, examId: row.id, actor });
               } else {
@@ -1010,14 +1011,17 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
       // doctor must know both cases are still open. Only meaningful when THIS
       // call actually ran the decision — a raced-away loser never did.
       res.json({ ...exam, switchNote: created ? (applied.switchNote ?? null) : null, sheetNote, created,
-        ...(draft ? { draft: { id: draft.id, status: "signed" }, agent: signOut.v?.agent ?? null, agentReason: signOut.v?.reason ?? null } : {}),
+        ...(draft ? { draft: { id: draft.id, status: "signed" }, agent: signOut.v?.agent ?? null, agentReason: signOut.v?.reason ?? null, agentCode: signOut.v?.code ?? null } : {}),
         aiAssisted: created ? aiAssisted : examAiTagOf(exam.assessment) });
       //  **وكيلُ Opus** (§4.ha): معاينةُ علاجٍ طبيعيّ وُقّعت ⟵ مصالحةٌ تضع وظيفةَ الخطّة إن فتحت البوّابة (أطلق وانسَ؛ والعاملُ يصلح ما يضيع).
       //  §4.he — ومن المسوّدة: تُبنّيت خطّتُه أو يكمل أو قرّر أو «بدون المساعد» ⟵ لا مصالحة (العاملُ يُنبَّه للمتبنّاة).
       const draftSign = signOut.v;
       if (created && caseType === "physiotherapy") {
         //  والمصالحةُ لا تضع وظيفةً لمعاينةٍ لم يُطلب لها Bionic AI (`aiRequestedForExamTx`) — تُلغي ما على الأقدم وتُقدِم خططَه وحدها.
-        if (!draftSign || draftSign.agent === "queued" || draftSign.agent === "none") void autoReconcile(patientId, "exam_signed", { userId: session.userId ?? null, name: doctorName });
+        //  ومن المسوّدة صارت المصالحةُ في معاملة التوقيع (`signDraftTx` — `reconciled`)؛ وما بقي (بلا مسوّدة، أو فشلت نقطةُ الحفظ) بعد الالتزام وبعلَم المسؤول.
+        const actorA = { userId: session.userId ?? null, name: doctorName, isAdmin: Boolean(session.isAdmin) };
+        if (draftSign?.reconciled) { if (draftSign.job) { nudgeWorkerNow(); void signalJob(draftSign.job); } }
+        else if (!draftSign || draftSign.agent === "queued" || draftSign.agent === "none") void autoReconcile(patientId, "exam_signed", actorA);
         else if (draftSign.job) { nudgeWorkerNow(); void signalJob(draftSign.job); }
       }
     } catch (err: any) {

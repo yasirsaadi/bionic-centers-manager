@@ -404,7 +404,7 @@ export function decidedApproverLine(j: Pick<JobRecord, "status" | "errorCode" | 
  *   ويُكتب على المعاينة (`queued` — تتمّةُ الطلب الصريح) · قرّر على المحتوى نفسِه ⟵ لا يُعاد (`decided`) · لم يُطلب Bionic AI ⟵ لا وظيفة (`none`).
  */
 export async function signDraftTx(tx: any, p: { draftId: number; draftVersion: number; patientId: number; examId: number; actor: Actor }):
-  Promise<{ agent: SignAgentOutcome; reason?: string; job?: JobRecord | null }> {
+  Promise<{ agent: SignAgentOutcome; reason?: string; code?: string; job?: JobRecord | null; reconciled?: boolean }> {
   const d = await getDraft(p.draftId, tx, true);
   if (!d || d.patientId !== p.patientId) throw new DraftSignError(400, "المسوّدةُ لا تخصّ هذا المريض", "draft_invalid");
   if (d.status !== "open") throw new DraftSignError(409, d.status === "signed" ? "وُقّعت هذه المعاينة من قبل" : "أُغلقت هذه المسوّدة", "draft_closed",
@@ -441,9 +441,25 @@ export async function signDraftTx(tx: any, p: { draftId: number; draftVersion: n
     }
     return { agent: "queued" };
   })();
-  await audit(tx, d.id, "sign", p.actor, d.branchId, { examId: p.examId, agent: out.agent, jobId: out.job?.id ?? null },
-    `وُقّعت المعاينة #${p.examId} من المسوّدة #${d.id} (Bionic AI: ${out.agent})`);
-  return out;
+  //  **مراجعةُ Codex على #782 — «يكتب الآن» تُوضع وظيفتُها في معاملة التوقيع نفسِها، بصفة الموقِّع** (`p.actor.isAdmin`): كانت مصالحةً بعد الردّ
+  //  بلا علَم المسؤول، فإذا بلغ الشهرُ الحدَّ تخطّاها الطابورُ بصمت — والمسؤولُ مُعفى، والردُّ قال «يكتب الآن». فالآن: وُضعت ⟵ الوظيفةُ في الردّ؛
+  //  ردّها الحدُّ ⟵ «لم يبدأ» بنصّه (`skipped` · `cost_cap`) لا «يكتب الآن». ونقطةُ حفظٍ (`savepoint`): فشلُ المصالحة لا يُسقط التوقيع —
+  //  تعود إلى ما كانت (بعد الالتزام، وبعلَم المسؤول) ويصلح العاملُ ما يضيع.
+  const final: { agent: SignAgentOutcome; reason?: string; code?: string; job?: JobRecord | null; reconciled?: boolean } = { ...out };
+  if (out.agent === "queued" || out.agent === "none") {
+    try {
+      const { reconcilePatientJobs } = await import("../physio_agent/reconcile");
+      const r = await tx.transaction((sp: any) => reconcilePatientJobs(sp, p.patientId, p.actor, "exam_signed"));
+      final.reconciled = true;
+      final.job = r.enqueued;
+      if (out.agent === "queued" && !r.enqueued && r.skipped?.code === "cost_cap") Object.assign(final, { agent: "skipped", reason: r.skipped.reason, code: "cost_cap" });
+    } catch (e) {
+      console.error("[physio-drafts] reconcile on sign failed (falls back after commit):", e);
+    }
+  }
+  await audit(tx, d.id, "sign", p.actor, d.branchId, { examId: p.examId, agent: final.agent, jobId: final.job?.id ?? null },
+    `وُقّعت المعاينة #${p.examId} من المسوّدة #${d.id} (Bionic AI: ${final.agent})`);
+  return final;
 }
 
 /** **ملخّصُ الاقتراح** للاستمارة — للقراءة: البروتوكولُ والجلساتُ والأجهزةُ وما حذفته البوّابات، بلا نصٍّ حرّ. */

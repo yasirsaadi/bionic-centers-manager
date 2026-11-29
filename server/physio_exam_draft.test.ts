@@ -28,6 +28,7 @@ import { isBroadcastWrite } from "./live/updates";
 import { contentFingerprint } from "./physio_agent/fingerprint";
 import { draftSubjectOf } from "./medical/physio_assessment_input";
 import { JOB_ERROR_TEXTS } from "@shared/physio_agent";
+import { AI_CAP_REACHED_TEXT, baghdadMonthOf } from "@shared/ai_pricing";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -447,6 +448,40 @@ async function main() {
     same("E.5 **يعمل والمحتوى تغيّر ⟵ يُلغى ويكتب على المعاينة**", [sG.json?.agent, (await jobsOf(pG)).map((j) => [j.trigger, j.status, j.error_code])],
       ["queued", [["draft", "cancelled", "exam_changed"], ["exam_signed", "queued", null]]]);
     await park();
+
+    {
+      //  مراجعةُ Codex على #782 — **«يكتب الآن» بعد التوقيع والشهرُ بلغ الحدّ**: كانت مصالحةً بعد الردّ بلا علَم المسؤول — فتُتخطّى بصمت للجميع والردُّ قال
+      //  «يكتب الآن». فالآن في معاملة التوقيع بصفة الموقِّع: غيرُ المسؤول يُقال له «لم يبدأ» بنصّ الحدّ، والمسؤولُ تُوضع وظيفتُه ولا يُسقطها المصالِحُ الدوريّ.
+      const capCase = async (label: string) => {
+        const pid = await patient(label);
+        const d = await openDraft(pid);
+        await call("POST", `/api/physio/exam-drafts/${d.id}/opus`, S.spec, { baseVersion: 1 });
+        resetModel(); writePlan();
+        await runAgentOnce({ skipReconcile: true });
+        const j = (await jobsOf(pid))[0];
+        await put(d.id, 1, form({ diagnosis: `${label} — تغيّر بعد الاقتراح` }));
+        //  الشهرُ بلغ الحدّ (الافتراضُ ١٨٠): ما أنفقته وظيفةُ المسوّدة في شهر بغداد الحاليّ.
+        await q(`UPDATE physio_agent_jobs SET cost_usd = 1000, cost_by_month = jsonb_build_object($2::text, 1000) WHERE id = $1`, [j.id, baghdadMonthOf(new Date())]);
+        return { pid, d: { id: d.id, version: 2 }, jobId: Number(j.id), payload: form({ diagnosis: `${label} — تغيّر بعد الاقتراح` }) };
+      };
+      const k = await capCase("حد بلا مسؤول");
+      const sK = await signFrom(k.pid, k.d, k.payload);
+      const signAudit = (await q(`SELECT new_values::jsonb ->> 'agent' AS agent FROM audit_log WHERE entity_type = 'physio_exam_draft' AND entity_id = $1 AND action = 'sign'`, [k.d.id]))[0];
+      same("E.5ب **الشهرُ بلغ الحدّ ⟵ التوقيعُ يقول «لم يبدأ» بنصّه** (`skipped` · `cost_cap`) لا «يكتب الآن»، ولا وظيفةَ على المعاينة، وسطرُ التوقيع بالمآل نفسِه",
+        [sK.status, sK.json?.agent, sK.json?.agentCode, sK.json?.agentReason, (await jobsOf(k.pid)).map((j) => j.trigger), signAudit?.agent],
+        [200, "skipped", "cost_cap", AI_CAP_REACHED_TEXT, ["draft"], "skipped"]);
+      await q(`UPDATE physio_agent_jobs SET cost_usd = 0, cost_by_month = '{}'::jsonb WHERE id = $1`, [k.jobId]);
+      const a = await capCase("حد للمسؤول");
+      const sA = await signFrom(a.pid, a.d, a.payload, S.admin);
+      const aJobs = await jobsOf(a.pid);
+      await reconcilerScan();
+      const after = (await jobsOf(a.pid)).map((j) => [j.trigger, j.status, j.error_code]);
+      same("E.5ج **والمسؤولُ مُعفى** — «يكتب الآن» ووظيفتُه في الردّ نفسِه (لا بعده)، باسمه، **ولا يُسقطها المصالِحُ الدوريّ** وهو بلا علَمه",
+        [sA.status, sA.json?.agent, aJobs.map((j) => [j.trigger, j.status]), Number(aJobs[1]?.requested_by), after],
+        [200, "queued", [["draft", "succeeded"], ["exam_signed", "queued"]], ADMIN, [["draft", "succeeded", null], ["exam_signed", "queued", null]]]);
+      await q(`UPDATE physio_agent_jobs SET cost_usd = 0, cost_by_month = '{}'::jsonb WHERE id = $1`, [a.jobId]);
+      await park();
+    }
 
     //  رفض على المحتوى نفسِه ⟵ لا يُعاد.
     const pH = await patient("رفض");
