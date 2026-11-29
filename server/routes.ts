@@ -61,7 +61,7 @@ import { registerPhysioDropoutRoutes } from "./reports/physio_dropouts";
 import { registerTodaySummaryRoutes } from "./reports/today_summary";
 import { registerPatientEditRulesRoutes, patientEditStateFor } from "./patients/edit_rules";
 import { registerNewExamRequestRoutes } from "./patients/new_exam_request";
-import { toEnglishDigits } from "@shared/digits";
+import { sameJsonMeaning, toEnglishDigits } from "@shared/digits";
 import { applyEditLocks, dropDigitOnlyChanges, editLockMessage, lockedPatientFields } from "@shared/patient_edit_rules";
 import { parseSharedPhone } from "@shared/shared_phone";
 import { registerFollowupRoutes } from "./followup/routes";
@@ -6705,6 +6705,8 @@ export async function registerRoutes(
         return res.status(400).json({ error: "قسم غير صالح" });
       }
 
+      //  §4.hg — الوصفُ يعود من الواجهة بأرقامٍ لاتينية: ما لم يتغيّر إلّا شكلُ أرقامه لا يُكتب (فبصمةُ ورقة الدفتر المطبوعة لا تتغيّر به).
+      if (req.body && typeof req.body === "object") dropDigitOnlyChanges(req.body, existingExpense as any);
       const expense = await storage.updateExpense(id, req.body);
 
       // عكس القيد القديم وإنشاء قيد جديد (لحماية سلامة الدفاتر)
@@ -8863,7 +8865,8 @@ export async function registerRoutes(
     const injuryArea = parsed.map((e: any) => e?.area).filter(Boolean).join("، ");
     const before = { injuries: patient.injuries ?? null, injuryType: patient.injuryType ?? null, injuryArea: patient.injuryArea ?? null };
     const after = { injuries: String(injuriesJson), injuryType, injuryArea };
-    if (JSON.stringify(before) === JSON.stringify(after)) return true;
+    //  §4.hg — بمعنى الأرقام: إصاباتٌ عادت من الواجهة بأرقامٍ لاتينية ولم تتغيّر لا تُكتب ولا تُدقَّق.
+    if (sameJsonMeaning(before, after)) return true;
     await storage.updatePatient(patient.id, after);
     await logAudit({
       entityType: "patient", entityId: patient.id, action: "update", ...actorOfReq(req),

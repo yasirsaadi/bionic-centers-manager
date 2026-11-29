@@ -4118,6 +4118,7 @@ export default function AdminSettings() {
                     onChange={(e) => setUserFormData(prev => ({ ...prev, password: e.target.value }))}
                     placeholder={editingUser ? t.adminSettings.leaveBlankToKeep : t.adminSettings.passwordLabel}
                     className="pl-9"
+                    data-password-field=""
                     data-testid="input-user-password"
                   />
                   <button

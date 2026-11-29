@@ -1,6 +1,7 @@
 // **ما يراه Opus — وما لا يراه أبداً** (§4.ha، الفقرة ٣.٤). يُبنى من القاعدة لكلّ تشغيل: المعاينةُ بنصّها الإنكليزيّ، والعمرُ والجنس والوزن،
 // والتواريخُ صريحة، والموانعُ الحتمية **مسبقاً**، وملاحظاتُ المعتمِدين كلُّها، وتاريخُ المريض، وفهرسُ المكتبة، وأجهزةُ الفرع، وكتالوجُ BTL.
 // **ولا اسمَ ولا هاتفَ ولا رمزَ ملفٍّ ولا عنوانَ ولا محافظةَ ولا اسمَ موظّف** — وما كتبه الموظّفون نصّاً حرّاً يُنقّى قبل أن يدخل.
+import { sameJsonMeaning } from "@shared/digits";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
@@ -265,7 +266,7 @@ async function earlierAnswersOfExam(ex: any, examId: number, beforeJobId: number
     answers: (Array.isArray(r.answers) ? r.answers : []).map((x: any) => ({ id: x.id, questionAr: x.questionAr, affects: x.affects,
       answer: redactAuthoredText(String(x.answer ?? ""), ids),
       ...(x.fields ? { fields: Object.fromEntries(Object.entries(x.fields).map(([k, v]) => [k,
-        { value: v, stillInExam: JSON.stringify(cur(k) ?? null) === JSON.stringify(v ?? null) }])) } : {}) })),
+        { value: v, stillInExam: sameJsonMeaning(cur(k), v) }])) } : {}) })),
   })));
 }
 

@@ -32,3 +32,21 @@ export function digitFieldValue(raw: string): string {
 export function caretAfterConversion(raw: string, pos: number | null, convert: (s: string) => string): number | null {
   return pos === null ? null : convert(raw.slice(0, pos)).length;
 }
+
+/** **الأرقامُ وحدها** (٠-٩ و۰-۹ ⟵ 0-9) — ما كان يفعله المستمعُ العامّ قبل §4.hg في كلّ خانة: «٪» و«٫» و«٬» في نصٍّ حرٍّ أو كلمةِ مرورٍ تبقى كما كُتبت
+ *  (كلمةُ مرورٍ فيها «٪» حُفظت بها، فلو صارت «%» لما دخل صاحبُها). */
+export function digitsOnlyToEnglish(raw: string): string {
+  return raw.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (ch) => toEnglishDigits(ch));
+}
+type InputLike = { type?: string; inputMode?: string; autocomplete?: string; getAttribute?: (n: string) => string | null };
+/** خانةُ كلمة مرور — `type="password"`، أو `autocomplete` فيه password، أو مؤشَّرةٌ `data-password-field` (خانةٌ يُظهرها زرُّ «إظهار» فتصير `text`). */
+export function isPasswordInput(el: InputLike): boolean {
+  const ac = el.autocomplete || el.getAttribute?.("autocomplete") || "";
+  return el.type === "password" || /password/i.test(ac) || el.getAttribute?.("data-password-field") != null;
+}
+/** **محوِّلُ المستمع العامّ لكلّ خانة** (`client/src/main.tsx`): خانةُ الأرقام (الهاتفُ والمبلغ — `isDigitInput`) كاملاً بفواصلها (`digitFieldValue`)،
+ *  وكلُّ ما سواها — النصُّ الحرّ وكلمةُ المرور ولو أظهرها زرُّها أو كانت لوحتُها أرقاماً — **الأرقامُ وحدها** كما كان (`digitsOnlyToEnglish`). */
+export function inputDigitConverter(el: InputLike): (raw: string) => string {
+  if (isPasswordInput(el)) return digitsOnlyToEnglish;
+  return isDigitInput(el) ? digitFieldValue : digitsOnlyToEnglish;
+}

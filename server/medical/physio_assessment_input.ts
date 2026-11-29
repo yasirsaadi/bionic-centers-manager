@@ -14,6 +14,7 @@ import {
   PT_FORM_VERSION_V3, type ExamFieldSource,
 } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
+import { sameJsonMeaning } from "@shared/digits";
 
 export type AssessmentPrep =
   | { ok: true; value: Record<string, any> | null | undefined }
@@ -123,7 +124,8 @@ function carryFieldSources(value: Record<string, any> | null | undefined, existi
     const [part, k] = key.split(".");
     const before = part === "core" ? existing.core?.[k] : part === "module" ? existing.module?.[k] : (existing.redFlags as any)?.[k];
     const after = part === "core" ? value.core?.[k] : part === "module" ? value.module?.[k] : value.redFlags?.[k];
-    if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null)) keep[key] = src;
+    //  §4.hg — والقيمةُ بمعناها: جوابٌ كُتب «٣ أشهر» يعود من الواجهة «3 أشهر» ولم يغيّره الفاحص — فمصدرُه باقٍ.
+    if (sameJsonMeaning(before, after)) keep[key] = src;
   }
   return Object.keys(keep).length ? { ...value, fieldSources: keep } : value;
 }

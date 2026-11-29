@@ -27,6 +27,7 @@ import {
   type PlanSnapshot,
 } from "@shared/physio_plan_versions";
 import { applyEditGates, type EditGateContext } from "@shared/physio_plan_edit_gates";
+import { toEnglishDigits } from "@shared/digits";
 import type { GateProtocol } from "@shared/physio_agent_gates";
 import { setAgentModelForTests, type AgentModelCall, authoredTextOf } from "./physio_agent/model";
 import { REVISION_BLOCK_OPEN, setRetryDelaysForTests, withTruncationNote } from "./physio_agent/conversation";
@@ -204,6 +205,43 @@ async function main() {
     const ex = (c: PlanSnapshot, exam: unknown) => applyEditGates(c, ectx({ examConfirm: { exam } }), "direct_edit", b).blocking.map((x) => x.code).filter((x) => /^(exam_|library_)/.test(x));
     return [ex(withNeedle, v3e()), ex(withNeedle, v3e({ immunosuppressed: "no" })), ex({ ...b, protocolCode: "stroke-chronic-adult" }, v3e({ betaBlocker: "no", atrialFibrillation: "no", weightKg: 70 })), ex(withNeedle, completeExamV2())];
   })(), [["exam_caution_inputs_missing"], [], ["library_protocol_outside_group"], []]);
+  //  §4.hg — **ما خُزّن بأرقامٍ هنديّة يعود من الواجهة لاتينياً** (ردُّ الخادم يحوّله، والواجهةُ تعيده كما قرأته): التعديلُ الذي لم يمسّه ليس تعديلاً.
+  const digitsSnap = (): PlanSnapshot => {
+    const b = baseSnap();
+    b.texts = { ...b.texts, precautionsAr: "راقب الضغط ٣ مرّات", precautionsEn: "Check BP 3 times", stopRulesAr: "توقّف فوق ٧", stopRulesEn: "Stop above 7",
+      homeProgramAr: "مشيٌ ٢٠ دقيقة", homeProgramEn: "Walk 20 min", goalsAr: "ألمٌ أقلّ من ٣", goalsEn: "Pain below 3" };
+    b.devices[0].note = "تحفيزٌ ١٥ دقيقة"; b.devices[0].noteEn = "Electro 15 min";
+    b.phases[0] = { ...b.phases[0], nameAr: "مرحلة ١", nameEn: "Phase one", goals: "هدف ٢", goalsEn: "Goal 2", education: "تعليم ٣", educationEn: "Edu 3",
+      progressCriteria: "معيار ٤", progressCriteriaEn: "Crit 4", notes: "ملاحظة ٥", notesEn: "Note 5" };
+    b.phases[0].exercises[0] = { ...b.phases[0].exercises[0], doseNote: "ثبات ٥ ثوانٍ", doseNoteEn: "Hold 5 s" };
+    b.exerciseChanges = [{ kind: "add", phase: 1, fromId: null, toId: 1, reasonAr: "لأنّه أسهل بـ٢", by: "approver" }];
+    b.measuresOwn = true; b.measures = [{ code: "nprs", nameAr: "الألم ٠–١٠", nameEn: "NPRS", unitAr: null, unitEn: null, min: 0, max: 10, higherIsBetter: false }];
+    return b;
+  };
+  const echoed = (b: PlanSnapshot) => JSON.parse(toEnglishDigits(JSON.stringify(editFromSnapshot(b))));
+  const protoDigits = (nameAr: string) => proto({ phases: proto().phases.map((p, i) => (i === 0 ? { ...p, nameAr } : p)) });
+  same("P.7hg **تعديلٌ لم يمسّ شيئاً ونصوصُه «٣» مخزَّنةً و«3» مرسَلة ⟵ المرشَّحُ هو الأساسُ بحرفه**: النصوصُ والجهازُ والمراحلُ والتمارينُ وأسبابُها والمقاييس، والإنكليزيُّ باقٍ، ولا فرق", (() => {
+    const b = digitsSnap(); const c = applyPlanEdit(b, echoed(b), lookups);
+    const cj = (x: unknown) => canonicalJson(x);
+    return [cj(c.texts) === cj(b.texts), cj(c.devices) === cj(b.devices), cj(c.phases.map(({ exercises: _e, ...p }) => p)) === cj(b.phases.map(({ exercises: _e, ...p }) => p)),
+      cj(c.phases[0].exercises) === cj(b.phases[0].exercises), cj(c.exerciseChanges) === cj(b.exerciseChanges), cj(c.measures) === cj(b.measures),
+      [c.texts.precautionsEn, c.texts.stopRulesEn, c.texts.homeProgramEn, c.texts.goalsEn, c.devices[0].noteEn, c.phases[0].nameEn, c.phases[0].goalsEn, c.phases[0].educationEn,
+        c.phases[0].progressCriteriaEn, c.phases[0].notesEn, c.phases[0].exercises[0].doseNoteEn], diffSnapshots(b, c).empty];
+  })(), [true, true, true, true, true, true,
+    ["Check BP 3 times", "Stop above 7", "Walk 20 min", "Pain below 3", "Electro 15 min", "Phase one", "Goal 2", "Edu 3", "Crit 4", "Note 5", "Hold 5 s"], true]);
+  same("P.7hg2 **والتغييرُ الحقيقيّ يُكتب كما كان**: نصٌّ غُيّر يسقط إنكليزيُّه وحده", (() => {
+    const b = digitsSnap(); const e = echoed(b); e.texts.homeProgramAr = "مشيٌ 30 دقيقة";
+    const c = applyPlanEdit(b, e, lookups);
+    return [c.texts.homeProgramAr, c.texts.homeProgramEn, c.texts.precautionsAr, c.texts.precautionsEn]; })(),
+    ["مشيٌ 30 دقيقة", null, "راقب الضغط ٣ مرّات", "Check BP 3 times"]);
+  same("P.7hg3 **EG3 بمعنى الأرقام**: جهازٌ لم يتغيّر إلّا شكلُ أرقام ملاحظته وصار غيرَ متوفّر ⟵ تنبيهٌ لا مانع", (() => {
+    const b = digitsSnap(); const c = JSON.parse(JSON.stringify(b)) as PlanSnapshot; c.devices[0].note = toEnglishDigits(c.devices[0].note!); c.texts.homeProgramAr = "x";
+    const r = applyEditGates(c, ectx({ branchAvailable: new Set(["tecar"]), protocol: protoDigits("مرحلة ١") }), "direct_edit", b);
+    return [r.blocking.map((x) => x.code), r.warnings.map((w) => w.code)]; })(), [[], ["unavailable_kept"]]);
+  same("P.7hg4 **EG16 بمعنى الأرقام**: بروتوكولٌ أُعيد حفظُه فصارت «مرحلة ١» فيه «مرحلة 1» لا يمنع تعديلَ خطّةٍ نُسخت منه قبلُ", (() => {
+    const b = digitsSnap(); const e = echoed(b); e.texts.homeProgramAr = "x";
+    const r = applyEditGates(applyPlanEdit(b, e, lookups), ectx({ protocol: protoDigits("مرحلة 1") }), "direct_edit", b);
+    return r.blocking.map((x) => x.code); })(), []);
   same("P.7e2 **وقيمةٌ «protocol» موروثة كما هي تبقى** ولو لم يكتبها البروتوكولُ الآن (كانت تنبيهاً في كتابة Bionic AI)", (() => {
     const b = baseSnap(); b.devices[0].btl!.fallback[0].source = "protocol";
     const e = editFromSnapshot(b); e.texts.precautionsAr = "x";
@@ -851,6 +889,46 @@ async function main() {
         [apG.json?.code, wG.revision?.previousPlan?.correctedByGates, (wG.revision?.previousPlan?.plan?.devices ?? []).map((d: any) => d.deviceCode),
           JSON.stringify(dG ?? {}).includes("device:tecar")], ["proposal_changed", true, ["electro"], false]);
       await q(`UPDATE physio_protocol_devices SET centre_use = 'adjunct' WHERE protocol_id = $1 AND device_id = $2`, [P, devId.tecar]);
+    }
+
+    //  §4.hg — **على النقاط الحقيقية: خطّةٌ مخزَّنة بأرقامٍ هنديّة والواجهةُ تعيدها لاتينية** (ردُّ الخادم يحوّلها): التعديلُ الذي لم يمسّ شيئاً ⟵ `no_change`
+    //  بلا فرق، والإنكليزيُّ يبقى، ومراحلُ البروتوكول بأرقامها لا تمنع، وسطرٌ لم يُمسّ صار غيرَ متوفّرٍ تنبيهٌ والحفظُ يمرّ.
+    {
+      await q(`UPDATE physio_protocol_phases SET name_ar = 'مرحلة ١', goals = 'هدف ٢', goals_en = 'Goal 2' WHERE protocol_id = $1 AND position = 1`, [P]);
+      await q(`UPDATE physio_protocol_phase_exercises SET dose_note = 'ثبات ٥ ثوانٍ', dose_note_en = 'Hold 5 s'
+                WHERE phase_id = (SELECT id FROM physio_protocol_phases WHERE protocol_id = $1 AND position = 1)`, [P]);
+      const pH = await patient("سارة حميد");
+      await sign(pH);
+      const { plan: planH0 } = await writePlan(pH, { precautions_ar: "راقب الضغط ٣ مرّات", precautions_en: "Check BP 3 times", stop_rules_ar: "توقّف إذا تجاوز الألم ٧",
+        stop_rules_en: "Stop if pain above 7", home_program_ar: "مشيٌ ٢٠ دقيقة", home_program_en: "Walk 20 min", goals_ar: "ألمٌ أقلّ من ٣", goals_en: "Pain below 3",
+        devices: [dev("electro", { btl_model_id: "btl-4825s-electro", reason_ar: "تحفيزٌ ١٥ دقيقة" })] });
+      const planH = Number(planH0.id);
+      const apH = await call("POST", `/api/physio/plans/${planH}/approve`, S.sup, await approveBody(planH));
+      const snH = (await call("GET", `/api/physio/plans/${planH}/versions/1`, S.sup)).json.snapshot as PlanSnapshot;
+      const echo = () => JSON.parse(toEnglishDigits(JSON.stringify(editFromSnapshot(snH))));
+      same("DG.0 النسخةُ ١ مخزَّنةٌ بأرقامها الهنديّة (أساسُ ما يلي)", [apH.status, snH.texts.precautionsAr, snH.phases[0].nameAr, snH.phases[0].goals, snH.phases[0].exercises[0]?.doseNote,
+        /١٥/.test(snH.devices[0]?.note ?? "")], [200, "راقب الضغط ٣ مرّات", "مرحلة ١", "هدف ٢", "ثبات ٥ ثوانٍ", true]);
+      const pv0 = (await call("POST", `/api/physio/plans/${planH}/opus-edit/preview`, S.sup, { baseVersion: 1, edit: echo() })).json;
+      const sv0 = await call("POST", `/api/physio/plans/${planH}/opus-edit`, S.sup, { baseVersion: 1, edit: echo(), reason: "لا شيء", gateHash: pv0.gateHash });
+      same("DG.1 **التعديلُ الذي لم يمسّ شيئاً ⟵ بلا فرقٍ ولا مانع، والحفظُ ٤٠٠ `no_change`**، والإنكليزيُّ باقٍ في المرشَّح",
+        [pv0.noChange, pv0.diff?.empty, pv0.blocking?.map((b: any) => b.code), sv0.json?.code,
+          [pv0.snapshot?.texts?.precautionsEn, pv0.snapshot?.texts?.stopRulesEn, pv0.snapshot?.texts?.homeProgramEn, pv0.snapshot?.texts?.goalsEn, pv0.snapshot?.phases?.[0]?.goalsEn,
+            pv0.snapshot?.phases?.[0]?.exercises?.[0]?.doseNoteEn, pv0.snapshot?.devices?.[0]?.noteEn !== null]],
+        [true, true, [], "no_change", ["Check BP 3 times", "Stop if pain above 7", "Walk 20 min", "Pain below 3", "Goal 2", "Hold 5 s", true]]);
+      await q(`UPDATE physio_device_branches SET available = false WHERE device_id = $1 AND branch_id = $2`, [devId.electro, B1]);
+      const b3 = await maxOutbox();
+      const eH = () => { const e = echo(); e.texts.homeProgramAr = "مشيٌ 30 دقيقة"; return e; };
+      const pv1 = (await call("POST", `/api/physio/plans/${planH}/opus-edit/preview`, S.sup, { baseVersion: 1, edit: eH() })).json;
+      const sv1 = await call("POST", `/api/physio/plans/${planH}/opus-edit`, S.sup, { baseVersion: 1, edit: eH(), reason: "مدّة المشي", gateHash: pv1.gateHash });
+      const v2H = (await versionsOf(planH))[1]?.snapshot as PlanSnapshot | undefined;
+      const obH = await outbox("physio_opus_plan_versioned", b3);
+      same("DG.2 **تغييرٌ واحد وسطرُ الجهاز لم يُمسّ وصار غيرَ متوفّر ⟵ تنبيهٌ والحفظُ يمرّ**، والفرقُ والتنبيهُ يقولان البرنامجَ المنزليّ وحده، والإنكليزيُّ يسقط للمغيَّر وحده",
+        [pv1.blocking?.map((b: any) => b.code), pv1.warnings?.map((w: any) => w.code), pv1.diff?.sections?.map((x: any) => x.key), sv1.status, v2H?.devices?.map((d) => d.deviceCode),
+          v2H?.texts?.homeProgramEn, v2H?.texts?.precautionsEn, v2H?.texts?.precautionsAr, v2H?.phases?.[0]?.goalsEn, obH.length, /الاحتياطات|الجهاز|الأجهزة/.test(obH[0]?.text ?? "")],
+        [[], ["unavailable_kept"], ["homeProgram"], 200, ["electro"], null, "Check BP 3 times", "راقب الضغط ٣ مرّات", "Goal 2", 1, false]);
+      await q(`UPDATE physio_device_branches SET available = true WHERE device_id = $1 AND branch_id = $2`, [devId.electro, B1]);
+      await q(`UPDATE physio_protocol_phases SET name_ar = 'مرحلة 1', goals = NULL, goals_en = NULL WHERE protocol_id = $1 AND position = 1`, [P]);
+      await q(`UPDATE physio_protocol_phase_exercises SET dose_note = NULL, dose_note_en = NULL WHERE phase_id = (SELECT id FROM physio_protocol_phases WHERE protocol_id = $1 AND position = 1)`, [P]);
     }
 
     console.log("\n── د. حذفُ المريض كاملاً ──");

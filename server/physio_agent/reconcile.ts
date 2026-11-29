@@ -134,7 +134,7 @@ export async function reconcilerScan(limit = 20): Promise<number> {
        AND EXISTS (SELECT 1 FROM physio_agent_jobs rq WHERE rq.kind <> 'eval'
                      AND (rq.exam_id = me.id OR rq.draft_id IN (SELECT d.id FROM physio_exam_drafts d WHERE d.signed_exam_id = me.id)))
        AND NOT EXISTS (SELECT 1 FROM physio_agent_reconcile_skips sk WHERE sk.exam_id = me.id
-                         --  §4.he التكملة ٣ — تخطّي المنع لا يحسب بعد سقوطه (رفعٌ أو ستُّ ساعات): clearProviderBlock يمحوه، وهذا لسقوطه بالوقت.
+                         --  §4.he التكملة 3 — تخطّي المنع لا يحسب بعد سقوطه (رفعٌ أو ستُّ ساعات): clearProviderBlock يمحوه، وهذا لسقوطه بالوقت.
                          AND (sk.reason NOT IN (${sql.join(PROVIDER_BLOCK_CODES.map((c) => sql`${c}`), sql`, `)}) OR ${blockActive})
                          AND sk.skipped_at > now() - make_interval(hours => ${RECONCILE_SKIP_TTL_HOURS})
                          AND sk.skipped_at > COALESCE((SELECT max(rv.edited_at) FROM medical_exam_revisions rv WHERE rv.exam_id = me.id), '-infinity')

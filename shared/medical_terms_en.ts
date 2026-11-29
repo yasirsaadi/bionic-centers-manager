@@ -177,19 +177,29 @@ export function injuryTypeWithEnglish(type: string | null | undefined): string {
   return withEnglish(a, INJURY_TYPE_EN[a] ?? "");
 }
 
-/** موقعُ البتر المخزَّن («احادي - طرف سفلي - يمين - تحت الركبة») ⟵ كلُّ مستوى بمصطلحه بين قوسين.
- *  **والقطعةُ السليكونية بلا مصطلح** («اطراف سليكونية تعويضية - اصبع»، و«(علوي، سليكوني): اصبع» في المتعدّد) — جهازٌ لا مستوى بتر. */
+const SILICONE_SITE = /^\s*اطراف سليكونية/;
+/** **موقعُ بترٍ مخزَّن بصيغة `buildAmputationSite`** (`shared/case_fields.ts`) — يبدأ بنوعه: احادي · ثنائي · متعدد · اطراف سليكونية. */
+const STORED_AMPUTATION_SITE = /^\s*(احادي|ثنائي|متعدد|اطراف سليكونية)/;
+/** موقعُ البتر المخزَّن («احادي - طرف سفلي - يمين - تحت الركبة») ⟵ كلُّ مستوى بمصطلحه **بشكل `withEnglish` نفسِه** «تحت الركبة — Transtibial amputation»:
+ *  لا أقواس — القوسان بين عربيّ ولاتينيّ ينقلبان في سطرٍ عربيّ يلتفّ («Transtibial)» · «(amputation»).
+ *  **والقطعةُ السليكونية بلا مصطلح** — الموقعُ السليكونيّ كلُّه وملاحظاتُه («اطراف سليكونية تعويضية - اصبع | ملاحظات: …»)، ومقطعُ «(علوي، سليكوني): اصبع»
+ *  في المتعدّد — جهازٌ لا مستوى بتر. */
 export function amputationSiteWithEnglish(site: string | null | undefined): string {
   const s = String(site ?? "");
+  if (SILICONE_SITE.test(s)) return s;
   return s.split(" | ").map((seg) => /سليكون/.test(seg) ? seg
-    : seg.replace(LEVEL_RE, (_m, pre: string, level: string) => `${pre}${level} (${AMPUTATION_LEVEL_EN[level]})`)).join(" | ");
+    : seg.replace(LEVEL_RE, (_m, pre: string, level: string) => `${pre}${withEnglish(level, AMPUTATION_LEVEL_EN[level])}`)).join(" | ");
 }
+/** قاموسُ «شنو عنده» الحرّ **بلا مستويات البتر**: «مسند فوق الركبة» و«جبيرة تحت المرفق» و«ألم تحت الركبة» و«اصبع» منطقةَ إصابة ليست بتراً. */
+const PROBLEM_TERMS_EN: Readonly<Record<string, string>> = { ...INJURY_TYPE_EN, ...EXAM_EN, ...CORE_EN };
 
-/** **نصُّ «شنو عنده» والتشخيص في القوائم** (§4.hg) — موقعُ البتر بمستوياته، وكلُّ نوعٍ أو حالةٍ معروفة بمصطلحها؛ وما سواها كما هو.
+/** **نصُّ «شنو عنده» والتشخيص في القوائم** (§4.hg) — موقعُ البتر المخزَّن بمستوياته (`STORED_AMPUTATION_SITE` وحده)، وفي النصّ الحرّ كلُّ نوعٍ أو حالةٍ
+ *  معروفة بمصطلحها **بلا مصطلح بتر** (المستوى في نصٍّ حرّ ليس بتراً — مسندٌ أو جبيرةٌ أو ألم)؛ وما سواها كما هو.
  *  للعرض وحده: `patientProblemText` يبقى كما هو (يدخل التصدير والمقارنة). */
 export function problemTextWithEnglish(s: string | null | undefined): string {
-  const withLevels = amputationSiteWithEnglish(s);
-  return withLevels.split("، ").map((x) => (x.trim() && !x.includes("(") ? withEnglish(x.trim()) || x : x)).join("، ");
+  const t = String(s ?? "");
+  if (STORED_AMPUTATION_SITE.test(t)) return amputationSiteWithEnglish(t);
+  return t.split("، ").map((x) => { const k = x.trim(); return k ? withEnglish(k, PROBLEM_TERMS_EN[k] ?? "") : x; }).join("، ");
 }
 
 /** قائمةُ مستوى الطرف في «متعدد»: **القطعةُ السليكونية وقطعةُ الوجه جهازٌ لا مستوى بتر** فبلا مصطلح («اصبع» السليكونيّ ليس «Digit amputation»). */

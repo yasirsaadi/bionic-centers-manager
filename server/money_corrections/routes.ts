@@ -10,6 +10,7 @@ import { logAudit } from "../accounting/ledger";
 import { db } from "../db";
 import { notifyMoneyCorrection } from "../staff_telegram/notify";
 import { getSession } from "../sessions_module/permissions";
+import { sameText } from "@shared/digits";
 import {
   canWriteCashBook, parseAmount, HOSPITAL_RATIO_CATEGORY, ATABAH_RATIO_CATEGORY, RETIRED_EXPENSE_CATEGORIES, RETIRED_CATEGORY_ERROR,
   INCOME_OTHER_LABEL, OUTFLOW_LABELS,
@@ -75,7 +76,8 @@ export function registerMoneyCorrectionRoutes(app: Express, isAuthenticated: any
         }
         if (typeof req.body?.note === "string") {
           const note = req.body.note.trim().slice(0, 500) || null;
-          if (note !== target.snapshot.note) patch.note = note;
+          //  §4.hg — الملاحظةُ تعود من الواجهة بأرقامٍ لاتينية: ما لم يتغيّر إلّا شكلُ أرقامه ليس تصحيحاً.
+          if (note === null || target.snapshot.note == null ? note !== (target.snapshot.note ?? null) : !sameText(note, target.snapshot.note)) patch.note = note;
         }
         if (type === "expense" && typeof req.body?.category === "string" && req.body.category.trim()) {
           const category = req.body.category.trim();

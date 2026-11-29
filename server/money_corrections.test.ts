@@ -237,6 +237,14 @@ async function main() {
     same("و٥. **ونوعُ التنبيه للمسؤول وحده** — لا يُختار لمحاسبٍ ولا لاستقبالٍ ولا لمدير فرع",
       ["admin", "accountant", "reception", "branch_manager"].map((role) => eligibleStaffEvents({ role }).includes("money_correction_pending")),
       [true, false, false, false]);
+
+    //  §4.hg — **الملاحظةُ تعود من الواجهة بأرقامٍ لاتينية**: طلبٌ لم يغيّر إلّا شكلَ أرقامها ليس تصحيحاً، ومع مبلغٍ مصحَّح يطلب المبلغَ وحده.
+    const eDg = await expense(BG, "transport", 40_000, "وقود ٣ لتر", ACC);
+    const rDg0 = await ask(S.acc, { targetType: "expense", targetId: eDg, action: "update", amount: 40_000, note: "وقود 3 لتر", reason: "خطأ كتابة" });
+    const rDg1 = await ask(S.acc, { targetType: "expense", targetId: eDg, action: "update", amount: 4_000, note: "وقود 3 لتر", reason: "صفرٌ زائد" });
+    same("ز١. **«وقود ٣ لتر» مخزَّنة و«وقود 3 لتر» مرسَلة ليست تصحيحاً** — بلا مبلغٍ ٤٠٠ «لم يتغيّر شيء»، ومع المبلغ يُطلب المبلغُ وحده",
+      [rDg0.status, rDg1.status, rDg1.body?.requestedPatch], [400, 200, { amount: 4_000 }]);
+    if (rDg1.body?.id) await http("POST", `/api/money-corrections/${rDg1.body.id}/reject`, S.admin);
   } finally {
     await cleanup();
     httpServer.close();

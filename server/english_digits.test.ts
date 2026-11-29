@@ -31,6 +31,13 @@ import { escapeCSV } from "./backup";
 import { caretAfterConversion, digitFieldValue, isDigitInput } from "../client/src/lib/numeric_input";
 import { amputationLevelWithEnglish, injuryTypeWithEnglish, limbDetailLabel, problemTextWithEnglish } from "@shared/medical_terms_en";
 import { INJURY_AREA_OPTIONS, SILICONE_PARTS } from "@shared/case_fields";
+import { inputDigitConverter } from "../client/src/lib/numeric_input";
+import { dropDigitOnlyChanges as dropDigitOnly, sameJsonMeaning } from "@shared/digits";
+import { editValueChanged } from "@shared/patient_edit_rules";
+import { limbSlots, specChoiceProblems } from "@shared/limb_specs";
+import { prepareSheetEdit } from "@shared/exam_sheet";
+import { prepareAssessmentForRevise } from "./medical/physio_assessment_input";
+import { minimalExamV3 } from "./test_fixtures/physio_exam_v2";
 
 let failures = 0;
 function same(label: string, got: unknown, want: unknown) {
@@ -106,7 +113,7 @@ async function main() {
   same("هـ.٩ نوعُ الإصابة المخزَّن مجموعةً", injuryTypesWithEnglish("كسر، جنف"), "كسر — Fracture، جنف — Scoliosis");
   same("هـ.١٠ موقعُ البتر المخزَّن", [amputationSiteWithEnglish("احادي - طرف سفلي - يمين - تحت الركبة"),
     amputationSiteWithEnglish("ثنائي - سفلي | يمين: فوق الركبة | يسار: -")],
-  ["احادي - طرف سفلي - يمين - تحت الركبة (Transtibial amputation)", "ثنائي - سفلي | يمين: فوق الركبة (Transfemoral amputation) | يسار: -"]);
+  ["احادي - طرف سفلي - يمين - تحت الركبة — Transtibial amputation", "ثنائي - سفلي | يمين: فوق الركبة — Transfemoral amputation | يسار: -"]);
   same("هـ.١١ العلامةُ الحمراء بمفتاحها", redFlagEnglish("cauda_equina"), "Cauda equina syndrome");
   const groupField = V2_CORE_FIELDS.find((f) => f.key === "group")!;
   same("هـ.١٢ مجموعةُ التشخيص في نصّ المعاينة بالعربية ومصطلحها", examV2ValueText(groupField, V2_MODULES[0].group, "ar"), `${V2_MODULES[0].ar} — ${V2_MODULES[0].en}`);
@@ -151,11 +158,70 @@ async function main() {
     [SILICONE_PARTS, "اصبع — Digit amputation", [], "تحت الركبة — Transtibial amputation", "جنف — Scoliosis", "الكتف", null]);
   same("ز.١٢ موقعُ البتر السليكونيّ لا يُوسَم «بتر»", [amputationSiteWithEnglish("اطراف سليكونية تعويضية - اصبع - يمين"),
     amputationSiteWithEnglish("متعدد | يسار (سفلي): تحت الركبة | يمين (علوي، سليكوني): اصبع")],
-    ["اطراف سليكونية تعويضية - اصبع - يمين", "متعدد | يسار (سفلي): تحت الركبة (Transtibial amputation) | يمين (علوي، سليكوني): اصبع"]);
+    ["اطراف سليكونية تعويضية - اصبع - يمين", "متعدد | يسار (سفلي): تحت الركبة — Transtibial amputation | يمين (علوي، سليكوني): اصبع"]);
   same("ز.١٣ «شنو عنده» في القوائم بمصطلحاته وما سواه كما هو", [problemTextWithEnglish("كسر، جنف"), problemTextWithEnglish("ألم في الظهر"), problemTextWithEnglish(null)],
     ["كسر — Fracture، جنف — Scoliosis", "ألم في الظهر", ""]);
   same("ز.١٤ المصطلحاتُ المصحَّحة", [AMPUTATION_LEVEL_EN["خلال الحوض"], RED_FLAG_EN.quinolones, RED_FLAG_EN.shoulder_weakness, DISEASE_CORE_FIELD_KEYS.includes("anticoagulant")],
     ["Hemipelvectomy (transpelvic amputation)", "Recent fluoroquinolone use (tendon rupture risk)", "Acute rotator cuff tear / dislocation / nerve palsy", false]);
+
+  console.log("\n── ح. مراجعةُ الدمج: مصطلحُ البتر في موضعه، والأقواس، ومحوِّلُ المدخل، وما يعود من الواجهة ──");
+  same("ح.١ **مستوى البتر في نصٍّ حرّ ليس بتراً** — المسندُ والألمُ والجبيرةُ ومنطقةُ الإصابة بلا مصطلح بتر (ونوعُ الإصابة بمصطلحه)",
+    [problemTextWithEnglish("مسند فوق الركبة"), problemTextWithEnglish("ألم تحت الركبة"), problemTextWithEnglish("جبيرة تحت المرفق"), problemTextWithEnglish("كسر، اصبع")],
+    ["مسند فوق الركبة", "ألم تحت الركبة", "جبيرة تحت المرفق", "كسر — Fracture، اصبع"]);
+  same("ح.٢ **وموقعُ البتر المخزَّن (صيغةُ `buildAmputationSite`) بمصطلحه** — الأحاديُّ والثنائيُّ والمتعدّد، والسليكونيُّ كلُّه وملاحظاتُه بلا مصطلح",
+    [problemTextWithEnglish("احادي - طرف سفلي - يمين - تحت الركبة"),
+      problemTextWithEnglish("ثنائي - علوي وسفلي | يمين (علوي): تحت المرفق | يسار (سفلي): فوق الركبة"),
+      problemTextWithEnglish("متعدد | يسار (سفلي): خلال الكاحل | (الوجه، سليكوني): انف"),
+      amputationSiteWithEnglish("اطراف سليكونية تعويضية - اصبع - يمين | ملاحظات: بتر فوق المرفق قديم")],
+    ["احادي - طرف سفلي - يمين - تحت الركبة — Transtibial amputation",
+      "ثنائي - علوي وسفلي | يمين (علوي): تحت المرفق — Transradial amputation | يسار (سفلي): فوق الركبة — Transfemoral amputation",
+      "متعدد | يسار (سفلي): خلال الكاحل — Ankle disarticulation | (الوجه، سليكوني): انف",
+      "اطراف سليكونية تعويضية - اصبع - يمين | ملاحظات: بتر فوق المرفق قديم"]);
+  same("ح.٣ **لا قوسَ بين عربيّ ولاتينيّ ينقلب في سطرٍ عربيّ يلتفّ** — كلُّ مستوى بشكل `withEnglish` «المستوى — English» وبلا «(English)»",
+    Object.keys(AMPUTATION_LEVEL_EN).filter((lv) => {
+      const out = amputationSiteWithEnglish(`احادي - طرف سفلي - يمين - ${lv}`);
+      return out !== `احادي - طرف سفلي - يمين - ${lv} — ${AMPUTATION_LEVEL_EN[lv]}` || out.includes(`(${AMPUTATION_LEVEL_EN[lv]})`);
+    }), []);
+  const attrs = (a: Record<string, string>) => (n: string) => (n in a ? a[n] : null);
+  const conv = (el: any, raw: string) => inputDigitConverter(el)(raw);
+  same("ح.٤ **المستمعُ العامّ للمدخل**: خانةُ الأرقام كاملاً، وغيرُها الأرقامُ وحدها («٪» «٫» «٬» كما كُتبت)، وكلمةُ المرور — ولو أظهرها زرُّها أو كانت لوحتُها أرقاماً — الأرقامُ وحدها",
+    [conv({ type: "password" }, "ab٣٪٫٬۴"), conv({ type: "text", getAttribute: attrs({ "data-password-field": "" }) }, "x٪١٫"),
+      conv({ type: "text", autocomplete: "current-password" }, "٪٫٢"), conv({ type: "password", inputMode: "numeric" }, "١٬٢"),
+      conv({ type: "text" }, "خصم ٣٠٪ و١٢٫٥ و١٬٠٠٠"), conv({ type: "textarea" }, "٣٠٪"),
+      conv({ type: "tel" }, "+٩٦٤ ٧٧٠"), conv({ type: "text", inputMode: "decimal" }, "١٢٫٥"), conv({ type: "text", inputMode: "numeric" }, "١٬٥٠٠")],
+    ["ab3٪٫٬4", "x٪1٫", "٪٫2", "1٬2", "خصم 30٪ و12٫5 و1٬000", "30٪", "+964 770", "12.5", "1500"]);
+  const patch3: Record<string, unknown> = { physioPlan: { note: "12 جلسة" }, description: "صيانة 3", amount: 5, other: "جديد" };
+  same("ح.٥ `dropDigitOnlyChanges` العامّ (المصروفُ ودفترُ القاصة وتعديلُ المريض): النصُّ والكائنُ بمعناهما يُسقطان، والتغييرُ والرقمُ يبقيان",
+    [dropDigitOnly(patch3, { physioPlan: { note: "١٢ جلسة" }, description: "صيانة ٣", amount: 5, other: "قديم" }).sort(), Object.keys(patch3).sort()],
+    [["description", "physioPlan"], ["amount", "other"]]);
+  same("ح.٦ **قفلُ «تعديل مريض» لخطّة العلاج الطبيعي بمعناها** — «١٢» مخزَّنة و«12» مرسَلة ليست تغييراً، والتغييرُ تغيير",
+    [editValueChanged("physioPlan", { note: "12 جلسة" }, { physioPlan: { note: "١٢ جلسة" } }), editValueChanged("physioPlan", { note: "13 جلسة" }, { physioPlan: { note: "١٢ جلسة" } })],
+    [false, true]);
+  const BKs = { amputationType: "single", singleLimb: "lower", singleSide: "right", singleDetail: "تحت الركبة" } as const;
+  same("ح.٧ **خانةُ الجهاز المكتوبةُ قبلُ بأرقامٍ هنديّة تبقى مقبولةً حين تعود لاتينية** — وتغييرُها إلى نصٍّ حرٍّ آخر مرفوض كما كان",
+    [specChoiceProblems({ ...BKs, footType: "قدم 30 سم" }, limbSlots(BKs as any), { footType: "قدم ٣٠ سم" }),
+      specChoiceProblems({ ...BKs, footType: "قدم ٣٠ سم" }, limbSlots(BKs as any), { footType: "قدم 30 سم" }),
+      specChoiceProblems({ ...BKs, footType: "قدم 31 سم" }, limbSlots(BKs as any), { footType: "قدم ٣٠ سم" })],
+    [[], [], ["footType"]]);
+  same("ح.٨ **تعديلُ الطبيب لحقول الاستعلامات**: «٤٥» المخزَّنة و«45» المرسَلة لا تُكتب ولا تُدقَّق، والتغييرُ يُكتب",
+    [prepareSheetEdit({ age: "٤٥", address: "شارع ٣" }, { age: "45", address: "شارع 3" }).patch, prepareSheetEdit({ age: "٤٥" }, { age: "46" }).patch],
+    [{}, { age: "46" }]);
+  {
+    const src = { by: 7, byName: "م", jobId: 1, round: 1, version: 1, at: "2026-11-29T00:00:00Z" };
+    const stored = { ...minimalExamV3({ core: { group: "lumbar", side: "right", diabetes: "no", fasting: "no", cancer: "past", cancerInField: "no", cancerSite: "الثدي قبل ٥ سنوات" } as any,
+      module: { condition: "nonspecific" } }), fieldSources: { "core.cancerSite": src } };
+    const { fieldSources: _f, ...rest } = stored as any;
+    const back = JSON.parse(toEnglishDigits(JSON.stringify(rest)));
+    const r = prepareAssessmentForRevise("physiotherapy", { assessment: back, diagnosis: "ألم أسفل الظهر" }, stored, "physiotherapy");
+    const changed = JSON.parse(JSON.stringify(back)); changed.core.cancerSite = "الرئة";
+    const r2 = prepareAssessmentForRevise("physiotherapy", { assessment: changed, diagnosis: "ألم أسفل الظهر" }, stored, "physiotherapy");
+    same("ح.٩ **جوابُ Bionic AI في المعاينة يبقى منسوباً إليه** حين تعود قيمتُه من الواجهة بأرقامٍ لاتينية ولم يغيّرها الفاحص — وما غيّره يسقط مصدرُه",
+      [r.ok && (r.value as any)?.fieldSources?.["core.cancerSite"]?.jobId, r2.ok && (r2.value as any)?.fieldSources?.["core.cancerSite"]], [1, undefined]);
+  }
+
+  same("ح.١٠ `sameJsonMeaning` (جوابُ المعاينة «أما زال فيها؟» ومصدرُه، وخطّةُ الملفّ، والإصابات): بمعنى الأرقام، والفرقُ فرق، و`undefined` = `null`",
+    [sameJsonMeaning({ v: "٣ أشهر", n: [1, "٢"] }, { v: "3 أشهر", n: [1, "2"] }), sameJsonMeaning({ v: "3" }, { v: "4" }), sameJsonMeaning(undefined, null), sameJsonMeaning("٪", "%")],
+    [true, false, true, true]);
 
   console.log("\n── و. حارسُ الشيفرة ──");
   //  ما يبقى فيه رقمٌ هنديّ عمداً — **قراءةُ المدخل** لا عرضُه.

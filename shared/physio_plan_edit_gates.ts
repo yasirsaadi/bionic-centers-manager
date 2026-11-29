@@ -98,7 +98,9 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   else if (library && pr?.isArchived) (policy === "direct_edit" ? warn : always)("protocol_archived", `protocol:${pr.id}`);
 
   const baseDev = (code: string) => base?.devices.find((d) => d.deviceCode === code) ?? null;
-  const untouchedDev = (code: string) => { const b = baseDev(code); const c = candidate.devices.find((d) => d.deviceCode === code); return Boolean(b && c && canonicalJson(b) === canonicalJson(c)); };
+  //  §4.hg — بمعنى الأرقام: سطرٌ عاد من الواجهة بـ«3» ومخزَّنُه «٣» لم يمسّه المعتمِد (فلا يصير تنبيهُ «غيرُ متوفّر» مانعاً).
+  const sameJson = (a: unknown, b: unknown) => toEnglishDigits(canonicalJson(a)) === toEnglishDigits(canonicalJson(b));
+  const untouchedDev = (code: string) => { const b = baseDev(code); const c = candidate.devices.find((d) => d.deviceCode === code); return Boolean(b && c && sameJson(b, c)); };
   const untouchedField = (k: "totalSessions" | "sessionsPerWeek" | "sessionMinutes" | "startingPhase") => Boolean(base && base[k] === candidate[k]);
 
   // ── EG10 — الجرعة ──
@@ -129,7 +131,7 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   if (library && pr) {
     const want = pr.phases.slice().sort((a, b) => a.position - b.position).map((p, i) => [i + 1, p.nameAr]);
     const got = fixed.phases.map((p) => [p.position, p.nameAr]);
-    if (canonicalJson(want) !== canonicalJson(got)) always("phases_off_protocol", "phases");
+    if (!sameJson(want, got)) always("phases_off_protocol", "phases");
   }
   // ── EG11 — نطاقاتُ المراحل متّصلة ١..العدد ──
   if (fixed.totalSessions !== null && fixed.phases.length) {

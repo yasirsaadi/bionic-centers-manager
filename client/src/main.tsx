@@ -1,8 +1,7 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
-import { toEnglishDigits } from "./lib/utils";
-import { caretAfterConversion, digitFieldValue, isDigitInput } from "./lib/numeric_input";
+import { caretAfterConversion, inputDigitConverter } from "./lib/numeric_input";
 import { toast } from "./hooks/use-toast";
 import { pushExamQueued } from "./components/ExamQueuedNotice";
 import { EXAM_QUEUED_HEADER, decodeExamQueued } from "@shared/exam_queued_notice";
@@ -84,8 +83,9 @@ document.addEventListener('input', (e) => {
   const target = e.target as HTMLInputElement | HTMLTextAreaElement;
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
     const originalValue = target.value;
-    //  خانةُ الأرقام (الهاتفُ والمبلغ): «٬» يُنزع لا يصير «,» (§4.hg) — وغيرُها: الأرقامُ وحدها وفواصلُها.
-    const convert = target.tagName === 'INPUT' && isDigitInput(target as HTMLInputElement) ? digitFieldValue : toEnglishDigits;
+    //  خانةُ الأرقام (الهاتفُ والمبلغ): كاملاً و«٬» يُنزع لا يصير «,» (§4.hg) — وغيرُها (النصُّ الحرّ وكلمةُ المرور): **الأرقامُ وحدها** كما كان،
+    //  فـ«٪» و«٫» و«٬» في كلمة مرورٍ أو نصٍّ تبقى كما كُتبت (`inputDigitConverter`).
+    const convert = inputDigitConverter(target as HTMLInputElement);
     const convertedValue = convert(originalValue);
     if (originalValue !== convertedValue) {
       isConverting = true;

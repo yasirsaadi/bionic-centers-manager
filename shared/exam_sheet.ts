@@ -12,6 +12,7 @@ import {
   INTAKE_FIELD_LABELS, REFERRAL_OTHER_PERSON, isGovernorate, isInjuryDateStatus, mergeInjuryDate,
 } from "./intake_sheet";
 import { normalizePhone } from "./phone";
+import { toEnglishDigits } from "./digits";
 
 export const EXAM_SHEET_TEXT_LABEL = "المعاينة الطبية";
 /** العمودُ الذي يحمل «المعاينة الطبية» — `diagnosis` القائم. */
@@ -52,8 +53,8 @@ const REQUIRED: ReadonlySet<string> = new Set(["name", "phone", "governorate", "
 const NUMERIC: ReadonlySet<string> = new Set(["age", "weight", "height"]);
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : typeof v === "number" && Number.isFinite(v) ? String(v) : "");
-/** نصّان متساويان بعد القصّ — `null` والفراغُ سواء. */
-const same = (a: unknown, b: unknown) => str(a) === str(b);
+/** نصّان متساويان بعد القصّ — `null` والفراغُ سواء، **والأرقامُ بمعناها** (§4.hg: «٤٥» المخزَّنة تعود من الواجهة «45»). */
+const same = (a: unknown, b: unknown) => toEnglishDigits(str(a)) === toEnglishDigits(str(b));
 
 export interface SheetEdit {
   /** ما تغيّر فعلاً — بقيمته الجديدة، جاهزاً للكتابة على صفّ المريض. */

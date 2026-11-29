@@ -4,6 +4,7 @@ import type { Express } from "express";
 import { logAudit } from "../accounting/ledger";
 import { getSession } from "../sessions_module/permissions";
 import { baghdadTodayYmd } from "@shared/visit_date";
+import { sameText } from "@shared/digits";
 import { drBoxAccountLabel, isYmd, parseAmount, DR_BOX_WITHDRAWAL_CATEGORY, DR_BOX_WITHDRAWAL_NOTE_ERROR } from "@shared/cash_book";
 import { CashBookError, branchConfigOf } from "./store";
 import * as box from "./dr_box";
@@ -126,6 +127,8 @@ export function registerDrBoxRoutes(app: Express, isAuthenticated: any) {
     try {
       //  «سحب من قاصة الدكتور» سجّله الفرعُ بملاحظةٍ إلزامية تقول ما هو (§4.cb تكملةٌ ثالثة) — والتصحيحُ لا يتركه بلا تفسير.
       const cur = await box.getDrBoxExpense(id);
+      //  §4.hg — الملاحظةُ تعود من الواجهة بأرقامٍ لاتينية: ما لم يتغيّر إلّا شكلُ أرقامه لا يُكتب (فبصمةُ الورقة المطبوعة لا تتغيّر به).
+      if (cur && patch.note && cur.note && patch.note !== cur.note && sameText(patch.note, cur.note)) delete patch.note;
       if (cur && (patch.category ?? cur.category) === DR_BOX_WITHDRAWAL_CATEGORY && !(patch.note !== undefined ? patch.note : cur.note)) {
         return res.status(400).json({ error: DR_BOX_WITHDRAWAL_NOTE_ERROR });
       }

@@ -13,6 +13,7 @@ import { logAudit } from "../accounting/ledger";
 import { storage } from "../storage";
 import { getSession, type BranchSession } from "../sessions_module/permissions";
 import { baghdadTodayYmd } from "@shared/visit_date";
+import { sameText } from "@shared/digits";
 import {
   type CashBook, ATABAH_RATIO_CATEGORY, HOSPITAL_RATIO_CATEGORY, canWriteCashBook, canWriteDay, isCashBook, isYmd, parseAmount,
   RESERVE_KEYS, RESERVE_LABELS, RETIRED_EXPENSE_CATEGORIES, RETIRED_CATEGORY_ERROR, reserveOfWithdrawKind, reserveOfCategory, reserveStartOf, RESERVES_START, type ReserveKey,
@@ -354,7 +355,10 @@ export function registerCashBookRoutes(app: Express, isAuthenticated: any) {
     if (!l) return;
     const amount = req.body?.amount === undefined ? undefined : parseAmount(req.body.amount);
     if (amount === null) return res.status(400).json({ error: "اكتب المبلغ رقماً صحيحاً أكبر من صفر" });
-    const note = typeof req.body?.note === "string" ? (req.body.note.trim().slice(0, 500) || null) : undefined;
+    const sentNote = typeof req.body?.note === "string" ? (req.body.note.trim().slice(0, 500) || null) : undefined;
+    //  §4.hg — الملاحظةُ تعود من الواجهة بأرقامٍ لاتينية: ما لم يتغيّر إلّا شكلُ أرقامه لا يُكتب (فبصمةُ الورقة المطبوعة لا تتغيّر به).
+    const storedNote = l.source === "entry" ? l.entry.note : l.expense.description;
+    const note = sentNote && storedNote && sentNote !== storedNote && sameText(sentNote, storedNote) ? undefined : sentNote;
     //  **نقلُ المصروف إلى يومٍ آخر** (طلبُ المالك ٢٠٢٦-١٠-١٧ — مصروفاتٌ كُتبت في الجمعة وهي للخميس): المصروفُ وحده،
     //  واليومُ الجديد بقاعدة الكتابة نفسِها (لا يومٌ لم يأتِ ولا ما قبل بداية الدفتر)، والقيدُ المحاسبيّ يتبعه.
     const rawDate = req.body?.date;

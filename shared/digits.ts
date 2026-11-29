@@ -35,6 +35,30 @@ export function toEnglishDigits(value: string): string {
 export const sameText = (a: string | null | undefined, b: string | null | undefined): boolean =>
   toEnglishDigits(a ?? "") === toEnglishDigits(b ?? "");
 
+/**
+ * **ما عاد كما قُرئ ولم يتغيّر إلّا شكلُ أرقامه يُسقَط من التعديل** (§4.hg) — فلا يُعاد كتابةُ «٤٥» المخزَّنة «45» صامتةً
+ * ولا يخرج سطرُ تدقيقٍ بقديمٍ وجديدٍ متساويين معنىً. النصوصُ، والكائناتُ بنصّها المسلسَل (JSON)؛ يعدّل `patch` في مكانه ويُرجع ما أُسقط.
+ */
+export function dropDigitOnlyChanges(patch: Record<string, unknown>, stored: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const k of Object.keys(patch)) {
+    const a = patch[k]; const b = stored[k];
+    let same = false;
+    if (typeof a === "string" && typeof b === "string") same = a !== b && toEnglishDigits(a) === toEnglishDigits(b);
+    else if (a && b && typeof a === "object" && typeof b === "object" && !(b instanceof Date)) {
+      const ja = JSON.stringify(a), jb = JSON.stringify(b);
+      same = ja !== jb && toEnglishDigits(ja) === toEnglishDigits(jb);
+    }
+    if (same) { delete patch[k]; out.push(k); }
+  }
+  return out;
+}
+
+/** **قيمتان (JSON) بمعنى واحد ولو اختلف شكلُ أرقامهما** (§4.hg) — لكلّ مقارنةٍ بين قيمةٍ مركّبة أرسلتها الواجهةُ وقيمةٍ مخزَّنة
+ *  (جوابُ المعاينة، وخطّةُ العلاج الطبيعي في الملفّ، والإصابات). `undefined` و`null` سواء. */
+export const sameJsonMeaning = (a: unknown, b: unknown): boolean =>
+  toEnglishDigits(JSON.stringify(a ?? null)) === toEnglishDigits(JSON.stringify(b ?? null));
+
 export const digitText = (v: number | string): string => toEnglishDigits(String(v));
 
 /** قراءةُ رقمٍ كتبه الموظّف بأيّ أرقام — `null` لما ليس رقماً. */

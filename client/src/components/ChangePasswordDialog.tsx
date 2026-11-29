@@ -83,6 +83,7 @@ export function ChangePasswordDialog({
             <Input
               id="cp-current"
               type="password"
+              data-password-field=""
               value={current}
               onChange={(e) => setCurrent(e.target.value)}
               data-testid="input-current-password"
@@ -93,6 +94,7 @@ export function ChangePasswordDialog({
             <Input
               id="cp-new"
               type="password"
+              data-password-field=""
               value={next}
               onChange={(e) => setNext(e.target.value)}
               data-testid="input-new-password"
@@ -103,6 +105,7 @@ export function ChangePasswordDialog({
             <Input
               id="cp-confirm"
               type="password"
+              data-password-field=""
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
               data-testid="input-confirm-password"

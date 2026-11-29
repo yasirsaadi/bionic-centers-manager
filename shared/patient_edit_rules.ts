@@ -15,7 +15,7 @@
 import { hasRole, type RoleHolder } from "./user_roles";
 import { injuriesWithLegacyFallback, parseInjuries } from "./case_fields";
 import { mergeInjuryDate } from "./intake_sheet";
-import { toEnglishDigits } from "./digits";
+import { sameJsonMeaning, toEnglishDigits } from "./digits";
 
 export type EditCaseType = "prosthetic" | "medical_support" | "physiotherapy";
 
@@ -95,19 +95,8 @@ export function lockReason(field: string, s: PatientEditState): string | null {
 const str = (v: unknown): string =>
   toEnglishDigits(v === null || v === undefined ? "" : typeof v === "string" ? v.trim() : typeof v === "number" || typeof v === "boolean" ? String(v) : JSON.stringify(v));
 
-/**
- * **ما عاد كما قُرئ ولم يتغيّر إلّا شكلُ أرقامه يُسقَط من التعديل** (§4.hg) — فلا يُعاد كتابةُ «٤٥» المخزَّنة «45» صامتةً
- * ولا يخرج سطرُ تدقيقٍ بقديمٍ وجديدٍ متساويين معنىً. النصوصُ وحدها؛ ويُرجع ما أُسقط.
- */
-export function dropDigitOnlyChanges(patch: Record<string, unknown>, stored: Record<string, unknown>): string[] {
-  const out: string[] = [];
-  for (const k of Object.keys(patch)) {
-    const a = patch[k]; const b = stored[k];
-    if (typeof a !== "string" || typeof b !== "string" || a === b) continue;
-    if (toEnglishDigits(a) === toEnglishDigits(b)) { delete patch[k]; out.push(k); }
-  }
-  return out;
-}
+//  `dropDigitOnlyChanges` صار عامّاً في `shared/digits.ts` (المصروفُ ودفترُ القاصة يستعملانه) — ويُصدَّر من هنا كما كان.
+export { dropDigitOnlyChanges } from "./digits";
 
 const injuriesKey = (entries: { type: string; area: string; side: string }[]): string =>
   JSON.stringify(entries.map((e) => ({ type: str(e.type), area: str(e.area), side: str(e.side) })).filter((e) => e.type || e.area));
@@ -123,7 +112,7 @@ export function editValueChanged(field: string, sent: unknown, stored: Record<st
     const before = injuriesWithLegacyFallback(stored.injuries, stored.injuryType, stored.injuryArea);
     return injuriesKey(parseInjuries(typeof sent === "string" ? sent : "")) !== injuriesKey(before);
   }
-  if (field === "physioPlan") return JSON.stringify(sent ?? null) !== JSON.stringify(stored[field] ?? null);
+  if (field === "physioPlan") return !sameJsonMeaning(sent, stored[field]);
   return str(sent) !== str(stored[field]);
 }
 
