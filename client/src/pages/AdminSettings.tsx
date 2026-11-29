@@ -142,8 +142,9 @@ type PermissionSet = {
   canDeletePatients: boolean;
   canViewPayments: boolean;
   canAddPayments: boolean;
-  canEditPayments: boolean;
-  canDeletePayments: boolean;
+  //  «طلب تصحيح المدفوعات وتكلفة الأقسام (بموافقة المسؤول)» (ترحيلا ٢٠٦ و٢٠٨، §4.hh التكملة ٤) — المفتاحُ الواحد بدل «تعديل المدفوعات»
+  //  و«حذف المدفوعات» (تقاعدا): في قالب «مدير فرع» مشعَلاً كما كانا، وكلُّ ما يغيّره طلبٌ يعتمده المسؤول.
+  canRequestPaymentCorrection: boolean;
   canViewReports: boolean;
   canManageAccounting: boolean;
   canAddExpenses: boolean;
@@ -172,8 +173,7 @@ const defaultPermissions: Record<UserRole, PermissionSet> = {
     canDeletePatients: true,
     canViewPayments: true,
     canAddPayments: true,
-    canEditPayments: true,
-    canDeletePayments: true,
+    canRequestPaymentCorrection: false,
     canViewReports: true,
     canManageAccounting: true,
     canAddExpenses: false,
@@ -197,8 +197,7 @@ const defaultPermissions: Record<UserRole, PermissionSet> = {
     canDeletePatients: true,
     canViewPayments: true,
     canAddPayments: true,
-    canEditPayments: true,
-    canDeletePayments: true,
+    canRequestPaymentCorrection: true,
     canViewReports: true,
     canManageAccounting: true,
     canAddExpenses: false,
@@ -220,8 +219,7 @@ const defaultPermissions: Record<UserRole, PermissionSet> = {
     canDeletePatients: false,
     canViewPayments: true,
     canAddPayments: true,
-    canEditPayments: false,
-    canDeletePayments: false,
+    canRequestPaymentCorrection: false,
     canViewReports: true,
     canManageAccounting: true,
     canAddExpenses: false,
@@ -240,8 +238,7 @@ const defaultPermissions: Record<UserRole, PermissionSet> = {
     canDeletePatients: false,
     canViewPayments: true,
     canAddPayments: true,
-    canEditPayments: false,
-    canDeletePayments: false,
+    canRequestPaymentCorrection: false,
     canViewReports: false,
     canManageAccounting: false,
     canAddExpenses: false,
@@ -265,8 +262,7 @@ const defaultPermissions: Record<UserRole, PermissionSet> = {
     canDeletePatients: false,
     canViewPayments: false,
     canAddPayments: false,
-    canEditPayments: false,
-    canDeletePayments: false,
+    canRequestPaymentCorrection: false,
     canViewReports: false,
     canManageAccounting: false,
     canAddExpenses: false,
@@ -288,8 +284,7 @@ const defaultPermissions: Record<UserRole, PermissionSet> = {
     canDeletePatients: false,
     canViewPayments: false,
     canAddPayments: false,
-    canEditPayments: false,
-    canDeletePayments: false,
+    canRequestPaymentCorrection: false,
     canViewReports: false,
     canManageAccounting: false,
     canAddExpenses: false,
@@ -311,8 +306,7 @@ const defaultPermissions: Record<UserRole, PermissionSet> = {
     canDeletePatients: false,
     canViewPayments: false,
     canAddPayments: false,
-    canEditPayments: false,
-    canDeletePayments: false,
+    canRequestPaymentCorrection: false,
     canViewReports: false,
     canManageAccounting: false,
     canAddExpenses: false,
@@ -334,8 +328,7 @@ const defaultPermissions: Record<UserRole, PermissionSet> = {
     canDeletePatients: false,
     canViewPayments: false,
     canAddPayments: false,
-    canEditPayments: false,
-    canDeletePayments: false,
+    canRequestPaymentCorrection: false,
     canViewReports: false,
     canManageAccounting: false,
     canAddExpenses: false,
@@ -357,8 +350,7 @@ const defaultPermissions: Record<UserRole, PermissionSet> = {
     canDeletePatients: false,
     canViewPayments: false,
     canAddPayments: false,
-    canEditPayments: false,
-    canDeletePayments: false,
+    canRequestPaymentCorrection: false,
     canViewReports: false,
     canManageAccounting: false,
     canAddExpenses: false,
@@ -380,8 +372,7 @@ const defaultPermissions: Record<UserRole, PermissionSet> = {
     canDeletePatients: false,
     canViewPayments: false,
     canAddPayments: false,
-    canEditPayments: false,
-    canDeletePayments: false,
+    canRequestPaymentCorrection: false,
     canViewReports: false,
     canManageAccounting: false,
     canAddExpenses: false,
@@ -404,8 +395,7 @@ const defaultPermissions: Record<UserRole, PermissionSet> = {
     canDeletePatients: false,
     canViewPayments: false,
     canAddPayments: false,
-    canEditPayments: false,
-    canDeletePayments: false,
+    canRequestPaymentCorrection: false,
     canViewReports: false,
     canManageAccounting: false,
     canAddExpenses: false,
@@ -2707,8 +2697,6 @@ export default function AdminSettings() {
     canDeletePatients: false,
     canViewPayments: true,
     canAddPayments: true,
-    canEditPayments: false,
-    canDeletePayments: false,
     canViewReports: false,
     canManageAccounting: false,
     canAddExpenses: false,
@@ -2944,8 +2932,6 @@ export default function AdminSettings() {
       canDeletePatients: false,
       canViewPayments: true,
       canAddPayments: true,
-      canEditPayments: false,
-      canDeletePayments: false,
       canViewReports: false,
       canManageAccounting: false,
       canAddExpenses: false,
@@ -3005,8 +2991,6 @@ export default function AdminSettings() {
       canDeletePatients: user.canDeletePatients ?? false,
       canViewPayments: user.canViewPayments ?? true,
       canAddPayments: user.canAddPayments ?? true,
-      canEditPayments: user.canEditPayments ?? false,
-      canDeletePayments: user.canDeletePayments ?? false,
       canViewReports: user.canViewReports ?? false,
       canManageAccounting: user.canManageAccounting ?? false,
       canAddExpenses: (user as any).canAddExpenses ?? false,
@@ -4329,22 +4313,8 @@ export default function AdminSettings() {
                       />
                       <Label htmlFor="canAddPayments" className="text-sm">{t.adminSettings.canAddPayments}</Label>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Switch
-                        id="canEditPayments"
-                        checked={userFormData.canEditPayments}
-                        onCheckedChange={(checked) => setUserFormData(prev => ({ ...prev, canEditPayments: checked }))}
-                      />
-                      <Label htmlFor="canEditPayments" className="text-sm">{t.adminSettings.canEditPayments}</Label>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Switch
-                        id="canDeletePayments"
-                        checked={userFormData.canDeletePayments}
-                        onCheckedChange={(checked) => setUserFormData(prev => ({ ...prev, canDeletePayments: checked }))}
-                      />
-                      <Label htmlFor="canDeletePayments" className="text-sm">{t.adminSettings.canDeletePayments}</Label>
-                    </div>
+                    {/*  «تعديل المدفوعات» و«حذف المدفوعات» أُزيلا (طلبُ المالك ٢٠٢٦-١١-٢٩، §4.hh التكملة ٤): التعديلُ والحذفُ مفتاحٌ واحد —
+                        «طلب تصحيح المدفوعات وتكلفة الأقسام (بموافقة المسؤول)» أسفل النافذة — وكلُّ ما يغيّره يعتمده المسؤول. */}
                   </div>
                 </div>
               </div>
@@ -4520,7 +4490,7 @@ export default function AdminSettings() {
                         يظهر له زرّ «طلب استرجاع» في ملفّ المريض، ولا يُسترجَع شيء حتى تعتمده أنت من «طلبات التصحيح».
                       </p>
                     </div>
-                    {/* «طلب تصحيح المدفوعات وتكلفة الأقسام (بموافقة المسؤول)» (ترحيلا ٢٠٦ و٢٠٧، §4.hh) — قرارُ المالك: يعدّل الدفعةَ وتكلفةَ القسم كالمسؤول، وكلُّ ما يغيّره طلبٌ يعتمده هو. */}
+                    {/* «طلب تصحيح المدفوعات وتكلفة الأقسام (بموافقة المسؤول)» (ترحيلات ٢٠٦ و٢٠٧ و٢٠٨، §4.hh) — قرارُ المالك: المفتاحُ الواحد للتعديل والحذف، يعدّل الدفعةَ وتكلفةَ القسم كالمسؤول، وكلُّ ما يغيّره طلبٌ يعتمده هو حصراً. */}
                     <div>
                       <div className="flex items-center gap-2">
                         <Switch
@@ -4532,7 +4502,7 @@ export default function AdminSettings() {
                         <Label htmlFor="canRequestPaymentCorrection" className="text-sm">طلب تصحيح المدفوعات وتكلفة الأقسام (بموافقة المسؤول)</Label>
                       </div>
                       <p className="text-xs text-muted-foreground mt-1">
-                        يعدّل الموظف الدفعة أو يحذفها من سجل المدفوعات في ملفّ المريض كما تعدّلها أنت — المبلغ والتاريخ ونوع العلاج والجلسات المجانية والملاحظة وعدد الجلسات — ويغيّر تكلفة القسم من قلم «التكلفة» في بطاقته، وكلّ ما يغيّره يصلك طلباً في «طلبات التصحيح»، ولا يتغيّر شيء حتى تعتمده. لا يعمل إلّا مع «عرض المدفوعات» (مَن لا يرى الدفعات لا يطلب تصحيحها)؛ ومَن معه «تعديل المدفوعات» يبقى على قاعدته في الدفعات، ومَن معه «تعديل مرضى» يعدّل التكلفة مباشرةً كما كان. والقسم الذي فيه جهاز مُباع تُعدَّل تكلفته من «تصحيح سعر البيع» وحده.
+                        هذا هو المفتاح الوحيد لتعديل المدفوعات وحذفها لغيرك: يعدّل الموظف الدفعة أو يحذفها من سجل المدفوعات في ملفّ المريض كما تعدّلها أنت — المبلغ والتاريخ ونوع العلاج والجلسات المجانية والملاحظة وعدد الجلسات — ويغيّر تكلفة القسم من قلم «التكلفة» في بطاقته، وكلّ ما يغيّره يصلك طلباً في «طلبات التصحيح»، ولا يتغيّر شيء حتى تعتمده أنت. لا يعمل إلّا مع «عرض المدفوعات» (مَن لا يرى الدفعات لا يطلب تصحيحها)؛ ومَن معه «تعديل مرضى» يعدّل التكلفة مباشرةً كما كان. والقسم الذي فيه جهاز مُباع تُعدَّل تكلفته من «تصحيح سعر البيع» وحده.
                       </p>
                     </div>
                     {/* Session-tracking module permissions (migration 009).

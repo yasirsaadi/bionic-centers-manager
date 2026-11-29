@@ -1,28 +1,26 @@
-// **مَن يصحّح الدفعة، وكيف** (§4.hh التكملة — ترحيل ٢٠٦) — قاعدةٌ واحدة يقرؤها الخادمُ (`PATCH`/`DELETE /api/payments/:id` و`/session-info`)
-// والواجهةُ (أزرارُ سجلّ المدفوعات ونافذتاه)، فلا يظهر زرٌّ يردّه الخادم ولا يُخفى ما يفتحه.
+// **مَن يصحّح الدفعة، وكيف** (§4.hh التكملة ٤ — ترحيل ٢٠٨، «مفتاحٌ واحد») — قاعدةٌ واحدة يقرؤها الخادمُ (`PATCH`/`DELETE /api/payments/:id`
+// و`/session-info`) والواجهةُ (أزرارُ سجلّ المدفوعات ونافذتاه)، فلا يظهر زرٌّ يردّه الخادم ولا يُخفى ما يفتحه.
 //
-//  • **المسؤولُ العام** ⟵ يطبّق مباشرةً (`direct`).
-//  • **«تعديل المدفوعات»** (`canEditPayments` — مديرُ الفرع ومَن أُشعل له) ⟵ **كما كان** (`protected`): المبلغُ والتاريخُ والوسمُ والمجّانيُّ
-//    طلبٌ يعتمده المسؤول، والملاحظةُ وعددُ الجلسات مباشران. (لم يُطلب تغييرُ المدراء.)
-//  • **«طلب تصحيح المدفوعات (بموافقة المسؤول)»** (`canRequestPaymentCorrection`) بلا «تعديل المدفوعات» ⟵ **كلُّ ما يغيّره طلبٌ** (`request_all`):
-//    المبلغُ والتاريخُ والوسمُ والمجّانيُّ والملاحظةُ وعددُ الجلسات — ولا يُطبَّق شيءٌ قبل اعتماد المسؤول (طلبُ المالك ٢٠٢٦-١١-٢٩).
-//    **ولا يعمل بلا «عرض المدفوعات»** (تحقّقُ الفرع ٢٠٢٦-١١-٢٩): مَن لا يرى الدفعاتِ لا يطلب تصحيحَها — كان يقرأ مبلغَ أيّ دفعةٍ في فرعه
-//    وملاحظتَها برقمها من ردّ الطلب (`beforeSnapshot`) ويطلب حذفَ ما لا يراه. والخادمُ والواجهةُ يقرآن الدالّةَ نفسَها.
-//  • والحذفُ: المسؤولُ مباشرةً، و«حذف المدفوعات» أو المفتاحُ الجديد ⟵ طلب.
+//  • **المسؤولُ العام** ⟵ يطبّق مباشرةً (`direct`) — تعديلاً وحذفاً. **ولا أحدَ غيرُه يطبّق مباشرةً** (طلبُ المالك ٢٠٢٦-١١-٢٩:
+//    «نبقي خيار التعديل هو نفسه حذف واعطيه لمن اريد لكن يبقى باعتمادي حصرا»).
+//  • **«طلب تصحيح المدفوعات وتكلفة الأقسام (بموافقة المسؤول)»** (`canRequestPaymentCorrection`) ⟵ **كلُّ ما يغيّره طلبٌ** (`request_all`):
+//    المبلغُ والتاريخُ والوسمُ والمجّانيُّ والملاحظةُ وعددُ الجلسات **والحذف** — ولا يُطبَّق شيءٌ قبل اعتماد المسؤول العام.
+//    **ولا يعمل بلا «عرض المدفوعات»** (تحقّقُ الفرع ٢٠٢٦-١١-٢٩): مَن لا يرى الدفعاتِ لا يطلب تصحيحَها.
+//  • **«تعديل المدفوعات» و«حذف المدفوعات»** (`can_edit_payments` · `can_delete_payments`) **تقاعدا** — خرجا من نافذة المستخدم ولا يمنحان شيئاً
+//    في أيّ موضع (لا «المحميُّ طلبٌ والملاحظةُ مباشرة» بعد اليوم). والعمودان باقيان في القاعدة تاريخاً لا يُقرأ منحاً، وترحيلُ ٢٠٨
+//    أشعل المفتاحَ الواحد لكلّ مَن حمل أحدَهما (فالمديرُ يعدّل ويحذف كما كان — طلباً).
 //  • **وتكلفةُ القسم** («التكلفة» في بطاقة القسم — §4.hh التكملة ٣، ترحيل ٢٠٧): المسؤولُ و«تعديل مرضى» ⟵ مباشرةً **كما كان**، والمفتاحُ نفسُه
 //    بلا «تعديل مرضى» ⟵ **طلبٌ يعتمده المسؤول** (`caseCostEditMode`) — والقسمُ المُباع بابُه «تصحيح سعر البيع» للجميع (§4.gh) فيُردّ الطلبُ كما يُردّ القلم.
 
 import { toEnglishDigits } from "./digits";
 
-export type PaymentEditMode = "direct" | "protected" | "request_all";
+export type PaymentEditMode = "direct" | "request_all";
 export type PaymentDeleteMode = "direct" | "request";
 
 type SessionLike = {
   isAdmin?: unknown;
   permissions?: {
     canViewPayments?: unknown;
-    canEditPayments?: unknown;
-    canDeletePayments?: unknown;
     canRequestPaymentCorrection?: unknown;
   } | null;
 } | null | undefined;
@@ -32,10 +30,9 @@ export function canRequestPaymentCorrection(s: SessionLike): boolean {
   return s?.isAdmin !== true && s?.permissions?.canRequestPaymentCorrection === true && s?.permissions?.canViewPayments === true;
 }
 
-/** كيف يعدّل هذا الحسابُ الدفعة — أو `null` لا يعدّلها. */
+/** كيف يعدّل هذا الحسابُ الدفعة — أو `null` لا يعدّلها. المسؤولُ مباشرةً، والمفتاحُ الواحد طلباً لكلّ حقل، ولا ثالثَ (§4.hh التكملة ٤). */
 export function paymentEditMode(s: SessionLike): PaymentEditMode | null {
   if (s?.isAdmin === true) return "direct";
-  if (s?.permissions?.canEditPayments === true) return "protected";
   if (canRequestPaymentCorrection(s)) return "request_all";
   return null;
 }
@@ -55,10 +52,10 @@ export function caseCostEditMode(s: CaseCostSessionLike): CaseCostEditMode | nul
   return null;
 }
 
-/** كيف يحذف هذا الحسابُ الدفعة — أو `null` لا يحذفها. */
+/** كيف يحذف هذا الحسابُ الدفعة — أو `null` لا يحذفها. المفتاحُ نفسُه الذي يعدّل (§4.hh التكملة ٤ — «التعديل هو نفسه حذف»). */
 export function paymentDeleteMode(s: SessionLike): PaymentDeleteMode | null {
   if (s?.isAdmin === true) return "direct";
-  if (s?.permissions?.canDeletePayments === true || canRequestPaymentCorrection(s)) return "request";
+  if (canRequestPaymentCorrection(s)) return "request";
   return null;
 }
 

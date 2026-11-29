@@ -218,7 +218,7 @@ export default function PatientDetails() {
   //  «تعديل تاريخ الإضافة» بمفتاح «تعديل مرضى» لا بالدور (قرارُ المالك ٢٠٢٦-٠٩-٣٠) — كالخادم.
   const mayEditCreatedAt = isAdmin || Boolean(permissions.canEditPatients);
   //  ══ **مَن يعدّل الدفعة وكيف** (§4.hh — `shared/payment_correction_access.ts`) — قاعدةُ الخادم نفسُها ══
-  //  المسؤولُ مباشرةً · «تعديل المدفوعات» كما كان · و«طلب تصحيح المدفوعات» ⟵ كلُّ ما يغيّره طلبٌ يعتمده المسؤول.
+  //  المسؤولُ مباشرةً · و«طلب تصحيح المدفوعات» ⟵ كلُّ ما يغيّره (والحذفُ) طلبٌ يعتمده المسؤول — ولا ثالثَ (§4.hh التكملة ٤).
   const paymentEdit = paymentEditMode({ isAdmin, permissions });
   const paymentDelete = paymentDeleteMode({ isAdmin, permissions });
   const paymentRequestsAll = paymentEdit === "request_all";

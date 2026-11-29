@@ -68,31 +68,31 @@ const PORT = 6864;
 const BASE = `http://127.0.0.1:${PORT}`;
 const MARK = "اختبار-صلاحية-الدفعات";
 const ADMIN = 9991, MGR = 9992, RECV_OK = 9993, RECV_DENIED = 9994,
-  RECV_B2 = 9995, NOPERM = 9996;
-const USERS = [ADMIN, MGR, RECV_OK, RECV_DENIED, RECV_B2, NOPERM];
+  RECV_B2 = 9995, NOPERM = 9996, LEGACY = 9997;
+const USERS = [ADMIN, MGR, RECV_OK, RECV_DENIED, RECV_B2, NOPERM, LEGACY];
 
 const S: Record<string, any> = {
   admin: {
     userId: ADMIN, role: "admin", isAdmin: true, branchId: 1, accessibleBranches: [1, 2],
     displayName: "المسؤول",
-    //  canEditPayments/canDeletePayments مضافتان لهذا الملحق — جلسةُ
+    //  صلاحياتُ تصحيح الدفعة مضافةٌ لهذا الملحق (منذ §4.hh التكملة ٤: «طلب تصحيح المدفوعات» وحده) — جلسةُ
     //  دخولٍ حقيقية للمسؤول تحمل adminPermissions الكاملة (getPermissions
     //  تُرجع session.permissions حرفياً إن وُجدت، بصرف النظر عن isAdmin)،
     //  وهذا الكائنُ لقطةٌ عن تلك الجلسة لا اختصاراً لها.
-    permissions: { canViewPatients: true, canAddPayments: true, canEditPayments: true, canDeletePayments: true },
+    permissions: { canViewPatients: true, canViewPayments: true, canAddPayments: true, canRequestPaymentCorrection: true },
   },
   mgr: {
     userId: MGR, role: "branch_manager", isAdmin: false, branchId: 1, accessibleBranches: [1],
     displayName: "مدير بغداد",
-    //  canEditPayments/canDeletePayments مضافتان لهذا الملحق — مديرُ الفرع
+    //  «طلب تصحيح المدفوعات» مضافٌ لهذا الملحق (كان canEditPayments/canDeletePayments حتى ترحيل ٢٠٨) — مديرُ الفرع
     //  طالبُ تصحيحٍ لا معتمِداً (القسم د وما بعده). لا تُغيِّران شيئاً في
     //  فحوص القسمين أ/ب أعلاه (لا تلمسان POST /api/payments إطلاقاً).
-    permissions: { canViewPatients: true, canAddPayments: true, canEditPayments: true, canDeletePayments: true },
+    permissions: { canViewPatients: true, canViewPayments: true, canAddPayments: true, canRequestPaymentCorrection: true },
   },
   recvOk: {
     userId: RECV_OK, role: "reception", isAdmin: false, branchId: 1, accessibleBranches: [1],
     displayName: "ريام",
-    permissions: { canViewPatients: true, canAddPayments: true, canEditPayments: true, canDeletePayments: true },
+    permissions: { canViewPatients: true, canViewPayments: true, canAddPayments: true, canRequestPaymentCorrection: true },
   },
   //  **العَلَمُ مُطفَأٌ صراحةً** — لا مجرّد غياب. هذا هو الحسابُ الذي كان
   //  يمرّ من النقطة قبل هذا الإصلاح.
@@ -105,10 +105,16 @@ const S: Record<string, any> = {
   recvB2: {
     userId: RECV_B2, role: "reception", isAdmin: false, branchId: 2, accessibleBranches: [2],
     displayName: "استقبالُ الفرع الثاني",
-    permissions: { canViewPatients: true, canAddPayments: true, canEditPayments: true, canDeletePayments: true },
+    permissions: { canViewPatients: true, canViewPayments: true, canAddPayments: true, canRequestPaymentCorrection: true },
   },
   //  **جلسةٌ صحيحةٌ بلا `canAddPayments` إطلاقاً** — لا دورَ إداريّاً ولا
   //  علماً صريحاً. يثبت أن الدخول وحده لا يمنح شيئاً.
+  //  **«تعديل المدفوعات» و«حذف المدفوعات» وحدهما** (§4.hh التكملة ٤ — ترحيل ٢٠٨): تقاعدا فلا يمنحان شيئاً — لا تعديلاً ولا حذفاً ولا جلسات.
+  legacy: {
+    userId: LEGACY, role: "branch_manager", isAdmin: false, branchId: 1, accessibleBranches: [1],
+    displayName: "مديرٌ بالمفتاحين القديمين",
+    permissions: { canViewPatients: true, canViewPayments: true, canAddPayments: true, canEditPayments: true, canDeletePayments: true },
+  },
   noPerm: {
     userId: NOPERM, role: "surveyor", isAdmin: false, branchId: 1, accessibleBranches: [1],
     displayName: "مسّاحٌ بلا صلاحية",
@@ -333,25 +339,29 @@ async function main() {
   // المخطّط: `can_add_payments` تُساوي `true` افتراضاً، فبقاؤها بلا تصريحٍ
   // هنا كان سيقلب سيناريو «الرفض» في القسم أ إلى نجاحٍ خاطئ).
   //  **وفروعُ الصفّ = فروعُ الجلسة** (§4.ar البند ٧): الفروعُ تُعاد من الصفّ مع كلّ طلبٍ كالصلاحيات.
-  for (const [id, role, name, branch, canAdd, canEdit, canDelete] of [
-    [ADMIN, "admin", "المسؤول", 1, true, true, true],
-    [MGR, "branch_manager", "مدير بغداد", 1, true, true, true],
-    [RECV_OK, "reception", "ريام", 1, true, true, true],
+  //  **وتصحيحُ الدفعة بـ«طلب تصحيح المدفوعات» وحده** (§4.hh التكملة ٤ — ترحيل ٢٠٨): العمودان القديمان يُكتبان هنا ليُثبت أنّهما لا يمنحان.
+  for (const [id, role, name, branch, canAdd, canEdit, canDelete, canReq] of [
+    [ADMIN, "admin", "المسؤول", 1, true, true, true, false],
+    [MGR, "branch_manager", "مدير بغداد", 1, true, true, true, true],
+    [RECV_OK, "reception", "ريام", 1, true, false, false, true],
     //  **العَلَمُ مُطفَأٌ صراحةً في القاعدة** — لا مجرّد غياب في الهيدر.
-    [RECV_DENIED, "reception", "استقبالٌ محظور", 1, false, false, false],
-    [RECV_B2, "reception", "استقبالُ الفرع الثاني", 2, true, true, true],
+    [RECV_DENIED, "reception", "استقبالٌ محظور", 1, false, false, false, false],
+    [RECV_B2, "reception", "استقبالُ الفرع الثاني", 2, true, false, false, true],
     //  **بلا أيّ عَلَمٍ ماليّ** — الدورُ نفسُه (مسّاح) لا يمنح شيئاً.
-    [NOPERM, "surveyor", "مسّاحٌ بلا صلاحية", 1, false, false, false],
+    [NOPERM, "surveyor", "مسّاحٌ بلا صلاحية", 1, false, false, false, false],
+    //  **المفتاحان القديمان وحدهما** — لا يمنحان شيئاً بعد ترحيل ٢٠٨.
+    [LEGACY, "branch_manager", "مديرٌ بالمفتاحين القديمين", 1, true, true, true, false],
   ] as any[]) {
     await q(`INSERT INTO system_users (id,username,password_hash,display_name,role,branch_id,branch_ids,is_active,
-               can_view_patients, can_add_payments, can_edit_payments, can_delete_payments)
-             VALUES ($1,$2,'x',$4,$3,$5,jsonb_build_array($5::int),true,true,$6,$7,$8)
+               can_view_patients, can_view_payments, can_add_payments, can_edit_payments, can_delete_payments, can_request_payment_correction)
+             VALUES ($1,$2,'x',$4,$3,$5,jsonb_build_array($5::int),true,true,true,$6,$7,$8,$9)
              ON CONFLICT (id) DO UPDATE SET role=EXCLUDED.role,
                display_name=EXCLUDED.display_name, is_active=true,
                branch_id=EXCLUDED.branch_id, branch_ids=EXCLUDED.branch_ids,
-               can_view_patients=true, can_add_payments=EXCLUDED.can_add_payments,
-               can_edit_payments=EXCLUDED.can_edit_payments, can_delete_payments=EXCLUDED.can_delete_payments`,
-      [id, `pay_guard_u${id}`, role, name, branch, canAdd, canEdit, canDelete]);
+               can_view_patients=true, can_view_payments=true, can_add_payments=EXCLUDED.can_add_payments,
+               can_edit_payments=EXCLUDED.can_edit_payments, can_delete_payments=EXCLUDED.can_delete_payments,
+               can_request_payment_correction=EXCLUDED.can_request_payment_correction`,
+      [id, `pay_guard_u${id}`, role, name, branch, canAdd, canEdit, canDelete, canReq]);
   }
   await cleanup();
 
@@ -449,7 +459,7 @@ async function main() {
       same("ج٣. **ولا صفَّ دفعةٍ يُكتب على المحذوف**", await paymentCount(pid), before);
     }
 
-    // ══ د. المباشر مقابل المحمي — الملاحظات وعددُ الجلسات فوريّان دائماً ══
+    // ══ د. المباشر مقابل المحمي — الملاحظات وعددُ الجلسات فوريّان **للمسؤول وحده** (§4.hh التكملة ٤) ══
     console.log("\n── د. مباشرٌ مقابل محميّ — الملاحظات وعددُ الجلسات ──");
     {
       const pid = await mkPatient("مريضُ التصنيف المباشر", 1);
@@ -461,14 +471,31 @@ async function main() {
       const created = await pay(pid, 1, S.recvOk, 15000);
       same("د١. إنشاءُ دفعةٍ جديدة يبقى فورياً (٢٠١)", created.status, 201);
 
-      const r2 = await patchPayment(paymentId, S.recvOk, { notes: "بعد" });
-      same("د٢. تعديلُ الملاحظات وحدها فوريّ (٢٠٠ لا ٢٠٢)", r2.status, 200);
+      //  ══ **غيرُ المسؤول: الملاحظةُ وعددُ الجلسات طلبٌ أيضاً** — مديرٌ كان أو استقبالاً (طلبُ المالك «باعتمادي حصرا») ══
+      const rNoReason = await patchPayment(paymentId, S.mgr, { notes: "بعد" });
+      same("د٢أ. **ملاحظةُ المدير بلا سبب ⟵ ٤٠٠** (طلبٌ يحتاج سبباً — لا تعديلٌ مباشر)", rNoReason.status, 400);
+      const rMgrNotes = await patchPayment(paymentId, S.mgr, { notes: "بعد", reason: "تصحيح ملاحظة" });
+      same("د٢ب. **ملاحظةُ المدير ⟵ ٢٠٢ طلب**", rMgrNotes.status, 202);
+      same("د٢ج. **والملاحظةُ لم تتغيّر قبل الاعتماد**", (await getPayment(paymentId)).notes, "قبل");
+      const fcrNotes = await pendingFcrFor(paymentId);
+      check(!!fcrNotes && fcrNotes.requested_by === MGR, "د٢د. وطلبٌ معلَّقٌ باسم المدير", JSON.stringify(fcrNotes));
+      if (fcrNotes) await rejectCorrectionHttp(fcrNotes.id, S.admin);
+      const rRecvSess = await patchPayment(paymentId, S.recvOk, { sessionCount: 7, reason: "تصحيح جلسات" });
+      same("د٢هـ. **عددُ جلسات الاستقبال ⟵ ٢٠٢ طلب**", rRecvSess.status, 202);
+      same("د٢و. **والعددُ لم يتغيّر قبل الاعتماد**", (await getPayment(paymentId)).session_count, null);
+      const fcrSess = await pendingFcrFor(paymentId);
+      if (fcrSess) await rejectCorrectionHttp(fcrSess.id, S.admin);
+      same("د٢ز. والقيدُ لم يُمَسّ بالطلبين", (await journalFor(paymentId)).length, 1);
+      await q(`DELETE FROM financial_correction_requests WHERE target_type='payment' AND target_id = $1`, [paymentId]);
+
+      const r2 = await patchPayment(paymentId, S.admin, { notes: "بعد" });
+      same("د٢. تعديلُ المسؤول للملاحظات وحدها فوريّ (٢٠٠ لا ٢٠٢)", r2.status, 200);
       const afterNotes = await getPayment(paymentId);
       same("د٣. والملاحظةُ تغيّرت فعلاً", afterNotes.notes, "بعد");
       same("د٤. **ولا صفَّ تصحيحٍ نشأ**", await fcrCountFor(paymentId), 0);
 
-      const r3 = await patchPayment(paymentId, S.recvOk, { sessionCount: 7 });
-      same("د٥. تعديلُ عدد الجلسات وحده فوريّ", r3.status, 200);
+      const r3 = await patchPayment(paymentId, S.admin, { sessionCount: 7 });
+      same("د٥. تعديلُ المسؤول لعدد الجلسات وحده فوريّ", r3.status, 200);
       const afterSession = await getPayment(paymentId);
       same("د٦. والعددُ تغيّر فعلاً", afterSession.session_count, 7);
       same("د٧. **ولا صفَّ تصحيحٍ نشأ**", await fcrCountFor(paymentId), 0);
@@ -531,6 +558,21 @@ async function main() {
       const fcr = await pendingFcrFor(paymentId);
       check(!!fcr && fcr.action === "delete", "و٣. وطلبُ حذفٍ معلَّقٌ نشأ بالفعل الصحيح", JSON.stringify(fcr));
       if (fcr) await rejectCorrectionHttp(fcr.id, S.admin);
+    }
+
+    // ══ و٢. «تعديل المدفوعات» و«حذف المدفوعات» تقاعدا — لا يمنحان شيئاً (§4.hh التكملة ٤ — ترحيل ٢٠٨) ══
+    console.log("\n── و٢. المفتاحان القديمان وحدهما ⟵ ٤٠٣ في كلّ باب، ولا طلب ──");
+    {
+      const pid = await mkPatient("مريضُ المفتاحين القديمين", 1);
+      const paymentId = await mkPaymentRaw({ patientId: pid, branchId: 1, amount: 41000, notes: "قديم", sessionCount: 2 });
+      const rN = await patchPayment(paymentId, S.legacy, { notes: "جديد", reason: "محاولة" });
+      const rA = await patchPayment(paymentId, S.legacy, { amount: 42000, reason: "محاولة" });
+      const rS = await patchSessionInfo(paymentId, S.legacy, { sessionCount: 4, reason: "محاولة" });
+      const rD = await deletePaymentHttp(paymentId, S.legacy, "محاولة حذف");
+      same("و٢١. **حاملُ «تعديل المدفوعات» و«حذف المدفوعات» وحدهما**: الملاحظة · المبلغ · الجلسات · الحذف ⟵ ٤٠٣ كلُّها",
+        [rN.status, rA.status, rS.status, rD.status], [403, 403, 403, 403]);
+      const after = await getPayment(paymentId);
+      same("و٢٢. **والدفعةُ كما هي، ولا صفَّ طلب**", [after.notes, Number(after.amount), after.session_count, await fcrCountFor(paymentId)], ["قديم", 41000, 2, 0]);
     }
 
     // ══ ز. مديرُ الفرع طالبٌ لا معتمِدٌ أبداً ═══════════════════════════════
@@ -834,8 +876,16 @@ async function main() {
 
       // ١. تعديلُ عددِ الجلسات وحده — لا يمسّ paymentTreatmentType إطلاقاً،
       // حتى وهو غائبٌ تماماً عن الطلب.
-      const r1 = await patchSessionInfo(paymentId, S.mgr, { sessionCount: 5 });
-      same("ق١. sessionCount وحده ⟶ ٢٠٠", r1.status, 200);
+      //  **مديرُ الفرع: عددُ الجلسات طلبٌ لا تعديلٌ مباشر** (§4.hh التكملة ٤) — والمسؤولُ وحده مباشرةً.
+      const rMgr = await patchSessionInfo(paymentId, S.mgr, { sessionCount: 5, reason: "تصحيح جلسات" });
+      same("ق٠أ. **عددُ جلسات المدير من session-info ⟵ ٢٠٢ طلب**", rMgr.status, 202);
+      same("ق٠ب. **ولا يتغيّر العددُ قبل الاعتماد**", (await getPayment(paymentId)).session_count, 3);
+      const fcrMgr = await pendingFcrFor(paymentId);
+      check(!!fcrMgr && fcrMgr.requested_by === MGR, "ق٠ج. وطلبٌ معلَّقٌ باسمه");
+      if (fcrMgr) await rejectCorrectionHttp(fcrMgr.id, S.admin);
+      await q(`DELETE FROM financial_correction_requests WHERE target_type='payment' AND target_id = $1`, [paymentId]);
+      const r1 = await patchSessionInfo(paymentId, S.admin, { sessionCount: 5 });
+      same("ق١. sessionCount وحده من المسؤول ⟶ ٢٠٠", r1.status, 200);
       const after1 = await getPayment(paymentId);
       same("ق٢. **ونوعُ العلاج المدفوع بقي كما كان بالضبط**", after1.payment_treatment_type, "علاج طبيعي");
       same("ق٣. وعددُ الجلسات صار الجديد", after1.session_count, 5);
@@ -848,14 +898,14 @@ async function main() {
 
       // ٣. قيمةٌ تتطابق مع المخزَّن بعد التطبيع (مسافاتٌ زائدة) — تُتجاهَل
       // بصمتٍ، لا تُرفَض ولا تُكتب.
-      const r2 = await patchSessionInfo(paymentId, S.mgr, { sessionCount: 6, paymentTreatmentType: "  علاج طبيعي  " });
+      const r2 = await patchSessionInfo(paymentId, S.admin, { sessionCount: 6, paymentTreatmentType: "  علاج طبيعي  " });
       same("ق٧. قيمةٌ مطابقةٌ بعد التطبيع تمرّ (٢٠٠ لا ٤٠٠)", r2.status, 200);
       const after2 = await getPayment(paymentId);
       same("ق٨. **والنوعُ يبقى بحرفه المخزَّن — لا النسخة ذات المسافات**", after2.payment_treatment_type, "علاج طبيعي");
       same("ق٩. وعددُ الجلسات تحدّث", after2.session_count, 6);
 
       // ٤. تغييرٌ فعليّ ⟶ يُرَدّ قبل أيّ كتابة.
-      const r3 = await patchSessionInfo(paymentId, S.mgr, { sessionCount: 9, paymentTreatmentType: "أبر صينية" });
+      const r3 = await patchSessionInfo(paymentId, S.admin, { sessionCount: 9, paymentTreatmentType: "أبر صينية" });
       same("ق١٠. **تغييرٌ فعليّ في نوع العلاج المدفوع ⟶ ٤٠٠**", r3.status, 400);
       const after3 = await getPayment(paymentId);
       same("ق١١. **ولا كتابةَ إطلاقاً — حتى عددُ الجلسات لم يتغيّر**", after3.session_count, 6);
@@ -1436,7 +1486,10 @@ async function main() {
       const payH = (await q<{ id: number }>(`INSERT INTO payments (patient_id, branch_id, amount, payment_treatment_type, notes)
         VALUES ($1,1,20000,'روبوت, تمارين تأهيلية','سند ٤٥') RETURNING id`, [pH]))[0].id;
       const rH = await patchPayment(payH, S.recvOk, { amount: 20000, paymentTreatmentType: "روبوت, تمارين تأهيلية", notes: "سند 45" });
-      same("ظ٦ب. **الوسمُ المركّب كاملاً والملاحظةُ بأرقامٍ لاتينية ⟵ لا طلبَ تصحيح** (٢٠٠ لا ٢٠٢)", [rH.status, await fcrCountFor(payH)], [200, 0]);
+      //  حاملُ المفتاح (§4.hh التكملة ٤): ما لم يتغيّر بمعناه لا يصير طلباً — «لم يتغيّر شيء» ٤٠٠ بلا صفّ (كان ٢٠٠ مباشراً لـ«تعديل المدفوعات» المتقاعد).
+      same("ظ٦ب. **الوسمُ المركّب كاملاً والملاحظةُ بأرقامٍ لاتينية ⟵ لا طلبَ تصحيح** (٤٠٠ «لم يتغيّر شيء» لا ٢٠٢)", [rH.status, await fcrCountFor(payH)], [400, 0]);
+      const rH2 = await patchPayment(payH, S.admin, { amount: 20000, paymentTreatmentType: "روبوت, تمارين تأهيلية", notes: "سند 45" });
+      same("ظ٦ب٢. **وللمسؤول: لا تصحيحَ ولا طلب** (٢٠٠ بلا صفّ)", [rH2.status, await fcrCountFor(payH)], [200, 0]);
       same("ظ٦ج. **والوسمُ المخزَّن لم يُقصّ، والملاحظةُ بأرقامها كما خُزّنت** — ما لم يتغيّر معناه لا يُكتب",
         [(await getPayment(payH))?.payment_treatment_type, (await getPayment(payH))?.notes], ["روبوت, تمارين تأهيلية", "سند ٤٥"]);
       const page = readFileSync(join(__dirname, "..", "client/src/pages/PatientDetails.tsx"), "utf8");

@@ -104,6 +104,7 @@ BEGIN
     can_backdate_visits = ru.can_backdate_visits OR o.can_backdate_visits,
     can_request_reserve_withdrawal = ru.can_request_reserve_withdrawal OR o.can_request_reserve_withdrawal,
     can_request_refund = ru.can_request_refund OR o.can_request_refund,
+    can_request_payment_correction = ru.can_request_payment_correction OR o.can_request_payment_correction,
     updated_at = now()
     FROM system_users o WHERE ru.id = 16 AND o.id = 22;
   INSERT INTO staff_notification_prefs (user_id, event_type)

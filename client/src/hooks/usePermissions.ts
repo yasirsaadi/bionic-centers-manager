@@ -7,8 +7,6 @@ interface UserPermissions {
   canDeletePatients: boolean;
   canViewPayments: boolean;
   canAddPayments: boolean;
-  canEditPayments: boolean;
-  canDeletePayments: boolean;
   canViewReports: boolean;
   canManageAccounting: boolean;
   canAddExpenses: boolean;
@@ -56,8 +54,6 @@ const defaultAdminPermissions: UserPermissions = {
   canDeletePatients: true,
   canViewPayments: true,
   canAddPayments: true,
-  canEditPayments: true,
-  canDeletePayments: true,
   canViewReports: true,
   canManageAccounting: true,
   canAddExpenses: true,
@@ -90,8 +86,6 @@ const defaultBranchPermissions: UserPermissions = {
   canDeletePatients: false,
   canViewPayments: true,
   canAddPayments: true,
-  canEditPayments: true,
-  canDeletePayments: false,
   canViewReports: true,
   canManageAccounting: false,
   canAddExpenses: false,
@@ -128,8 +122,6 @@ export function usePermissions(): UserPermissions {
       canDeletePatients: false,
       canViewPayments: false,
       canAddPayments: false,
-      canEditPayments: false,
-      canDeletePayments: false,
       canViewReports: false,
       canManageAccounting: false,
   canAddExpenses: false,
@@ -165,8 +157,6 @@ export function usePermissions(): UserPermissions {
       canDeletePatients: perms.canDeletePatients ?? false,
       canViewPayments: perms.canViewPayments ?? false,
       canAddPayments: perms.canAddPayments ?? false,
-      canEditPayments: perms.canEditPayments ?? false,
-      canDeletePayments: perms.canDeletePayments ?? false,
       canViewReports: perms.canViewReports ?? false,
       canManageAccounting: perms.canManageAccounting ?? false,
       canAddExpenses: perms.canAddExpenses ?? false,
@@ -224,13 +214,6 @@ export function useCanAddPayments(): boolean {
   return usePermissions().canAddPayments;
 }
 
-export function useCanEditPayments(): boolean {
-  return usePermissions().canEditPayments;
-}
-
-export function useCanDeletePayments(): boolean {
-  return usePermissions().canDeletePayments;
-}
 
 export function useCanViewReports(): boolean {
   return usePermissions().canViewReports;
