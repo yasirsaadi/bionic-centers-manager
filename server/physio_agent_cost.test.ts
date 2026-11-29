@@ -438,6 +438,51 @@ async function main() {
       same("F.10 **معاينةٌ مُلغاة ⟵ لا تجربة**: الطلبُ ٤٠٩ `exam_cancelled`، والمنتظرةُ تُلغى بلا نداءٍ للنموذج",
         [refusedEval.status, refusedEval.json?.code, e4Row.status, e4Row.error_code, calls.length], [409, "exam_cancelled", "cancelled", "exam_cancelled", 0]);
     }
+
+    console.log("\n── ز. شهرُ الإنفاق لا شهرُ الإنشاء (ترحيل ٢٠٣ — مراجعةُ Codex على #782) ──");
+    {
+      const { addJobUsageDelta, monthSpendUsd, costCapBlock, costReport, seedLegacyCost } = await import("./physio_agent/cost");
+      const turn = turnUsageFromApi(U());
+      const jid = Number(jD.id);
+      const byMonth = async () => (await q(`SELECT cost_usd, cost_by_month FROM physio_agent_jobs WHERE id = $1`, [jid]))[0];
+      //  وظيفةٌ أُنشئت في كانون الثاني (شهر «أ») وأنفقت فيه ثمّ بعد منتصف ليل بغداد آخرَه (٢١:٣٠ بالعالميّ = ٠٠:٣٠ من شباط — شهر «ب»).
+      await q(`UPDATE physio_agent_jobs SET created_at = '2025-01-15T09:00:00Z', cost_usage = '{}'::jsonb, cost_usd = 0, cost_by_month = NULL WHERE id = $1`, [jid]);
+      await addJobUsageDelta(jid, "writer", turn, db, new Date("2025-01-20T10:00:00Z"));
+      const a1 = await monthSpendUsd("2025-01");
+      await addJobUsageDelta(jid, "reviewer", turn, db, new Date("2025-01-31T21:30:00Z"));
+      const [a2, b1, r1] = [await monthSpendUsd("2025-01"), await monthSpendUsd("2025-02"), await byMonth()];
+      same("H.1 **الجولةُ في شهر إنفاقها** (بتوقيت بغداد): «أ» لا يتغيّر بجولة «ب» و«ب» يحملها، ومجموعُ الوظيفة كما كان",
+        [near(a1, TURN_USD), near(a2, TURN_USD), near(b1, TURN_USD), near(Number(r1.cost_usd), 2 * TURN_USD), Object.keys(r1.cost_by_month ?? {}).sort()],
+        [true, true, true, true, ["2025-01", "2025-02"]]);
+      //  الحدُّ ٠٫٠٥ دولار: «أ» ٠٫٠٣٦ تحته، و«ب» يبلغه بجولته الثانية — وبالقاعدة القديمة كان «أ» يحمل الوظيفةَ كلَّها (٠٫١٠٨) و«ب» صفراً.
+      await q(`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES ($1, '0.05', now())
+        ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value`, [CAP_KEY]);
+      const atA = new Date("2025-01-25T10:00:00Z"), atB = new Date("2025-02-12T10:00:00Z");
+      const before = [await costCapBlock(false, db, atA), await costCapBlock(false, db, atB)];
+      await addJobUsageDelta(jid, "writer", turn, db, new Date("2025-02-10T10:00:00Z"));
+      same("H.2 **الحدُّ يقرأ شهرَ الإنفاق**: «ب» يبلغ الحدَّ بما أُنفق فيه، و«أ» لا يُحسب عليه ما أُنفق بعده — والمسؤولُ مُعفى",
+        [before[0], before[1], await costCapBlock(false, db, atA), (await costCapBlock(false, db, atB))?.code, await costCapBlock(true, db, atB)],
+        [null, null, null, "cost_cap", null]);
+      const [repA, repB] = [await costReport("2025-01"), await costReport("2025-02")];
+      const rowB = repB?.rows.find((r: any) => r.jobId === jid);
+      same("H.3 **«تكلفة Bionic AI» بالشهر نفسِه**: الصفُّ في الشهرين بحصّة كلٍّ (`usd`) ومجموعِ الوظيفة (`jobUsd`)، والمجموعُ مجموعُ الحصص ويطابق الحدّ",
+        [repA?.totalUsd, repA?.rows.find((r: any) => r.jobId === jid)?.usd, repB?.totalUsd, rowB?.usd, rowB?.jobUsd, repB?.capReached, repA?.capReached],
+        [0.036, 0.036, 0.072, 0.072, 0.108, true, false]);
+      await q(`DELETE FROM system_settings WHERE setting_key = $1`, [CAP_KEY]);
+      //  القائمُ قبل ٢٠٣ (له `cost_usd` بلا شهر) يُنسب كلُّه إلى شهر إنشائه، والإعادةُ لا تمسّ ما كُتب؛ والقديمُ قبل ٢٠٢ يُبذر في شهر إنشائه.
+      await q(`UPDATE physio_agent_jobs SET created_at = '2025-03-31T22:00:00Z', cost_usd = 0.5, cost_by_month = NULL WHERE id = $1`, [jid]);
+      const { sql: m203 } = await import("./migrations/203_physio_agent_cost_by_month");
+      await pool.query(m203);
+      const back1 = (await byMonth()).cost_by_month;
+      let rerun = ""; try { await pool.query(m203); } catch (e: any) { rerun = String(e?.message ?? e); }
+      await q(`UPDATE physio_agent_jobs SET created_at = '2025-05-10T09:00:00Z', cost_usage = NULL, cost_usd = NULL, cost_by_month = NULL, result = '{}'::jsonb, checkpoint = $2::jsonb WHERE id = $1`,
+        [jid, JSON.stringify({ usage: { writer: { in: 1_000_000, out: 0, cacheRead: 0, cacheWrite: 0, turns: 3 } } })]);
+      const legacyBefore = await monthSpendUsd("2025-05");
+      await seedLegacyCost(jid);
+      same("H.4 **الترحيلُ يملأ القائمَ بشهر إنشائه** (بتوقيت بغداد — ٢٢:٠٠ آخرَ آذار نيسانُ) ولا تفعل إعادتُه شيئاً، **والقديمُ يُقرأ ثمّ يُبذر في شهر إنشائه**",
+        [back1, (await byMonth()).cost_by_month === null ? null : "seeded", rerun, near(legacyBefore, 4), (await byMonth()).cost_by_month, near(await monthSpendUsd("2025-05"), 4)],
+        [{ "2025-04": 0.5 }, "seeded", "", true, { "2025-05": 4 }, true]);
+    }
   } finally {
     httpServer.close();
     await cleanup();

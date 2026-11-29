@@ -4,9 +4,10 @@
 //    استئنافٌ بعد إخفاقٍ لا يعدّ جولةً مرّتين ولا يمحو جولةً عدّها غيرُه. ونقاطُ الاستئناف (`checkpoint.usage`) تبقى لمنطق الوظيفة ولا تدخل الكلفة.
 //  • ما قبل ترحيل ٢٠٢: `cost_usage` فارغ ⟵ يُقرأ تقديراً من `result.usage` (أو `checkpoint.usage`)، والوظيفةُ الجارية لحظةَ النشر تُبذر منه
 //    عند أوّل أخذٍ لها (`seedLegacyCostTx`) ثمّ تجمع جولاتِها فوقه.
+//  • وشهرُ الإنفاق (`cost_by_month`، ترحيل ٢٠٣) يُجمع في الجملة نفسِها — فالحدُّ الشهريّ يقرأ ما أُنفق في الشهر لا ما أُنشئ فيه (مراجعةُ Codex على #782).
 //  • الحدُّ الشهريّ (`system_settings`، افتراضُه ١٨٠ دولاراً): بلوغُه يردّ بدءَ وظيفةٍ جديدة لغير المسؤول (`costCapBlockTx`)، والمسؤولُ يبدأ.
 //    والتنبيهُ مرّةً لكلّ عتبةٍ في الشهر (`INSERT … ON CONFLICT DO NOTHING RETURNING` — عاملان معاً لا يرسلان اثنين).
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
 import {
@@ -18,17 +19,27 @@ import type { AgentRole } from "./model";
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 const ROLES: readonly AgentRole[] = ["writer", "reviewer", "auditor"];
 
-/** **جولةٌ تُجمع إلى كلفة الوظيفة** — ذرّيّاً في القاعدة. */
-export async function addJobUsageDelta(jobId: number, role: AgentRole, d: TurnUsage, ex: any = db): Promise<void> {
+/** شهرُ بغداد لإنشاء الوظيفة — في SQL، بالقاعدة نفسِها التي يكتب بها ترحيلُ ٢٠٣ ما قبله (`baghdadMonthOf`). */
+const CREATED_MONTH = sql.raw(`to_char((created_at AT TIME ZONE 'UTC') + interval '3 hours', 'YYYY-MM')`);
+/** ما في `cost_by_month` قبل الجولة — وصفٌّ بلا عمودٍ وله كلفة (كُتب قبل ٢٠٣ ولم يمسّه الترحيل) يبدأ بها في شهر إنشائه. */
+const BY_MONTH_BASE = sql`COALESCE(cost_by_month, CASE WHEN COALESCE(cost_usd, 0) > 0 THEN jsonb_build_object(${CREATED_MONTH}, cost_usd) ELSE '{}'::jsonb END)`;
+
+/**
+ * **جولةٌ تُجمع إلى كلفة الوظيفة** — ذرّيّاً في القاعدة: إلى الدور (`cost_usage`) والمجموع (`cost_usd`) **وشهر بغداد لحظةَ الكتابة** (`cost_by_month` —
+ * ترحيل ٢٠٣، مراجعةُ Codex على #782) في جملةٍ واحدة. و`at` للاختبار وحده.
+ */
+export async function addJobUsageDelta(jobId: number, role: AgentRole, d: TurnUsage, ex: any = db, at: Date = new Date()): Promise<void> {
   if (!ROLES.includes(role)) return;
   const delta: Record<string, number> = {};
   for (const k of USAGE_KEYS) delta[k] = Number(d[k]) || 0;
   const usd = usageUsd(d);
+  const month = baghdadMonthOf(at);
   await ex.execute(sql`UPDATE physio_agent_jobs SET
       cost_usage = jsonb_set(COALESCE(cost_usage, '{}'::jsonb), ARRAY[${role}::text],
         (SELECT jsonb_object_agg(k, COALESCE((cost_usage -> ${role}::text ->> k)::numeric, 0) + (${JSON.stringify(delta)}::jsonb ->> k)::numeric)
            FROM jsonb_object_keys(${JSON.stringify(delta)}::jsonb) AS k)),
-      cost_usd = COALESCE(cost_usd, 0) + ${usd}
+      cost_usd = COALESCE(cost_usd, 0) + ${usd},
+      cost_by_month = ${BY_MONTH_BASE} || jsonb_build_object(${month}::text, COALESCE((${BY_MONTH_BASE} ->> ${month}::text)::numeric, 0) + ${usd}::numeric)
     WHERE id = ${jobId}`);
 }
 
@@ -37,7 +48,10 @@ export async function seedLegacyCost(jobId: number, ex: any = db): Promise<void>
   const r = rows(await ex.execute(sql`SELECT checkpoint, result FROM physio_agent_jobs WHERE id = ${jobId} AND cost_usage IS NULL`))[0];
   if (!r) return;
   const legacy = legacyCostUsage(r.checkpoint?.usage ? { ...r.checkpoint.usage, web: r.checkpoint.webCounts ?? r.checkpoint.usage?.web } : r.result?.usage) ?? {};
-  await ex.execute(sql`UPDATE physio_agent_jobs SET cost_usage = ${JSON.stringify(legacy)}::jsonb, cost_usd = ${costUsdOf(legacy)}
+  //  والاستهلاكُ القديم يُنسب إلى شهر إنشاء الوظيفة (كما كان يُقرأ قبل ٢٠٣).
+  const usd = costUsdOf(legacy);
+  await ex.execute(sql`UPDATE physio_agent_jobs SET cost_usage = ${JSON.stringify(legacy)}::jsonb, cost_usd = ${usd},
+      cost_by_month = CASE WHEN ${usd}::numeric > 0 THEN jsonb_build_object(${CREATED_MONTH}, ${usd}::numeric) ELSE '{}'::jsonb END
     WHERE id = ${jobId} AND cost_usage IS NULL`);
 }
 
@@ -61,19 +75,29 @@ export async function setMonthlyCapUsd(value: unknown, ex: any = db): Promise<nu
   return v;
 }
 
-/** ما أُنفق في شهر بغداد (`YYYY-MM`، افتراضُه الحاليّ) — بالوظائف التي أُنشئت فيه. */
-export async function monthSpendUsd(month = baghdadMonthOf(new Date()), ex: any = db): Promise<number> {
+/**
+ * **وظائفُ الشهر وما أنفقته فيه** — ما له `cost_by_month` بحصّة الشهر وحدها (ترحيل ٢٠٣ — وظيفةٌ عبرت منتصفَ ليل الشهر تُقسم بين الشهرين، مراجعةُ Codex
+ * على #782)، وما قبل ٢٠٢ بلا عمود بتقديره كلِّه في شهر إنشائه كما كان.
+ */
+async function monthJobs(month: string, ex: any, cols: SQL): Promise<{ r: Record<string, any>; monthUsd: number }[]> {
   const b = baghdadMonthBounds(month);
-  if (!b) return 0;
-  const list = rows(await ex.execute(sql`SELECT cost_usd, cost_usage, result, checkpoint FROM physio_agent_jobs
-    WHERE created_at >= ${b.start.toISOString()} AND created_at < ${b.end.toISOString()}`));
-  return list.reduce((s, r) => s + jobCostOf(r).usd, 0);
+  if (!b) return [];
+  const list = rows(await ex.execute(sql`SELECT ${cols}, j.cost_by_month ->> ${month}::text AS month_usd FROM physio_agent_jobs j
+    WHERE (j.cost_by_month -> ${month}::text) IS NOT NULL
+       OR (j.cost_by_month IS NULL AND j.created_at >= ${b.start.toISOString()} AND j.created_at < ${b.end.toISOString()})`));
+  return list.map((r) => ({ r, monthUsd: r.cost_by_month == null ? jobCostOf(r).usd : Number(r.month_usd) || 0 }));
 }
 
-/** **الحدُّ الشهريّ** — بلغه الشهرُ ⟵ السبب (لغير المسؤول)، وإلّا `null`. */
-export async function costCapBlock(isAdmin: boolean, ex: any = db): Promise<{ code: "cost_cap"; reason: string } | null> {
+/** ما أُنفق في شهر بغداد (`YYYY-MM`، افتراضُه الحاليّ) — **بشهر الإنفاق** لا بشهر إنشاء الوظيفة. */
+export async function monthSpendUsd(month = baghdadMonthOf(new Date()), ex: any = db): Promise<number> {
+  const list = await monthJobs(month, ex, sql`j.cost_usd, j.cost_usage, j.cost_by_month, j.result, j.checkpoint`);
+  return list.reduce((s, x) => s + x.monthUsd, 0);
+}
+
+/** **الحدُّ الشهريّ** — بلغه الشهرُ ⟵ السبب (لغير المسؤول)، وإلّا `null`. و`at` للاختبار وحده. */
+export async function costCapBlock(isAdmin: boolean, ex: any = db, at: Date = new Date()): Promise<{ code: "cost_cap"; reason: string } | null> {
   if (isAdmin) return null;
-  const [spent, cap] = [await monthSpendUsd(undefined, ex), await monthlyCapUsd(ex)];
+  const [spent, cap] = [await monthSpendUsd(baghdadMonthOf(at), ex), await monthlyCapUsd(ex)];
   return spent >= cap ? { code: "cost_cap", reason: AI_CAP_REACHED_TEXT } : null;
 }
 
@@ -107,26 +131,26 @@ export async function costThresholdNotices(ex: any = db): Promise<number[]> {
   return sent;
 }
 
-/** **صفحةُ «تكلفة Bionic AI»** (للمسؤول) — مجموعُ الشهر وعددُ الوظائف ومتوسّطُ الخطّة المكتملة وصفٌّ لكلّ وظيفة. */
+/**
+ * **صفحةُ «تكلفة Bionic AI»** (للمسؤول) — مجموعُ الشهر وعددُ الوظائف ومتوسّطُ الخطّة المكتملة وصفٌّ لكلّ وظيفة. ترحيل ٢٠٣: الصفُّ وظيفةٌ أنفقت في الشهر
+ * و`usd` حصّتُه (فالمجموعُ مجموعُ الصفوف ويطابق الحدّ)، و`jobUsd` مجموعُ الوظيفة كلِّها — ومتوسّطُ الخطّة بمجموعها، والرموزُ للوظيفة كلِّها.
+ */
 export async function costReport(month = baghdadMonthOf(new Date()), ex: any = db) {
-  const b = baghdadMonthBounds(month);
-  if (!b) return null;
-  const list = rows(await ex.execute(sql`
-    SELECT j.id, j.created_at, j.kind, j.trigger, j.status, j.error_code, j.exam_id, j.draft_id, j.base_job_id, j.cost_usd, j.cost_usage, j.result, j.checkpoint,
-           p.patient_code AS patient_code,
-           EXISTS (SELECT 1 FROM physio_plans pl WHERE pl.agent_job_id = j.id) AS made_plan
-      FROM physio_agent_jobs j JOIN patients p ON p.id = j.patient_id
-     WHERE j.created_at >= ${b.start.toISOString()} AND j.created_at < ${b.end.toISOString()} ORDER BY j.id DESC`));
+  if (!baghdadMonthBounds(month)) return null;
+  const list = (await monthJobs(month, ex, sql`j.id, j.created_at, j.kind, j.trigger, j.status, j.error_code, j.exam_id, j.draft_id, j.base_job_id, j.cost_usd,
+      j.cost_usage, j.cost_by_month, j.result, j.checkpoint,
+      (SELECT p.patient_code FROM patients p WHERE p.id = j.patient_id) AS patient_code,
+      EXISTS (SELECT 1 FROM physio_plans pl WHERE pl.agent_job_id = j.id) AS made_plan`)).sort((x, y) => Number(y.r.id) - Number(x.r.id));
   let total = 0, plans = 0, plansUsd = 0;
-  const out = list.map((r) => {
+  const out = list.map(({ r, monthUsd }) => {
     const c = jobCostOf(r);
-    total += c.usd;
+    total += monthUsd;
     const finishedPlan = Boolean(r.made_plan) || (r.status === "succeeded" && Boolean(r.result?.proposal?.accepted));
     if (finishedPlan) { plans += 1; plansUsd += c.usd; }
     const t = totalUsage(c.usage);
     return { jobId: Number(r.id), at: r.created_at, kind: r.kind, trigger: r.trigger, status: r.status, errorCode: r.error_code ?? null,
       patientCode: r.patient_code ?? null, examId: r.exam_id == null ? null : Number(r.exam_id), draftId: r.draft_id == null ? null : Number(r.draft_id),
-      baseJobId: r.base_job_id == null ? null : Number(r.base_job_id), usd: Math.round(c.usd * 10000) / 10000, estimated: c.estimated,
+      baseJobId: r.base_job_id == null ? null : Number(r.base_job_id), usd: Math.round(monthUsd * 10000) / 10000, jobUsd: Math.round(c.usd * 10000) / 10000, estimated: c.estimated,
       tokens: { in: t.in, out: t.out, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite5m + t.cacheWrite1h }, web: { searches: t.webSearches, fetches: t.webFetches },
       turns: t.turns, byRole: c.usage };
   });

@@ -14,7 +14,8 @@ import { agentEnabled } from "./model";
 let nudge: () => void = () => {};
 export function setWorkerNudge(fn: () => void): void { nudge = fn; }
 
-export async function reconcilePatientJobs(tx: any, patientId: number, actor: Actor, trigger: JobTrigger): Promise<{ enqueued: JobRecord | null }> {
+export async function reconcilePatientJobs(tx: any, patientId: number, actor: Actor, trigger: JobTrigger):
+  Promise<{ enqueued: JobRecord | null; skipped?: { code: string; reason: string } }> {
   const newest = await newestV2ExamId(tx, patientId);
   //  §4.hb — اقتراحُ «تعديل» منتظرٌ على معاينةٍ لم تعد الأحدث يقدُم الآن (لا عند محاولة حفظه) — فلا يبقى في شارة المعتمِد.
   const { markProposalsStaleTx } = await import("./versions");
@@ -34,7 +35,8 @@ export async function reconcilePatientJobs(tx: any, patientId: number, actor: Ac
   if (newest === null || !agentEnabled()) return { enqueued: null };
   if (await activeJobOfPatient(tx, patientId)) return { enqueued: null };
   const r = await enqueueTx(tx, { examId: newest, trigger, actor });
-  return { enqueued: "job" in r ? r.job : null };
+  //  ما تخطّاه الطابورُ يُعاد سببُه — فالتوقيعُ من المسوّدة لا يقول «يكتب الآن» وقد ردّه الحدُّ الشهريّ (مراجعةُ Codex على #782).
+  return "job" in r ? { enqueued: r.job } : { enqueued: null, skipped: { code: r.skipped, reason: r.reason } };
 }
 
 /** **في معاملةٍ وقفلٍ خاصّين** — بعد توقيع المعاينة (أطلق وانسَ؛ والعاملُ يصلح ما يضيع). */
