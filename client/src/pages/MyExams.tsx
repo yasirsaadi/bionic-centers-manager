@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { Stethoscope, Search, Eye, Clock, CheckCircle2, ArrowUpDown, ChevronRight, ChevronLeft, ShoppingBag, Undo2, RotateCcw, XCircle } from "lucide-react";
 import { NewExamDialog } from "@/components/medical/NewExamDialog";
+import { OPEN_DRAFTS_KEY } from "@/lib/exam_draft";
 import { formatDateTimeIraq } from "@/lib/utils";
 import { SPECIALTY_COLORS, isMedicalSpecialty, specialtyLabel, sortBySpecialty } from "@shared/medical";
 import { requestedItemLabel, isDeviceServiceKind } from "@shared/prosthetic_parts";
@@ -116,6 +117,18 @@ export default function MyExams() {
       return res.json();
     },
   });
+
+  //  ══ §4.he — **معاينةٌ لم تُوقَّع (مسوّدة)**: الصفُّ يقول «مسوّدة» والزرُّ «متابعة المعاينة» — والاستمارةُ تفتح عليها ══
+  //  (لكاتب معاينة العلاج الطبيعي والمعتمِد؛ غيرُهما ٤٠٣ فلا شارة).
+  const { data: openDrafts } = useQuery<{ rows: { draftId: number; patientId: number; authorName: string; updatedAt: string }[] }>({
+    queryKey: OPEN_DRAFTS_KEY,
+    queryFn: async () => {
+      const res = await fetch("/api/physio/exam-drafts/open", { credentials: "include" });
+      if (!res.ok) return { rows: [] };
+      return res.json();
+    },
+  });
+  const draftOf = (r: WorklistRow) => (r.caseType === "physiotherapy" ? openDrafts?.rows.find((d) => d.patientId === r.patientId) ?? null : null);
 
   //  ══ **بابُ خروجٍ نظيف لطلبٍ أُرسل ببيانٍ خاطئ** ═══════════════════════
   //  كان الطلبُ الخاطئ عالقاً إلى الأبد: لا الطبيبُ يوقّع على خطأ، ولا أحدَ
@@ -469,6 +482,10 @@ export default function MyExams() {
                                        الاسمُ الطويل يُقصّ بلا «…» وتُبتَر معه الشارة.
                                        فالقصُّ على النصّ نفسِه. */}
                                   <span className="truncate">{r.patientName}</span>
+                                  {draftOf(r) && (
+                                    <span className="inline-flex items-center rounded-full border border-sky-300 bg-sky-50 text-sky-800 text-[10px] font-medium px-2 py-0.5 shrink-0"
+                                      title={`بدأها ${draftOf(r)!.authorName}`} data-testid={`badge-exam-draft-${key}`}>مسوّدة</span>
+                                  )}
                                   {/*  **عاد للشراء** — يريد المتابعة، لا أن مالاً قُبض. */}
                                   {r.reviewKind === "return_to_purchase" && (
                                     <span
@@ -545,7 +562,7 @@ export default function MyExams() {
                                   onClick={() => setTarget(r)}
                                   data-testid={`write-exam-${key}`}
                                 >
-                                  <Stethoscope className="w-3.5 h-3.5" /> كتابة معاينة
+                                  <Stethoscope className="w-3.5 h-3.5" /> {draftOf(r) ? "متابعة المعاينة" : "كتابة معاينة"}
                                 </Button>
                               </div>
                             </CardContent>

@@ -32,6 +32,8 @@ export interface ExamFormProps {
   onRedFlagsBulkNo?: (stillAccurate?: boolean) => void;
   /** §4.hd (المراجعة) — ما كتبه الاستقبالُ في «سبب المراجعة»: بدايةٌ بضغطة للتشخيص الحرّ (لا يُملأ صامتاً). */
   diagnosisStarter?: string | null;
+  /** §4.he — خاناتٌ سأل عنها Bionic AI داخل الاستمارة (`core.x` · `module.x` · `redFlags.x`) — تُعلَّم بالبنفسجيّ وتنفتح لها التفاصيل. */
+  asked?: string[];
 }
 
 /** **الاستمارةُ بإصدارها**: الثالثةُ (التشخيصُ الحرّ وورقةُ السلامة — §4.hd) أو الثانيةُ كما كانت (§4.gz). */

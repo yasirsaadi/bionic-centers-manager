@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
@@ -47,6 +47,9 @@ import { AdministrativeReversalDialog } from "@/components/AdministrativeReversa
 import { buildAmputationSite, deviceSpecsForSpecialty, type InjuryEntry } from "@shared/case_fields";
 import { LIMB_SPEC_KEYS, limbSpecView } from "@shared/limb_specs";
 import { hasRole } from "@shared/user_roles";
+import { AiAssistedBadge } from "@/components/physio/AiAssistedBadge";
+import { draftFetch, draftJobStatusLabel, draftKey, type DraftState } from "@/lib/exam_draft";
+import { opusPost } from "@/lib/opus_agent";
 
 // Render the signed decision as label/value lines, using the very same field
 // definitions the form wrote it with, so nothing can drift out of sync.
@@ -253,6 +256,30 @@ export function PatientMedicalExams({
   const pending = data?.pending ?? [];
   const mySpecialties = data?.specialties ?? [];
   const isDoctor = Boolean(data?.canWriteMedicalExam) && mySpecialties.length > 0;
+  //  ══ §4.he — **«متابعة المعاينة»**: معاينةُ علاجٍ طبيعيّ لم تُوقَّع (مسوّدة) — يكملها كاتبُها أو زميلُه من هنا، ومعها ما عمله Bionic AI ══
+  const draftEligible = isDoctor && mySpecialties.includes("physiotherapy" as MedicalSpecialty);
+  const draftQ = useQuery<DraftState>({
+    queryKey: draftKey(patientId),
+    queryFn: () => draftFetch<DraftState>(`/api/physio/patients/${patientId}/exam-draft`, "GET"),
+    enabled: !!patientId && draftEligible,
+    retry: false,
+  });
+  const openDraft = draftQ.data?.draft?.status === "open" ? draftQ.data.draft : null;
+  //  رابطُ تلغرام (`?exam-draft=1`) يفتح الاستمارةَ على المسوّدة مرّةً واحدة.
+  const autoOpenedRef = useRef(false);
+  useEffect(() => {
+    if (autoOpenedRef.current || !openDraft || typeof window === "undefined") return;
+    if (new URLSearchParams(window.location.search).get("exam-draft") !== "1") return;
+    autoOpenedRef.current = true;
+    setPreferredSpecialty("physiotherapy");
+    setExamOpen(true);
+  }, [openDraft]);
+  //  §4.he (C6) — «أعِد التجربة بالإعدادات الحالية» للمسؤول: تجربةٌ بلا خطّةٍ ولا كتابة، والنتيجةُ في «تكلفة Bionic AI».
+  const evalRun = useMutation({
+    mutationFn: (examId: number) => opusPost<{ job: { id: number } }>(`/api/physio/exams/${examId}/eval`, {}),
+    onSuccess: (r) => { toast({ title: "بدأت التجربة", description: "لا تُكتب خطّةٌ ولا يُنبَّه أحد — النتيجةُ في «تكلفة Bionic AI»." }); setLocation(`/physio/ai-cost?compare=${r.job.id}`); },
+    onError: (e: any) => toast({ title: "خطأ", description: e.message, variant: "destructive" }),
+  });
   // Mirrors the server rule exactly: the doctor who signed it, or the
   // responsible manager. A different doctor files an addendum instead.
   // A specialty is "decided" once a signed exam exists for it. Derived rather
@@ -431,6 +458,7 @@ ${addenda}
   // Hide the card entirely only when there is nothing to show AND nothing the
   // viewer could do about it — otherwise the pending badges are the point.
   if (exams.length === 0 && pending.length === 0 && !isDoctor && !mayRequest) return null;
+  const openDraftExam = () => { setPreferredSpecialty("physiotherapy"); setExamOpen(true); };
   //  العلاجُ الطبيعيّ لا يُطلب له وهو ينتظر — طلبُ الجهاز يتعدّد (لكلّ جهازٍ طلبُه).
   const requestWaiting = (d: NewExamRequestDepartment) => d === "physiotherapy" && pending.includes("physiotherapy");
 
@@ -508,6 +536,15 @@ ${addenda}
           </div>
         </div>
 
+        {openDraft && (
+          <div className="mb-3 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-xs text-sky-900 flex flex-wrap items-center gap-2" data-testid="exam-draft-banner">
+            <span className="min-w-0 flex-1">
+              معاينةُ علاجٍ طبيعيّ لم تُوقَّع بدأها <b>{openDraft.authorName}</b> — آخرُ حفظ {formatDateIraq(openDraft.updatedAt)} {formatTimeIraq(openDraft.updatedAt)}
+              {draftQ.data?.job && <span className="block text-violet-800" data-testid="exam-draft-banner-ai">Bionic AI: {draftJobStatusLabel(draftQ.data.job)}</span>}
+            </span>
+            <Button size="sm" className="h-8" onClick={openDraftExam} data-testid="button-resume-exam-draft">متابعة المعاينة</Button>
+          </div>
+        )}
         {/* Which specialties the doctor has DECIDED — the positive counterpart to
             the pending badge, so the state reads as "settled" rather than merely
             "no longer nagging", and reception knows it may assign and collect. */}
@@ -574,6 +611,7 @@ ${addenda}
                       >
                         <Lock className="w-3 h-3" /> موقّعة
                       </span>
+                      {exam.caseType === "physiotherapy" && <AiAssistedBadge assessment={exam.assessment} testId={`exam-ai-tag-${exam.id}`} />}
                       {(exam.version ?? 1) > 1 && (
                         <button
                           type="button"
@@ -625,6 +663,13 @@ ${addenda}
                       >
                         <Printer className="w-3.5 h-3.5 ml-1" /> طباعة
                       </Button>
+                      {session?.isAdmin && exam.caseType === "physiotherapy" && isExamV2(exam.assessment) && exam.opusJob && (
+                        <Button size="sm" variant="ghost" className="h-7 text-xs text-violet-800" disabled={evalRun.isPending}
+                          onClick={() => evalRun.mutate(exam.id)} data-testid={`button-exam-eval-${exam.id}`}
+                          title="تجربةٌ بلا خطّةٍ ولا كتابة — تُقارن بما كتبه أوّلاً">
+                          أعِد التجربة بالإعدادات الحالية
+                        </Button>
+                      )}
                       {/*  **«حذف» في الشاشة = إلغاءٌ مؤرشف في القاعدة.**
                           الموظّفُ يفهم «حذف»، والنظامُ لا يمحو شيئاً: صفُّ
                           إلغاءٍ يُضاف فتخرج المعاينةُ من السجلّ الفعّال

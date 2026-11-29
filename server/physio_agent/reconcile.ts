@@ -81,7 +81,9 @@ const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string
 /** **السلّةُ والدمج** — كلُّ وظيفةٍ نشطة للمريض تُلغى، وخططُه المنتظرة تقدُم. */
 export async function onPatientGoneTx(tx: any, patientId: number, reason: "patient_deleted" | "patient_merged", actor: Actor): Promise<void> {
   await lockPatientAgent(tx, patientId);
-  await cancelActiveJobsTx(tx, { patientId, reason, actor, hard: reason === "patient_merged" });
+  //  §4.he — ومسوّدةُ المعاينة المفتوحة تُغلق مع السلّة (الاستعادةُ لا تُحييها — يبدأ الفاحصُ من جديد). والدمجُ يغلق مسوّدةَ المصدر وحده (`mergePatients`).
+  if (reason === "patient_deleted") await (await import("../physio_exam_drafts/store")).closeOpenDraftsTx(tx, patientId, "patient_deleted", actor);
+  await cancelActiveJobsTx(tx, { patientId, reason, actor, hard: reason === "patient_merged", includeEval: true });
   await markStaleOpusPlansTx(tx, { patientId, reason, actor });
   //  §4.hb — واقتراحُ Opus المنتظر على خطّته المعتمَدة يقدُم (فالاستعادةُ من السلّة لا تُحييه).
   const { markProposalsStaleTx } = await import("./versions");
@@ -108,7 +110,10 @@ export async function reconcilerScan(limit = 20): Promise<number> {
                          AND (m2.signed_at > me.signed_at OR (m2.signed_at = me.signed_at AND m2.id > me.id))
                          AND NOT EXISTS (SELECT 1 FROM medical_exam_cancellations c2 WHERE c2.exam_id = m2.id))
        AND NOT EXISTS (SELECT 1 FROM physio_plans ap WHERE ap.patient_id = me.patient_id AND ap.status = 'approved')
-       AND NOT EXISTS (SELECT 1 FROM physio_agent_jobs aj WHERE aj.patient_id = me.patient_id AND aj.status IN ('queued','running','needs_answers'))
+       AND NOT EXISTS (SELECT 1 FROM physio_agent_jobs aj WHERE aj.patient_id = me.patient_id AND aj.status IN ('queued','running','needs_answers') AND aj.kind <> 'eval')
+       --  §4.he — تحديثُ المالك: المصالِحُ يكمل طلباً صريحاً ولا يبدأ واحداً — معاينةٌ لم يُطلب لها Bionic AI ليست مرشّحةً أصلاً (فلا تزاحم غيرَها على الحدّ).
+       AND EXISTS (SELECT 1 FROM physio_agent_jobs rq WHERE rq.kind <> 'eval'
+                     AND (rq.exam_id = me.id OR rq.draft_id IN (SELECT d.id FROM physio_exam_drafts d WHERE d.signed_exam_id = me.id)))
        AND NOT EXISTS (SELECT 1 FROM physio_agent_reconcile_skips sk WHERE sk.exam_id = me.id
                          AND sk.skipped_at > now() - make_interval(hours => ${RECONCILE_SKIP_TTL_HOURS})
                          AND sk.skipped_at > COALESCE((SELECT max(rv.edited_at) FROM medical_exam_revisions rv WHERE rv.exam_id = me.id), '-infinity')

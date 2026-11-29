@@ -1,0 +1,143 @@
+// **نقاطُ مسوّدة معاينة العلاج الطبيعي وBionic AI داخل الاستمارة** (ترحيل ٢٠٢، §4.he). مَن يعمل عليها: كاتبُ معاينة العلاج الطبيعي في نطاق
+// فروعه على ملفّ المريض، أو المعتمِد (`canApproveProtocols`) على كلّ الفروع. ويتجاهلها كاتبُها أو المعتمِد.
+//
+//   GET  /api/physio/patients/:patientId/exam-draft   — المسوّدةُ المفتوحة ووظيفتُها واقتراحُها و«تغيّرت بعده» وما يجوز للسائل
+//   POST /api/physio/patients/:patientId/exam-draft   — إنشاؤها (أوّلُ تعديل) ⟵ ٢٠١، ومفتوحةٌ قائمة ⟵ ٤٠٩ `draft_exists` بها
+//   PUT  /api/physio/exam-drafts/:id                  — الحفظُ التلقائيّ بـ`baseVersion` — **بلا إشارةٍ للجميع** (`BROADCAST_EXEMPT`)
+//   POST /api/physio/exam-drafts/:id/discard          — «تجاهلها وابدأ من جديد»
+//   POST /api/physio/exam-drafts/:id/opus             — «استعن بـ Bionic AI للمعاينة والخطّة» — **البابُ الوحيد لوظيفة المسوّدة** ⟵ ٢٠٢ {job}
+//   POST /api/physio/exam-drafts/:id/opus/continue    — «أكمل — أرسل لـ Bionic AI» بعد أسئلته ⟵ ٢٠٢ {job}
+//   GET  /api/physio/exam-drafts/open                 — المسوّداتُ المفتوحة في نطاق السائل («متابعة المعاينة» في «معايناتي»)
+//   والإلغاءُ: `POST /api/physio/opus-jobs/:id/cancel` القائم.
+import type { Express } from "express";
+import { sql } from "drizzle-orm";
+import { db } from "../db";
+import { getSession, accessibleBranchesFor } from "../sessions_module/permissions";
+import { scopeReachesPatient } from "../patients/branch_access";
+import { storage } from "../storage";
+import { canApproveProtocols } from "@shared/physio_protocols";
+import { isActiveJobStatus } from "@shared/physio_agent";
+import { doctorSpecialties } from "../medical/store";
+import { agentEnabled } from "../physio_agent/model";
+import { jobView, type Actor } from "../physio_agent/store";
+import { costCapBlock } from "../physio_agent/cost";
+import * as drafts from "./store";
+
+export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any) {
+  const sess = (req: any) => getSession(req) ?? ({} as any);
+  const actorOf = (req: any): Actor => {
+    const s = sess(req);
+    return { userId: s.userId ?? null, name: s.displayName ?? s.userName ?? null, ip: req.ip ?? null, userAgent: req.get?.("user-agent") ?? null, isAdmin: Boolean(s.isAdmin) };
+  };
+  const idOf = (v: unknown) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : null; };
+  const fail = (res: any, e: unknown) => {
+    if (e instanceof drafts.DraftError) return res.status(e.status).json({ error: e.message, code: e.code, ...e.extra });
+    console.error("[physio-exam-drafts]", e);
+    return res.status(500).json({ error: "تعذّر تنفيذ الطلب" });
+  };
+  const writesPhysioExam = async (s: any) => (await doctorSpecialties(s.userId ?? null)).includes("physiotherapy");
+  const reaches = async (req: any, patientId: number) => {
+    const patient = await storage.getPatient(patientId);
+    return Boolean(patient) && await scopeReachesPatient(accessibleBranchesFor(req), patient as any);
+  };
+  /** **مَن يعمل على المسوّدة**: المعتمِد، أو كاتبُ معاينة العلاج الطبيعي في نطاق ملفّ المريض. */
+  const mayWork = async (req: any, patientId: number) => canApproveProtocols(sess(req)) || ((await writesPhysioExam(sess(req))) && (await reaches(req, patientId)));
+  const mayEdit = (req: any) => async (d: drafts.DraftRecord) => mayWork(req, d.patientId);
+  const mayDiscard = (req: any) => async (d: drafts.DraftRecord) => canApproveProtocols(sess(req))
+    || (d.authorId != null && d.authorId === sess(req).userId && (await mayWork(req, d.patientId)));
+
+  async function stateOf(req: any, d: drafts.DraftRecord | null) {
+    const approver = canApproveProtocols(sess(req));
+    const job = d ? await drafts.latestJobOfDraft(d.id) : null;
+    const proposal = drafts.proposalSummary(job);
+    //  اسمُ البروتوكول للعرض في ملخّص الاقتراح (الاقتراحُ يحمل رقمَه وحده).
+    if (proposal?.protocolId) {
+      const p = ((await db.execute(sql`SELECT code, title_ar FROM physio_protocols WHERE id = ${Number(proposal.protocolId)}`)) as any).rows?.[0];
+      if (p) Object.assign(proposal, { protocolCode: p.code ?? null, protocolTitleAr: p.title_ar ?? null });
+    }
+    return {
+      draft: d ? drafts.draftView(d) : null,
+      job: job ? jobView(job, null, { approver }) : null,
+      proposal,
+      //  §4.he (C5) — الحدُّ الشهريّ بلغ ⟵ الزرُّ معطَّلٌ بسببه لغير المسؤول (والخادمُ يردّ ٤٠٩ `cost_cap` على أيّ حال).
+      costCap: await costCapBlock(Boolean(sess(req).isAdmin)),
+      stale: d ? drafts.draftStale(d, job) : false,
+      enabled: agentEnabled(),
+      canEdit: Boolean(d && d.status === "open"),
+      canDiscard: Boolean(d && d.status === "open" && (await mayDiscard(req)(d))),
+      canCancelJob: Boolean(job && isActiveJobStatus(job.status)),
+    };
+  }
+
+  app.get("/api/physio/exam-drafts/open", isAuthenticated, async (req: any, res) => {
+    try {
+      const s = sess(req);
+      const approver = canApproveProtocols(s);
+      if (!approver && !(await writesPhysioExam(s))) return res.status(403).json({ error: "لكاتب معاينة العلاج الطبيعي", code: "draft_forbidden" });
+      const list = ((await db.execute(sql`SELECT d.id, d.patient_id, d.author_id, d.author_name, d.updated_at, d.created_at
+          FROM physio_exam_drafts d JOIN patients p ON p.id = d.patient_id AND p.deleted_at IS NULL WHERE d.status = 'open' ORDER BY d.updated_at DESC LIMIT 500`)) as any).rows ?? [];
+      const out: Record<string, unknown>[] = [];
+      for (const r of list) {
+        if (!approver && !(await reaches(req, Number(r.patient_id)))) continue;
+        out.push({ draftId: Number(r.id), patientId: Number(r.patient_id), authorId: r.author_id == null ? null : Number(r.author_id),
+          authorName: r.author_name, updatedAt: r.updated_at, createdAt: r.created_at });
+      }
+      res.json({ rows: out });
+    } catch (e) { fail(res, e); }
+  });
+
+  app.get("/api/physio/patients/:patientId/exam-draft", isAuthenticated, async (req: any, res) => {
+    const patientId = idOf(req.params.patientId);
+    if (!patientId) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      if (!(await mayWork(req, patientId))) return res.status(403).json({ error: "لكاتب معاينة العلاج الطبيعي في فرع المريض أو المعتمِد", code: "draft_forbidden" });
+      res.json(await stateOf(req, await drafts.openDraftOfPatient(patientId)));
+    } catch (e) { fail(res, e); }
+  });
+
+  app.post("/api/physio/patients/:patientId/exam-draft", isAuthenticated, async (req: any, res) => {
+    const patientId = idOf(req.params.patientId);
+    if (!patientId) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      if (!(await mayWork(req, patientId))) return res.status(403).json({ error: "لكاتب معاينة العلاج الطبيعي في فرع المريض أو المعتمِد", code: "draft_forbidden" });
+      const d = await drafts.createDraft({ patientId, examRequestId: req.body?.examRequestId, payload: req.body?.payload, actor: actorOf(req) });
+      res.status(201).json(await stateOf(req, d));
+    } catch (e) { fail(res, e); }
+  });
+
+  app.put("/api/physio/exam-drafts/:id", isAuthenticated, async (req: any, res) => {
+    const id = idOf(req.params.id);
+    if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      const d = await drafts.saveDraft(id, req.body ?? {}, actorOf(req), mayEdit(req));
+      //  لا يُعاد المحتوى: الشاشةُ لا تستبدل حالَها بما حفظه الخادم (فمجموعةٌ أُلغيت تبقى ملغاة).
+      res.json({ id: d.id, version: d.version, updatedAt: d.updatedAt });
+    } catch (e) { fail(res, e); }
+  });
+
+  app.post("/api/physio/exam-drafts/:id/discard", isAuthenticated, async (req: any, res) => {
+    const id = idOf(req.params.id);
+    if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      res.json({ draft: drafts.draftView(await drafts.discardDraft(id, actorOf(req), mayDiscard(req), req.body?.reason)) });
+    } catch (e) { fail(res, e); }
+  });
+
+  app.post("/api/physio/exam-drafts/:id/opus", isAuthenticated, async (req: any, res) => {
+    const id = idOf(req.params.id);
+    if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      const job = await drafts.enqueueDraftJob(id, req.body?.baseVersion, actorOf(req), mayEdit(req));
+      res.status(202).json({ job: jobView(job, null, { approver: canApproveProtocols(sess(req)) }) });
+    } catch (e) { fail(res, e); }
+  });
+
+  app.post("/api/physio/exam-drafts/:id/opus/continue", isAuthenticated, async (req: any, res) => {
+    const id = idOf(req.params.id);
+    if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      const job = await drafts.continueDraftJob(id, req.body ?? {}, actorOf(req), mayEdit(req));
+      res.status(202).json({ job: jobView(job, null, { approver: canApproveProtocols(sess(req)) }) });
+    } catch (e) { fail(res, e); }
+  });
+}

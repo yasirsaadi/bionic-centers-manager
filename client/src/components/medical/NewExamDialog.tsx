@@ -55,6 +55,12 @@ import {
 import { arDigits } from "@shared/physio_exercises";
 import { RedFlagReviewBox } from "@/components/physio/RedFlagReviewBox";
 import { baghdadTodayYmd } from "@shared/visit_date";
+import { formatTimeIraq } from "@/lib/utils";
+import { DraftAiCard, askedFieldsOf } from "@/components/physio/DraftAiCard";
+import {
+  OPEN_DRAFTS_KEY, draftFetch, draftJobStatusLabel, draftKey, signOutcomeLine, signedAgentToast, type DraftState, type DraftView,
+} from "@/lib/exam_draft";
+import { opusPost } from "@/lib/opus_agent";
 
 /**
  * **ما يُملأ من الملفّ في نواة الاستمارة الثانية** (§4.gz — نقدُ التصميم §ج.١٦: «العمرُ والجهةُ في الملفّ يُملآن ويُؤكَّدان»):
@@ -373,6 +379,49 @@ export function NewExamDialog({
   //  وتبديلُ معاينةٍ من اختصاصٍ آخر إلى العلاج الطبيعي يُملأ من الملفّ كالجديدة.
   const v2Fresh = !isEdit || exam?.caseType !== "physiotherapy";
   const today = baghdadTodayYmd();
+
+  // ══ **مسوّدةُ المعاينة وBionic AI داخلها** (§4.he، ترحيل ٢٠٢) ══════════════════════════════════════════════════════════
+  //  معاينةُ علاجٍ طبيعيّ جديدة على الإصدار الثالث تُحفظ مسوّدةً تلقائياً (بعد ثانيةٍ ونصف من آخر تعديل)، فيخرج الفاحصُ ويعود من ملفّ المريض أو «معايناتي»
+  //  فيجدها كما تركها — ومعها ما عمله Bionic AI إن طلبه بزرّه. **والخادمُ لا يعيد المحتوى**: الشاشةُ لا تستبدل حالَها بما حُفظ (فمجموعةٌ أُلغيت تبقى ملغاة)،
+  //  وتُقرأ المسوّدةُ في الاستمارة مرّةً واحدة عند الفتح. ومَن لا يعمل على المسوّدات (٤٠٣) يرى الاستمارةَ كما كانت بلا حفظٍ ولا زرّ.
+  const draftCapable = open && !isEdit && specialty === "physiotherapy";
+  const draftQ = useQuery<DraftState>({
+    queryKey: draftKey(patientId),
+    queryFn: () => draftFetch<DraftState>(`/api/physio/patients/${patientId}/exam-draft`, "GET"),
+    enabled: draftCapable,
+    retry: false,
+    //  المراجعة — **العودةُ تقرأ المسوّدةَ من الخادم لا من الذاكرة**: ملفُّ المريض يشارك هذا المفتاح، والذاكرةُ قد تحمل نسخةً أقدم ممّا حُفظ بعدها.
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+  const draftOn = draftCapable && draftQ.isSuccess;
+  //  رقمُ المسوّدة ونسختُها كما حفظتها **هذه** الشاشة — وبها يُحفظ التالي ويُوقَّع.
+  const draftRef = useRef<{ id: number; version: number } | null>(null);
+  const draftLoadedRef = useRef(false);
+  const lastSavedRef = useRef<string>("");
+  const saveChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [saveState, setSaveState] = useState<{ kind: "idle" | "saving" | "saved" | "error"; at?: string; error?: string }>({ kind: "idle" });
+  //  نسخةٌ أحدث من جهازٍ آخر — لا يُكتب فوقها بصمت؛ يختار الفاحص.
+  const [draftConflict, setDraftConflict] = useState<{ currentVersion: number; draft: DraftView | null } | null>(null);
+  const [resumedFrom, setResumedFrom] = useState<DraftView | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [draftReload, setDraftReload] = useState(0);
+  //  لمس الفاحصُ الاستمارة (كتب أو ضغط) — لا ما ملأه الملفّ عند الفتح.
+  const [touched, setTouched] = useState(false);
+  //  المراجعة — حالُ التعارض في مرجعٍ (الحفظُ والتوقيعُ يقرآنه بعد الانتظار، لا من لقطة العرض)، وسببُ آخر حفظٍ فشل.
+  const draftConflictRef = useRef(false);
+  const flushFailRef = useRef<"conflict" | "closed" | "network" | null>(null);
+  //  المراجعة — **ما على الاستمارة قبل أوّل لمسة** (ما ملأه الملفّ): المسوّدةُ تُنشأ حين يختلف المحتوى عنه، لا بضغطة تبويبٍ أو طيّ.
+  const baselineRef = useRef<string | null>(null);
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    if (!open) return;
+    draftConflictRef.current = false; flushFailRef.current = null; baselineRef.current = null; dirtyRef.current = false;
+    draftRef.current = null; draftLoadedRef.current = false; lastSavedRef.current = "";
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    setSaveState({ kind: "idle" }); setDraftConflict(null); setResumedFrom(null); setTouched(false);
+  }, [open, exam?.id]);
   useEffect(() => {
     if (!open) return;
     setSheetVals(null);
@@ -451,6 +500,8 @@ export function NewExamDialog({
     setForm({ ...EMPTY_FORM });
     setRx({});
     setPrefilled(false);
+    //  §4.he — تفريغٌ بعد قراءة المسوّدة (تبدّلت قائمةُ الاختصاصات والنافذةُ مفتوحة) لا يُحفظ فوقها فارغاً: تُقرأ ثانيةً.
+    if (draftLoadedRef.current) { draftLoadedRef.current = false; lastSavedRef.current = ""; setDraftReload((n) => n + 1); }
     // مفتاحُ التطابق **لا** يُولَّد هنا — هذا الأثرُ يُعاد تشغيلُه بتغيّر
     // `preferSpecialty`/`specialties` بينما النافذةُ لا تزال مفتوحة، وذاك
     // بالضبط ما لا يجوز أن يُنتج مفتاحاً جديداً. أثرُ دورة الحياة أعلاه
@@ -539,8 +590,248 @@ export function NewExamDialog({
     setForm((f) => (f.diagnosis.trim() ? f : { ...f, diagnosis: dx }));
   }, [open, isEdit, physioMode, rx.diseaseType]);
 
+  // ══ المسوّدة: المحتوى، والقراءةُ عند الفتح، والحفظُ التلقائيّ ═══════════════════════════════════════════════════════════
+  //  المحتوى = جسمُ التوقيع نفسُه (بلا مفتاح التطابق) ومعه لغةُ الورقة — فالمسوّدةُ تُوقَّع كما تُرى.
+  //  المراجعة — أجوبةُ Bionic AI المكتوبة في البطاقة تُحفظ مع المسوّدة (خارجَ بصمة المحتوى: `draftSubjectOf` يقرأ التقييمَ والنصوصَ وحدها).
+  const [aiAnswerDrafts, setAiAnswerDrafts] = useState<Record<string, string>>({});
+  useEffect(() => { if (open) setAiAnswerDrafts({}); }, [open, exam?.id]);
+  const draftPayload = useMemo(() => ({
+    caseType: "physiotherapy", ...form, prescription: rx, assessment,
+    ...(sheetVals && sheetSource ? { sheet: sheetVals } : {}),
+    ui: { lang: assessLang },
+    ...(Object.keys(aiAnswerDrafts).length ? { aiAnswerDrafts } : {}),
+  }), [form, rx, assessment, sheetVals, sheetSource, assessLang, aiAnswerDrafts]);
+  const payloadStr = JSON.stringify(draftPayload);
+  //  مسوّدةٌ قائمة ⟵ تُقرأ في الاستمارة مرّةً واحدة (ولا تُقرأ ثانيةً مع كلّ إشارةٍ حيّة: ما على الشاشة يغلب).
+  useEffect(() => {
+    if (!draftOn || draftLoadedRef.current || !draftQ.data || draftQ.isFetching) return;
+    draftLoadedRef.current = true;
+    const d = draftQ.data.draft;
+    if (!d) return;
+    const pl = d.payload ?? {};
+    draftRef.current = { id: d.id, version: draftRef.current?.id === d.id ? Math.max(d.version, draftRef.current.version) : d.version };
+    setForm({ chiefComplaint: pl.chiefComplaint ?? "", clinicalFindings: pl.clinicalFindings ?? "", diagnosis: pl.diagnosis ?? "", plan: pl.plan ?? "", notes: pl.notes ?? "" });
+    if (pl.prescription && typeof pl.prescription === "object") setRx(pl.prescription as PrescriptionValue);
+    if (isExamV2(pl.assessment)) setAssessment(pl.assessment as PhysioInitialAssessment);
+    if (pl.sheet && typeof pl.sheet === "object") setSheetVals(pl.sheet as ExamSheetValues);
+    if (pl.ui?.lang === "ar" || pl.ui?.lang === "en") setAssessLang(pl.ui.lang);
+    if (pl.aiAnswerDrafts && typeof pl.aiAnswerDrafts === "object" && !Array.isArray(pl.aiAnswerDrafts)) {
+      setAiAnswerDrafts(Object.fromEntries(Object.entries(pl.aiAnswerDrafts as Record<string, unknown>).filter(([, v]) => typeof v === "string")) as Record<string, string>);
+    }
+    //  الملفُّ لا يملأ فوق ما في المسوّدة.
+    v2PrefillDoneRef.current = true; dxPrefilledRef.current = true; setPrefilled(true);
+    setResumedFrom(d);
+  }, [draftOn, draftQ.data, draftQ.isFetching, draftReload]);
+  //  بعد القراءة: ما حُفظ هو ما على الشاشة (فلا يُحفظ مرّةً بلا تعديل).
+  useEffect(() => {
+    if (draftOn && draftLoadedRef.current && resumedFrom && !lastSavedRef.current) lastSavedRef.current = payloadStr;
+  }, [draftOn, resumedFrom, payloadStr]);
+  //  **متى تُنشأ المسوّدة**: أوّلُ ما يكتبه الفاحصُ نفسُه (تشخيصٌ أو علامةٌ حمراء) — لا ما ملأه الملفّ عند الفتح.
+  //  والمراجعة: **ما لمسه وغيّر** — المحتوى غيرُ ما كان قبل أوّل لمسة (والملءُ من الملفّ يحرّك الخطَّ ما لم يكتب الفاحصُ بعد).
+  if (touched && !dirtyRef.current && baselineRef.current !== null && payloadStr !== baselineRef.current) dirtyRef.current = true;
+  const worthDraft = dirtyRef.current;
+  const markTouched = () => {
+    if (baselineRef.current === null) baselineRef.current = payloadStrRef.current;
+    if (!touched) setTouched(true);
+  };
+  const saveDraftNow = (force = false): Promise<{ id: number; version: number } | null> => {
+    const run = async () => {
+      if (draftConflictRef.current) { flushFailRef.current = "conflict"; return null; }
+      if (!draftOn) return draftRef.current;
+      flushFailRef.current = null;
+      const body = payloadStrRef.current;
+      if (!draftRef.current && !force && !worthDraftRef.current) return null;
+      if (draftRef.current && body === lastSavedRef.current) return draftRef.current;
+      setSaveState({ kind: "saving" });
+      try {
+        if (!draftRef.current) {
+          try {
+            const r = await draftFetch<DraftState>(`/api/physio/patients/${patientId}/exam-draft`, "POST", { payload: JSON.parse(body) });
+            draftRef.current = { id: r.draft!.id, version: r.draft!.version };
+            queryClient.setQueryData<DraftState>(draftKey(patientId), r);
+          } catch (e: any) {
+            //  سباقُ إنشاءين (زميلٌ بدأ معاينةَ المريض نفسِه الآن): نأخذ رقمَها ونحفظ ما على الشاشة فوقها — ويُقال ذلك.
+            if (e?.code !== "draft_exists" || !e?.body?.draft) throw e;
+            draftRef.current = { id: e.body.draft.id, version: e.body.draft.version };
+            toast({ title: "للمريض معاينةٌ لم تُوقَّع", description: `بدأها ${e.body.draft.authorName} — حُفظ ما كتبتَه فوقها.` });
+            const r2 = await draftFetch<{ version: number }>(`/api/physio/exam-drafts/${draftRef.current.id}`, "PUT", { baseVersion: draftRef.current.version, payload: JSON.parse(body) });
+            draftRef.current = { ...draftRef.current, version: r2.version };
+            queryClient.setQueryData<DraftState>(draftKey(patientId), (old) => (old ? { ...old, draft: { ...e.body.draft, payload: JSON.parse(body), version: r2.version } } : old));
+          }
+          queryClient.invalidateQueries({ queryKey: OPEN_DRAFTS_KEY });
+        } else {
+          const r = await draftFetch<{ version: number }>(`/api/physio/exam-drafts/${draftRef.current.id}`, "PUT", { baseVersion: draftRef.current.version, payload: JSON.parse(body) });
+          draftRef.current = { ...draftRef.current, version: r.version };
+          //  المراجعة — الذاكرةُ تحمل ما حُفظ الآن بنسخته (ملفُّ المريض والعودةُ يقرآنها).
+          const savedId = draftRef.current.id;
+          queryClient.setQueryData<DraftState>(draftKey(patientId), (old) => (old?.draft && old.draft.id === savedId
+            ? { ...old, draft: { ...old.draft, payload: JSON.parse(body), version: r.version } } : old));
+        }
+        lastSavedRef.current = body;
+        setSaveState({ kind: "saved", at: new Date().toISOString() });
+        return draftRef.current;
+      } catch (e: any) {
+        if (e?.code === "draft_version_changed") {
+          draftConflictRef.current = true; flushFailRef.current = "conflict";
+          setDraftConflict({ currentVersion: Number(e.body?.currentVersion), draft: e.body?.draft ?? null });
+          setSaveState({ kind: "error", error: "عُدّلت من جهازٍ آخر" });
+          return null;
+        }
+        if (e?.code === "draft_closed") {
+          flushFailRef.current = "closed";
+          setSaveState({ kind: "error", error: e.message });
+          toast({ title: e.body?.status === "signed" ? "وُقّعت هذه المعاينة من جهازٍ آخر" : "أُغلقت هذه المسوّدة", description: e.message, variant: "destructive" });
+          queryClient.invalidateQueries({ queryKey: [`/api/medical/patients/${patientId}/exams`] });
+          queryClient.invalidateQueries({ queryKey: draftKey(patientId) });
+          onOpenChange(false);
+          return null;
+        }
+        flushFailRef.current = "network";
+        setSaveState({ kind: "error", error: e instanceof TypeError || !e?.message || /[A-Za-z]{4,}/.test(String(e.message)) ? "تعذّر الاتصال بالخادم" : e.message });
+        return null;
+      }
+    };
+    //  حفظٌ واحد في كلّ لحظة، بالترتيب (فلا يتسابق حفظان على نسخةٍ واحدة).
+    const next = saveChainRef.current.then(run, run);
+    saveChainRef.current = next.catch(() => null);
+    return next;
+  };
+  const payloadStrRef = useRef(payloadStr); payloadStrRef.current = payloadStr;
+  const worthDraftRef = useRef(worthDraft); worthDraftRef.current = worthDraft;
+  const flushDraft = async (force = false) => {
+    if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+    return saveDraftNow(force);
+  };
+  useEffect(() => {
+    if (!draftOn || !draftLoadedRef.current || draftConflict) return;
+    if (payloadStr === lastSavedRef.current) return;
+    if (!draftRef.current && !worthDraft) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => { saveTimerRef.current = null; void saveDraftNow(); }, 1500);
+    return () => { if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; } };
+  }, [draftOn, payloadStr, worthDraft, draftConflict]);
+  //  الخروجُ من الاستمارة يحفظ ما لم يُحفظ بعد (والمسوّدةُ تنتظره في ملفّ المريض).
+  //  المراجعة — **لا تُغلق قبل أن يُحفظ**: الإخفاقُ يُبقي الاستمارةَ مفتوحة بخطئه، ومعه خيارٌ صريح «أغلق دون حفظ».
+  const [closeFailed, setCloseFailed] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
+  useEffect(() => { if (open) setCloseFailed(null); }, [open]);
+  const closeWithDraft = async () => {
+    if (closing) return;
+    if (draftOn && (draftRef.current || worthDraftRef.current) && payloadStrRef.current !== lastSavedRef.current) {
+      setClosing(true);
+      const d = await flushDraft().finally(() => setClosing(false));
+      if (!d) {
+        //  أُغلقت المسوّدةُ من مكانٍ آخر: الحفظُ أغلق النافذةَ وقال السبب.
+        if (flushFailRef.current === "closed") return;
+        const why = flushFailRef.current === "conflict" ? "عُدّلت المعاينة من جهازٍ آخر — اختر النسخة في أعلى الاستمارة" : "تعذّر الاتصال بالخادم";
+        setCloseFailed(why);
+        toast({ title: "لم تُحفظ آخرُ تعديلاتك", description: `${why}. الاستمارةُ مفتوحة — أعد المحاولة، أو اختر «أغلق دون حفظ».`, variant: "destructive" });
+        return;
+      }
+      toast({ title: "حُفظت المعاينة مسوّدةً", description: "تكملها من ملفّ المريض «متابعة المعاينة» أو من «معايناتي»." });
+    } else if (draftOn && draftRef.current) {
+      toast({ title: "المعاينة محفوظة مسوّدةً", description: "تكملها من ملفّ المريض «متابعة المعاينة» أو من «معايناتي»." });
+    }
+    onOpenChange(false);
+  };
+  const closeWithoutSaving = () => {
+    if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+    setCloseFailed(null);
+    onOpenChange(false);
+  };
+  const resolveConflict = (mine: boolean) => {
+    const c = draftConflict;
+    if (!c) return;
+    draftConflictRef.current = false;
+    if (mine) {
+      draftRef.current = draftRef.current ? { ...draftRef.current, version: c.currentVersion } : null;
+      setDraftConflict(null);
+      setTimeout(() => void saveDraftNow(), 0);
+      return;
+    }
+    //  نسختُهم: تُقرأ في الاستمارة كما حفظوها.
+    const d = c.draft;
+    setDraftConflict(null);
+    if (!d) return;
+    draftLoadedRef.current = false;
+    lastSavedRef.current = "";
+    queryClient.setQueryData<DraftState>(draftKey(patientId), (old) => (old ? { ...old, draft: d } : old));
+  };
+  const refreshDraft = () => {
+    queryClient.invalidateQueries({ queryKey: draftKey(patientId) });
+    queryClient.invalidateQueries({ queryKey: OPEN_DRAFTS_KEY });
+  };
+  const aiErr = (e: any) => {
+    if (e?.code === "draft_version_changed") draftConflictRef.current = true;
+    if (e?.code === "draft_version_changed") setDraftConflict({ currentVersion: Number(e.body?.currentVersion), draft: e.body?.draft ?? null });
+    const missing = Array.isArray(e?.body?.missingLabels) ? `: ${e.body.missingLabels.slice(0, 5).join("، ")}` : "";
+    toast({ title: "Bionic AI", description: `${e?.message ?? "تعذّر الطلب"}${missing}`, variant: "destructive" });
+    refreshDraft();
+  };
+  const startAi = async () => {
+    setAiBusy(true);
+    try {
+      const d = await flushDraft(true);
+      if (!d) throw Object.assign(new Error("تعذّر حفظ الاستمارة قبل Bionic AI — حاول ثانيةً"), { code: null });
+      await opusPost(`/api/physio/exam-drafts/${d.id}/opus`, { baseVersion: d.version });
+      toast({ title: "بدأ Bionic AI", description: "يعمل في الخادم — يسألك هنا إن احتاج. تستطيع إغلاق الاستمارة والعودة إليها." });
+      refreshDraft();
+    } catch (e: any) { aiErr(e); } finally { setAiBusy(false); }
+  };
+  const continueAi = async (answers: { id: string; answer: string }[]) => {
+    setAiBusy(true);
+    try {
+      const d = await flushDraft(true);
+      if (!d) throw Object.assign(new Error("تعذّر حفظ الاستمارة — حاول ثانيةً"), { code: null });
+      await opusPost(`/api/physio/exam-drafts/${d.id}/opus/continue`, { baseVersion: d.version, answers });
+      toast({ title: "أُرسلت الأجوبة — يكمل Bionic AI" });
+      refreshDraft();
+    } catch (e: any) { aiErr(e); } finally { setAiBusy(false); }
+  };
+  const cancelAi = async (jobId: number) => {
+    setAiBusy(true);
+    try { await opusPost(`/api/physio/opus-jobs/${jobId}/cancel`, {}); toast({ title: "أُوقف Bionic AI — الاستمارةُ كما هي" }); refreshDraft(); }
+    catch (e: any) { aiErr(e); } finally { setAiBusy(false); }
+  };
+  const discardDraft = async () => {
+    const id = draftRef.current?.id ?? draftQ.data?.draft?.id;
+    if (!id) return;
+    try {
+      await opusPost(`/api/physio/exam-drafts/${id}/discard`, {});
+      toast({ title: "تُجوهلت المسوّدة", description: "افتح «معاينة جديدة» لتبدأ من جديد." });
+      refreshDraft();
+      draftRef.current = null; lastSavedRef.current = payloadStr;
+      onOpenChange(false);
+    } catch (e: any) { aiErr(e); }
+  };
+  const jumpToField = (key: string) => {
+    const [part, k] = key.split(".");
+    const tid = key === "core.group" ? "pt-v2-group-pick" : part === "redFlags" ? `pt-v2-rf-${k}` : `pt-v2-${part}-${k}`;
+    const el = document.querySelector<HTMLElement>(`[role="dialog"] [data-testid="${tid}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
+  };
+  const draftState = draftOn ? draftQ.data : undefined;
+  const askedKeys = askedFieldsOf(draftState);
+
   const save = useMutation({
     mutationFn: async () => {
+      //  §4.he — التوقيعُ من المسوّدة: يُحفظ ما لم يُحفظ ثمّ يُرسَل رقمُها ونسختُها (فلا يُوقَّع فوق تعديلٍ من جهازٍ آخر).
+      //  المراجعة (مانع) — **الحفظُ فشل ⟵ لا توقيع**: بلا رقمٍ ونسخةٍ طازجين كان الجسمُ يُرسَل بلا المسوّدة فيسلك الخادمُ الطريقَ القديم ويُغلقها
+      //  «حلّ محلَّها» (ومع `draft_closed` تُغلق النافذةُ والتوقيعُ ماضٍ). والحكمُ بما أعاده الحفظُ نفسُه ومرجعِ التعارض، لا بحال العرض.
+      const draftMode = Boolean(draftOn && !isEdit && (draftRef.current || draftQ.data?.draft || worthDraftRef.current || draftConflictRef.current));
+      let fromDraft: { id: number; version: number } | null = null;
+      if (draftMode) {
+        fromDraft = await flushDraft(true);
+        if (!fromDraft || draftConflictRef.current) {
+          const why = flushFailRef.current;
+          throw Object.assign(new Error(why === "conflict" ? "عُدّلت المعاينة من جهازٍ آخر — اختر النسخة أوّلاً؛ لم يُوقَّع شيء"
+            : why === "closed" ? "أُغلقت مسوّدةُ هذه المعاينة؛ لم يُوقَّع شيء"
+            : "تعذّر حفظ المسوّدة؛ لم يُوقَّع شيء — تحقّق من الاتصال ثمّ وقّع ثانيةً"),
+          { code: why === "conflict" ? "draft_version_changed" : why === "closed" ? "draft_flush_closed" : "draft_flush_failed" });
+        }
+      }
       const res = await fetch(
         isEdit ? `/api/medical/exams/${exam!.id}` : `/api/medical/patients/${patientId}/exams`,
         {
@@ -560,6 +851,7 @@ export function NewExamDialog({
             //  §4.hd — **النسخةُ التي فُتح عليها التعديل**: أجوبةُ Bionic AI تكتب في المعاينة نسخاً، فلا يمحوها تعديلٌ فُتح قبلها (٤٠٩).
             ...(isEdit && (baseOverride?.version ?? exam?.version) ? { baseVersion: baseOverride?.version ?? exam!.version } : {}),
             ...(physioMode && redFlagsBulkNoRef.current ? { redFlagsBulkNo: true } : {}),
+            ...(fromDraft ? { draftId: fromDraft.id, draftVersion: fromDraft.version } : {}),
             //  **هويّةُ الجهاز** — تصل الخادمَ حين تُعرَف، ويحكم هو تحت القفل.
             ...(isEdit || resolvedEpisode === null ? {} : { deviceEpisodeId: resolvedEpisode }),
             //  **التقييمُ الأوّليّ** (§4.da) — سريريٌّ محض، يُفحَص في الخادم ويُختَم مع المعاينة.
@@ -612,6 +904,8 @@ export function NewExamDialog({
       // manual refresh.
       queryClient.invalidateQueries({ queryKey: [`/api/followups/patient/${patientId}`] });
       queryClient.invalidateQueries({ queryKey: [`/api/patients/${patientId}/device-episodes`] });
+      //  §4.he — المسوّدةُ وُقّعت: تخرج من «متابعة المعاينة» و«معايناتي».
+      if (saved?.draft) { draftRef.current = null; lastSavedRef.current = payloadStr; refreshDraft(); }
       //  **علامةٌ حمراء** (§4.gz) ⟵ النافذةُ لا تُغلق: خطوةُ «أرسل للاعتماد» بملاحظة الفاحص تحت الإجراء العاجل — لا تُنسى الخطوة.
       const withFlags = redFlagsOf(saved?.assessment).length > 0 && Number.isFinite(Number(saved?.id));
       if (withFlags) setRfStep({ examId: Number(saved.id), assessment: saved.assessment });
@@ -620,12 +914,44 @@ export function NewExamDialog({
         title: isEdit ? "حُفظ التعديل والنسخة السابقة محفوظة" : "حُفظت المعاينة ووُقّعت باسمك",
         // The server could not retire the superseded case (it already carries a
         // work order or tagged payments) — the doctor has to know both are open.
-        description: [saved?.switchNote, saved?.sheetNote, physioGapsRef.current && `تنبيه — ${physioGapsRef.current}، ويمكنك إكمالها بتعديل المعاينة متى شئت`]
+        description: [saved?.draft ? signedAgentToast(saved.agent, saved.agentReason) : null,
+          saved?.switchNote, saved?.sheetNote, physioGapsRef.current && `تنبيه — ${physioGapsRef.current}، ويمكنك إكمالها بتعديل المعاينة متى شئت`]
           .filter(Boolean).join(" — ") || undefined,
       });
       if (!withFlags) onDone?.();
     },
     onError: (err: any) => {
+      //  §4.he — أخطاءُ التوقيع من المسوّدة: نسخةٌ أحدث من جهازٍ آخر، أو ضُغط زرُّ Bionic AI أثناء التوقيع، أو أُغلقت المسوّدة.
+      if (err?.code === "draft_version_changed") {
+        refreshDraft();
+        toast({ title: "عُدّلت المعاينة من جهازٍ آخر", description: "اختر النسخة في أعلى الاستمارة ثمّ وقّع ثانيةً — لم يُحفظ شيء.", variant: "destructive" });
+        return;
+      }
+      if (err?.code === "draft_ai_changed") {
+        refreshDraft();
+        toast({ title: "طُلب Bionic AI أثناء التوقيع", description: "لم تُحفظ المعاينة — راجع حالَ Bionic AI أسفل الاستمارة ثمّ وقّع ثانيةً.", variant: "destructive" });
+        return;
+      }
+      if (err?.code === "draft_flush_failed") {
+        toast({ title: "لم يُوقَّع شيء", description: err.message, variant: "destructive" });
+        return;
+      }
+      //  الحفظُ نفسُه أغلق النافذةَ وقال إنّ المسوّدة أُغلقت — يُقال إنّ التوقيعَ لم يقع.
+      if (err?.code === "draft_flush_closed") {
+        toast({ title: "لم يُوقَّع شيء", description: err.message, variant: "destructive" });
+        return;
+      }
+      if (err?.code === "open_draft_exists") {
+        refreshDraft();
+        toast({ title: "لك مسوّدةٌ لم تُوقَّع لهذا المريض", description: err.message, variant: "destructive" });
+        return;
+      }
+      if (err?.code === "draft_closed" || err?.code === "draft_invalid") {
+        refreshDraft();
+        toast({ title: "أُغلقت مسوّدةُ هذه المعاينة", description: err.message, variant: "destructive" });
+        onOpenChange(false);
+        return;
+      }
       //  §4.hd — عُدّلت المعاينةُ بعد فتح النافذة (جوابٌ لـ Bionic AI أو تعديلٌ آخر): لا يُحفظ فوقها — تُغلق وتُفتح على النسخة الجديدة.
       if (err?.code === "exam_version_changed" || err?.code === "base_version_required") {
         queryClient.invalidateQueries({ queryKey: [`/api/medical/patients/${patientId}/exams`] });
@@ -792,7 +1118,7 @@ export function NewExamDialog({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-    <Dialog open={open} onOpenChange={(o) => { if (!o && rfStep !== null) finishRfStep(); else onOpenChange(o); }}>
+    <Dialog open={open} onOpenChange={(o) => { if (!o && rfStep !== null) finishRfStep(); else if (!o) closeWithDraft(); else onOpenChange(o); }}>
       <DialogContent className={`${onSheetForm ? "sm:max-w-4xl overflow-x-hidden" : "sm:max-w-[620px]"} max-h-[92vh] overflow-y-auto`} dir="rtl">
         {rfStep !== null ? (
           //  ══ **«أرسل للاعتماد» داخل المعاينة** — المعاينةُ حُفظت، والإجراءُ العاجل لا ينتظر؛ هنا الملاحظةُ والإرسال ══
@@ -827,9 +1153,19 @@ export function NewExamDialog({
           {patientName && (
             <p className="text-sm text-muted-foreground text-right">{patientName}</p>
           )}
+          {/*  §4.he — حالُ Bionic AI في رأس الاستمارة (الطويلة): ضغطةٌ تنزل إلى بطاقته. */}
+          {draftOn && draftState?.job && (
+            <button type="button" className="self-start inline-flex items-center gap-1 rounded-full border border-violet-300 bg-violet-50 px-2.5 py-0.5 text-xs text-violet-900"
+              onClick={() => document.querySelector('[role="dialog"] [data-testid="draft-ai-card"]')?.scrollIntoView({ block: "start", behavior: "smooth" })}
+              data-testid="exam-ai-status-chip">
+              Bionic AI: {draftJobStatusLabel(draftState.job)}{draftState.stale ? " · عدّلتَ بعده" : ""} ↓
+            </button>
+          )}
         </DialogHeader>
 
-        <div className="space-y-3 mt-2">
+        <div className="space-y-3 mt-2"
+          onChangeCapture={markTouched}
+          onClickCapture={(e) => { if ((e.target as HTMLElement).closest?.("button, input, select, textarea, label")) markTouched(); }}>
           <div className="rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-xs text-amber-900 flex gap-2">
             <Lock className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
@@ -838,6 +1174,27 @@ export function NewExamDialog({
                 : "تُحفظ المعاينة موقّعة باسمك. يمكنك تعديلها لاحقاً، وكل نسخة سابقة تبقى محفوظة ومرئية."}
             </span>
           </div>
+
+          {/* ══ §4.he — المسوّدة: مِن أين تُكمل، ونسخةٌ أحدث من جهازٍ آخر، وحالُ الحفظ ══ */}
+          {draftOn && resumedFrom && (
+            <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 flex flex-wrap items-center gap-2" data-testid="exam-draft-resumed">
+              <span className="min-w-0 flex-1">تُكمل معاينةً لم تُوقَّع بدأها <b>{resumedFrom.authorName}</b> — آخرُ حفظ {formatTimeIraq(resumedFrom.updatedAt)}.</span>
+              {draftQ.data?.canDiscard && (
+                <Button type="button" size="sm" variant="ghost" className="h-7 text-xs text-slate-700" onClick={() => void discardDraft()} data-testid="button-exam-draft-discard">
+                  تجاهلها وابدأ من جديد
+                </Button>
+              )}
+            </div>
+          )}
+          {draftOn && draftConflict && (
+            <div role="alert" className="rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-xs text-amber-950 flex flex-col gap-2" data-testid="exam-draft-conflict">
+              <span>عُدّلت هذه المعاينة من جهازٍ آخر بعد أن فتحتَها{draftConflict.draft?.authorName ? ` (بدأها ${draftConflict.draft.authorName})` : ""} — توقّف الحفظُ التلقائيّ حتى تختار:</span>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" className="h-7 text-xs" onClick={() => resolveConflict(true)} data-testid="button-draft-keep-mine">احفظ ما على شاشتي فوقها</Button>
+                <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => resolveConflict(false)} data-testid="button-draft-take-theirs">اعرض النسخةَ الأحدث</Button>
+              </div>
+            </div>
+          )}
 
           {/*  على الاستمارة يُختار القسمُ من سطر «نوع الإصابة» — والمنتقي يبقى لمَن يحمل العلاجَ الطبيعيَّ أيضاً. */}
           {(!sheetMode || specialties.some((sp) => !isSheetExamType(sp))) && (
@@ -968,6 +1325,7 @@ export function NewExamDialog({
                 today={today}
                 prefilled={v2Prefilled}
                 onRedFlagsBulkNo={(stillAccurate = true) => { redFlagsBulkNoRef.current = stillAccurate; }}
+                asked={askedKeys}
               />
             )
             : physioMode && <p className="text-sm text-muted-foreground" data-testid="exam-sheet-loading">جارٍ تحميل الاستمارة…</p>)}
@@ -996,9 +1354,37 @@ export function NewExamDialog({
           ))}
         </div>
 
+        {/* ══ §4.he — Bionic AI داخل الاستمارة: بالزرّ وحده (الاستمارةُ عاديةٌ بدونه) ══ */}
+        {draftOn && isExamV2(assessment) && (
+          <div className="mt-3" data-testid="exam-draft-ai">
+            <DraftAiCard state={draftState} assessment={assessment as PhysioExamV2} busy={aiBusy || save.isPending} mayStart={Boolean(draftState?.canEdit || !draftState?.draft)}
+              onStart={() => void startAi()} onContinue={(a) => void continueAi(a)} onCancel={(id) => void cancelAi(id)} onJumpTo={jumpToField}
+              answers={aiAnswerDrafts} onAnswersChange={setAiAnswerDrafts} />
+          </div>
+        )}
+        {draftOn && isExamV2(assessment) && (
+          <div className="mt-3 flex flex-col gap-1" data-testid="exam-sign-outcome">
+            <p className="m-0 rounded-md bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs text-slate-800">
+              <b>«حفظ وتوقيع»:</b> {signOutcomeLine(draftState, redFlagsOf(assessment).length > 0)}
+            </p>
+            <span className="text-[11px] text-slate-500" data-testid="exam-draft-save-state" data-kind={saveState.kind}>
+              {saveState.kind === "saving" ? "يحفظ المسوّدة…"
+                : saveState.kind === "saved" ? `حُفظت مسوّدةً تلقائياً ${formatTimeIraq(saveState.at!)} — تستطيع الخروج والعودة`
+                  : saveState.kind === "error" ? `لم تُحفظ المسوّدة: ${saveState.error}`
+                    : draftRef.current ? "محفوظةٌ مسوّدة — تستطيع الخروج والعودة" : "تُحفظ مسوّدةً تلقائياً حين تبدأ الكتابة"}
+            </span>
+          </div>
+        )}
+
         <DialogFooter className="gap-2 mt-4">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            إلغاء
+          {closeFailed && (
+            <div role="alert" className="w-full rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900 flex flex-wrap items-center gap-2" data-testid="exam-draft-close-failed">
+              <span>لم تُحفظ آخرُ تعديلاتك: {closeFailed}.</span>
+              <Button type="button" size="sm" variant="ghost" className="h-7 text-xs text-red-800" onClick={closeWithoutSaving} data-testid="button-exam-close-without-saving">أغلق دون حفظ</Button>
+            </div>
+          )}
+          <Button variant="outline" onClick={() => void closeWithDraft()} disabled={closing} data-testid="button-close-medical-exam">
+            {draftOn && (draftRef.current || worthDraft) ? "خروج — تُحفظ مسوّدةً" : "إلغاء"}
           </Button>
           <Button
             onClick={submit}

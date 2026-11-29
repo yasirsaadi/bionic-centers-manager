@@ -72,6 +72,8 @@ setAgentModelForTests(async (call) => {
 });
 const usage = (extra: Record<string, unknown> = {}) => ({ input_tokens: 10, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
   server_tool_use: null, ...extra });
+//  §4.he (C1) — «لا بروتوكولَ يناسب» قبل خطّة «خارج المكتبة»: محادثةُ الكاتب الثانية بميزانيّتها.
+const toOol = () => msg([tu("request_out_of_library_research", { reason_en: "no library protocol fits this condition" })]);
 const msg = (content: any[], stop: string = "tool_use", u: Record<string, unknown> = {}): Anthropic.Message => ({
   id: `msg_${++toolSeq}`, type: "message", role: "assistant", model: "claude-opus-5-5", content, stop_reason: stop, stop_sequence: null, usage: usage(u),
 } as any);
@@ -483,11 +485,17 @@ async function main() {
   }
   const examBody = (over: Record<string, unknown> = {}) => ({ idempotencyKey: randomUUID(), caseType: "physiotherapy", chiefComplaint: "", clinicalFindings: "", plan: "",
     notes: "ملاحظة الفاحص", diagnosis: "ألم أسفل الظهر المزمن", prescription: { treatments: [{ treatmentType: "تمارين تأهيلية", sessionCount: 12 }] }, assessment: completeExamV2(), ...over });
-  const jobsOf = async (pid: number) => q(`SELECT * FROM physio_agent_jobs WHERE patient_id = $1 ORDER BY id`, [pid]);
+  //  `seed-request`: «ضغط الفاحصُ الزرّ ثمّ ألغى النظامُ وظيفتَه» (`gate_closed` — ليس تشغيلاً) — فالمصالِحُ يكمل طلباً صريحاً (§4.he)؛ وهي خارجَ ما يُعدّ هنا.
+  const jobsOf = async (pid: number) => q(`SELECT * FROM physio_agent_jobs WHERE patient_id = $1 AND exam_fingerprint <> 'seed-request' ORDER BY id`, [pid]);
+  const requestedBefore = async (pid: number, examId: number, branch = B1) => q(`INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, trigger, exam_fingerprint,
+      status, error_code, error, cancel_reason, finished_at) VALUES ($1, $2, $3, 'manual', 'seed-request', 'cancelled', 'gate_closed', 'أُغلقت', 'gate_closed', now())`, [pid, examId, branch]);
   const waitJobs = async (pid: number, n: number) => { for (let i = 0; i < 60; i++) { if ((await jobsOf(pid)).length >= n) break; await wait(50); } return jobsOf(pid); };
-  async function sign(pid: number, over: Record<string, unknown> = {}, s = S.spec) {
+  //  §4.he — تحديثُ المالك ٢٠٢٦-١١-٢٩: **لا وظيفةَ تلقائية بعد التوقيع** — الفاحصُ يضغط «اطلب خطّة من Bionic AI» (`ask`، افتراضاً كما يفعل في كلّ سيناريو هنا).
+  //  وردُّ الزرّ لا يُشترط (العلامةُ الحمراء غيرُ المعتمَدة تردّه ٤٠٩ كما ينبغي).
+  async function sign(pid: number, over: Record<string, unknown> = {}, s = S.spec, ask = true) {
     const r = await call("POST", `/api/medical/patients/${pid}/exams`, s, examBody(over));
     if (r.status !== 200) throw new Error(`sign failed ${r.status} ${JSON.stringify(r.json)}`);
+    if (ask) await call("POST", `/api/physio/exams/${r.json.id}/opus-plan`, s, {});
     return Number(r.json.id);
   }
   const libFor = (over: Record<string, unknown> = {}) => lib({ protocol_id: P, devices: [dev("electro", { btl_model_id: "btl-4825s-electro" })],
@@ -505,16 +513,19 @@ async function main() {
   try {
     console.log("\n── م. الترحيل ──");
     const cks = (await q(`SELECT conname FROM pg_constraint WHERE conname LIKE 'ck_paj_%' OR conname IN ('ck_pp_origin','ck_pp_opus_only','ck_pp_sources_array','ck_pprot_max_total','ck_pprot_origin','ck_pefr_forbidden_array') ORDER BY 1`)).map((r) => r.conname);
-    same("M.1 القيودُ مكتوبة (١٩٩ و٢٠٠: `ck_paj_trigger` صار `ck_paj_trigger_v2`، وستّةٌ لوظيفة «تعديل» — §4.hb)", cks.length, 22);
+    same("M.1 القيودُ مكتوبة (١٩٩ و٢٠٠: `ck_paj_trigger` صار `ck_paj_trigger_v2`، وستّةٌ لوظيفة «تعديل» — §4.hb؛ و٢٠٢: `ck_paj_trigger_v3` وأربعةٌ لوظيفة المسوّدة، و`ck_paj_kind` صار `ck_paj_kind_v2` ومعه `ck_paj_eval` و`ck_paj_cost` — §4.he)", cks.length, 28);
     same("M.3 السقفُ مزروعٌ لكلّ بروتوكولٍ في المكتبة", Number((await q(`SELECT count(*) FROM physio_protocols WHERE max_total_sessions IS NULL AND code <> 'TEST-OPUS-LIB' AND code NOT LIKE 'opus-%'`))[0].count), 0);
     same("E.22 **العاملُ لا يبدأ في الاختبار**", workerStartedForTest(), false);
     const { sql: m199 } = await import("./migrations/199_physio_agent_jobs");
     let rerun = "";
     const { sql: m200 } = await import("./migrations/200_physio_plan_versions");
-    try { await pool.query(m199); await pool.query(m200); } catch (e: any) { rerun = String(e?.message ?? e); }
-    same("M.4 **إعادةُ الترحيل لا تفعل شيئاً** (١٩٩ ثمّ ٢٠٠ — والثاني يُسقط قيدَ المُطلِق القديم ثانيةً)",
+    const { sql: m202 } = await import("./migrations/202_physio_exam_drafts");
+    try { await pool.query(m199); await pool.query(m200); await pool.query(m202); } catch (e: any) { rerun = String(e?.message ?? e); }
+    same("M.4 **إعادةُ الترحيل لا تفعل شيئاً** (١٩٩ ثمّ ٢٠٠ ثمّ ٢٠٢ — كلٌّ يُسقط قيدَ المُطلِق الذي قبله ثانيةً)",
       [rerun, Number((await q(`SELECT count(*) FROM pg_constraint WHERE conname LIKE 'ck_paj_%'`))[0].count),
-        Number((await q(`SELECT count(*) FROM pg_constraint WHERE conname = 'ck_paj_trigger'`))[0].count)], ["", 16, 0]);
+        Number((await q(`SELECT count(*) FROM pg_constraint WHERE conname IN ('ck_paj_trigger','ck_paj_trigger_v2','ck_paj_kind')`))[0].count),
+        (await q(`SELECT indexname FROM pg_indexes WHERE indexname LIKE 'uq_paj_one_active%' ORDER BY 1`)).map((r) => r.indexname)],
+      ["", 22, 0, ["uq_paj_one_active_eval", "uq_paj_one_active_patient_v2"]]);
 
     console.log("\n── هـ. المسارُ السعيد (مكتبة) ──");
     const p1 = await patient("علي حسين");
@@ -522,7 +533,19 @@ async function main() {
     const before1 = await maxOutbox();
     const e1 = await sign(p1, { notes: `علي حسين يشكو منذ شهور، هاتفه ${phone1}`, assessment: completeExamV2({ core: { anticoagulant: ["warfarin"] } }) });
     const j1rows = await waitJobs(p1, 1);
-    same("E.1 **التوقيعُ يضع وظيفةً واحدة**", [j1rows.length, j1rows[0]?.status, j1rows[0]?.trigger, j1rows[0]?.exam_id], [1, "queued", "exam_signed", e1]);
+    same("E.1 **«اطلب خطّة» بعد التوقيع يضع وظيفةً واحدة**", [j1rows.length, j1rows[0]?.status, j1rows[0]?.trigger, j1rows[0]?.exam_id], [1, "queued", "manual", e1]);
+    {
+      //  §4.he — تحديثُ المالك: **التوقيعُ وحده لا يضع وظيفة**، ولا المصالِحُ بعده (`ai_not_requested`) — ولا يُستدعى النموذج.
+      const p0 = await patient("بلا زرّ");
+      const e0 = await sign(p0, {}, S.spec, false);
+      await wait(300);
+      await reconcilerScan();
+      const { enqueueTx: enq, lockPatientAgent: lk, SYSTEM_ACTOR: sys } = await import("./physio_agent/store");
+      const direct = await db.transaction(async (tx) => { await lk(tx, p0); return enq(tx, { examId: e0, trigger: "exam_signed", actor: sys }); });
+      same("E.1ب **معاينةٌ وُقّعت بلا طلبٍ لـ Bionic AI ⟵ لا وظيفةَ تلقائية**: لا من التوقيع، ولا هي مرشّحةٌ للمصالِح، والمُطلِقُ التلقائيّ يتخطّاها (`ai_not_requested`)",
+        [(await jobsOf(p0)).length, (await q(`SELECT reason FROM physio_agent_reconcile_skips WHERE exam_id = $1`, [e0]))[0]?.reason ?? null, (direct as any).skipped],
+        [0, null, "ai_not_requested"]);
+    }
     resetModel();
     queues.writer.push(
       msg([think(), tu("get_protocol", { protocol_id: P })]),
@@ -559,10 +582,10 @@ async function main() {
       [b0.model, JSON.stringify(b0.thinking), b0.output_config?.effort, b0.max_tokens, [b0.system?.[0]?.cache_control?.ttl, b0.cache_control?.type, b0.cache_control?.ttl ?? null], b0.tool_choice?.type,
         calls.filter((c) => c.role === "reviewer")[0]?.body.output_config?.effort, calls.filter((c) => c.role === "reviewer")[0]?.body.max_tokens,
         wc.every((c) => JSON.stringify(c.body.tools) === JSON.stringify(wc[0].body.tools)), b0.tools.some((t: any) => t.type === "web_search_20260209"), "temperature" in b0],
-      ["claude-opus-5-5", JSON.stringify({ type: "adaptive", display: "omitted" }), "high", 128000, ["1h", "ephemeral", null], "auto", "xhigh", 64000, true, true, false]);
-    same("E.7ب **أدواتُ البحث بلا استدعاءٍ من شيفرة** (`allowed_callers: [\"direct\"]`) **والصفحةُ ١٢ ألفَ رمز**",
-      b0.tools.filter((t: any) => /^web_/.test(t.type)).map((t: any) => [t.name, JSON.stringify(t.allowed_callers), t.max_content_tokens ?? null]),
-      [["web_search", JSON.stringify(["direct"]), null], ["web_fetch", JSON.stringify(["direct"]), 12000]]);
+      ["claude-opus-5-5", JSON.stringify({ type: "adaptive", display: "omitted" }), "high", 128000, ["1h", "ephemeral", null], "auto", "high", 64000, true, true, false]);
+    same("E.7ب **أدواتُ البحث بلا استدعاءٍ من شيفرة** (`allowed_callers: [\"direct\"]`) — والكاتبُ يبدأ بوضع المكتبة (§4.he C1): ثلاثٌ وثلاثٌ والصفحةُ ستّةُ آلاف رمز",
+      b0.tools.filter((t: any) => /^web_/.test(t.type)).map((t: any) => [t.name, JSON.stringify(t.allowed_callers), t.max_uses, t.max_content_tokens ?? null]),
+      [["web_search", JSON.stringify(["direct"]), 3, null], ["web_fetch", JSON.stringify(["direct"]), 3, 6000]]);
     const ids1 = patientIdentifierSet({ name: `علي حسين ${MARK}`, phones: [phone1] });
     same("E.6 **لا هويّةَ في ما كتبه الخادم** في أيّ طلب — والاسمُ والهاتفُ في الملاحظة نُقّيا",
       [calls.every((c) => findAuthoredLeaks(authoredTextOf(c.body as any), ids1).length === 0), /\[REDACTED\] يشكو/.test(JSON.stringify(calls[0].body.messages[0]))], [true, true]);
@@ -613,8 +636,11 @@ async function main() {
     const dec = await call("POST", `/api/physio/red-flag-reviews/${rq.json?.id}/decide`, S.sup, { decision: "approve", note: "لا تحفيزَ كهربائيّ حتى تزول الحمّى", forbiddenDevices: ["electro"] });
     const j2 = await jobsOf(p2);
     same("E.3ل **ولوحُ Bionic AI يقول ملاحظةَ الاعتماد** (أوّلُ ما يقرؤه)", (await call("GET", `/api/physio/exams/${e2}/opus-job`, S.spec)).json?.approvalNote, "لا تحفيزَ كهربائيّ حتى تزول الحمّى");
-    same("E.3 **الاعتمادُ يضع الوظيفة** والجهازُ المؤشَّر محفوظ", [dec.status, j2.length, j2[0]?.trigger, (await q(`SELECT forbidden_devices FROM physio_exam_red_flag_reviews WHERE id = $1`, [rq.json?.id]))[0]?.forbidden_devices],
-      [200, 1, "red_flag_approved", ["electro"]]);
+    //  §4.he — تحديثُ المالك: الاعتمادُ **لا يضع وظيفة** (لم يُطلب Bionic AI لهذه المعاينة — زرُّها رُدّ والعلامةُ معلَّقة)؛ يُطلب بعده بالزرّ.
+    same("E.3 **الاعتمادُ لا يضع وظيفةً تلقائياً** والجهازُ المؤشَّر محفوظ", [dec.status, j2.length, (await q(`SELECT forbidden_devices FROM physio_exam_red_flag_reviews WHERE id = $1`, [rq.json?.id]))[0]?.forbidden_devices],
+      [200, 0, ["electro"]]);
+    const ask2 = await call("POST", `/api/physio/exams/${e2}/opus-plan`, S.sup, {});
+    same("E.3ج **والمعتمِدُ يطلبها بالزرّ بعد الاعتماد**", [ask2.status, (await jobsOf(p2)).map((j) => j.trigger)], [202, ["manual"]]);
     resetModel();
     queues.writer.push(msg([tu("decline_plan", { reason_ar: "حمّى — إلى الطبيب أوّلاً", reason_en: "fever", recommended_action_ar: "مراجعة الطبيب اليوم" })]));
     const b2 = await maxOutbox();
@@ -679,7 +705,7 @@ async function main() {
     let dupErr = "";
     try { await q(`INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, trigger, exam_fingerprint) VALUES ($1, $2, $3, 'manual', 'x')`, [p5, e5a, B1]); }
     catch (e: any) { dupErr = String(e?.constraint ?? e?.message); }
-    same("M.2 **وظيفةٌ نشطةٌ واحدة لكلّ مريض** ولو على معاينةٍ أخرى", dupErr, "uq_paj_one_active_patient");
+    same("M.2 **وظيفةٌ نشطةٌ واحدة لكلّ مريض** ولو على معاينةٍ أخرى", dupErr, "uq_paj_one_active_patient_v2");
     const cq = await call("POST", `/api/physio/opus-jobs/${j5[1].id}/cancel`, S.spec);
     same("E.19 إلغاءُ المنتظرة في الحال", [cq.status, cq.json?.job?.status, cq.json?.job?.errorCode], [200, "cancelled", "cancelled_by_user"]);
 
@@ -1167,27 +1193,27 @@ async function main() {
     await sign(p20); await waitJobs(p20, 1);
     resetModel();
     const emptyOol = () => msg([tu("submit_plan", oolPlan({ devices: [], phases: [phase([])], sources: [] }))]);
-    queues.writer.push(emptyOol(), emptyOol(), emptyOol());
+    queues.writer.push(toOol(), emptyOol(), emptyOol(), emptyOol());
     await runAgentOnce({ skipReconcile: true });
     same("E.14 **بلا جهازٍ ولا تمرين ⟵ فشلٌ بسببه**", [(await jobsOf(p20))[0].error_code, calls.filter((c) => c.role === "reviewer").length], ["empty_plan", 0]);
     const p21 = await patient("ميزانية");
     await sign(p21); await waitJobs(p21, 1);
     resetModel();
-    queues.writer.push(msg([...searchBlocks("lbp", NICE, "t"), tu("get_protocol", { protocol_id: P })], "tool_use", { server_tool_use: { web_search_requests: 61, web_fetch_requests: 0 } }),
+    queues.writer.push(toOol(), msg([...searchBlocks("lbp", NICE, "t"), tu("get_protocol", { protocol_id: P })], "tool_use", { server_tool_use: { web_search_requests: 61, web_fetch_requests: 0 } }),
       msg([...searchBlocks("lbp", NICE, "t"), tu("get_protocol", { protocol_id: P })], "tool_use", { server_tool_use: { web_search_requests: 30, web_fetch_requests: 0 } }));
     await runAgentOnce({ skipReconcile: true });
-    same("E.21 **حدُّ البحث**: ملاحظةٌ في النتيجة التالية، وفوق مرّةٍ ونصف ⟵ فشل",
-      [/Research budget/.test(JSON.stringify(writerCalls()[1]?.body.messages.at(-1))), (await jobsOf(p21))[0].error_code], [true, "research_budget"]);
+    same("E.21 **حدُّ البحث خارجَ المكتبة** (٦٠): ملاحظةٌ في النتيجة التالية، وفوق مرّةٍ ونصف ⟵ فشل",
+      [/Research budget/.test(JSON.stringify(writerCalls()[2]?.body.messages.at(-1))), (await jobsOf(p21))[0].error_code], [true, "research_budget"]);
     const p21b = await patient("ميزانية لكل دور");
     await sign(p21b); await waitJobs(p21b, 1);
     resetModel();
-    queues.writer.push(msg([...searchBlocks("lbp", NICE, "t"), tu("submit_plan", libFor())], "tool_use", { server_tool_use: { web_search_requests: 80, web_fetch_requests: 0 } }));
+    queues.writer.push(msg([...searchBlocks("lbp", NICE, "t"), tu("submit_plan", libFor())], "tool_use", { server_tool_use: { web_search_requests: 7, web_fetch_requests: 0 } }));
     queues.reviewer.push(msg([...searchBlocks("lbp review", NICE, "t"), tu("submit_review", { verdict: "pass", summary_ar: "سليمة", issues: [], checked: [] })], "tool_use",
-      { server_tool_use: { web_search_requests: 50, web_fetch_requests: 0 } }));
+      { server_tool_use: { web_search_requests: 5, web_fetch_requests: 0 } }));
     await runAgentOnce({ skipReconcile: true });
-    same("E.21ب **ميزانيةٌ لكلّ دور**: الكاتبُ ٨٠ والمراجعُ ٥٠ (معاً فوق المرّة والنصف) ⟵ تُكتب الخطّة، والعدّاداتُ بالدور في النتيجة",
+    same("E.21ب **ميزانيةٌ لكلّ دور** (وضعُ المكتبة): الكاتبُ ٧ والمراجعُ ٥ (معاً فوق حدّ أيٍّ منهما) ⟵ تُكتب الخطّة، والعدّاداتُ بالدور في النتيجة",
       [(await jobsOf(p21b))[0].status, (await jobsOf(p21b))[0].result?.usage?.web?.writer?.searches, (await jobsOf(p21b))[0].result?.usage?.web?.reviewer?.searches],
-      ["succeeded", 80, 50]);
+      ["succeeded", 7, 5]);
     const p22 = await patient("hussein ali");
     await sign(p22); await waitJobs(p22, 1);
     resetModel();
@@ -1204,7 +1230,7 @@ async function main() {
       { key: "frequency_hz", value: 4, unit: "Hz", source: GUIDE }, { key: "shocks", value: 2000, unit: "shocks", source: GUIDE }] })],
       phases: [phase([exRow(EX1), { exercise_id: null, proposed_key: "new1", sets: 2, reps: 10, hold_seconds: 0, rest_seconds: null, dose_note_ar: null, dose_note_en: null, why_en: null }])],
       proposed_cards: [card({ key: "new1", source_url: GUIDE })], sources: [{ title: "Guide", url: GUIDE, org: "Org", year: 2024, used_for: "dose" }], ...over });
-    queues.writer.push(msg([tu("submit_plan", oolSub())]),
+    queues.writer.push(toOol(), msg([tu("submit_plan", oolSub())]),
       msg([...fetchBlocks(GUIDE), tu("submit_plan", oolSub())], "tool_use", { server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 } }),
       msg([tu("submit_plan", oolSub())]));
     queues.reviewer.push(pass(), pass());
@@ -1213,7 +1239,7 @@ async function main() {
     const j23 = (await jobsOf(p23))[0];
     const plan23 = await planOfJob(Number(j23.id));
     same("E.13 **مصدرٌ لم يُفتح ⟵ «راجِع»؛ ثمّ المراجعُ ثمّ المدقّق ⟵ إصلاحٌ ⟵ المراجعُ مرّةً أخرى ⟵ المدقّقُ مرّةً أخيرة، والكبيرةُ تبقى»**",
-      [JSON.parse((writerCalls()[1]?.body.messages.at(-1) as any)?.content?.[0]?.content ?? "{}").blockingGateIssues?.map((b: any) => b.code), calls.filter((c) => c.role === "reviewer").length,
+      [JSON.parse((writerCalls()[2]?.body.messages.at(-1) as any)?.content?.[0]?.content ?? "{}").blockingGateIssues?.map((b: any) => b.code), calls.filter((c) => c.role === "reviewer").length,
         calls.filter((c) => c.role === "auditor").length, j23.status, plan23?.out_of_library, j23.result?.unresolved?.auditor?.map((i: any) => i.id)],
       [["source_not_fetched", "source_not_fetched"], 2, 2, "succeeded", true, ["a2"]]);
     same("E.13c **الاعتمادُ بلا إقرارٍ بالكبيرة ⟵ ٤٠٠**", (await call("POST", `/api/physio/plans/${plan23.id}/approve`, S.admin, await approveBody(plan23.id, [], S.admin))).json?.code,
@@ -1235,7 +1261,7 @@ async function main() {
     const p23q = await patient("سؤال بعد المدقق");
     await sign(p23q); await waitJobs(p23q, 1);
     resetModel();
-    queues.writer.push(msg([...fetchBlocks(GUIDE), tu("submit_plan", oolSub())], "tool_use", { server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 } }),
+    queues.writer.push(toOol(), msg([...fetchBlocks(GUIDE), tu("submit_plan", oolSub())], "tool_use", { server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 } }),
       msg([tu("ask_questions", { questions: [{ id: "qa1", text_ar: "هل يمارس الرياضة؟", why_en: "load", affects: "history" }] })]));
     queues.reviewer.push(pass());
     queues.auditor.push(auditMsg("concerns", "a9", "major"));
@@ -1245,13 +1271,13 @@ async function main() {
       [j23q.status, j23q.checkpoint?.accepted ?? null, j23q.checkpoint?.stage ?? null, (j23q.checkpoint?.fetchedUrls ?? []).length > 0], ["needs_answers", null, null, true]);
     await call("POST", `/api/physio/opus-jobs/${j23q.id}/answers`, S.spec, { answers: [{ id: "qa1", answer: "يمشي يومياً" }] });
     resetModel();
-    queues.writer.push(msg([tu("submit_plan", oolSub())]));
+    queues.writer.push(toOol(), msg([tu("submit_plan", oolSub())]));
     queues.reviewer.push(pass());
     queues.auditor.push(auditMsg("pass"));
     await runAgentOnce({ skipReconcile: true });
     same("E.13r **وبعد الجواب يُعاد الكاتبُ بالأجوبة** (لا تُحفظ الخطّةُ القديمة)، ثمّ المراجعُ والمدقّق",
       [(await jobsOf(p23q))[0].status, writerCalls().length, JSON.parse((writerCalls()[0]?.body.messages[0] as any)?.content?.[0]?.text ?? "{}").qa?.[0]?.answers?.[0]?.answer,
-        calls.filter((c) => c.role === "auditor").length], ["succeeded", 1, "يمشي يومياً", 1]);
+        calls.filter((c) => c.role === "auditor").length], ["succeeded", 2, "يمشي يومياً", 1]);
 
     console.log("\n── ر. مراجعةُ المرحلة: العاملُ والحفظُ واللوح ──");
     //  بوّابةٌ تغلق عند الحفظ (البروتوكولُ أُرشف بعد المراجعة) ⟵ الوظيفةُ تفشل في معاملة الحفظ، **والتنبيهُ يصل**، والسببُ على اللوح بالعربية.
@@ -1374,8 +1400,9 @@ async function main() {
       }
       const cp = await patient("مصالح فرع مغلق", B3);
       const closedExam = await insExam(cp, B3, 20);
+      await requestedBefore(cp, closedExam, B3);
       const okp = await patient("مصالح قابل");
-      await insExam(okp, B1, 30);
+      await requestedBefore(okp, await insExam(okp, B1, 30));
       await q(`DELETE FROM physio_agent_reconcile_skips`);
       const maxJobBefore = Number((await q(`SELECT COALESCE(max(id), 0) AS m FROM physio_agent_jobs`))[0].m);
       let scans = 0;
@@ -1465,6 +1492,7 @@ async function main() {
     const eLost = Number((await q(`INSERT INTO medical_exams (patient_id, case_id, case_type, branch_id, doctor_id, doctor_name, diagnosis, prescription, assessment)
       SELECT $1, pc.id, 'physiotherapy', $2, $3, 'أخصائيّ', 'د', '{}'::jsonb, $4::jsonb FROM patient_cases pc WHERE pc.patient_id = $1 AND pc.case_type = 'physiotherapy' RETURNING id`,
       [lost, B1, SPEC, JSON.stringify(completeExamV2())]))[0].id);
+    await requestedBefore(lost, eLost);
     await reconcilerScan();
     same("E.1b **المصالِحُ يضع ما ضاع** (معاينةٌ بلا نداء)", (await jobsOf(lost)).map((j) => [Number(j.exam_id), j.trigger]), [[eLost, "reconcile"]]);
     await reconcilerScan();
@@ -1490,6 +1518,7 @@ async function main() {
       const e8 = Number((await q(`INSERT INTO medical_exams (patient_id, case_id, case_type, branch_id, doctor_id, doctor_name, diagnosis, prescription, assessment, signed_at)
         SELECT $1, pc.id, 'physiotherapy', $2, $3, 'أخصائيّ', 'د', '{}'::jsonb, $4::jsonb, now() + interval '1 hour' FROM patient_cases pc
          WHERE pc.patient_id = $1 AND pc.case_type = 'physiotherapy' RETURNING id`, [r8, B1, SPEC, JSON.stringify(completeExamV2())]))[0].id);
+      await requestedBefore(r8, e8);
       await reconcilerScan(1);
       same("N.8a وظيفةٌ أولى", (await jobsOf(r8)).length, 1);
       await q(`UPDATE physio_agent_jobs SET status = 'cancelled', cancel_reason = 'gate_closed', error_code = 'gate_closed', error = 'أُغلقت', finished_at = now() WHERE patient_id = $1`, [r8]);
@@ -1527,6 +1556,7 @@ async function main() {
       const e9 = Number((await q(`INSERT INTO medical_exams (patient_id, case_id, case_type, branch_id, doctor_id, doctor_name, diagnosis, prescription, assessment, signed_at)
         SELECT $1, pc.id, 'physiotherapy', $2, $3, 'أخصائيّ', 'د', '{}'::jsonb, $4::jsonb, now() + interval '2 hours' FROM patient_cases pc
          WHERE pc.patient_id = $1 AND pc.case_type = 'physiotherapy' RETURNING id`, [r9, B1, SPEC, JSON.stringify(completeExamV2())]))[0].id);
+      await requestedBefore(r9, e9);
       await reconcilerScan(1);
       const j9 = (await jobsOf(r9))[0];
       await q(`UPDATE physio_agent_jobs SET status = 'succeeded', finished_at = now(), locked_by = NULL, locked_at = NULL WHERE id = $1`, [j9.id]);
@@ -1546,6 +1576,7 @@ async function main() {
       const e10 = Number((await q(`INSERT INTO medical_exams (patient_id, case_id, case_type, branch_id, doctor_id, doctor_name, diagnosis, prescription, assessment, signed_at)
         SELECT $1, pc.id, 'physiotherapy', $2, $3, 'أخصائيّ', 'د', '{}'::jsonb, $4::jsonb, now() + interval '3 hours' FROM patient_cases pc
          WHERE pc.patient_id = $1 AND pc.case_type = 'physiotherapy' RETURNING id`, [r10, B1, SPEC, JSON.stringify(completeExamV2())]))[0].id);
+      await requestedBefore(r10, e10);
       await reconcilerScan(1);
       const j10 = (await jobsOf(r10))[0];
       await q(`UPDATE physio_agent_jobs SET status = 'succeeded', finished_at = now(), locked_by = NULL, locked_at = NULL WHERE id = $1`, [j10.id]);
@@ -1569,6 +1600,7 @@ async function main() {
       const e11 = Number((await q(`INSERT INTO medical_exams (patient_id, case_id, case_type, branch_id, doctor_id, doctor_name, diagnosis, prescription, assessment, signed_at)
         SELECT $1, pc.id, 'physiotherapy', $2, $3, 'أخصائيّ', 'د', '{}'::jsonb, $4::jsonb, now() + interval '5 hours' FROM patient_cases pc
          WHERE pc.patient_id = $1 AND pc.case_type = 'physiotherapy' RETURNING id`, [r11, B1, SPEC, JSON.stringify(completeExamV2())]))[0].id);
+      await requestedBefore(r11, e11);
       await reconcilerScan(1);
       const j11 = (await jobsOf(r11))[0];
       await q(`UPDATE physio_agent_jobs SET status = 'succeeded', finished_at = now(), locked_by = NULL, locked_at = NULL WHERE id = $1`, [j11.id]);

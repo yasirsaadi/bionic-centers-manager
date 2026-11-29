@@ -13,6 +13,8 @@ import {
 import { EDIT_GATE_REASONS } from "@shared/physio_plan_edit_gates";
 import { examAgentGate } from "../physio_exam_reviews/store";
 import { fingerprintOf, loadExam, newestV2ExamId } from "./context";
+import { contentFingerprint } from "./fingerprint";
+import { costCapBlock } from "./cost";
 import { agentEnabled } from "./model";
 import { physioOfferingBranchIds } from "../physio_plans/store";
 import { isExamV2 } from "@shared/physio_exam_v2";
@@ -25,7 +27,8 @@ export class AgentJobError extends Error {
   constructor(public status: number, message: string, public code: string, public extra: Record<string, unknown> = {}) { super(message); }
 }
 
-export interface Actor { userId: number | null; name: string | null; ip?: string | null; userAgent?: string | null }
+//  `isAdmin` (§4.he C5): المسؤولُ يبدأ وظيفةً ولو بلغ الشهرُ الحدَّ الذي وضعه؛ والنظامُ والباقون لا.
+export interface Actor { userId: number | null; name: string | null; ip?: string | null; userAgent?: string | null; isAdmin?: boolean }
 export const SYSTEM_ACTOR: Actor = { userId: null, name: "Bionic AI" };
 
 export interface JobRecord {
@@ -38,11 +41,18 @@ export interface JobRecord {
   //  ترحيل ٢٠٠ (§4.hb) — وظيفةُ «تعديل».
   planId: number | null; reviseScope: ReviseScope | null; reviseNote: string | null; baseVersion: number | null; baseJobId: number | null;
   proposalStatus: string | null; proposalReason: string | null; savedVersion: number | null; proposalDecidedByName: string | null; proposalDecidedAt: Date | null;
+  //  ترحيل ٢٠٢ (§4.he) — وظيفةٌ على **مسوّدة** معاينة (`examId` = ٠ فيها، وبلا معاينة) ولقطتُها التي تعمل عليها.
+  draftId: number | null; subjectSnapshot: Record<string, any> | null;
+}
+/** رقمُ معاينة الوظيفة — **ووظيفةُ المسوّدة لا معاينةَ لها**: كلُّ مسارٍ يقرأ المعاينةَ يتفرّع قبلها، ومَن نسي يسقط هنا بصوتٍ لا بصمت. */
+export function examIdOf(j: Pick<JobRecord, "examId" | "draftId" | "id">): number {
+  if (j.draftId != null || !j.examId) throw new Error(`physio agent job ${j.id} is bound to draft ${j.draftId} — it has no exam`);
+  return j.examId;
 }
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 export function jobOf(r: Record<string, any>): JobRecord {
   return {
-    id: Number(r.id), patientId: Number(r.patient_id), examId: Number(r.exam_id), branchId: Number(r.branch_id), kind: r.kind, trigger: r.trigger,
+    id: Number(r.id), patientId: Number(r.patient_id), examId: r.exam_id == null ? 0 : Number(r.exam_id), branchId: Number(r.branch_id), kind: r.kind, trigger: r.trigger,
     status: r.status, stage: r.stage ?? null, stages: r.stages ?? [], examFingerprint: r.exam_fingerprint, questions: r.questions ?? [], qa: r.qa ?? [],
     questionRounds: Number(r.question_rounds), failures: Number(r.failures), maxFailures: Number(r.max_failures), runs: Number(r.runs),
     runAfter: r.run_after, lockedAt: r.locked_at ?? null, lockedBy: r.locked_by ?? null, heartbeatAt: r.heartbeat_at ?? null,
@@ -53,6 +63,7 @@ export function jobOf(r: Record<string, any>): JobRecord {
     baseVersion: r.base_version == null ? null : Number(r.base_version), baseJobId: r.base_job_id == null ? null : Number(r.base_job_id),
     proposalStatus: r.proposal_status ?? null, proposalReason: r.proposal_reason ?? null, savedVersion: r.saved_version == null ? null : Number(r.saved_version),
     proposalDecidedByName: r.proposal_decided_by_name ?? null, proposalDecidedAt: r.proposal_decided_at ?? null,
+    draftId: r.draft_id == null ? null : Number(r.draft_id), subjectSnapshot: r.subject_snapshot ?? null,
   };
 }
 
@@ -62,7 +73,7 @@ export const REVISE_ENDED_TEXT = "انتهى طلبُ المعتمِد إلى Bi
 export function jobView(j: JobRecord, planId: number | null = null, opts: { approver?: boolean } = {}) {
   const hideRevise = j.kind === "revise" && !opts.approver;
   return {
-    id: j.id, examId: j.examId, patientId: j.patientId, status: j.status, stage: j.stage, stages: j.stages, trigger: j.trigger,
+    id: j.id, examId: j.draftId ? null : j.examId, draftId: j.draftId, patientId: j.patientId, status: j.status, stage: j.stage, stages: j.stages, trigger: j.trigger,
     kind: j.kind, reviseScope: j.reviseScope,
     ...(opts.approver ? { reviseNote: j.reviseNote, proposalStatus: j.proposalStatus, proposalReason: j.proposalReason, baseVersion: j.baseVersion,
       savedVersion: j.savedVersion, errorDetailAr: jobErrorDetailAr(j.errorCode, j.errorDetail, GATE_REASONS_ALL) } : {}),
@@ -132,15 +143,22 @@ export async function getJob(id: number, ex: any = db): Promise<JobRecord | null
   const r = rows(await ex.execute(sql`SELECT * FROM physio_agent_jobs WHERE id = ${id}`))[0];
   return r ? jobOf(r) : null;
 }
+/**
+ * **آخرُ وظيفةٍ للمعاينة** — ووظيفةُ المسوّدة التي وُقّعت منها هذه المعاينة (المراجعة): ما أوقف فيه Bionic AI الاستمارةَ (رفضٌ، ما لم تسجّله،
+ * بوّاباتٌ مانعة) يبقى ظاهراً على بطاقة المعاينة ولوحها بعد التوقيع، بزرّ «أعد» الصريح كأيّ وظيفةٍ قرّرت على المعاينة نفسِها.
+ * واقتراحُها الناجح ليس خطّة (يُتبنّى بوظيفةٍ أحدث أو يُكتب من جديد) فلا يُعرض. والتجربةُ (C6) لا تظهر.
+ */
 export async function latestJobOfExam(examId: number, ex: any = db): Promise<JobRecord | null> {
-  const r = rows(await ex.execute(sql`SELECT * FROM physio_agent_jobs WHERE exam_id = ${examId} ORDER BY id DESC LIMIT 1`))[0];
-  return r ? jobOf(r) : null;
+  return (await latestJobsOfExams([examId], ex)).get(examId) ?? null;
 }
 export async function latestJobsOfExams(examIds: number[], ex: any = db): Promise<Map<number, JobRecord>> {
   const out = new Map<number, JobRecord>();
   if (!examIds.length) return out;
-  for (const r of rows(await ex.execute(sql`SELECT DISTINCT ON (exam_id) * FROM physio_agent_jobs
-      WHERE exam_id IN (${sql.join(examIds.map((i) => sql`${i}`), sql`, `)}) ORDER BY exam_id, id DESC`))) out.set(Number(r.exam_id), jobOf(r));
+  for (const r of rows(await ex.execute(sql`SELECT DISTINCT ON (x.exam_key) * FROM (
+        SELECT j.*, COALESCE(j.exam_id, d.signed_exam_id) AS exam_key FROM physio_agent_jobs j
+          LEFT JOIN physio_exam_drafts d ON d.id = j.draft_id AND d.status = 'signed'
+         WHERE j.kind <> 'eval' AND (j.draft_id IS NULL OR j.status <> 'succeeded')) x
+      WHERE x.exam_key IN (${sql.join(examIds.map((i) => sql`${i}`), sql`, `)}) ORDER BY x.exam_key, x.id DESC`))) out.set(Number(r.exam_key), jobOf(r));
   return out;
 }
 /** خطّةُ الوظيفة: التي كتبتها (`agent_job_id`) أو — لوظيفة «تعديل» — التي تعمل عليها (`plan_id`)، فيرى الفاحصُ حالَ الخطّة على لوح Opus. */
@@ -150,7 +168,7 @@ export async function planIdOfJob(jobId: number, ex: any = db): Promise<number |
   return r?.id == null ? null : Number(r.id);
 }
 export async function activeJobOfPatient(ex: any, patientId: number): Promise<JobRecord | null> {
-  const r = rows(await ex.execute(sql`SELECT * FROM physio_agent_jobs WHERE patient_id = ${patientId} AND status IN ('queued','running','needs_answers') LIMIT 1`))[0];
+  const r = rows(await ex.execute(sql`SELECT * FROM physio_agent_jobs WHERE patient_id = ${patientId} AND status IN ('queued','running','needs_answers') AND kind <> 'eval' LIMIT 1`))[0];
   return r ? jobOf(r) : null;
 }
 export async function hasActivePlan(ex: any, patientId: number): Promise<boolean> {
@@ -179,12 +197,30 @@ async function branchOk(ex: any, branchId: number | null): Promise<boolean> {
 }
 
 /** أسبابُ إلغاءٍ يفرضها النظامُ على الوظيفة لا قرارٌ فيها — وظيفتُها لا تمنع إعادةَ المحاولة على البصمة نفسِها. */
-export const SYSTEM_CANCEL_REASONS = new Set(["gate_closed", "superseded_by_newer_exam", "exam_changed", "exam_cancelled", "patient_deleted", "patient_merged"]);
+export const SYSTEM_CANCEL_REASONS = new Set(["gate_closed", "superseded_by_newer_exam", "exam_changed", "exam_cancelled", "patient_deleted", "patient_merged",
+  //  §4.he — ما أغلق المسوّدةَ تحت وظيفتها (التوقيعُ قبل الأجوبة، معاينةٌ وُقّعت من بابٍ آخر، طلبٌ أُلغي).
+  "draft_signed", "draft_superseded", "draft_closed"]);
 
 export type EnqueueResult = { job: JobRecord } | { skipped: string; reason: string; existing?: JobRecord };
 
 /** **وضعُ وظيفةٍ في الطابور** (§4.ha ٤.٣) — داخل معاملة المُستدعي وقفلِ مريضه. التلقائيُّ يتخطّى بصمت، واليدويُّ يُردّ بالسبب. */
-export async function enqueueTx(tx: any, p: { examId: number; trigger: JobTrigger; actor: Actor; strictFingerprint?: boolean; discardPlanId?: number | null }): Promise<EnqueueResult> {
+export async function enqueueTx(tx: any, p: { examId: number; trigger: JobTrigger; actor: Actor; strictFingerprint?: boolean; discardPlanId?: number | null;
+  /** §4.he — **تبنّي ما كتبه Bionic AI على المسوّدة** (`draft_adopted`): الوظيفةُ تبدأ من نقطة الحفظ بخطّته ومراجعاته وأجوبته — بلا نداءٍ للنموذج،
+   *  والبوّاباتُ النهائية على المعاينة الموقّعة في الحفظ (`createPlanFromAgentTx`). */
+  seed?: { fromJob: JobRecord } | null }): Promise<EnqueueResult> {
+  return enqueueInnerTx(tx, p);
+}
+/**
+ * **«طُلب Bionic AI لهذه المعاينة»** (§4.he — تحديثُ المالك ٢٠٢٦-١١-٢٩: «لا وظيفةَ تلقائية بعد توقيع أيّ معاينةٍ جديدة»): وظيفةٌ ما (غيرُ تجربة) على المعاينة
+ * نفسِها أو على مسوّدةٍ وُقّعت منها. فالمُطلِقُ التلقائيّ (التوقيعُ · اعتمادُ العلامة · التنقيح · المصالحة) **يكمل طلباً صريحاً ولا يبدأ واحداً**:
+ * معاينةٌ وُقّعت بلا زرّ لا يكتب لها أحد، وما سأل فيه Bionic AI أو وجد ما لم تسجّله يعود بعد التنقيح كما كان. والمعاينةُ القديمة على الإنتاج (كلُّ ما قبل النشر
+ * كان تلقائياً) لها وظائفُها، فتكمل كما كانت.
+ */
+export async function aiRequestedForExamTx(tx: any, examId: number): Promise<boolean> {
+  return rows(await tx.execute(sql`SELECT 1 FROM physio_agent_jobs j WHERE j.kind <> 'eval'
+      AND (j.exam_id = ${examId} OR j.draft_id IN (SELECT d.id FROM physio_exam_drafts d WHERE d.signed_exam_id = ${examId})) LIMIT 1`)).length > 0;
+}
+async function enqueueInnerTx(tx: any, p: Parameters<typeof enqueueTx>[1]): Promise<EnqueueResult> {
   const skip = (skipped: string, reason: string, existing?: JobRecord): EnqueueResult => ({ skipped, reason, existing });
   if (!agentEnabled()) return skip("disabled", "وكيلُ Bionic AI غيرُ مفعّل (لا مفتاحَ لخدمة Bionic AI)");
   const exam = await loadExam(tx, p.examId, true);
@@ -198,8 +234,14 @@ export async function enqueueTx(tx: any, p: { examId: number; trigger: JobTrigge
   if (active) return skip("job_active", "Bionic AI يعمل على خطّةٍ لهذا المريض الآن", active);
   if (await hasActivePlan(tx, exam.patientId)) return skip("has_active_plan", HAS_ACTIVE_PLAN_TEXT);
   const fp = fingerprintOf(exam);
+  //  §4.he — ووظائفُ المسوّدة التي وُقّعت منها هذه المعاينة تُقرأ مع وظائفها: بصمتُها بصمةُ المحتوى (`contentFingerprint`) لا بصمةُ الصفّ.
+  const cfp = contentFingerprint(exam);
   const awaiting = await awaitingOpusPlanOfExam(tx, exam.id);
   const auto = AUTO_TRIGGERS.includes(p.trigger);
+  //  §4.he — **لا وظيفةَ تلقائية لمعاينةٍ لم يُطلب لها Bionic AI** (`aiRequestedForExamTx`)؛ والتبنّي تتمّةُ طلبٍ صريح في الاستمارة.
+  if (auto && p.trigger !== "draft_adopted" && !(await aiRequestedForExamTx(tx, exam.id))) return skip("ai_not_requested", JOB_ERROR_TEXTS.ai_not_requested);
+  //  §4.he (C5) — الحدُّ الشهريّ: بلغه الشهرُ ⟵ لا وظيفةَ جديدة إلّا بيد المسؤول (والتبنّي بلا نداءٍ للنموذج فلا كلفة).
+  if (p.trigger !== "draft_adopted") { const cap = await costCapBlock(Boolean(p.actor.isAdmin), tx); if (cap) return skip(cap.code, cap.reason); }
   if (awaiting) {
     if (p.discardPlanId && p.discardPlanId === awaiting.id) {
       await tx.execute(sql`DELETE FROM physio_plans WHERE id = ${awaiting.id}`);
@@ -211,18 +253,24 @@ export async function enqueueTx(tx: any, p: { examId: number; trigger: JobTrigge
     }
   }
   if (auto) {
-    const prev = rows(await tx.execute(sql`SELECT j.status, j.error_code, j.cancel_reason, j.exam_fingerprint, pl.opus_stale_reason AS plan_stale
+    const prev = rows(await tx.execute(sql`SELECT j.status, j.error_code, j.cancel_reason, j.draft_id,
+        CASE WHEN j.draft_id IS NULL THEN j.exam_fingerprint WHEN j.exam_fingerprint = ${cfp} THEN ${fp} ELSE 'draft:' || j.exam_fingerprint END AS exam_fingerprint,
+        pl.opus_stale_reason AS plan_stale
       FROM physio_agent_jobs j
       LEFT JOIN physio_plans pl ON pl.agent_job_id = j.id
         OR (pl.origin = 'opus' AND pl.source_exam_id = j.exam_id
             AND EXISTS (SELECT 1 FROM physio_agent_jobs r WHERE r.id = pl.agent_job_id AND r.kind = 'revise' AND r.plan_id = pl.id))
-      WHERE j.exam_id = ${exam.id} AND j.kind <> 'revise' ORDER BY j.id DESC`));
+      WHERE (j.exam_id = ${exam.id} OR j.draft_id IN (SELECT d.id FROM physio_exam_drafts d WHERE d.signed_exam_id = ${exam.id}))
+        AND j.kind = 'write' ORDER BY j.id DESC`));
     //  ما ألغاه النظامُ لا لقرارٍ في الخطّة (البوّابةُ أُغلقت ثمّ فُتحت، معاينةٌ أحدث أُلغيت…) ليس «تشغيلاً» — مراجعةُ Codex؛
     //  ولا وظيفةٌ نجحت وخطّتُها قدُمت (معاينةٌ أحدث جعلتها قديمة ثمّ أُلغيت فعادت هذه الأحدث) — فالخطّةُ القديمة لا تُعتمد ولا بديلَ لها.
     const tried = (j: Record<string, any>) => !(j.status === "cancelled" && SYSTEM_CANCEL_REASONS.has(String(j.cancel_reason ?? j.error_code ?? "")))
       && !(j.status === "succeeded" && j.plan_stale != null);
     if (p.strictFingerprint && prev.some((j) => j.exam_fingerprint === fp && tried(j))) return skip("already_tried", "جرى تشغيلٌ على هذه المعاينة بنصّها");
-    if (prev.some((j) => j.exam_fingerprint === fp && (j.status === "needs_exam_revision" || (j.status === "failed" && j.error_code === "agent_declined")))) {
+    //  §4.he — وقرارُ وظيفة المسوّدة على المحتوى نفسِه قرارٌ في المعاينة (رفضٌ، ما لم تسجّله، تأكيدُ خانات، بوّاباتٌ مانعة) — فلا يُعاد بكلفته عند التوقيع.
+    const draftDecided = (j: Record<string, any>) => j.draft_id != null && j.status === "failed"
+      && ["exam_confirmation_needed", "gates_blocking", "empty_plan", "unresolved_critical"].includes(String(j.error_code ?? ""));
+    if (p.trigger !== "draft_adopted" && prev.some((j) => j.exam_fingerprint === fp && (j.status === "needs_exam_revision" || (j.status === "failed" && j.error_code === "agent_declined") || draftDecided(j)))) {
       return skip("already_decided", "قرّر Bionic AI في هذه المعاينة بنصّها من قبل");
     }
     if (prev.some((j) => j.exam_fingerprint === fp && j.status === "succeeded") && awaiting && !awaiting.stale) return skip("already_planned", "كُتبت خطّةٌ لهذه المعاينة");
@@ -230,20 +278,66 @@ export async function enqueueTx(tx: any, p: { examId: number; trigger: JobTrigge
   const patient = rows(await tx.execute(sql`SELECT branch_id FROM patients WHERE id = ${exam.patientId}`))[0];
   const branchId = exam.branchId ?? (patient?.branch_id == null ? null : Number(patient.branch_id));
   if (!(await branchOk(tx, branchId))) return skip("branch_unavailable", "فرعُ المعاينة لا يقدّم العلاجَ الطبيعي أو مغلقٌ مؤقتاً");
+  const seed = p.seed?.fromJob ?? null;
   const ins = rows(await tx.execute(sql`
-    INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, trigger, exam_fingerprint, max_failures, requested_by, requested_by_name)
-    VALUES (${exam.patientId}, ${exam.id}, ${branchId}, ${p.trigger}, ${fp}, ${JOB_MAX_FAILURES}, ${p.actor.userId}, ${p.actor.name})
+    INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, trigger, exam_fingerprint, max_failures, requested_by, requested_by_name, qa, question_rounds, checkpoint)
+    VALUES (${exam.patientId}, ${exam.id}, ${branchId}, ${p.trigger}, ${fp}, ${JOB_MAX_FAILURES}, ${p.actor.userId}, ${p.actor.name},
+      ${JSON.stringify(seed?.qa ?? [])}::jsonb, ${seed?.questionRounds ?? 0}, ${JSON.stringify(seed ? adoptionCheckpoint(seed) : {})}::jsonb)
     RETURNING *`))[0];
   const job = jobOf(ins);
-  await audit(tx, job.id, "enqueue", p.actor, branchId, { examId: exam.id, patientId: exam.patientId, trigger: p.trigger },
-    `وُضعت وظيفةُ Bionic AI لكتابة خطّة المعاينة #${exam.id} (${p.trigger})`);
+  await audit(tx, job.id, "enqueue", p.actor, branchId, { examId: exam.id, patientId: exam.patientId, trigger: p.trigger, ...(seed ? { adoptedFromJobId: seed.id } : {}) },
+    seed ? `تُتبنّى خطّةُ Bionic AI التي كتبها في المسوّدة (الوظيفة #${seed.id}) على المعاينة #${exam.id}`
+      : `وُضعت وظيفةُ Bionic AI لكتابة خطّة المعاينة #${exam.id} (${p.trigger})`);
   return { job };
 }
 
+/**
+ * **«أعِد التجربة بالإعدادات الحالية»** (§4.he — C6، للمسؤول وحده): وظيفةٌ `eval` على معاينةٍ موقّعة بالإعدادات الحالية (الأدواتُ والميزانيةُ والعمق)،
+ * **لا تكتب خطّةً ولا نسخةً ولا في المعاينة ولا تنبّه أحداً** (`finishEvalRun`)، وخارجَ «وظيفةٍ نشطةٍ واحدة للمريض» — فتجربةُ المالك لا تحجز مريضاً.
+ * والبوّابةُ تبقى: علامةٌ حمراء لم تُعتمد لا تُتجاوز لتجربة. وتجربةٌ نشطةٌ واحدة لكلّ معاينة (`uq_paj_one_active_eval`).
+ */
+export async function enqueueEvalTx(tx: any, p: { examId: number; baseJobId: number | null; actor: Actor }): Promise<JobRecord> {
+  if (!agentEnabled()) throw new AgentJobError(503, "وكيلُ Bionic AI غيرُ مفعّل (لا مفتاحَ لخدمة Bionic AI)", "disabled");
+  const exam = await loadExam(tx, p.examId, true);
+  if (!exam || exam.caseType !== "physiotherapy" || !isExamV2(readStoredAssessment(exam.assessment))) throw new AgentJobError(409, "ليست معاينةَ علاجٍ طبيعيّ على الاستمارة الإلزامية", "not_v2");
+  if (exam.cancelled) throw new AgentJobError(409, "المعاينةُ ملغاة", "exam_cancelled");
+  if (await patientTrashed(tx, exam.patientId)) throw new AgentJobError(409, "المريضُ في السلّة", "patient_deleted");
+  const gate = await examAgentGate(exam.id, tx);
+  if (!gate.allowed) throw new AgentJobError(409, gate.reason, "gate_closed");
+  const busy = rows(await tx.execute(sql`SELECT id FROM physio_agent_jobs WHERE exam_id = ${exam.id} AND kind = 'eval' AND status IN ('queued','running','needs_answers') LIMIT 1`))[0];
+  if (busy) throw new AgentJobError(409, "تجربةٌ على هذه المعاينة تعمل الآن", "eval_active", { jobId: Number(busy.id) });
+  const patient = rows(await tx.execute(sql`SELECT branch_id FROM patients WHERE id = ${exam.patientId}`))[0];
+  const branchId = exam.branchId ?? (patient?.branch_id == null ? null : Number(patient.branch_id));
+  if (!(await branchOk(tx, branchId))) throw new AgentJobError(409, "فرعُ المعاينة لا يقدّم العلاجَ الطبيعي أو مغلقٌ مؤقتاً", "branch_unavailable");
+  const ins = rows(await tx.execute(sql`
+    INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, kind, trigger, exam_fingerprint, max_failures, requested_by, requested_by_name, base_job_id)
+    VALUES (${exam.patientId}, ${exam.id}, ${branchId}, 'eval', 'eval', ${fingerprintOf(exam)}, 1, ${p.actor.userId}, ${p.actor.name}, ${p.baseJobId})
+    RETURNING *`))[0];
+  const job = jobOf(ins);
+  await audit(tx, job.id, "enqueue_eval", p.actor, branchId, { examId: exam.id, baseJobId: p.baseJobId },
+    `تجربةُ Bionic AI بالإعدادات الحالية على المعاينة #${exam.id}${p.baseJobId ? ` (مقارنةً بالوظيفة #${p.baseJobId})` : ""} — بلا خطّةٍ ولا كتابة`);
+  return job;
+}
+
+/** **نقطةُ استئنافٍ من وظيفة المسوّدة** (§4.he) — الخطّةُ المقبولة ومراجعاتُها ومصادرُها ومرحلةُ «الحفظ»: فلا كاتبَ ولا مراجعَ يُستدعى ثانيةً. */
+export function adoptionCheckpoint(from: JobRecord): Record<string, any> {
+  const r = from.result ?? {};
+  const pr = r.proposal ?? {};
+  return { stage: "saving", accepted: pr.accepted ?? null, acceptedGated: pr.acceptedGated ?? null, drafts: r.drafts ?? [], reviews: r.reviews ?? [],
+    audits: r.audits ?? [], gateLog: r.gateLog ?? [], unresolved: r.unresolved ?? { reviewer: [], auditor: [] }, fetchedUrls: r.fetchedUrls ?? [],
+    searchedUrls: r.searchedUrls ?? [], ...(r.usage?.web ? { webCounts: r.usage.web } : {}), adoptedFromJobId: from.id };
+}
+
 /** **إلغاءُ الوظائف النشطة** — المنتظرةُ تُلغى في الحال، والعاملةُ يُطلب إيقافُها (`cancel_requested`) فيوقفها النبضُ التالي؛ و`hard` يلغيها في الحال (الدمج). */
-export async function cancelActiveJobsTx(tx: any, p: { patientId: number; examId?: number | null; exceptExamId?: number | null; reason: string; actor: Actor; hard?: boolean }): Promise<number[]> {
+export async function cancelActiveJobsTx(tx: any, p: { patientId: number; examId?: number | null; exceptExamId?: number | null; draftId?: number | null; reason: string; actor: Actor; hard?: boolean;
+  /** المراجعة — وظيفةٌ بعينها (التجربةُ تُلغى بزرّها). */ jobId?: number | null;
+  /** المراجعة — والتجاربُ معها (السلّةُ والدمج: لا تجربةَ تجري على مريضٍ ذهب). */ includeEval?: boolean }): Promise<number[]> {
+  //  §4.he — `exceptExamId` لا يلمس وظائفَ المسوّدة (`exam_id` فيها فارغ): معاينةٌ أحدث لا تُلغي ما يكتبه Bionic AI في الاستمارة المفتوحة.
+  //  §4.he (C6) — التجربةُ خارجَ هذا (لا تحجز المريضَ ولا تُلغيها معاينةٌ أحدث — تعمل على المعاينة كما هي ولا تكتب شيئاً) — إلّا بزرّها أو بذهاب المريض.
   const list = rows(await tx.execute(sql`SELECT * FROM physio_agent_jobs WHERE patient_id = ${p.patientId} AND status IN ('queued','running','needs_answers')
-     ${p.examId ? sql`AND exam_id = ${p.examId}` : sql``} ${p.exceptExamId ? sql`AND exam_id <> ${p.exceptExamId}` : sql``} FOR UPDATE`)).map(jobOf);
+     ${p.jobId ? sql`AND id = ${p.jobId}` : p.includeEval ? sql`` : sql`AND kind <> 'eval'`}
+     ${p.examId ? sql`AND exam_id = ${p.examId}` : sql``} ${p.exceptExamId ? sql`AND exam_id <> ${p.exceptExamId}` : sql``}
+     ${p.draftId ? sql`AND draft_id = ${p.draftId}` : sql``} FOR UPDATE`)).map(jobOf);
   const text = JOB_ERROR_TEXTS[p.reason] ?? p.reason;
   for (const j of list) {
     if (j.status === "running" && !p.hard) {
@@ -291,6 +385,7 @@ export async function enqueueReviseTx(tx: any, p: { plan: Record<string, any>; s
   const active = await activeJobOfPatient(tx, patientId);
   if (active) throw new AgentJobError(409, "Bionic AI يعمل على خطّةٍ لهذا المريض الآن", "job_active");
   if (!(await branchOk(tx, Number(plan.branch_id)))) throw new AgentJobError(409, "فرعُ الخطّة لا يقدّم العلاجَ الطبيعي أو مغلقٌ مؤقتاً", "branch_unavailable");
+  { const cap = await costCapBlock(Boolean(p.actor.isAdmin), tx); if (cap) throw new AgentJobError(409, cap.reason, cap.code); }
   if (p.scope === "return") {
     if (!isOpusAwaiting({ origin: plan.origin, status: plan.status })) throw new AgentJobError(409, "الخطّةُ ليست خطّةَ Bionic AI تنتظر الاعتماد", "not_awaiting");
     if (p.staleness && p.staleness !== "forbidden_now") throw new AgentJobError(409, `قدُمت الخطّة: ${JOB_ERROR_TEXTS[p.staleness] ?? p.staleness} — احذفها وأعد الكتابة`, "opus_plan_stale");
@@ -328,8 +423,10 @@ export async function markStaleOpusPlansTx(tx: any, p: { patientId: number; exam
 }
 
 /** مَن يُسأل: كاتبُ المعاينة ومَن طلب الوظيفة — ومَن يكتب معاينةَ العلاج الطبيعي في فرعها. */
-async function examinerOf(ex: any, examId: number): Promise<{ id: number | null; name: string }> {
-  const r = rows(await ex.execute(sql`SELECT doctor_id, doctor_name FROM medical_exams WHERE id = ${examId}`))[0];
+async function examinerOf(ex: any, examId: number, draftId: number | null = null): Promise<{ id: number | null; name: string }> {
+  //  §4.he — كاتبُ المسوّدة هو فاحصُها (لا معاينةَ بعد).
+  const r = draftId ? rows(await ex.execute(sql`SELECT author_id AS doctor_id, author_name AS doctor_name FROM physio_exam_drafts WHERE id = ${draftId}`))[0]
+    : rows(await ex.execute(sql`SELECT doctor_id, doctor_name FROM medical_exams WHERE id = ${examId}`))[0];
   return { id: r?.doctor_id == null ? null : Number(r.doctor_id), name: String(r?.doctor_name ?? "") };
 }
 async function patientLabel(ex: any, patientId: number, branchId: number): Promise<string> {
@@ -346,11 +443,12 @@ export async function physioWritersOfBranch(ex: any, branchId: number): Promise<
 
 /** **تنبيهُ الفاحص** (`physio_opus_questions`) — كاتبُ المعاينة وطالبُ الوظيفة وكاتبو معاينة العلاج الطبيعي في فرعها. */
 export async function notifyExaminerTx(tx: any, job: JobRecord, line: string): Promise<number[]> {
-  const examiner = await examinerOf(tx, job.examId);
-  const targets = Array.from(new Set([examiner.id, job.requestedBy, ...(await physioWritersOfBranch(tx, job.branchId))].filter((x): x is number => x != null)));
+  const examiner = await examinerOf(tx, job.examId, job.draftId);
+  //  §4.he — وظيفةُ المسوّدة لكاتبها ومَن طلبها وحدهما، والرابطُ يفتح الاستمارةَ نفسَها (`?exam-draft=1`).
+  const targets = Array.from(new Set([examiner.id, job.requestedBy, ...(job.draftId ? [] : await physioWritersOfBranch(tx, job.branchId))].filter((x): x is number => x != null)));
   if (targets.length) {
     await enqueueStaffEvent(tx, { event: "physio_opus_questions", targetUserIds: targets,
-      text: `${line}: ${await patientLabel(tx, job.patientId, job.branchId)}`, linkPath: `/patients/${job.patientId}` });
+      text: `${line}: ${await patientLabel(tx, job.patientId, job.branchId)}`, linkPath: job.draftId ? `/patients/${job.patientId}?exam-draft=1` : `/patients/${job.patientId}` });
   }
   return targets;
 }
@@ -359,9 +457,9 @@ export async function notifyApproversTx(tx: any, job: JobRecord, line: string, l
   await enqueueStaffEvent(tx, { event: "physio_opus_plan_ready", text: `${line}: ${await patientLabel(tx, job.patientId, job.branchId)}`, linkPath });
 }
 /** إشارةُ التطبيق الحيّة بعد الالتزام — للجميع ولكاتب المعاينة وطالب الوظيفة. */
-export async function signalJob(job: Pick<JobRecord, "examId" | "requestedBy">): Promise<void> {
+export async function signalJob(job: Pick<JobRecord, "examId" | "requestedBy"> & { draftId?: number | null }): Promise<void> {
   notifyChange(null);
-  const examiner = await examinerOf(db, job.examId);
+  const examiner = await examinerOf(db, job.examId, job.draftId ?? null);
   Array.from(new Set([examiner.id, job.requestedBy])).forEach((u) => { if (u) notifyUser(u, "opus"); });
 }
 
@@ -375,6 +473,8 @@ export async function answerQuestions(jobId: number, raw: unknown, actor: Actor,
     await lockPatientAgent(tx, j0.patientId);
     const j = jobOf(rows(await tx.execute(sql`SELECT * FROM physio_agent_jobs WHERE id = ${jobId} FOR UPDATE`))[0]);
     if (!(await mayAnswer(j))) throw new AgentJobError(403, "يجيب كاتبُ معاينة العلاج الطبيعي في فرع المريض أو المعتمِد", "not_answerer");
+    //  §4.he — أسئلةُ وظيفة المسوّدة تُجاب في الاستمارة نفسِها («أكمل — أرسل لـ Bionic AI»)، لا من هنا.
+    if (j.draftId) throw new AgentJobError(409, "أجب في استمارة المعاينة نفسِها ثمّ اضغط «أكمل — أرسل لـ Bionic AI»", "draft_job");
     if (j.status !== "needs_answers") throw new AgentJobError(409, "لا أسئلةَ مفتوحة على هذه الوظيفة", "no_open_questions");
     //  §4.hd (المراجعة) — **المعاينةُ ما زالت التي سُئل عليها؟** تعديلٌ مباشر التزم قبل أن يصل خطّافُه (`onExamRevised` بعد الردّ) لا يُكتب فوقه جوابٌ
     //  ولا تُمحى بصمتُه — تُلغى الوظيفةُ هنا (`exam_changed`) وتُصالَح في المعاملة نفسِها، والردُّ ٤٠٩ فيُعاد تحميلُ اللوح.
@@ -457,9 +557,12 @@ export async function cancelJob(jobId: number, actor: Actor, mayCancel: (j: JobR
     const j = jobOf(rows(await tx.execute(sql`SELECT * FROM physio_agent_jobs WHERE id = ${jobId} FOR UPDATE`))[0]);
     //  §4.hb — وظيفةُ «تعديل» طلبُ معتمِد: يلغيها معتمِدٌ وحده.
     if (j.kind === "revise" && !isApprover) throw new AgentJobError(403, "يلغي طلبَ التعديل المسؤولُ أو المشرفُ العام", "revise_cancel_approver_only");
+    //  المراجعة — التجربةُ (C6) للمسؤول: يبدؤها ويلغيها هو وحده.
+    if (j.kind === "eval" && !actor.isAdmin) throw new AgentJobError(403, "يلغي التجربةَ المسؤولُ وحده", "eval_cancel_admin_only");
     if (!(await mayCancel(j))) throw new AgentJobError(403, "يلغيها كاتبُ معاينة العلاج الطبيعي في فرع المريض أو المعتمِد", "not_answerer");
     if (!isActiveJobStatus(j.status)) throw new AgentJobError(409, "الوظيفةُ منتهية", "job_finished");
-    await cancelActiveJobsTx(tx, { patientId: j.patientId, examId: j.examId, reason: "cancelled_by_user", actor });
+    //  المراجعة — الوظيفةُ التي ضُغط زرُّها وحدها (والتجربةُ منها — كانت تُستثنى فيعود ٢٠٠ ولا شيء أُلغي).
+    await cancelActiveJobsTx(tx, { patientId: j.patientId, jobId: j.id, reason: "cancelled_by_user", actor });
     return (await getJob(jobId, tx))!;
   });
   await signalJob(job);

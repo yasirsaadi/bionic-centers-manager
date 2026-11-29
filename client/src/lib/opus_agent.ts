@@ -112,6 +112,8 @@ export interface OpusPlanRow {
   patientName: string | null; patientCode: string | null;
   /** §4.hb — Opus يعيد كتابتها الآن بملاحظة معتمِد. */
   revising?: boolean;
+  /** §4.he — وسمُ المعاينة التي كُتبت منها («بمساعدة Bionic AI» أو «لم يستخدم المساعد الذكي»)، و`null` للقديمة. */
+  aiAssisted?: boolean | null;
 }
 /** صفُّ «تعديلاتٌ مقترحة» — اقتراحُ Opus على خطّةٍ معتمَدة. */
 export interface OpusProposalRow {

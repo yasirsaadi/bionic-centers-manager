@@ -58,9 +58,21 @@ import { hasRole, onlyRoles, rolesOf } from "@shared/user_roles";
 import { prepareExamSheet, applyExamSheet, physioOnsetAtSigning, physioFileAgeAtSigning } from "./exam_sheet_edit";
 import { limbSlots, specChoiceMessage, specChoiceProblems } from "@shared/limb_specs";
 import type { AmputationParts } from "@shared/case_fields";
-import { prepareAssessmentForCreate, prepareAssessmentForRevise } from "./physio_assessment_input";
+import { examAiAssisted as examAiTagOf, examTextColumns, prepareAssessmentForCreate, prepareAssessmentForRevise } from "./physio_assessment_input";
+import { closeOpenDraftsTx, draftHasAgentJob, DraftSignError, getDraft, openDraftOfPatient, signDraftTx } from "../physio_exam_drafts/store";
+import { signalJob } from "../physio_agent/store";
 import { latestReviews } from "../physio_exam_reviews/store";
-import { autoReconcile, onExamRevised } from "../physio_agent/reconcile";
+import { autoReconcile, nudgeWorkerNow, onExamRevised } from "../physio_agent/reconcile";
+
+/** §4.he — رقمُ المسوّدة ونسختُها في جسم التوقيع: اختياريّان معاً (صفحةٌ قديمة بلاهما)، وشكلُهما يُشترط حين يحضران. */
+function parseDraftRef(b: any): { ok: true; draftId: number | null; draftVersion: number | null } | { ok: false; error: string; code: string } {
+  const raw = b?.draftId;
+  if (raw === undefined || raw === null || raw === "") return { ok: true, draftId: null, draftVersion: null };
+  const id = Number(raw); const v = Number(b?.draftVersion);
+  if (!Number.isInteger(id) || id <= 0) return { ok: false, error: "رقمُ المسوّدة غير صالح", code: "draft_invalid" };
+  if (!Number.isInteger(v) || v < 1) return { ok: false, error: "أعد تحميل الاستمارة (نسخةُ المسوّدة مفقودة)", code: "draft_version_required" };
+  return { ok: true, draftId: id, draftVersion: v };
+}
 import { latestJobsOfExams, lockPatientAgent, planStatusesOfJobs } from "../physio_agent/store";
 import { agentGateFor, examRuleset, examV2AgeConflict, isExamV2, newestOtherExamReview, redFlagsOf } from "@shared/physio_exam_v2";
 
@@ -673,13 +685,16 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
         });
       }
 
-      const body = {
-        chiefComplaint: clean(req.body?.chiefComplaint),
-        clinicalFindings: clean(req.body?.clinicalFindings),
-        diagnosis: clean(req.body?.diagnosis),
-        plan: clean(req.body?.plan),
-        notes: clean(req.body?.notes),
-      };
+      //  §4.he — أعمدةُ النصّ بالقاعدة نفسِها التي تُبنى بها لقطةُ المسوّدة (`examTextColumns`)، فبصمتاهما من تحويلٍ واحد.
+      const body = examTextColumns(req.body);
+
+      // ══ **مسوّدةُ الاستمارة** (§4.he، ترحيل ٢٠٢) — التوقيعُ من المسوّدة يحمل رقمَها ونسختَها؛ والصفحةُ القديمة بلاهما كما كانت ══
+      const draftRef = caseType === "physiotherapy" ? parseDraftRef(req.body) : { ok: true as const, draftId: null, draftVersion: null };
+      if (!draftRef.ok) return res.status(400).json({ error: draftRef.error, code: draftRef.code });
+      const draft = draftRef.draftId ? await getDraft(draftRef.draftId) : null;
+      if (draftRef.draftId && (!draft || draft.patientId !== patientId)) {
+        return res.status(400).json({ error: "المسوّدةُ لا تخصّ هذا المريض — أعد فتح الاستمارة", code: "draft_invalid" });
+      }
 
       // The structured clinical decision. Sealed into the exam row alongside
       // the narrative, so what the doctor prescribed is as unalterable as what
@@ -723,8 +738,11 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
         if (ageBad) return res.status(400).json({ error: ageBad, missing: ["core.ageYears"], code: "assessment_invalid", missingLabels: ["العمر"] });
       }
       //  «تاريخ بداية الإصابة» هو «تاريخ الإصابة» نفسُه — يُختَم نصُّه يومَ الحفظ (بعد تعديل الفاحص له إن عدّله).
+      //  §4.he — **وسمُ Bionic AI** (`aiAssisted`) لمعاينة الإصدار الثالث يُختم من وظائف المسوّدة وحدها (لا يُقبل من العميل: `parseExamV2` يُسقطه):
+      //  طُلب Bionic AI في الاستمارة ⟵ `true` «بمساعدة Bionic AI»، وإلّا (أو صفحةٌ بلا مسوّدة) ⟵ `false` «لم يستخدم المساعد الذكي». ويُعاد فحصُه تحت القفل.
+      const aiAssisted = isExamV2(assessPrep.value) && examRuleset(assessPrep.value) === "v3" ? (draft ? await draftHasAgentJob(draft.id) : false) : null;
       const assessment = assessPrep.value
-        ? { ...assessPrep.value, onsetAtSigning: await physioOnsetAtSigning(patientId, sheetPrep.prepared) }
+        ? { ...assessPrep.value, onsetAtSigning: await physioOnsetAtSigning(patientId, sheetPrep.prepared), ...(aiAssisted === null ? {} : { aiAssisted }) }
         : null;
 
       // ══ مفتاحُ تطابقِ الإنشاء (migration 074) — إلزاميّ ═══════════════════
@@ -788,6 +806,12 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
           return res.status(409).json({ error: err.message, code: "idempotency_conflict" });
         }
         throw err;
+      }
+
+      //  المسوّدةُ ما زالت مفتوحة؟ (والإعادةُ بالمفتاح نفسِه أُجيبت أعلاه قبل هذا الفحص.) والحَكَمُ الأخير القفلُ في المعاملة (`signDraftTx`).
+      if (draft && draft.status !== "open") {
+        return res.status(409).json({ error: draft.status === "signed" ? "وُقّعت هذه المعاينة من قبل" : "أُغلقت هذه المسوّدة", code: "draft_closed",
+          status: draft.status, signedExamId: draft.signedExamId });
       }
 
       //  ══ **القسمُ السابق وطلبُه المنتظر — الطبيبُ يُسأل قبل أيّ كتابة** (البند ١) ══
@@ -874,6 +898,8 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
 
       let created: boolean;
       let retypedFrom: string | null = null;
+      //  مصيرُ وظيفة المسوّدة — يكتبه `physioTx.after` داخل المعاملة (كائنٌ لا متغيّرٌ: الإسنادُ في الإغلاق لا يضيق نوعُه).
+      const signOut: { v: Awaited<ReturnType<typeof signDraftTx>> | null } = { v: null };
       let exam: Awaited<ReturnType<typeof store.createExam>>["exam"];
       try {
         ({ exam, created, retypedFrom } = await store.createExam({
@@ -899,8 +925,34 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
           //  (٠٨٠) تفتح القراءةَ والعملَ الجديد — لا توقيعَ جهازٍ مسؤوليتُه
           //  لفرعٍ آخر. وفحصُ النقطة أعلاه على المريض يبقى ردّاً مبكّراً.
           branchIds: branchScope(req),
+          //  §4.he — معاينةُ العلاج الطبيعي: القفلُ الاستشاريّ أوّلاً، ثمّ بعد الإدراج المسوّدةُ ووظيفتُها — أو تُغلق مسوّدةٌ مفتوحة صارت قديمة.
+          physioTx: caseType === "physiotherapy" ? {
+            before: async (tx) => {
+              await lockPatientAgent(tx, patientId);
+              //  طُلب Bionic AI في المسوّدة بين قراءة الوسم وهذا القفل ⟵ الوسمُ تغيّر: يُعاد التوقيعُ (لا معاينةَ بوسمٍ خاطئ).
+              if (draft && aiAssisted !== null && (await draftHasAgentJob(draft.id, tx)) !== aiAssisted) {
+                throw new DraftSignError(409, "بدأ Bionic AI في هذه الاستمارة للتوّ — راجعها ثمّ وقّع", "draft_ai_changed");
+              }
+            },
+            after: async (tx, row) => {
+              const actor = { userId: session.userId ?? null, name: doctorName, ip: req.ip ?? null, userAgent: req.get("user-agent") ?? null };
+              if (draft) {
+                signOut.v = await signDraftTx(tx, { draftId: draft.id, draftVersion: draftRef.draftVersion!, patientId, examId: row.id, actor });
+              } else {
+                //  المراجعة — **لا تُغلق مسوّدةُ الموقِّع نفسِه بصمت**: توقيعٌ بلا `draftId` ولصاحبه مسوّدةٌ مفتوحة لهذا المريض (حفظٌ فشل قبله، أو صفحةٌ
+                //  قديمة) ⟵ ٤٠٩ ولا معاينة، إلّا أن يقول صراحةً إنّه يتركها (`discardDraft: true`). ومسوّدةُ زميلٍ تُغلق «حلّ محلَّها» كما كانت.
+                const mine = await openDraftOfPatient(patientId, tx);
+                if (mine && mine.authorId != null && mine.authorId === (session.userId ?? null) && req.body?.discardDraft !== true) {
+                  throw new DraftSignError(409, "لك معاينةٌ لهذا المريض لم تُوقَّع (مسوّدة) — افتحها من «متابعة المعاينة» ووقّعها منها؛ لم يُوقَّع شيء", "open_draft_exists",
+                    { draftId: mine.id, draftVersion: mine.version });
+                }
+                await closeOpenDraftsTx(tx, patientId, "draft_superseded", actor);
+              }
+            },
+          } : null,
         }));
       } catch (err) {
+        if (err instanceof DraftSignError) return res.status(err.status).json({ error: err.message, code: err.code, ...err.extra });
         if (err instanceof store.ExamIdempotencyConflictError) {
           return res.status(409).json({ error: err.message, code: "idempotency_conflict" });
         }
@@ -957,9 +1009,17 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
       // not be retired (it already carries a work order or tagged payments) the
       // doctor must know both cases are still open. Only meaningful when THIS
       // call actually ran the decision — a raced-away loser never did.
-      res.json({ ...exam, switchNote: created ? (applied.switchNote ?? null) : null, sheetNote, created });
+      res.json({ ...exam, switchNote: created ? (applied.switchNote ?? null) : null, sheetNote, created,
+        ...(draft ? { draft: { id: draft.id, status: "signed" }, agent: signOut.v?.agent ?? null, agentReason: signOut.v?.reason ?? null } : {}),
+        aiAssisted: created ? aiAssisted : examAiTagOf(exam.assessment) });
       //  **وكيلُ Opus** (§4.ha): معاينةُ علاجٍ طبيعيّ وُقّعت ⟵ مصالحةٌ تضع وظيفةَ الخطّة إن فتحت البوّابة (أطلق وانسَ؛ والعاملُ يصلح ما يضيع).
-      if (created && caseType === "physiotherapy") void autoReconcile(patientId, "exam_signed", { userId: session.userId ?? null, name: doctorName });
+      //  §4.he — ومن المسوّدة: تُبنّيت خطّتُه أو يكمل أو قرّر أو «بدون المساعد» ⟵ لا مصالحة (العاملُ يُنبَّه للمتبنّاة).
+      const draftSign = signOut.v;
+      if (created && caseType === "physiotherapy") {
+        //  والمصالحةُ لا تضع وظيفةً لمعاينةٍ لم يُطلب لها Bionic AI (`aiRequestedForExamTx`) — تُلغي ما على الأقدم وتُقدِم خططَه وحدها.
+        if (!draftSign || draftSign.agent === "queued" || draftSign.agent === "none") void autoReconcile(patientId, "exam_signed", { userId: session.userId ?? null, name: doctorName });
+        else if (draftSign.job) { nudgeWorkerNow(); void signalJob(draftSign.job); }
+      }
     } catch (err: any) {
       console.error("[medical] POST exam failed:", err);
       res.status(500).json({ error: err?.message || "تعذّر حفظ المعاينة" });

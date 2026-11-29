@@ -28,14 +28,17 @@ export function Card({ title, sub, children, testId, tone }: { title: ReactNode;
   );
 }
 
-export function FieldBox({ label, required, missing, hint, children, testId, inline }: {
+export function FieldBox({ label, required, missing, hint, children, testId, inline, asked }: {
   label: string; required: boolean; missing: boolean; hint?: ReactNode; children: ReactNode; testId: string;
   /** السؤالُ وأزرارُه في سطرٍ واحد حين يتّسع (ورقةُ السلامة — §4.hd)، ويلتفّ تحته حين لا يتّسع. */
   inline?: boolean;
+  /** §4.he — سأل عنها Bionic AI وتُجاب هنا في الاستمارة (إطارٌ بنفسجيّ، لا أحمر: ليست خطأً). */
+  asked?: boolean;
 }) {
   return (
     <div className={cn("min-w-0 rounded-md p-1.5", inline ? "flex flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 last:border-b-0" : "flex flex-col gap-1",
-      missing && "bg-red-50 ring-1 ring-red-300")} data-testid={testId} data-missing={missing ? "1" : undefined}>
+      missing ? "bg-red-50 ring-1 ring-red-300" : asked && "bg-violet-50 ring-2 ring-violet-400")} data-testid={testId} data-missing={missing ? "1" : undefined}
+      data-asked={asked ? "1" : undefined}>
       <label className={cn("text-sm font-semibold", missing ? "text-red-700" : "text-slate-800")}>
         {label}{required && <span className="text-red-600"> *</span>}
       </label>

@@ -12,7 +12,9 @@ import { examAgentGate } from "../physio_exam_reviews/store";
 import { buildAgentContext, buildGateContext, fingerprintOf, loadExam, newestV2ExamId, type AgentContext } from "./context";
 import { runConversation, type RunCtx, type TerminalResult, type TraceEntry, type Usage } from "./conversation";
 import { AgentFatal, AgentStop, type AgentRole } from "./model";
-import { askFirstError, QUESTION_LIMIT_ERROR, QUESTIONS_DISABLED_ERROR } from "./prompts";
+import { askFirstError, OOL_NEEDS_PASS_ERROR, oolPassNote, QUESTION_LIMIT_ERROR, QUESTIONS_DISABLED_ERROR } from "./prompts";
+import { turnUsageFromApi, type TurnUsage } from "@shared/ai_pricing";
+import type { WebMode } from "@shared/physio_agent";
 import { examCautionInputsMissing } from "@shared/physio_exam_v2";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
 import { hasActivePlan, type JobRecord } from "./store";
@@ -29,6 +31,8 @@ export type Outcome =
   | { kind: "succeeded"; planId: number }
   | { kind: "failed"; code: string; detail?: string | null; result?: Record<string, any> }
   | { kind: "cancelled"; code: string; result?: Record<string, any> }
+  //  §4.he (C6) — التجربةُ انتهت بخطّةٍ مقبولة: لا تُحفظ، ويُكتب ملخّصُها على الوظيفة وحدها.
+  | { kind: "eval_plan"; result: Record<string, any> }
   | { kind: "done" };
 
 export interface Runtime {
@@ -41,6 +45,8 @@ export interface Runtime {
   noteStage?(stage: string, noteAr: string): Promise<void>;
   onRetry(role: AgentRole, attempt: number, e: unknown): void;
   onPrivacyStop(kinds: string[]): Promise<void>;
+  /** §4.he (C4) — ما استهلكته الجولةُ لدورها، يُحفظ في الحال (إخفاقُه لا يوقف الوظيفة). */
+  recordUsage?(role: AgentRole, usage: TurnUsage): Promise<void>;
 }
 
 /** نقطةُ اختبارٍ بعد كلّ نقطة استئناف — تُطلق `AgentStop` فتُحاكي إعادةَ النشر في منتصف التشغيل. */
@@ -51,6 +57,17 @@ const emptyUsage = (): Usage => ({ in: 0, out: 0, cacheRead: 0, cacheWrite: 0, t
 
 /** **هل تُشغَّل؟** — البوّابةُ والبصمةُ وأنّها الأحدث والمريضُ حيّ، وللتلقائيّ: لا خطّةَ قائمة. صفرُ نداءٍ للنموذج إن لا. */
 export async function assertRunnable(job: JobRecord, ex: any = db): Promise<string | null> {
+  if (job.draftId) return (await import("../physio_exam_drafts/store")).draftJobBlocker(ex, job);
+  //  §4.he (C6) — التجربةُ على المعاينة كما هي الآن: موجودةٌ والمريضُ حيّ و**البوّابةُ مفتوحة** (العلامةُ الحمراء لا تُتجاوز لتجربة). لا بصمةَ ولا «الأحدث».
+  if (job.kind === "eval") {
+    const exam = await loadExam(ex, job.examId);
+    //  المراجعة — معاينةٌ مُلغاة لا تُجرَّب عليها (كالوظيفة الحقيقية).
+    if (!exam || exam.cancelled) return "exam_cancelled";
+    const p = ((await ex.execute(sql`SELECT deleted_at FROM patients WHERE id = ${job.patientId}`)).rows ?? [])[0] as any;
+    if (!p || p.deleted_at) return "patient_deleted";
+    if (!(await examAgentGate(job.examId, ex)).allowed) return "gate_closed";
+    return null;
+  }
   const exam = await loadExam(ex, job.examId);
   if (!exam || exam.cancelled) return "exam_cancelled";
   const p = ((await ex.execute(sql`SELECT deleted_at FROM patients WHERE id = ${job.patientId}`)).rows ?? [])[0] as any;
@@ -101,6 +118,11 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
     onResearch: () => { if (stageNow === "writing") { stageNow = "research"; rt.setStage("research").catch(() => {}); } },
     onRetry: rt.onRetry, onPrivacyStop: rt.onPrivacyStop,
     onRefusal: (role, details) => { refusalsSeen.push({ role, category: (details as any)?.category ?? null }); },
+    //  §4.he (C4) — كلُّ جولةٍ تُحسب وتُحفظ فور وصولها، فإخفاقٌ بعد آخر نقطة استئنافٍ لا يُسقطها من الكلفة.
+    onTurn: async (role, usage) => {
+      if (!rt.recordUsage) return;
+      try { await rt.recordUsage(role, turnUsageFromApi(usage)); } catch (e) { console.error(`[physio-agent] job ${job.id} usage record failed:`, e); }
+    },
   };
   const refusalsSeen: { role: AgentRole; category: string | null }[] = [];
   //  تُنتظر قبل المرحلة التالية، وعلى مرحلتها بعينها (`noteStage` في العامل) — وإخفاقُها لا يوقف الوظيفة.
@@ -134,7 +156,10 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
     const g = await buildGateContext(db, { patientId: job.patientId, examId: job.examId, branchId: job.branchId,
       protocolId: plan.mode === "library" ? plan.protocolId : null,
       exerciseIds: [...plan.phases.flatMap((p) => p.exercises.map((x) => x.exerciseId ?? 0)), ...plan.exerciseChanges.map((c) => c.toExerciseId ?? 0)],
-      fetched: runCtx.fetched, searched: runCtx.searched, final, at: `round_${round}`, agentGate: await examAgentGate(job.examId), qa: job.qa });
+      fetched: runCtx.fetched, searched: runCtx.searched, final, at: `round_${round}`, qa: job.qa,
+      //  §4.he — وظيفةُ المسوّدة: البوّابةُ على لقطتها، والسياقُ منها.
+      agentGate: job.draftId ? await (await import("../physio_exam_drafts/store")).draftJobGate(db, job) : await examAgentGate(job.examId),
+      subject: job.draftId ? ctxA.exam : null });
     //  «أعِده إلى Opus»: الممنوعُ اتّحادُ كلّ ما منعه المعتمِدون (D10).
     const res = applyPlanGates(plan, rev ? { ...g, forbidden: rev.forbidden.map((f) => ({ deviceCode: f.deviceCode, reasonAr: f.reasonAr, source: f.source })) } : g);
     if (rev && rev.previousSnapshot) {
@@ -156,13 +181,15 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
     `AUDIT TASK — out-of-library plan, round ${round}. CONTEXT (JSON) is the examination context; PLAN (JSON) is the plan after the gates; FETCHED lists the URLs the writer opened.\nCONTEXT:\n${ctxA.initialUser}\nPLAN:\n${planText(plan)}\nFETCHED:\n${JSON.stringify(Array.from(runCtx.fetched))}`;
 
   type Sub = { kind: "review"; review: Review } | { kind: "audit"; audit: Audit } | { kind: "declined"; decline: Decline } | { kind: "new_finding"; finding: NewFinding };
+  //  §4.he (C1) — أدواتُ المراجع وميزانيّتُه بنوع الخطّة التي يراجعها (يُعرف قبل أن تبدأ محادثتُه، فهي ثابتةٌ فيها).
+  const planMode = (plan: unknown): WebMode => (plan as any)?.mode === "out_of_library" ? "out_of_library" : "library";
   const runReviewer = async (plan: GatedPlan, gateLog: GateLogEntry[], round: number): Promise<Sub> => {
     stageNow = "review"; await rt.setStage("review");
     return await runConversation("reviewer", reviewInput(plan, gateLog, round), runCtx, async (name, input): Promise<TerminalResult> => {
       if (name === "submit_review") { const r = parseReview(input); return r.ok ? { kind: "done", outcome: { kind: "review", review: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) }; }
       if (name === "decline_plan") { const r = parseDecline(input, "reviewer"); return r.ok ? { kind: "done", outcome: { kind: "declined", decline: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) }; }
       const r = parseNewFinding(input); return r.ok ? { kind: "done", outcome: { kind: "new_finding", finding: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) };
-    }, revisionBlocks) as Sub;
+    }, revisionBlocks, { mode: planMode(plan) }) as Sub;
   };
   const runAuditor = async (plan: GatedPlan, round: number): Promise<Sub> => {
     stageNow = "audit"; await rt.setStage("audit");
@@ -191,8 +218,15 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
     // ══ الكاتب (ما لم يتجاوزه الاستئناف) ══
     if (!st.accepted) {
       stageNow = "writing"; await rt.setStage("writing");
-      const writerOut = await runConversation("writer", ctxA.initialUser, runCtx, async (name, input): Promise<TerminalResult> => {
+      //  §4.he (C1) — الكاتبُ يبدأ في وضع المكتبة (وطلبُ «تعديل» بوضع خطّته)، و«لا بروتوكولَ يناسب» ⟵ محادثةٌ جديدة بميزانية «خارج المكتبة» (`tools.ts`).
+      let writerMode: WebMode = rev ? (((rev.base?.snapshot as any)?.mode ?? (rev.previousSnapshot as any)?.mode) === "out_of_library" ? "out_of_library" : "library") : "library";
+      let oolReason: string | null = null;
+      const writerHandler = async (name: string, input: unknown): Promise<TerminalResult> => {
         const err = (errors: string[]): TerminalResult => ({ kind: "continue", isError: true, content: JSON.stringify({ errors }) });
+        if (name === "request_out_of_library_research") {
+          const reason = typeof (input as any)?.reason_en === "string" ? String((input as any).reason_en).trim() : "";
+          return { kind: "done", outcome: { kind: "switch_ool", reason: reason || "no library protocol fits" } };
+        }
         if (name === "ask_questions") {
           //  §4.hb D8 — لا أسئلة في «التعديل»: مرّةً خطأ، والثانيةُ تُنهي الوظيفة.
           if (rev) {
@@ -226,6 +260,7 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
         const parsed = parseSubmittedPlan(input, amend?.base ? { mode: amend.base.snapshot.mode, protocolId: amend.base.snapshot.protocolId } : null);
         if (!parsed.ok) return err(parsed.errors);
         const plan = parsed.value;
+        if (writerMode === "library" && plan.mode === "out_of_library") return { kind: "continue", isError: true, content: OOL_NEEDS_PASS_ERROR };
         if (!rev && ctxA.v3) {
           const protocolCode = plan.mode === "library" ? ctxA.library.find((l) => l.id === plan.protocolId)?.code ?? null : null;
           const caution = examCautionInputsMissing(readStoredAssessment(ctxA.exam.assessment),
@@ -297,8 +332,20 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
           st.unresolved.auditor = audit.verdict === "concerns" ? audit.issues : [];
         }
         return { kind: "done", outcome: { kind: "done" } };
-      }, revisionBlocks) as Outcome;
-      if (writerOut.kind !== "done") return writerOut;
+      };
+      let writerOut: any;
+      for (;;) {
+        const first = writerMode === "out_of_library" && oolReason !== null ? `${ctxA.initialUser}\n\n${oolPassNote(oolReason)}` : ctxA.initialUser;
+        writerOut = await runConversation("writer", first, runCtx, writerHandler, revisionBlocks, { mode: writerMode });
+        if (writerOut?.kind === "switch_ool" && writerMode === "library") {
+          writerMode = "out_of_library"; oolReason = String(writerOut.reason);
+          await note("writing", "لا بروتوكولَ في المكتبة يناسب — يبحث في الإرشادات");
+          continue;
+        }
+        break;
+      }
+      if (writerOut?.kind === "switch_ool") throw new AgentFatal("no_submission", undefined, "switch_ool twice");
+      if (writerOut.kind !== "done") return writerOut as Outcome;
       await checkpointNow("saving");
     } else if (cp.stage === "audit" && st.acceptedGated && st.audits.length === 0) {
       //  الاستئنافُ عند المدقّق: محادثةٌ جديدة، ولا جولةَ إصلاحٍ بعدها (محادثةُ الكاتب لم تُحفظ).
@@ -318,11 +365,18 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
     // ══ الحفظ ══
     stageNow = "saving"; await rt.setStage("saving");
     runCtx.checkpoint();
+    //  §4.he (C6) — التجربةُ لا تحفظ خطّةً ولا نسخةً ولا تكتب في المعاينة: ملخّصُها على وظيفتها وحدها.
+    if (job.kind === "eval") return { kind: "eval_plan", result: { ...resultOf(), proposal: { accepted: st.accepted, acceptedGated: st.acceptedGated } } };
     if (job.kind === "revise" && job.reviseScope === "amend") {
       hook?.("before_save_amend");
       const accepted = st.accepted!;
       const r = await createAmendProposalTx(job, rt.me, async (tx, base) => ({ candidate: await amendCandidate(tx, base, accepted), fetched: runCtx.fetched }), resultOf());
       return r.kind === "succeeded" ? { kind: "succeeded", planId: job.planId ?? 0 } : { kind: "done" };
+    }
+    //  §4.he — وظيفةُ المسوّدة لا تحفظ خطّة: تحفظ **اقتراحَها** على الوظيفة، ويُتبنّى حين تُوقَّع المعاينةُ بالمحتوى نفسِه.
+    if (job.draftId) {
+      await (await import("../physio_exam_drafts/store")).finishDraftProposal(job, rt.me, st.accepted!, st.acceptedGated, resultOf());
+      return { kind: "done" };
     }
     const saved = job.kind === "revise"
       ? await replaceAwaitingPlanFromAgentTx(job, rt.me, st.accepted!, resultOf(), { fetched: runCtx.fetched, searched: runCtx.searched })

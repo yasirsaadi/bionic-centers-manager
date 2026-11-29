@@ -89,7 +89,8 @@ export async function createPlanFromAgentTx(job: JobRecord, me: string, submitte
     const labels = await deviceLabels(tx);
     const snap = await snapshotFromGatedTx(tx, plan, { patientId: job.patientId, branchId: job.branchId, exam,
       forbidden: ctx.forbidden.map((f) => ({ ...f, nameAr: labels.get(f.deviceCode)?.nameAr ?? V2_DEVICE_NAMES[f.deviceCode] ?? f.deviceCode })),
-      gateCode: gate.code, sources: { fetchedInJob: job.id } });
+      //  §4.he — خطّةٌ تُبنّيت من المسوّدة: مصادرُها فُتحت في وظيفة المسوّدة، فالأثرُ إليها.
+      gateCode: gate.code, sources: { fetchedInJob: Number(job.checkpoint?.adoptedFromJobId) || job.id } });
     const cols = composePlanColumns(snap);
     const examiner = rows(await tx.execute(sql`SELECT doctor_id, doctor_name FROM medical_exams WHERE id = ${job.examId}`))[0];
     const ins = rows(await tx.execute(sql`
@@ -107,7 +108,10 @@ export async function createPlanFromAgentTx(job: JobRecord, me: string, submitte
     await writeChildRowsTx(tx, planId, snap);
     await logAudit({ entityType: "physio_plan", entityId: planId, action: "create_by_agent", userId: null, userName: "Bionic AI", branchId: job.branchId,
       newValues: { jobId: job.id, examId: job.examId, mode: plan.mode, protocolId: plan.protocolId, devices: plan.devices.map((d) => d.deviceCode),
-        removed: plan.removed, totalSessions: plan.totalSessions }, notes: `كتب Bionic AI خطّةً تنتظر الاعتماد من المعاينة #${job.examId}`, tx });
+        removed: plan.removed, totalSessions: plan.totalSessions, ...(job.checkpoint?.adoptedFromJobId ? { adoptedFromJobId: Number(job.checkpoint.adoptedFromJobId) } : {}) },
+      notes: job.checkpoint?.adoptedFromJobId
+        ? `تُبنّيت خطّةُ Bionic AI التي كتبها في الاستمارة (الوظيفة #${job.checkpoint.adoptedFromJobId}) على المعاينة #${job.examId} — تنتظر الاعتماد`
+        : `كتب Bionic AI خطّةً تنتظر الاعتماد من المعاينة #${job.examId}`, tx });
     const done = await finish("succeeded", null, null, { gateLog, final: { submitted, gated: plan } });
     await notifyApproversTx(tx, job, plan.mode === "out_of_library" ? "🤖 خطّةٌ كتبها Bionic AI «خارج المكتبة» تنتظر الاعتماد" : "🤖 خطّةٌ كتبها Bionic AI تنتظر الاعتماد",
       `/physio/plans/${planId}`);
@@ -395,12 +399,15 @@ export async function listOpusPlans(view: "pending" | "stale" | "decided", limit
       : sql`pl.status NOT IN ('draft','pending','returned')`;
   const r = rows(await db.execute(sql`SELECT pl.id, pl.patient_id, pl.branch_id, pl.status, pl.title_ar, pl.out_of_library, pl.opus_stale_reason, pl.created_at,
       pl.decided_by_name, pl.decided_at, pl.created_by_name, p.name AS patient_name, p.patient_code, b.name AS branch_name,
-      EXISTS (SELECT 1 FROM physio_agent_jobs j WHERE j.plan_id = pl.id AND j.kind = 'revise' AND j.status IN ('queued','running','needs_answers')) AS revising
+      EXISTS (SELECT 1 FROM physio_agent_jobs j WHERE j.plan_id = pl.id AND j.kind = 'revise' AND j.status IN ('queued','running','needs_answers')) AS revising,
+      (SELECT me.assessment->'aiAssisted' FROM physio_agent_jobs j JOIN medical_exams me ON me.id = j.exam_id WHERE j.id = pl.agent_job_id) AS ai_assisted
     FROM physio_plans pl JOIN patients p ON p.id = pl.patient_id LEFT JOIN branches b ON b.id = pl.branch_id
     WHERE pl.origin = 'opus' AND p.deleted_at IS NULL AND ${cond} ORDER BY pl.created_at ${view === "decided" ? sql`DESC` : sql`ASC`}, pl.id LIMIT ${limit}`));
   return r.map((x) => ({ id: Number(x.id), patientId: Number(x.patient_id), branchId: x.branch_id, branchName: x.branch_name, status: x.status, titleAr: x.title_ar,
     outOfLibrary: x.out_of_library, staleReason: x.opus_stale_reason ?? null, createdAt: x.created_at, decidedByName: x.decided_by_name, decidedAt: x.decided_at,
-    examinerName: x.created_by_name, patientName: x.patient_name, patientCode: x.patient_code, revising: Boolean(x.revising) }));
+    examinerName: x.created_by_name, patientName: x.patient_name, patientCode: x.patient_code, revising: Boolean(x.revising),
+    //  §4.he — وسمُ المعاينة التي كُتبت منها (ضُغط زرُّ Bionic AI فيها أم طُلبت الخطّةُ من بطاقتها بعد التوقيع).
+    aiAssisted: typeof x.ai_assisted === "boolean" ? x.ai_assisted : null }));
 }
 
 /** «قدُمت»: خططٌ منتظرة تغيّرت معاينتُها — لا تُعتمد، يحذفها المعتمِد؛ عددُها يُعرض باهتاً بجانب «قدُمت» (لا في الشارة). */

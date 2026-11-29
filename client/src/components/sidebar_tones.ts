@@ -71,6 +71,8 @@ const TONE_BY_HREF: Record<string, SidebarTone> = {
   "/physio/outcomes": T.violet,
   //  اعتمادُ العلامات الحمراء (§4.gz) — أحمرُ الخطر.
   "/physio/approvals": T.red,
+  //  كلفةُ Bionic AI (§4.he) — كهرمانُ المال.
+  "/physio/ai-cost": T.amber,
   //  تتبّعُ الجلسات
   "/session-tracking/entry": T.indigo,
   "/session-tracking/targets": T.indigo,

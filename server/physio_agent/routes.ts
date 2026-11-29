@@ -8,6 +8,12 @@
 //   GET  /api/physio/plans/:id/opus-proposal        — «الخطّة المقترحة» للمعتمِد وحده
 //   POST /api/physio/plans/:id/opus-discard         — حذفُ خطّة Opus منتظرة بيد معتمِد
 //   GET  /api/physio/opus-plans?view=pending|stale|decided|proposals|unassigned — طابورُ خطط Opus للمعتمِد (و«بانتظار الإسناد» — §4.hc)
+//   §4.he — للمسؤول وحده:
+//   GET  /api/physio/ai-cost?month=YYYY-MM           — «تكلفة Bionic AI»: مجموعُ شهر بغداد وعددُ الوظائف ومتوسّطُ الخطّة وصفٌّ لكلّ وظيفة (C5)
+//   PUT  /api/physio/ai-cost/cap {capUsd}            — الحدُّ الشهريّ الذي يضعه المالك
+//   POST /api/physio/opus-jobs/:id/eval              — «أعِد التجربة بالإعدادات الحالية» على معاينة الوظيفة (C6) ⟵ ٢٠٢ {job}
+//   POST /api/physio/exams/:examId/eval              — التجربةُ على معاينةٍ موقّعة
+//   GET  /api/physio/opus-jobs/:id/eval-compare      — الوظيفةُ وتجاربُها جنباً إلى جنب
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
@@ -24,17 +30,19 @@ import * as plans from "./plans";
 import { nudgeWorkerNow } from "./reconcile";
 import { loadExam } from "./context";
 import * as versions from "./versions";
+import * as cost from "./cost";
+import { baghdadMonthOf } from "@shared/ai_pricing";
 
 const SKIP_STATUS: Record<string, number> = {
   disabled: 503, not_v2: 409, exam_cancelled: 409, patient_deleted: 409, not_newest: 409, gate_closed: 409, job_active: 409,
-  has_active_plan: 409, opus_plan_pending: 409, branch_unavailable: 409, already_decided: 409, already_planned: 409, already_tried: 409,
+  has_active_plan: 409, opus_plan_pending: 409, branch_unavailable: 409, already_decided: 409, already_planned: 409, already_tried: 409, cost_cap: 409,
 };
 
 export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
   const sess = (req: any) => getSession(req) ?? ({} as any);
   const actorOf = (req: any): store.Actor => {
     const s = sess(req);
-    return { userId: s.userId ?? null, name: s.displayName ?? null, ip: req.ip ?? null, userAgent: req.get?.("user-agent") ?? null };
+    return { userId: s.userId ?? null, name: s.displayName ?? null, ip: req.ip ?? null, userAgent: req.get?.("user-agent") ?? null, isAdmin: Boolean(s.isAdmin) };
   };
   const idOf = (v: unknown) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : null; };
   const fail = (res: any, e: unknown) => {
@@ -94,7 +102,8 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
       const planStatus = planId ? ((await db.execute(sql`SELECT status FROM physio_plans WHERE id = ${planId}`)) as any).rows?.[0]?.status ?? null : null;
       const active = Boolean(job && isActiveJobStatus(job.status));
       //  ما يردّ به الخادمُ «اكتب» الآن — فلا يُعرض زرٌّ يردّه ٤٠٩ (معاينةٌ أقدم، خطّةٌ قائمة، خطّةُ Opus تنتظر…)، ويُقال السببُ مكانه.
-      const runBlocked = answerer && !active ? await store.runBlocker(db, examId) : null;
+      //  §4.he (C5) — والحدُّ الشهريّ لغير المسؤول يُقال مكانَ الزرّ كذلك.
+      const runBlocked = answerer && !active ? ((await store.runBlocker(db, examId)) ?? (await cost.costCapBlock(Boolean(s.isAdmin)))) : null;
       //  قيدُ المعتمِد على هذه المعاينة (ملاحظةُ اعتماد العلامة الحمراء) — أوّلُ ما يقرؤه Opus، فيُقال على اللوح.
       const approval = ((await db.execute(sql`SELECT decision_note FROM physio_exam_red_flag_reviews WHERE exam_id = ${examId} AND status = 'approved'
           ORDER BY decided_at DESC NULLS LAST, id DESC LIMIT 1`)) as any).rows?.[0];
@@ -165,6 +174,89 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
       if (req.query?.view === "unassigned") return res.json({ view: "unassigned", rows: await (await import("../physio_plans/assignment")).listUnassignedOpusPlans(null) });
       const view = req.query?.view === "stale" ? "stale" : req.query?.view === "decided" ? "decided" : "pending";
       res.json({ view, rows: await plans.listOpusPlans(view) });
+    } catch (e) { fail(res, e); }
+  });
+
+  // ══ §4.he — كلفةُ Bionic AI والتجربة (للمسؤول وحده) ═════════════════════════════════════════════════
+  const adminOnly = (req: any, res: any) => {
+    if (sess(req).isAdmin) return true;
+    res.status(403).json({ error: "للمسؤول وحده", code: "admin_only" });
+    return false;
+  };
+  app.get("/api/physio/ai-cost", isAuthenticated, async (req: any, res) => {
+    if (!adminOnly(req, res)) return;
+    try {
+      const month = typeof req.query?.month === "string" && /^\d{4}-\d{2}$/.test(req.query.month) ? req.query.month : baghdadMonthOf(new Date());
+      const r = await cost.costReport(month);
+      if (!r) return res.status(400).json({ error: "شهرٌ غير صالح", code: "month_invalid" });
+      res.json(r);
+    } catch (e) { fail(res, e); }
+  });
+  app.put("/api/physio/ai-cost/cap", isAuthenticated, async (req: any, res) => {
+    if (!adminOnly(req, res)) return;
+    try {
+      const before = await cost.monthlyCapUsd();
+      const capUsd = await cost.setMonthlyCapUsd(req.body?.capUsd).catch(() => null);
+      if (capUsd === null) return res.status(400).json({ error: "اكتب حدّاً بالدولار أكبرَ من صفر", code: "cap_invalid" });
+      const { logAudit } = await import("../accounting/ledger");
+      const a = actorOf(req);
+      await logAudit({ entityType: "system_setting", entityId: 0, action: "update", userId: a.userId, userName: a.name, branchId: null,
+        oldValues: { physioAgentMonthlyCapUsd: before }, newValues: { physioAgentMonthlyCapUsd: capUsd }, notes: "الحدُّ الشهريّ لكلفة Bionic AI",
+        ipAddress: a.ip ?? null, userAgent: a.userAgent ?? null });
+      res.json({ capUsd });
+    } catch (e) { fail(res, e); }
+  });
+  const startEval = async (req: any, res: any, examId: number, baseJobId: number | null) => {
+    const exam = await loadExam(db, examId);
+    if (!exam) return res.status(404).json({ error: "المعاينةُ غير موجودة", code: "exam_not_found" });
+    const job = await db.transaction(async (tx) => {
+      await store.lockPatientAgent(tx, exam.patientId);
+      return store.enqueueEvalTx(tx, { examId, baseJobId, actor: actorOf(req) });
+    });
+    nudgeWorkerNow();
+    res.status(202).json({ job: store.jobView(job, null, { approver: true }) });
+  };
+  app.post("/api/physio/opus-jobs/:id/eval", isAuthenticated, async (req: any, res) => {
+    if (!adminOnly(req, res)) return;
+    const id = idOf(req.params.id);
+    if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      const j = await store.getJob(id);
+      if (!j) return res.status(404).json({ error: "الوظيفةُ غير موجودة" });
+      //  وظيفةُ مسوّدة ⟵ على المعاينة التي وُقّعت منها (لا تجربةَ على ما لم يُوقَّع).
+      const examId = j.draftId
+        ? Number(((await db.execute(sql`SELECT signed_exam_id FROM physio_exam_drafts WHERE id = ${j.draftId}`)) as any).rows?.[0]?.signed_exam_id ?? 0)
+        : j.examId;
+      if (!examId) return res.status(409).json({ error: "لم تُوقَّع معاينةُ هذه الوظيفة بعد", code: "no_signed_exam" });
+      await startEval(req, res, examId, j.kind === "eval" ? j.baseJobId : j.id);
+    } catch (e) { fail(res, e); }
+  });
+  app.post("/api/physio/exams/:examId/eval", isAuthenticated, async (req: any, res) => {
+    if (!adminOnly(req, res)) return;
+    const examId = idOf(req.params.examId);
+    if (!examId) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      const base = await store.latestJobOfExam(examId);
+      await startEval(req, res, examId, base?.id ?? null);
+    } catch (e) { fail(res, e); }
+  });
+  app.get("/api/physio/opus-jobs/:id/eval-compare", isAuthenticated, async (req: any, res) => {
+    if (!adminOnly(req, res)) return;
+    const id = idOf(req.params.id);
+    if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      //  تجربةٌ ⟵ تُقارن بأصلها (فرابطُ التجربة من بطاقة المعاينة يعرض الأصلَ وتجاربَه معاً).
+      const j0 = await store.getJob(id);
+      const r = await cost.evalComparison(j0?.kind === "eval" && j0.baseJobId ? j0.baseJobId : id);
+      if (!r) return res.status(404).json({ error: "الوظيفةُ غير موجودة" });
+      //  اسمُ البروتوكول للمقارنة جنباً إلى جنب (النتيجةُ تحمل رقمَه وحده).
+      for (const x of [r.original, ...r.evals]) {
+        const pid = Number(x.outcome?.plan?.protocolId);
+        if (!pid) continue;
+        const p = ((await db.execute(sql`SELECT code, title_ar FROM physio_protocols WHERE id = ${pid}`)) as any).rows?.[0];
+        if (p) Object.assign(x.outcome.plan, { protocolCode: p.code ?? null, protocolTitleAr: p.title_ar ?? null });
+      }
+      res.json(r);
     } catch (e) { fail(res, e); }
   });
 

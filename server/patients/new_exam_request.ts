@@ -234,6 +234,9 @@ export function registerNewExamRequestRoutes(
       const out = await db.transaction(async (tx) => {
         //  **قفلُ المريض أوّلاً** حين يُحوَّل — بترتيب أبواب الإلغاء والإغلاق (٩١٩ ثمّ صفُّ المريض)، لا بعد قفل صفّه بالتعديل.
         let replaced: Awaited<ReturnType<typeof cancelReturnedAndCloseTx>> | null = null;
+        //  §4.he (المراجعة) — وقفلُ وكيل المريض قبل ٩١٩: التحويلُ يُغلق مسوّدةَ معاينة العلاج الطبيعي (`cancelExamRequestTx`)، والترتيبُ الواحد
+        //  القفلُ الاستشاريّ ⟵ ٩١٩ ⟵ صفُّ المريض ⟵ صفُّ المسوّدة.
+        if (openDepartment || replacesRequestId !== null) await (await import("../physio_agent/store")).lockPatientAgent(tx, id);
         if (openDepartment) {
           await tx.execute(sql`SELECT pg_advisory_xact_lock(919, ${id})`);
           //  **ويُعاد الحكمُ بعد القفل** — نقرتان معاً أو قسمان جهازيّان معاً: الثانيةُ تقرأ ما كتبته الأولى فتُردّ بلا كتابة.

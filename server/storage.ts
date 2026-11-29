@@ -35,7 +35,7 @@ import {
   type SurveyQuestion, type InsertSurveyQuestion,
   type SurveyResponse, type InsertSurveyResponse,
   type SurveyAnswer, type InsertSurveyAnswer,
-  medicalExams, medicalExamAddenda, medicalExamRevisions, medicalExamCancellations, physioExamRedFlagReviews, physioAgentJobs, physioPlanVersions,
+  medicalExams, medicalExamAddenda, medicalExamRevisions, medicalExamCancellations, physioExamRedFlagReviews, physioAgentJobs, physioExamDrafts, physioPlanVersions,
   costEntries, patientEvents, patientContacts, patientLinkTokens,
   patientNotificationDeliveries,
   pendingServiceCharges, pendingServiceChargeEvents, patientCodeAliases,
@@ -2762,6 +2762,8 @@ export class DatabaseStorage implements IStorage {
       //  وظائفُ Opus (ترحيل ١٩٩، §4.ha) — مفتاحان إلى المعاينة والمريض، فقبل المعاينات (والخطّةُ تشير إليها بـ`SET NULL`). ووظيفةُ المريض
       //  على معاينته دائماً (الدمجُ ينقلهما معاً)، فسطرٌ واحدٌ بالمريض يكفي.
       await tx.delete(physioAgentJobs).where(eq(physioAgentJobs.patientId, id));
+      //  مسوّداتُ المعاينة (ترحيل ٢٠٢، §4.he) — بعد الوظائف (تشير إليها `draft_id`) وقبل المعاينات (`signed_exam_id`).
+      await tx.delete(physioExamDrafts).where(eq(physioExamDrafts.patientId, id));
       const examRows = await tx.select({ id: medicalExams.id })
         .from(medicalExams)
         .where(eq(medicalExams.patientId, id));
@@ -3356,6 +3358,9 @@ export class DatabaseStorage implements IStorage {
         for (const pid of [sourceId, targetId].sort((a, b) => a - b)) {
           await onPatientGoneTx(tx, pid, "patient_merged", { userId: null, name: "دمج الملفّات" });
         }
+        //  §4.he (ترحيل ٢٠٢) — **مسوّدةُ معاينة المصدر تُغلق** (والقفلان الاستشاريّان أُخذا أعلاه قبل صفّها) — فلا تصطدم بمسوّدة الهدف المفتوحة
+        //  (`uq_ped_open_patient`) حين تُنقل، والهدفُ يبقى على مسوّدته.
+        await (await import("./physio_exam_drafts/store")).closeOpenDraftsTx(tx, sourceId, "patient_merged", { userId: null, name: "دمج الملفّات" });
       }
 
       // ══ **متابعتان حيّتان بلا حلقة لنفس الخدمة — يُرفض الدمج كلُّه** ═════
@@ -3742,6 +3747,8 @@ export class DatabaseStorage implements IStorage {
       await repoint("physioExamRedFlagReviews", physioExamRedFlagReviews, physioExamRedFlagReviews.patientId);
       //  ووظائفُ Opus (ترحيل ١٩٩، §4.ha) تتبع معاينتَها وصاحبَها — ولا نشطةَ بينها بعد الإلغاء أعلاه، فلا يصطدم فهرسُ «وظيفةٌ نشطةٌ واحدة».
       await repoint("physioAgentJobs", physioAgentJobs, physioAgentJobs.patientId);
+      //  ومسوّداتُ المعاينة (ترحيل ٢٠٢، §4.he) تتبع صاحبَها — ومسوّدةُ المصدر المفتوحة أُغلقت أعلاه.
+      await repoint("physioExamDrafts", physioExamDrafts, physioExamDrafts.patientId);
 
       // ── Event log (migration 044) ────────────────────────────────────────
       // Repointing patient_id alone is NOT enough, for two independent reasons.

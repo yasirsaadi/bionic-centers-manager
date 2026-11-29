@@ -351,6 +351,8 @@ async function main() {
     const r = await call("POST", `/api/medical/patients/${pid}/exams`, S.spec, { idempotencyKey: randomUUID(), caseType: "physiotherapy", chiefComplaint: "", clinicalFindings: "", plan: "",
       notes: "ملاحظة الفاحص", diagnosis: "ألم أسفل الظهر المزمن", prescription: { treatments: [{ treatmentType: "تمارين تأهيلية", sessionCount: 12 }] }, assessment: completeExamV2(), ...over });
     if (r.status !== 200) throw new Error(`sign failed ${r.status} ${JSON.stringify(r.json)}`);
+    //  §4.he — تحديثُ المالك: لا وظيفةَ تلقائية — الفاحصُ يطلب الخطّةَ بالزرّ (وردُّه لا يُشترط هنا).
+    await call("POST", `/api/physio/exams/${r.json.id}/opus-plan`, S.spec, {});
     return Number(r.json.id);
   }
   const lib = (over: Record<string, unknown> = {}) => ({
@@ -383,12 +385,14 @@ async function main() {
   try {
     console.log("\n── م. الترحيل ٢٠٠ ──");
     same("M.0 **القيودُ والقادحان والفهرسان**",
-      [(await q(`SELECT conname FROM pg_constraint WHERE conname LIKE 'ck_ppv_%' OR conname IN ('ck_paj_trigger_v2','ck_paj_revise','ck_paj_scope','ck_paj_trig_kind','ck_paj_amend_base','ck_paj_proposal','ck_paj_saved','ck_pp_opus_version','ck_pps_plan_version','ck_paj_trigger') ORDER BY 1`)).length,
+      [(await q(`SELECT conname FROM pg_constraint WHERE conname LIKE 'ck_ppv_%' OR conname IN ('ck_paj_trigger_v3','ck_paj_revise','ck_paj_scope','ck_paj_trig_kind','ck_paj_amend_base','ck_paj_proposal','ck_paj_saved','ck_pp_opus_version','ck_pps_plan_version','ck_paj_trigger') ORDER BY 1`)).length,
         (await q(`SELECT tgname FROM pg_trigger WHERE tgname IN ('trg_ppv_immutable','trg_ppv_nodelete')`)).length,
         (await q(`SELECT indexname FROM pg_indexes WHERE indexname IN ('uq_ppv_plan_version','uq_paj_pending_proposal')`)).length], [15, 2, 2]);
     const { sql: m200 } = await import("./migrations/200_physio_plan_versions");
-    let rerun = ""; try { await pool.query(m200); } catch (e: any) { rerun = String(e?.message ?? e); }
-    same("M.0b إعادةُ الترحيل لا تفعل شيئاً", rerun, "");
+    //  §4.he — ٢٠٢ بعده يُسقط قيدَ المُطلِق الذي يعيده ٢٠٠ (`ck_paj_trigger_v2` ⟵ `ck_paj_trigger_v3`).
+    const { sql: m202 } = await import("./migrations/202_physio_exam_drafts");
+    let rerun = ""; try { await pool.query(m200); await pool.query(m202); } catch (e: any) { rerun = String(e?.message ?? e); }
+    same("M.0b إعادةُ الترحيل لا تفعل شيئاً", [rerun, Number((await q(`SELECT count(*) FROM pg_constraint WHERE conname = 'ck_paj_trigger_v2'`))[0].count)], ["", 0]);
 
     console.log("\n── أ. «أعِده إلى Bionic AI» قبل الاعتماد ──");
     const pA = await patient("علي حسين");

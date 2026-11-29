@@ -48,6 +48,9 @@ export async function returnImplicitPhysioExam(params: {
   const reason = typeof params.reason === "string" ? params.reason.trim() : "";
   if (!reason) throw fail("اكتب سبب الإرجاع — ما الذي يصحّحه الاستعلامات؟", 400, "reason_required");
   return await db.transaction(async (tx) => {
+    //  §4.he (المراجعة) — **قفلُ وكيل المريض قبل ٩١٩ وصفِّ المريض**: الترتيبُ الواحد (التوقيعُ والتنقيحُ والسلّة) — فأبوابُ المسوّدة
+    //  (القفلُ الاستشاريّ ⟵ صفُّ المسوّدة ⟵ إدراجُ وظيفةٍ بـ`FOR KEY SHARE` على المريض) لا تتبادل الانتظارَ مع إغلاق المسوّدة هنا.
+    await (await import("../physio_agent/store")).lockPatientAgent(tx, params.patientId);
     await tx.execute(sql`SELECT pg_advisory_xact_lock(919, ${params.patientId})`);
     const [p] = await rows(tx, sql`SELECT id, branch_id, deleted_at FROM patients WHERE id = ${params.patientId} FOR UPDATE`);
     if (!p) throw fail("المريض غير موجود", 404, "patient_missing");
@@ -88,6 +91,8 @@ export async function returnImplicitPhysioExam(params: {
       ipAddress: params.ipAddress ?? null, userAgent: params.userAgent ?? null,
       notes: `إرجاع طلب معاينة كاملة إلى الاستعلامات — مريض #${params.patientId} (علاج طبيعي، بلا طلبٍ سابق) · ${reason}`,
     });
+    //  §4.he — أُرجع للاستعلامات ⟵ مسوّدةُ المعاينة المفتوحة تُغلق (لا ينتظر المريضُ معاينةً بعد).
+    await (await import("../physio_exam_drafts/store")).closeOpenDraftsTx(tx, params.patientId, "draft_closed", { userId: params.actor.userId, name: params.actor.userName });
     return { requestId, patientId: params.patientId, branchId };
   });
 }
@@ -122,6 +127,9 @@ export async function cancelReturnedRequestTx(tx: Executor, params: {
     throw fail("الطلب المُرجَع ليس لهذا المريض", 400, "request_other_patient");
   }
   //  **بترتيب الأقفال القائم**: المريضُ (٩١٩ ثمّ صفُّه) قبل الطلب.
+  //  §4.he (المراجعة) — **قفلُ وكيل المريض قبل ٩١٩ وصفِّ المريض**: الترتيبُ الواحد (التوقيعُ والتنقيحُ والسلّة) — فأبوابُ المسوّدة
+  //  (القفلُ الاستشاريّ ⟵ صفُّ المسوّدة ⟵ إدراجُ وظيفةٍ بـ`FOR KEY SHARE` على المريض) لا تتبادل الانتظارَ مع إغلاق المسوّدة هنا.
+  await (await import("../physio_agent/store")).lockPatientAgent(tx, patientId);
   await tx.execute(sql`SELECT pg_advisory_xact_lock(919, ${patientId})`);
   const [p] = await rows(tx, sql`SELECT id, deleted_at FROM patients WHERE id = ${patientId} FOR UPDATE`);
   if (!p) throw fail("المريض غير موجود", 404, "patient_missing");

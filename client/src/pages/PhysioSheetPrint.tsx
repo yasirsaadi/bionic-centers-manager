@@ -25,6 +25,7 @@ import {
   type PhysioSheetVisit,
 } from "@shared/physio_sheet_view";
 import { formatDateIraq, formatTimeIraq } from "@/lib/utils";
+import { AiAssistedBadge } from "@/components/physio/AiAssistedBadge";
 import {
   V2_CORE_FIELDS, V2_DEVICE_NAMES, examV2Acuity, examV2Ctx, examV2ValueText, fieldApplies, fieldRequired, forbiddenDevices, isExamV2, moduleFieldsOf, moduleOf,
   redFlagQuestionsFor, redFlagsOf, RED_FLAG_URGENCY_AR, PT_FORM_CODE_V2, PT_FORM_VERSION_V2,
@@ -455,7 +456,9 @@ function ExamV3Print({ a, diagnosis, examiner, signedAt }: { a: PhysioExamV2; di
   return (
     <div className="pa" dir="rtl" data-testid="psp-v3">
       <div className="pa-title">معاينة العلاج الطبيعي — التشخيص وورقة السلامة <span className="pa-sub" dir="ltr">{assessmentFormLabel(a)}</span>
-        <span className="pa-sub"> — {examiner}{signedAt ? ` — ${formatDateIraq(signedAt)} ${formatTimeIraq(signedAt)}` : ""}</span></div>
+        <span className="pa-sub"> — {examiner}{signedAt ? ` — ${formatDateIraq(signedAt)} ${formatTimeIraq(signedAt)}` : ""}</span>
+        {/*  §4.he — وسمُ Bionic AI على الورقة المطبوعة كما على البطاقة. */}
+        <AiAssistedBadge assessment={a} print className="ms-2 align-middle" testId="psp-ai-tag" /></div>
       <table className="pa-t pa-rtl"><tbody>
         <tr><th colSpan={2}>التشخيص والشكوى</th></tr>
         <tr><td colSpan={2} dir="auto" style={{ whiteSpace: "pre-wrap" }} data-testid="psp-v3-diagnosis">{diagnosis || <span className="pa-blank">—</span>}</td></tr>

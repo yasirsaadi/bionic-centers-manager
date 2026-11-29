@@ -516,7 +516,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
   });
 
   // ══ خطّةُ Opus بعد الاعتماد وقبله — المرحلةُ الثالثة (ترحيل ٢٠٠، §4.hb) ═════════════════════════════
-  const vActor = (req: any, s: any) => ({ userId: s.userId ?? null, name: s.displayName ?? null, ip: req.ip ?? null, userAgent: req.get("user-agent") ?? null });
+  const vActor = (req: any, s: any) => ({ userId: s.userId ?? null, name: s.displayName ?? null, ip: req.ip ?? null, userAgent: req.get("user-agent") ?? null, isAdmin: Boolean(s.isAdmin) });
   const sendRefused = (res: any, r: versions.Refused) => res.status(r.status).json({ error: r.error, code: r.code, ...(r.extra ?? {}) });
   const approverOnly = (res: any, s: any) => {
     if (canApproveProtocols(s)) return true;
