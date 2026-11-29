@@ -80,6 +80,7 @@ import { registerPhysioPlanRoutes } from "./physio_plans/routes";
 import { registerPhysioExamReviewRoutes } from "./physio_exam_reviews/routes";
 import { registerPhysioAgentRoutes } from "./physio_agent/routes";
 import { registerPhysioExamDraftRoutes } from "./physio_exam_drafts/routes";
+import { registerPhysioAiAccessRoutes } from "./physio_ai_access/routes";
 import { physioOfferingBranchIds } from "./physio_plans/store";
 import { createDocumentWithFile, getDocument, getDocumentFile, ALLOWED_MIME as DOCUMENT_MIME, MAX_BYTES as MAX_DOCUMENT_BYTES } from "./documents/files";
 import { ownerDrawingsForPeriod } from "./cash_book/store";
@@ -375,6 +376,8 @@ function buildStoredPermissions(systemUser: SystemUser) {
     canRequestRefund: !isAdminRow && Boolean(systemUser.canRequestRefund),
     //  «ملخص مرضى اليوم» (ترحيل ١٩٧، §4.gy) — مفتاحٌ مخزَّن يشعله المالكُ لموظّفٍ بعينه، لا يمنحه دور؛ والمسؤولُ بسلطته.
     canViewTodaySummary: isAdminRow || Boolean(systemUser.canViewTodaySummary),
+    //  «استخدام Bionic AI بلا اعتماد» (ترحيل ٢٠٤، §4.hf) — مفتاحٌ مخزَّن يشعله المالكُ لموظّفٍ بعينه، لا يمنحه دور؛ والمسؤولُ بسلطته.
+    canUseBionicAi: isAdminRow || Boolean(systemUser.canUseBionicAi),
   };
 }
 
@@ -1482,7 +1485,7 @@ export async function registerRoutes(
           userData.canApproveDiscount === true || userData.canApproveDiscount === "true";
       }
       // عَلَما العلاج الطبيعي (ترحيل ١٠٤) و«زيارات أقدم من ٣ أيام» (ترحيل ١٨٧) و«طلب سحب من القاصات» (ترحيل ١٨٩) — نفسُ التطبيع.
-      for (const k of ["canSupervisePhysio", "canDryNeedle", "canBackdateVisits", "canRequestReserveWithdrawal", "canRequestRefund", "canViewTodaySummary"] as const) {
+      for (const k of ["canSupervisePhysio", "canDryNeedle", "canBackdateVisits", "canRequestReserveWithdrawal", "canRequestRefund", "canViewTodaySummary", "canUseBionicAi"] as const) {
         if (userData[k] !== undefined) userData[k] = userData[k] === true || userData[k] === "true";
       }
       if (userData.medicalSpecialties !== undefined) {
@@ -1645,7 +1648,7 @@ export async function registerRoutes(
           userData.canApproveDiscount === true || userData.canApproveDiscount === "true";
       }
       // عَلَما العلاج الطبيعي (ترحيل ١٠٤) و«زيارات أقدم من ٣ أيام» (ترحيل ١٨٧) و«طلب سحب من القاصات» (ترحيل ١٨٩) — نفسُ التطبيع.
-      for (const k of ["canSupervisePhysio", "canDryNeedle", "canBackdateVisits", "canRequestReserveWithdrawal", "canRequestRefund", "canViewTodaySummary"] as const) {
+      for (const k of ["canSupervisePhysio", "canDryNeedle", "canBackdateVisits", "canRequestReserveWithdrawal", "canRequestRefund", "canViewTodaySummary", "canUseBionicAi"] as const) {
         if (userData[k] !== undefined) userData[k] = userData[k] === true || userData[k] === "true";
       }
       if (userData.medicalSpecialties !== undefined) {
@@ -9284,6 +9287,8 @@ export async function registerRoutes(
   registerPhysioAgentRoutes(app, isAuthenticated);
   //  §4.he — مسوّدةُ معاينة العلاج الطبيعي وBionic AI داخل الاستمارة.
   registerPhysioExamDraftRoutes(app, isAuthenticated);
+  //  §4.hf (ترحيل ٢٠٤) — طلبُ استعمال Bionic AI من المسؤول العام.
+  registerPhysioAiAccessRoutes(app, isAuthenticated);
   registerAdminReversalRoutes(app, isAuthenticated);
   registerPaymentCorrectionRoutes(app, isAuthenticated);
   //  المراجعةُ اليومية: سردٌ إشرافيٌّ للقراءة فقط فوق الجداول أعلاه —

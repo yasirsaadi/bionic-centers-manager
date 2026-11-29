@@ -76,7 +76,10 @@ export function registerPhysioExamReviewRoutes(app: Express, isAuthenticated: an
       const { unassignedOpusCount, pendingSubstituteCount } = await import("../physio_plans/assignment");
       const opusUnassigned = await unassignedOpusCount();
       const substitutes = await pendingSubstituteCount();
-      res.json({ count: redFlags + opusPlans + opusProposals + opusUnassigned + substitutes, redFlags, opusPlans, opusProposals, opusUnassigned, substitutes,
+      //  §4.hf — وطلباتُ استعمال Bionic AI للمسؤول العام وحده (لا تُحسب للمشرف العام ولا تُعرض له).
+      const aiAccess = sess(req).isAdmin ? await (await import("../physio_ai_access/store")).pendingRequestCount() : null;
+      res.json({ count: redFlags + opusPlans + opusProposals + opusUnassigned + substitutes + (aiAccess ?? 0), redFlags, opusPlans, opusProposals, opusUnassigned, substitutes,
+        ...(aiAccess !== null ? { aiAccess } : {}),
         opusStale: await staleOpusCount() });
     } catch (e) { fail(res, e); }
   });

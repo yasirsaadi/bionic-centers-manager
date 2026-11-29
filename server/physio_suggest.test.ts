@@ -95,6 +95,9 @@ async function main() {
                   ($7, 'sg-rec', 'x', 'استقبال', 'reception', $9, $10::jsonb, true, false),
                   ($8, 'sg-spec2', 'x', 'أخصائيّ الفرع الآخر', 'physio_specialist', $11, $12::jsonb, true, false)`,
     [ADMIN, SUP, SPEC, TECH, DOC, MGR, REC, SPEC2, B1, JSON.stringify([B1]), B2, JSON.stringify([B2])]);
+  //  §4.hf — «اقترح خطّة» نداءٌ لـ Bionic AI: للمسؤول وحامل «استخدام Bionic AI بلا اعتماد» وحدهما. الحزمةُ تختبر الاقتراحَ لا الإذن، فمستخدموها
+  //  يحملونه (والصلاحيةُ القديمة `canSuggestPlans` تحكم قبله كما كانت)؛ وردُّ مَن لا يحمله في `test:physio-ai-access`.
+  await q(`UPDATE system_users SET can_use_bionic_ai = true WHERE id = ANY($1::int[])`, [[SUP, SPEC, TECH, DOC, MGR, REC, SPEC2]]);
   const who = (userId: number, role: string, branchId: number, isAdmin = false) => hdr({ userId, displayName: String(userId), role, branchId, isAdmin, permissions: {} });
   const S = {
     admin: who(ADMIN, "admin", B1, true), sup: who(SUP, "branch_manager", B1), spec: who(SPEC, "physio_specialist", B1),

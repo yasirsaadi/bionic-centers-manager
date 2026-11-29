@@ -61,6 +61,9 @@ export const STAFF_EVENTS: readonly StaffEventDef[] = [
   //  §4.hc (ترحيل ٢٠١) — طلبُ بديلٍ لمُسنَدٍ غائب: للمعتمِد؛ وقرارُه وإنهاؤه للمُسنَد ولصاحب الطلب وللبديل.
   { key: "physio_substitute_pending", label: "طلبُ بديلٍ لمعالجٍ غائب في خطط Bionic AI ينتظر الاعتماد", group: "العلاج الطبيعي", scope: "global" },
   { key: "physio_substitute_decided", label: "قرارُ طلب البديل وإنهاؤه — للمُسنَد ولصاحب الطلب وللبديل", group: "العلاج الطبيعي", scope: "targeted" },
+  //  §4.hf (ترحيل ٢٠٤) — طلبُ استعمال Bionic AI لمعاينة: للمسؤول العام وحده؛ وقرارُه لصاحب الطلب.
+  { key: "physio_ai_access_pending", label: "طلبُ استعمال Bionic AI لمعاينةٍ ينتظر اعتمادك", group: "العلاج الطبيعي", scope: "global" },
+  { key: "physio_ai_access_decided", label: "قرارُ طلبه لاستعمال Bionic AI — اعتُمد أو رُفض", group: "العلاج الطبيعي", scope: "targeted" },
 ] as const;
 
 export const STAFF_EVENT_KEYS: readonly string[] = STAFF_EVENTS.map((e) => e.key);
@@ -93,13 +96,15 @@ export interface StaffEligibilityUser {
 
 const DOCTOR_EVENTS = ["exam_request"];
 //  والطبيبُ قد يكتب معاينةَ العلاج الطبيعي **باختصاصه** — فقرارُ علامتها الحمراء له وحده، لا لطبيب الأطراف (§4.gz).
-const PHYSIO_DOCTOR_EVENTS = ["physio_exam_red_flag_decided", "physio_opus_questions", "physio_opus_plan_versioned"];
+const PHYSIO_DOCTOR_EVENTS = ["physio_exam_red_flag_decided", "physio_opus_questions", "physio_opus_plan_versioned", "physio_ai_access_decided"];
 const specialtiesOf = (u: StaffEligibilityUser): string[] =>
   Array.isArray(u.medicalSpecialties) ? u.medicalSpecialties.map(String) : [];
 const EXPERT_EVENTS = ["order_assigned", "order_reassigned", "expert_due_digest"];
 const FRONT_DESK_EVENTS = ["returned_from_doctor", "awaiting_decision", "ready_for_fitting", "delivered", "followups_digest", "installment_due"];
 const MANAGER_EVENTS = ["order_hold_rework", "evening_summary"];
-const ADMIN_ONLY_EVENTS = ["payment_received", "payment_correction_pending", "money_correction_pending", "reserve_withdrawal_pending", "refund_request_pending", "hospital_delivery_pending", "ai_suggestion"];
+const ADMIN_ONLY_EVENTS = ["payment_received", "payment_correction_pending", "money_correction_pending", "reserve_withdrawal_pending", "refund_request_pending", "hospital_delivery_pending", "ai_suggestion",
+  //  §4.hf — يعتمده المسؤولُ العام وحده (لا المشرفُ العام).
+  "physio_ai_access_pending"];
 //  قرارُ طلب السحب (§4.fy) — لمَن يكتب دفترَ القاصة (المحاسبُ ومديرُ الفرع)، وهو وحده يطلب.
 const CASH_BOOK_EVENTS = ["reserve_withdrawal_decided", "hospital_delivery_decided"];
 //  قرارُ طلب الاسترجاع (§4.fz) — لمن يقف أمام المريض (الاستقبالُ ومديرُ الفرع والمحاسب)؛ وحاملُ المفتاح يصله ولو كان دورُه غيرَها.
@@ -114,7 +119,9 @@ export const REQUESTER_REPLY_EVENTS: readonly string[] = ["reserve_withdrawal_de
   //  «خطّتُه اعتُمدت» لكاتبها — وكاتبُ خطّة Opus هو الفاحص، وقد يكون طبيباً باختصاص العلاج الطبيعي لا أخصائيّاً (§4.ha).
   "physio_exam_red_flag_decided", "physio_opus_questions", "physio_plan_decided",
   //  §4.hc — قرارُ طلب البديل لصاحبه وللمُسنَد وللبديل.
-  "physio_substitute_decided"];
+  "physio_substitute_decided",
+  //  §4.hf — قرارُ طلب استعمال Bionic AI لصاحبه.
+  "physio_ai_access_decided"];
 
 /** هل يُرسَل النوعُ لهذا الموظّف؟ — بالدور، أو ردّاً موجَّهاً على طلبه. */
 export function staffEventDeliverable(u: StaffEligibilityUser, event: string, targeted: boolean): boolean {
@@ -123,7 +130,7 @@ export function staffEventDeliverable(u: StaffEligibilityUser, event: string, ta
 }
 const PHYSIO_APPROVER_EVENTS = ["physio_plan_pending", "physio_exam_red_flag_pending", "physio_opus_plan_ready", "physio_opus_plan_versioned", "physio_substitute_pending"];
 const PHYSIO_WRITER_EVENTS = ["physio_plan_decided", "physio_session_note", "physio_assessment_due", "physio_exam_red_flag_decided", "physio_opus_questions",
-  "physio_opus_plan_versioned"];
+  "physio_opus_plan_versioned", "physio_ai_access_decided"];
 const PHYSIO_EXECUTOR_EVENTS = ["physio_plan_assigned", "physio_opus_plan_versioned", "physio_substitute_decided"];
 
 export function eligibleStaffEvents(u: StaffEligibilityUser): string[] {

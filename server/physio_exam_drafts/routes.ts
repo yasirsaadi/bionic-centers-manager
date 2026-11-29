@@ -22,6 +22,7 @@ import { agentEnabled } from "../physio_agent/model";
 import { jobView, type Actor } from "../physio_agent/store";
 import { costCapBlock } from "../physio_agent/cost";
 import * as drafts from "./store";
+import { aiContinuesJob, aiDirect, aiUseAuthTx, aiUseVerdict, requestView } from "../physio_ai_access/store";
 
 export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any) {
   const sess = (req: any) => getSession(req) ?? ({} as any);
@@ -66,6 +67,12 @@ export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any
       canEdit: Boolean(d && d.status === "open"),
       canDiscard: Boolean(d && d.status === "open" && (await mayDiscard(req)(d))),
       canCancelJob: Boolean(job && isActiveJobStatus(job.status)),
+      //  §4.hf — حكمُ السائل على Bionic AI لهذه المسوّدة: الزرُّ يفتح القسمَ مباشرةً (`direct` · `approved`) أو يطلب الاعتماد أو يقول حالَ الطلب.
+      aiAccess: d
+        ? await (async () => { const v = await aiUseVerdict(db, sess(req), { patientId: d.patientId, draftId: d.id });
+            //  `continues` — وظيفتُه النشطة باعتماده تكمل بأجوبته («أكمل») بلا طلبٍ جديد؛ والاعتمادُ لاستعمالٍ واحد فبدءُ وظيفةٍ أخرى يحتاج طلباً.
+            return { verdict: v.verdict, request: requestView(v.request), continues: await aiContinuesJob(db, sess(req), job) }; })()
+        : { verdict: aiDirect(sess(req)) ? "direct" : "needs_approval", request: null, continues: false },
     };
   }
 
@@ -127,7 +134,7 @@ export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any
     const id = idOf(req.params.id);
     if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
     try {
-      const job = await drafts.enqueueDraftJob(id, req.body?.baseVersion, actorOf(req), mayEdit(req));
+      const job = await drafts.enqueueDraftJob(id, req.body?.baseVersion, actorOf(req), mayEdit(req), (tx, t, resume) => aiUseAuthTx(tx, sess(req), t, { resume }));
       res.status(202).json({ job: jobView(job, null, { approver: canApproveProtocols(sess(req)) }) });
     } catch (e) { fail(res, e); }
   });
@@ -136,7 +143,7 @@ export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any
     const id = idOf(req.params.id);
     if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
     try {
-      const job = await drafts.continueDraftJob(id, req.body ?? {}, actorOf(req), mayEdit(req));
+      const job = await drafts.continueDraftJob(id, req.body ?? {}, actorOf(req), mayEdit(req), (tx, t, resume) => aiUseAuthTx(tx, sess(req), t, { resume }));
       res.status(202).json({ job: jobView(job, null, { approver: canApproveProtocols(sess(req)) }) });
     } catch (e) { fail(res, e); }
   });

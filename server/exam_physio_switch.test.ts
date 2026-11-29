@@ -8,6 +8,7 @@
 // كان بين الجهازين وحدهما). وقرارُ المالك: قرارُ الطبيب أهمّ، ويُلغى قسمُ
 // الموظّف.
 
+import { emptyExamV3 } from "@shared/physio_exam_v2";
 import express from "express";
 import { createServer } from "http";
 import crypto from "crypto";
@@ -246,11 +247,12 @@ async function main() {
     const g = await mkPatient("ز-تنقيح", "medical_support");
     const exg = await signExam(g, "medical_support");
     same("ز.١ (الإعداد: معاينةُ مسندٍ على قسم المساند)", await examCaseType(Number(exg.body?.id)), "medical_support");
-    //  **وتبديلُ معاينةٍ إلى العلاج الطبيعي معاينةُ علاجٍ طبيعيّ جديدة** — بإلزامها (§4.gz، مراجعةُ المرحلة الأولى).
+    //  **وتبديلُ معاينةٍ إلى العلاج الطبيعي معاينةُ علاجٍ طبيعيّ جديدة** — بقاعدة التوقيع (§4.gz، مراجعةُ المرحلة الأولى). ومنذ §4.hf (قرارُ المالك
+    //  ٢٠٢٦-١١-٢٩ «أ») قاعدةُ التوقيع بلا Bionic AI الأولى بلا إلزام — فالإلزامُ يُختبر هنا بالثالثة ناقصةً (قسمُ Bionic AI) لا بغياب الاستمارة.
     const revBare = await http("PATCH", `/api/medical/exams/${exg.body?.id}`, S.doc, {
-      caseType: "physiotherapy", diagnosis: "علاج طبيعي بعد الفحص", prescription: {},
+      caseType: "physiotherapy", diagnosis: "علاج طبيعي بعد الفحص", prescription: {}, assessment: emptyExamV3(),
     });
-    same("ز.٢أ **وبلا الاستمارة الإلزامية ⟵ ٤٠٠** والمعاينةُ على قسمها كما كانت",
+    same("ز.٢أ **وبالثالثة ناقصةً ⟵ ٤٠٠** والمعاينةُ على قسمها كما كانت",
       [revBare.status, revBare.body?.code, await examCaseType(Number(exg.body?.id))], [400, "assessment_incomplete", "medical_support"]);
     const rev = await http("PATCH", `/api/medical/exams/${exg.body?.id}`, S.doc, {
       caseType: "physiotherapy", diagnosis: "علاج طبيعي بعد الفحص", prescription: {}, assessment: completeExamV2(),

@@ -740,7 +740,10 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
       //  «تاريخ بداية الإصابة» هو «تاريخ الإصابة» نفسُه — يُختَم نصُّه يومَ الحفظ (بعد تعديل الفاحص له إن عدّله).
       //  §4.he — **وسمُ Bionic AI** (`aiAssisted`) لمعاينة الإصدار الثالث يُختم من وظائف المسوّدة وحدها (لا يُقبل من العميل: `parseExamV2` يُسقطه):
       //  طُلب Bionic AI في الاستمارة ⟵ `true` «بمساعدة Bionic AI»، وإلّا (أو صفحةٌ بلا مسوّدة) ⟵ `false` «لم يستخدم المساعد الذكي». ويُعاد فحصُه تحت القفل.
-      const aiAssisted = isExamV2(assessPrep.value) && examRuleset(assessPrep.value) === "v3" ? (draft ? await draftHasAgentJob(draft.id) : false) : null;
+      //  §4.hf — **والأولى (بلا Bionic AI) تُختم `false`** «لم يستخدم المساعد الذكي»؛ ومسوّدةٌ عليها وظيفةٌ لا تُوقَّع بالأولى (٤٠٩ `draft_ai_changed` تحت القفل).
+      const aiAssisted = isExamV2(assessPrep.value)
+        ? (examRuleset(assessPrep.value) === "v3" ? (draft ? await draftHasAgentJob(draft.id) : false) : null)
+        : (assessPrep.value || draft) ? false : null;
       const assessment = assessPrep.value
         ? { ...assessPrep.value, onsetAtSigning: await physioOnsetAtSigning(patientId, sheetPrep.prepared), ...(aiAssisted === null ? {} : { aiAssisted }) }
         : null;
@@ -931,7 +934,9 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
               await lockPatientAgent(tx, patientId);
               //  طُلب Bionic AI في المسوّدة بين قراءة الوسم وهذا القفل ⟵ الوسمُ تغيّر: يُعاد التوقيعُ (لا معاينةَ بوسمٍ خاطئ).
               if (draft && aiAssisted !== null && (await draftHasAgentJob(draft.id, tx)) !== aiAssisted) {
-                throw new DraftSignError(409, "بدأ Bionic AI في هذه الاستمارة للتوّ — راجعها ثمّ وقّع", "draft_ai_changed");
+                //  §4.hf — مسوّدةٌ عمل عليها Bionic AI لا تُوقَّع بالاستمارة الأولى (بلا ورقة السلامة): قسمُه لا يُغلق بعد وظيفة.
+                throw new DraftSignError(409, isExamV2(assessPrep.value) ? "بدأ Bionic AI في هذه الاستمارة للتوّ — راجعها ثمّ وقّع"
+                  : "عمل Bionic AI على هذه المعاينة — وقّعها بقسم Bionic AI وورقة السلامة", "draft_ai_changed");
               }
             },
             after: async (tx, row) => {

@@ -12,7 +12,7 @@ import { GovernorateSelect, InjuryDateField } from "@/components/intake/IntakeFi
 import { IntakeSheetHeader, LockedCell, SheetBand, SheetPair, SheetRow, SheetTable, cellInput } from "@/components/intake/IntakeSheetFrame";
 import { InitialAssessmentSheet } from "@/components/physio/InitialAssessmentSheet";
 import { ExamV2Form } from "@/components/physio/ExamV2Form";
-import { anyAssessmentGapsText, assessmentFormLabel, examRuleset, isExamV2 } from "@shared/physio_exam_v2";
+import { anyAssessmentGapsText, assessmentFormLabel, examRuleset, initialHideFor, isExamV2 } from "@shared/physio_exam_v2";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { PRIOR_CENTER_HISTORY_LABEL } from "@shared/service_path";
@@ -28,7 +28,7 @@ const dmy = (iso: string) => (iso ? iso.slice(0, 10).split("-").reverse().join("
 
 export function PhysioExamSheetForm({
   branchName, registeredAt, sheet, onSheet, rx, onRx, diagnosis, onDiagnosis, notes, onNotes, onRedFlagsBulkNo,
-  assessment, onAssessment, lang, onLang, missing, assessMissing, today, prefilled = [], asked = [],
+  assessment, onAssessment, lang, onLang, missing, assessMissing, today, prefilled = [], asked = [], aiSeparate = false,
 }: {
   branchName: string | null;
   registeredAt: string | null;
@@ -56,13 +56,17 @@ export function PhysioExamSheetForm({
   onRedFlagsBulkNo?: (stillAccurate?: boolean) => void;
   /** §4.he — ما سأل عنه Bionic AI ويُجاب في الاستمارة. */
   asked?: string[];
+  /** §4.hf — **معاينةٌ جديدة فُتح لها قسمُ Bionic AI**: الاستمارةُ هنا بهيئتها القديمة كاملةً (الأولى)، وورقةُ السلامة في القسم تحتها لا هنا. */
+  aiSeparate?: boolean;
 }) {
   const miss = (k: string) => missing.includes(k);
   //  **الثانيةُ إلزامية** (§4.gz): الناقصُ يمنع الحفظ ويُسمّى؛ والأولى (معاينةٌ قديمة تُنقَّح) تنبيهٌ كما كانت.
-  const v2 = isExamV2(assessment);
+  //  §4.hf — قسمُ Bionic AI مفتوحٌ تحت الاستمارة ⟵ هنا الأولى كما كانت (بلا بطاقة السلامة ولا الطيّ)، والإلزامُ في القسم وحده.
+  const v2 = isExamV2(assessment) && !aiSeparate;
   //  §4.hd — الثالثة: أقسامُ التقييم الأوّليّ (القوّةُ والتشنّجُ والوظيفة) اختياريةٌ مطويّة.
   const v3 = v2 && examRuleset(assessment) === "v3";
-  const gapsText = anyAssessmentGapsText(assessment, diagnosis);
+  //  §4.hf (المراجعة) — قسمُ Bionic AI مفتوح ⟵ رسالةٌ واحدة: إلزاميُّه يُقال في القسم نفسِه (والإحساسُ منه)، فلا تنبيهَ أصفر هنا يقول «تُحفظ بدونها».
+  const gapsText = aiSeparate ? null : anyAssessmentGapsText(assessment, diagnosis);
   const set = <K extends keyof ExamSheetValues>(k: K, v: ExamSheetValues[K]) => onSheet({ ...sheet, [k]: v });
   const onset = sheet.injuryDate ? sheet.injuryDate.slice(0, 10) : sheet.injuryDateStatus;
   //  §4.hd (المراجعة) — المطويُّ ينفتح حين يقع فيه ناقصٌ أو قيمةٌ غيرُ صالحة (فلا يختبئ الخطأ تحت طيّ).
@@ -72,7 +76,7 @@ export function PhysioExamSheetForm({
   const [initialOpen, setInitialOpen] = useState(false);
   useEffect(() => { if (receptionMissing) setReceptionOpen(true); }, [receptionMissing]);
   useEffect(() => { if (initialMissing) setInitialOpen(true); }, [initialMissing]);
-  const examBand = isExamV2(assessment) ? (
+  const examBand = v2 ? (
     <>
       <div className="bg-[#9dc3e6] border-b border-slate-700 px-2 py-1.5 text-center font-bold text-slate-900" data-testid="pt-v2-band">
         {v3 ? "معاينة العلاج الطبيعي — التشخيص وورقة السلامة" : "معاينة العلاج الطبيعي الإلزامية"}
@@ -171,7 +175,7 @@ export function PhysioExamSheetForm({
         </div>
       </div>
       <InitialAssessmentSheet value={assessment} onChange={onAssessment} lang={lang} onset={onset || null} missing={assessMissing}
-        hide={v2 ? ["na", "onset", "surgery", "painScale", "sensation"] : []} />
+        hide={aiSeparate ? [] : initialHideFor(assessment)} />
     </>
   );
 

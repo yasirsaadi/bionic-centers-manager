@@ -2091,6 +2091,8 @@ export const systemUsers = pgTable("system_users", {
   canBackdateVisits: boolean("can_backdate_visits").notNull().default(false),
   //  «ملخص مرضى اليوم» (ترحيل ١٩٧، §4.gy) — المالكُ يشعله لموظّفٍ بعينه، لا يمنحه دور.
   canViewTodaySummary: boolean("can_view_today_summary").notNull().default(false),
+  //  «استخدام Bionic AI بلا اعتماد» (ترحيل ٢٠٤، §4.hf) — يشعله المسؤولُ لموظّفٍ بعينه؛ وبلاه يطلب اعتمادَ المسؤول لكلّ معاينة. لا يمنحه دور.
+  canUseBionicAi: boolean("can_use_bionic_ai").notNull().default(false),
   /** «طلب سحب من القاصات» (ترحيل ١٨٩، §4.fy) — يطلب السحبَ من قاصة المواد أو قاصة الرواتب والإيجار، ولا يُنفَّذ حتى يعتمده المسؤول. لا يمنحه دور. */
   canRequestReserveWithdrawal: boolean("can_request_reserve_withdrawal").notNull().default(false),
   canRequestRefund: boolean("can_request_refund").notNull().default(false),
@@ -3504,6 +3506,9 @@ export const physioAgentJobs = pgTable("physio_agent_jobs", {
   examId: integer("exam_id").references(() => medicalExams.id),
   draftId: integer("draft_id").references((): AnyPgColumn => physioExamDrafts.id),
   subjectSnapshot: jsonb("subject_snapshot").$type<Record<string, any>>(),
+  //  ترحيل ٢٠٤ (§4.hf) — مَن أذن لها (مباشرٌ أو طلبٌ معتمَد).
+  aiAuthUserId: integer("ai_auth_user_id"),
+  aiAuthRequestId: integer("ai_auth_request_id"),
   //  ترحيل ٢٠٢ (C4) — ما استهلكه كلُّ دورٍ بعد كلّ جولة، ومجموعُه بالدولار (`shared/ai_pricing.ts`). فارغٌ لما سبقه.
   costUsage: jsonb("cost_usage").$type<Record<string, any>>(),
   costUsd: numeric("cost_usd", { precision: 12, scale: 6 }),
@@ -3578,6 +3583,32 @@ export const physioExamDrafts = pgTable("physio_exam_drafts", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("ix_ped_patient").on(t.patientId, t.id)]);
 export type PhysioExamDraft = typeof physioExamDrafts.$inferSelect;
+
+// ══ طلبُ استعمال Bionic AI من المسؤول (ترحيل ٢٠٤، §4.hf) — لمسوّدةٍ أو لمعاينةٍ (لا الاثنين)، وطلبٌ معلَّقٌ واحد لكلّ هدف، والقيودُ CHECK في الترحيل وحده ══
+export const physioAiAccessRequests = pgTable("physio_ai_access_requests", {
+  id: serial("id").primaryKey(),
+  patientId: integer("patient_id").notNull().references(() => patients.id),
+  draftId: integer("draft_id").references(() => physioExamDrafts.id),
+  examId: integer("exam_id").references(() => medicalExams.id),
+  branchId: integer("branch_id").references(() => branches.id),
+  requestedBy: integer("requested_by").notNull().references(() => systemUsers.id),
+  requestedByName: text("requested_by_name").notNull(),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+  note: text("note"),
+  status: text("status").notNull().default("pending"),
+  decidedBy: integer("decided_by").references(() => systemUsers.id),
+  decidedByName: text("decided_by_name"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  decisionNote: text("decision_note"),
+  lapseReason: text("lapse_reason"),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+}, (t) => [
+  uniqueIndex("uq_paar_pending_draft").on(t.draftId).where(sql`status = 'pending' AND draft_id IS NOT NULL`),
+  uniqueIndex("uq_paar_pending_exam").on(t.examId).where(sql`status = 'pending' AND exam_id IS NOT NULL`),
+  index("ix_paar_status").on(t.status, t.requestedAt),
+  index("ix_paar_patient").on(t.patientId, t.id),
+]);
+export type PhysioAiAccessRequest = typeof physioAiAccessRequests.$inferSelect;
 
 /**
  * **نسخُ خطّة Opus المرقّمة** (ترحيل ٢٠٠، §4.hb — قرارُ المالك ٦): لقطةٌ كاملة لا تتغيّر لكلّ حفظ (الاعتمادُ ثمّ كلُّ تعديلٍ مباشر أو تعديلٍ من Opus)،

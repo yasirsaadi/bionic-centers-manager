@@ -35,7 +35,7 @@ import {
   type SurveyQuestion, type InsertSurveyQuestion,
   type SurveyResponse, type InsertSurveyResponse,
   type SurveyAnswer, type InsertSurveyAnswer,
-  medicalExams, medicalExamAddenda, medicalExamRevisions, medicalExamCancellations, physioExamRedFlagReviews, physioAgentJobs, physioExamDrafts, physioPlanVersions,
+  medicalExams, medicalExamAddenda, medicalExamRevisions, medicalExamCancellations, physioExamRedFlagReviews, physioAgentJobs, physioExamDrafts, physioAiAccessRequests, physioPlanVersions,
   costEntries, patientEvents, patientContacts, patientLinkTokens,
   patientNotificationDeliveries,
   pendingServiceCharges, pendingServiceChargeEvents, patientCodeAliases,
@@ -2763,6 +2763,8 @@ export class DatabaseStorage implements IStorage {
       //  على معاينته دائماً (الدمجُ ينقلهما معاً)، فسطرٌ واحدٌ بالمريض يكفي.
       await tx.delete(physioAgentJobs).where(eq(physioAgentJobs.patientId, id));
       //  مسوّداتُ المعاينة (ترحيل ٢٠٢، §4.he) — بعد الوظائف (تشير إليها `draft_id`) وقبل المعاينات (`signed_exam_id`).
+      //  طلباتُ استعمال Bionic AI (ترحيل ٢٠٤، §4.hf) — تشير إلى المسوّدة والمعاينة والمريض، فقبلها كلِّها.
+      await tx.delete(physioAiAccessRequests).where(eq(physioAiAccessRequests.patientId, id));
       await tx.delete(physioExamDrafts).where(eq(physioExamDrafts.patientId, id));
       const examRows = await tx.select({ id: medicalExams.id })
         .from(medicalExams)
@@ -3749,6 +3751,8 @@ export class DatabaseStorage implements IStorage {
       await repoint("physioAgentJobs", physioAgentJobs, physioAgentJobs.patientId);
       //  ومسوّداتُ المعاينة (ترحيل ٢٠٢، §4.he) تتبع صاحبَها — ومسوّدةُ المصدر المفتوحة أُغلقت أعلاه.
       await repoint("physioExamDrafts", physioExamDrafts, physioExamDrafts.patientId);
+      //  وطلباتُ استعمال Bionic AI (ترحيل ٢٠٤، §4.hf) تتبع صاحبَها تاريخاً — والمعلَّقُ منها سقط أعلاه (`onPatientGoneTx`).
+      await repoint("physioAiAccessRequests", physioAiAccessRequests, physioAiAccessRequests.patientId);
 
       // ── Event log (migration 044) ────────────────────────────────────────
       // Repointing patient_id alone is NOT enough, for two independent reasons.

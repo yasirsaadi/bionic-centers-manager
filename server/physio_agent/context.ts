@@ -69,6 +69,24 @@ export async function newestV2ExamId(ex: any, patientId: number): Promise<number
      ORDER BY me.signed_at DESC NULLS LAST, me.id DESC LIMIT 1`))[0];
   return r ? Number(r.id) : null;
 }
+/** **أحدثُ معاينة علاجٍ طبيعيّ حيّة للمريض بأيّ استمارة** (§4.hf) — والأولى (بلا تقييم أو `BC-PT-01`) منها: صار التوقيعُ بلا Bionic AI يعود إليها. */
+export async function newestPhysioExamId(ex: any, patientId: number): Promise<number | null> {
+  const r = rows(await ex.execute(sql`
+    SELECT me.id FROM medical_exams me
+     WHERE me.patient_id = ${patientId} AND me.case_type = 'physiotherapy' AND me.signed_at IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM medical_exam_cancellations c WHERE c.exam_id = me.id)
+     ORDER BY me.signed_at DESC NULLS LAST, me.id DESC LIMIT 1`))[0];
+  return r ? Number(r.id) : null;
+}
+/**
+ * **المعاينةُ التي يكتب عليها Bionic AI** (§4.hf) — أحدثُ معاينة علاجٍ طبيعيّ حيّة **إن كانت على الاستمارة الثانية/الثالثة**، وإلّا لا شيء:
+ * معاينةٌ أحدثُ وُقّعت بلا Bionic AI (الأولى) تُقدِم ما قبلها — فلا تكمل وظيفةٌ ولا تُعتمد خطّةٌ على معاينةٍ لم تعد آخرَ ما كتبه الفاحص.
+ * (والبوّاباتُ في التعديل المباشر وشريطِ «ممنوعٌ الآن» تبقى على `newestV2ExamId`: آخرُ ورقة سلامةٍ مسجَّلة — الأحوط.)
+ */
+export async function newestAgentExamId(ex: any, patientId: number): Promise<number | null> {
+  const [any, v2] = [await newestPhysioExamId(ex, patientId), await newestV2ExamId(ex, patientId)];
+  return any !== null && any === v2 ? v2 : null;
+}
 
 export async function patientIds(ex: any, patientId: number): Promise<IdentifierSet> {
   const p = rows(await ex.execute(sql`SELECT name, phone, phone_e164, patient_code FROM patients WHERE id = ${patientId}`))[0] ?? {};

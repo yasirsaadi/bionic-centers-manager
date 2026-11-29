@@ -64,6 +64,7 @@ const MERGE_DECISIONS: Record<string, string> = {
   "physio_exam_red_flag_reviews.patient_id": "repoint — الطلبُ يتبع معاينتَه وصاحبَها",
   "physio_agent_jobs.patient_id": "repoint — وظيفةُ Bionic AI تتبع معاينتَها وصاحبَها (وتُلغى النشطةُ قبل الدمج)",
   "physio_exam_drafts.patient_id": "repoint — مسوّدةُ المعاينة تتبع صاحبَها، ومسوّدةُ المصدر المفتوحة تُغلق قبل النقل (§4.he)",
+  "physio_ai_access_requests.patient_id": "repoint — طلباتُ استعمال Bionic AI تتبع صاحبَها تاريخاً، والمعلَّقُ يسقط قبل النقل (§4.hf)",
   "physio_plan_versions.patient_id": "repoint — نسخُ خطّة Bionic AI تتبع خطّتَها ومريضَها (§4.hb)",
   "patient_cases.patient_id": "طيّ حالات المصدر في الهدف ثم حذف صفوف المصدر",
   "patient_link_tokens.patient_id": "repoint — البصمة فريدة عالمياً فلا تتصادم",

@@ -12,7 +12,7 @@ import {
 } from "@shared/physio_agent";
 import { EDIT_GATE_REASONS } from "@shared/physio_plan_edit_gates";
 import { examAgentGate } from "../physio_exam_reviews/store";
-import { fingerprintOf, loadExam, newestV2ExamId } from "./context";
+import { fingerprintOf, loadExam, newestAgentExamId } from "./context";
 import { contentFingerprint } from "./fingerprint";
 import { costCapBlock } from "./cost";
 import { agentEnabled } from "./model";
@@ -21,6 +21,7 @@ import { isExamV2 } from "@shared/physio_exam_v2";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
 import { GATE_REASONS } from "@shared/physio_agent_gates";
 import { ExamAnswerError, writeAnswersToExamTx } from "./exam_answers";
+import { autoAuthForExamTx, stampAuthTx, userAiDirectNow, type AiAuth } from "../physio_ai_access/auth";
 const GATE_REASONS_ALL: Record<string, string> = { ...GATE_REASONS, ...EDIT_GATE_REASONS };
 
 export class AgentJobError extends Error {
@@ -43,6 +44,8 @@ export interface JobRecord {
   proposalStatus: string | null; proposalReason: string | null; savedVersion: number | null; proposalDecidedByName: string | null; proposalDecidedAt: Date | null;
   //  ترحيل ٢٠٢ (§4.he) — وظيفةٌ على **مسوّدة** معاينة (`examId` = ٠ فيها، وبلا معاينة) ولقطتُها التي تعمل عليها.
   draftId: number | null; subjectSnapshot: Record<string, any> | null;
+  //  ترحيل ٢٠٤ (§4.hf) — **مَن أذن لها**: مباشرٌ (`aiAuthUserId` وحده) أو طلبٌ معتمَد (`aiAuthRequestId` وطالبُه). يُعاد فحصُه عند التشغيل.
+  aiAuthUserId: number | null; aiAuthRequestId: number | null;
 }
 /** رقمُ معاينة الوظيفة — **ووظيفةُ المسوّدة لا معاينةَ لها**: كلُّ مسارٍ يقرأ المعاينةَ يتفرّع قبلها، ومَن نسي يسقط هنا بصوتٍ لا بصمت. */
 export function examIdOf(j: Pick<JobRecord, "examId" | "draftId" | "id">): number {
@@ -64,6 +67,7 @@ export function jobOf(r: Record<string, any>): JobRecord {
     proposalStatus: r.proposal_status ?? null, proposalReason: r.proposal_reason ?? null, savedVersion: r.saved_version == null ? null : Number(r.saved_version),
     proposalDecidedByName: r.proposal_decided_by_name ?? null, proposalDecidedAt: r.proposal_decided_at ?? null,
     draftId: r.draft_id == null ? null : Number(r.draft_id), subjectSnapshot: r.subject_snapshot ?? null,
+    aiAuthUserId: r.ai_auth_user_id == null ? null : Number(r.ai_auth_user_id), aiAuthRequestId: r.ai_auth_request_id == null ? null : Number(r.ai_auth_request_id),
   };
 }
 
@@ -122,7 +126,7 @@ export async function runBlocker(ex: any, examId: number): Promise<{ code: strin
   if (!exam || exam.caseType !== "physiotherapy" || !isExamV2(readStoredAssessment(exam.assessment))) return b("not_v2", "ليست معاينةَ علاجٍ طبيعيّ على الاستمارة الإلزامية");
   if (exam.cancelled) return b("exam_cancelled", "المعاينةُ ملغاة");
   if (await patientTrashed(ex, exam.patientId)) return b("patient_deleted", "المريضُ في السلّة");
-  if ((await newestV2ExamId(ex, exam.patientId)) !== exam.id) return b("not_newest", "وُقّعت بعدها معاينةٌ أحدث — يكتب Bionic AI من الأحدث وحدها");
+  if ((await newestAgentExamId(ex, exam.patientId)) !== exam.id) return b("not_newest", "وُقّعت بعدها معاينةٌ أحدث — يكتب Bionic AI من الأحدث وحدها");
   const gate = await examAgentGate(exam.id, ex);
   if (!gate.allowed) return b("gate_closed", gate.reason);
   if (await hasActivePlan(ex, exam.patientId)) return b("has_active_plan", HAS_ACTIVE_PLAN_TEXT);
@@ -199,7 +203,9 @@ async function branchOk(ex: any, branchId: number | null): Promise<boolean> {
 /** أسبابُ إلغاءٍ يفرضها النظامُ على الوظيفة لا قرارٌ فيها — وظيفتُها لا تمنع إعادةَ المحاولة على البصمة نفسِها. */
 export const SYSTEM_CANCEL_REASONS = new Set(["gate_closed", "superseded_by_newer_exam", "exam_changed", "exam_cancelled", "patient_deleted", "patient_merged",
   //  §4.he — ما أغلق المسوّدةَ تحت وظيفتها (التوقيعُ قبل الأجوبة، معاينةٌ وُقّعت من بابٍ آخر، طلبٌ أُلغي).
-  "draft_signed", "draft_superseded", "draft_closed"]);
+  "draft_signed", "draft_superseded", "draft_closed",
+  //  §4.hf — أُطفئ إذنُها (المفتاحُ أو الاعتماد) قبل أن تعمل.
+  "ai_access_revoked"]);
 
 export type EnqueueResult = { job: JobRecord } | { skipped: string; reason: string; existing?: JobRecord };
 
@@ -207,7 +213,9 @@ export type EnqueueResult = { job: JobRecord } | { skipped: string; reason: stri
 export async function enqueueTx(tx: any, p: { examId: number; trigger: JobTrigger; actor: Actor; strictFingerprint?: boolean; discardPlanId?: number | null;
   /** §4.he — **تبنّي ما كتبه Bionic AI على المسوّدة** (`draft_adopted`): الوظيفةُ تبدأ من نقطة الحفظ بخطّته ومراجعاته وأجوبته — بلا نداءٍ للنموذج،
    *  والبوّاباتُ النهائية على المعاينة الموقّعة في الحفظ (`createPlanFromAgentTx`). */
-  seed?: { fromJob: JobRecord } | null }): Promise<EnqueueResult> {
+  seed?: { fromJob: JobRecord } | null;
+  /** §4.hf — **إذنُ الباب اليدويّ** (`aiUseAuthTx`) — بلاه لا تُوضع وظيفةٌ يدوية؛ والتلقائيُّ يرث إذنَ سلسلته (`autoAuthForExamTx`). */
+  auth?: AiAuth | null }): Promise<EnqueueResult> {
   return enqueueInnerTx(tx, p);
 }
 /**
@@ -227,7 +235,7 @@ async function enqueueInnerTx(tx: any, p: Parameters<typeof enqueueTx>[1]): Prom
   if (!exam || exam.caseType !== "physiotherapy" || !isExamV2(readStoredAssessment(exam.assessment))) return skip("not_v2", "ليست معاينةَ علاجٍ طبيعيّ على الاستمارة الإلزامية");
   if (exam.cancelled) return skip("exam_cancelled", "المعاينةُ ملغاة");
   if (await patientTrashed(tx, exam.patientId)) return skip("patient_deleted", "المريضُ في السلّة");
-  if ((await newestV2ExamId(tx, exam.patientId)) !== exam.id) return skip("not_newest", "ليست أحدثَ معاينة علاجٍ طبيعيّ للمريض");
+  if ((await newestAgentExamId(tx, exam.patientId)) !== exam.id) return skip("not_newest", "ليست أحدثَ معاينة علاجٍ طبيعيّ للمريض");
   const gate = await examAgentGate(exam.id, tx);
   if (!gate.allowed) return skip("gate_closed", gate.reason);
   const active = await activeJobOfPatient(tx, exam.patientId);
@@ -240,6 +248,17 @@ async function enqueueInnerTx(tx: any, p: Parameters<typeof enqueueTx>[1]): Prom
   const auto = AUTO_TRIGGERS.includes(p.trigger);
   //  §4.he — **لا وظيفةَ تلقائية لمعاينةٍ لم يُطلب لها Bionic AI** (`aiRequestedForExamTx`)؛ والتبنّي تتمّةُ طلبٍ صريح في الاستمارة.
   if (auto && p.trigger !== "draft_adopted" && !(await aiRequestedForExamTx(tx, exam.id))) return skip("ai_not_requested", JOB_ERROR_TEXTS.ai_not_requested);
+  //  §4.hf (مراجعةُ المرحلة) — **وكلُّ وظيفةٍ بإذن**: اليدويّةُ بإذن بابها، والتبنّي بإذن وظيفة المسوّدة، والتلقائيّةُ بالفاعل المباشر أو بإذن سلسلتها
+  //  ما دام قائماً (والتنقيحُ يرثه صاحبُه وحده) — فزميلٌ بلا مفتاح يصحّح معاينةً بدأها المسؤولُ لا يُطلق تشغيلاً مدفوعاً.
+  const auth = await (async (): Promise<AiAuth | null> => {
+    if (p.auth) return p.auth;
+    if (!auto) return null;
+    const seedJob = p.seed?.fromJob ?? null;
+    if (seedJob && (seedJob.aiAuthUserId != null || seedJob.aiAuthRequestId != null)) return { userId: seedJob.aiAuthUserId, requestId: seedJob.aiAuthRequestId };
+    if (seedJob && seedJob.aiAuthUserId == null && seedJob.aiAuthRequestId == null && await userAiDirectNow(tx, seedJob.requestedBy)) return { userId: seedJob.requestedBy, requestId: null };
+    return autoAuthForExamTx(tx, { examId: exam.id, patientId: exam.patientId, actorUserId: p.actor.userId, trigger: p.trigger });
+  })();
+  if (!auth) return skip("ai_approval_required", JOB_ERROR_TEXTS.ai_approval_required);
   //  §4.he (C5) — الحدُّ الشهريّ: بلغه الشهرُ ⟵ لا وظيفةَ جديدة إلّا بيد المسؤول (والتبنّي بلا نداءٍ للنموذج فلا كلفة).
   if (p.trigger !== "draft_adopted") { const cap = await costCapBlock(Boolean(p.actor.isAdmin), tx); if (cap) return skip(cap.code, cap.reason); }
   if (awaiting) {
@@ -284,7 +303,8 @@ async function enqueueInnerTx(tx: any, p: Parameters<typeof enqueueTx>[1]): Prom
     VALUES (${exam.patientId}, ${exam.id}, ${branchId}, ${p.trigger}, ${fp}, ${JOB_MAX_FAILURES}, ${p.actor.userId}, ${p.actor.name},
       ${JSON.stringify(seed?.qa ?? [])}::jsonb, ${seed?.questionRounds ?? 0}, ${JSON.stringify(seed ? adoptionCheckpoint(seed) : {})}::jsonb)
     RETURNING *`))[0];
-  const job = jobOf(ins);
+  await stampAuthTx(tx, Number(ins.id), auth);
+  const job = jobOf({ ...ins, ai_auth_user_id: auth.userId, ai_auth_request_id: auth.requestId });
   await audit(tx, job.id, "enqueue", p.actor, branchId, { examId: exam.id, patientId: exam.patientId, trigger: p.trigger, ...(seed ? { adoptedFromJobId: seed.id } : {}) },
     seed ? `تُتبنّى خطّةُ Bionic AI التي كتبها في المسوّدة (الوظيفة #${seed.id}) على المعاينة #${exam.id}`
       : `وُضعت وظيفةُ Bionic AI لكتابة خطّة المعاينة #${exam.id} (${p.trigger})`);
@@ -313,7 +333,9 @@ export async function enqueueEvalTx(tx: any, p: { examId: number; baseJobId: num
     INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, kind, trigger, exam_fingerprint, max_failures, requested_by, requested_by_name, base_job_id)
     VALUES (${exam.patientId}, ${exam.id}, ${branchId}, 'eval', 'eval', ${fingerprintOf(exam)}, 1, ${p.actor.userId}, ${p.actor.name}, ${p.baseJobId})
     RETURNING *`))[0];
-  const job = jobOf(ins);
+  //  التجربةُ للمسؤول وحده — وإذنُها المسؤولُ نفسُه (يُعاد فحصُه عند التشغيل).
+  await stampAuthTx(tx, Number(ins.id), { userId: p.actor.userId, requestId: null });
+  const job = jobOf({ ...ins, ai_auth_user_id: p.actor.userId, ai_auth_request_id: null });
   await audit(tx, job.id, "enqueue_eval", p.actor, branchId, { examId: exam.id, baseJobId: p.baseJobId },
     `تجربةُ Bionic AI بالإعدادات الحالية على المعاينة #${exam.id}${p.baseJobId ? ` (مقارنةً بالوظيفة #${p.baseJobId})` : ""} — بلا خطّةٍ ولا كتابة`);
   return job;
@@ -331,13 +353,14 @@ export function adoptionCheckpoint(from: JobRecord): Record<string, any> {
 /** **إلغاءُ الوظائف النشطة** — المنتظرةُ تُلغى في الحال، والعاملةُ يُطلب إيقافُها (`cancel_requested`) فيوقفها النبضُ التالي؛ و`hard` يلغيها في الحال (الدمج). */
 export async function cancelActiveJobsTx(tx: any, p: { patientId: number; examId?: number | null; exceptExamId?: number | null; draftId?: number | null; reason: string; actor: Actor; hard?: boolean;
   /** المراجعة — وظيفةٌ بعينها (التجربةُ تُلغى بزرّها). */ jobId?: number | null;
-  /** المراجعة — والتجاربُ معها (السلّةُ والدمج: لا تجربةَ تجري على مريضٍ ذهب). */ includeEval?: boolean }): Promise<number[]> {
+  /** المراجعة — والتجاربُ معها (السلّةُ والدمج: لا تجربةَ تجري على مريضٍ ذهب). */ includeEval?: boolean;
+  /** §4.hf (مراجعةُ المرحلة) — وظائفُ المعاينات وحدها: ما يكتبه Bionic AI في الاستمارة المفتوحة (`exam_id` فارغ) لا تُلغيه معاينةٌ أحدث. */ examOnly?: boolean }): Promise<number[]> {
   //  §4.he — `exceptExamId` لا يلمس وظائفَ المسوّدة (`exam_id` فيها فارغ): معاينةٌ أحدث لا تُلغي ما يكتبه Bionic AI في الاستمارة المفتوحة.
   //  §4.he (C6) — التجربةُ خارجَ هذا (لا تحجز المريضَ ولا تُلغيها معاينةٌ أحدث — تعمل على المعاينة كما هي ولا تكتب شيئاً) — إلّا بزرّها أو بذهاب المريض.
   const list = rows(await tx.execute(sql`SELECT * FROM physio_agent_jobs WHERE patient_id = ${p.patientId} AND status IN ('queued','running','needs_answers')
      ${p.jobId ? sql`AND id = ${p.jobId}` : p.includeEval ? sql`` : sql`AND kind <> 'eval'`}
      ${p.examId ? sql`AND exam_id = ${p.examId}` : sql``} ${p.exceptExamId ? sql`AND exam_id <> ${p.exceptExamId}` : sql``}
-     ${p.draftId ? sql`AND draft_id = ${p.draftId}` : sql``} FOR UPDATE`)).map(jobOf);
+     ${p.draftId ? sql`AND draft_id = ${p.draftId}` : sql``} ${p.examOnly ? sql`AND exam_id IS NOT NULL` : sql``} FOR UPDATE`)).map(jobOf);
   const text = JOB_ERROR_TEXTS[p.reason] ?? p.reason;
   for (const j of list) {
     if (j.status === "running" && !p.hard) {
@@ -375,7 +398,9 @@ export async function activeReviseJobOfPlan(ex: any, planId: number, scope?: Rev
  * إعادةُ الكتابة تحت البوّابات علاجُه)، على معاينتها؛ `amend`: خطّةٌ معتمَدة بنسختها النافذة، على أحدث معاينةٍ حيّة. وظيفةٌ نشطةٌ واحدة للمريض.
  */
 export async function enqueueReviseTx(tx: any, p: { plan: Record<string, any>; scope: ReviseScope; note: string; actor: Actor; baseVersion?: number | null;
-  examId: number; staleness?: string | null }): Promise<JobRecord> {
+  examId: number; staleness?: string | null;
+  /** §4.hf — إذنُ الباب على **المعاينة التي تعمل عليها الوظيفة** (`examId`) — يُفحص في معاملة الوضع بعد قفل الخطّة. */
+  aiUse: (tx: any, t: { patientId: number; examId: number }) => Promise<{ auth?: AiAuth; denial?: { status: number; error: string; code: string; extra: Record<string, unknown> } }> }): Promise<JobRecord> {
   const plan = p.plan;
   const patientId = Number(plan.patient_id);
   if (!agentEnabled()) throw new AgentJobError(503, "وكيلُ Bionic AI غيرُ مفعّل (لا مفتاحَ لخدمة Bionic AI)", "disabled");
@@ -394,6 +419,8 @@ export async function enqueueReviseTx(tx: any, p: { plan: Record<string, any>; s
   if (!exam || exam.cancelled) throw new AgentJobError(409, "لا معاينةَ علاجٍ طبيعيّ حيّة للمريض", "no_live_exam");
   const gate = await examAgentGate(exam.id, tx);
   if (!gate.allowed) throw new AgentJobError(409, gate.reason, "gate_closed");
+  const access = await p.aiUse(tx, { patientId, examId: exam.id });
+  if (!access.auth) throw new AgentJobError(access.denial!.status, access.denial!.error, access.denial!.code, access.denial!.extra);
   const ins = rows(await tx.execute(sql`
     INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, kind, trigger, exam_fingerprint, max_failures, requested_by, requested_by_name,
       plan_id, revise_scope, revise_note, base_version, base_job_id)
@@ -401,7 +428,8 @@ export async function enqueueReviseTx(tx: any, p: { plan: Record<string, any>; s
       ${p.actor.userId}, ${p.actor.name}, ${Number(plan.id)}, ${p.scope}, ${note}, ${p.scope === "amend" ? p.baseVersion ?? null : null},
       ${p.scope === "return" ? plan.agent_job_id ?? null : null})
     RETURNING *`))[0];
-  const job = jobOf(ins);
+  await stampAuthTx(tx, Number(ins.id), access.auth);
+  const job = jobOf({ ...ins, ai_auth_user_id: access.auth.userId, ai_auth_request_id: access.auth.requestId });
   await audit(tx, job.id, "enqueue_revise", p.actor, job.branchId, { scope: p.scope, planId: Number(plan.id), baseVersion: job.baseVersion, noteLength: note.length,
     examId: exam.id }, note);
   return job;
@@ -465,7 +493,8 @@ export async function signalJob(job: Pick<JobRecord, "examId" | "requestedBy"> &
 
 /** **أجوبةُ الأسئلة** (§4.ha ٤.٥) — والوظيفةُ تعود للطابور بالأجوبة وميزانيةِ إخفاقٍ جديدة؛ والبوّابةُ تُفحص في المعاملة. */
 export const EXAM_CHANGED_SINCE_QUESTIONS_TEXT = "عُدّلت المعاينةُ بعد أن سأل Bionic AI — أُعيد التشغيلُ على المعاينة الجديدة، وستصلك أسئلتُه عليها إن احتاج";
-export async function answerQuestions(jobId: number, raw: unknown, actor: Actor, mayAnswer: (j: JobRecord) => Promise<boolean>): Promise<JobRecord> {
+export async function answerQuestions(jobId: number, raw: unknown, actor: Actor, mayAnswer: (j: JobRecord) => Promise<boolean>,
+  aiUse: (tx: any, t: { patientId: number; draftId?: number | null; examId?: number | null }, resume: JobRecord) => Promise<{ status: number; error: string; code: string; extra: Record<string, unknown> } | null>): Promise<JobRecord> {
   let staleEnqueued: JobRecord | null | undefined;
   const job = await db.transaction(async (tx) => {
     const j0 = await getJob(jobId, tx);
@@ -473,6 +502,10 @@ export async function answerQuestions(jobId: number, raw: unknown, actor: Actor,
     await lockPatientAgent(tx, j0.patientId);
     const j = jobOf(rows(await tx.execute(sql`SELECT * FROM physio_agent_jobs WHERE id = ${jobId} FOR UPDATE`))[0]);
     if (!(await mayAnswer(j))) throw new AgentJobError(403, "يجيب كاتبُ معاينة العلاج الطبيعي في فرع المريض أو المعتمِد", "not_answerer");
+    //  §4.hf — الجوابُ يستأنف نداءَ النموذج: المسؤولُ أو حاملُ المفتاح أو اعتمادُ المسؤول لهدف الوظيفة نفسِه (مسوّدتها أو معاينتها).
+    //  وطالبُ اعتمادها يكمل بإذن الوظيفة نفسِها (`resume`) — فالاعتمادُ المستعمَل لا يحتاج طلباً ثانياً لجوابٍ على أسئلتها.
+    { const denial = await aiUse(tx, { patientId: j.patientId, draftId: j.draftId, examId: j.draftId ? null : j.examId }, j);
+      if (denial) throw new AgentJobError(denial.status, denial.error, denial.code, denial.extra); }
     //  §4.he — أسئلةُ وظيفة المسوّدة تُجاب في الاستمارة نفسِها («أكمل — أرسل لـ Bionic AI»)، لا من هنا.
     if (j.draftId) throw new AgentJobError(409, "أجب في استمارة المعاينة نفسِها ثمّ اضغط «أكمل — أرسل لـ Bionic AI»", "draft_job");
     if (j.status !== "needs_answers") throw new AgentJobError(409, "لا أسئلةَ مفتوحة على هذه الوظيفة", "no_open_questions");
@@ -502,7 +535,7 @@ export async function answerQuestions(jobId: number, raw: unknown, actor: Actor,
       if (cp.accepted || cp.acceptedGated || cp.stage || (Array.isArray(cp.drafts) && cp.drafts.length)) {
         throw new AgentJobError(409, "حالُ الوظيفة لا يسمح بكتابة الجواب في المعاينة — أعد تحميل الصفحة", "job_state_invalid");
       }
-      if ((await newestV2ExamId(tx, j.patientId)) !== j.examId) throw new AgentJobError(409, "وُقّعت بعدها معاينةٌ أحدث", "not_newest");
+      if ((await newestAgentExamId(tx, j.patientId)) !== j.examId) throw new AgentJobError(409, "وُقّعت بعدها معاينةٌ أحدث", "not_newest");
       const examRow = rows(await tx.execute(sql`SELECT doctor_id, branch_id FROM medical_exams WHERE id = ${j.examId}`))[0];
       const examBranch = examRow?.branch_id == null ? j.branchId : Number(examRow.branch_id);
       const mayWrite = actor.userId != null && (Number(examRow?.doctor_id) === actor.userId

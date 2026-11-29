@@ -298,6 +298,9 @@ async function main() {
              VALUES ($1, $2, 'x', $3, $4, $5, $6::jsonb, true, true)`, [id, `opusrev-${id}`, `مستخدم ${id}`, role, B1, JSON.stringify([B1])]);
     for (const [k, v] of Object.entries(extra)) await q(`UPDATE system_users SET ${k} = $2 WHERE id = $1`, [id, v]);
   }
+  //  §4.hf — **مَن يستعمل Bionic AI بلا اعتماد** صار مفتاحاً لكلّ مستخدم (والمسؤولُ بسلطته): هذه الحزمةُ تختبر الوكيلَ لا الإذن، فمستخدموها
+  //  يحملونه؛ وطلبُ الاعتماد ورفضُ مَن لا يحمله في `test:physio-ai-access`.
+  await q(`UPDATE system_users SET can_use_bionic_ai = true WHERE id = ANY($1::int[])`, [[ADMIN, SUP, SPEC, TECH]]);
   for (const u of IDS) for (const ev of ["physio_opus_plan_ready", "physio_opus_questions", "physio_opus_plan_versioned"]) {
     await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [u, ev]);
   }

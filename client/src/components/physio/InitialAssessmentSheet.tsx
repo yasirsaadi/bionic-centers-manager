@@ -20,8 +20,9 @@ function Box({ label, on, onToggle, testId }: { label: string; on: boolean; onTo
     return <span className={cn("whitespace-nowrap", on ? "font-bold text-emerald-800" : "text-slate-500")} data-on={on ? "1" : undefined}>{on ? "☑" : "☐"} {label}</span>;
   }
   return (
-    <label className={cn("inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer rounded px-1 py-0.5", on && "font-semibold text-emerald-900")}>
-      <input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={on} onChange={onToggle} data-testid={testId} />
+    //  §4.hf — النصُّ يلتفّ في خليّته على الهاتف (كان «Home Exercise Program» يفيض خارج النافذة).
+    <label className={cn("inline-flex items-center gap-1.5 min-w-0 break-words cursor-pointer rounded px-1 py-0.5", on && "font-semibold text-emerald-900")}>
+      <input type="checkbox" className="h-4 w-4 shrink-0 accent-emerald-700" checked={on} onChange={onToggle} data-testid={testId} />
       {label}
     </label>
   );

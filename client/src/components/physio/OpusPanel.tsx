@@ -20,6 +20,9 @@ import {
 import { FieldBox, FieldInput, segBtn } from "@/components/physio/ExamFields";
 import { examFieldOf } from "@/components/physio/ExamV3Form";
 import { ar, opusGet, opusJobKey, opusPost, stageStates, type OpusJobResponse, type OpusJobSummary, type OpusJobView } from "@/lib/opus_agent";
+import { BionicAiGate } from "@/components/physio/BionicAiGate";
+import { V1_NO_AI_NOTICE } from "@/lib/ai_access";
+import { aiAllowed, aiMayContinue, requestAiAccess, withdrawAiAccess } from "@/lib/ai_access";
 
 export const RUN_LABEL = "اكتب الخطّة بـ Bionic AI";
 export const RERUN_LABEL = "أعد";
@@ -173,13 +176,34 @@ export function OpusPanel({ examId, patientId, gate, summary, assessment }: {
   const busy = run.isPending || cancel.isPending || answer.isPending;
   //  ما يردّه الخادمُ ٤٠٩ لا يُعرض زرّاً — يُقال سببُه مكانه (معاينةٌ أحدث، خطّةٌ قائمة، خطّةُ Opus تنتظر…).
   const blocked = d.runBlocked ?? null;
-  const runButton = (label: string) => d.canRun && d.enabled && !gateClosed && !blocked ? (
+  //  §4.hf — **«اطلب خطّة» بقاعدة زرّ الاستمارة**: المسؤولُ وحاملُ المفتاح (أو مَن اعتُمد طلبُه لهذه المعاينة) مباشرةً، وغيرُه يطلب اعتمادَ المسؤول.
+  const aiOk = !d.aiAccess || aiAllowed(d.aiAccess);
+  const gateFor = (label: string) => (
+    <BionicAiGate compact access={d.aiAccess} onOpen={() => run.mutate()} label={label} busy={busy} testIdPrefix={`opus-ai-gate-${examId}`}
+      onRequest={async (note) => {
+        try { await requestAiAccess({ examId }, note); toast({ title: "أُرسل طلبُ الاعتماد إلى المسؤول" }); }
+        catch (e: any) { toast({ title: "Bionic AI", description: e?.message ?? "تعذّر الطلب", variant: "destructive" }); }
+        finally { refresh(); }
+      }}
+      onWithdraw={async (id) => {
+        try { await withdrawAiAccess(id); toast({ title: "سُحب الطلب" }); }
+        catch (e: any) { toast({ title: "Bionic AI", description: e?.message ?? "تعذّر السحب", variant: "destructive" }); }
+        finally { refresh(); }
+      }} />
+  );
+  const runButton = (label: string) => d.canRun && d.enabled && !gateClosed && !blocked ? (!aiOk ? gateFor(label) :
     <Button size="sm" className="bg-violet-700 hover:bg-violet-800 gap-1" disabled={busy} onClick={() => run.mutate()} data-testid={`button-opus-run-${examId}`}>
       <Sparkles className="w-4 h-4" /> {label}
     </Button>
   ) : null;
   //  لا وظيفةَ ولا ما يُفعل ⟵ لا لوح (مَن لا يشغّل لا يحتاج أن يعرف) — ومعاينةٌ قديمة بعدها أحدث بلا وظيفة: لا لوحَ عليها أصلاً.
-  if (!job && (blocked?.code === "not_newest" || blocked?.code === "exam_cancelled" || blocked?.code === "not_v2")) return null;
+  if (!job && (blocked?.code === "not_newest" || blocked?.code === "exam_cancelled")) return null;
+  //  §4.hf — معاينةٌ وُقّعت بالأولى بلا Bionic AI: لا خطّةَ منها (لا ورقةَ سلامة) — يُقال ذلك سطراً بدل زرّ.
+  if (!job && blocked?.code === "not_v2") return (
+    <p className="m-0 text-xs text-slate-600 rounded-md border border-slate-200 bg-slate-50 px-2 py-1" data-testid={`opus-v1-${examId}`}>
+      {V1_NO_AI_NOTICE}
+    </p>
+  );
   if (!job && !d.canRun && !blocked) return null;
 
   return (
@@ -214,6 +238,8 @@ export function OpusPanel({ examId, patientId, gate, summary, assessment }: {
 
       {job?.status === "needs_answers" && (
         <div className="rounded-md bg-violet-100/70 p-2 flex flex-col gap-2 min-w-0" data-testid={`opus-questions-${examId}`}>
+          {/*  §4.hf — إرسالُ الأجوبة يستأنف Bionic AI فيكلّف: بقاعدة الزرّ نفسِها. */}
+          {d.canAnswer && !aiMayContinue(d.aiAccess) && gateFor("أجب ليكمل Bionic AI — يحتاج اعتماد المسؤول")}
           {job.questions.map((x, i) => (
             <div key={x.id} className="flex flex-col gap-1 min-w-0" data-testid={`opus-question-${x.id}`}>
               <p className="m-0 text-sm"><b>سؤال {ar(i + 1)}:</b> {x.textAr}</p>

@@ -26,6 +26,18 @@ import { draftAgentGate } from "../physio_exam_reviews/store";
 import { draftSubjectOf } from "../medical/physio_assessment_input";
 import { physioOfferingBranchIds } from "../physio_plans/store";
 import { examV2MissingLabel, isExamV2 } from "@shared/physio_exam_v2";
+import { lapsePendingAiAccessTx, type AiResume, type AiTarget, type AiUseResult } from "../physio_ai_access/store";
+import { stampAuthTx, type AiAuth } from "../physio_ai_access/auth";
+
+/** §4.hf — **حارسُ استعمال Bionic AI** (`aiUseAuthTx` بجلسة السائل): يمرّره البابُ، ويُنادى في معاملة الوضع بعد قفل المريض وصفّ المسوّدة،
+ *  ويعيد الإذنَ الذي يُختم على الوظيفة (والتتمّةُ — «أكمل» — بإذن وظيفتها: `resume`). */
+export type AiUseCheck = (tx: any, target: AiTarget, resume?: AiResume | null) => Promise<AiUseResult>;
+async function assertAiUse(tx: any, aiUse: AiUseCheck, d: DraftRecord, resume: JobRecord | null = null): Promise<AiAuth> {
+  const r = await aiUse(tx, { patientId: d.patientId, draftId: d.id }, resume
+    ? { patientId: resume.patientId, draftId: resume.draftId, examId: null, aiAuthUserId: resume.aiAuthUserId, aiAuthRequestId: resume.aiAuthRequestId } : null);
+  if (r.denial) throw new DraftError(r.denial.status, r.denial.error, r.denial.code, r.denial.extra);
+  return r.auth!;
+}
 import { JOB_ERROR_TEXTS, JOB_MAX_FAILURES, MAX_QUESTION_ROUNDS, validateAnswers, type QaRound } from "@shared/physio_agent";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
@@ -173,6 +185,7 @@ export async function discardDraft(id: number, actor: Actor, mayDiscard: (d: Dra
     const up = draftOf(rows(await tx.execute(sql`UPDATE physio_exam_drafts SET status = 'discarded', close_reason = 'discarded', closed_at = now(),
         closed_by = ${actor.userId}, closed_by_name = ${actor.name}, version = version + 1, updated_at = now() WHERE id = ${id} RETURNING *`))[0]);
     await cancelActiveJobsTx(tx, { patientId: d.patientId, draftId: d.id, reason: "draft_discarded", actor });
+    await lapsePendingAiAccessTx(tx, { draftId: d.id }, "draft_discarded");
     await audit(tx, d.id, "discard", actor, d.branchId, { reason: why || null }, `تُجوهلت مسوّدةُ المعاينة${why ? `: ${why}` : ""}`);
     return up;
   });
@@ -193,6 +206,7 @@ export async function closeOpenDraftsTx(tx: any, patientId: number, reason: "dra
     await tx.execute(sql`UPDATE physio_exam_drafts SET status = 'discarded', close_reason = ${reason}, closed_at = now(), closed_by = ${actor.userId},
         closed_by_name = ${actor.name}, version = version + 1, updated_at = now() WHERE id = ${d.id}`);
     await cancelActiveJobsTx(tx, { patientId, draftId: d.id, reason: reason === "patient_deleted" || reason === "patient_merged" ? reason : reason, actor, hard: reason === "patient_merged" });
+    await lapsePendingAiAccessTx(tx, { draftId: d.id }, reason);
     await audit(tx, d.id, "close", actor, d.branchId, { reason }, `أُغلقت مسوّدةُ المعاينة: ${JOB_ERROR_TEXTS[reason] ?? reason}`);
   }
   return list.map((d) => d.id);
@@ -231,7 +245,8 @@ export async function draftJobBlocker(ex: any, job: JobRecord): Promise<string |
 }
 
 /** **«اطلب من Bionic AI»** في الاستمارة — على النسخة التي يراها الفاحص (`baseVersion`)، بلقطتها. */
-export async function enqueueDraftJob(draftId: number, baseVersion: unknown, actor: Actor, mayEdit: (d: DraftRecord) => Promise<boolean>): Promise<JobRecord> {
+export async function enqueueDraftJob(draftId: number, baseVersion: unknown, actor: Actor, mayEdit: (d: DraftRecord) => Promise<boolean>,
+  aiUse: AiUseCheck): Promise<JobRecord> {
   const base = Number(baseVersion);
   if (!Number.isInteger(base) || base < 1) throw new DraftError(400, "أعد تحميل الاستمارة (رقمُ النسخة مفقود)", "base_version_required");
   const pre = await getDraft(draftId);
@@ -245,9 +260,12 @@ export async function enqueueDraftJob(draftId: number, baseVersion: unknown, act
     if (d.version !== base) throw versionError(d);
     const pt = rows(await tx.execute(sql`SELECT deleted_at FROM patients WHERE id = ${d.patientId}`))[0];
     if (!pt || pt.deleted_at) throw new DraftError(409, "المريضُ في السلّة", "patient_deleted");
+    //  §4.hf — المسؤولُ أو حاملُ المفتاح أو اعتمادُ المسؤول لهذه المسوّدة — وإلّا ٤٠٣ قبل أيّ نداءٍ للنموذج.
+    const auth = await assertAiUse(tx, aiUse, d);
     const subject = draftSubjectOf(d.payload);
     if (!subject.diagnosis) throw new DraftError(400, "اكتب التشخيص أوّلاً", "draft_needs_diagnosis");
-    if (!isExamV2(subject.assessment)) throw new DraftError(400, "الاستمارةُ ليست استمارةَ المعاينة الحالية — أعد تحميلها", "not_v2");
+    //  §4.hf — الاستمارةُ بلا قسم Bionic AI (الإصدارُ الأوّل) لا يكتب عليها: يفتح الفاحصُ القسمَ فتصير الثالثةَ بورقة سلامتها.
+    if (!isExamV2(subject.assessment)) throw new DraftError(400, "افتح قسم Bionic AI في الاستمارة وأكمل ورقةَ السلامة أوّلاً", "not_v2");
     const gate = await draftAgentGate(tx, d.patientId, subject);
     if (!gate.allowed) {
       if (gate.code === "incomplete") throw new DraftError(400, `أكمل قبل Bionic AI: ${gate.reason}`, "draft_incomplete");
@@ -264,7 +282,9 @@ export async function enqueueDraftJob(draftId: number, baseVersion: unknown, act
       INSERT INTO physio_agent_jobs (patient_id, exam_id, draft_id, subject_snapshot, branch_id, trigger, exam_fingerprint, max_failures, requested_by, requested_by_name)
       VALUES (${d.patientId}, NULL, ${d.id}, ${JSON.stringify(subject)}::jsonb, ${branchId}, 'draft', ${contentFingerprint(subject)}, ${JOB_MAX_FAILURES},
         ${actor.userId}, ${actor.name}) RETURNING *`))[0];
-    const j = jobOf(ins);
+    //  §4.hf — الإذنُ يُختم على الوظيفة، واعتمادُ المسؤول يُعلَّم مستعمَلاً في المعاملة نفسِها.
+    await stampAuthTx(tx, Number(ins.id), auth);
+    const j = jobOf({ ...ins, ai_auth_user_id: auth.userId, ai_auth_request_id: auth.requestId });
     await logAudit({ entityType: "physio_agent_job", entityId: j.id, action: "enqueue", userId: actor.userId, userName: actor.name, branchId,
       newValues: { draftId: d.id, patientId: d.patientId, trigger: "draft", draftVersion: d.version }, notes: `طُلب Bionic AI من استمارة المعاينة (المسوّدة #${d.id})`,
       ipAddress: actor.ip ?? null, userAgent: actor.userAgent ?? null, tx });
@@ -280,7 +300,7 @@ export async function enqueueDraftJob(draftId: number, baseVersion: unknown, act
  * أجوبتُها هنا (`answers`: `[{ id, answer }]`). الناقصُ ⟵ ٤٠٠ بأسمائه. والوظيفةُ تعود للطابور **بلقطةٍ جديدة** وبصمتِها.
  */
 export async function continueDraftJob(draftId: number, body: { baseVersion?: unknown; answers?: unknown }, actor: Actor,
-  mayEdit: (d: DraftRecord) => Promise<boolean>): Promise<JobRecord> {
+  mayEdit: (d: DraftRecord) => Promise<boolean>, aiUse: AiUseCheck): Promise<JobRecord> {
   const base = Number(body.baseVersion);
   if (!Number.isInteger(base) || base < 1) throw new DraftError(400, "أعد تحميل الاستمارة (رقمُ النسخة مفقود)", "base_version_required");
   const pre = await getDraft(draftId);
@@ -296,6 +316,8 @@ export async function continueDraftJob(draftId: number, body: { baseVersion?: un
     if (d.status !== "open") throw closedError(d);
     if (d.version !== base) throw versionError(d);
     const j = await latestJobOfDraft(d.id, tx, true);
+    //  التتمّةُ بإذن الوظيفة نفسِها لطالب اعتمادها — أو مباشرٌ، أو اعتمادٌ جديد (والحارسُ قبل حال الوظيفة كما كان).
+    await assertAiUse(tx, aiUse, d, j && j.status === "needs_answers" ? j : null);
     if (!j || j.status !== "needs_answers") throw new DraftError(409, "لا أسئلةَ مفتوحة من Bionic AI على هذه المعاينة", "no_open_questions");
     const subject = draftSubjectOf(d.payload);
     const a = (subject.assessment ?? {}) as Record<string, any>;
@@ -412,6 +434,11 @@ export async function signDraftTx(tx: any, p: { draftId: number; draftVersion: n
   if (d.version !== p.draftVersion) throw new DraftSignError(409, "عُدّلت المعاينة من جهازٍ آخر — راجعها ثمّ وقّع", "draft_version_changed", { currentVersion: d.version });
   await tx.execute(sql`UPDATE physio_exam_drafts SET status = 'signed', signed_exam_id = ${p.examId}, close_reason = 'signed', closed_at = now(),
       closed_by = ${p.actor.userId}, closed_by_name = ${p.actor.name}, version = version + 1, updated_at = now() WHERE id = ${d.id}`);
+  //  §4.hf — **توقيعٌ بلا Bionic AI** (الإصدارُ الأوّل) ⟵ طلبُ الاعتماد المعلَّق على المسوّدة يسقط؛ والثالثةُ تُبقيه فيتبع المعاينة (`signed_exam_id`).
+  {
+    const signed = rows(await tx.execute(sql`SELECT assessment FROM medical_exams WHERE id = ${p.examId}`))[0];
+    if (!isExamV2(signed?.assessment)) await lapsePendingAiAccessTx(tx, { draftId: d.id }, "signed_without_ai");
+  }
   const out = await (async (): Promise<{ agent: SignAgentOutcome; reason?: string; job?: JobRecord | null }> => {
     const j = await latestJobOfDraft(d.id, tx, true);
     if (!j) return { agent: "none" };

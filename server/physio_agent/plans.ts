@@ -11,7 +11,7 @@ import { examAgentGate } from "../physio_exam_reviews/store";
 import { applyPlanGates, EXAM_CONFIRM_CODES, type GateLogEntry, type GatedPlan } from "@shared/physio_agent_gates";
 import { isOpusAwaiting, JOB_ERROR_TEXTS, type Issue, type SubmittedPlan } from "@shared/physio_agent";
 import { normalizeDose } from "@shared/physio_protocols";
-import { buildGateContext, fingerprintOf, loadExam, newestV2ExamId, forbiddenOf, approverConstraints, patientIds } from "./context";
+import { buildGateContext, fingerprintOf, loadExam, newestAgentExamId, forbiddenOf, approverConstraints, patientIds } from "./context";
 import { AgentStop } from "./model";
 import { approveOpusPlanVersioned, deviceLabels, materializeAwaitingTx, onOpusPlanClosingTx, proposalHashOf, snapshotFromGatedTx, writeChildRowsTx,
   type Refused } from "./versions";
@@ -61,7 +61,7 @@ export async function createPlanFromAgentTx(job: JobRecord, me: string, submitte
     if (!exam || exam.cancelled) code = "exam_cancelled";
     else if (!patient || patient.deleted_at) code = "patient_deleted";
     else if (fingerprintOf(exam) !== job.examFingerprint) code = "exam_changed";
-    else if ((await newestV2ExamId(tx, job.patientId)) !== job.examId) code = "superseded_by_newer_exam";
+    else if ((await newestAgentExamId(tx, job.patientId)) !== job.examId) code = "superseded_by_newer_exam";
     else if (!(await examAgentGate(job.examId, tx)).allowed) code = "gate_closed";
     else if (await hasActivePlan(tx, job.patientId)) code = "has_active_plan";
     if (code) return { kind: "cancelled", code, job: await finish("cancelled", code, JOB_ERROR_TEXTS[code]) };
@@ -149,7 +149,7 @@ export async function replaceAwaitingPlanFromAgentTx(job: JobRecord, me: string,
       if (!exam || exam.cancelled) code = "exam_cancelled";
       else if (!pt || pt.deleted_at) code = "patient_deleted";
       else if (fingerprintOf(exam) !== job.examFingerprint) code = "exam_changed";
-      else if ((await newestV2ExamId(tx, job.patientId)) !== job.examId) code = "superseded_by_newer_exam";
+      else if ((await newestAgentExamId(tx, job.patientId)) !== job.examId) code = "superseded_by_newer_exam";
       else if (!(await examAgentGate(job.examId, tx)).allowed) code = "gate_closed";
       else if (await hasActivePlan(tx, job.patientId)) code = "has_active_plan";
       else { const st = await opusStaleness(tx, plan!); if (st && st !== "forbidden_now") code = st; }
@@ -224,7 +224,7 @@ export async function opusStaleness(ex: any, plan: Record<string, any>): Promise
   const exam = plan.source_exam_id ? await loadExam(ex, Number(plan.source_exam_id)) : null;
   if (!exam || exam.cancelled) return "exam_cancelled";
   if (job && fingerprintOf(exam) !== job.exam_fingerprint) return "exam_changed";
-  if ((await newestV2ExamId(ex, Number(plan.patient_id))) !== exam.id) return "superseded_by_newer_exam";
+  if ((await newestAgentExamId(ex, Number(plan.patient_id))) !== exam.id) return "superseded_by_newer_exam";
   if (!(await examAgentGate(exam.id, ex)).allowed) return "gate_closed";
   const ids = await patientIds(ex, Number(plan.patient_id));
   const forbidden = new Set(forbiddenOf(exam, await approverConstraints(ex, Number(plan.patient_id), exam.id, ids), baghdadTodayYmd()).map((f) => f.deviceCode));

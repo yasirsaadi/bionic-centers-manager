@@ -2732,6 +2732,7 @@ export default function AdminSettings() {
     //  «تسجيل وتعديل زيارات أقدم من ٣ أيام» (§4.fr) — كالإبر الجافة: خارجَ قوالب الأدوار، فتبديلُ الدور لا يشعله ولا يطفئه.
     canBackdateVisits: false,
     canViewTodaySummary: false,
+    canUseBionicAi: false,
     canRequestReserveWithdrawal: false,
     canRequestRefund: false,
     medicalSpecialties: [] as string[],
@@ -2961,6 +2962,7 @@ export default function AdminSettings() {
       canDryNeedle: false,
       canBackdateVisits: false,
       canViewTodaySummary: false,
+      canUseBionicAi: false,
       canRequestReserveWithdrawal: false,
       canRequestRefund: false,
       medicalSpecialties: [] as string[],
@@ -3020,6 +3022,7 @@ export default function AdminSettings() {
       canDryNeedle: (user as any).canDryNeedle ?? false,
       canBackdateVisits: (user as any).canBackdateVisits ?? false,
       canViewTodaySummary: (user as any).canViewTodaySummary ?? false,
+      canUseBionicAi: (user as any).canUseBionicAi ?? false,
       canRequestReserveWithdrawal: (user as any).canRequestReserveWithdrawal ?? false,
       canRequestRefund: (user as any).canRequestRefund ?? false,
       medicalSpecialties: Array.isArray((user as any).medicalSpecialties)
@@ -4466,6 +4469,21 @@ export default function AdminSettings() {
                       </div>
                       <p className="text-xs text-muted-foreground mt-1">
                         يرى الموظف صفحة «ملخص مرضى اليوم» لفرعه: مَن حضر ولماذا وما جرى له وحالته. والمبالغ فيها لمن يملك «عرض المدفوعات» وحده.
+                      </p>
+                    </div>
+                    {/* «استخدام Bionic AI بلا اعتماد» (ترحيل ٢٠٤، §4.hf) — قرارُ المالك: يشعله لمن يشاء (كسليم)، ومَن بلاه يطلب اعتمادَه لكلّ معاينة. */}
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Switch
+                          id="canUseBionicAi"
+                          checked={userFormData.canUseBionicAi}
+                          onCheckedChange={(checked) => setUserFormData(prev => ({ ...prev, canUseBionicAi: checked }))}
+                          data-testid="switch-canUseBionicAi"
+                        />
+                        <Label htmlFor="canUseBionicAi" className="text-sm">استخدام Bionic AI بلا اعتماد</Label>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        يضغط الموظف «استعن بـ Bionic AI لكتابة الخطة العلاجية» في المعاينة فيُفتح القسمُ مباشرةً. وبلا هذا المفتاح يرسل الزرُّ طلبَ اعتمادٍ إليك لكلّ معاينة.
                       </p>
                     </div>
                     {/* «طلب سحب من القاصات» (ترحيل ١٨٩، §4.fy) — يطلب ولا يسحب: السحبُ يُكتب بعد اعتماد المسؤول. */}

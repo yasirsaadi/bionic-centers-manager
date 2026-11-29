@@ -22,7 +22,7 @@ import {
 } from "@shared/physio_plan_versions";
 import { applyEditGates, reasonOf, type EditGateContext, type EditGatePolicy, type EditGateResult } from "@shared/physio_plan_edit_gates";
 import {
-  approverConstraints, branchDeviceCodes, exerciseMap, fingerprintOf, knownDeviceCodes, loadExam, loadGateProtocol, newestV2ExamId, patientIds, type ExamRow,
+  approverConstraints, branchDeviceCodes, exerciseMap, fingerprintOf, knownDeviceCodes, loadExam, loadGateProtocol, newestAgentExamId, newestV2ExamId, patientIds, type ExamRow,
 } from "./context";
 import { AgentJobError, cancelActiveJobsTx, enqueueReviseTx, jobOf, lockPatientAgent, notifyApproversTx, type Actor, type JobRecord } from "./store";
 import { AgentStop } from "./model";
@@ -619,7 +619,9 @@ async function cancelActiveAmendTx(tx: any, plan: Record<string, any>, actor: Ac
 }
 
 // ══ طلبُ التعديل إلى Opus واقتراحُه (§4.hb ٣.١ و٤.٦) ══════════════════════════════════════════════════
-export async function enqueueAmend(planId: number, body: any, actor: Actor): Promise<{ ok: true; job: JobRecord } | Refused> {
+/** §4.hf — **إذنُ Bionic AI** على المعاينة التي ستعمل عليها وظيفةُ «تعديل» — يُفحص في معاملتها بعد قفل الخطّة (`aiUseAuthTx` بجلسة الطالب). */
+export type ReviseAiUse = Parameters<typeof enqueueReviseTx>[1]["aiUse"];
+export async function enqueueAmend(planId: number, body: any, actor: Actor, aiUse: ReviseAiUse): Promise<{ ok: true; job: JobRecord } | Refused> {
   try {
     return await db.transaction(async (tx) => {
       const plan = await lockPlanForOpus(tx, planId);
@@ -627,13 +629,14 @@ export async function enqueueAmend(planId: number, body: any, actor: Actor): Pro
       if (plan.status !== "approved") return refused(409, "plan_closed", "الخطّةُ منتهية — موقوفةٌ أو متخرّجة");
       const current = await ensureVersionOneTx(tx, plan, actor);
       if (Number(body?.baseVersion) !== current) return refused(409, "version_conflict", "عُدّلت الخطّةُ من غيرك — أُعيد تحميلُها", { currentVersion: current });
-      const examId = await newestV2ExamId(tx, Number(plan.patient_id));
-      if (!examId) return refused(409, "no_live_exam", "لا معاينةَ علاجٍ طبيعيّ حيّة على الاستمارة الإلزامية للمريض");
-      const job = await enqueueReviseTx(tx, { plan, scope: "amend", note: String(body?.request ?? ""), actor, baseVersion: current, examId });
+      const examId = await newestAgentExamId(tx, Number(plan.patient_id));
+      if (!examId) return refused(409, "no_live_exam", "لا معاينةَ علاجٍ طبيعيّ حيّة بقسم Bionic AI للمريض (أحدثُ معاينةٍ وُقّعت بلاه)");
+      //  والإذنُ على **هذه** المعاينة (أحدثُ ما يكتب عليه Bionic AI) لا على معاينة الخطّة الأولى — مراجعةُ المرحلة.
+      const job = await enqueueReviseTx(tx, { plan, scope: "amend", note: String(body?.request ?? ""), actor, baseVersion: current, examId, aiUse });
       return { ok: true as const, job };
     });
   } catch (e) {
-    if (e instanceof AgentJobError) return refused(e.status, e.code, e.message);
+    if (e instanceof AgentJobError) return refused(e.status, e.code, e.message, Object.keys(e.extra ?? {}).length ? e.extra : undefined);
     throw e;
   }
 }
@@ -663,7 +666,7 @@ export async function createAmendProposalTx(job: JobRecord, me: string, build: (
     if (!code) {
       if (!exam || exam.cancelled) code = "exam_cancelled";
       else if (fingerprintOf(exam) !== job.examFingerprint) code = "exam_changed";
-      else if ((await newestV2ExamId(tx, job.patientId)) !== job.examId) code = "superseded_by_newer_exam";
+      else if ((await newestAgentExamId(tx, job.patientId)) !== job.examId) code = "superseded_by_newer_exam";
       else if (!(await examAgentGate(job.examId, tx)).allowed) code = "gate_closed";
     }
     if (code) {
@@ -726,7 +729,7 @@ export async function acceptProposal(jobId: number, body: any, actor: Actor): Pr
     if (!rev?.snapshot) return refused(409, "not_pending", "لا اقتراحَ محفوظ");
     if (String(body?.proposalHash ?? "") !== String(rev.proposalHash)) return refused(409, "proposal_changed", "تغيّر الاقتراحُ منذ فتحتَه — أُعيد تحميلُه");
     const exam = await loadExam(tx, job.examId);
-    if (!exam || exam.cancelled || fingerprintOf(exam) !== job.examFingerprint || (await newestV2ExamId(tx, job.patientId)) !== job.examId) {
+    if (!exam || exam.cancelled || fingerprintOf(exam) !== job.examFingerprint || (await newestAgentExamId(tx, job.patientId)) !== job.examId) {
       return stale("exam_changed", "proposal_stale", "عُدّلت المعاينةُ أو وُقّعت أحدث بعد الاقتراح — اطلب من Bionic AI تعديلاً جديداً");
     }
     if (!(await examAgentGate(job.examId, tx)).allowed) return stale("gate_closed", "proposal_stale", JOB_ERROR_TEXTS.gate_closed);
@@ -783,7 +786,8 @@ export async function discardProposal(jobId: number, body: any, actor: Actor): P
 }
 
 /** **طلبُ «أعِده إلى Opus»** قبل الاعتماد (§4.hb ٣.١) — على معاينة الخطّة، والقِدَمُ بممنوعٍ الآن وحده مسموح. */
-export async function enqueueReturn(planId: number, body: any, actor: Actor, opusStaleness: (ex: any, plan: Record<string, any>) => Promise<string | null>):
+export async function enqueueReturn(planId: number, body: any, actor: Actor, opusStaleness: (ex: any, plan: Record<string, any>) => Promise<string | null>,
+  aiUse: ReviseAiUse):
   Promise<{ ok: true; job: JobRecord } | Refused> {
   try {
     return await db.transaction(async (tx) => {
@@ -791,11 +795,11 @@ export async function enqueueReturn(planId: number, body: any, actor: Actor, opu
       if (!isOpusAwaiting({ origin: plan.origin, status: plan.status })) return refused(409, "not_awaiting", "الخطّةُ ليست خطّةَ Bionic AI تنتظر الاعتماد");
       if (!plan.source_exam_id) return refused(409, "no_live_exam", "لا معاينةَ لهذه الخطّة");
       const staleness = await opusStaleness(tx, plan);
-      const job = await enqueueReviseTx(tx, { plan, scope: "return", note: String(body?.note ?? ""), actor, examId: Number(plan.source_exam_id), staleness });
+      const job = await enqueueReviseTx(tx, { plan, scope: "return", note: String(body?.note ?? ""), actor, examId: Number(plan.source_exam_id), staleness, aiUse });
       return { ok: true as const, job };
     });
   } catch (e) {
-    if (e instanceof AgentJobError) return refused(e.status, e.code, e.message);
+    if (e instanceof AgentJobError) return refused(e.status, e.code, e.message, Object.keys(e.extra ?? {}).length ? e.extra : undefined);
     throw e;
   }
 }

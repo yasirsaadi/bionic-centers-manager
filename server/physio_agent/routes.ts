@@ -32,6 +32,7 @@ import { loadExam } from "./context";
 import * as versions from "./versions";
 import * as cost from "./cost";
 import { baghdadMonthOf } from "@shared/ai_pricing";
+import { aiContinuesJob, aiUseAuthTx, aiUseVerdict, requestView } from "../physio_ai_access/store";
 
 const SKIP_STATUS: Record<string, number> = {
   disabled: 503, not_v2: 409, exam_cancelled: 409, patient_deleted: 409, not_newest: 409, gate_closed: 409, job_active: 409,
@@ -76,7 +77,10 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
       const discardPlanId = approver ? idOf(req.body?.discardPlanId) : null;
       const r = await db.transaction(async (tx) => {
         await store.lockPatientAgent(tx, exam.patientId);
-        return store.enqueueTx(tx, { examId, trigger: "manual", actor: actorOf(req), discardPlanId });
+        //  §4.hf — المسؤولُ أو حاملُ المفتاح أو اعتمادُ المسؤول لهذه المعاينة (أو لمسوّدتها) — والمريضُ من صفّ المعاينة.
+        const access = await aiUseAuthTx(tx, s, { patientId: exam.patientId, examId });
+        if (access.denial) throw new store.AgentJobError(access.denial.status, access.denial.error, access.denial.code, access.denial.extra);
+        return store.enqueueTx(tx, { examId, trigger: "manual", actor: actorOf(req), discardPlanId, auth: access.auth });
       });
       if ("skipped" in r) return res.status(SKIP_STATUS[r.skipped] ?? 409).json({ error: r.reason, code: r.skipped, job: r.existing ? store.jobView(r.existing) : null });
       nudgeWorkerNow();
@@ -113,7 +117,10 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
       const uid = s.userId ?? null;
       const canAnswerExamFields = Boolean(job && job.status === "needs_answers" && answerer && !revise && uid != null
         && (exam.doctorId === uid || (await store.physioWritersOfBranch(db, exam.branchId ?? job.branchId)).includes(uid)));
+      //  §4.hf — حكمُ السائل على Bionic AI لهذه المعاينة (الزرُّ «اطلب خطّة» مباشرةً أو «اطلب الاعتماد» أو حالُ الطلب).
+      const access = await aiUseVerdict(db, s, { patientId: exam.patientId, examId });
       res.json({
+        aiAccess: { verdict: access.verdict, request: requestView(access.request), continues: await aiContinuesJob(db, s, job) },
         job: job ? store.jobView(job, planId, { approver }) : null, planStatus,
         approvalNote: approval?.decision_note ? String(approval.decision_note) : null,
         enabled: agentEnabled(), canRun: answerer && !active && !runBlocked, runBlocked,
@@ -129,7 +136,8 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
     const id = idOf(req.params.id);
     if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
     try {
-      const job = await store.answerQuestions(id, req.body?.answers, actorOf(req), mayAnswer(req));
+      const job = await store.answerQuestions(id, req.body?.answers, actorOf(req), mayAnswer(req), async (tx, t, j) => (await aiUseAuthTx(tx, sess(req), t, { resume: { patientId: j.patientId, draftId: j.draftId,
+        examId: j.draftId ? null : j.examId, aiAuthUserId: j.aiAuthUserId, aiAuthRequestId: j.aiAuthRequestId } })).denial ?? null);
       nudgeWorkerNow();
       res.status(202).json({ job: store.jobView(job, null, { approver: canApproveProtocols(sess(req)) }) });
     } catch (e) { fail(res, e); }

@@ -430,6 +430,9 @@ async function main() {
              VALUES ($1, $2, 'x', $3, $4, $5, $6::jsonb, true, true)`, [id, `opus-${id}`, `مستخدم ${id}`, role, B1, JSON.stringify([B1])]);
     for (const [k, v] of Object.entries(extra)) await q(`UPDATE system_users SET ${k} = $2 WHERE id = $1`, [id, v]);
   }
+  //  §4.hf — **مَن يستعمل Bionic AI بلا اعتماد** صار مفتاحاً لكلّ مستخدم (والمسؤولُ بسلطته): هذه الحزمةُ تختبر الوكيلَ لا الإذن، فمستخدموها
+  //  يحملونه؛ وطلبُ الاعتماد ورفضُ مَن لا يحمله في `test:physio-ai-access`.
+  await q(`UPDATE system_users SET can_use_bionic_ai = true WHERE id = ANY($1::int[])`, [[ADMIN, SUP, SPEC, SPEC2, TECH]]);
   for (const u of [ADMIN, SUP]) await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1, 'physio_opus_plan_ready') ON CONFLICT DO NOTHING`, [u]);
   for (const u of [SPEC, SPEC2, ADMIN, SUP]) await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1, 'physio_opus_questions') ON CONFLICT DO NOTHING`, [u]);
   const devId = Object.fromEntries((await q(`SELECT id, code FROM devices`)).map((d) => [d.code, Number(d.id)]));
@@ -487,8 +490,10 @@ async function main() {
     notes: "ملاحظة الفاحص", diagnosis: "ألم أسفل الظهر المزمن", prescription: { treatments: [{ treatmentType: "تمارين تأهيلية", sessionCount: 12 }] }, assessment: completeExamV2(), ...over });
   //  `seed-request`: «ضغط الفاحصُ الزرّ ثمّ ألغى النظامُ وظيفتَه» (`gate_closed` — ليس تشغيلاً) — فالمصالِحُ يكمل طلباً صريحاً (§4.he)؛ وهي خارجَ ما يُعدّ هنا.
   const jobsOf = async (pid: number) => q(`SELECT * FROM physio_agent_jobs WHERE patient_id = $1 AND exam_fingerprint <> 'seed-request' ORDER BY id`, [pid]);
+  //  §4.hf (المراجعة) — والطلبُ الصريح يحمل إذنَه (`ai_auth_user_id` — الأخصائيُّ يحمل المفتاح هنا)، فالمصالِحُ يرثه؛ وطلبٌ بلا إذنٍ مسجَّل لا يُورَث.
   const requestedBefore = async (pid: number, examId: number, branch = B1) => q(`INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, trigger, exam_fingerprint,
-      status, error_code, error, cancel_reason, finished_at) VALUES ($1, $2, $3, 'manual', 'seed-request', 'cancelled', 'gate_closed', 'أُغلقت', 'gate_closed', now())`, [pid, examId, branch]);
+      status, error_code, error, cancel_reason, finished_at, requested_by, requested_by_name, ai_auth_user_id)
+      VALUES ($1, $2, $3, 'manual', 'seed-request', 'cancelled', 'gate_closed', 'أُغلقت', 'gate_closed', now(), $4, 'أخصائيّ', $4)`, [pid, examId, branch, SPEC]);
   const waitJobs = async (pid: number, n: number) => { for (let i = 0; i < 60; i++) { if ((await jobsOf(pid)).length >= n) break; await wait(50); } return jobsOf(pid); };
   //  §4.he — تحديثُ المالك ٢٠٢٦-١١-٢٩: **لا وظيفةَ تلقائية بعد التوقيع** — الفاحصُ يضغط «اطلب خطّة من Bionic AI» (`ask`، افتراضاً كما يفعل في كلّ سيناريو هنا).
   //  وردُّ الزرّ لا يُشترط (العلامةُ الحمراء غيرُ المعتمَدة تردّه ٤٠٩ كما ينبغي).

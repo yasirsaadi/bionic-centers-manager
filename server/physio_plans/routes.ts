@@ -31,7 +31,7 @@ import { isOpusAwaiting, opusApprovedBlocked, opusAwaitingBlocked, opusPlanStub,
 import * as versions from "../physio_agent/versions";
 import { canApproveProtocols } from "@shared/physio_protocols";
 import { VERSION_HOW_LABELS } from "@shared/physio_plan_versions";
-import { newestV2ExamId } from "../physio_agent/context";
+import { newestPhysioExamId } from "../physio_agent/context";
 import { nudgeWorkerNow } from "../physio_agent/reconcile";
 import { signalJob } from "../physio_agent/store";
 import { normalizeSchedule } from "@shared/physio_device_settings";
@@ -51,6 +51,7 @@ import * as assignment from "./assignment";
 import { registerPhysioAssignmentRoutes } from "./assignment_routes";
 import { canClosePlan, closeOpusForbidden, isPlanPart, type PlanPart } from "@shared/physio_plan_assignment";
 import { AI_BRAND } from "@shared/ai_brand";
+import { aiDirect, aiUseAuthTx, SUGGEST_DIRECT_ONLY_TEXT } from "../physio_ai_access/store";
 
 const homeSheetUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: HOME_SHEET_MAX_BYTES, files: 1, fields: 4 } });
 
@@ -230,6 +231,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
     if (!canSuggestPlans(s)) return res.status(403).json({ error: "يطلب الاقتراحَ الأخصائيُّ أو المشرفُ العام أو المسؤول" });
     const patientId = idOf(req.params.patientId);
     if (!patientId) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    //  §4.hf — «اقترح خطّة» نداءٌ لـ Bionic AI: للمسؤول وحامل المفتاح وحدهما (لا طلبَ اعتمادٍ له) — فلا بابَ جانبيّاً ينفق الرصيد.
+    if (!aiDirect(s)) return res.status(403).json({ error: SUGGEST_DIRECT_ONLY_TEXT, code: "ai_approval_required", verdict: "needs_approval" });
     if (!suggest.suggestEnabled()) return res.status(503).json({ error: "المساعدُ الذكيّ غير مفعّل" });
     const protocolId = req.body?.protocolId == null || req.body.protocolId === "" ? null : idOf(req.body.protocolId);
     if (req.body?.protocolId != null && req.body.protocolId !== "" && !protocolId) return res.status(400).json({ error: "بروتوكولٌ غير صالح" });
@@ -534,7 +537,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
     const active = (await db.execute(sql`SELECT id, revise_scope, status, stage, stages, revise_note FROM physio_agent_jobs WHERE plan_id = ${row.id} AND kind = 'revise'
         AND status IN ('queued','running','needs_answers') LIMIT 1`) as any).rows[0] ?? null;
     const pending = (await db.execute(sql`SELECT id, base_version FROM physio_agent_jobs WHERE plan_id = ${row.id} AND proposal_status = 'pending' LIMIT 1`) as any).rows[0] ?? null;
-    const newest = await newestV2ExamId(db, row.patientId);
+    //  §4.hf — «معاينةٌ أحدث منذ النسخة» بأيّ استمارة (والأولى بلا Bionic AI منها).
+    const newest = await newestPhysioExamId(db, row.patientId);
     const basisExam = current?.snapshot?.basis?.examId ?? row.sourceExamId ?? null;
     return {
       opusVersion: current?.version ?? null, versionCount: vs.versions.length, versionsVirtual: vs.virtual,
@@ -555,7 +559,9 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       const l = await loadPlan(req, res, idOf(req.params.id));
       if (!l) return;
       if (!approverOnly(res, l.s)) return;
-      const r = await versions.enqueueReturn(l.row.id, req.body, vActor(req, l.s), opusPlans.opusStaleness);
+      //  §4.hf — يضع وظيفةً لـ Bionic AI: المسؤولُ أو حاملُ المفتاح أو اعتمادُ المسؤول لمعاينة الخطّة (أو مسوّدتها) — في معاملة الوضع بعد قفل الخطّة،
+      //  فلا يُعلَّم اعتمادٌ مستعمَلاً وقد ردّ البابُ (مراجعةُ المرحلة).
+      const r = await versions.enqueueReturn(l.row.id, req.body, vActor(req, l.s), opusPlans.opusStaleness, (tx, t) => aiUseAuthTx(tx, l.s, t));
       if (!r.ok) return sendRefused(res, r);
       nudgeWorkerNow(); await signalJob(r.job);
       res.status(202).json({ job: { id: r.job.id, status: r.job.status, kind: r.job.kind, reviseScope: r.job.reviseScope, planId: l.row.id } });
@@ -567,7 +573,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       const l = await loadPlan(req, res, idOf(req.params.id));
       if (!l) return;
       if (!approverOnly(res, l.s)) return;
-      const r = await versions.enqueueAmend(l.row.id, req.body, vActor(req, l.s));
+      //  §4.hf — يضع وظيفةً لـ Bionic AI: الإذنُ على المعاينة التي تعمل عليها الوظيفة (أحدثُ معاينةٍ بقسم Bionic AI) — في معاملة الوضع.
+      const r = await versions.enqueueAmend(l.row.id, req.body, vActor(req, l.s), (tx, t) => aiUseAuthTx(tx, l.s, t));
       if (!r.ok) return sendRefused(res, r);
       nudgeWorkerNow(); await signalJob(r.job);
       res.status(202).json({ job: { id: r.job.id, status: r.job.status, kind: r.job.kind, reviseScope: r.job.reviseScope, baseVersion: r.job.baseVersion, planId: l.row.id } });
