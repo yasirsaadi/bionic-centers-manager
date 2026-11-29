@@ -2735,6 +2735,7 @@ export default function AdminSettings() {
     canUseBionicAi: false,
     canRequestReserveWithdrawal: false,
     canRequestRefund: false,
+    canRequestPaymentCorrection: false,
     medicalSpecialties: [] as string[],
     language: "ar",
   });
@@ -2965,6 +2966,7 @@ export default function AdminSettings() {
       canUseBionicAi: false,
       canRequestReserveWithdrawal: false,
       canRequestRefund: false,
+      canRequestPaymentCorrection: false,
       medicalSpecialties: [] as string[],
       language: "ar",
     });
@@ -3025,6 +3027,7 @@ export default function AdminSettings() {
       canUseBionicAi: (user as any).canUseBionicAi ?? false,
       canRequestReserveWithdrawal: (user as any).canRequestReserveWithdrawal ?? false,
       canRequestRefund: (user as any).canRequestRefund ?? false,
+      canRequestPaymentCorrection: (user as any).canRequestPaymentCorrection ?? false,
       medicalSpecialties: Array.isArray((user as any).medicalSpecialties)
         ? ((user as any).medicalSpecialties as string[])
         : [],
@@ -4515,6 +4518,21 @@ export default function AdminSettings() {
                       </div>
                       <p className="text-xs text-muted-foreground mt-1">
                         يظهر له زرّ «طلب استرجاع» في ملفّ المريض، ولا يُسترجَع شيء حتى تعتمده أنت من «طلبات التصحيح».
+                      </p>
+                    </div>
+                    {/* «طلب تصحيح المدفوعات (بموافقة المسؤول)» (ترحيل ٢٠٦، §4.hh) — قرارُ المالك: يعدّل الدفعةَ كالمسؤول، وكلُّ ما يغيّره طلبٌ يعتمده هو. */}
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Switch
+                          id="canRequestPaymentCorrection"
+                          checked={userFormData.canRequestPaymentCorrection}
+                          onCheckedChange={(checked) => setUserFormData(prev => ({ ...prev, canRequestPaymentCorrection: checked }))}
+                          data-testid="switch-canRequestPaymentCorrection"
+                        />
+                        <Label htmlFor="canRequestPaymentCorrection" className="text-sm">طلب تصحيح المدفوعات (بموافقة المسؤول)</Label>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        يعدّل الموظف الدفعة أو يحذفها من سجل المدفوعات في ملفّ المريض كما تعدّلها أنت — المبلغ والتاريخ ونوع العلاج والجلسات المجانية والملاحظة وعدد الجلسات — وكلّ ما يغيّره يصلك طلباً في «طلبات التصحيح»، ولا يتغيّر شيء حتى تعتمده. لا يعمل إلّا مع «عرض المدفوعات» (مَن لا يرى الدفعات لا يطلب تصحيحها)؛ ومَن معه «تعديل المدفوعات» يبقى على قاعدته.
                       </p>
                     </div>
                     {/* Session-tracking module permissions (migration 009).

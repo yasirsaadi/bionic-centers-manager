@@ -45,6 +45,8 @@ interface UserPermissions {
   canUseBionicAi: boolean;
   canRequestReserveWithdrawal: boolean;
   canRequestRefund: boolean;
+  /** «طلب تصحيح المدفوعات (بموافقة المسؤول)» (ترحيل ٢٠٦، §4.hh) — كلُّ ما يغيّره طلبٌ يعتمده المسؤول؛ والمسؤولُ لا يطلب. */
+  canRequestPaymentCorrection: boolean;
 }
 
 const defaultAdminPermissions: UserPermissions = {
@@ -78,6 +80,7 @@ const defaultAdminPermissions: UserPermissions = {
   canUseBionicAi: true,
   canRequestReserveWithdrawal: false,
   canRequestRefund: false,
+  canRequestPaymentCorrection: false,
 };
 
 const defaultBranchPermissions: UserPermissions = {
@@ -111,6 +114,7 @@ const defaultBranchPermissions: UserPermissions = {
   canUseBionicAi: false,
   canRequestReserveWithdrawal: false,
   canRequestRefund: false,
+  canRequestPaymentCorrection: false,
 };
 
 export function usePermissions(): UserPermissions {
@@ -148,6 +152,7 @@ export function usePermissions(): UserPermissions {
       canUseBionicAi: false,
       canRequestReserveWithdrawal: false,
       canRequestRefund: false,
+      canRequestPaymentCorrection: false,
     };
   }
 
@@ -184,6 +189,7 @@ export function usePermissions(): UserPermissions {
       canUseBionicAi: perms.canUseBionicAi ?? false,
       canRequestReserveWithdrawal: perms.canRequestReserveWithdrawal ?? false,
       canRequestRefund: perms.canRequestRefund ?? false,
+      canRequestPaymentCorrection: perms.canRequestPaymentCorrection ?? false,
     };
   }
   

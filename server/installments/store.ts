@@ -168,3 +168,63 @@ export async function completeFinishedPlans(): Promise<number> {
        AND (${PAID_TOWARD} >= ip.total_amount OR ${CASE_REMAINING} <= 0)`);
   return Number(r.rowCount ?? 0);
 }
+
+// ══ **تصحيحُ دفعة الفتح أو ما قبلها يُعيد حساب الخطّة** (§4.hh — طلبُ المالك ٢٠٢٦-١١-٢٩) ══════════════════════════════
+// المبلغُ الكلّيّ للخطّة مجمَّدٌ لحظةَ الفتح: «دينُ القسم بعد الدفعة التي فتحتها» = كلفتُه يومَها − ما دُفع عليه حتى دفعة الفتح.
+// فتصحيحُ مبلغ دفعة الفتح أو دفعةٍ قبلها على القسم نفسِه (أو حذفُها، أو نقلُها إلى قسمٍ آخر أو منه) يغيّر ذلك الدين — والخطّةُ
+// كانت تبقى على رقمها القديم: ٥٠٠ ألف تُصحَّح إلى ٣٠٠ فيبقى المتبقّي بلا أقساطٍ تغطّيه، أو يُصحَّح ٣٠٠ إلى ٥٠٠ فتطلب أقساطاً لم تعد مستحقّة.
+//
+// **إعادةُ الحساب بالفرق لا الاشتقاق** — والأسلمُ: كلفةُ القسم يومَ الفتح غيرُ مخزَّنة، وتغيّرُ الكلفة بعده (خصمٌ، قلمٌ) لا يحرّك المبلغَ عمداً
+// (الخطّةُ تكتمل حين يصير القسمُ بلا دين — `CASE_REMAINING`). فالاشتقاقُ من الكلفة الحاضرة كان سيغيّر كلَّ خطّةٍ عُدّلت كلفةُ قسمها. والفرقُ
+// يمسّ ما غيّره التصحيحُ وحده: يُلتقط «ما دُفع على القسم حتى دفعة الفتح» قبل الكتابة وبعدها، في المعاملة نفسِها وتحت قفل الخطّة،
+// ويُطرح فرقُه من المبلغ؛ والقسطُ الشهريّ كما هو، والعددُ مشتقٌّ منه (`installmentCount`)، وسطرُ تدقيق. وما بعد دفعة الفتح يُقرأ حيّاً كما كان.
+export interface PlanOpeningSnapshot { id: number; caseId: number; opening: number; total: number; monthly: number; count: number; upto: number }
+
+async function openingSumTx(tx: Executor, caseId: number, opening: number): Promise<number> {
+  const r = await tx.execute(sql`SELECT COALESCE(SUM(amount), 0)::bigint AS s FROM payments WHERE case_id = ${caseId} AND id <= ${opening}`);
+  return Number((r.rows ?? [])[0]?.s ?? 0);
+}
+
+/** خططُ المريض النشطة (والخطّةُ على أيّ قسمٍ يُذكر — دفعةٌ على قسم مريضٍ آخر) مقفولةً، وما دُفع على قسم كلٍّ حتى دفعة فتحها. */
+export async function snapshotPlanOpeningSumsTx(tx: Executor, patientId: number, caseIds: (number | null | undefined)[]): Promise<PlanOpeningSnapshot[]> {
+  const extra = Array.from(new Set(caseIds.filter((c): c is number => Number.isInteger(c))));
+  const plans = (await tx.execute(sql`
+    SELECT id, case_id, opening_payment_id, total_amount, installment_amount, number_of_installments FROM installment_plans
+     WHERE status = 'active' AND case_id IS NOT NULL AND opening_payment_id IS NOT NULL
+       AND (patient_id = ${patientId}${extra.length ? sql` OR case_id IN (${sql.join(extra.map((c) => sql`${c}`), sql`, `)})` : sql``})
+     ORDER BY id FOR UPDATE`)).rows ?? [];
+  const out: PlanOpeningSnapshot[] = [];
+  for (const p of plans as any[]) {
+    const caseId = Number(p.case_id), opening = Number(p.opening_payment_id);
+    out.push({ id: Number(p.id), caseId, opening, total: Number(p.total_amount), monthly: Number(p.installment_amount),
+      count: Number(p.number_of_installments), upto: await openingSumTx(tx, caseId, opening) });
+  }
+  return out;
+}
+
+export interface PlanRebase { planId: number; totalBefore: number; totalAfter: number; countBefore: number; countAfter: number }
+
+/** بعد الكتابة: كلُّ خطّةٍ تغيّر «ما دُفع حتى دفعة فتحها» يُطرح فرقُه من مبلغها ويُعاد عددُ أقساطها — بسطر تدقيق. */
+export async function rebaseFrozenPlansTx(tx: Executor & { insert?: any }, snap: PlanOpeningSnapshot[], ctx: {
+  paymentId: number; actorUserId: number | null; actorName: string | null; branchId: number | null; why: string;
+}): Promise<PlanRebase[]> {
+  const out: PlanRebase[] = [];
+  for (const s of snap) {
+    const upto = await openingSumTx(tx, s.caseId, s.opening);
+    if (upto === s.upto) continue;
+    const totalAfter = Math.max(0, s.total - (upto - s.upto));
+    const countAfter = installmentCount(totalAfter, s.monthly);
+    await tx.execute(sql`
+      UPDATE installment_plans SET total_amount = ${totalAfter}, number_of_installments = ${countAfter},
+             updated_at = now(), updated_by_name = ${ctx.actorName}
+       WHERE id = ${s.id}`);
+    await tx.execute(sql`
+      INSERT INTO audit_log (entity_type, entity_id, action, user_id, user_name, branch_id, old_values, new_values, notes)
+      VALUES ('installment_plan', ${s.id}, 'update', ${ctx.actorUserId}, ${ctx.actorName}, ${ctx.branchId},
+              ${JSON.stringify({ totalAmount: s.total, numberOfInstallments: s.count })},
+              ${JSON.stringify({ totalAmount: totalAfter, numberOfInstallments: countAfter })},
+              ${`أُعيد حساب مبلغ خطّة الأقساط بعد ${ctx.why} الدفعة #${ctx.paymentId} — ما دُفع حتى دفعة الفتح تغيّر من ${s.upto} إلى ${upto}`})`);
+    out.push({ planId: s.id, totalBefore: s.total, totalAfter, countBefore: s.count, countAfter });
+  }
+  return out;
+}

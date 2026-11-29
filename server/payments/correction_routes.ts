@@ -11,10 +11,21 @@
 // النقاط الخام وحدها، جاهزةٌ لواجهةٍ لاحقة.
 
 import type { Express } from "express";
+import { sql } from "drizzle-orm";
+import { db } from "../db";
+import { accessibleBranchesFor } from "../sessions_module/permissions";
 import {
-  approveCorrection, rejectCorrection, listCorrectionRequests, countPendingCorrections,
+  approveCorrection, rejectCorrection, listCorrectionRequests, countPendingCorrections, listMyCorrectionRequests,
   CorrectionError,
 } from "./correction_store";
+
+/**
+ * يُفعّل لحامل «طلب تصحيح المدفوعات» تنبيهَ «قرار طلبه» مرّةً حين يُشعَل المفتاح (§4.hh) — وما يطفئه المسؤولُ بعدها من
+ * «تنبيهات الموظفين» يبقى مطفأً (نمطُ `enableRefundDecidedNotice`).
+ */
+export async function enablePaymentCorrectionDecidedNotice(userId: number) {
+  await db.execute(sql`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES (${userId}, 'payment_correction_decided') ON CONFLICT DO NOTHING`);
+}
 
 type Req = any;
 
@@ -32,6 +43,28 @@ function isGlobalAdmin(req: Req): boolean {
 }
 
 export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: any) {
+  //  ══ **طلباتي لتصحيح الدفعات** (§4.hh) — لكلّ حسابٍ طلباتُه هو وحده (المعلَّقة والمعتمدة والمرفوضة) بقرار المسؤول وملاحظته.
+  //  الهويّةُ من الجلسة لا من الطلب، فلا يُقرأ طلبُ زميل؛ والمسؤولُ يقرأ الكلَّ من `/api/admin/payment-corrections`.
+  //  **وبـ«عرض المدفوعات» وفي فروع السائل الآن** (تحقّقُ الفرع ٢٠٢٦-١١-٢٩): الطلبُ يحمل مبلغَ الدفعة وملاحظتَها واسمَ المريض — فمَن نُزع عنه
+  //  «عرض المدفوعات» أو نُقل من فرعه لا يبقى يقرؤها من طلباته القديمة.
+  app.get("/api/payment-corrections/mine", isAuthenticated, async (req: Req, res) => {
+    const bs = (req.session as any)?.branchSession;
+    const userId = Number(bs?.userId);
+    if (!Number.isInteger(userId) || userId <= 0) return res.json([]);
+    if (!bs?.isAdmin && bs?.permissions?.canViewPayments !== true) {
+      return res.status(403).json({ message: "طلباتُك لتصحيح الدفعات تُعرض لمن يملك «عرض المدفوعات»" });
+    }
+    const status = ["pending", "approved", "rejected"].includes(String(req.query.status))
+      ? (req.query.status as "pending" | "approved" | "rejected")
+      : undefined;
+    try {
+      res.json(await listMyCorrectionRequests(userId, status, accessibleBranchesFor(req)));
+    } catch (err) {
+      console.error("[payment-corrections] تعذّر جلب طلبات الموظّف:", err);
+      res.status(500).json({ message: "تعذّر جلب طلباتك لتصحيح الدفعات — أعد المحاولة." });
+    }
+  });
+
   app.get("/api/admin/payment-corrections", isAuthenticated, async (req: Req, res) => {
     if (!isGlobalAdmin(req)) {
       return res.status(403).json({ message: "اعتمادُ التصحيح المالي للمسؤول العام فقط" });
@@ -64,7 +97,11 @@ export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: a
       res.json(out);
     } catch (err: any) {
       if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message });
-      throw err;
+      //  ══ **ولا رفضٌ عارٍ يخرج من معالجٍ غيرِ متزامن** (§4.hh) ══
+      //  `throw err` في Express 4 رفضٌ غيرُ ملتقَط: لا يصل الطلبَ ردٌّ وتدور شاشةُ المسؤول بلا نهاية. والاعتمادُ معاملةٌ واحدة ترتدّ
+      //  كلُّها (الدفعةُ والقيدُ وحالةُ الطلب) — فـ«لم يتغيّر شيء» صادقة، والطلبُ باقٍ معلَّقاً.
+      console.error("[payment-corrections] فشلٌ غيرُ متوقَّع في اعتماد طلب التصحيح:", err);
+      return res.status(500).json({ message: "تعذّر اعتماد طلب التصحيح — لم يتغيّر شيء والطلبُ ما زال معلَّقاً. أعد المحاولة، وإن تكرّر فأبلغ الدعم." });
     }
   });
 
@@ -81,7 +118,8 @@ export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: a
       res.json(out);
     } catch (err: any) {
       if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message });
-      throw err;
+      console.error("[payment-corrections] فشلٌ غيرُ متوقَّع في رفض طلب التصحيح:", err);
+      return res.status(500).json({ message: "تعذّر رفض طلب التصحيح — لم يتغيّر شيء والطلبُ ما زال معلَّقاً. أعد المحاولة." });
     }
   });
 }

@@ -46,8 +46,11 @@ import { HospitalDeliveriesSection } from "@/components/HospitalRatio";
 import {
   Banknote, Loader2, ShieldAlert, AlertTriangle, AlertCircle, Trash2, Pencil, Check, X,
 } from "lucide-react";
+import {
+  PAYMENT_CORRECTION_FIELD_LABELS, PAYMENT_CORRECTION_FIELD_ORDER, paymentCorrectionValueText,
+} from "@shared/payment_correction_access";
 
-interface CorrectionRow {
+export interface CorrectionRow {
   id: number;
   targetType: string;
   targetId: number;
@@ -79,18 +82,9 @@ interface CorrectionRow {
   currentNotes: string | null;
 }
 
-// ══ تسمياتٌ عربيّة صديقة — كما وردت في المهمّة حرفياً ═══════════════════
-const FIELD_LABELS: Record<string, string> = {
-  amount: "المبلغ",
-  date: "التاريخ المالي",
-  paymentTreatmentType: "نوع العلاج",
-  isFreeSessions: "جلسات مجانية",
-  notes: "الملاحظات",
-  sessionCount: "عدد الجلسات",
-};
-
-// ترتيبُ الحقول في العرض ثابتٌ ومقروء — لا ترتيبَ مفاتيح JSON العشوائي.
-const FIELD_ORDER = ["amount", "date", "paymentTreatmentType", "isFreeSessions", "notes", "sessionCount"];
+// ══ تسمياتٌ عربيّة صديقة وترتيبٌ ثابت — من مصدرٍ واحد مع رسالة تلغرام (`shared/payment_correction_access.ts`، §4.hh) ══
+const FIELD_LABELS: Record<string, string> = PAYMENT_CORRECTION_FIELD_LABELS;
+const FIELD_ORDER: readonly string[] = PAYMENT_CORRECTION_FIELD_ORDER;
 
 const REQUESTER_ROLE_LABELS: Record<string, string> = {
   reception: "الاستعلامات",
@@ -108,14 +102,9 @@ const fmt = (iso: string | null) => {
     : d.toLocaleString("ar-IQ-u-nu-latn", { dateStyle: "medium", timeStyle: "short" });
 };
 
+//  القيمةُ نصّاً بقاعدة تلغرام نفسِها (§4.hh): المبلغُ بفواصله الإنكليزية و«د.ع»، والتاريخُ يومُ بغداد، والعَلَمُ نعم/لا.
 function formatFieldValue(field: string, value: unknown): string {
-  if (value === null || value === undefined || value === "") return "—";
-  switch (field) {
-    case "amount": return money(value);
-    case "date": return fmt(String(value));
-    case "isFreeSessions": return value ? "نعم" : "لا";
-    default: return String(value);
-  }
+  return paymentCorrectionValueText(field, value);
 }
 
 /**
@@ -124,13 +113,15 @@ function formatFieldValue(field: string, value: unknown): string {
  * نصّية لا رقمية فقط): بلا هذا العزل يقلب محرّكُ الاتجاه العربيّ سهماً
  * محايداً بين قيمتين فيُقرأ معكوساً.
  */
-function ValueTransition({ from, to, testId }: { from: string; to: string; testId?: string }) {
+export function ValueTransition({ from, to, testId }: { from: string; to: string; testId?: string }) {
+  //  **وكلُّ قيمةٍ معزولةٌ وحدها** (§4.hh): «100,000 د.ع» أو ملاحظةٌ عربية بين طرفين عربيّين كانت تذوب في جريٍ واحدٍ من اليمين
+  //  فتنقلب القيمتان حول السهم («→» يشير إلى القديم). والسطرُ يلتفّ على الهاتف فلا تفيض ملاحظةٌ طويلة.
   return (
-    <span dir="ltr" style={{ unicodeBidi: "isolate", display: "inline-block" }}
-      className="whitespace-nowrap" data-testid={testId}>
-      <span className="text-muted-foreground line-through decoration-muted-foreground/60">{from}</span>
-      <span aria-hidden="true" className="mx-1">→</span>
-      <b>{to}</b>
+    <span dir="ltr" style={{ unicodeBidi: "isolate" }}
+      className="inline-flex max-w-full flex-wrap items-baseline gap-x-1" data-testid={testId}>
+      <span dir="auto" style={{ unicodeBidi: "isolate" }} className="text-muted-foreground line-through decoration-muted-foreground/60">{from}</span>
+      <span aria-hidden="true">→</span>
+      <b dir="auto" style={{ unicodeBidi: "isolate" }}>{to}</b>
     </span>
   );
 }
@@ -168,14 +159,35 @@ function CurrentPaymentSummary({ r }: { r: CorrectionRow }) {
   );
 }
 
-function CorrectionCard({
-  r, approveDisabled, rejectDisabled, onApprove, onReject,
+/**
+ * **الدفعةُ التي يُطلب حذفُها** (§4.hh) — كما كانت لحظةَ الطلب (اللقطة)، حقلاً حقلاً، فيرى المسؤولُ ما يذهب قبل أن يعتمد.
+ */
+function DeletedPaymentSnapshot({ r }: { r: CorrectionRow }) {
+  const b = r.beforeSnapshot ?? {};
+  return (
+    <div className="space-y-1.5 rounded-md border border-red-200 bg-red-50/50 px-3 py-2" data-testid={`correction-${r.id}-delete`}>
+      <p className="font-medium text-red-800 text-xs">الدفعةُ التي تُحذف (كما كانت لحظةَ الطلب)</p>
+      {FIELD_ORDER.filter((k) => k !== "isFreeSessions" || Boolean((b as any).isFreeSessions)).map((key) => (
+        <div key={key} className="flex flex-wrap items-center gap-2">
+          <span className="text-muted-foreground">{FIELD_LABELS[key] ?? key}:</span>
+          <ValueTransition testId={`correction-${r.id}-delete-${key}`}
+            from={formatFieldValue(key, (b as any)[key])} to="تُحذف" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function CorrectionCard({
+  r, approveDisabled, rejectDisabled, onApprove, onReject, readOnly = false,
 }: {
   r: CorrectionRow;
   approveDisabled: boolean;
   rejectDisabled: boolean;
   onApprove: () => void;
   onReject: () => void;
+  /** «طلباتي» (§4.hh): الطالبُ يقرأ طلبه وحالَه بلا أزرار قرار. */
+  readOnly?: boolean;
 }) {
   const patchKeys = r.requestedPatch
     ? FIELD_ORDER.filter((k) => Object.prototype.hasOwnProperty.call(r.requestedPatch as object, k))
@@ -193,6 +205,7 @@ function CorrectionCard({
           {r.branchName && (
             <Badge variant="secondary" data-testid={`correction-${r.id}-branch`}>{r.branchName}</Badge>
           )}
+          <span className="text-xs font-mono text-muted-foreground" data-testid={`correction-${r.id}-number`}>#{r.id}</span>
           {r.action === "delete" ? (
             <Badge className="bg-red-100 text-red-800 hover:bg-red-100 gap-1">
               <Trash2 className="w-3 h-3" /> طلبُ حذف دفعة
@@ -219,6 +232,8 @@ function CorrectionCard({
           <span className="text-muted-foreground">السبب: </span>{r.reason}
         </p>
 
+        {r.action === "delete" && <DeletedPaymentSnapshot r={r} />}
+
         {r.action === "update" && patchKeys.length > 0 && (
           <div className="space-y-1.5" data-testid={`correction-${r.id}-patch`}>
             <p className="font-medium text-muted-foreground text-xs">التغييرُ المطلوب</p>
@@ -235,9 +250,14 @@ function CorrectionCard({
           </div>
         )}
 
-        {r.status === "pending" && <CurrentPaymentSummary r={r} />}
+        {r.status === "pending" && !readOnly && <CurrentPaymentSummary r={r} />}
 
-        {r.status !== "pending" ? (
+        {readOnly && r.status === "pending" ? (
+          <div className="rounded-md border border-amber-300 bg-amber-50/70 px-3 py-2 text-sm text-amber-900"
+            data-testid={`correction-${r.id}-awaiting`}>
+            بانتظار اعتماد المسؤول — لم تتغيّر الدفعة بعد.
+          </div>
+        ) : r.status !== "pending" ? (
           <div className={`rounded-md border px-3 py-2 text-sm space-y-0.5 ${r.status === "approved" ? "border-emerald-300 bg-emerald-50/60" : "border-red-300 bg-red-50/60"}`}
             data-testid={`correction-${r.id}-decision`}>
             <p className="font-medium">
@@ -413,9 +433,10 @@ export default function PaymentCorrections() {
         )}
       </div>
       <p className="text-sm text-muted-foreground">
-        تعديلٌ أو حذفٌ لحقلٍ محميٍّ في دفعة (المبلغ · التاريخ الماليّ · نوع
-        العلاج · الجلسات المجانية) قدّمه موظّفٌ غيرُ المسؤول العام، وينتظر
-        قرارك. الاعتمادُ يُطبِّق التغييرَ فوراً على الدفعة ويُقيِّد أثرَه
+        تعديلٌ أو حذفٌ لدفعة قدّمه موظّفٌ غيرُ المسؤول العام، وينتظر قرارك:
+        المبلغ · التاريخ الماليّ · نوع العلاج · الجلسات المجانية — ومن أشعلتَ له
+        «طلب تصحيح المدفوعات» الملاحظةُ وعددُ الجلسات أيضاً. لكلّ طلبٍ قيمتُه قبل
+        وبعد. الاعتمادُ يُطبِّق التغييرَ فوراً على الدفعة ويُقيِّد أثرَه
         المحاسبيّ؛ والرفضُ يُغلق الطلبَ بلا أثرٍ مالي.
       </p>
 

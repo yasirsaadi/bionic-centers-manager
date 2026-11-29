@@ -2,7 +2,8 @@ import { BALANCE_ONLY_COST_SOURCE } from "@shared/cost_ledger";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import { db } from "./db";
 import { notePaymentAmount } from "./payments/big_payment_notice";
-import { notifyOrderAssigned, notifyPaymentReceived } from "./staff_telegram/notify";
+import { notifyOrderAssigned, notifyPaymentReceived, notifyPaymentCorrectionDecided } from "./staff_telegram/notify";
+import { paymentCorrectionChangeLines } from "@shared/payment_correction_access";
 import { recordAttendanceVisitTx } from "./visits/attendance";
 import { devicePurchaseReason } from "@shared/attendance";
 import {
@@ -49,6 +50,7 @@ import { activePatientDrizzle, belongsToActivePatientSql } from "./patients/acti
 import { PATIENT_IN_TRASH_ERROR } from "@shared/patient_trash";
 import { wantedServices } from "@shared/case_signals";
 import { mergePhysioPlan, describePhysioPlan, physioSessionsEnterPlan, physioPlanKeyForPayment, PHYSIO_KNOWN_TREATMENT_TYPES, type PhysioPlanEntry } from "@shared/pricing";
+import { resolveCaseIdFrom, caseTypeOfPaymentTag } from "@shared/payment_case";
 import { normalizePhone, DEFAULT_PHONE_COUNTRY } from "@shared/phone";
 //  منعُ تكرار التسجيل — بالاسم عند الإنشاء وحده، وبالهاتف عند الإنشاء
 //  والتعديل معاً. الشرحُ الكامل في الملفّ نفسِه.
@@ -2229,17 +2231,11 @@ export class DatabaseStorage implements IStorage {
   // Mirrors the migration's linking so new rows attribute consistently.
   async resolveCaseId(patientId: number, opts: { tag?: string | null; treatmentType?: string | null }, tx?: any): Promise<number | null> {
     const cases: PatientCase[] = await (tx ?? db).select().from(patientCases).where(eq(patientCases.patientId, patientId));
-    if (cases.length === 0) return null;
-    const byType = (t: string) => cases.find((c) => c.caseType === t)?.id ?? null;
-    const order: Record<string, number> = { prosthetic: 1, medical_support: 2, physiotherapy: 3 };
-    const primary = [...cases].sort((a, b) => (order[a.caseType] ?? 9) - (order[b.caseType] ?? 9))[0]?.id ?? null;
-    const tag = opts.tag ?? "";
     // Containment (not equality): compound tags like "روبوت، أطراف صناعية"
-    // must still resolve to the device case.
-    if (tag.includes("أطراف صناعية")) return byType("prosthetic") ?? primary;
-    if (tag.includes("مساند طبية")) return byType("medical_support") ?? primary;
-    if (opts.treatmentType || tag) { const ph = byType("physiotherapy"); if (ph) return ph; }
-    return primary;
+    // must still resolve to the device case. **The rule lives in
+    // `shared/payment_case.ts` (`resolveCaseIdFrom`)** so the adoption of
+    // case-less rows when a case opens later reads the very same rule (§4.hh).
+    return resolveCaseIdFrom(cases, opts);
   }
 
   /**
@@ -3808,12 +3804,25 @@ export class DatabaseStorage implements IStorage {
       // **دائماً وبلا شرطِ تصادم** — لا معتمِدَ بشرياً هنا: `decided_by`/
       // `decided_by_name` تبقيان فارغتين، والنصُّ يقول «تلقائياً» صراحةً.
       // **ولا مالَ يتحرّك ولا `applied_at` يُكتب** — الطلبُ لم يُطبَّق قط.
-      await tx.execute(sql`
+      const mergeClosedFcr = await tx.execute(sql`
         UPDATE financial_correction_requests
            SET status = 'rejected', decided_at = NOW(),
                decision_note = 'أُغلق طلب التصحيح تلقائياً بسبب دمج ملف المريض'
          WHERE patient_id = ${sourceId} AND status = 'pending'
+        RETURNING id, target_type, action, requested_by, branch_id, before_snapshot, requested_patch, decision_note
       `);
+      //  **وطالبُ كلّ طلبٍ أُغلق يُبلَّغ** (`payment_correction_decided` — تحقّقُ الفرع ٢٠٢٦-١١-٢٩): كان الإغلاقُ هنا صامتاً فلا يعرف الموظّفُ
+      //  إلّا من «طلباتي». في معاملة الدمج نفسِها (دمجٌ ارتدّ لا يترك تنبيهاً)، والرابطُ إلى الملفّ الباقي.
+      for (const r of (mergeClosedFcr.rows ?? []) as any[]) {
+        if (r.target_type !== "payment" || r.requested_by == null) continue;
+        await notifyPaymentCorrectionDecided(tx as any, {
+          requesterUserId: Number(r.requested_by), approved: false, requestId: Number(r.id),
+          patientId: targetId, branchId: r.branch_id == null ? null : Number(r.branch_id),
+          kind: r.action === "delete" ? "حذف" : "تعديل",
+          changes: paymentCorrectionChangeLines(String(r.action), r.before_snapshot, r.requested_patch),
+          note: r.decision_note ?? null,
+        });
+      }
       // **والتاريخُ كلُّه يتبع صاحبَه** — بما فيه ما اعتُمد أو رُفض بشرياً من
       // قبل. `target_id` (لقطةُ رقم الدفعة، بلا مفتاح أجنبي — درسُ
       // `payments.visitId` نفسُه) لا يتغيّر: الدفعةُ نفسُها تحتفظ بمعرّفها
@@ -4080,10 +4089,30 @@ export class DatabaseStorage implements IStorage {
     };
     // Attribute the payment to a case (Phase 3) unless one was already provided,
     // resolved from its treatment tag (أطراف/مساند/نوع العلاج).
+    //  ══ **وكلُّ دفعةٍ لها قسم** (§4.hh — طلبُ المالك ٢٠٢٦-١١-٢٩) ══════════════════════════════════════
+    //  `resolveCaseId` لا يُرجع `null` إلّا لمريضٍ لا قسمَ له أصلاً — فتُكتب الدفعةُ خارجَ كلّ بطاقة، ويُصحَّح مبلغُها فيتحرّك السجلُّ
+    //  والدفترُ والإجماليّ ولا تتحرّك بطاقةُ القسم. فقبل الإدراج: **المزامنةُ تفتح أقسامَه من إشاراته** (أعلامُه وأوامرُه ودفعاتُه
+    //  الموسومة) ثمّ يُعاد الحلّ؛ وبعده إن بقيت بلا قسم ووسمُها يقول نوعاً (إشارةٌ صلبة لم تكن في القاعدة قبلها) مزامنةٌ ثانية.
+    //  **ولا رفض**: مريضٌ بلا أيّ إشارة (لا عَلَم ولا أمر ولا وسم) تُحفظ دفعتُه بلا قسم كما كانت — الاستقبالُ يقبض المالَ ولا يُردّ
+    //  عن الشبّاك لشكل البيانات، وحزمُ الاختبار تُنشئ مرضى بلا أعلام وتدفع لهم (`test:payment-guard` أ/ب). فتُعرض «بلا قسم» بتحذيرٍ
+    //  ومجموعٍ يقوله الخادم (`unattributedPaid`)، ويتبنّاها قسمُها حين يُفتح (`adoptCaselessRowsTx`)، وتصحيحُها يعيد نسبتها (`case_home.ts`).
+    const tagOf = paymentData.paymentTreatmentType ?? null;
     if (paymentData.caseId == null && paymentData.patientId) {
-      paymentData.caseId = await this.resolveCaseId(paymentData.patientId, { tag: paymentData.paymentTreatmentType ?? null }, tx);
+      paymentData.caseId = await this.resolveCaseId(paymentData.patientId, { tag: tagOf }, tx);
+      if (paymentData.caseId == null) {
+        await this.syncPatientCases(paymentData.patientId, tx);
+        paymentData.caseId = await this.resolveCaseId(paymentData.patientId, { tag: tagOf }, tx);
+      }
     }
-    const [payment] = await (tx ?? db).insert(payments).values(paymentData).returning();
+    let [payment] = await (tx ?? db).insert(payments).values(paymentData).returning();
+    if (payment.caseId == null && caseTypeOfPaymentTag(tagOf) != null) {
+      await this.syncPatientCases(payment.patientId, tx);
+      const [reread] = await (tx ?? db).select().from(payments).where(eq(payments.id, payment.id));
+      if (reread) payment = reread;
+    }
+    if (payment.caseId == null) {
+      console.warn(`[payments] الدفعة #${payment.id} للمريض #${payment.patientId} بلا قسم — لا قسمَ للمريض ولا إشارةَ تفتحه (تظهر «بلا قسم»)`);
+    }
     //  وشرائطُ الدفعة الكبيرة لمَن سجّلها (§4.ga) — تُعلَن مع الردّ الناجح وحده، فمعاملةٌ تراجعت لا تُعلَن.
     notePaymentAmount(payment.amount);
     //  تنبيهُ المسؤول بكلّ مبلغٍ يدخل (§4.by) — داخل المعاملة نفسِها، فدفعةٌ تُلغى بالتراجع لا تُبلَّغ.
