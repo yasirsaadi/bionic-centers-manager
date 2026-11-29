@@ -59,7 +59,7 @@ import { prepareExamSheet, applyExamSheet, physioOnsetAtSigning, physioFileAgeAt
 import { limbSlots, specChoiceMessage, specChoiceProblems } from "@shared/limb_specs";
 import type { AmputationParts } from "@shared/case_fields";
 import { examAiAssisted as examAiTagOf, examTextColumns, prepareAssessmentForCreate, prepareAssessmentForRevise } from "./physio_assessment_input";
-import { closeOpenDraftsTx, draftHasAgentJob, DraftSignError, getDraft, openDraftOfPatient, signDraftTx } from "../physio_exam_drafts/store";
+import { closeOpenDraftsTx, draftAuthorsOfExams, draftHasAgentJob, DraftSignError, getDraft, openDraftOfPatient, signDraftTx } from "../physio_exam_drafts/store";
 import { signalJob } from "../physio_agent/store";
 import { latestReviews } from "../physio_exam_reviews/store";
 import { autoReconcile, nudgeWorkerNow, onExamRevised } from "../physio_agent/reconcile";
@@ -539,6 +539,8 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
       const opusJobs = await latestJobsOfExams(exams.filter((e) => e.caseType === "physiotherapy").map((e) => e.id));
       //  وحالُ خطّتها (منتظرة · اعتُمدت · حُذفت) — فلا يبقى «بانتظار الاعتماد» عند مَن لا يقرأ الوظيفة بعد أن تُعتمد.
       const opusPlans = await planStatusesOfJobs(Array.from(opusJobs.values()).map((j) => j.id));
+      //  §4.hf (التكملة) — **مَن كتب المعاينةَ في مسوّدتها** حين وقّعها غيرُه: يعدّلها كصاحبها، والبطاقةُ تقول «كتبتها · وقّعها».
+      const draftAuthors = await draftAuthorsOfExams(exams.filter((e) => e.caseType === "physiotherapy").map((e) => e.id));
 
       res.json({
         exams: exams.map((e) => ({
@@ -554,6 +556,11 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
           //  **وبالدالّة نفسِها التي تحرس النقطة** وباختصاصات الطالب التي
           //  قُرئت مرّةً واحدة أعلاه — لا استعلامَ لكلّ معاينة، ولا قاعدةَ
           //  ثانية تنحرف. فزرُّ «حذف» لا يظهر حيث كان الخادمُ سيردّ ٤٠٣.
+          draftAuthorId: draftAuthors.get(e.id)?.id ?? null,
+          draftAuthorName: draftAuthors.get(e.id)?.name ?? null,
+          //  **مَن يعدّلها — يقوله الخادمُ بقاعدة `PATCH` نفسِها**: الموقِّعُ أو كاتبةُ مسوّدتها أو المديرُ المسؤول.
+          canEdit: session.isAdmin || hasRole(session, "branch_manager")
+            || (session.userId != null && (e.doctorId === session.userId || draftAuthors.get(e.id)?.id === session.userId)),
           canCancel: mayCancelExam(
             session,
             { doctorId: e.doctorId ?? null, caseType: e.caseType ?? null },
@@ -1055,7 +1062,10 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
       // Exactly two parties, as agreed: the author, or the responsible manager.
       // A different doctor — even one holding the same specialty — may not
       // rewrite a colleague's signature; they file an addendum instead.
-      const isAuthor = exam.doctorId !== null && exam.doctorId === session.userId;
+      //  §4.hf (التكملة — واقعةُ أمير سداد صباح): **وكاتبةُ المسوّدة التي وُقّعت منها المعاينة** صاحبتُها كذلك — ولو ضغط «حفظ وتوقيع» غيرُها
+      //  (المسؤولُ يوقّع ما كتبته). معاينةٌ بلا مسوّدة ⟵ الموقِّعُ وحده كما كان. وتمرّ بشرط الاختصاص أدناه كالموقِّع.
+      const draftAuthor = exam.caseType === "physiotherapy" ? (await draftAuthorsOfExams([examId])).get(examId) ?? null : null;
+      const isAuthor = session.userId != null && ((exam.doctorId !== null && exam.doctorId === session.userId) || (draftAuthor !== null && draftAuthor.id === session.userId));
       const isResponsibleManager = session.isAdmin || hasRole(session, "branch_manager");
       //  ══ **الطبيبُ العاديّ — سلطةٌ سريريةٌ كاملة، وتجاريةٌ صفر** ═══════════
       //  نفسُ شرط فحص الاختصاص أدناه، مرفوعٌ هنا لاستعماله في حجب الحقول

@@ -80,6 +80,20 @@ export async function openDraftOfPatient(patientId: number, ex: any = db): Promi
   const r = rows(await ex.execute(sql`SELECT * FROM physio_exam_drafts WHERE patient_id = ${patientId} AND status = 'open'`))[0];
   return r ? draftOf(r) : null;
 }
+/**
+ * **كاتبُ المعاينة من مسوّدتها** (§4.hf التكملة — واقعةُ أمير سداد صباح): مَن بدأ المسوّدةَ التي وُقّعت منها المعاينة، وقد يكون غيرَ مَن ضغط
+ * «حفظ وتوقيع» (المسؤولُ يوقّع ما كتبته الأخصائيّة). معاينةٌ بلا مسوّدةٍ وُقّعت فيها ⟵ لا شيء (القاعدةُ القديمة وحدها).
+ */
+export async function draftAuthorsOfExams(examIds: readonly number[], ex: any = db): Promise<Map<number, { id: number; name: string }>> {
+  const out = new Map<number, { id: number; name: string }>();
+  const ids = Array.from(new Set(examIds.filter((n) => Number.isInteger(n))));
+  if (!ids.length) return out;
+  const rs = rows(await ex.execute(sql`SELECT DISTINCT ON (signed_exam_id) signed_exam_id, author_id, author_name FROM physio_exam_drafts
+    WHERE status = 'signed' AND author_id IS NOT NULL AND signed_exam_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})
+    ORDER BY signed_exam_id, id DESC`));
+  for (const r of rs) out.set(Number(r.signed_exam_id), { id: Number(r.author_id), name: String(r.author_name ?? "") });
+  return out;
+}
 /** **طُلب Bionic AI في هذه المسوّدة؟** — وظيفةٌ ما عليها (أيّاً كانت نهايتُها): وسمُ المعاينة التي تُوقَّع منها «بمساعدة Bionic AI». */
 export async function draftHasAgentJob(draftId: number, ex: any = db): Promise<boolean> {
   return rows(await ex.execute(sql`SELECT 1 FROM physio_agent_jobs WHERE draft_id = ${draftId} LIMIT 1`)).length > 0;

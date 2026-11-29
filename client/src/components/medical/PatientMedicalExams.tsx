@@ -158,6 +158,11 @@ interface Exam {
   addenda: Addendum[];
   /** **يقوله الخادم** — الشاشةُ لا تخمّن مَن يُلغي. */
   canCancel?: boolean;
+  /** §4.hf (التكملة) — مَن يعدّلها بقاعدة الخادم: الموقِّعُ أو كاتبةُ مسوّدتها أو المديرُ المسؤول. */
+  canEdit?: boolean;
+  /** مَن كتب المعاينةَ في مسوّدتها (قد يختلف عن الموقِّع). */
+  draftAuthorId?: number | null;
+  draftAuthorName?: string | null;
   /**
    * متابعةُ هذه المعاينة — هويّةُ عمليةِ الجهاز التي يصحّحها المسؤول.
    *
@@ -288,8 +293,8 @@ export function PatientMedicalExams({
   // only ever drift from it.
   const decided = Array.from(new Set(exams.map((e) => e.caseType)));
   const canEdit = (exam: Exam) =>
-    Boolean(data?.canManageExams) ||
-    (exam.doctorId != null && data?.userId != null && exam.doctorId === data.userId);
+    typeof exam.canEdit === "boolean" ? exam.canEdit
+      : Boolean(data?.canManageExams) || (exam.doctorId != null && data?.userId != null && exam.doctorId === data.userId);
 
   //  ══ إلغاءُ معاينة — **لا `confirm()` من المتصفّح** ═══════════════════
   //  نافذةٌ حقيقية تشرح ما يقع فعلاً وتطلب سبباً: الموظّفُ يضغط «حذف» وهو
@@ -602,7 +607,9 @@ ${addenda}
                       <Badge variant="outline" className={`${a.badge} font-normal text-xs`}>
                         {specialtyLabel(exam.caseType)}
                       </Badge>
-                      <span className="text-xs font-semibold">{exam.doctorName}</span>
+                      {exam.draftAuthorId != null && exam.draftAuthorId !== exam.doctorId && exam.draftAuthorName
+                        ? <span className="text-xs font-semibold" data-testid={`exam-authors-${exam.id}`}>كتبَ المعاينة: {exam.draftAuthorName} · وقّعها: {exam.doctorName}</span>
+                        : <span className="text-xs font-semibold">{exam.doctorName}</span>}
                       <span className="text-xs text-muted-foreground">
                         {formatDateIraq(exam.signedAt)} — {formatTimeIraq(exam.signedAt)}
                       </span>
