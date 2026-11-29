@@ -206,7 +206,7 @@ async function main() {
      /'payment'/.test(String(defAfter)) && /'case_cost'/.test(String(defAfter)), insertAfter],
     [true, "23514", "ok", true, "ok"]);
   const runner = src("server/migrations/runner.ts");
-  check(/import \* as migration207 from "\.\/207_case_cost_correction_requests"/.test(runner) && /migration206, migration207\]/.test(runner),
+  check(/import \* as migration207 from "\.\/207_case_cost_correction_requests"/.test(runner) && /migration206, migration207[,\]]/.test(runner),
     "أ٢. **والترحيلُ مسجَّلٌ في المشغّل** — استيراداً وفي المصفوفة معاً");
   check(/IN \('payment', 'case_cost'\)/.test(src("shared/schema.ts")),
     "أ٣. **وقيدُ المخطّط يعرف النوعين** — فقالبُ `db:push` لا يرفض ما يقبله الإنتاج");

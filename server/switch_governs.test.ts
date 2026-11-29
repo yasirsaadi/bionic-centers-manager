@@ -38,12 +38,12 @@ const ADMIN = 99630, MGR_OFF = 99631, RECV_ON = 99632, RECV_OFF = 99633;
 
 const OFF = {
   canViewPatients: true, canAddPatients: false, canEditPatients: false, canViewPayments: false,
-  canAddPayments: false, canEditPayments: false, canApproveDiscount: false, canViewReports: false,
+  canAddPayments: false, canRequestPaymentCorrection: false, canApproveDiscount: false, canViewReports: false,
   canManageAccounting: false, canManageSurveys: false,
 };
 const ON = {
   canViewPatients: true, canAddPatients: true, canEditPatients: true, canViewPayments: true,
-  canAddPayments: true, canEditPayments: true, canApproveDiscount: true, canViewReports: true,
+  canAddPayments: true, canRequestPaymentCorrection: true, canApproveDiscount: true, canViewReports: true,
   canManageAccounting: true, canManageSurveys: true,
 };
 const S = {
@@ -100,6 +100,7 @@ async function cleanup() {
   await q(`DELETE FROM patient_events WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM prosthetic_work_history WHERE work_order_id IN (SELECT id FROM prosthetic_work_orders WHERE patient_id IN (${ids}))`);
   await q(`DELETE FROM prosthetic_work_orders WHERE patient_id IN (${ids})`);
+  await q(`DELETE FROM financial_correction_requests WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM journal_lines WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM payments WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM cost_entries WHERE patient_id IN (${ids})`);
@@ -134,10 +135,10 @@ async function main() {
                branch_id=1, branch_ids='[1]'::jsonb, is_active=true`, [id, `swg_u${id}`, name, role]);
     //  صفُّ القاعدة يطابق الجلسة — الخادمُ يقرأ المفاتيحَ حيّةً من الصفّ.
     await q(`UPDATE system_users SET can_view_patients=true, can_add_patients=$2, can_edit_patients=$3,
-               can_view_payments=$4, can_add_payments=$5, can_edit_payments=$6, can_approve_discount=$7,
+               can_view_payments=$4, can_add_payments=$5, can_request_payment_correction=$6, can_approve_discount=$7,
                can_view_reports=$8, can_manage_accounting=$9, can_manage_surveys=$10 WHERE id=$1`,
       [id, perms.canAddPatients, perms.canEditPatients, perms.canViewPayments, perms.canAddPayments,
-        perms.canEditPayments, perms.canApproveDiscount, perms.canViewReports, perms.canManageAccounting,
+        perms.canRequestPaymentCorrection, perms.canApproveDiscount, perms.canViewReports, perms.canManageAccounting,
         perms.canManageSurveys]);
   }
   await cleanup();
@@ -214,12 +215,17 @@ async function main() {
         Number((await q(`SELECT COUNT(*)::int n FROM payments WHERE patient_id=$1 AND is_free_sessions`, [p4]))[0].n) > 0],
       [true, true]);
 
-    console.log("\n── هـ. «تعديل المدفوعات» — بياناتُ جلسات الدفعة ──");
+    //  «تعديل المدفوعات» تقاعد (§4.hh التكملة ٤ — ترحيل ٢٠٨): المفتاحُ الحاكم «طلب تصحيح المدفوعات»، وعددُ الجلسات منه طلب.
+    console.log("\n── هـ. «طلب تصحيح المدفوعات» — بياناتُ جلسات الدفعة ──");
     const pay = (await q(`SELECT id FROM payments WHERE patient_id=$1 ORDER BY id LIMIT 1`, [p4]))[0]?.id;
     const siOff = await http("PATCH", `/api/payments/${pay}/session-info`, S.mgrOff, { sessionCount: 4 });
     same("هـ١. مديرٌ مطفأ ⟵ ٤٠٣", siOff.status, 403);
-    const siOn = await http("PATCH", `/api/payments/${pay}/session-info`, S.recvOn, { sessionCount: 4 });
-    check(siOn.status !== 403, "هـ٢. استقبالٌ مفعّل ⟵ لا يُردّ بالصلاحية", `${siOn.status} ${JSON.stringify(siOn.body)}`);
+    const siOn = await http("PATCH", `/api/payments/${pay}/session-info`, S.recvOn, { sessionCount: 4, reason: "تصحيح الجلسات" });
+    same("هـ٢. استقبالٌ مفعّل ⟵ لا يُردّ بالصلاحية، وعددُ الجلسات طلبٌ (٢٠٢)", siOn.status, 202);
+    await q(`UPDATE system_users SET can_edit_payments=true, can_delete_payments=true, can_view_payments=true WHERE id=$1`, [RECV_OFF]);
+    const siLegacy = await http("PATCH", `/api/payments/${pay}/session-info`, S.recvOff, { sessionCount: 5, reason: "x" });
+    same("هـ٣. **«تعديل المدفوعات» المتقادم وحده ⟵ ٤٠٣** — لا يحكم بعد ترحيل ٢٠٨", siLegacy.status, 403);
+    await q(`UPDATE system_users SET can_edit_payments=false, can_delete_payments=false, can_view_payments=false WHERE id=$1`, [RECV_OFF]);
 
     console.log("\n── و. «عرض المدفوعات» — مالُ التقارير ──");
     await q(`INSERT INTO payments (patient_id, branch_id, amount, date) VALUES ($1,1,12345,now())`, [p2]);

@@ -26,8 +26,9 @@ import { registerRoutes } from "./routes";
 import { seedChartOfAccounts } from "./migrations/seed_chart_of_accounts";
 import { resolveStaffRecipients } from "./staff_telegram/dispatcher";
 import * as migration206 from "./migrations/206_payment_correction_requester";
+import * as migration208 from "./migrations/208_payment_switch_unified";
 import { eligibleStaffEvents, REQUESTER_REPLY_EVENTS, staffEventDeliverable } from "@shared/staff_notifications";
-import { paymentEditMode, paymentDeleteMode, canRequestPaymentCorrection, paymentCorrectionChangeLines } from "@shared/payment_correction_access";
+import { paymentEditMode, paymentDeleteMode, canRequestPaymentCorrection, paymentCorrectionChangeLines, paymentCorrectionSwitchAfterRoleToggle } from "@shared/payment_correction_access";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -51,8 +52,10 @@ const PORT = 6911;
 const BASE = `http://127.0.0.1:${PORT}`;
 const MARK = "اختبار-طلب-تصحيح-الدفعات";
 const B1 = 1, B2 = 2;
-const ADMIN = 9871, RECV = 9872, RECV_NO = 9873, MGR = 9874, RECV_B2 = 9875, RECV_NV = 9876;
-const USERS = [ADMIN, RECV, RECV_NO, MGR, RECV_B2, RECV_NV];
+const ADMIN = 9871, RECV = 9872, RECV_NO = 9873, MGR = 9874, RECV_B2 = 9875, RECV_NV = 9876, LEGACY = 9877;
+//  حساباتُ قسم «ط» (ترحيل ٢٠٨) — تُزرع هناك وحدها.
+const M_EDIT = 9880, M_DEL = 9881, M_NOVIEW = 9882, M_ADMIN = 9883, M_NONE = 9884, M_HAS = 9885;
+const USERS = [ADMIN, RECV, RECV_NO, MGR, RECV_B2, RECV_NV, LEGACY, M_EDIT, M_DEL, M_NOVIEW, M_ADMIN, M_NONE, M_HAS];
 
 const S: Record<string, any> = {
   admin: { userId: ADMIN, role: "admin", isAdmin: true, branchId: B1, accessibleBranches: [B1, B2], displayName: "المسؤول", permissions: {} },
@@ -61,6 +64,8 @@ const S: Record<string, any> = {
   mgr: { userId: MGR, role: "branch_manager", isAdmin: false, branchId: B1, accessibleBranches: [B1], displayName: "مدير بغداد", permissions: {} },
   recvB2: { userId: RECV_B2, role: "reception", isAdmin: false, branchId: B2, accessibleBranches: [B2], displayName: "استقبالُ الفرع الثاني", permissions: {} },
   recvNv: { userId: RECV_NV, role: "reception", isAdmin: false, branchId: B1, accessibleBranches: [B1], displayName: "استقبالٌ بلا عرض المدفوعات", permissions: {} },
+  //  «تعديل المدفوعات» و«حذف المدفوعات» وحدهما — تقاعدا (§4.hh التكملة ٤، ترحيل ٢٠٨) فلا يمنحان شيئاً.
+  legacy: { userId: LEGACY, role: "branch_manager", isAdmin: false, branchId: B1, accessibleBranches: [B1], displayName: "مديرٌ بالمفتاحين القديمين", permissions: {} },
 };
 
 async function q<T = any>(text: string, params: any[] = []): Promise<T[]> {
@@ -137,16 +142,20 @@ async function main() {
   await q(`INSERT INTO branches (id,name) VALUES (2,'فرعٌ آخر') ON CONFLICT DO NOTHING`);
   await seedChartOfAccounts();
   //  الصلاحياتُ تُقرأ حيّاً من صفّ الحساب في كلّ طلب — فالصفُّ هو الحقيقة لا رأسُ الجلسة.
-  for (const [id, role, br, edit] of [[ADMIN, "admin", B1, true], [RECV, "reception", B1, false], [RECV_NO, "reception", B1, false],
-    [MGR, "branch_manager", B1, true], [RECV_B2, "reception", B2, false], [RECV_NV, "reception", B1, false]] as const) {
+  //  **مديرُ الفرع بعد ترحيل ٢٠٨** (§4.hh التكملة ٤): كان يحمل «تعديل المدفوعات» و«حذف المدفوعات»، فأُشعل له المفتاحُ الواحد — والقديمان
+  //  مكتوبان في صفّه ليُثبت أنّهما لا يغيّران شيئاً. و`LEGACY` يحمل القديمين وحدهما.
+  for (const [id, role, br, edit, req] of [[ADMIN, "admin", B1, true, false], [RECV, "reception", B1, false, false], [RECV_NO, "reception", B1, false, false],
+    [MGR, "branch_manager", B1, true, true], [RECV_B2, "reception", B2, false, false], [RECV_NV, "reception", B1, false, false],
+    [LEGACY, "branch_manager", B1, true, false]] as const) {
     await q(`INSERT INTO system_users (id,username,password_hash,display_name,role,branch_id,branch_ids,is_active,
                can_view_patients,can_view_payments,can_add_payments,can_edit_payments,can_delete_payments,can_request_payment_correction)
-             VALUES ($1,$2,'x',$3,$4,$5,$6::jsonb,true,true,true,true,$7,$7,false)
+             VALUES ($1,$2,'x',$3,$4,$5,$6::jsonb,true,true,true,true,$7,$7,$8)
              ON CONFLICT (id) DO UPDATE SET role=EXCLUDED.role, branch_id=EXCLUDED.branch_id, branch_ids=EXCLUDED.branch_ids, is_active=true,
                display_name=EXCLUDED.display_name, can_view_patients=true, can_view_payments=true, can_add_payments=true,
-               can_edit_payments=EXCLUDED.can_edit_payments, can_delete_payments=EXCLUDED.can_delete_payments, can_request_payment_correction=false`,
+               can_edit_payments=EXCLUDED.can_edit_payments, can_delete_payments=EXCLUDED.can_delete_payments,
+               can_request_payment_correction=EXCLUDED.can_request_payment_correction`,
       [id, `pcr_u${id}`, (Object.values(S).find((x: any) => x.userId === id) as any).displayName, role, br,
-        JSON.stringify(role === "admin" ? [B1, B2] : [br]), edit]);
+        JSON.stringify(role === "admin" ? [B1, B2] : [br]), edit, req]);
   }
   await cleanup();
 
@@ -211,12 +220,16 @@ async function main() {
     const loginAs = async (u: number) => (await http("POST", "/api/verify-branch", null, { branchKey: "baghdad", username: `pcr_u${u}`, password: "pw-test" })).body;
     same("أ٤ب. **والدخولُ يبنيه من الصفّ**: منتظر يحمله، والمسؤولُ لا (ولو كان مُشعَلاً في صفّه)",
       [(await loginAs(RECV))?.permissions?.canRequestPaymentCorrection, (await loginAs(ADMIN))?.permissions?.canRequestPaymentCorrection], [true, false]);
-    same("أ٥. **القاعدةُ المشتركة** (`shared/payment_correction_access.ts`): المسؤولُ مباشرةً · «تعديل المدفوعات» كما كان · المفتاحُ ⟵ كلُّ الحقول طلب · بلا شيءٍ لا شيء",
-      [paymentEditMode({ isAdmin: true }), paymentEditMode({ permissions: { canEditPayments: true, canRequestPaymentCorrection: true, canViewPayments: true } }),
+    same("أ٥. **القاعدةُ المشتركة** (`shared/payment_correction_access.ts`، §4.hh التكملة ٤): المسؤولُ مباشرةً · المفتاحُ ⟵ كلُّ الحقول طلب ولو حمل «تعديل المدفوعات» · بلا شيءٍ لا شيء",
+      [paymentEditMode({ isAdmin: true }), paymentEditMode({ permissions: { canEditPayments: true, canRequestPaymentCorrection: true, canViewPayments: true } } as any),
        paymentEditMode({ permissions: { canRequestPaymentCorrection: true, canViewPayments: true } }), paymentEditMode({ permissions: {} }),
        paymentDeleteMode({ isAdmin: true }), paymentDeleteMode({ permissions: { canRequestPaymentCorrection: true, canViewPayments: true } }), paymentDeleteMode({ permissions: {} }),
        canRequestPaymentCorrection({ isAdmin: true, permissions: { canRequestPaymentCorrection: true, canViewPayments: true } })],
-      ["direct", "protected", "request_all", null, "direct", "request", null, false]);
+      ["direct", "request_all", "request_all", null, "direct", "request", null, false]);
+    same("أ٥أ. **«تعديل المدفوعات» و«حذف المدفوعات» وحدهما لا يمنحان شيئاً** — لا تعديلاً ولا حذفاً، ولو مع «عرض المدفوعات» (ترحيل ٢٠٨)",
+      [paymentEditMode({ permissions: { canEditPayments: true, canDeletePayments: true, canViewPayments: true } } as any),
+       paymentDeleteMode({ permissions: { canEditPayments: true, canDeletePayments: true, canViewPayments: true } } as any)],
+      [null, null]);
     same("أ٥ب. **والمفتاحُ بلا «عرض المدفوعات» لا يعمل** — لا تعديلَ ولا حذفَ ولا «طلباتي» (تحقّقُ الفرع ٢٠٢٦-١١-٢٩)",
       [paymentEditMode({ permissions: { canRequestPaymentCorrection: true } }), paymentDeleteMode({ permissions: { canRequestPaymentCorrection: true } }),
        canRequestPaymentCorrection({ permissions: { canRequestPaymentCorrection: true, canViewPayments: false } })],
@@ -276,10 +289,21 @@ async function main() {
       [409, 409, true, true, 1]);
     same("ب٦. **فرعٌ آخر ⟵ ٤٠٣** ولو حمل المفتاح", (await patchPay(pNotes, S.recvB2, { notes: "z", reason: "z" })).status, 403);
     const pMgr = await mkPayment(pid, 10000);
-    const mgrNotes = await patchPay(pMgr, S.mgr, { notes: "ملاحظة المدير", reason: undefined });
+    //  **والمديرُ كمنتظر** (§4.hh التكملة ٤ — «باعتمادي حصرا»): الملاحظةُ طلبٌ بسببٍ لا تعديلٌ مباشر، والمبلغُ بعدها ٤٠٩ (معلَّقٌ واحد).
+    const mgrNotesNoReason = await patchPay(pMgr, S.mgr, { notes: "ملاحظة المدير", reason: undefined });
+    const mgrNotes = await patchPay(pMgr, S.mgr, { notes: "ملاحظة المدير", reason: "ملاحظة المدير" });
     const mgrAmount = await patchPay(pMgr, S.mgr, { amount: 12000, reason: "مبلغ المدير" });
-    same("ب٧. **ومَن يحمل «تعديل المدفوعات» كما كان** (لم يُطلب تغييرُ المدراء): الملاحظةُ مباشرةً (٢٠٠) والمبلغُ طلب (٢٠٢)",
-      [mgrNotes.status, (await payment(pMgr))?.notes, mgrAmount.status], [200, "ملاحظة المدير", 202]);
+    same("ب٧. **ومديرُ الفرع (المفتاحُ بعد ترحيل ٢٠٨) كلُّ تعديله طلب**: الملاحظةُ بلا سبب ٤٠٠ وبسببٍ ٢٠٢ ولا تتغيّر، والمبلغُ بعدها ٤٠٩",
+      [mgrNotesNoReason.status, mgrNotes.status, (await payment(pMgr))?.notes === "ملاحظة المدير", mgrAmount.status], [400, 202, false, 409]);
+    const pLegacy = await mkPayment(pid, 11000);
+    const legacyRes = [
+      (await patchPay(pLegacy, S.legacy, { notes: "قديم", reason: "قديم" })).status,
+      (await patchPay(pLegacy, S.legacy, { amount: 11500, reason: "قديم" })).status,
+      (await http("PATCH", `/api/payments/${pLegacy}/session-info`, S.legacy, { sessionCount: 3, reason: "قديم" })).status,
+      (await http("DELETE", `/api/payments/${pLegacy}`, S.legacy, { reason: "قديم" })).status,
+    ];
+    same("ب٨. **«تعديل المدفوعات» و«حذف المدفوعات» وحدهما ⟵ ٤٠٣ في الأبواب الأربعة، ولا صفَّ طلب** (ترحيل ٢٠٨)",
+      [...legacyRes, await reqCount(pLegacy), Number((await payment(pLegacy))?.amount)], [403, 403, 403, 403, 0, 11000]);
 
     // ══ ج. تلغرام ═════════════════════════════════════════════════════════════════════════
     console.log("\n── ج. تلغرام ──");
@@ -439,13 +463,13 @@ async function main() {
     same("ز٢. **و«طلباتي» في فروع السائل وحدها** — نُقل إلى فرعٍ آخر فلا يقرأ طلباتِه القديمة، وعاد فعادت",
       [movedMine.status, movedMine.body?.length, backMine.status, (backMine.body?.length ?? 0) > 0], [200, 0, 200, true]);
 
-    //  المتقادم: طلبُ ملاحظةٍ من منتظر، ثمّ المديرُ يعدّل الملاحظةَ مباشرةً، فالطلبُ لا يُعتمد — ولا يحبس الدفعة.
+    //  المتقادم: طلبُ ملاحظةٍ من منتظر، ثمّ المسؤولُ يعدّل الملاحظةَ مباشرةً (المديرُ لم يعد يعدّل مباشرةً — §4.hh التكملة ٤)، فالطلبُ لا يُعتمد — ولا يحبس الدفعة.
     const pidL = await mkPatient("ز متقادم", 200000);
     await mkCase(pidL, 200000);
     const payL = await mkPayment(pidL, 70000);
-    same("ز٣. تمهيد: طلبُ منتظر (٢٠٢) ثمّ تعديلُ المدير المباشر للملاحظة (٢٠٠)",
+    same("ز٣. تمهيد: طلبُ منتظر (٢٠٢) ثمّ تعديلُ المسؤول المباشر للملاحظة (٢٠٠)",
       [(await patchPay(payL, S.recv, { notes: "ملاحظة الاستقبال", reason: "تصحيح الملاحظة" })).status,
-       (await patchPay(payL, S.mgr, { notes: "ملاحظة المدير" })).status], [202, 200]);
+       (await patchPay(payL, S.admin, { notes: "ملاحظة المدير" })).status], [202, 200]);
     const reqL1 = await pendingReq(payL);
     const apL1 = await approve(reqL1.id);
     same("ز٤. الاعتمادُ ⟵ ٤٠٩ والطلبُ باقٍ معلَّقاً للمسؤول (العقدُ القائم)", [apL1.status, (await pendingReq(payL))?.id], [409, reqL1.id]);
@@ -508,7 +532,7 @@ async function main() {
     const payK = await mkPayment(pidK, 60000);
     await patchPay(payK, S.recv, { notes: "ملاحظة الاستقبال", reason: "الأوّل" });
     const reqK1 = await pendingReq(payK);
-    await patchPay(payK, S.mgr, { notes: "ملاحظة المدير" });
+    await patchPay(payK, S.admin, { notes: "ملاحظة المدير" });
     const holder = await pool.connect();
     await holder.query("BEGIN");
     await holder.query("SELECT id FROM patients WHERE id = $1 FOR UPDATE", [pidK]);
@@ -530,6 +554,89 @@ async function main() {
        k1?.status, k1?.decision_note, pendK?.requested_patch?.amount, (await payment(payK))?.amount, (await payment(payK))?.notes],
       ["fulfilled", true, "rejected", "409 طلبُ التصحيح لم يعد معلَّقاً", "rejected", STALE_REQUEST_LAPSE_NOTE, 65000, 60000, "ملاحظة المدير"]);
     if (pendK) await reject(pendK.id, "تنظيف");
+    }
+
+    // ══ ط. مفتاحٌ واحد (§4.hh التكملة ٤ — ترحيل ٢٠٨): المفتاحان القديمان خرجا، ومَن حملهما يُشعَل له المفتاحُ الواحد ══════════
+    console.log("\n── ط. ترحيل ٢٠٨ والمفتاحُ الواحد ──");
+    {
+      //  على نسخةٍ من القاعدة: حساباتٌ بحالات ما قبل الترحيل — يُعاد الترحيلُ عليها مرّتين.
+      for (const [id, role, edit, del, view, req] of [
+        [M_EDIT, "branch_manager", true, false, true, false], [M_DEL, "accountant", false, true, true, false],
+        [M_NOVIEW, "reception", true, true, false, false], [M_ADMIN, "admin", true, true, true, false],
+        [M_NONE, "reception", false, false, true, false], [M_HAS, "reception", true, false, true, true],
+      ] as const) {
+        await q(`INSERT INTO system_users (id,username,password_hash,display_name,role,branch_id,branch_ids,is_active,
+                   can_view_payments,can_edit_payments,can_delete_payments,can_request_payment_correction)
+                 VALUES ($1,$2,'x',$2,$3,$4,$5::jsonb,true,$8,$6,$7,$9)
+                 ON CONFLICT (id) DO UPDATE SET role=EXCLUDED.role, can_view_payments=EXCLUDED.can_view_payments,
+                   can_edit_payments=EXCLUDED.can_edit_payments, can_delete_payments=EXCLUDED.can_delete_payments,
+                   can_request_payment_correction=EXCLUDED.can_request_payment_correction`,
+          [id, `pcr_m${id}`, role, B1, JSON.stringify([B1]), edit, del, view, req]);
+      }
+      await q(`DELETE FROM staff_notification_prefs WHERE user_id = ANY($1::int[])`, [[M_EDIT, M_DEL, M_NOVIEW, M_ADMIN, M_NONE, M_HAS]]);
+      let rerun = "ok";
+      try { await pool.query(migration208.sql); await pool.query(migration208.sql); } catch (e: any) { rerun = String(e?.message ?? e); }
+      const flags = await q<{ id: number; r: boolean; v: boolean; e: boolean; d: boolean }>(
+        `SELECT id, can_request_payment_correction r, can_view_payments v, can_edit_payments e, can_delete_payments d
+           FROM system_users WHERE id = ANY($1::int[]) ORDER BY id`, [[M_EDIT, M_DEL, M_NOVIEW, M_ADMIN, M_NONE, M_HAS]]);
+      same("ط١. **الترحيلُ يُعاد مرّتين بلا خطأ**، ومَن حمل «تعديل المدفوعات» أو «حذف المدفوعات» يُشعَل له المفتاحُ الواحد — لا المسؤولُ ولا مَن لم يحملهما، والقديمان باقيان في الصفّ (لا حذف)",
+        [rerun, flags.map((f) => [f.id, f.r, f.e, f.d])],
+        ["ok", [[M_EDIT, true, true, false], [M_DEL, true, false, true], [M_NOVIEW, true, true, true], [M_ADMIN, false, true, true], [M_NONE, false, false, false], [M_HAS, true, true, false]]]);
+      same("ط٢. **ولا يُشعَل «عرض المدفوعات» لمن لا يحمله** (المفتاحُ لا يعمل بلاه كما كان القديمان في الواقع — الدفعاتُ محجوبةٌ عنه)",
+        flags.find((f) => f.id === M_NOVIEW)?.v, false);
+      const au = await q<{ entity_id: number; old_values: string; new_values: string; notes: string; user_name: string }>(
+        `SELECT entity_id, old_values, new_values, notes, user_name FROM audit_log WHERE entity_type='system_user' AND entity_id = ANY($1::int[]) ORDER BY entity_id, id`,
+        [[M_EDIT, M_DEL, M_NOVIEW, M_ADMIN, M_NONE, M_HAS]]);
+      same("ط٣. **سطرُ تدقيقٍ واحد لكلّ حسابٍ تغيّر** (ولو أُعيد الترحيل) بالقديم والجديد وما كان يحمله — ومَن لا عرضَ له يُقال ذلك فيه",
+        [au.map((a) => a.entity_id), au.every((a) => JSON.parse(a.old_values).canRequestPaymentCorrection === false && JSON.parse(a.new_values).canRequestPaymentCorrection === true),
+         au.every((a) => a.user_name === "ترحيل 208"), au.find((a) => a.entity_id === M_DEL)?.notes.includes("«حذف المدفوعات»"),
+         au.find((a) => a.entity_id === M_NOVIEW)?.notes.includes("«تعديل المدفوعات» و«حذف المدفوعات»"), au.find((a) => a.entity_id === M_NOVIEW)?.notes.includes("حتى يُشعَل له «عرض المدفوعات»"),
+         au.find((a) => a.entity_id === M_EDIT)?.notes.includes("عرض المدفوعات")],
+        [[M_EDIT, M_DEL, M_NOVIEW], true, true, true, true, true, false]);
+      const prefs = (await q<{ user_id: number }>(`SELECT user_id FROM staff_notification_prefs WHERE event_type='payment_correction_decided' AND user_id = ANY($1::int[]) ORDER BY user_id`,
+        [[M_EDIT, M_DEL, M_NOVIEW, M_ADMIN, M_NONE, M_HAS]])).map((r) => r.user_id);
+      same("ط٤. **وتنبيهُ «قرارُ طلبه» يُفعَّل لمن أُشعل له** — كإشعاله من النافذة", prefs, [M_EDIT, M_DEL, M_NOVIEW]);
+      const runner = src("server/migrations/runner.ts");
+      check(/import \* as migration208 from "\.\/208_payment_switch_unified"/.test(runner) && /migration207, migration208\]/.test(runner),
+        "ط٥. **والترحيلُ مسجَّلٌ في المشغّل** — استيراداً وفي المصفوفة معاً");
+      //  الجلسةُ تتبع من الطلب التالي: مديرٌ بالقديم وحده قبل الترحيل يطلب الآن (الصفُّ يُقرأ في كلّ طلب).
+      const mE = { userId: M_EDIT, role: "branch_manager", isAdmin: false, branchId: B1, accessibleBranches: [B1], displayName: `pcr_m${M_EDIT}`, permissions: {} };
+      const meE = (await http("GET", "/api/auth/user", mE)).body;
+      same("ط٦. **والجلسةُ القائمة تتبع من الطلب التالي** — المفتاحُ فيها، والقديمان ليسا فيها أصلاً",
+        [meE?.permissions?.canRequestPaymentCorrection, "canEditPayments" in (meE?.permissions ?? {}), "canDeletePayments" in (meE?.permissions ?? {})], [true, false, false]);
+      const pidM = await mkPatient("ط ترحيل", 100000);
+      await mkCase(pidM, 100000);
+      const payM = await mkPayment(pidM, 30000);
+      const rMn = await patchPay(payM, mE, { notes: "ملاحظةُ مديرٍ مرحَّل", reason: "تصحيح" });
+      same("ط٧. **ومديرٌ مرحَّل يطلب ولا يطبّق** — الملاحظةُ ٢٠٢ ولا تتغيّر", [rMn.status, (await payment(payM))?.notes === "ملاحظةُ مديرٍ مرحَّل"], [202, false]);
+      const pendM = await pendingReq(payM);
+      if (pendM) await reject(pendM.id, "تنظيف");
+      const rMd = await http("DELETE", `/api/payments/${payM}`, mE, { reason: "حذف" });
+      same("ط٨. **والحذفُ كذلك طلب** — ٢٠٢ والدفعةُ باقية حتى يعتمده المسؤول", [rMd.status, Boolean(await payment(payM))], [202, true]);
+      const pendD = await pendingReq(payM);
+      const apD = pendD ? await approve(pendD.id) : null;
+      same("ط٩. **وباعتماد المسؤول وحده يُحذف**", [apD?.status, await payment(payM) ?? null], [200, null]);
+
+      //  عقدُ الواجهة والخادم: لا أثرَ للمفتاحين القديمين منحاً.
+      const as = src("client/src/pages/AdminSettings.tsx");
+      const up = src("client/src/hooks/usePermissions.ts");
+      const rt = src("server/routes.ts");
+      const acc = src("shared/payment_correction_access.ts");
+      check(!/id="canEditPayments"|id="canDeletePayments"|canEditPayments|canDeletePayments/.test(as),
+        "ط١٠. **نافذةُ المستخدم بلا «تعديل المدفوعات» و«حذف المدفوعات»** — لا مفتاحَ ولا حقلَ نموذج ولا قالبَ دور");
+      check(/branch_manager: \{[\s\S]{0,1200}?canRequestPaymentCorrection: true,/.test(as),
+        "ط١١. **وقالبُ «مدير فرع» يشعل المفتاحَ الواحد** بدل القديمين");
+      check(!/canEditPayments|canDeletePayments|useCanEditPayments|useCanDeletePayments/.test(up) && !/canEditPayments|canDeletePayments/.test(acc)
+        && !/canEditPayments: |canDeletePayments: /.test(rt),
+        "ط١٢. **ولا يقرؤهما خادمٌ ولا واجهةٌ منحاً** — لا في الجلسة ولا في القاعدة المشتركة ولا في الخطّافات");
+      //  ط١٣–ط١٤ (التكملة ٥): المفتاحُ لكلّ شخص — تبديلُ الدور لا يُطفئه، وإضافةُ «مدير فرع» تُشعله.
+      same("ط١٣. **تبديلُ الدور لا يُطفئ المفتاحَ الذي أعطاه المسؤول** — إضافةُ «محاسب» أو إزالةُ دورٍ تُبقيه، وإضافةُ «مدير فرع» تُشعله، وغيرُها لا",
+        [paymentCorrectionSwitchAfterRoleToggle(true, "accountant", true), paymentCorrectionSwitchAfterRoleToggle(true, "reception", false),
+         paymentCorrectionSwitchAfterRoleToggle(false, "branch_manager", true), paymentCorrectionSwitchAfterRoleToggle(false, "accountant", true),
+         paymentCorrectionSwitchAfterRoleToggle(false, "branch_manager", false)],
+        [true, true, true, false, false]);
+      check(/const canRequestPaymentCorrection = paymentCorrectionSwitchAfterRoleToggle\(prev\.canRequestPaymentCorrection, role, checked\);\s*return \{ \.\.\.prev, role: picked\.role as UserRole, roles, \.\.\.\(perms as PermissionSet\), canRequestPaymentCorrection \};/.test(as),
+        "ط١٤. **ونافذةُ المستخدم تطبّق القاعدةَ بعد قالب الأدوار** — فلا يكتب القالبُ فوقها");
     }
   } finally {
     await cleanup();

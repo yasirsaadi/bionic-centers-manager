@@ -25,8 +25,6 @@ interface UserPermissions {
   canDeletePatients: boolean;
   canViewPayments: boolean;
   canAddPayments: boolean;
-  canEditPayments: boolean;
-  canDeletePayments: boolean;
   canViewReports: boolean;
   canManageAccounting: boolean;
   canManageSettings: boolean;

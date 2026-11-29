@@ -334,8 +334,8 @@ function buildStoredPermissions(systemUser: SystemUser) {
     canDeletePatients: Boolean(systemUser.canDeletePatients),
     canViewPayments: Boolean(systemUser.canViewPayments),
     canAddPayments: Boolean(systemUser.canAddPayments),
-    canEditPayments: Boolean(systemUser.canEditPayments),
-    canDeletePayments: Boolean(systemUser.canDeletePayments),
+    //  «تعديل المدفوعات» و«حذف المدفوعات» تقاعدا (ترحيل ٢٠٨، §4.hh التكملة ٤) — لا يدخلان الجلسةَ فلا يقرؤهما بابٌ منحاً؛
+    //  وتصحيحُ الدفعة وحذفُها للمسؤول مباشرةً ولحامل «طلب تصحيح المدفوعات» طلباً (`shared/payment_correction_access.ts`).
     canViewReports: Boolean(systemUser.canViewReports),
     canManageAccounting: Boolean(systemUser.canManageAccounting),
     // الحسابُ الكامل يملكها ضمناً؛ وإلّا فالعَلَمُ الصريح وحده — لا الدور.
@@ -706,8 +706,6 @@ export async function registerRoutes(
       canDeletePatients: true,
       canViewPayments: true,
       canAddPayments: true,
-      canEditPayments: true,
-      canDeletePayments: true,
       canViewReports: true,
       canManageAccounting: true,
       canManageSettings: true,
@@ -729,8 +727,6 @@ export async function registerRoutes(
       canDeletePatients: false,
       canViewPayments: true,
       canAddPayments: true,
-      canEditPayments: false,
-      canDeletePayments: false,
       canViewReports: true,
       canManageAccounting: false,
       canManageSettings: false,
@@ -5182,10 +5178,10 @@ export async function registerRoutes(
 
   // ══ حذف دفعة — دائماً محميّ (تحكّمُ تصحيح الدفعات، القسم ب، 2026-08-29)
   // ═══════════════════════════════════════════════════════════════════════
-  // المسؤولُ العامّ وحده يحذف مباشرةً؛ وكلُّ مَن سواه يملك `canDeletePayments`
+  // المسؤولُ العامّ وحده يحذف مباشرةً؛ وكلُّ مَن سواه يحمل «طلب تصحيح المدفوعات»
   // — مديرُ الفرع بمن فيه — يقدّم طلباً معلَّقاً يعتمده المسؤولُ من
-  // `server/payments/correction_routes.ts`. لا توسيعَ لصلاحية: القدرةُ على
-  // الكتابة الفعلية بقيت للمسؤول وحده كما كانت.
+  // `server/payments/correction_routes.ts`. و«حذف المدفوعات» تقاعد (ترحيل ٢٠٨،
+  // §4.hh التكملة ٤): المفتاحُ الذي يعدّل هو نفسُه الذي يحذف.
 
   /** **دفعةُ الاسترجاع لا تُعدَّل ولا تُحذف** (§4.fz): كتبها اعتمادُ طلبٍ بسنده — وتصحيحُها استرجاعٌ آخر أو دفعة. */
   async function refundPaymentGuard(id: number, res: any): Promise<boolean> {
@@ -5198,7 +5194,7 @@ export async function registerRoutes(
   }
 
   app.delete("/api/payments/:id", isAuthenticated, async (req, res) => {
-    //  **«حذف المدفوعات» أو «طلب تصحيح المدفوعات»** (§4.hh — `paymentDeleteMode`): المسؤولُ يحذف مباشرةً، وغيرُه يطلب.
+    //  **«طلب تصحيح المدفوعات» وحده** (§4.hh التكملة ٤ — `paymentDeleteMode`): المسؤولُ يحذف مباشرةً، وحاملُ المفتاح يطلب، و«حذف المدفوعات» لا يمنح.
     if (!paymentDeleteMode({ ...(req.session as any)?.branchSession, permissions: getPermissions(req) })) {
       return res.status(403).json({ message: "ليس لديك صلاحية لحذف المدفوعات" });
     }
@@ -5341,16 +5337,17 @@ export async function registerRoutes(
 
   // ══ تعديل دفعة — مباشرٌ للحقول المباشرة، محميٌّ لغيرها (تحكّمُ تصحيح
   // الدفعات، القسم ب، 2026-08-29) ══════════════════════════════════════════
-  // الملاحظاتُ وعددُ الجلسات فوريّان دائماً. المبلغُ والتاريخُ الماليّ ونوعُ
+  // **وصار للمسؤول العامّ وحده** (§4.hh التكملة ٤): غيرُه كلُّ تعديله طلبٌ (`request_all`).
+  // الملاحظاتُ وعددُ الجلسات فوريّان للمسؤول. المبلغُ والتاريخُ الماليّ ونوعُ
   // العلاج المدفوع وعلمُ «جلسات مجانية» محميّة: تغييرٌ فعليّ في أيٍّ منها
   // يفتح تصحيحاً — يطبّقه المسؤولُ العامّ فوراً، ويقدّمه غيرُه (مديرُ الفرع
   // بمن فيه) طلباً معلَّقاً. **ولا حقلَ يُطبَّق جزئياً بينما إخوته المحمية
   // تنتظر**: تغيّرٌ محميٌّ يسحب معه أيّ تغيّرٍ مباشرٍ رافقه إلى نفس التصحيح.
   app.patch("/api/payments/:id", isAuthenticated, async (req, res) => {
     const permissions = getPermissions(req);
-    //  ══ **ثلاثُ طرق** (`paymentEditMode` — `shared/payment_correction_access.ts`، §4.hh) ══
-    //  المسؤولُ مباشرةً · «تعديل المدفوعات» كما كان (المحميُّ طلبٌ والملاحظةُ وعددُ الجلسات مباشران) · و«طلب تصحيح المدفوعات» بلا
-    //  «تعديل المدفوعات» ⟵ **كلُّ ما يغيّره طلبٌ** ولا يُطبَّق شيءٌ قبل الاعتماد.
+    //  ══ **طريقان لا ثالثَ لهما** (`paymentEditMode` — `shared/payment_correction_access.ts`، §4.hh التكملة ٤) ══
+    //  المسؤولُ العامّ مباشرةً · وحاملُ «طلب تصحيح المدفوعات» ⟵ **كلُّ ما يغيّره طلبٌ** (حتى الملاحظةُ وعددُ الجلسات) ولا يُطبَّق شيءٌ قبل
+    //  الاعتماد. و«تعديل المدفوعات» تقاعد (ترحيل ٢٠٨): لا «محميَّ طلبٌ والملاحظةُ مباشرة» لأحدٍ بعد اليوم.
     const editMode = paymentEditMode({ ...(req.session as any)?.branchSession, permissions });
     if (!editMode) {
       return res.status(403).json({ message: "ليس لديك صلاحية لتعديل المدفوعات" });
@@ -5411,8 +5408,13 @@ export async function registerRoutes(
         return res.status(202).json({ status: "pending", request: result.request });
       }
 
+      //  وما بعد هذا للمسؤول العامّ وحده (`editMode === "direct"` ⟺ `isAdmin`) — ولا طلبَ يُكتب هنا.
+      if (editMode !== "direct" || !isAdmin) {
+        return res.status(403).json({ message: "ليس لديك صلاحية لتعديل المدفوعات" });
+      }
+
       if (!diff.touchesProtected) {
-        // ══ مباشرٌ وفوريّ — بلا سببٍ، بلا طلب، وبلا لمسِ القيد إطلاقاً ═════
+        // ══ مباشرٌ وفوريّ للمسؤول — بلا سببٍ، بلا طلب، وبلا لمسِ القيد إطلاقاً ═════
         const updateData: any = {};
         if (diff.changed.notes !== undefined) updateData.notes = diff.changed.notes;
         if (diff.changed.sessionCount !== undefined) updateData.sessionCount = diff.changed.sessionCount;
@@ -5440,17 +5442,10 @@ export async function registerRoutes(
       const actor = { userId, userName, role: branchSession?.role ?? null };
       const rawPatch = { amount, customDate, paymentTreatmentType, isFreeSessions, notes, sessionCount };
 
-      if (isAdmin) {
-        const result = await applyPaymentCorrectionDirect({
-          paymentId: id, action: "update", rawPatch, reason: correctionReason, actor,
-        });
-        return res.json(result.payment);
-      }
-      const result = await requestPaymentCorrection({
+      const result = await applyPaymentCorrectionDirect({
         paymentId: id, action: "update", rawPatch, reason: correctionReason, actor,
-        accessibleBranches: allowedBranches,
       });
-      return res.status(202).json({ status: "pending", request: result.request });
+      return res.json(result.payment);
     } catch (err: any) {
       if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message });
       //  ══ **ولا رفضٌ عارٍ يخرج من معالجٍ غيرِ متزامن** ═══════════════════
