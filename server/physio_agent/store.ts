@@ -7,7 +7,7 @@ import { logAudit } from "../accounting/ledger";
 import { notifyChange, notifyUser } from "../live/updates";
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
 import {
-  AUTO_TRIGGERS, isActiveJobStatus, JOB_ERROR_TEXTS, JOB_MAX_FAILURES, MAX_QUESTION_ROUNDS, REVISE_TRIGGER, jobErrorDetailAr, validateAnswers,
+  AUTO_TRIGGERS, isActiveJobStatus, providerBlockApplies, JOB_ERROR_TEXTS, JOB_MAX_FAILURES, MAX_QUESTION_ROUNDS, REVISE_TRIGGER, jobErrorDetailAr, validateAnswers,
   isOpusAwaiting, type AgentQuestion, type JobStatus, type JobTrigger, type QaRound, type ReviseScope,
 } from "@shared/physio_agent";
 import { EDIT_GATE_REASONS } from "@shared/physio_plan_edit_gates";
@@ -265,8 +265,8 @@ async function enqueueInnerTx(tx: any, p: Parameters<typeof enqueueTx>[1]): Prom
   //  هي ما يتحقّق بعد رفع الحدّ، وجولتُها الناجحة ترفع المنع. والتبنّي بلا نداءٍ للنموذج.
   //  مراجعةُ المرحلة — **والتوقيعُ بيد إنسان يمرّ** (`exam_signed` بفاعلٍ له حساب): تتمّةُ ضغطة Bionic AI في الاستمارة، وظيفةٌ واحدة لكلّ توقيع فلا حلقة،
   //  والمسؤولُ عند التوقيع كما كان (§4.he) — ولا «يكتب الآن» بلا وظيفة. أمّا `exam_signed` من العامل (`SYSTEM_ACTOR`) فتلقائيّ.
-  const humanSign = p.trigger === "exam_signed" && p.actor.userId != null;
-  if (auto && p.trigger !== "draft_adopted" && !humanSign) { const pb = await providerBlock(tx); if (pb) return skip(pb.code, pb.reason); }
+  //  التكملة ٣ — القاعدةُ نفسُها في `claimOne` (`providerBlockApplies` · `providerBlockedJobSql`): ما وُضع قبل المنع لا يُؤخذ ما دام قائماً.
+  if (providerBlockApplies(p.trigger, p.actor.userId)) { const pb = await providerBlock(tx); if (pb) return skip(pb.code, pb.reason); }
   if (awaiting) {
     if (p.discardPlanId && p.discardPlanId === awaiting.id) {
       await tx.execute(sql`DELETE FROM physio_plans WHERE id = ${awaiting.id}`);

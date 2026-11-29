@@ -10,6 +10,7 @@ import {
 } from "./store";
 import type { JobTrigger } from "@shared/physio_agent";
 import { agentEnabled } from "./model";
+import { PROVIDER_BLOCK_CODES, providerBlock } from "./cost";
 
 let nudge: () => void = () => {};
 export function setWorkerNudge(fn: () => void): void { nudge = fn; }
@@ -116,6 +117,7 @@ export async function reconcilerScan(limit = 20): Promise<number> {
   if (!agentEnabled()) return 0;
   //  §4.he التكملة ٢ (مراجعةُ المرحلة) — ما جمعته نسخةُ النشر السابقة في `cost_usd` وحده يُردّ إلى `cost_by_day` (الدورةُ والحدُّ يقرآنه وحده).
   await (await import("./cost")).reconcileCostByDay().catch((e) => console.error("[physio-agent] cost_by_day reconcile failed:", e));
+  const blockActive = (await providerBlock(db)) != null;
   const cands = rows(await db.execute(sql`
     SELECT me.id, me.patient_id FROM medical_exams me
       JOIN patients p ON p.id = me.patient_id AND p.deleted_at IS NULL
@@ -132,6 +134,8 @@ export async function reconcilerScan(limit = 20): Promise<number> {
        AND EXISTS (SELECT 1 FROM physio_agent_jobs rq WHERE rq.kind <> 'eval'
                      AND (rq.exam_id = me.id OR rq.draft_id IN (SELECT d.id FROM physio_exam_drafts d WHERE d.signed_exam_id = me.id)))
        AND NOT EXISTS (SELECT 1 FROM physio_agent_reconcile_skips sk WHERE sk.exam_id = me.id
+                         --  §4.he التكملة ٣ — تخطّي المنع لا يحسب بعد سقوطه (رفعٌ أو ستُّ ساعات): clearProviderBlock يمحوه، وهذا لسقوطه بالوقت.
+                         AND (sk.reason NOT IN (${sql.join(PROVIDER_BLOCK_CODES.map((c) => sql`${c}`), sql`, `)}) OR ${blockActive})
                          AND sk.skipped_at > now() - make_interval(hours => ${RECONCILE_SKIP_TTL_HOURS})
                          AND sk.skipped_at > COALESCE((SELECT max(rv.edited_at) FROM medical_exam_revisions rv WHERE rv.exam_id = me.id), '-infinity')
                          AND sk.skipped_at > COALESCE((SELECT max(GREATEST(fr.requested_at, COALESCE(fr.decided_at, fr.requested_at)))
