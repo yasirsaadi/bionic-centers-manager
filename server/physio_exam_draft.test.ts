@@ -793,6 +793,14 @@ async function main() {
       const rowK2 = ((await call("GET", `/api/medical/patients/${pK2}/exams`, S.spec)).json?.exams ?? []).find((e: any) => e.id === exK2);
       same("K.3 **بلا مسوّدة ⟵ القاعدةُ القديمة**: لا كاتبةَ ولا «تعديل» للأخصائيّة (٤٠٣)",
         [direct.status, rowK2?.draftAuthorId, rowK2?.canEdit, editNo.status], [200, null, false, 403]);
+      //  مراجعةُ Codex على #787 — كاتبةٌ فقدت اختصاصَ العلاج الطبيعيّ: «تعديل» يختفي كما يردّ `PATCH` ٤٠٣.
+      const specBefore = (await q(`SELECT role, extra_roles FROM system_users WHERE id = $1`, [SPEC]))[0];
+      await q(`UPDATE system_users SET role = 'reception', extra_roles = '[]'::jsonb WHERE id = $1`, [SPEC]);
+      const asSpecNo = await listAs(S.spec);
+      const editSpecNo = await call("PATCH", `/api/medical/exams/${exK}`, S.spec, { ...form({ assessment: v1 }), baseVersion: 2 });
+      await q(`UPDATE system_users SET role = $2, extra_roles = $3::jsonb WHERE id = $1`, [SPEC, specBefore.role, JSON.stringify(specBefore.extra_roles ?? [])]);
+      same("K.4 **بلا الاختصاص لا «تعديل»** (والخادمُ ٤٠٣) — ويعود بعودته",
+        [asSpecNo?.canEdit, editSpecNo.status, (await listAs(S.spec))?.canEdit], [false, 403, true]);
     }
 
     console.log("\n── ي. نقاطُ القراءة ──");

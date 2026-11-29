@@ -559,8 +559,10 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
           draftAuthorId: draftAuthors.get(e.id)?.id ?? null,
           draftAuthorName: draftAuthors.get(e.id)?.name ?? null,
           //  **مَن يعدّلها — يقوله الخادمُ بقاعدة `PATCH` نفسِها**: الموقِّعُ أو كاتبةُ مسوّدتها أو المديرُ المسؤول.
+          //  وصاحبُها بشرط الاختصاص كما يحرسه `PATCH` (مراجعةُ Codex على #787) — فلا يظهر «تعديل» حيث يردّ الخادمُ ٤٠٣.
           canEdit: session.isAdmin || hasRole(session, "branch_manager")
-            || (session.userId != null && (e.doctorId === session.userId || draftAuthors.get(e.id)?.id === session.userId)),
+            || (session.userId != null && (e.doctorId === session.userId || draftAuthors.get(e.id)?.id === session.userId)
+              && isMedicalSpecialty(e.caseType) && specialties.includes(e.caseType)),
           canCancel: mayCancelExam(
             session,
             { doctorId: e.doctorId ?? null, caseType: e.caseType ?? null },
