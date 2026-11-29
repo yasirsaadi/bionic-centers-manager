@@ -88,6 +88,7 @@ async function main() {
   app.get("/x", (_req, res) => res.json({ title: "الجلسات ١–٦", dose: "٣ × ١٠", pct: "٣٠٪", n: 3, nested: [{ a: "١٢٫٥" }, null], q: "قال \"٤\"" }));
   app.get("/y", (_req, res) => res.status(409).json({ error: "تغيّر — 4" }));
   app.get("/s", (_req, res) => res.send({ text: "٧ أيام" }));
+  app.get("/p", (_req, res) => res.json([{ displayName: "علي ٣", passwordPlain: "ab٪١٢٫x", passwordHash: "$2b$١٠", note: "٥٠٪", nested: { newPassword: "٩٩٬١", label: "٤" } }]));
   const srv = app.listen(0);
   const port = (srv.address() as any).port;
   same("د.١ **ما خُزّن بأرقامٍ هنديّة يصل لاتينياً** والمفاتيحُ والأرقامُ كما هي", await (await fetch(`http://127.0.0.1:${port}/x`)).json(),
@@ -95,6 +96,9 @@ async function main() {
   const r2 = await fetch(`http://127.0.0.1:${port}/y`);
   same("د.٢ الحالةُ والنصُّ اللاتينيّ كما هما", [r2.status, await r2.json()], [409, { error: "تغيّر — 4" }]);
   same("د.٣ `res.send` لكائنٍ يمرّ بالطريق نفسِه", await (await fetch(`http://127.0.0.1:${port}/s`)).json(), { text: "7 أيام" });
+  //  مراجعةُ Codex على #792 — **كلمةُ المرور المعروضة للمسؤول بحرفها**: «٪» «٫» «٬» والأرقامُ كما حُفظت، وما سواها يُحوَّل.
+  same("د.٤ **المفتاحُ المعتم بحرفه** (`passwordPlain` وأخواتُها) والباقي لاتينيّ", await (await fetch(`http://127.0.0.1:${port}/p`)).json(),
+    [{ displayName: "علي 3", passwordPlain: "ab٪١٢٫x", passwordHash: "$2b$١٠", note: "50%", nested: { newPassword: "٩٩٬١", label: "4" } }]);
   srv.close();
 
   console.log("\n── هـ. القاموسُ الطبّيّ ──");
