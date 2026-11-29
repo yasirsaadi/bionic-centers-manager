@@ -47,7 +47,7 @@ export interface Runtime {
   onRetry(role: AgentRole, attempt: number, e: unknown): void;
   onPrivacyStop(kinds: string[]): Promise<void>;
   /** §4.he (C4) — ما استهلكته الجولةُ لدورها، يُحفظ في الحال (إخفاقُه لا يوقف الوظيفة). */
-  recordUsage?(role: AgentRole, usage: TurnUsage): Promise<void>;
+  recordUsage?(role: AgentRole, usage: TurnUsage, sentAt: Date): Promise<void>;
 }
 
 /** نقطةُ اختبارٍ بعد كلّ نقطة استئناف — تُطلق `AgentStop` فتُحاكي إعادةَ النشر في منتصف التشغيل. */
@@ -122,9 +122,9 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
     onRetry: rt.onRetry, onPrivacyStop: rt.onPrivacyStop,
     onRefusal: (role, details) => { refusalsSeen.push({ role, category: (details as any)?.category ?? null }); },
     //  §4.he (C4) — كلُّ جولةٍ تُحسب وتُحفظ فور وصولها، فإخفاقٌ بعد آخر نقطة استئنافٍ لا يُسقطها من الكلفة.
-    onTurn: async (role, usage) => {
+    onTurn: async (role, usage, sentAt) => {
       if (!rt.recordUsage) return;
-      try { await rt.recordUsage(role, turnUsageFromApi(usage)); } catch (e) { console.error(`[physio-agent] job ${job.id} usage record failed:`, e); }
+      try { await rt.recordUsage(role, turnUsageFromApi(usage), sentAt); } catch (e) { console.error(`[physio-agent] job ${job.id} usage record failed:`, e); }
     },
   };
   const refusalsSeen: { role: AgentRole; category: string | null }[] = [];

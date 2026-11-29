@@ -144,8 +144,10 @@ export const JOB_ERROR_TEXTS: Record<string, string> = {
   api_error: "رفضت خدمةُ Bionic AI الطلب",
   //  §4.he — **رصيدُ الحساب نفد** (فوترةٌ لا شيفرة): يُقال للجميع صراحةً ولا يُعاد تلقائياً.
   api_credit: "نفد رصيدُ حساب Bionic AI فلم تُكتب الخطّة — على المالك أن يشحن رصيد الحساب، ثمّ يضغط «أعِد المحاولة»",
+  //  §4.he التكملة ٢ — **حدُّ الإنفاق في لوحة المنصّة** (لا رصيدٌ نفد ولا حدُّ المالك في التطبيق): نهائيٌّ كالرصيد، لا يُعاد تلقائياً.
+  api_spend_limit: "بلغ Bionic AI حدَّ الإنفاق الذي ضُبط في لوحة المنصّة — يُرفع الحدّ من لوحة المنصّة أو ينتظر بدايةَ الشهر",
   //  §4.he (C5) — الحدُّ الشهريّ الذي وضعه المالك.
-  cost_cap: "بلغت كلفةُ Bionic AI هذا الشهر الحدَّ الذي وضعه المالك",
+  cost_cap: "بلغت كلفةُ Bionic AI في هذه الدورة الشهرية الحدَّ الذي وضعه المالك",
   //  §4.he — تحديثُ المالك: لا وظيفةَ تلقائية — Bionic AI بطلبٍ صريح وحده.
   ai_not_requested: "لم يُطلب Bionic AI لهذه المعاينة — يُطلب بالزرّ",
   //  §4.hf — كلُّ وظيفةٍ بإذن: المسؤولُ، أو حاملُ «استخدام Bionic AI بلا اعتماد»، أو اعتمادُ المسؤول لهذا الهدف.
@@ -189,7 +191,7 @@ export function jobErrorDetailAr(code: string | null, detail: string | null, rea
   }
   const named = parts.map((c) => reasons[c]).filter(Boolean);
   if (named.length && named.length === parts.length) return `${base}: ${Array.from(new Set(named)).join("؛ ")}`;
-  if (code === "api_error" || code === "internal" || code === "api_unavailable" || code === "api_credit") return `${base} (${detail.slice(0, 200)})`;
+  if (code === "api_error" || code === "internal" || code === "api_unavailable" || code === "api_credit" || code === "api_spend_limit") return `${base} (${detail.slice(0, 200)})`;
   return base;
 }
 

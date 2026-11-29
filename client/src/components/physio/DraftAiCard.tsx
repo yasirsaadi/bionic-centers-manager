@@ -209,7 +209,14 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
       )}
 
       {job.status === "failed" && (
-        job.errorCode === "api_credit" ? (
+        job.errorCode === "api_spend_limit" ? (
+          //  §4.he التكملة ٢ — **حدُّ الإنفاق في لوحة المنصّة**: كالرصيد — يُقال صريحاً، والمالكُ يُنبَّه، ولا يُعاد تلقائياً.
+          <div role="alert" className="rounded-md border border-red-400 bg-red-50 p-2 text-sm text-red-900 flex gap-1.5" data-testid="draft-ai-spend-limit">
+            <Wallet className="w-5 h-5 shrink-0" />
+            <div className="min-w-0"><b>{JOB_ERROR_TEXTS.api_spend_limit}</b>
+              <div className="text-xs mt-0.5">أُبلغ المالكُ والمعتمِدون. تستطيع توقيعَ المعاينة الآن بلا خطّة، أو تنتظر رفعَ الحدّ ثمّ تعيد.</div></div>
+          </div>
+        ) : job.errorCode === "api_credit" ? (
           //  §4.he — **نفادُ الرصيد فوترةٌ لا خطأُ شيفرة**: يُقال صريحاً لمن يراه، والمالكُ يُنبَّه في تلغرام.
           <div role="alert" className="rounded-md border border-red-400 bg-red-50 p-2 text-sm text-red-900 flex gap-1.5" data-testid="draft-ai-credit">
             <Wallet className="w-5 h-5 shrink-0" />
@@ -236,7 +243,7 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
 
       <div className="flex flex-wrap items-center gap-2">
         {!active && (state?.stale || job.status === "failed" || job.status === "cancelled" || job.status === "needs_exam_revision")
-          && startButton(job.status === "failed" && job.errorCode === "api_credit" ? "أعِد المحاولة" : "أعِده على الاستمارة الحالية")}
+          && startButton(job.status === "failed" && (job.errorCode === "api_credit" || job.errorCode === "api_spend_limit") ? "أعِد المحاولة" : "أعِده على الاستمارة الحالية")}
         {active && state?.canCancelJob && (!confirmCancel ? (
           <Button type="button" size="sm" variant="outline" disabled={busy || job.cancelRequested} onClick={() => setConfirmCancel(true)} data-testid="button-draft-ai-cancel">
             {job.cancelRequested ? "يُلغى…" : "أوقف Bionic AI"}

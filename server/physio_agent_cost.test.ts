@@ -20,12 +20,14 @@ import { storage } from "./storage";
 import { completeExamV2 } from "./test_fixtures/physio_exam_v2";
 import { applyProductionChecks } from "./test_fixtures/production_checks";
 import { setAgentModelForTests, type AgentModelCall } from "./physio_agent/model";
-import { isCreditExhausted, setRetryDelaysForTests } from "./physio_agent/conversation";
+import { isCreditExhausted, isSpendLimitReached, isTransient, setRetryDelaysForTests } from "./physio_agent/conversation";
 import { runAgentOnce, setAgentTimingForTests } from "./physio_agent/worker";
-import { costThresholdNotices } from "./physio_agent/cost";
+import { clearProviderBlock, costThresholdNotices, providerBlock, PROVIDER_BLOCK_KEY } from "./physio_agent/cost";
+import { enqueueTx, lockPatientAgent, SYSTEM_ACTOR } from "./physio_agent/store";
+import { JOB_ERROR_TEXTS } from "@shared/physio_agent";
 import { BUDGET_NOTE, OOL_NEEDS_PASS_ERROR } from "./physio_agent/prompts";
 import {
-  AI_CAP_REACHED_TEXT, baghdadMonthBounds, capLevelsReached, legacyCostUsage, turnUsageFromApi, usageUsd,
+  AI_CAP_REACHED_TEXT, baghdadDayOf, baghdadMonthBounds, capLevelsReached, cycleBounds, cycleOf, legacyCostUsage, parseCycleDay, turnUsageFromApi, usageUsd,
 } from "@shared/ai_pricing";
 
 let failures = 0;
@@ -79,6 +81,18 @@ const credit400NoStatus = () => new Anthropic.APIError(undefined, { type: "error
   message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." } },
   "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.", undefined);
 
+//  §4.he التكملة ٢ — **حدُّ الإنفاق في لوحة المنصّة** بأشكاله الثلاثة، والـ٤٢٩ العاديّ.
+const WS_LIMIT = "You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC.";
+const ORG_LIMIT = "You have reached your specified API usage limits. You will regain access on 2026-12-01 at 00:00 UTC.";
+const spend400 = (m = WS_LIMIT) => new Anthropic.BadRequestError(400, { type: "error", error: { type: "invalid_request_error", message: m } }, m, new Headers());
+const spend429Code = () => new Anthropic.RateLimitError(429, { type: "error", error: { type: "rate_limit_error", message: "Request rejected.", error_code: "enforced_spend_limit_reached" } },
+  "Request rejected.", new Headers({ "x-should-retry": "true" }));
+const spend429Text = () => new Anthropic.RateLimitError(429, { type: "error", error: { type: "rate_limit_error", message: "Your organization has reached its monthly spend limit." } },
+  "Your organization has reached its monthly spend limit.", new Headers());
+const rate429 = () => new Anthropic.RateLimitError(429, { type: "error", error: { type: "rate_limit_error",
+  message: "This request would exceed the rate limit for your organization of 30,000 input tokens per minute." } },
+  "This request would exceed the rate limit for your organization of 30,000 input tokens per minute.", new Headers());
+
 async function main() {
   console.log("\n── ق. القواعدُ الصرفة ──");
   {
@@ -100,6 +114,24 @@ async function main() {
         isCreditExhausted(new Anthropic.APIError(undefined, { type: "error", error: { type: "overloaded_error", message: "Overloaded" } }, "Overloaded", undefined)),
         isCreditExhausted(new Error("credit balance is too low"))],
       [true, true, true, false, false]);
+    const spendMid = new Anthropic.AnthropicError("stream error", { cause: new Anthropic.APIError(undefined, { type: "error", error: { type: "invalid_request_error", message: WS_LIMIT } }, WS_LIMIT, undefined) } as any);
+    same("Q.8 **حدُّ الإنفاق في لوحة المنصّة نهائيّ** (§4.he التكملة ٢): ٤٠٠ حدُّ مساحة العمل وحدُّ المنظّمة، و٤٢٩ برمز `enforced_spend_limit_reached` (ولو قال `x-should-retry`) "
+      + "أو `rate_limit_error` يقول «spend limit»، ومنتصفُ البثّ — **والـ٤٢٩ العاديّ عابرٌ** ولا الرصيدُ حدٌّ ولا الحدُّ رصيد، والخطأُ العاديّ بالنصّ ليس من الخدمة",
+      [isSpendLimitReached(spend400()), isSpendLimitReached(spend400(ORG_LIMIT)), isSpendLimitReached(spend429Code()), isSpendLimitReached(spend429Text()),
+        isSpendLimitReached(spendMid), isSpendLimitReached(rate429()), isTransient(rate429()), isSpendLimitReached(credit400NoStatus()), isCreditExhausted(spend400()),
+        isSpendLimitReached(new Error(WS_LIMIT)), isSpendLimitReached(spend400("bad request: You have reached your specified API usage limits"))],
+      [true, true, true, true, true, false, true, false, false, false, false]);
+    //  الدورةُ تبدأ يومَ D في منتصف ليل بغداد: ٢٠:٥٩ بالعالميّ يومَ ٣ = ٢٣:٥٩ بغداد (الدورةُ السابقة)، و٢١:٠٠ = ٠٠:٠٠ يومَ ٤ (الجديدة).
+    const febB = cycleBounds("2026-02", 4)!, decB = cycleBounds("2026-12", 4)!, d28 = cycleBounds("2027-01", 28)!, d1 = cycleBounds("2026-12", 1)!;
+    same("Q.9 **الدورةُ الشهرية** بيوم بدايتها: حدُّ اليوم ٣/٤ عند ٢١:٠٠ بالعالميّ، وأطوالُ الأشهر (شباط ٢٨ يوماً · كانون الأول إلى السنة التالية · اليوم ٢٨)، "
+      + "واليومُ ١ هو الشهرُ التقويميّ، وغيرُ الصالح ⟵ ٤",
+      [cycleOf(new Date("2026-12-03T20:59:59Z"), 4), cycleOf(new Date("2026-12-03T21:00:00Z"), 4), cycleOf(new Date("2026-01-02T10:00:00Z"), 4),
+        baghdadDayOf(new Date("2026-12-03T21:00:00Z")), [febB.start.toISOString(), febB.end.toISOString(), febB.startDay, febB.endDay],
+        [decB.startDay, decB.endDay], [d28.startDay, d28.endDay, d28.end.toISOString()], [d1.start.toISOString(), d1.end.toISOString()],
+        [parseCycleDay("0"), parseCycleDay(29), parseCycleDay("4.5"), parseCycleDay(null), parseCycleDay("28")], cycleBounds("2026-12", 29)],
+      ["2026-11", "2026-12", "2025-12", "2026-12-04", ["2026-02-03T21:00:00.000Z", "2026-03-03T21:00:00.000Z", "2026-02-04", "2026-03-04"],
+        ["2026-12-04", "2027-01-04"], ["2027-01-28", "2027-02-28", "2027-02-27T21:00:00.000Z"], [baghdadMonthBounds("2026-12")!.start.toISOString(), baghdadMonthBounds("2026-12")!.end.toISOString()],
+        [4, 4, 4, 4, 28], null]);
   }
 
   await applyProductionChecks(pool);
@@ -267,6 +299,117 @@ async function main() {
     await runAgentOnce({ skipReconcile: true });
     same("C.2 ولا يأخذه العاملُ ثانيةً", [(await jobsOf(pC))[0].status, Number((await jobsOf(pC))[0].runs)], ["failed", 1]);
 
+    console.log("\n── ج٢. حدُّ الإنفاق في لوحة المنصّة (§4.he التكملة ٢) ──");
+    await q(`DELETE FROM system_settings WHERE setting_key IN ('physio_agent_spend_limit_notice_at', $1)`, [PROVIDER_BLOCK_KEY]);
+    const spendCase = async (name: string, err: () => Error) => {
+      const pid = await patient(name);
+      const { examId } = await signAndAsk(pid);
+      resetModel(); queues.writer.push(() => { throw err(); });
+      const before = await maxOutbox();
+      await runAgentOnce({ skipReconcile: true });
+      const j = (await jobsOf(pid))[0];
+      await runAgentOnce({ skipReconcile: true });
+      return { pid, examId, j, n: calls.length, again: (await jobsOf(pid))[0], ready: await outbox("physio_opus_plan_ready", before), asks: await outbox("physio_opus_questions", before) };
+    };
+    const s1 = await spendCase("حد مساحة العمل", () => spend400());
+    same("C.3 **٤٠٠ حدُّ مساحة العمل ⟵ نهائيٌّ بلا إعادة** (نداءٌ واحد، تشغيلٌ واحد، بلا إخفاقٍ محسوب ولا عودةٍ للطابور) بنصّه العربيّ، والمعتمِدون والفاحصُ يُنبَّهون",
+      [s1.j.status, s1.j.error_code, s1.j.error, s1.n, Number(s1.again.runs), Number(s1.again.failures), s1.again.status, s1.ready.length >= 1,
+        /حدَّ الإنفاق الذي ضُبط في لوحة المنصّة/.test(s1.ready[0]?.text ?? ""), s1.asks.length >= 1],
+      ["failed", "api_spend_limit", JOB_ERROR_TEXTS.api_spend_limit, 1, 1, 0, "failed", true, true, true]);
+    const s2 = await spendCase("حد المنظمة", () => spend400(ORG_LIMIT));
+    same("C.4 **حدُّ المنظّمة كذلك — والتنبيهُ مرّةً كلَّ ست ساعات** (الثاني بلا تنبيه)", [s2.j.error_code, s2.n, s2.ready.length, s2.asks.length], ["api_spend_limit", 1, 0, 0]);
+    const s3 = await spendCase("حد ٤٢٩ برمز", () => spend429Code());
+    const s4 = await spendCase("حد ٤٢٩ بنص", () => spend429Text());
+    same("C.5 **٤٢٩ حدُّ الإنفاق** (برمزه، ولو قال الرأسُ أعِد؛ وبنصّه) ⟵ نهائيٌّ بنداءٍ واحد", [s3.j.error_code, s3.n, s3.again.status, s4.j.error_code, s4.n], ["api_spend_limit", 1, "failed", "api_spend_limit", 1]);
+    {
+      //  الـ٤٢٩ العاديّ عابر: يُعاد في الجولة (٤ إعادات) ثمّ يعود للطابور — لا «حدّ إنفاق».
+      const pR = await patient("٤٢٩ عادي");
+      await signAndAsk(pR);
+      resetModel(); for (let i = 0; i < 5; i++) queues.writer.push(() => { throw rate429(); });
+      await runAgentOnce({ skipReconcile: true });
+      const jR = (await jobsOf(pR))[0];
+      same("C.6 **الـ٤٢٩ العاديّ (رموزٌ في الدقيقة) يبقى عابراً**: إعاداتٌ في الجولة ثمّ الطابور، بلا رمز حدٍّ ولا منعٍ جديد", [calls.length, jR.status, jR.error_code], [5, "queued", null]);
+      await park();
+    }
+    //  **المنعُ القائم يوقف التلقائيّ**: وظيفةُ المصالِح على معاينةٍ طُلب لها Bionic AI تتخطّى بنصّ الحدّ، والضغطةُ الصريحة تمرّ وجولتُها الناجحة ترفعه.
+    const setBlock = async (code: string, at: Date) => q(`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES ($1, $2, now())
+      ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value`, [PROVIDER_BLOCK_KEY, JSON.stringify({ code, at: at.toISOString() })]);
+    const autoTry = async (examId: number, pid: number) => db.transaction(async (tx) => { await lockPatientAgent(tx, pid); return enqueueTx(tx, { examId, trigger: "reconcile", actor: SYSTEM_ACTOR }); });
+    const blocked = await providerBlock(db);
+    const skipped = await autoTry(s1.examId, s1.pid) as any;
+    same("C.7 **حدُّ المنصّة قائم ⟵ التلقائيُّ يتخطّى** (`api_spend_limit` بنصّه) — لا حلقةَ وظائفَ تصطدم به",
+      [blocked?.code, skipped.skipped, skipped.reason, Boolean(skipped.job)], ["api_spend_limit", "api_spend_limit", JOB_ERROR_TEXTS.api_spend_limit, false]);
+    await setBlock("api_spend_limit", new Date(Date.now() - 7 * 3600_000));
+    const afterExpiry = await autoTry(s1.examId, s1.pid) as any;
+    same("C.8 **بعد ست ساعات يسقط المنع** فيعود التلقائيّ", [await providerBlock(db), Boolean(afterExpiry.job), afterExpiry.skipped ?? null], [null, true, null]);
+    await park();
+    await setBlock("api_spend_limit", new Date());
+    const pM = await patient("ضغطة بعد الحد");
+    const manualOk = await signAndAsk(pM).then(() => true, () => false);
+    resetModel(); queues.writer.push(finding());
+    await runAgentOnce({ skipReconcile: true });
+    same("C.9 **والضغطةُ الصريحة تمرّ** وجولتُها الناجحة ترفع المنع", [manualOk, (await jobsOf(pM))[0].status, await providerBlock(db)], [true, "needs_exam_revision", null]);
+    await clearProviderBlock(db);
+    {
+      //  والرصيدُ النافد يمنع التلقائيَّ كذلك.
+      await setBlock("api_credit", new Date());
+      const sk = await autoTry(s2.examId, s2.pid) as any;
+      same("C.10 **والرصيدُ النافد يوقف التلقائيَّ كذلك** (`api_credit`)", [sk.skipped, sk.reason], ["api_credit", JOB_ERROR_TEXTS.api_credit]);
+      await clearProviderBlock(db);
+      await park();
+    }
+    {
+      //  مراجعةُ المرحلة ٥ — نداءٌ أُرسل **قبل** أن يُكتب المنعُ (وظيفةٌ أخرى اصطدمت بالحدّ وهو في الطريق) ثمّ عاد ناجحاً لا يرفعه؛ وما أُرسل بعده يرفعه.
+      const pI = await patient("نداء في الطريق");
+      await signAndAsk(pI);
+      resetModel(); queues.writer.push(async () => { await setBlock("api_spend_limit", new Date(Date.now() + 5)); await new Promise((r) => setTimeout(r, 20)); return finding(); });
+      await runAgentOnce({ skipReconcile: true });
+      const kept = await providerBlock(db);
+      await setBlock("api_spend_limit", new Date(Date.now() - 60_000));
+      await clearProviderBlock(db, new Date(Date.now() - 120_000));
+      const keptEarlier = await providerBlock(db);
+      await clearProviderBlock(db, new Date());
+      same("C.11 **نداءٌ أُرسل قبل المنع ونجح بعده لا يرفعه** (`sentAt`) — وما أُرسل بعده يرفعه",
+        [(await jobsOf(pI))[0].status, kept?.code, keptEarlier?.code, await providerBlock(db)], ["needs_exam_revision", "api_spend_limit", "api_spend_limit", null]);
+      await park();
+    }
+    {
+      //  مراجعةُ المرحلة ٦ — **تشغيلٌ أُخذ منه الصفّ لا يكتب منعاً عامّاً** (المنعُ في معاملة النهاية بعد التحقّق أنّ التشغيلَ ما زال لنا).
+      const pS = await patient("تشغيل مأخوذ");
+      await signAndAsk(pS);
+      const beforeS = await maxOutbox();
+      resetModel(); queues.writer.push(async () => {
+        await q(`UPDATE physio_agent_jobs SET locked_by = 'another-instance' WHERE patient_id = $1 AND status = 'running'`, [pS]);
+        throw spend400();
+      });
+      await runAgentOnce({ skipReconcile: true });
+      same("C.12 **التشغيلُ المأخوذ لا يكتب المنعَ ولا ينبّه**، والصفُّ لمالكه الجديد", [await providerBlock(db), (await jobsOf(pS))[0].status, (await outbox("physio_opus_plan_ready", beforeS)).length],
+        [null, "running", 0]);
+      await park();
+    }
+    {
+      //  و«أعِد التجربة» تكشف الحدَّ فتمنع التلقائيّ — **والصفحةُ تقوله** (`providerBlock` في التقرير) فلا يقف التلقائيُّ ستَّ ساعاتٍ بصمت.
+      await q(`DELETE FROM system_settings WHERE setting_key = 'physio_agent_spend_limit_notice_at'`);
+      const ev = await call("POST", `/api/physio/exams/${s1.examId}/eval`, S.admin, {});
+      const beforeE = await maxOutbox();
+      resetModel(); queues.writer.push(() => { throw spend400(); });
+      await runAgentOnce({ skipReconcile: true });
+      const evRow = (await q(`SELECT status, error_code FROM physio_agent_jobs WHERE id = $1`, [Number(ev.json?.job?.id)]))[0];
+      const rep = (await call("GET", `/api/physio/ai-cost`, S.admin)).json;
+      same("C.13 **التجربةُ على الحدّ تمنع التلقائيّ والصفحةُ تقوله** برمزه ونصّه ومتى يسقط (ستُّ ساعات) — بلا تنبيهٍ للمعتمِدين (التجربةُ لا تنبّه)",
+        [ev.status, evRow?.status, evRow?.error_code, rep?.providerBlock?.code, rep?.providerBlock?.reason,
+          Date.parse(rep?.providerBlock?.until) - Date.parse(rep?.providerBlock?.since), (await outbox("physio_opus_plan_ready", beforeE)).length],
+        [202, "failed", "api_spend_limit", "api_spend_limit", JOB_ERROR_TEXTS.api_spend_limit, 6 * 3600_000, 0]);
+      //  مراجعةُ المرحلة ٤ — **التوقيعُ بيد إنسان يمرّ** (`exam_signed` بفاعلٍ له حساب: تتمّةُ ضغطة الاستمارة، والمسؤولُ كما كان)، ومن العامل يتخطّى.
+      const signTry = async (actor: any) => db.transaction(async (tx) => { await lockPatientAgent(tx, s1.pid); return enqueueTx(tx, { examId: s1.examId, trigger: "exam_signed", actor }); });
+      const sys = await signTry(SYSTEM_ACTOR) as any;
+      const human = await signTry({ userId: SPEC, name: "الأخصائيّ" }) as any;
+      same("C.14 **منعُ المنصّة لا يردّ توقيعاً بيد إنسان** (وظيفةٌ واحدة) ويردّ `exam_signed` من العامل", [sys.skipped, Boolean(human.job), human.skipped ?? null],
+        ["api_spend_limit", true, null]);
+      await clearProviderBlock(db);
+      await park();
+    }
+
     console.log("\n── د. الكلفةُ بعد كلّ جولة (C4) ──");
     const pD = await patient("كلفة كل جولة");
     await signAndAsk(pD);
@@ -333,8 +476,8 @@ async function main() {
     same("E.3 **بلغ الشهرُ الحدّ ⟵ لا وظيفةَ جديدة لغير المسؤول** (الزرّ وBionic AI في الاستمارة) بالنصّ العربيّ — **والمسؤولُ يبدأ**",
       [refused.status, refused.json?.code, refused.json?.error, draftAsk.status, draftAsk.json?.code, adminOk.status], [409, "cost_cap", AI_CAP_REACHED_TEXT, 409, "cost_cap", 202]);
     await park();
-    const month = rep.json?.month;
-    await q(`DELETE FROM system_settings WHERE setting_key LIKE $1`, [`physio_agent_cost_notice_${month}_%`]);
+    //  §4.he التكملة ٢ — المفتاحُ بيوم بداية الدورة.
+    await q(`DELETE FROM system_settings WHERE setting_key LIKE $1`, [`physio_agent_cost_notice_${rep.json?.cycleStart}_%`]);
     const beforeN = await maxOutbox();
     const n1 = await costThresholdNotices(db);
     const n2 = await costThresholdNotices(db);
@@ -444,12 +587,14 @@ async function main() {
 
     console.log("\n── ز. شهرُ الإنفاق لا شهرُ الإنشاء (ترحيل ٢٠٣ — مراجعةُ Codex على #782) ──");
     {
-      const { addJobUsageDelta, monthSpendUsd, costCapBlock, costReport, seedLegacyCost } = await import("./physio_agent/cost");
+      const { addJobUsageDelta, cycleSpendUsd: monthSpendUsd, costCapBlock, costReport, seedLegacyCost, setCycleDay } = await import("./physio_agent/cost");
+      //  §4.he التكملة ٢ — هذه الحزمةُ تختبر الشهرَ التقويميّ: يومُ البداية ١ (والافتراضُ ٤ في «ح» بعدها).
+      await setCycleDay(1);
       const turn = turnUsageFromApi(U());
       const jid = Number(jD.id);
       const byMonth = async () => (await q(`SELECT cost_usd, cost_by_month FROM physio_agent_jobs WHERE id = $1`, [jid]))[0];
       //  وظيفةٌ أُنشئت في كانون الثاني (شهر «أ») وأنفقت فيه ثمّ بعد منتصف ليل بغداد آخرَه (٢١:٣٠ بالعالميّ = ٠٠:٣٠ من شباط — شهر «ب»).
-      await q(`UPDATE physio_agent_jobs SET created_at = '2025-01-15T09:00:00Z', cost_usage = '{}'::jsonb, cost_usd = 0, cost_by_month = NULL WHERE id = $1`, [jid]);
+      await q(`UPDATE physio_agent_jobs SET created_at = '2025-01-15T09:00:00Z', cost_usage = '{}'::jsonb, cost_usd = 0, cost_by_month = NULL, cost_by_day = NULL WHERE id = $1`, [jid]);
       await addJobUsageDelta(jid, "writer", turn, db, new Date("2025-01-20T10:00:00Z"));
       const a1 = await monthSpendUsd("2025-01");
       await addJobUsageDelta(jid, "reviewer", turn, db, new Date("2025-01-31T21:30:00Z"));
@@ -478,13 +623,117 @@ async function main() {
       await pool.query(m203);
       const back1 = (await byMonth()).cost_by_month;
       let rerun = ""; try { await pool.query(m203); } catch (e: any) { rerun = String(e?.message ?? e); }
-      await q(`UPDATE physio_agent_jobs SET created_at = '2025-05-10T09:00:00Z', cost_usage = NULL, cost_usd = NULL, cost_by_month = NULL, result = '{}'::jsonb, checkpoint = $2::jsonb WHERE id = $1`,
+      await q(`UPDATE physio_agent_jobs SET created_at = '2025-05-10T09:00:00Z', cost_usage = NULL, cost_usd = NULL, cost_by_month = NULL, cost_by_day = NULL, result = '{}'::jsonb, checkpoint = $2::jsonb WHERE id = $1`,
         [jid, JSON.stringify({ usage: { writer: { in: 1_000_000, out: 0, cacheRead: 0, cacheWrite: 0, turns: 3 } } })]);
       const legacyBefore = await monthSpendUsd("2025-05");
       await seedLegacyCost(jid);
       same("H.4 **الترحيلُ يملأ القائمَ بشهر إنشائه** (بتوقيت بغداد — ٢٢:٠٠ آخرَ آذار نيسانُ) ولا تفعل إعادتُه شيئاً، **والقديمُ يُقرأ ثمّ يُبذر في شهر إنشائه**",
         [back1, (await byMonth()).cost_by_month === null ? null : "seeded", rerun, near(legacyBefore, 4), (await byMonth()).cost_by_month, near(await monthSpendUsd("2025-05"), 4)],
         [{ "2025-04": 0.5 }, "seeded", "", true, { "2025-05": 4 }, true]);
+      same("H.4ب **والبذرُ يكتب يومَ الإنشاء** (`cost_by_day`)", (await q(`SELECT cost_by_day FROM physio_agent_jobs WHERE id = $1`, [jid]))[0].cost_by_day, { "2025-05-10": 4 });
+    }
+
+    console.log("\n── ح. الدورةُ الشهرية بيوم بدايتها (§4.he التكملة ٢ — ترحيل ٢٠٥) ──");
+    {
+      const { addJobUsageDelta, cycleSpendUsd, costCapBlock, costReport, cycleDay, setCycleDay } = await import("./physio_agent/cost");
+      const turn = turnUsageFromApi(U());
+      const jid = Number(jD.id);
+      const byDay = async () => (await q(`SELECT cost_usd, cost_by_day FROM physio_agent_jobs WHERE id = $1`, [jid]))[0];
+      await q(`DELETE FROM system_settings WHERE setting_key = 'physio_agent_cost_cycle_day'`);
+      const dflt = await cycleDay();
+      //  وظيفةٌ أُنشئت ٢٠ كانون الثاني ٢٠٢٥ وأنفقت ٢٣:٣٠ بغداد يومَ ٣ شباط (٢٠:٣٠ بالعالميّ) ثمّ ٠٠:٣٠ يومَ ٤ (٢١:٣٠ بالعالميّ).
+      await q(`UPDATE physio_agent_jobs SET created_at = '2025-01-20T09:00:00Z', cost_usage = '{}'::jsonb, cost_usd = 0, cost_by_month = '{}'::jsonb, cost_by_day = '{}'::jsonb WHERE id = $1`, [jid]);
+      await addJobUsageDelta(jid, "writer", turn, db, new Date("2025-02-03T20:30:00Z"));
+      await addJobUsageDelta(jid, "reviewer", turn, db, new Date("2025-02-03T21:30:00Z"));
+      const r1 = await byDay();
+      same("I.1 **الافتراضُ ٤، والإنفاقُ يُحفظ بيوم بغداد**: ٢٠:٣٠ بالعالميّ يومَ ٣ ⟵ ٣ شباط، و٢١:٣٠ ⟵ ٤ شباط — **فالأولى في دورة كانون الثاني والثانية في دورة شباط**",
+        [dflt, r1.cost_by_day && Object.keys(r1.cost_by_day).sort(), near(await cycleSpendUsd("2025-01"), TURN_USD), near(await cycleSpendUsd("2025-02"), TURN_USD), near(Number(r1.cost_usd), 2 * TURN_USD)],
+        [4, ["2025-02-03", "2025-02-04"], true, true, true]);
+      const [rj, rf] = [await costReport("2025-01"), await costReport("2025-02")];
+      same("I.2 **«تكلفة Bionic AI» بالدورة**: حدّاها بيومَي بغداد واليومُ المضبوط، والصفُّ في الدورتين بحصّة كلٍّ ومجموعِ الوظيفة",
+        [rj?.cycleDay, rj?.cycleStart, rj?.cycleEnd, rj?.rows.find((r: any) => r.jobId === jid)?.usd, rf?.cycleStart, rf?.cycleEnd, rf?.rows.find((r: any) => r.jobId === jid)?.jobUsd, rj?.totalUsd],
+        [4, "2025-01-04", "2025-02-04", 0.036, "2025-02-04", "2025-03-04", 0.072, 0.036]);
+      await q(`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES ($1, '0.05', now()) ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value`, [CAP_KEY]);
+      await addJobUsageDelta(jid, "writer", turn, db, new Date("2025-02-20T10:00:00Z"));
+      same("I.3 **الحدُّ يقرأ الدورة**: ٣ شباط في دورة كانون الثاني تحت الحدّ، و٤ شباط وما بعده يبلغه — والمسؤولُ مُعفى",
+        [await costCapBlock(false, db, new Date("2025-02-03T20:00:00Z")), (await costCapBlock(false, db, new Date("2025-02-03T21:00:00Z")))?.code, await costCapBlock(true, db, new Date("2025-02-10T10:00:00Z"))],
+        [null, "cost_cap", null]);
+      //  التنبيهُ بمفتاح بداية الدورة: مرّةً لكلّ عتبةٍ في الدورة، والدورةُ التالية تُنبّه من جديد.
+      await q(`DELETE FROM system_settings WHERE setting_key LIKE 'physio_agent_cost_notice_%'`);
+      const beforeN = await maxOutbox();
+      const nA = await costThresholdNotices(db, new Date("2025-02-10T10:00:00Z"));
+      const nB = await costThresholdNotices(db, new Date("2025-03-03T20:59:00Z"));
+      const keys = (await q(`SELECT setting_key FROM system_settings WHERE setting_key LIKE 'physio_agent_cost_notice_%' ORDER BY 1`)).map((r) => r.setting_key);
+      await addJobUsageDelta(jid, "writer", { ...turn, in: 20000 }, db, new Date("2025-03-05T10:00:00Z"));
+      const nC = await costThresholdNotices(db, new Date("2025-03-06T10:00:00Z"));
+      const sent = await outbox("physio_opus_plan_ready", beforeN);
+      same("I.4 **تنبيهُ ٨٠٪ و١٠٠٪ مرّةً في الدورة** (حتى ٢٣:٥٩ بغداد من ٣ آذار) بمفتاح بدايتها، **والدورةُ التالية من جديد**، والنصُّ بيومَيها",
+        [nA, nB, keys, nC, sent.length, /2025-03-04/.test(sent[1]?.text ?? ""), /من 2025-03-04/.test(sent[2]?.text ?? "")],
+        [[80, 100], [], ["physio_agent_cost_notice_2025-02-04_100", "physio_agent_cost_notice_2025-02-04_80"], [80, 100], 4, true, true]);
+      {
+        //  مراجعةُ المرحلة ٢ — (أ) **ما نُبِّه به قبل النشر بمفتاح الشهر لا يُعاد** بمفتاح الدورة؛ (ب) **وتغييرُ اليوم في منتصف الدورة لا يعيد التنبيه**.
+        await q(`DELETE FROM system_settings WHERE setting_key LIKE 'physio_agent_cost_notice_%'`);
+        await q(`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES ('physio_agent_cost_notice_2025-02_80', 'x', now()), ('physio_agent_cost_notice_2025-02_100', 'x', now())`);
+        const beforeL = await maxOutbox();
+        const nL = await costThresholdNotices(db, new Date("2025-02-10T10:00:00Z"));
+        const lKeys = (await q(`SELECT setting_key FROM system_settings WHERE setting_key LIKE 'physio_agent_cost_notice_2025-02-04_%' ORDER BY 1`)).map((r) => r.setting_key);
+        const nM = await costThresholdNotices(db, new Date("2025-03-06T10:00:00Z"));
+        const at = new Date("2025-03-10T10:00:00Z");
+        await setCycleDay(1, db, at);
+        const nDay1 = await costThresholdNotices(db, at);
+        const carried = (await q(`SELECT setting_key FROM system_settings WHERE setting_key LIKE 'physio_agent_cost_notice_2025-03-01_%' ORDER BY 1`)).map((r) => r.setting_key);
+        await setCycleDay(4, db, at);
+        const sentL = await outbox("physio_opus_plan_ready", beforeL);
+        same("I.4ب **مفتاحُ الشهر القديم يكفي** (لا تنبيهَ ثانٍ ساعةَ النشر، ويُكتب مفتاحُ الدورة) والدورةُ التالية تُنبّه — **وتغييرُ اليوم يحمل ما قيل** إلى الدورة الجديدة فلا يُعاد",
+          [nL, lKeys, nM, nDay1, carried, sentL.length],
+          [[], ["physio_agent_cost_notice_2025-02-04_100", "physio_agent_cost_notice_2025-02-04_80"], [80, 100], [], ["physio_agent_cost_notice_2025-03-01_100", "physio_agent_cost_notice_2025-03-01_80"], 2]);
+        await q(`DELETE FROM system_settings WHERE setting_key LIKE 'physio_agent_cost_notice_2025-%'`);
+      }
+      //  **تغييرُ اليوم لا يُفسد ماضياً**: بيوم ١ يصير الشهرُ التقويميّ — اليومان ٣ و٤ شباط كلاهما في شباط بالدقّة نفسِها.
+      const badDay = await Promise.all([0, 29, 4.5, "x"].map((d) => call("PUT", `/api/physio/ai-cost/cycle-day`, S.admin, { day: d })));
+      const supDay = await call("PUT", `/api/physio/ai-cost/cycle-day`, S.sup, { day: 1 });
+      const okDay = await call("PUT", `/api/physio/ai-cost/cycle-day`, S.admin, { day: 1 });
+      const audit = (await q(`SELECT old_values::jsonb AS old_values, new_values::jsonb AS new_values FROM audit_log WHERE entity_type = 'system_setting' AND user_id = $1 AND new_values::text LIKE '%physioAgentCostCycleDay%' ORDER BY id DESC LIMIT 1`, [ADMIN]))[0];
+      same("I.5 **«يوم بداية الدورة» للمسؤول وحده** (١–٢٨ عدداً صحيحاً)، بسطر تدقيقٍ بالقديم والجديد كالحدّ",
+        [badDay.map((r) => r.status), badDay[0].json?.code, supDay.status, okDay.status, okDay.json?.day, audit?.old_values, audit?.new_values, (await call("GET", `/api/physio/ai-cost?month=2025-02`, S.admin)).json?.cycleDay],
+        [[400, 400, 400, 400], "cycle_day_invalid", 403, 200, 1, { physioAgentCostCycleDay: 4 }, { physioAgentCostCycleDay: 1 }, 1]);
+      same("I.6 **وبيوم ١ تُعاد القسمةُ بدقّة**: شباط يحمل الأيّامَ الثلاثة وكانون الثاني لا شيء، وآذار جولتَه",
+        [near(await cycleSpendUsd("2025-01"), 0), near(await cycleSpendUsd("2025-02"), 3 * TURN_USD), (await costReport("2025-02"))?.cycleStart, (await costReport("2025-02"))?.cycleEnd],
+        [true, true, "2025-02-01", "2025-03-01"]);
+      await setCycleDay(28);
+      same("I.7 **اليوم ٢٨** (أقصاه): ٢٠ شباط في دورة كانون الثاني (٢٨ ك٢ – ٢٧ شباط)", [near(await cycleSpendUsd("2025-01"), 3 * TURN_USD), (await costReport("2025-01"))?.cycleEnd], [true, "2025-02-28"]);
+      {
+        //  مراجعةُ المرحلة ١ — **نسخةُ النشر السابقة تجمع في `cost_usd` وحده**: الجولةُ التالية تردّ الفرقَ إلى يومها، والمصالِحُ إلى يوم آخر تحديث —
+        //  ولا يمسّ صفّاً متطابقاً (والتقريبُ بستّ خاناتٍ ليس فرقاً).
+        const { reconcileCostByDay } = await import("./physio_agent/cost");
+        await q(`UPDATE physio_agent_jobs SET cost_usd = 2.7, cost_by_day = '{"2025-02-20": 0.8}'::jsonb WHERE id = $1`, [jid]);
+        await addJobUsageDelta(jid, "writer", turn, db, new Date("2025-02-21T10:00:00Z"));
+        const h1 = await byDay();
+        await q(`UPDATE physio_agent_jobs SET cost_usd = 1.0, cost_by_day = '{"2025-02-20": 0.4}'::jsonb, updated_at = '2025-02-22T22:30:00Z' WHERE id = $1`, [jid]);
+        const healed = await reconcileCostByDay();
+        const h2 = await byDay();
+        await q(`UPDATE physio_agent_jobs SET cost_usd = 0.123457, cost_by_day = '{"2025-02-20": 0.1234567}'::jsonb WHERE id = $1`, [jid]);
+        const healedNone = await reconcileCostByDay();
+        const h3 = await byDay();
+        same("I.7ب **الفرقُ بين `cost_usd` والأيّام يُردّ**: إلى يوم الجولة التالية (٠٫٨ + ١٫٩ + الجولة)، وإلى يوم بغداد لآخر تحديث (٢٣ شباط) بالمصالِح — والتقريبُ لا يُردّ",
+          [h1.cost_by_day, near(Number(h1.cost_usd), 2.7 + TURN_USD), healed >= 1, h2.cost_by_day, healedNone, h3.cost_by_day],
+          [{ "2025-02-20": 0.8, "2025-02-21": 1.936 }, true, true, { "2025-02-20": 0.4, "2025-02-23": 0.6 }, 0, { "2025-02-20": 0.1234567 }]);
+      }
+      await q(`DELETE FROM system_settings WHERE setting_key IN ($1, 'physio_agent_cost_cycle_day')`, [CAP_KEY]);
+      //  الترحيلُ ٢٠٥: حصّةُ شهر الإنشاء ⟵ يومُ الإنشاء، وحصّةُ ما بعده ⟵ أوّلُ ذلك الشهر (تقريبٌ موثَّق)، وما بلا شهرٍ بيوم إنشائه، والإعادةُ لا تفعل شيئاً.
+      const { sql: m205 } = await import("./migrations/205_physio_agent_cost_by_day");
+      const curMonth = baghdadDayOf(new Date()).slice(0, 7), today = baghdadDayOf(new Date());
+      await q(`UPDATE physio_agent_jobs SET created_at = '2025-03-31T22:00:00Z', cost_usd = 0.6, cost_by_month = jsonb_build_object('2025-04', 0.3, '2025-05', 0.2, $2::text, 0.1), cost_by_day = NULL WHERE id = $1`, [jid, curMonth]);
+      await pool.query(m205);
+      const m1 = (await byDay()).cost_by_day;
+      await q(`UPDATE physio_agent_jobs SET cost_by_month = NULL, cost_by_day = NULL WHERE id = $1`, [jid]);
+      await pool.query(m205);
+      const m2 = (await byDay()).cost_by_day;
+      let rerun = ""; try { await pool.query(m205); } catch (e: any) { rerun = String(e?.message ?? e); }
+      same("I.8 **الترحيلُ ٢٠٥ يملأ القائمَ تقريباً**: ٢٢:٠٠ آخرَ آذار ⟵ ١ نيسان يومُ الإنشاء، **وشهرٌ بعده ⟵ آخرُ يومٍ ممكن فيه** (أيّار ⟵ ٣١، والجاري ⟵ اليوم)؛ "
+        + "وما بلا شهرٍ بيوم إنشائه؛ وإعادتُه لا تفعل شيئاً",
+        [m1, m2, rerun, (await byDay()).cost_by_day, (await q(`SELECT count(*)::int AS n FROM pg_constraint WHERE conname = 'ck_paj_cost_by_day'`))[0].n],
+        [{ "2025-04-01": 0.3, "2025-05-31": 0.2, [today]: 0.1 }, { "2025-04-01": 0.6 }, "", { "2025-04-01": 0.6 }, 1]);
     }
   } finally {
     httpServer.close();
@@ -508,7 +757,8 @@ async function cleanup() {
   await q(`DELETE FROM audit_log WHERE user_id = ANY($1::int[]) OR branch_id = $2`, [IDS, B1]);
   await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [IDS]);
   await q(`DELETE FROM branches WHERE id = $1`, [B1]);
-  await q(`DELETE FROM system_settings WHERE setting_key IN ('physio_agent_credit_notice_at', $1) OR setting_key LIKE 'physio_agent_cost_notice_%'`, [CAP_KEY]);
+  await q(`DELETE FROM system_settings WHERE setting_key IN ('physio_agent_credit_notice_at', 'physio_agent_spend_limit_notice_at', 'physio_agent_provider_block',
+    'physio_agent_cost_cycle_day', $1) OR setting_key LIKE 'physio_agent_cost_notice_%'`, [CAP_KEY]);
 }
 
 main().catch(async (e) => {

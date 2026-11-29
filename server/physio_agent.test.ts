@@ -518,7 +518,7 @@ async function main() {
   try {
     console.log("\n── م. الترحيل ──");
     const cks = (await q(`SELECT conname FROM pg_constraint WHERE conname LIKE 'ck_paj_%' OR conname IN ('ck_pp_origin','ck_pp_opus_only','ck_pp_sources_array','ck_pprot_max_total','ck_pprot_origin','ck_pefr_forbidden_array') ORDER BY 1`)).map((r) => r.conname);
-    same("M.1 القيودُ مكتوبة (١٩٩ و٢٠٠: `ck_paj_trigger` صار `ck_paj_trigger_v2`، وستّةٌ لوظيفة «تعديل» — §4.hb؛ و٢٠٢: `ck_paj_trigger_v3` وأربعةٌ لوظيفة المسوّدة، و`ck_paj_kind` صار `ck_paj_kind_v2` ومعه `ck_paj_eval` و`ck_paj_cost` — §4.he؛ و٢٠٣: `ck_paj_cost_by_month`)", cks.length, 29);
+    same("M.1 القيودُ مكتوبة (١٩٩ و٢٠٠: `ck_paj_trigger` صار `ck_paj_trigger_v2`، وستّةٌ لوظيفة «تعديل» — §4.hb؛ و٢٠٢: `ck_paj_trigger_v3` وأربعةٌ لوظيفة المسوّدة، و`ck_paj_kind` صار `ck_paj_kind_v2` ومعه `ck_paj_eval` و`ck_paj_cost` — §4.he؛ و٢٠٣: `ck_paj_cost_by_month`؛ و٢٠٥: `ck_paj_cost_by_day`)", cks.length, 30);
     same("M.3 السقفُ مزروعٌ لكلّ بروتوكولٍ في المكتبة", Number((await q(`SELECT count(*) FROM physio_protocols WHERE max_total_sessions IS NULL AND code <> 'TEST-OPUS-LIB' AND code NOT LIKE 'opus-%'`))[0].count), 0);
     same("E.22 **العاملُ لا يبدأ في الاختبار**", workerStartedForTest(), false);
     const { sql: m199 } = await import("./migrations/199_physio_agent_jobs");
@@ -526,12 +526,13 @@ async function main() {
     const { sql: m200 } = await import("./migrations/200_physio_plan_versions");
     const { sql: m202 } = await import("./migrations/202_physio_exam_drafts");
     const { sql: m203 } = await import("./migrations/203_physio_agent_cost_by_month");
-    try { await pool.query(m199); await pool.query(m200); await pool.query(m202); await pool.query(m203); } catch (e: any) { rerun = String(e?.message ?? e); }
-    same("M.4 **إعادةُ الترحيل لا تفعل شيئاً** (١٩٩ ثمّ ٢٠٠ ثمّ ٢٠٢ ثمّ ٢٠٣ — كلٌّ يُسقط قيدَ المُطلِق الذي قبله ثانيةً)",
+    const { sql: m205 } = await import("./migrations/205_physio_agent_cost_by_day");
+    try { await pool.query(m199); await pool.query(m200); await pool.query(m202); await pool.query(m203); await pool.query(m205); } catch (e: any) { rerun = String(e?.message ?? e); }
+    same("M.4 **إعادةُ الترحيل لا تفعل شيئاً** (١٩٩ ثمّ ٢٠٠ ثمّ ٢٠٢ ثمّ ٢٠٣ ثمّ ٢٠٥ — كلٌّ يُسقط قيدَ المُطلِق الذي قبله ثانيةً)",
       [rerun, Number((await q(`SELECT count(*) FROM pg_constraint WHERE conname LIKE 'ck_paj_%'`))[0].count),
         Number((await q(`SELECT count(*) FROM pg_constraint WHERE conname IN ('ck_paj_trigger','ck_paj_trigger_v2','ck_paj_kind')`))[0].count),
         (await q(`SELECT indexname FROM pg_indexes WHERE indexname LIKE 'uq_paj_one_active%' ORDER BY 1`)).map((r) => r.indexname)],
-      ["", 23, 0, ["uq_paj_one_active_eval", "uq_paj_one_active_patient_v2"]]);
+      ["", 24, 0, ["uq_paj_one_active_eval", "uq_paj_one_active_patient_v2"]]);
 
     console.log("\n── هـ. المسارُ السعيد (مكتبة) ──");
     const p1 = await patient("علي حسين");

@@ -11,6 +11,7 @@
 //   §4.he — للمسؤول وحده:
 //   GET  /api/physio/ai-cost?month=YYYY-MM           — «تكلفة Bionic AI»: مجموعُ شهر بغداد وعددُ الوظائف ومتوسّطُ الخطّة وصفٌّ لكلّ وظيفة (C5)
 //   PUT  /api/physio/ai-cost/cap {capUsd}            — الحدُّ الشهريّ الذي يضعه المالك
+//   PUT  /api/physio/ai-cost/cycle-day {day}         — يومُ بداية الدورة الشهرية (١–٢٨، الافتراضُ ٤ — §4.he التكملة ٢)
 //   POST /api/physio/opus-jobs/:id/eval              — «أعِد التجربة بالإعدادات الحالية» على معاينة الوظيفة (C6) ⟵ ٢٠٢ {job}
 //   POST /api/physio/exams/:examId/eval              — التجربةُ على معاينةٍ موقّعة
 //   GET  /api/physio/opus-jobs/:id/eval-compare      — الوظيفةُ وتجاربُها جنباً إلى جنب
@@ -31,7 +32,6 @@ import { nudgeWorkerNow } from "./reconcile";
 import { loadExam } from "./context";
 import * as versions from "./versions";
 import * as cost from "./cost";
-import { baghdadMonthOf } from "@shared/ai_pricing";
 import { aiContinuesJob, aiUseAuthTx, aiUseVerdict, requestView } from "../physio_ai_access/store";
 
 const SKIP_STATUS: Record<string, number> = {
@@ -194,7 +194,8 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
   app.get("/api/physio/ai-cost", isAuthenticated, async (req: any, res) => {
     if (!adminOnly(req, res)) return;
     try {
-      const month = typeof req.query?.month === "string" && /^\d{4}-\d{2}$/.test(req.query.month) ? req.query.month : baghdadMonthOf(new Date());
+      //  `month` = الدورةُ بشهر بدايتها (`YYYY-MM`)؛ وبلاه الدورةُ الحاليّة.
+      const month = typeof req.query?.month === "string" && /^\d{4}-\d{2}$/.test(req.query.month) ? req.query.month : undefined;
       const r = await cost.costReport(month);
       if (!r) return res.status(400).json({ error: "شهرٌ غير صالح", code: "month_invalid" });
       res.json(r);
@@ -212,6 +213,20 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
         oldValues: { physioAgentMonthlyCapUsd: before }, newValues: { physioAgentMonthlyCapUsd: capUsd }, notes: "الحدُّ الشهريّ لكلفة Bionic AI",
         ipAddress: a.ip ?? null, userAgent: a.userAgent ?? null });
       res.json({ capUsd });
+    } catch (e) { fail(res, e); }
+  });
+  app.put("/api/physio/ai-cost/cycle-day", isAuthenticated, async (req: any, res) => {
+    if (!adminOnly(req, res)) return;
+    try {
+      const before = await cost.cycleDay();
+      const day = await cost.setCycleDay(req.body?.day).catch(() => null);
+      if (day === null) return res.status(400).json({ error: "اكتب يوماً من ١ إلى ٢٨", code: "cycle_day_invalid" });
+      const { logAudit } = await import("../accounting/ledger");
+      const a = actorOf(req);
+      await logAudit({ entityType: "system_setting", entityId: 0, action: "update", userId: a.userId, userName: a.name, branchId: null,
+        oldValues: { physioAgentCostCycleDay: before }, newValues: { physioAgentCostCycleDay: day }, notes: "يومُ بداية الدورة الشهرية لكلفة Bionic AI",
+        ipAddress: a.ip ?? null, userAgent: a.userAgent ?? null });
+      res.json({ day });
     } catch (e) { fail(res, e); }
   });
   const startEval = async (req: any, res: any, examId: number, baseJobId: number | null) => {

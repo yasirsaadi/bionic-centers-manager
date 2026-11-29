@@ -114,6 +114,8 @@ export const RECONCILE_SKIP_TTL_HOURS = 6;
  *  المعاينة أو بطلب اعتمادٍ أو قرارٍ أحدث منه — فنداءٌ ضاع بعد التنقيح أو بعد فتح البوّابة يصلحه المصالِح. */
 export async function reconcilerScan(limit = 20): Promise<number> {
   if (!agentEnabled()) return 0;
+  //  §4.he التكملة ٢ (مراجعةُ المرحلة) — ما جمعته نسخةُ النشر السابقة في `cost_usd` وحده يُردّ إلى `cost_by_day` (الدورةُ والحدُّ يقرآنه وحده).
+  await (await import("./cost")).reconcileCostByDay().catch((e) => console.error("[physio-agent] cost_by_day reconcile failed:", e));
   const cands = rows(await db.execute(sql`
     SELECT me.id, me.patient_id FROM medical_exams me
       JOIN patients p ON p.id = me.patient_id AND p.deleted_at IS NULL

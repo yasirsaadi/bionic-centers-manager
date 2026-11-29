@@ -68,6 +68,30 @@ export function isCreditExhausted(e: unknown): boolean {
   }
   return false;
 }
+/**
+ * **حدُّ الإنفاق في لوحة المنصّة بلغ** (§4.he التكملة ٢) — نهائيٌّ كالرصيد النافد: الإعادةُ لا ترفع حدّاً. ثلاثةُ أشكال:
+ *  ٤٠٠ `invalid_request_error` نصُّه يبدأ «You have reached your specified workspace API usage limits» (حدُّ مساحة العمل) أو
+ *  «You have reached your specified API usage limits» (حدُّ المنظّمة)، و٤٢٩ برمز `enforced_spend_limit_reached` أو `rate_limit_error` يقول إنّه حدُّ إنفاق.
+ *  والـ٤٢٩ العاديّ (حدُّ الرموز في الدقيقة) عابرٌ كما كان. **يُفحص قبل العابر** (و`x-should-retry` لا يغلبه)، وفي سلسلة الأسباب كلِّها (منتصفُ البثّ بلا رمز حالة).
+ */
+const SPEND_LIMIT_TEXT = /^\s*You have reached your specified (workspace )?API usage limits/i;
+const SPEND_LIMIT_429_TEXT = /spend(ing)? limit|usage limits?/i;
+export function isSpendLimitReached(e: unknown): boolean {
+  for (const c of causeChain(e)) {
+    if (!(c instanceof Anthropic.AnthropicError)) continue;
+    const st = (c as any).status as number | undefined;
+    const body = (c as any).error;
+    const inner = body?.error ?? body ?? {};
+    const t = String(inner?.type ?? "");
+    const code = String(inner?.error_code ?? body?.error_code ?? inner?.code ?? "");
+    const apiMsg = String(inner?.message ?? "");
+    const msgs = [apiMsg, String((c as Error).message ?? "").replace(/^\d{3}\s+/, "")];
+    if (code === "enforced_spend_limit_reached") return true;
+    if ((st === undefined || st === null || st === 400) && msgs.some((m) => SPEND_LIMIT_TEXT.test(m))) return true;
+    if (st === 429 && t === "rate_limit_error" && (SPEND_LIMIT_TEXT.test(apiMsg) || SPEND_LIMIT_429_TEXT.test(apiMsg))) return true;
+  }
+  return false;
+}
 export class TransientExhausted extends Error {
   constructor(public last: unknown) { super(`transient error after retries: ${(last as any)?.message ?? last}`); }
 }
@@ -94,7 +118,8 @@ export interface RunCtx {
   /** رفضٌ أوّل يُعاد — يُسجَّل في الأثر. */
   onRefusal?(role: AgentRole, details: unknown): void;
   /** §4.he (C4) — **بعد كلّ جولة** بـ`usage` كما وصل (يُحفظ في الحال: ما بعد آخر نقطة استئنافٍ كان يضيع مع الإخفاق). */
-  onTurn?(role: AgentRole, usage: unknown): Promise<void> | void;
+  /** `sentAt` — لحظةُ إرسال النداء الذي نجح (لا أوّلِ محاولة): يرفع منعَ المنصّة ما أُرسل بعده وحده (§4.he التكملة ٢). */
+  onTurn?(role: AgentRole, usage: unknown, sentAt: Date): Promise<void> | void;
 }
 
 export type TerminalResult =
@@ -133,17 +158,19 @@ export function withTruncationNote(messages: Anthropic.MessageParam[]): Anthropi
 }
 export const REVISION_BLOCK_OPEN = "<<REVISION BLOCK — issued by the server>>";
 
-async function callWithRetry(role: AgentRole, body: Anthropic.MessageCreateParamsNonStreaming, ctx: RunCtx): Promise<Anthropic.Message> {
+async function callWithRetry(role: AgentRole, body: Anthropic.MessageCreateParamsNonStreaming, ctx: RunCtx, onSend: (at: Date) => void = () => {}): Promise<Anthropic.Message> {
   const delays = retryDelays();
   for (let attempt = 0; ; attempt++) {
     ctx.checkpoint();
     try {
+      onSend(new Date());
       return await callModel({ role, body, signal: ctx.signal }, ctx.ids);
     } catch (e) {
       if (e instanceof Anthropic.APIUserAbortError || ctx.signal.aborted) {
         const r = (ctx.signal as any).reason;
         throw r instanceof AgentStop ? r : new AgentStop("cancel");
       }
+      if (isSpendLimitReached(e)) throw new AgentFatal("api_spend_limit", undefined, `${(e as any).status ?? ""} ${(e as Error).message}`.slice(0, 2000));
       if (isCreditExhausted(e)) throw new AgentFatal("api_credit", undefined, `${(e as any).status ?? ""} ${(e as Error).message}`.slice(0, 2000));
       if (!isTransient(e)) {
         if (e instanceof AgentFatal) throw e;
@@ -194,8 +221,9 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
   for (let turn = 0; ; turn++) {
     if (turn >= MAX_TURNS) throw new AgentFatal("too_many_turns");
     ctx.checkpoint();
-    const msg = await callWithRetry(role, requestBody(role, messages, trunc > 0, mode), ctx);
-    await ctx.onTurn?.(role, msg.usage);
+    let sentAt = new Date();
+    const msg = await callWithRetry(role, requestBody(role, messages, trunc > 0, mode), ctx, (at) => { sentAt = at; });
+    await ctx.onTurn?.(role, msg.usage, sentAt);
     const u = ctx.usage[role];
     u.in += msg.usage?.input_tokens ?? 0; u.out += msg.usage?.output_tokens ?? 0; u.turns += 1;
     u.cacheRead += msg.usage?.cache_read_input_tokens ?? 0; u.cacheWrite += msg.usage?.cache_creation_input_tokens ?? 0;
