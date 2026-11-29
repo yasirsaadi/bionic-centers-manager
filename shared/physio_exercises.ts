@@ -10,6 +10,7 @@
 //     ما وصل في `shared/physio_exercise_media.ts`.
 //   • **وكلُّ ذلك مسوّدةٌ حتى يعتمده المشرفُ العام أو المسؤول** — بقواعد البروتوكول نفسِها (`canEditProtocols` · `canApproveProtocols`
 //     · `statusAfterEdit`).
+import { digitText } from "./digits";
 import type { ProtocolLang } from "./physio_protocols";
 
 // ── نوعُ التمرين ومنطقتُه ───────────────────────────────────────────────────────
@@ -82,8 +83,8 @@ export interface Dose {
 }
 export const DOSE_LIMITS = { sets: [1, 10], reps: [1, 100], holdSeconds: [1, 600], restSeconds: [0, 600] } as const;
 
-const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
-export const arDigits = (n: number | string) => String(n).replace(/[0-9]/g, (d) => AR_DIGITS[Number(d)]);
+/** الرقمُ للعرض بأرقامٍ لاتينية (قرارُ المالك ٢٠٢٦-١١-٢٩ — `shared/digits.ts`). الاسمُ القديم باقٍ لمستورديه. */
+export const arDigits = (n: number | string): string => digitText(n);
 
 /**
  * **سطرُ الجرعة** كما يقرؤه المنفّذ: «٣ مجموعات × ١٠ تكرارات لكلّ جانب · ثبات ٥ ث · راحة ٣٠ ث · مرّتان يومياً».
@@ -222,10 +223,10 @@ function parseDose(b: any): Omit<Dose, "doseNote" | "doseNoteEn"> | string {
   const reps = intOrNull(b?.reps, DOSE_LIMITS.reps);
   const holdSeconds = intOrNull(b?.holdSeconds, DOSE_LIMITS.holdSeconds);
   const restSeconds = intOrNull(b?.restSeconds, DOSE_LIMITS.restSeconds);
-  if (sets === "bad") return "المجموعات من ١ إلى ١٠";
-  if (reps === "bad") return "التكرارات من ١ إلى ١٠٠";
-  if (holdSeconds === "bad") return "الثبات من ١ إلى ٦٠٠ ثانية";
-  if (restSeconds === "bad") return "الراحة من ٠ إلى ٦٠٠ ثانية";
+  if (sets === "bad") return "المجموعات من 1 إلى 10";
+  if (reps === "bad") return "التكرارات من 1 إلى 100";
+  if (holdSeconds === "bad") return "الثبات من 1 إلى 600 ثانية";
+  if (restSeconds === "bad") return "الراحة من 0 إلى 600 ثانية";
   return { sets, reps, holdSeconds, restSeconds };
 }
 
@@ -306,7 +307,7 @@ export function parsePhasesBody(input: unknown): PhaseInput[] | string {
     //  ترحيل ١٢٣ (§4.dd) — نطاقُ جلسات المرحلة: من ١ إلى ٣٠٠، والبدايةُ لا تتجاوز النهاية.
     const sessionFrom = intOrNull(p?.sessionFrom, [1, 300]);
     const sessionTo = intOrNull(p?.sessionTo, [1, 300]);
-    if (sessionFrom === "bad" || sessionTo === "bad") return "نطاقُ جلسات المرحلة من ١ إلى ٣٠٠";
+    if (sessionFrom === "bad" || sessionTo === "bad") return "نطاقُ جلسات المرحلة من 1 إلى 300";
     if (sessionFrom != null && sessionTo != null && sessionFrom > sessionTo) return `جلساتُ المرحلة «${nameAr}»: البدايةُ بعد النهاية`;
     const phase: PhaseInput = { nameAr, nameEn, exercises, sessionFrom, sessionTo };
     for (const f of PHASE_TEXT_FIELDS) {

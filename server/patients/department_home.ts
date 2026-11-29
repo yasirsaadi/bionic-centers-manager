@@ -51,7 +51,7 @@ export async function grantDepartmentHomeAccessTx(tx: Executor, p: {
   const pr = await tx.execute(sql`SELECT branch_id FROM patients WHERE id = ${p.patientId}`);
   const home = (pr.rows ?? [])[0]?.branch_id;
   if (home == null || Number(home) === Number(p.targetBranchId)) return false;
-  const note = `فتح قسم ${CROSS_EXAM_DEPARTMENT_NAMES[p.dept]} من ${p.via} — قرار المالك ٢٠٢٦-١١-٢٢ (§4.gv)`;
+  const note = `فتح قسم ${CROSS_EXAM_DEPARTMENT_NAMES[p.dept]} من ${p.via} — قرار المالك 2026-11-22 (§4.gv)`;
   const g = await grantBranchAccessTx(tx, {
     patientId: p.patientId, branchId: p.targetBranchId, homeBranchId: Number(home),
     grantedByUserId: p.actor.userId ?? null, grantedByName: p.actor.userName ?? null, note,

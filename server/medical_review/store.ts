@@ -806,7 +806,7 @@ export async function listPendingReviews(params: {
          ORDER BY me.created_at DESC LIMIT 1
       ) le ON TRUE
      WHERE r.status = 'pending' AND r.requested_path = 'quick'
-       -- **والمحذوفُ يخرج من سطح الإشراف** (ترحيل ٠٦٨).
+       -- **والمحذوفُ يخرج من سطح الإشراف** (ترحيل 068).
        AND p.deleted_at IS NULL
        AND ${windowClause}
        AND ${branchOrPatientAccessSql(branchIds, "r.branch_id", "r.patient_id")}

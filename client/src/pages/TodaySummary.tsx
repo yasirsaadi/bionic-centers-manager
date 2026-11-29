@@ -1,3 +1,4 @@
+import { problemTextWithEnglish } from "@shared/medical_terms_en";
 // «ملخص مرضى اليوم» (§4.gy) — بطاقةٌ لكلّ مريضٍ جرى له شيءٌ في الفرع في يومٍ من أيام بغداد، بالنموذج الذي وافق عليه المالك ٢٠٢٦-١١-٢٧.
 // البطاقاتُ والمجاميعُ من الخادم (`buildTodayCards`) — لا حسابَ هنا؛ والمرشِّحاتُ وExcel والطباعة من البطاقات نفسِها (`filterCards` · `exportRows`).
 import { useMemo, useState } from "react";
@@ -67,7 +68,7 @@ function PatientCard({ c, withMoney, showBranch }: { c: TodayCard; withMoney: bo
           {c.problem && (
             <div>
               <div className="text-xs text-muted-foreground">شنو عنده</div>
-              <div data-testid="today-card-problem">{c.problem}</div>
+              <div data-testid="today-card-problem">{problemTextWithEnglish(c.problem)}</div>
             </div>
           )}
         </div>

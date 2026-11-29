@@ -89,7 +89,7 @@ export function PhysioPricingDialog({ patient, open, onOpenChange }: {
     onSuccess: (data) => {
       invalidatePatientData(queryClient, patient!.id);
       queryClient.invalidateQueries({ queryKey: ["/api/discounts"] });
-      toast({ title: "تم تسعير العلاج", description: `الكلفة المضافة: ${(data.totalCost || 0).toLocaleString()} د.ع` });
+      toast({ title: "تم تسعير العلاج", description: `الكلفة المضافة: ${(data.totalCost || 0).toLocaleString("en-US")} د.ع` });
       reset();
       onOpenChange(false);
     },
@@ -143,7 +143,7 @@ export function PhysioPricingDialog({ patient, open, onOpenChange }: {
                 )}
                 {r.isFree && <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">مجاني</span>}
                 {!r.isFree && (
-                  <span className="text-sm font-mono text-muted-foreground">التكلفة: {physioEntryCost(r).toLocaleString()}</span>
+                  <span className="text-sm font-mono text-muted-foreground">التكلفة: {physioEntryCost(r).toLocaleString("en-US")}</span>
                 )}
                 {rows.length > 1 && (
                   <Button type="button" variant="ghost" size="icon" onClick={() => setRows((rs) => rs.filter((_, idx) => idx !== i))}>
@@ -165,7 +165,7 @@ export function PhysioPricingDialog({ patient, open, onOpenChange }: {
 
           <div className="bg-slate-100 p-3 rounded-lg flex justify-between items-center font-semibold text-primary">
             <span>إجمالي الكلفة المضافة</span>
-            <span className="font-mono">{total.toLocaleString()} د.ع</span>
+            <span className="font-mono">{total.toLocaleString("en-US")} د.ع</span>
           </div>
 
           {total > 0 && (

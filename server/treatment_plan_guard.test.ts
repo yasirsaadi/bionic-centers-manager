@@ -118,6 +118,15 @@ async function main() {
     same("هـ١. **فرعٌ آخر لا يحذف** ⟵ ٤٠٣", (await http("DELETE", `/api/treatment-plans/${plan}`, sess(TH2, 2))).status, 403);
     same("هـ٢. معالجُ الفرع يحذف", (await http("DELETE", `/api/treatment-plans/${plan}`, sess(TH1, 1))).status, 200);
     same("   **وبسطر تدقيق** — والتاريخُ كاملٌ: إنشاءٌ، تعديلان، حذف", await audits("treatment_plan", plan), ["create", "update", "update", "delete"]);
+
+    console.log("\n── و. الإصاباتُ بمعنى أرقامها (§4.hg) ──");
+    //  الملفُّ مخزَّنٌ «كسر ٣» والواجهةُ تعيده «كسر 3» (ردُّ الخادم يحوّله): ليس تغييراً — لا كتابةَ ولا سطرَ تدقيق، والمخزَّنُ بحرفه.
+    const STORED_INJ = JSON.stringify([{ type: "كسر ٣ أضلاع", area: "صدر" }]);
+    await q(`UPDATE patients SET injuries=$2, injury_type='كسر ٣ أضلاع', injury_area='صدر' WHERE id=$1`, [P1, STORED_INJ]);
+    const before = (await audits("patient", P1)).length;
+    const c3 = await http("POST", `/api/patients/${P1}/treatment-plans`, sess(TH_EDIT, 1), { diagnosis: "تشخيص", injuries: JSON.stringify([{ type: "كسر 3 أضلاع", area: "صدر" }]) });
+    same("و١. **إصاباتٌ عادت بأرقامٍ لاتينية ولم تتغيّر لا تُكتب على الملفّ ولا تُدقَّق**",
+      [c3.status, c3.body?.injuriesSynced, await injuriesOf(P1), (await audits("patient", P1)).length - before], [200, true, "كسر ٣ أضلاع", 0]);
   } finally {
     await new Promise((r) => srv.close(() => r(null)));
     await cleanup();

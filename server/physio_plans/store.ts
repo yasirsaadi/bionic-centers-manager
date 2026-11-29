@@ -106,7 +106,7 @@ export async function listPlans(p: { status?: PlanStatus; reviewAwaiting?: boole
     conds.push(sql`EXISTS (SELECT 1 FROM physio_plan_assignees a WHERE a.plan_id = "physio_plans"."id" AND a.user_id = ${p.assigneeUserId})`);
   }
   return db.select({
-    id: physioPlans.id, titleAr: physioPlans.titleAr, status: physioPlans.status, branchId: physioPlans.branchId,
+    id: physioPlans.id, titleAr: physioPlans.titleAr, titleEn: physioPlans.titleEn, status: physioPlans.status, branchId: physioPlans.branchId,
     branchName: branches.name, patientId: physioPlans.patientId, patientName: patients.name, patientCode: patients.patientCode,
     createdByName: physioPlans.createdByName, submittedAt: physioPlans.submittedAt, updatedAt: physioPlans.updatedAt,
     decidedByName: physioPlans.decidedByName, decidedAt: physioPlans.decidedAt, reviewStatus: physioPlans.reviewStatus,

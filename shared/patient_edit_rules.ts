@@ -15,6 +15,7 @@
 import { hasRole, type RoleHolder } from "./user_roles";
 import { injuriesWithLegacyFallback, parseInjuries } from "./case_fields";
 import { mergeInjuryDate } from "./intake_sheet";
+import { sameJsonMeaning, toEnglishDigits } from "./digits";
 
 export type EditCaseType = "prosthetic" | "medical_support" | "physiotherapy";
 
@@ -89,8 +90,13 @@ export function lockReason(field: string, s: PatientEditState): string | null {
   return "بعد المعاينة يعدّلها المسؤول أو مدير الفرع";
 }
 
+//  **والأرقامُ بمعناها** (§4.hg): ردُّ الخادم يحوّل «٤٥» المخزَّنة إلى «45» (`installEnglishDigitsJson`) والنموذجُ يعيدها كما قرأها —
+//  فالفرقُ في شكل الرقم وحده ليس تعديلاً.
 const str = (v: unknown): string =>
-  v === null || v === undefined ? "" : typeof v === "string" ? v.trim() : typeof v === "number" || typeof v === "boolean" ? String(v) : JSON.stringify(v);
+  toEnglishDigits(v === null || v === undefined ? "" : typeof v === "string" ? v.trim() : typeof v === "number" || typeof v === "boolean" ? String(v) : JSON.stringify(v));
+
+//  `dropDigitOnlyChanges` صار عامّاً في `shared/digits.ts` (المصروفُ ودفترُ القاصة يستعملانه) — ويُصدَّر من هنا كما كان.
+export { dropDigitOnlyChanges } from "./digits";
 
 const injuriesKey = (entries: { type: string; area: string; side: string }[]): string =>
   JSON.stringify(entries.map((e) => ({ type: str(e.type), area: str(e.area), side: str(e.side) })).filter((e) => e.type || e.area));
@@ -106,7 +112,7 @@ export function editValueChanged(field: string, sent: unknown, stored: Record<st
     const before = injuriesWithLegacyFallback(stored.injuries, stored.injuryType, stored.injuryArea);
     return injuriesKey(parseInjuries(typeof sent === "string" ? sent : "")) !== injuriesKey(before);
   }
-  if (field === "physioPlan") return JSON.stringify(sent ?? null) !== JSON.stringify(stored[field] ?? null);
+  if (field === "physioPlan") return !sameJsonMeaning(sent, stored[field]);
   return str(sent) !== str(stored[field]);
 }
 

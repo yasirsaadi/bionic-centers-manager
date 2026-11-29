@@ -333,6 +333,16 @@ async function main() {
     same("ي١٠. **وكلُّ كتابةٍ بسطر تدقيق**",
       (await q(`SELECT action FROM audit_log WHERE entity_type='dr_box_expense' AND entity_id=$1 ORDER BY id`, [sp.body.id])).map((a) => a.action),
       ["create", "update", "delete"]);
+    {
+      //  §4.hg — ملاحظةُ صرف قاصة الدكتور تعود من الواجهة بأرقامٍ لاتينية: حفظٌ لم يغيّر غيرَ ذلك لا يكتبها (والمخزَّنُ بحرفه)، والتغييرُ يُكتب.
+      const dg = await spend(S.admin, { amount: 1_000, note: "قطع ٣ غيار" });
+      const p1 = await http("PATCH", `/api/dr-box/expenses/${dg.body?.id}`, S.admin, { note: "قطع 3 غيار", amount: 1_000 });
+      const n1 = (await q(`SELECT note FROM dr_box_expenses WHERE id=$1`, [dg.body?.id]))[0]?.note;
+      await http("PATCH", `/api/dr-box/expenses/${dg.body?.id}`, S.admin, { note: "قطع 4 غيار" });
+      same("ي١٠ب. **ملاحظةُ الصرف بمعنى أرقامها** — «قطع ٣ غيار» تبقى بحرفها حين تعود «قطع 3 غيار»، و«قطع 4 غيار» تُكتب",
+        [p1.status, n1, (await q(`SELECT note FROM dr_box_expenses WHERE id=$1`, [dg.body?.id]))[0]?.note], [200, "قطع ٣ غيار", "قطع 4 غيار"]);
+      await http("DELETE", `/api/dr-box/expenses/${dg.body?.id}`, S.admin);
+    }
 
     //  الرصيدُ الافتتاحيّ لقاصة الدكتور (تكملة §4.cb): يضعه المسؤولُ، ومن يومه يبدأ الحساب.
     const setOpen = (s: any, body: any) => http("POST", "/api/dr-box/opening", s, { branchId: BGD, ...body });
@@ -461,6 +471,27 @@ async function main() {
     same("ك٤ج. **سطرٌ في يومٍ سابق يغيّر «الباقي من أمس» فتُعلَّم ورقةُ اليوم**", (await sheet(S.acc)).body.changedAfterPrint, true);
     await http("DELETE", `/api/cash-book/rows/entry/${yRow.body.id}`, S.admin);
     same("ك٤د. **وحذفُه يعيد ورقةَ اليوم مطابقةً**", (await sheet(S.acc)).body.changedAfterPrint, false);
+    //  §4.hg — **الملاحظةُ والوصفُ يعودان من الواجهة بأرقامٍ لاتينية** (ردُّ الخادم يحوّلهما): حفظٌ لم يغيّر إلّا شكلَ الأرقام لا يُكتب،
+    //  فلا تُعلَّم الورقةُ المطبوعة «عُدّلت بعد الطباعة» والمخزَّنُ بحرفه — والتغييرُ الحقيقيّ يُعلَّم كما كان. (السطران يُحذفان بعدها.)
+    {
+      const dgE = await row(S.acc, { kind: "income_other", amount: 3_000, note: "وارد ٣ صناديق" });
+      const dgX = await row(S.acc, { kind: "expense", amount: 2_500, category: "other", note: "قرطاسية ٢ رزمة" });
+      await printed(S.acc, {});
+      const e1 = await http("PATCH", `/api/cash-book/rows/entry/${dgE.body?.id}`, S.admin, { note: "وارد 3 صناديق", amount: 3_000 });
+      const x1 = await http("PATCH", `/api/cash-book/rows/expense/${dgX.body?.id}`, S.admin, { note: "قرطاسية 2 رزمة", amount: 2_500 });
+      const x2 = await http("PUT", `/api/expenses/${dgX.body?.id}`, S.admin, { description: "قرطاسية 2 رزمة", subcategory: "قرطاسية 2 رزمة", category: "other" });
+      const [nE] = await q(`SELECT note FROM cash_book_entries WHERE id=$1`, [dgE.body?.id]);
+      const [nX] = await q(`SELECT description, subcategory FROM expenses WHERE id=$1`, [dgX.body?.id]);
+      same("ك٤هـ **حفظٌ أعاد الأرقامَ لاتينيةً وحدها ليس تعديلاً** — سطرُ الدفتر والمصروفُ من الدفتر ومن صفحة المصروفات: المخزَّنُ بحرفه والورقةُ مطابقة",
+        [e1.status, x1.status, x2.status, nE.note, nX.description, nX.subcategory, (await sheet(S.acc)).body.changedAfterPrint],
+        [200, 200, 200, "وارد ٣ صناديق", "قرطاسية ٢ رزمة", "قرطاسية ٢ رزمة", false]);
+      await http("PATCH", `/api/cash-book/rows/entry/${dgE.body?.id}`, S.admin, { note: "وارد 4 صناديق" });
+      same("ك٤و **والتغييرُ الحقيقيّ يُكتب ويُعلَّم كما كان**", [(await q(`SELECT note FROM cash_book_entries WHERE id=$1`, [dgE.body?.id]))[0].note, (await sheet(S.acc)).body.changedAfterPrint],
+        ["وارد 4 صناديق", true]);
+      await http("DELETE", `/api/cash-book/rows/entry/${dgE.body?.id}`, S.admin);
+      await http("DELETE", `/api/cash-book/rows/expense/${dgX.body?.id}`, S.admin);
+      await printed(S.acc, {});
+    }
     await printed(S.admin, { branchId: BGD, date: YDAY });
     const op = (await sheet(S.admin, "devices", TODAY, BGD)).body.opening;
     await http("POST", "/api/cash-book/opening", S.admin, { branchId: BGD, book: "devices", openingDate: op.date, cash: op.cash + 1_000, ratio: op.ratio });

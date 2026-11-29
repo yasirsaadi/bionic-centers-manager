@@ -15,6 +15,7 @@
 // وتاريخُ البوتوكس خاناتٌ في النواة (§ب.٦–١٥). والمرجعُ الكامل: `exam_design.json` (تصميمُ المعاينة من البروتوكولات الأربعة والأربعين ونقدُه).
 //
 // هذا الملفُّ **المصدرُ الواحد**: الخادمُ يفحص به قبل أيّ كتابة، والشاشةُ تعرض به وتفحص قبل الإرسال، و«اقترح خطّة» يقرأ نصَّه الإنجليزي.
+import { toEnglishDigits } from "./digits";
 import { otherGroupTextConflicts, TEXT_SAFETY_KEYS } from "./physio_exam_text_safety";
 import {
   PT_FORM_CODE, PT_FORM_CODE_V2, PT_FORM_VERSION, PT_SENSATION, assessmentAsEnglishText, assessmentGaps, assessmentGapsText, assessmentSummaryAr,
@@ -121,7 +122,7 @@ const tx = (key: string, ar: string, en: string, extra: Partial<V2Field> = {}): 
 const dt = (key: string, ar: string, en: string, extra: Partial<V2Field> = {}): V2Field => ({ key, ar, en, kind: "date", noFuture: true, ...extra });
 const REQ = { required: true } as const;
 
-const SWELLING: readonly Opt[] = [o("0", "0 (none)", "٠ (لا تورّم)"), o("trace", "Trace", "أثر"), o("1+", "1+", "1+"), o("2+", "2+", "2+"), o("3+", "3+", "3+")];
+const SWELLING: readonly Opt[] = [o("0", "0 (none)", "0 (لا تورّم)"), o("trace", "Trace", "أثر"), o("1+", "1+", "1+"), o("2+", "2+", "2+"), o("3+", "3+", "3+")];
 
 export const V2_MODULES: readonly V2Module[] = [
   {
@@ -140,11 +141,11 @@ export const V2_MODULES: readonly V2Module[] = [
       ch("startBack", "STarT Back", "STarT Back risk", [o("low", "Low", "منخفض"), o("medium", "Medium", "متوسّط"), o("high", "High", "عالٍ")], REQ),
       ch("directionPref", "الاتّجاه المفضَّل", "Directional preference", [o("extension", "Extension", "انبساط"), o("flexion", "Flexion", "انثناء"),
         o("lateral_shift", "Lateral shift", "انزياحٌ جانبيّ"), o("none", "None", "لا يوجد"), o("not_tested", "Not tested", "لم يُختبَر")], REQ),
-      int("backPain", "ألمُ الظهر الآن", "Back pain now", 0, 10, { ...REQ, unit: "/١٠", unitEn: "/10" }),
-      int("legPain", "ألمُ الساق الآن", "Leg pain now", 0, 10, { ...REQ, unit: "/١٠", unitEn: "/10" }),
+      int("backPain", "ألمُ الظهر الآن", "Back pain now", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
+      int("legPain", "ألمُ الساق الآن", "Leg pain now", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
       ch("centralization", "المركزة", "Centralization", [o("centralizes", "Centralizes", "مركزة"), o("unstable", "Unstable", "غير ثابتة"),
         o("peripheralizes", "Peripheralizes", "طرفنة"), o("no_effect", "No effect", "لا أثر")]),
-      int("odi", "ODI", "Oswestry Disability Index", 0, 100, { unit: "٪", unitEn: "%" }),
+      int("odi", "ODI", "Oswestry Disability Index", 0, 100, { unit: "%", unitEn: "%" }),
       int("slrDeg", "رفعُ الساق مستقيمة", "Straight leg raise", 0, 90, { unit: "°", unitEn: "°" }),
       ch("slrSide", "جهةُ رفع الساق الإيجابي", "SLR positive side", [o("negative", "Negative", "سلبيّ"), o("right", "Right", "يمين"), o("left", "Left", "يسار"), o("both", "Both", "الجهتان")]),
       int("sittingMin", "الجلوسُ المتّصل قبل اشتداد ألم الساق", "Continuous sitting before leg pain rises", 0, 600, { unit: "دقيقة", unitEn: "min" }),
@@ -154,7 +155,7 @@ export const V2_MODULES: readonly V2Module[] = [
       int("walkToSymptomsM", "مسافةُ المشي حتى الأعراض", "Walking distance to symptoms", 0, 10000, { ...REQ, unit: "م", unitEn: "m", when: isCond("stenosis") }),
       ch("hipExam", "فحصُ الورك", "Hip examination", [o("normal", "Normal", "طبيعيّ"), o("abnormal", "Abnormal", "غير طبيعيّ")], { when: isCond("stenosis") }),
       //  قاعدةُ التقويم للحادّ (١٢٤ — Flynn): عددُ المعايير الخمسة.
-      int("manipulationRule", "معاييرُ قاعدة التقويم المتوفّرة", "Manipulation clinical prediction rule criteria met", 0, 5, { unit: "من ٥", unitEn: "of 5", when: isCond("nonspecific") }),
+      int("manipulationRule", "معاييرُ قاعدة التقويم المتوفّرة", "Manipulation clinical prediction rule criteria met", 0, 5, { unit: "من 5", unitEn: "of 5", when: isCond("nonspecific") }),
     ],
   },
   {
@@ -167,8 +168,8 @@ export const V2_MODULES: readonly V2Module[] = [
       { code: "whiplash", ar: "رقبةٌ ارتجاجية بعد حادث", en: "Whiplash-associated disorder", protocols: ["whiplash-adult"] },
     ],
     fields: [
-      int("neckPain", "ألمُ الرقبة الآن", "Neck pain now", 0, 10, { ...REQ, unit: "/١٠", unitEn: "/10" }),
-      int("armPain", "ألمُ الذراع الآن", "Arm pain now", 0, 10, { ...REQ, unit: "/١٠", unitEn: "/10" }),
+      int("neckPain", "ألمُ الرقبة الآن", "Neck pain now", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
+      int("armPain", "ألمُ الذراع الآن", "Arm pain now", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
       //  فحصُ الشريان العنقيّ قبل أيّ علاجٍ يدويّ (١٢٥).
       ch("arterialScreen", "فحصُ الشريان العنقيّ قبل العلاج اليدويّ", "Cervical arterial screen before manual therapy",
         [o("negative", "Done — negative", "أُجري — سلبيّ"), o("positive", "Done — positive", "أُجري — إيجابيّ"), o("not_done", "Not done", "لم يُجرَ")], REQ),
@@ -200,7 +201,7 @@ export const V2_MODULES: readonly V2Module[] = [
       int("passiveErAffected", "الدورانُ الخارجيّ السلبيّ — المصابة", "Passive external rotation — affected", 0, 120, { ...REQ, unit: "°", unitEn: "°" }),
       int("passiveErOther", "الدورانُ الخارجيّ السلبيّ — السليمة", "Passive external rotation — other side", 0, 120, { ...REQ, unit: "°", unitEn: "°" }),
       int("activeElevation", "الرفعُ الفاعل", "Active elevation", 0, 180, { ...REQ, unit: "°", unitEn: "°" }),
-      int("nightPain", "ألمُ الليل", "Night pain", 0, 10, { ...REQ, unit: "/١٠", unitEn: "/10" }),
+      int("nightPain", "ألمُ الليل", "Night pain", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
       int("passiveElevation", "الرفعُ السلبيّ", "Passive elevation", 0, 180, { unit: "°", unitEn: "°" }),
       int("spadi", "SPADI", "SPADI", 0, 100),
       int("michener", "عنقودُ ميشنر (عددُ الإيجابي)", "Michener cluster (positive tests)", 0, 5),
@@ -258,7 +259,7 @@ export const V2_MODULES: readonly V2Module[] = [
     ],
     fields: [
       //  اختباراتُ الأداء (OARSI) أساسُ معايير الانتقال (١٢٦ · ١٥٦).
-      int("sitToStand30", "الجلوسُ والقيام في ٣٠ ثانية", "30-s chair stand", 0, 60, { ...REQ, unit: "مرّة", unitEn: "reps", when: isCond("knee_oa", "hip_oa") }),
+      int("sitToStand30", "الجلوسُ والقيام في 30 ثانية", "30-s chair stand", 0, 60, { ...REQ, unit: "مرّة", unitEn: "reps", when: isCond("knee_oa", "hip_oa") }),
       num("tugSec", "النهوضُ والمشي (TUG)", "Timed Up and Go", 0, 300, { unit: "ثانية", unitEn: "s" }),
       ch("swellingStroke", "التورّم بالمسح", "Stroke-test swelling", SWELLING),
       int("kneeFlexionDeg", "ثنيُ الركبة", "Knee flexion", 0, 160, { unit: "°", unitEn: "°" }),
@@ -280,7 +281,7 @@ export const V2_MODULES: readonly V2Module[] = [
     ],
     fields: [
       //  المساراتُ الأربعة للغضروف (١٥٨).
-      ch("meniscalTrack", "مسارُ الغضروف", "Meniscal track", [o("degenerative", "Degenerative", "تنكّسيّ"), o("traumatic", "Traumatic (≤45 y)", "إصابيّ (٤٥ فأقلّ)"),
+      ch("meniscalTrack", "مسارُ الغضروف", "Meniscal track", [o("degenerative", "Degenerative", "تنكّسيّ"), o("traumatic", "Traumatic (≤45 y)", "إصابيّ (45 فأقلّ)"),
         o("post_meniscectomy", "After partial meniscectomy", "بعد الاستئصال الجزئيّ"), o("post_repair", "After meniscal repair", "بعد الخياطة")],
         { ...REQ, when: isCond("meniscal") }),
       ch("aclStage", "قبل العملية أم بعدها", "Before or after reconstruction", [o("preop", "Before surgery", "قبل العملية"), o("postop", "After reconstruction", "بعد إعادة البناء")],
@@ -295,7 +296,7 @@ export const V2_MODULES: readonly V2Module[] = [
       int("extensionDeficitDeg", "نقصُ البسط مقارنةً بالجهة الأخرى", "Extension deficit vs other side", 0, 60, { ...REQ, unit: "°", unitEn: "°" }),
       yn("slrNoLag", "رفعُ الساق مستقيمة بلا تأخّر", "Straight leg raise without lag", REQ),
       int("kneeFlexionDeg", "ثنيُ الركبة", "Knee flexion", 0, 160, { unit: "°", unitEn: "°" }),
-      int("quadStrengthPct", "قوّةُ الفخذ نسبةً إلى الأخرى", "Quadriceps strength vs other side", 0, 150, { unit: "٪", unitEn: "%" }),
+      int("quadStrengthPct", "قوّةُ الفخذ نسبةً إلى الأخرى", "Quadriceps strength vs other side", 0, 150, { unit: "%", unitEn: "%" }),
       int("ikdc", "IKDC", "IKDC", 0, 100),
       ch("sportLevel", "الرياضة", "Sport", [o("pivoting", "Pivoting", "بدوران"), o("non_pivoting", "Non-pivoting", "بلا دوران"), o("none", "None", "لا يمارس")]),
     ],
@@ -320,7 +321,7 @@ export const V2_MODULES: readonly V2Module[] = [
       int("extensionDeficitDeg", "نقصُ البسط", "Extension deficit", 0, 60, { ...REQ, unit: "°", unitEn: "°", when: isCond("tka") }),
       yn("extensorLag", "تأخّرُ الباسطة", "Extensor lag", { when: isCond("tka") }),
       num("tugSec", "النهوضُ والمشي (TUG)", "Timed Up and Go", 0, 300, { unit: "ثانية", unitEn: "s" }),
-      int("sitToStand30", "الجلوسُ والقيام في ٣٠ ثانية", "30-s chair stand", 0, 60, { unit: "مرّة", unitEn: "reps" }),
+      int("sitToStand30", "الجلوسُ والقيام في 30 ثانية", "30-s chair stand", 0, 60, { unit: "مرّة", unitEn: "reps" }),
       yn("floorPrayer", "يصلّي على الأرض أو يستعمل المرحاضَ العربيّ", "Prays on the floor / uses a squat toilet"),
     ],
   },
@@ -336,7 +337,7 @@ export const V2_MODULES: readonly V2Module[] = [
     fields: [
       ch("ottawa", "قواعدُ أوتاوا للكاحل", "Ottawa ankle rules", [o("negative", "Negative", "سلبية"), o("positive", "Positive", "إيجابية")], { ...REQ, when: isCond("ankle_sprain") }),
       ch("sprainGrade", "درجةُ الالتواء", "Sprain grade", grades(["I", "II", "III"]), { ...REQ, when: isCond("ankle_sprain") }),
-      int("firstStepPain", "ألمُ الخطوة الأولى", "First-step pain", 0, 10, { ...REQ, unit: "/١٠", unitEn: "/10", when: isCond("plantar_heel") }),
+      int("firstStepPain", "ألمُ الخطوة الأولى", "First-step pain", 0, 10, { ...REQ, unit: "/10", unitEn: "/10", when: isCond("plantar_heel") }),
       //  الارتكازيّ مسارٌ مستقلّ وبلا موجاتٍ صادمة، والتمزّقُ السابق مانعٌ لها (١٨٠ — نقدُ التصميم §ب.١٠).
       ch("tendonType", "نوعُ الاعتلال", "Tendinopathy type", [o("midportion", "Mid-portion", "منتصفُ الوتر"), o("insertional", "Insertional", "ارتكازيّ")],
         { ...REQ, when: isCond("achilles") }),
@@ -371,7 +372,7 @@ export const V2_MODULES: readonly V2Module[] = [
       ch("kLevel", "مستوى K", "K-level", grades(["K0", "K1", "K2", "K3", "K4"]), { ...REQ, when: isCond("lower_preprosthetic", "lower_prosthetic") }),
       ch("upperProsthesis", "نوعُ الطرف العلويّ", "Upper-limb prosthesis", [o("myoelectric", "Myoelectric", "عضليّ كهربائيّ"),
         o("body_powered", "Body-powered", "بالحمّالة"), o("none_yet", "None yet", "لم يُصنع بعد")], { ...REQ, when: isCond("upper") }),
-      int("phantomPain", "ألمُ الطرف الشبح", "Phantom limb pain", 0, 10, { ...REQ, unit: "/١٠", unitEn: "/10" }),
+      int("phantomPain", "ألمُ الطرف الشبح", "Phantom limb pain", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
       int("hipFlexionContractureDeg", "تقفّعُ ثني الورك", "Hip flexion contracture", 0, 90, { unit: "°", unitEn: "°", when: isCond("lower_preprosthetic", "lower_prosthetic") }),
       num("tugSec", "النهوضُ والمشي (TUG)", "Timed Up and Go", 0, 300, { unit: "ثانية", unitEn: "s", when: isCond("lower_prosthetic") }),
       ch("soundFoot", "القدمُ السليمة", "Sound foot", [o("normal", "Normal", "سليمة"), o("at_risk", "At risk", "في خطر")], { when: isCond("lower_preprosthetic", "lower_prosthetic") }),
@@ -393,7 +394,7 @@ export const V2_MODULES: readonly V2Module[] = [
         { ...REQ, when: isCond("stroke") }),
       //  الإذنُ قبل الشدّة العالية (١٥٧).
       yn("doctorClearance", "أذن الطبيبُ بالجهد عالي الشدّة", "Doctor cleared high-intensity exercise", { ...REQ, when: isCond("stroke") }),
-      yn("wristExt20", "بسطُ الرسغ ٢٠° فأكثر والأصابع ١٠° فأكثر", "Wrist extension ≥20° and fingers ≥10°", { when: isCond("stroke") }),
+      yn("wristExt20", "بسطُ الرسغ 20° فأكثر والأصابع 10° فأكثر", "Wrist extension ≥20° and fingers ≥10°", { when: isCond("stroke") }),
       int("shoulderSubluxation", "خلعُ الكتف بعرض الأصابع", "Shoulder subluxation (finger widths)", 0, 5, { when: isCond("stroke") }),
       int("fuglMeyerArm", "فوغل-ماير للذراع", "Fugl-Meyer upper extremity", 0, 66, { when: isCond("stroke") }),
       //  المستوى ودرجةُ AIS يقرّران المسار (١٦٧).
@@ -403,8 +404,8 @@ export const V2_MODULES: readonly V2Module[] = [
       ch("ais", "درجة AIS", "AIS grade", grades(["A", "B", "C", "D", "E"]), { ...REQ, when: isCond("sci") }),
       //  في T6 فما فوق: الضغطُ المعتاد أساسُ فرط المنعكس الذاتيّ (+٢٠) — نقدُ التصميم §أ.٢.
       int("usualSystolic", "الضغطُ الانقباضيّ المعتاد", "Usual systolic BP", 60, 200, { ...REQ, unit: "ملم زئبق", unitEn: "mmHg", when: (c) => c.condition === "sci" && sciAboveT6(c.module.sciLevel) }),
-      ch("pressureUlcer", "قرحةُ ضغط", "Pressure injury", [o("none", "None", "لا يوجد"), o("1", "Stage 1", "المرحلة ١"), o("2", "Stage 2", "المرحلة ٢"),
-        o("3", "Stage 3", "المرحلة ٣"), o("4", "Stage 4", "المرحلة ٤")], { ...REQ, when: isCond("sci") }),
+      ch("pressureUlcer", "قرحةُ ضغط", "Pressure injury", [o("none", "None", "لا يوجد"), o("1", "Stage 1", "المرحلة 1"), o("2", "Stage 2", "المرحلة 2"),
+        o("3", "Stage 3", "المرحلة 3"), o("4", "Stage 4", "المرحلة 4")], { ...REQ, when: isCond("sci") }),
       int("scim", "SCIM", "SCIM", 0, 100, { when: isCond("sci") }),
       int("supineSystolic", "الضغطُ الانقباضيّ استلقاءً", "Supine systolic BP", 60, 260, { unit: "ملم زئبق", unitEn: "mmHg", when: isCond("sci", "parkinsons") }),
       int("standingSystolic", "الضغطُ الانقباضيّ وقوفاً", "Standing systolic BP", 60, 260, { unit: "ملم زئبق", unitEn: "mmHg", when: isCond("sci", "parkinsons") }),
@@ -418,9 +419,9 @@ export const V2_MODULES: readonly V2Module[] = [
       yn("heatSensitive", "تسوء أعراضُه بالحرارة", "Heat sensitive", { ...REQ, when: isCond("ms") }),
       dt("lastRelapseDate", "تاريخُ آخر انتكاسة", "Last relapse date", { when: isCond("ms") }),
       int("berg", "بيرغ", "Berg Balance Scale", 0, 56, { when: isCond("stroke", "parkinsons", "ms") }),
-      num("walk10mSpeed", "سرعةُ المشي ١٠ أمتار", "10-m walk speed", 0, 3, { unit: "م/ث", unitEn: "m/s", when: isCond("stroke", "parkinsons", "ms", "sci") }),
+      num("walk10mSpeed", "سرعةُ المشي 10 أمتار", "10-m walk speed", 0, 3, { unit: "م/ث", unitEn: "m/s", when: isCond("stroke", "parkinsons", "ms", "sci") }),
       //  الكورتيزون خلال ٧٢ ساعة وهاوس-براكمان وإغلاقُ العين (١٦٣).
-      yn("steroidWithin72h", "أخذ الكورتيزون خلال ٧٢ ساعة", "Corticosteroid within 72 h", { ...REQ, when: isCond("bells") }),
+      yn("steroidWithin72h", "أخذ الكورتيزون خلال 72 ساعة", "Corticosteroid within 72 h", { ...REQ, when: isCond("bells") }),
       ch("houseBrackmann", "هاوس-براكمان", "House-Brackmann grade", grades(["I", "II", "III", "IV", "V", "VI"]), { ...REQ, when: isCond("bells") }),
       yn("eyeCloses", "تُغلَق العينُ تماماً", "Eye closes completely", { ...REQ, when: isCond("bells") }),
       int("sunnybrook", "سنيبروك", "Sunnybrook", 0, 100, { when: isCond("bells") }),
@@ -438,7 +439,7 @@ export const V2_MODULES: readonly V2Module[] = [
     fields: [
       //  نطاقاتُ الشدّة بـDAS28 (١٦٩).
       num("das28", "DAS28", "DAS28", 0, 10, { ...REQ, step: 0.01, when: isCond("ra") }),
-      int("swollenJoints", "المفاصلُ المتورّمة من ٢٨", "Swollen joints /28", 0, 28, { when: isCond("ra") }),
+      int("swollenJoints", "المفاصلُ المتورّمة من 28", "Swollen joints /28", 0, 28, { when: isCond("ra") }),
       num("basdai", "BASDAI", "BASDAI", 0, 10, { ...REQ, step: 0.1, when: isCond("axspa") }),
       //  العمودُ الملتحم يمنع الشدَّ والتقويم (١٧٣).
       yn("fusedSpine", "قطعٌ ملتحمة في العمود", "Fused spinal segments", { ...REQ, when: isCond("axspa") }),
@@ -446,7 +447,7 @@ export const V2_MODULES: readonly V2Module[] = [
       //  التشخيصُ بيد الطبيب (١٧٢).
       yn("doctorConfirmedFm", "أكّد الطبيبُ التشخيصَ والتحاليل", "Diagnosis and blood tests confirmed by a doctor", { ...REQ, when: isCond("fibromyalgia") }),
       int("fiqr", "FIQR", "FIQR", 0, 100, { when: isCond("fibromyalgia") }),
-      int("fatigue", "الإعياء", "Fatigue", 0, 10, { unit: "/١٠", unitEn: "/10" }),
+      int("fatigue", "الإعياء", "Fatigue", 0, 10, { unit: "/10", unitEn: "/10" }),
       yn("cardiacScreen", "فُحص القلبُ قبل الشدّة العالية", "Cardiac screen before high intensity"),
     ],
   },
@@ -465,7 +466,7 @@ export const V2_MODULES: readonly V2Module[] = [
       yn("fallRiskMeds", "أدويةٌ تزيد خطر السقوط", "Falls-risk medicines", REQ),
       num("tugSec", "النهوضُ والمشي (TUG)", "Timed Up and Go", 0, 300, { unit: "ثانية", unitEn: "s" }),
       int("berg", "بيرغ", "Berg Balance Scale", 0, 56),
-      int("sitToStand30", "الجلوسُ والقيام في ٣٠ ثانية", "30-s chair stand", 0, 60, { unit: "مرّة", unitEn: "reps" }),
+      int("sitToStand30", "الجلوسُ والقيام في 30 ثانية", "30-s chair stand", 0, 60, { unit: "مرّة", unitEn: "reps" }),
       num("gaitSpeed", "سرعةُ المشي", "Gait speed", 0, 3, { unit: "م/ث", unitEn: "m/s" }),
       int("fesI", "FES-I", "FES-I", 16, 64),
       num("heightLossCm", "نقصُ الطول", "Height loss", 0, 30, { unit: "سم", unitEn: "cm" }),
@@ -488,7 +489,7 @@ export const V2_MODULES: readonly V2Module[] = [
       ch("cpType", "نوعُ الشلل", "CP type", [o("spastic", "Spastic", "تشنّجيّ"), o("dyskinetic", "Dyskinetic", "حركيّ"), o("ataxic", "Ataxic", "رنحيّ"), o("mixed", "Mixed", "مختلط")],
         { ...REQ, when: isCond("cp") }),
       ch("macs", "MACS", "MACS level", grades(["I", "II", "III", "IV", "V"]), { when: isCond("cp") }),
-      int("hipMigrationPct", "إزاحةُ الورك", "Hip migration percentage", 0, 100, { unit: "٪", unitEn: "%", when: isCond("cp") }),
+      int("hipMigrationPct", "إزاحةُ الورك", "Hip migration percentage", 0, 100, { unit: "%", unitEn: "%", when: isCond("cp") }),
       //  الدورانُ السلبيّ ودرجةُ APTA والكتلة وفحصُ الوركين (١٧٥).
       int("cmtRotationAffected", "الدورانُ السلبيّ نحو الجهة المصابة", "Passive rotation toward affected side", 0, 110, { ...REQ, unit: "°", unitEn: "°", when: isCond("cmt") }),
       ch("aptaGrade", "درجة APTA", "APTA severity grade", grades(["1", "2", "3", "4", "5", "6", "7", "8"]), { ...REQ, when: isCond("cmt") }),
@@ -523,7 +524,7 @@ export const V2_MODULES: readonly V2Module[] = [
       num("abi", "مؤشّرُ الكاحل-العضد", "Ankle-brachial index", 0, 2, { ...REQ, step: 0.01, when: (c) => c.module.limb === "leg" }),
       ch("heartFailure", "قصورُ القلب", "Heart failure (NYHA)", [o("none", "None", "لا يوجد"), o("I", "I", "I"), o("II", "II", "II"), o("III", "III", "III"), o("IV", "IV", "IV")], REQ),
       yn("radiotherapy", "أشعّةٌ علاجية", "Radiotherapy"),
-      num("volumeDiffPct", "فرقُ الحجم بين الطرفين", "Inter-limb volume difference", 0, 300, { unit: "٪", unitEn: "%" }),
+      num("volumeDiffPct", "فرقُ الحجم بين الطرفين", "Inter-limb volume difference", 0, 300, { unit: "%", unitEn: "%" }),
       ch("stemmer", "علامةُ ستيمر", "Stemmer sign", [o("positive", "Positive", "إيجابية"), o("negative", "Negative", "سلبية")]),
       int("cellulitisPerYear", "نوباتُ التهاب النسيج في السنة", "Cellulitis episodes per year", 0, 20),
     ],
@@ -577,9 +578,9 @@ export const V2_BONE: readonly Opt[] = [
   o("long_term_oral_steroid", "Long-term oral corticosteroid", "كورتيزونٌ فمويّ طويلُ الأمد"),
 ];
 export const V2_FAC: readonly Opt[] = [
-  o("0", "FAC 0 — cannot walk", "٠ — لا يمشي"), o("1", "FAC 1 — continuous help of one person", "١ — بمساعدة شخصٍ مستمرّة"),
-  o("2", "FAC 2 — intermittent help of one person", "٢ — بمساعدة شخصٍ متقطّعة"), o("3", "FAC 3 — supervision", "٣ — بإشراف"),
-  o("4", "FAC 4 — independent on level ground", "٤ — مستقلٌّ على المستوي"), o("5", "FAC 5 — independent incl. stairs", "٥ — مستقلٌّ مع الدرج"),
+  o("0", "FAC 0 — cannot walk", "0 — لا يمشي"), o("1", "FAC 1 — continuous help of one person", "1 — بمساعدة شخصٍ مستمرّة"),
+  o("2", "FAC 2 — intermittent help of one person", "2 — بمساعدة شخصٍ متقطّعة"), o("3", "FAC 3 — supervision", "3 — بإشراف"),
+  o("4", "FAC 4 — independent on level ground", "4 — مستقلٌّ على المستوي"), o("5", "FAC 5 — independent incl. stairs", "5 — مستقلٌّ مع الدرج"),
 ];
 
 /** **مجموعاتٌ يُسأل فيها عن حقنة الكورتيزون** — نقدُ التصميم §ج.١٨: الكتفُ والمرفقُ والقدم، وما تمنع فيه الحقنةُ الموجاتِ الصادمة. */
@@ -598,7 +599,7 @@ export const pregnancyApplies = (c: V2Ctx): boolean => c.sex === "female" && c.a
 const AGE_SAFETY_BOUNDS = [2, 12, 18, 56];
 /** عمرُ الملفّ رقماً بالسنين (والأرقامُ العربية تُقرأ) — `null` حين لا يُقرأ رقماً. */
 export function fileAgeYears(v: unknown): number | null {
-  const t = String(v ?? "").replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace("٫", ".").trim();
+  const t = String(v ?? "").replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c)).trim();
   if (!/^\d+(\.\d+)?$/.test(t)) return null;
   const n = Number(t);
   return Number.isFinite(n) && n >= 0 && n <= 120 ? n : null;
@@ -630,8 +631,8 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   tx("surgeryTypeOther", "العمليةُ بالتحديد", "Surgery (specify)", { ...REQ, when: (c) => c.core.surgery === "yes" && c.core.surgeryType === "other" }),
   dt("surgeryDate", "تاريخُ العملية", "Surgery date", { ...REQ, when: (c) => c.core.surgery === "yes" }),
   yn("surgeonInstructions", "تعليماتُ الجرّاح مكتوبة", "Written surgeon instructions", { ...REQ, when: (c) => c.core.surgery === "yes" }),
-  int("painNow", "الألمُ الآن", "Pain now", 0, 10, { ...REQ, unit: "/١٠", unitEn: "/10" }),
-  int("painWorstWeek", "الأسوأُ في الأسبوع الماضي", "Worst pain in the past week", 0, 10, { ...REQ, unit: "/١٠", unitEn: "/10" }),
+  int("painNow", "الألمُ الآن", "Pain now", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
+  int("painWorstWeek", "الأسوأُ في الأسبوع الماضي", "Worst pain in the past week", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
   ch("irritability", "درجةُ التهيّج", "Irritability", [o("high", "High", "عالٍ"), o("moderate", "Moderate", "متوسّط"), o("low", "Low", "منخفض")], REQ),
   yn("canReportHeat", "يستطيع أن يقول «حارّ» أو «يؤلم» في وقته", "Can report heat or pain in time", REQ),
   ch("fac", "مستوى المشي (FAC)", "Functional Ambulation Category", V2_FAC, REQ),
@@ -718,7 +719,7 @@ export const V2_RED_FLAGS: readonly RedFlagDef[] = [
     "إيقافٌ فوريّ وإحالةٌ طارئة في اليوم نفسه إلى مستشفى فيه رنينٌ طارئ (ذيل الفرس)، ويُسجَّل وقتُ الإحالة",
     "lbp-chronic · lbp-acute · lumbar-radiculopathy · lumbar-stenosis · axial-spa"),
   RF("progressive_weakness", null, "urgent",
-    "ضعفٌ عصبيّ متزايد في طرف (سقوطُ القدم، أو قوّةٌ ٣ من ٥ فأقلّ، أو مشيةٌ خاطفة)، أو ضعفٌ جديد؟",
+    "ضعفٌ عصبيّ متزايد في طرف (سقوطُ القدم، أو قوّةٌ 3 من 5 فأقلّ، أو مشيةٌ خاطفة)، أو ضعفٌ جديد؟",
     "إحالةٌ عاجلة إلى الجرّاح خلال الأسبوع، ولا تحميلَ للجذر",
     "lbp-chronic · lbp-acute · lumbar-radiculopathy · cervical-radiculopathy · lumbar-stenosis · neck · sci · whiplash"),
   RF("cancer_suspicion", null, "urgent",
@@ -750,7 +751,7 @@ export const V2_RED_FLAGS: readonly RedFlagDef[] = [
     "ألمٌ ليس ميكانيكياً، أو ألمٌ مع أعراضٍ بولية أو هضمية أو نسائية، أو كتلةٌ بطنية نابضة؟",
     "إلى الطبيب (سببٌ حشويّ أو أمّ الدم الأبهرية)", "lbp-chronic · lbp-acute · subacromial"),
   RF("inflammatory", ["lumbar", "shoulder", "hip_knee", "foot_ankle"], "routine",
-    "تيبّسٌ صباحيّ أكثر من ٣٠ دقيقة يتحسّن بالحركة، وبدايةٌ قبل ٤٥، واستيقاظٌ في النصف الثاني من الليل، أو تورّمُ مفاصلَ صغيرة متعدّدة؟",
+    "تيبّسٌ صباحيّ أكثر من 30 دقيقة يتحسّن بالحركة، وبدايةٌ قبل 45، واستيقاظٌ في النصف الثاني من الليل، أو تورّمُ مفاصلَ صغيرة متعدّدة؟",
     "إلى طبيب المفاصل (التهابُ الفقار أو التهابُ المفاصل الالتهابيّ)", "lbp · knee-oa · hip-oa · plantar-heel · achilles · hand-oa · subacromial · frozen · fibromyalgia"),
   RF("fracture", ["lumbar", "shoulder", "hip_knee", "sports_knee", "foot_ankle", "osteo_falls"], "urgent",
     "اشتباهُ كسر: إصابةٌ كبيرة، أو صغيرةٌ مع هشاشة أو كورتيزون، أو ألمٌ ظهريّ مفاجئ بعد الانحناء أو السعال أو بعد السبعين، أو علاماتُ أوتاوا للكاحل أو الركبة، أو عجزٌ عن التحميل بعد سقوط، أو ساقٌ قصيرة مدوَّرة للخارج؟",
@@ -764,10 +765,10 @@ export const V2_RED_FLAGS: readonly RedFlagDef[] = [
     "صداعٌ مفاجئ شديد غير معتاد، أو ألمُ رقبة مع دوار أو رؤيةٍ مزدوجة أو تلعثم أو صعوبةِ بلع أو سقوطٍ مفاجئ أو خدرٍ في الوجه أو رأرأة أو هورنر أو طنينٍ نابض (اشتباهُ تسلّخ شريان عنقيّ)؟",
     "طوارئ فوراً، ولا علاجَ يدوياً للرقبة", "neck · cervical-radiculopathy · whiplash"),
   RF("cspine_rule", ["neck"], "urgent",
-    "إصابةٌ حديثة بآلية خطرة، أو العمرُ ٦٥ فأكثر، أو تنميلُ الأطراف بعد حادث، أو عجزٌ عن تدوير الرقبة ٤٥° (قاعدة C-spine الكندية)؟",
+    "إصابةٌ حديثة بآلية خطرة، أو العمرُ 65 فأكثر، أو تنميلُ الأطراف بعد حادث، أو عجزٌ عن تدوير الرقبة 45° (قاعدة C-spine الكندية)؟",
     "تصويرٌ قبل أيّ فحصٍ للمدى أو تمرين، وطوقٌ صلب بأمر الطبيب حتى التصوير", "neck · whiplash"),
   RF("head_injury", ["neck", "neuro_adult", "osteo_falls"], "emergency",
-    "إصابةٌ في الرأس مع درجةِ غلاسكو أقلّ من ١٥ أو قيءٍ أكثر من مرّتين أو نسيانٍ أو كسرٍ مشتبه في الجمجمة، أو سقوطٌ على الرأس مع مضادّ تخثّر؟",
+    "إصابةٌ في الرأس مع درجةِ غلاسكو أقلّ من 15 أو قيءٍ أكثر من مرّتين أو نسيانٍ أو كسرٍ مشتبه في الجمجمة، أو سقوطٌ على الرأس مع مضادّ تخثّر؟",
     "إلى الطوارئ لعمل مفراس قبل أيّ علاج", "whiplash · stroke-chronic · stroke-subacute · osteoporosis-falls"),
   RF("bppv", ["neck"], "routine",
     "دوارٌ مع تغيّر وضع الرأس؟",
@@ -779,17 +780,17 @@ export const V2_RED_FLAGS: readonly RedFlagDef[] = [
     "تنميلٌ متزايد في أصابع العصب الأوسط، أو ألمٌ غير متناسب مع ساعدٍ مشدود (متلازمة الحيّز) بعد كسر؟",
     "إحالةٌ جراحية في اليوم نفسه", "distal-radius · carpal-tunnel"),
   RF("crps", ["elbow_hand", "sports_knee", "neuro_adult"], "urgent",
-    "ألمٌ ٥ من ١٠ فأكثر في الأسبوع الأول، أو تغيّرُ لون الجلد أو حرارته أو تورّمٌ مع ألمٍ من اللمس (معايير بودابست)؟",
+    "ألمٌ 5 من 10 فأكثر في الأسبوع الأول، أو تغيّرُ لون الجلد أو حرارته أو تورّمٌ مع ألمٍ من اللمس (معايير بودابست)؟",
     "إلى الطبيب لاحتمال متلازمة الألم الناحيّ المركّب", "distal-radius · stroke-subacute · stroke-chronic · acl · rotator-cuff-repair",
     ["distal_radius", "lateral_elbow", "carpal_tunnel", "hand_oa", "meniscal", "acl", "stroke"]),
   RF("fragility_fracture", ["elbow_hand", "rheum", "osteo_falls"], "routine",
-    "(بعد ٥٠ أو مع كورتيزون) كسرٌ من سقطةٍ بسيطة، أو نقصٌ في الطول ٤ سم فأكثر، أو حدبة؟",
+    "(بعد 50 أو مع كورتيزون) كسرٌ من سقطةٍ بسيطة، أو نقصٌ في الطول 4 سم فأكثر، أو حدبة؟",
     "إحالةٌ لتقييم صحّة العظم وخطر السقوط", "distal-radius · osteoporosis-falls · rheumatoid · axial-spa"),
   RF("scfe", ["hip_knee"], "urgent",
     "(ركبةٌ عند مراهق) عرجٌ مع ألمٍ في الورك أو الفخذ، أو تقييدٌ مؤلم في الدوران الداخليّ؟",
     "أشعّةٌ للورك خلال أيام (انزلاقُ رأس الفخذ)، وفي العجز المفاجئ عن التحميل في اليوم نفسه", "patellofemoral · hip-oa"),
   RF("avn_hip", ["hip_knee"], "urgent",
-    "(خشونة الورك) فقرُ دمٍ منجليّ، أو كورتيزون بجرعة عالية، أو كوفيد عولج بالكورتيزون، أو العمر دون ٥٠؟",
+    "(خشونة الورك) فقرُ دمٍ منجليّ، أو كورتيزون بجرعة عالية، أو كوفيد عولج بالكورتيزون، أو العمر دون 50؟",
     "رنينٌ عن طريق الطبيب خلال أيام (احتمالُ نخر رأس الفخذ)، ولا شدَّ", "hip-oa", ["hip_oa"]),
   RF("locked_knee", ["hip_knee", "sports_knee"], "same_day",
     "ركبةٌ مقفلة حقاً لا تنبسط، أو تورّمٌ مشدود خلال ساعتين إلى اثنتي عشرة بعد الالتواء، أو انخلاعٌ أو خذلانٌ متكرّر؟",
@@ -816,16 +817,16 @@ export const V2_RED_FLAGS: readonly RedFlagDef[] = [
     "(بعد البوتوكس) ضعفٌ عامّ، أو صعوبةُ بلع، أو تدلّي الجفن بعد أيام من الحقن؟",
     "طوارئ في اليوم نفسه (احتمالُ بوتوكس مغشوش)", "cp · stroke-chronic", ["stroke", "cp"]),
   RF("autonomic_dysreflexia", ["neuro_adult"], "emergency",
-    "(إصابةٌ فوق T6) صداعٌ نابض، تعرّقٌ أو احمرارٌ فوق الإصابة، وضغطٌ انقباضيّ ١٥٠ فأكثر لا يهدأ بالجلوس وإرخاءِ الملابس وتفريغِ المثانة؟",
+    "(إصابةٌ فوق T6) صداعٌ نابض، تعرّقٌ أو احمرارٌ فوق الإصابة، وضغطٌ انقباضيّ 150 فأكثر لا يهدأ بالجلوس وإرخاءِ الملابس وتفريغِ المثانة؟",
     "فرطُ منعكسٍ ذاتيّ: إحالةٌ إلى الطوارئ في اليوم نفسه", "sci", ["sci"]),
   RF("parkinson_hyperpyrexia", ["neuro_adult"], "emergency",
     "(باركنسون) حمّى مع تيبّسٍ وتشوّشٍ بعد إيقاف الدواء أو تقليله؟",
     "طوارئ فوراً (فرطُ الحرارة الباركنسونيّ)، ولا يُنصح المريض أبداً بإيقاف الدواء", "parkinsons", ["parkinsons"]),
   RF("ms_relapse", ["neuro_adult"], "same_day",
-    "(تصلّب لويحيّ) أعراضٌ جديدة أو أسوأ تدوم أكثر من ٢٤ ساعة بلا حمّى، أو حمّى أو عدوى بولية؟",
+    "(تصلّب لويحيّ) أعراضٌ جديدة أو أسوأ تدوم أكثر من 24 ساعة بلا حمّى، أو حمّى أو عدوى بولية؟",
     "إلى طبيب الأعصاب أو الطوارئ في اليوم نفسه (انتكاسة أو انتكاسة كاذبة)، ولا تدريبَ متدرّجاً", "ms", ["ms"]),
   RF("bells_referral", ["neuro_adult"], "same_day",
-    "(شلل وجه) طفحٌ أو بثورٌ في الأذن أو الفم، أو فقدُ سمع، أو كتلةٌ قرب الأذن، أو تكرّرٌ في الجانب نفسه، أو شللٌ في الجانبين، أو لم يأخذ الكورتيزون خلال ٧٢ ساعة؟",
+    "(شلل وجه) طفحٌ أو بثورٌ في الأذن أو الفم، أو فقدُ سمع، أو كتلةٌ قرب الأذن، أو تكرّرٌ في الجانب نفسه، أو شللٌ في الجانبين، أو لم يأخذ الكورتيزون خلال 72 ساعة؟",
     "إلى الأنف والأذن أو الأعصاب بصفة عاجلة، ومن لم يأخذ الكورتيزون إلى الطبيب في اليوم نفسه", "bells-palsy", ["bells"]),
   RF("red_eye", ["neuro_adult", "rheum", "pediatric"], "same_day",
     "عينٌ حمراء مؤلمة، أو حساسيةٌ للضوء، أو تغيّرُ الرؤية؟",
@@ -837,10 +838,10 @@ export const V2_RED_FLAGS: readonly RedFlagDef[] = [
     "(طفل) فقدانُ مهارةٍ مكتسبة، أو خدرٌ أو تقيّؤ، أو صعرٌ بعد عدوى الأذن أو الحلق، أو كتلةٌ نامية، أو صعرٌ يغيّر جانبه، أو عينٌ تحيد؟",
     "إلى طوارئ الأطفال أو طبيب أعصاب الأطفال في اليوم نفسه. وتحيّدُ العين إلى طبيب العيون خلال أسبوع أو أسبوعين", "cmt · cp · bpbp · jia · ais"),
   RF("systemic_jia", ["pediatric"], "same_day",
-    "(طفل) حمّى مع طفح، أو حمّى ٣٩ درجةً فأكثر سبعةَ أيام، أو تضخّمُ الكبد أو الطحال، أو نزف؟",
+    "(طفل) حمّى مع طفح، أو حمّى 39 درجةً فأكثر سبعةَ أيام، أو تضخّمُ الكبد أو الطحال، أو نزف؟",
     "طوارئ الأطفال في اليوم نفسه (الشكلُ الجهازيّ للالتهاب المفصليّ اليفعيّ، أو متلازمةُ تنشّط البلاعم)", "jia", ["jia"]),
   RF("scoliosis_flags", ["pediatric"], "urgent",
-    "(جنف) منعكسٌ بطنيّ غائب في جانب واحد، أو انحناءٌ صدريّ أيسر، أو ألمٌ ليليّ، أو بدايةٌ قبل العاشرة، أو زيادةٌ ٥° فأكثر بين زيارتين؟",
+    "(جنف) منعكسٌ بطنيّ غائب في جانب واحد، أو انحناءٌ صدريّ أيسر، أو ألمٌ ليليّ، أو بدايةٌ قبل العاشرة، أو زيادةٌ 5° فأكثر بين زيارتين؟",
     "إلى الطبيب قبل البرنامج لطلب الرنين أو التصوير", "ais", ["ais"]),
   RF("cellulitis", ["lymphedema"], "same_day",
     "(وذمة لمفية) احمرارٌ وحرارةٌ وتورّمٌ سريع مع حمّى (التهاب النسيج الخلويّ)، أو تورّمٌ مفاجئ مع أوردة بارزة، أو عقيداتٌ بنفسجية؟",
@@ -1045,12 +1046,8 @@ export const isNeverAskable = (key: string): boolean => {
 };
 
 // ══ التطبيع والفحص ═══════════════════════════════════════════════════════════════════════════════
-const ARABIC_DIGITS = /[٠-٩۰-۹]/g;
-/** «٤٧» و«۴۷» ⟵ «47» — لوحةُ المفاتيح العربية تكتب أرقامَها. */
-const westernDigits = (s: string) => s.replace(ARABIC_DIGITS, (d) => {
-  const i = "٠١٢٣٤٥٦٧٨٩".indexOf(d);
-  return String(i >= 0 ? i : "۰۱۲۳۴۵۶۷۸۹".indexOf(d));
-});
+/** «٤٧» و«۴۷» ⟵ «47» — لوحةُ المفاتيح العربية تكتب أرقامَها (`shared/digits.ts`). */
+const westernDigits = (s: string) => toEnglishDigits(s);
 const TEXT_MAX = 500;
 
 type FieldResult = { ok: true; v: V2Value } | { ok: false; error: string };
@@ -1343,9 +1340,9 @@ export function examV2Acuity(core: V2Values, today: string): { code: "acute" | "
   if (core.onsetKind !== "date" || typeof core.onsetDate !== "string") return null;
   const weeks = Math.floor((Date.parse(today) - Date.parse(core.onsetDate)) / (7 * 86400000));
   if (!Number.isFinite(weeks) || weeks < 0) return null;
-  if (weeks < 6) return { code: "acute", ar: "حادّ (أقلّ من ٦ أسابيع)", en: "Acute (<6 weeks)", weeks };
-  if (weeks <= 12) return { code: "subacute", ar: "تحت الحادّ (٦–١٢ أسبوعاً)", en: "Subacute (6–12 weeks)", weeks };
-  return { code: "chronic", ar: "مزمن (أكثر من ١٢ أسبوعاً)", en: "Chronic (>12 weeks)", weeks };
+  if (weeks < 6) return { code: "acute", ar: "حادّ (أقلّ من 6 أسابيع)", en: "Acute (<6 weeks)", weeks };
+  if (weeks <= 12) return { code: "subacute", ar: "تحت الحادّ (6–12 أسبوعاً)", en: "Subacute (6–12 weeks)", weeks };
+  return { code: "chronic", ar: "مزمن (أكثر من 12 أسبوعاً)", en: "Chronic (>12 weeks)", weeks };
 }
 const daysSince = (date: V2Value, today: string): number | null =>
   typeof date === "string" ? Math.floor((Date.parse(today) - Date.parse(date)) / 86400000) : null;
@@ -1519,7 +1516,7 @@ function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
       : "موضعُ حقنة كورتيزون — مانعٌ عامّ في نشرة الموجات الصادمة، ولا مهلةَ مكتوبةً لهذه الحالة");
   }
   //  م.١٤ صفائحُ النموّ المفتوحة — ١٧٧ · ١٧٦ · ١٦٦ · ١٨٠ وCONTRA العامّ. واستثناءُ المراهق في آخر نموّه «بقرار» فلا تملكه القاعدةُ الحتمية.
-  if (c.ageYears !== null && c.ageYears < 18) block(["shockwaves", "ultrasound", "laser"], "صفائحُ نموٍّ مفتوحة (دون ١٨ سنة)");
+  if (c.ageYears !== null && c.ageYears < 18) block(["shockwaves", "ultrasound", "laser"], "صفائحُ نموٍّ مفتوحة (دون 18 سنة)");
   //  م.١٥ الهشاشة وكسرُ الفقرة والعمودُ الملتحم — ١١٩ · ١٢٤ · ١٢٥ · ١٦٨ · ١٧٣ · ١٦٩ · ١٥٣ · ١٦٧: لا شدّ.
   if (Array.isArray(core.boneHealth) && core.boneHealth.some((x) => x !== "none")) block(["traction"], "هشاشةُ عظامٍ أو كورتيزونٌ فمويّ طويل الأمد");
   if (mod.boneStatus === "vertebral_fracture") block(["traction"], "كسرٌ سابق في فقرة");
@@ -1541,7 +1538,7 @@ function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
   //  والإبرُ لا في الأيام الأولى.
   if (core.irritability === "high") block(["traction", "shockwaves", "tecar"], "تهيّجٌ عالٍ");
   const acuity = examV2Acuity(core, opts.today);
-  if (acuity?.code === "acute") block(["traction", "shockwaves"], "المرحلةُ الحادّة (أقلّ من ٦ أسابيع)");
+  if (acuity?.code === "acute") block(["traction", "shockwaves"], "المرحلةُ الحادّة (أقلّ من 6 أسابيع)");
   const onsetDays = daysSince(core.onsetDate, opts.today);
   if (core.onsetKind === "date" && onsetDays !== null && onsetDays >= 0 && onsetDays <= 7) block(["needle"], "الأيامُ الأولى بعد الإصابة");
   //  م.٢٣ الروبوتُ لمن يمشي — **للجلطة وحدها** (١٢٩ و١٥٧: «للعاجز عن المشي»)؛ وفي الحبل الشوكيّ والتصلّب بقاعدة البروتوكول نفسِه (نقدُ التصميم §أ.٥).
@@ -1571,15 +1568,24 @@ function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
 // ══ القراءة: الملخّصُ والنصُّ الإنجليزيّ ═══════════════════════════════════════════════════════════════════
 const valueText = (f: V2Field, v: V2Value, lang: "ar" | "en"): string => {
   if (isEmptyValue(v)) return "";
-  if (f.kind === "choice" || f.kind === "yesno") return optLabel(f.options ?? [], v as string, lang) || String(v);
+  if (f.kind === "choice" || f.kind === "yesno") {
+    //  المجموعةُ والحالةُ مرضٌ أو مشكلةٌ طبّية ⟵ مصطلحُها الإنكليزيّ بجانبها (قرارُ المالك ٢٠٢٦-١١-٢٩ — `shared/medical_terms_en.ts`).
+    if (lang === "ar" && isMedicalChoiceField(f) && v !== V3_OTHER_GROUP) {
+      const opt = (f.options ?? []).find((x) => x.code === v);
+      if (opt && opt.en) return `${opt.ar} — ${opt.en}`;
+    }
+    return optLabel(f.options ?? [], v as string, lang) || String(v);
+  }
   if (f.kind === "multi") return (v as string[]).map((x) => optLabel(f.options ?? [], x, lang) || x).join(lang === "ar" ? "، " : ", ");
   const unit = lang === "ar" ? f.unit : f.unitEn;
-  //  الأرقامُ بالعربية في النصّ العربيّ (والتاريخُ كما هو — لا ينقلب ترتيبُه).
-  const n = lang === "ar" && (f.kind === "int" || f.kind === "num") ? arDigits(String(v).replace(".", "٫")) : String(v);
+  //  الأرقامُ لاتينيةٌ في النصّين (قرارُ المالك ٢٠٢٦-١١-٢٩ — `shared/digits.ts`).
+  const n = String(v);
   //  «٥/١٠» كتلةٌ رقميةٌ واحدة (بلا فراغ) فلا ينقلب ترتيبُها في السطر العربيّ.
   return `${n}${unit ? (unit.startsWith("/") ? unit : ` ${unit}`) : ""}`;
 };
 export const examV2ValueText = valueText;
+/** خانةٌ خياراتُها أمراضٌ أو حالاتٌ طبّية — مجموعةُ التشخيص والحالةُ داخلها. */
+export const isMedicalChoiceField = (f: { key: string }): boolean => f.key === "group" || f.key === "condition";
 
 /** **السطرُ المختصر** — «أسفل الظهر · ألمُ ظهرٍ غير نوعيّ · مزمن (أكثر من ١٢ أسبوعاً) · الألم ٥/٨ من ١٠ · علاماتٌ حمراء: ٢». */
 export function examV2SummaryAr(a: PhysioExamV2, opts: { today?: string; diagnosis?: unknown } = {}): string {
@@ -1597,7 +1603,7 @@ export function examV2SummaryAr(a: PhysioExamV2, opts: { today?: string; diagnos
   const acuity = opts.today ? examV2Acuity(a.core ?? {}, opts.today) : null;
   if (acuity) parts.push(acuity.ar);
   if (typeof a.core?.painNow === "number") {
-    parts.push(`الألم ${arDigits(a.core.painNow)}/${typeof a.core.painWorstWeek === "number" ? arDigits(a.core.painWorstWeek) : "—"} من ١٠`);
+    parts.push(`الألم ${arDigits(a.core.painNow)}/${typeof a.core.painWorstWeek === "number" ? arDigits(a.core.painWorstWeek) : "—"} من 10`);
   }
   if (a.sensation) parts.push(`الإحساس ${optLabel(PT_SENSATION, a.sensation, "ar")}`);
   const hits = redFlagsOf(a).length;

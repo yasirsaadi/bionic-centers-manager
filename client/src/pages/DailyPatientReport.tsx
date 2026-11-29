@@ -1,3 +1,4 @@
+import { problemTextWithEnglish } from "@shared/medical_terms_en";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
@@ -317,7 +318,7 @@ export default function DailyPatientReport() {
       base[labels.age] = row.age ?? "";
       base[labels.phone] = row.phone || "";
       base[labels.department] = row.serviceType || "";
-      base[labels.problem] = row.problem || "";
+      base[labels.problem] = problemTextWithEnglish(row.problem);
       base[labels.visitReason] = row.visitReason || "";
       base[labels.treatment] = row.treatment || "";
       base[labels.notes] = row.notes || "";
@@ -397,7 +398,7 @@ export default function DailyPatientReport() {
       row.age ?? "-",
       row.phone || "-",
       row.serviceType || "-",
-      row.problem || "-",
+      problemTextWithEnglish(row.problem) || "-",
       row.visitReason || "-",
       row.treatment || "-",
       row.notes || "-",
@@ -657,7 +658,7 @@ export default function DailyPatientReport() {
                         {row.serviceType || "-"}
                       </TableCell>
                       <TableCell className="max-w-[220px] whitespace-pre-wrap" data-testid={`text-problem-${row.visitId}`}>
-                        {row.problem || "-"}
+                        {problemTextWithEnglish(row.problem) || "-"}
                       </TableCell>
                       <TableCell className="max-w-[260px] whitespace-pre-wrap" data-testid={`text-reason-${row.visitId}`}>
                         {row.visitReason || "-"}

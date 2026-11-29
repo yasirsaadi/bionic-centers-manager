@@ -14,7 +14,7 @@ import { baghdadDayOf } from "./assessments";
 
 export interface OutcomeFilter { branchIds: number[] | null; createdBy: number | null; from: string; to: string; today: string }
 
-export async function planOutcomes(f: OutcomeFilter): Promise<(PlanOutcome & { patientName: string; patientCode: string | null; titleAr: string; approvedOn: string | null })[]> {
+export async function planOutcomes(f: OutcomeFilter): Promise<(PlanOutcome & { patientName: string; patientCode: string | null; titleAr: string; titleEn: string | null; approvedOn: string | null })[]> {
   const conds: any[] = [isNull(patients.deletedAt), sql`${physioPlans.decidedAt} IS NOT NULL`,
     sql`(${physioPlans.status} IN ('approved','graduated') OR (${physioPlans.status} = 'stopped' AND (
       EXISTS (SELECT 1 FROM physio_plan_sessions s WHERE s.plan_id = "physio_plans"."id" AND s.cancelled_at IS NULL)
@@ -23,7 +23,7 @@ export async function planOutcomes(f: OutcomeFilter): Promise<(PlanOutcome & { p
   if (f.branchIds) conds.push(f.branchIds.length ? inArray(physioPlans.branchId, f.branchIds) : sql`false`);
   if (f.createdBy) conds.push(eq(physioPlans.createdBy, f.createdBy));
   const plans = await db.select({
-    id: physioPlans.id, status: physioPlans.status, titleAr: physioPlans.titleAr, branchId: physioPlans.branchId, branchName: branches.name,
+    id: physioPlans.id, status: physioPlans.status, titleAr: physioPlans.titleAr, titleEn: physioPlans.titleEn, branchId: physioPlans.branchId, branchName: branches.name,
     protocolId: physioPlans.protocolId, protocolTitle: physioProtocols.titleAr, createdBy: physioPlans.createdBy, createdByName: physioPlans.createdByName,
     decidedAt: physioPlans.decidedAt, graduatedAt: physioPlans.graduatedAt, stoppedAt: physioPlans.stoppedAt,
     sessionsPerWeek: physioPlans.sessionsPerWeek, durationWeeks: physioPlans.durationWeeks, totalSessions: physioPlans.totalSessions,
@@ -79,7 +79,7 @@ export async function planOutcomes(f: OutcomeFilter): Promise<(PlanOutcome & { p
       specialistKey: p.createdBy ? `u${p.createdBy}` : "none", specialistName: p.createdByName ?? "—",
       executorKey: top?.executed_by ? `u${top.executed_by}` : "none", executorName: top ? String(top.name ?? "—") : "لم تُنفَّذ جلسة",
       executors,
-      patientName: p.patientName, patientCode: p.patientCode, titleAr: p.titleAr, approvedOn,
+      patientName: p.patientName, patientCode: p.patientCode, titleAr: p.titleAr, titleEn: p.titleEn ?? null, approvedOn,
     };
   });
 }
@@ -95,7 +95,7 @@ export async function outcomesReport(f: OutcomeFilter) {
     bySpecialist: summarizeOutcomes(rows, (r) => [r.specialistKey, r.specialistName]),
     byExecutor: summarizeOutcomes(rows.flatMap((r) => (r.executors?.length ? r.executors : [{ key: r.executorKey, name: r.executorName }])
       .map((e) => ({ ...r, executorKey: e.key, executorName: e.name }))), (r) => [r.executorKey, r.executorName]),
-    overdue: rows.filter((r) => r.overdue).map((r) => ({ planId: r.planId, titleAr: r.titleAr, patientName: r.patientName, patientCode: r.patientCode,
+    overdue: rows.filter((r) => r.overdue).map((r) => ({ planId: r.planId, titleAr: r.titleAr, titleEn: r.titleEn, patientName: r.patientName, patientCode: r.patientCode,
       branchName: r.branchName, specialistName: r.specialistName })).slice(0, 100),
   };
 }

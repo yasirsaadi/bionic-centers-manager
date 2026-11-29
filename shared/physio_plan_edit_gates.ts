@@ -5,6 +5,7 @@
 //   • `opus_amend` — ما يقترحه Opus يُحذف أو يُقصّ بسطرٍ في السجلّ (`by: "gate"`)، كما في كتابته الأولى.
 //   • `approval` / `accept` — الاقتراحُ يُعاد فحصُه عند الحفظ: أيُّ تغيير ⟵ `changed` (يحفظ الخادمُ الاقتراحَ المصحَّح ويقول «تغيّر منذ فتحتَه»).
 // وما يمنع في كلّ حال: البوّابةُ مغلقة أو لا معاينةَ حيّة، والعددُ دون ما نُفّذ، والجرعةُ غيرُ صالحة، والخطّةُ الفارغة، والمراحلُ خارجَ بنية البروتوكول.
+import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr } from "./btl_devices";
 import { BTL_TO_PROTOCOL_KEY, examConfirmIssues, GATE_REASONS, rescalePhaseRanges, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_agent";
@@ -65,7 +66,7 @@ export const reasonOf = (code: string): string => EDIT_GATE_REASONS[code] ?? GAT
 const clampInt = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const numOf = (s: string | undefined): number | null => {
   if (typeof s !== "string") return null;
-  const m = s.replace(/٫/g, ".").replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).match(/-?\d+(\.\d+)?/);
+  const m = s.replace(/٫/g, ".").replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c)).match(/-?\d+(\.\d+)?/);
   return m ? Number(m[0]) : null;
 };
 
@@ -97,7 +98,9 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   else if (library && pr?.isArchived) (policy === "direct_edit" ? warn : always)("protocol_archived", `protocol:${pr.id}`);
 
   const baseDev = (code: string) => base?.devices.find((d) => d.deviceCode === code) ?? null;
-  const untouchedDev = (code: string) => { const b = baseDev(code); const c = candidate.devices.find((d) => d.deviceCode === code); return Boolean(b && c && canonicalJson(b) === canonicalJson(c)); };
+  //  §4.hg — بمعنى الأرقام: سطرٌ عاد من الواجهة بـ«3» ومخزَّنُه «٣» لم يمسّه المعتمِد (فلا يصير تنبيهُ «غيرُ متوفّر» مانعاً).
+  const sameJson = (a: unknown, b: unknown) => toEnglishDigits(canonicalJson(a)) === toEnglishDigits(canonicalJson(b));
+  const untouchedDev = (code: string) => { const b = baseDev(code); const c = candidate.devices.find((d) => d.deviceCode === code); return Boolean(b && c && sameJson(b, c)); };
   const untouchedField = (k: "totalSessions" | "sessionsPerWeek" | "sessionMinutes" | "startingPhase") => Boolean(base && base[k] === candidate[k]);
 
   // ── EG10 — الجرعة ──
@@ -105,20 +108,20 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   if (fixed.totalSessions === null) always("dose_missing", "dose.total_sessions");
   else if (fixed.totalSessions < 1 || fixed.totalSessions > ceiling) {
     const t = clampInt(fixed.totalSessions, 1, ceiling);
-    fix("sessions_clamped", "clamped", "dose.total_sessions", `${GATE_REASONS.sessions_clamped} (١–${arDigits(ceiling)})`, fixed.totalSessions, t, untouchedField("totalSessions"));
+    fix("sessions_clamped", "clamped", "dose.total_sessions", `${GATE_REASONS.sessions_clamped} (1–${arDigits(ceiling)})`, fixed.totalSessions, t, untouchedField("totalSessions"));
     fixed.totalSessions = t;
   }
   if (fixed.totalSessions !== null && fixed.totalSessions < ctx.sessionsDone) always("total_below_done", "dose.total_sessions", `${reasonOf("total_below_done")} (${arDigits(ctx.sessionsDone)})`);
   const spwMax = pr?.sessionsPerWeek ? Math.min(7, pr.sessionsPerWeek) : 7;
   if (fixed.sessionsPerWeek !== null && (fixed.sessionsPerWeek < 1 || fixed.sessionsPerWeek > spwMax)) {
     const v = clampInt(fixed.sessionsPerWeek, 1, spwMax);
-    fix("spw_clamped", "clamped", "dose.sessions_per_week", `${GATE_REASONS.spw_clamped} (١–${arDigits(spwMax)})`, fixed.sessionsPerWeek, v, untouchedField("sessionsPerWeek"));
+    fix("spw_clamped", "clamped", "dose.sessions_per_week", `${GATE_REASONS.spw_clamped} (1–${arDigits(spwMax)})`, fixed.sessionsPerWeek, v, untouchedField("sessionsPerWeek"));
     fixed.sessionsPerWeek = v;
   }
   const minMax = pr?.sessionMinutes ? Math.min(90, pr.sessionMinutes) : 90;
   if (fixed.sessionMinutes !== null && (fixed.sessionMinutes < 10 || fixed.sessionMinutes > minMax)) {
     const v = clampInt(fixed.sessionMinutes, Math.min(10, minMax), minMax);
-    fix("session_minutes_clamped", "clamped", "dose.session_minutes", `${GATE_REASONS.session_minutes_clamped} (١٠–${arDigits(minMax)})`, fixed.sessionMinutes, v, untouchedField("sessionMinutes"));
+    fix("session_minutes_clamped", "clamped", "dose.session_minutes", `${GATE_REASONS.session_minutes_clamped} (10–${arDigits(minMax)})`, fixed.sessionMinutes, v, untouchedField("sessionMinutes"));
     fixed.sessionMinutes = v;
   }
   const de = doseError(normalizeDose({ sessionsPerWeek: fixed.sessionsPerWeek, durationWeeks: null, totalSessions: fixed.totalSessions }));
@@ -128,7 +131,7 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   if (library && pr) {
     const want = pr.phases.slice().sort((a, b) => a.position - b.position).map((p, i) => [i + 1, p.nameAr]);
     const got = fixed.phases.map((p) => [p.position, p.nameAr]);
-    if (canonicalJson(want) !== canonicalJson(got)) always("phases_off_protocol", "phases");
+    if (!sameJson(want, got)) always("phases_off_protocol", "phases");
   }
   // ── EG11 — نطاقاتُ المراحل متّصلة ١..العدد ──
   if (fixed.totalSessions !== null && fixed.phases.length) {
@@ -223,7 +226,7 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
     const minCap = Math.min(line?.minutes ?? 60, fixed.sessionMinutes ?? 60);
     if (d.minutes !== null && (d.minutes < 1 || d.minutes > minCap)) {
       const v = clampInt(d.minutes, 1, minCap);
-      fix("minutes_clamped", "clamped", target, `${GATE_REASONS.minutes_clamped} (١–${arDigits(minCap)})`, d.minutes, v, untouched);
+      fix("minutes_clamped", "clamped", target, `${GATE_REASONS.minutes_clamped} (1–${arDigits(minCap)})`, d.minutes, v, untouched);
       d.minutes = v;
     }
     //  EG6 — الموعدُ الدوريّ.

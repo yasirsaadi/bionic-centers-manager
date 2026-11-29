@@ -388,7 +388,7 @@ export async function ensureVersionOneTx(tx: any, plan: Record<string, any>, act
   }
   await logAudit({ entityType: "physio_plan", entityId: Number(plan.id), action: computed.length > 1 ? "version_backfill_divergent" : "version_backfill",
     userId: actor.userId, userName: actor.name, branchId: plan.branch_id, newValues: { versions: computed.map((v) => ({ version: v.version, how: v.how, hash: v.snapshotHash })) },
-    notes: computed.length > 1 ? `نسختان لخطّةٍ اعتُمدت قبل نظام النسخ: ${BACKFILL_DIVERGENT_REASON}` : "النسخةُ ١ لخطّةٍ اعتُمدت قبل نظام النسخ", tx });
+    notes: computed.length > 1 ? `نسختان لخطّةٍ اعتُمدت قبل نظام النسخ: ${BACKFILL_DIVERGENT_REASON}` : "النسخةُ 1 لخطّةٍ اعتُمدت قبل نظام النسخ", tx });
   plan.opus_version = last;
   return last;
 }

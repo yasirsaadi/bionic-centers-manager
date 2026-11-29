@@ -80,8 +80,8 @@ function DaySummaryCard({ summary, isExpanded, onToggle }: {
 }) {
   const { t } = useTranslation();
   const dir = t.dir;
-  const locale = dir === "rtl" ? "ar-IQ" : "en-US";
-  const dateLocale = dir === "rtl" ? "ar-IQ" : "en-GB";
+  const locale = dir === "rtl" ? "ar-IQ-u-nu-latn" : "en-US";
+  const dateLocale = dir === "rtl" ? "ar-IQ-u-nu-latn" : "en-GB";
   const isTodayDate = isToday(summary.date);
 
   function formatDateLong(dateStr: string): string {
@@ -335,7 +335,7 @@ function ReportsContent() {
   const userBranchId = branchSession?.branchId;
   const { t } = useTranslation();
   const dir = t.dir;
-  const locale = dir === "rtl" ? "ar-IQ" : "en-US";
+  const locale = dir === "rtl" ? "ar-IQ-u-nu-latn" : "en-US";
   
   const [selectedBranch, setSelectedBranch] = useState<string>(
     isAdmin ? "1" : (userBranchId?.toString() || "1")

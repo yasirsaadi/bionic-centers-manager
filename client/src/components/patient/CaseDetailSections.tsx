@@ -1,3 +1,4 @@
+import { amputationSiteWithEnglish, problemTextWithEnglish } from "@shared/medical_terms_en";
 import { Badge } from "@/components/ui/badge";
 import { Activity } from "lucide-react";
 
@@ -58,7 +59,7 @@ export function CaseDetailSections({
         <div className="rounded-xl border border-primary/20 bg-primary/5 p-3">
           <SectionHead title={t.patients.amputee} />
           <div className="grid grid-cols-2 gap-4">
-            <Field label={t.patientDetails.diagnosisCondition} value={patient.amputationSite} />
+            <Field label={t.patientDetails.diagnosisCondition} value={patient.amputationSite ? amputationSiteWithEnglish(patient.amputationSite) : patient.amputationSite} />
             <Field label={t.patientDetails.injurySide} value={patient.injurySide ? translateInjurySide(patient.injurySide) : null} />
             <Field label={t.patientDetails.prostheticType} value={patient.prostheticType} />
             <Field label={t.patientDetails.siliconType} value={patient.siliconType} />
@@ -87,7 +88,7 @@ export function CaseDetailSections({
         <div className="rounded-xl border border-primary/20 bg-primary/5 p-3">
           <SectionHead title={t.patients.physiotherapy} />
           <div className="space-y-3">
-            <Field label={t.patientDetails.diagnosisCondition} value={patient.diseaseType} />
+            <Field label={t.patientDetails.diagnosisCondition} value={patient.diseaseType ? problemTextWithEnglish(patient.diseaseType) : patient.diseaseType} />
             {injuriesList.length > 0 && (
               <div>
                 <p className="text-muted-foreground mb-2">{t.patientDetails.injuries} ({injuriesList.length})</p>
@@ -95,7 +96,8 @@ export function CaseDetailSections({
                   {injuriesList.map((injury, i) => (
                     <div key={i} className="flex flex-wrap items-center gap-2">
                       <Badge variant="secondary" className="text-xs">{i + 1}</Badge>
-                      {injury.type && <Badge variant="secondary" className="text-xs">{translateInjuryType(injury.type)}</Badge>}
+                      {/* المصطلحُ الإنكليزيّ يُطيل الشارة (§4.hg) — فتلتفّ على الهاتف ولا تتجاوز العرض. */}
+                      {injury.type && <Badge variant="secondary" className="text-xs whitespace-normal text-start max-w-full break-words" data-testid="badge-injury-type">{translateInjuryType(injury.type)}</Badge>}
                       {injury.area && <Badge variant="outline" className="text-xs">{translateInjuryArea(injury.area)}</Badge>}
                       {injury.side && <Badge variant="outline" className="text-xs">{translateInjurySide(injury.side)}</Badge>}
                     </div>

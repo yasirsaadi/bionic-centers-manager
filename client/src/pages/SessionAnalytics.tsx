@@ -163,13 +163,13 @@ export default function SessionAnalytics() {
               <div className="text-xs text-muted-foreground">
                 {lang === "ar" ? "إجمالي الجلسات" : "Total sessions"}
               </div>
-              <div className="text-2xl font-bold mt-1">{grandTotal.toLocaleString()}</div>
+              <div className="text-2xl font-bold mt-1">{grandTotal.toLocaleString("en-US")}</div>
             </Card>
             <Card className="p-4">
               <div className="text-xs text-muted-foreground">
                 {lang === "ar" ? "متوسّط يومي" : "Daily average"}
               </div>
-              <div className="text-2xl font-bold mt-1">{dailyAvg.toLocaleString()}</div>
+              <div className="text-2xl font-bold mt-1">{dailyAvg.toLocaleString("en-US")}</div>
             </Card>
             <Card className="p-4">
               <div className="text-xs text-muted-foreground">
@@ -179,7 +179,7 @@ export default function SessionAnalytics() {
                 {topDevice ? (lang === "ar" ? topDevice.nameAr : topDevice.nameEn) : "—"}
               </div>
               <div className="text-xs text-muted-foreground">
-                {topDevice ? `${topDevice.total.toLocaleString()} ${lang === "ar" ? "جلسة" : "sessions"}` : ""}
+                {topDevice ? `${topDevice.total.toLocaleString("en-US")} ${lang === "ar" ? "جلسة" : "sessions"}` : ""}
               </div>
             </Card>
             <Card className="p-4">
@@ -188,7 +188,7 @@ export default function SessionAnalytics() {
               </div>
               <div className="text-base font-bold mt-1">{peakDay?.date ?? "—"}</div>
               <div className="text-xs text-muted-foreground">
-                {peakDay ? `${peakDay.total.toLocaleString()} ${lang === "ar" ? "جلسة" : "sessions"}` : ""}
+                {peakDay ? `${peakDay.total.toLocaleString("en-US")} ${lang === "ar" ? "جلسة" : "sessions"}` : ""}
               </div>
             </Card>
           </div>

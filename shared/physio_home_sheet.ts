@@ -3,6 +3,7 @@
 // الورقةُ تمارينُ مرحلةٍ من نسخة المريض (`physio_plan_phases`) بجرعتها وصورها وطريقة أدائها، **وما يصلح للبيت منها افتراضاً** (`homeSuitable`)
 // والمعالجُ يضيف أو يحذف قبل الطباعة. **وما يُرسَل عبر تلغرام هو الورقةُ المطبوعة نفسُها** ملفَّ PDF (ترويسةُ الفرع وشعارُه) — فما يصل المريضَ
 // هو ما يراه المعالجُ على الشاشة حرفاً. والقواعدُ هنا بلا شاشةٍ ولا قاعدة: يقرؤها الخادمُ والصفحةُ معاً.
+import { digitText } from "./digits";
 import { phaseForSession } from "./physio_plans";
 
 /** أقصى حجمٍ للملفّ المرسَل — صفحاتُ A4 مصوَّرة؛ ورقةٌ بعشرين تمريناً بصورها دون ذلك بكثير، وتلغرام يقبل حتى ٥٠ م.ب. */
@@ -82,8 +83,7 @@ export function homeSheetCaption(p: { centerName: string; city: string | null; p
   return lines.join("\n");
 }
 
-const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
-const ar = (n: number) => String(n).replace(/[0-9]/g, (d) => AR_DIGITS[Number(d)]);
+const ar = (n: number) => digitText(n);
 function arCount(n: number): string {
   if (n === 1) return "تمرينٌ واحد";
   if (n === 2) return "تمرينان";

@@ -105,7 +105,7 @@ async function main() {
   const live = liveChecks({ status: "draft", settingsBlockers: blockers, measuresStatus: "draft", phases });
   same("ق.٢ **المحسوبُ بالترتيب**: إعداداتُ الجهاز تنتظره، والبطاقةُ المكرّرة في مرحلتين تُعدّ مرّة (١ من ٢ مسوّدة)، والمقاييسُ والاعتمادُ ينتظرانه، والصورةُ للعلم",
     live.map((c) => [c.key, c.state]), [["settings-shockwaves", "todo"], ["cards", "todo"], ["measures", "todo"], ["approve", "todo"], ["images", "info"]]);
-  check(/مسوّدة في مراحله: ١ من ٢/.test(live.find((c) => c.key === "cards")?.ar ?? ""), "ق.٣ **ونصُّ البطاقات يقول العددين** («١ من ٢»)", live.find((c) => c.key === "cards")?.ar ?? "");
+  check(/مسوّدة في مراحله: 1 من 2/.test(live.find((c) => c.key === "cards")?.ar ?? ""), "ق.3 **ونصُّ البطاقات يقول العددين** («1 من 2»)", live.find((c) => c.key === "cards")?.ar ?? "");
   const ready = liveChecks({ status: "approved", approvedByName: "سليم", settingsBlockers: [], measuresStatus: "approved",
     phases: [{ exercises: [{ exerciseId: 2, exercise: card("approved", ["/b.webp"]) }] }] });
   same("ق.٤ **والمكتملُ كلُّه «تمّ»** (لا جهازَ ناقص، والبطاقاتُ والمقاييسُ والاعتماد) — ولا سطرَ صورٍ حين لا ينقص شيء",

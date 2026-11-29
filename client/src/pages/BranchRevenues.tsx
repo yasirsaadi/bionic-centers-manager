@@ -25,7 +25,7 @@ function BranchRevenuesContent() {
   const { t } = useTranslation();
   const dir = t.dir;
   const BackArrow = dir === "rtl" ? ArrowRight : ArrowLeft;
-  const locale = dir === "rtl" ? "ar-IQ" : "en-US";
+  const locale = dir === "rtl" ? "ar-IQ-u-nu-latn" : "en-US";
 
   const { data: branches, isLoading: branchesLoading } = useQuery<Branch[]>({
     queryKey: [api.branches.list.path],

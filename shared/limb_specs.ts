@@ -17,6 +17,7 @@ import {
   FACE_PART_CODE, LOWER_AMPUTATION_DETAILS, UPPER_AMPUTATION_DETAILS, amputationLimbKey, parseAmputationSite, type AmputationParts,
 } from "./case_fields";
 import { SHEET_DEVICE_ROWS } from "./exam_sheet";
+import { toEnglishDigits } from "./digits";
 import {
   COMPANION_KEYS, companionOf, composeProstheticName, isListedChoice, parentOfCompanion, prostheticNameOfLevel, specChoices, withCompanionText,
 } from "./device_spec_options";
@@ -412,13 +413,14 @@ export function specKeyLabel(k: string): string {
 export function specChoiceProblems(
   specs: Record<string, unknown>, slots: readonly LimbSlot[], previous?: Record<string, unknown> | null,
 ): string[] {
+  //  §4.hg — والمكتوبُ قبلُ بمعناه: «٣٠» المخزَّنة تعود من الواجهة «30» ولم يغيّرها الطبيب.
   const before = (base: string) => new Set(Object.entries(previous ?? {})
-    .filter(([pk]) => splitSpecKey(pk).base === base).map(([, pv]) => str(pv)).filter(Boolean));
+    .filter(([pk]) => splitSpecKey(pk).base === base).map(([, pv]) => toEnglishDigits(str(pv))).filter(Boolean));
   const out: string[] = [];
   for (const [k, raw] of Object.entries(specs)) {
     const { base } = splitSpecKey(k);
     const v = str(raw);
-    if (!LIMB_SPEC_KEYS.includes(base) || !v || v === NOT_APPLICABLE_SPEC || before(base).has(v)) continue;
+    if (!LIMB_SPEC_KEYS.includes(base) || !v || v === NOT_APPLICABLE_SPEC || before(base).has(toEnglishDigits(v))) continue;
     const opts = specChoicesForKey(slots, k);
     if (opts && !opts.includes(v)) out.push(k);
   }

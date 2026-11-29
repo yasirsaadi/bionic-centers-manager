@@ -1,7 +1,9 @@
+import { protocolTitleBoth } from "@shared/medical_terms_en";
 // **«اعتمادات العلاج الطبيعي»** (ترحيل ١٩٨، §4.gz — قرارُ المالك ٢٠٢٦-١١-٢٧): العلاماتُ الحمراء في معاينات العلاج الطبيعي التي أرسلها
 // فاحصوها للاعتماد — للمسؤول والمشرف العام (سليم) بصلاحياتٍ واحدة. كلُّ طلبٍ بمريضه وفرعه وفاحصه وعلاماته وإجرائها وملاحظة الفاحص؛
 // والقرارُ «اعتماد» أو «رفض» **بملاحظةٍ إلزامية** يقرؤها Opus قيداً على الخطّة — بألفاظ بطاقة المعاينة نفسِها. والمحسومُ للعلم في التبويب الثاني.
 // **و«خطط Opus»** (§4.ha ١١.٣): ما كتبه Opus بانتظار الاعتماد، والقديمُ (تغيّرت معاينتُه)، والمحسوم — والشارةُ عددُ المنتظر.
+import { RedFlagQuestion } from "@/components/physio/ExamFields";
 import { useState } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -73,7 +75,7 @@ function ReviewCard({ r, decided }: { r: ReviewRow; decided: boolean }) {
       <ul className="m-0 ps-5 list-disc text-sm space-y-1">
         {r.flags.map((f) => (
           <li key={f.key}>
-            <span className="text-slate-800">{f.questionAr}</span>
+            <RedFlagQuestion flagKey={f.key} questionAr={f.questionAr} className="text-slate-800" />
             <div className="text-xs text-red-800"><b>{RED_FLAG_URGENCY_AR[f.urgency as keyof typeof RED_FLAG_URGENCY_AR] ?? f.urgency}:</b> {f.actionAr}</div>
           </li>
         ))}
@@ -112,7 +114,7 @@ function UnassignedCard({ r }: { r: UnassignedRow }) {
         <Link href={`/patients/${r.patientId}`} className="font-semibold hover:underline">{r.patientName ?? "—"}{r.patientCode ? ` (${r.patientCode})` : ""}</Link>
         <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold bg-amber-100 text-amber-900">ينقصه: {r.missingParts.map((p) => PART_LABELS[p]).join(" و")}</span>
       </div>
-      <div className="text-sm" dir="auto">{r.titleAr}</div>
+      <div className="text-sm" dir="auto">{protocolTitleBoth(r.titleAr, (r as { titleEn?: string | null }).titleEn)}</div>
       <div className="text-xs text-muted-foreground">
         {r.branchName ?? "—"} · {arText(r.sessionsDone)}{r.totalSessions ? ` من ${arText(r.totalSessions)}` : ""} جلسة نُفّذت
         {r.decidedByName ? ` · اعتمدها ${r.decidedByName}` : ""}{r.decidedAt ? ` ${arText(formatDateIraq(r.decidedAt))}` : ""}
@@ -138,7 +140,7 @@ function OpusPlanCard({ r, view }: { r: OpusPlanRow; view: Exclude<OpusView, "pr
         <AiAssistedBadge assessment={{ aiAssisted: r.aiAssisted ?? undefined }} testId={`opus-plan-ai-tag-${r.id}`} />
         {view === "decided" && <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold bg-emerald-100 text-emerald-800">{r.status === "approved" ? "اعتُمدت" : "أُغلقت"}{r.decidedByName ? ` — ${r.decidedByName}` : ""}</span>}
       </div>
-      <div className="text-sm" dir="auto">{r.titleAr}</div>
+      <div className="text-sm" dir="auto">{protocolTitleBoth(r.titleAr, (r as { titleEn?: string | null }).titleEn)}</div>
       <div className="text-xs text-muted-foreground">{r.branchName ?? "—"} · الفاحص: {r.examinerName ?? "—"} · كتبها Bionic AI {arText(formatDateIraq(r.createdAt))} {arText(formatTimeIraq(r.createdAt))}</div>
       {r.staleReason && <div className="text-xs text-amber-900">قدُمت: {JOB_ERROR_TEXTS[r.staleReason] ?? "تغيّرت المعاينةُ بعد كتابتها"}</div>}
       <div>
@@ -161,7 +163,7 @@ function OpusProposalCard({ r }: { r: OpusProposalRow & { stale?: boolean } }) {
         <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold bg-violet-100 text-violet-800">على النسخة {arText(r.baseVersion ?? 0)}</span>
         {r.stale && <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold bg-amber-100 text-amber-900">قدُم — عُدّلت الخطّة بعده</span>}
       </div>
-      <div className="text-sm" dir="auto">{r.titleAr}</div>
+      <div className="text-sm" dir="auto">{protocolTitleBoth(r.titleAr, (r as { titleEn?: string | null }).titleEn)}</div>
       {r.request && <div className="text-xs" dir="auto"><span className="text-muted-foreground">الطلب: </span>«{r.request}»</div>}
       {r.diffSummaryAr && <div className="text-xs text-slate-700">ما يتغيّر: {r.diffSummaryAr}</div>}
       <div className="text-xs text-muted-foreground">{r.branchName ?? "—"} · طلبه {r.requestedByName ?? "—"}{r.finishedAt ? ` · أنهاه Bionic AI ${arText(formatDateIraq(r.finishedAt))} ${arText(formatTimeIraq(r.finishedAt))}` : ""}</div>

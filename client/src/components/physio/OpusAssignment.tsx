@@ -1,3 +1,4 @@
+import { protocolTitleBoth } from "@shared/medical_terms_en";
 // **إسنادُ خطّة Bionic AI بأجزائها والبديلُ لغياب المُسنَد** (ترحيل ٢٠١، §4.hc — المرحلةُ الرابعة). الخادمُ يحكم كلَّ شيء (مَن يُسند، ومَن يسجّل كلَّ جزء،
 // ومَن يطلب البديلَ ومَن يعتمده) — هنا العرضُ وحده بما يردّه.
 //   • `OpusAssignmentCard` — بطاقةُ «الإسناد» في صفحة الخطّة: لكلّ جزءٍ مُسنَدُه، والبدلاءُ، وأزرارُ المعتمِد والمُسنَد.
@@ -29,7 +30,7 @@ export interface SubstitutionView {
   id: number; assigneeId: number; assigneeName: string | null; substituteId: number; substituteName: string | null; requestedBy: number; requestedByName: string | null;
   planId: number | null; part: PlanPart | null; dateFrom: string; dateTo: string; effectiveFrom: string | null; reason: string; status: string;
   requestedAt: string | null; decidedByName: string | null; decidedAt: string | null; decisionNote: string | null; lapseReason: string | null; lapsedBy: number | null;
-  plan: { id: number; titleAr: string; patientId: number; patientName: string; patientCode: string | null; branchName: string | null } | null;
+  plan: { id: number; titleAr: string; titleEn?: string | null; patientId: number; patientName: string; patientCode: string | null; branchName: string | null } | null;
   coveredPlans: number; substituteCanDryNeedle: boolean; unseen?: boolean;
 }
 export interface AssignmentView {
@@ -53,9 +54,9 @@ export const partsText = (parts: readonly PlanPart[]) => parts.map((p) => `«${P
 export const dayAr = (d: string | null | undefined): string => {
   if (!d) return "—";
   const t = new Date(`${String(d).slice(0, 10)}T12:00:00Z`);
-  return Number.isNaN(t.getTime()) ? String(d) : t.toLocaleDateString("ar-IQ", { day: "numeric", month: "long", timeZone: "UTC" });
+  return Number.isNaN(t.getTime()) ? String(d) : t.toLocaleDateString("ar-IQ-u-nu-latn", { day: "numeric", month: "long", timeZone: "UTC" });
 };
-export const timeAr = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleTimeString("ar-IQ", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Baghdad" }) : "");
+export const timeAr = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleTimeString("ar-IQ-u-nu-latn", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Baghdad" }) : "");
 
 const errText = (e: any): string => {
   const raw = String(e?.message ?? "").replace(/^\d+:\s*/, "");
@@ -93,7 +94,7 @@ export const plansCountText = (n: number): string =>
 /** النطاقُ بالكلمات — والجزءُ الفارغ «الأجزاءُ المُسنَدة كلُّها» لا «الجزآن» (فمَن يحمل التمارينَ وحدها لا يُظنّ بديلُه للأجهزة). */
 export function substitutionScopeText(s: SubstitutionView): string {
   const scope = s.planId == null ? `كلّ خطط ${s.assigneeName ?? "—"} — ${plansCountText(s.coveredPlans)} الآن`
-    : s.plan ? `${s.plan.patientName}${s.plan.patientCode ? ` (${s.plan.patientCode})` : ""} — ${s.plan.titleAr}` : "خطّةٌ واحدة";
+    : s.plan ? `${s.plan.patientName}${s.plan.patientCode ? ` (${s.plan.patientCode})` : ""} — ${protocolTitleBoth(s.plan.titleAr, s.plan.titleEn)}` : "خطّةٌ واحدة";
   return `${scope} · ${s.part ? PART_LABELS[s.part] : "الأجزاءُ المُسنَدة كلُّها"}`;
 }
 

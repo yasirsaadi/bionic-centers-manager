@@ -121,7 +121,7 @@ const SCAFFOLD_EPISODE_SQL = sql`
   AND NOT EXISTS (SELECT 1 FROM pending_service_charges pc WHERE pc.device_episode_id = pde.id)
   --  ══ **وكلُّ مفتاحٍ أجنبيٍّ يشير إليها يُفحَص هنا، لا بعضُه** ═══════════
   --  الحذفُ الفيزيائيّ يقع بعد هذا القرار مباشرةً؛ فمرجعٌ غيرُ مفحوصٍ يعني
-  --  إمّا انفجارَ ٢٣٥٠٣ خامّاً على المستخدم (وهو العطبُ الذي نُغلقه)، وإمّا —
+  --  إمّا انفجارَ 23503 خامّاً على المستخدم (وهو العطبُ الذي نُغلقه)، وإمّا —
   --  أسوأ — هدمَ تاريخٍ حقيقيّ لو كان المفتاحُ كاسكيداً.
   AND NOT EXISTS (SELECT 1 FROM cost_entries ce WHERE ce.device_episode_id = pde.id)
   AND NOT EXISTS (SELECT 1 FROM payments pm WHERE pm.device_episode_id = pde.id)

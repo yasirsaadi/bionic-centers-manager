@@ -14,7 +14,7 @@ import {
 import { PT_SENSATION, sensationNeedsRegions } from "@shared/physio_initial_assessment";
 import { arDigits } from "@shared/physio_exercises";
 import { cn } from "@/lib/utils";
-import { Card, FieldBox, FieldInput, inputCls, segBtn } from "@/components/physio/ExamFields";
+import { Card, FieldBox, FieldInput, inputCls, segBtn, fieldLabel, RedFlagQuestion } from "@/components/physio/ExamFields";
 import { ExamV3Form } from "@/components/physio/ExamV3Form";
 
 export interface ExamFormProps {
@@ -74,7 +74,7 @@ function ExamV2Body({
   const forbidden = forbiddenDevices(value, { today });
 
   const coreField = (f: V2Field) => (
-    <FieldBox key={f.key} label={f.ar} required={edit && fieldRequired(f, ctx)} missing={miss(`core.${f.key}`)} testId={tid(`core-${f.key}`)}
+    <FieldBox key={f.key} label={fieldLabel(f)} required={edit && fieldRequired(f, ctx)} missing={miss(`core.${f.key}`)} testId={tid(`core-${f.key}`)}
       hint={f.key === "onsetDate" && acuity ? `المرحلةُ المشتقّة: ${acuity.ar}` : prefilled.includes(f.key) ? "من الملفّ — تأكيدٌ فقط" : undefined}>
       <FieldInput f={f} value={value.core?.[f.key] ?? null} onChange={edit ? (v) => setCore(f.key, v) : undefined} testId={tid(`core-${f.key}-in`)} />
     </FieldBox>
@@ -120,7 +120,7 @@ function ExamV2Body({
         <Card title={`وحدة «${mod.ar}»`} sub="تظهر لهذه المجموعة وحدها" testId={tid("module")} tone="module">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5">
             {moduleFieldsOf(mod.group).filter((f) => fieldApplies(f, ctx)).map((f) => (
-              <FieldBox key={f.key} label={f.ar} required={edit && fieldRequired(f, ctx)} missing={miss(`module.${f.key}`)} testId={tid(`module-${f.key}`)}>
+              <FieldBox key={f.key} label={fieldLabel(f)} required={edit && fieldRequired(f, ctx)} missing={miss(`module.${f.key}`)} testId={tid(`module-${f.key}`)}>
                 <FieldInput f={f} value={value.module?.[f.key] ?? null} onChange={edit ? (v) => setModule(f.key, v) : undefined} testId={tid(`module-${f.key}-in`)} />
               </FieldBox>
             ))}
@@ -146,7 +146,7 @@ function ExamV2Body({
                 {groupStart && <h4 className="mt-2 mb-1 text-sm font-bold text-slate-700">خاصّةٌ بهذه المجموعة</h4>}
                 <div className={cn("flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 py-2 last:border-b-0",
                   miss(`redFlags.${q.key}`) && "bg-red-50")} data-testid={tid(`rf-${q.key}`)} data-missing={miss(`redFlags.${q.key}`) ? "1" : undefined}>
-                  <p className="text-sm text-slate-800 min-w-0 m-0">{q.questionAr}</p>
+                  <p className="text-sm text-slate-800 min-w-0 m-0"><RedFlagQuestion flagKey={q.key} questionAr={q.questionAr} /></p>
                   {edit ? (
                     <div className="flex gap-1 shrink-0">
                       <button type="button" aria-pressed={a === "yes"} className={segBtn(a === "yes", "bad")}

@@ -61,7 +61,8 @@ import { registerPhysioDropoutRoutes } from "./reports/physio_dropouts";
 import { registerTodaySummaryRoutes } from "./reports/today_summary";
 import { registerPatientEditRulesRoutes, patientEditStateFor } from "./patients/edit_rules";
 import { registerNewExamRequestRoutes } from "./patients/new_exam_request";
-import { applyEditLocks, editLockMessage, lockedPatientFields } from "@shared/patient_edit_rules";
+import { sameJsonMeaning, toEnglishDigits } from "@shared/digits";
+import { applyEditLocks, dropDigitOnlyChanges, editLockMessage, lockedPatientFields } from "@shared/patient_edit_rules";
 import { parseSharedPhone } from "@shared/shared_phone";
 import { registerFollowupRoutes } from "./followup/routes";
 import { registerPendingChargeRoutes } from "./pending_charges/routes";
@@ -1016,7 +1017,7 @@ export async function registerRoutes(
       return res.status(400).json({ message: "أدخل كلمة السر الحالية والجديدة" });
     }
     if (newPassword.length < 4) {
-      return res.status(400).json({ message: "كلمة السر الجديدة قصيرة جداً (٤ أحرف على الأقل)" });
+      return res.status(400).json({ message: "كلمة السر الجديدة قصيرة جداً (4 أحرف على الأقل)" });
     }
 
     const user = await storage.getSystemUser(userId);
@@ -1992,12 +1993,13 @@ export async function registerRoutes(
         p.supportType || "",
         p.injurySide || "",
         p.totalCost || 0,
-        p.createdAt ? new Date(p.createdAt).toLocaleDateString("ar-IQ") : ""
+        p.createdAt ? new Date(p.createdAt).toLocaleDateString("ar-IQ-u-nu-latn") : ""
       ]);
       
       // Escape CSV values
+      //  **والأرقامُ لاتينية في الملفّ المصدَّر** (§4.hg) — ما كتبه الموظّفون بأرقامٍ هنديّة في القاعدة يخرج 0-9.
       const escapeCSV = (val: any) => {
-        const str = String(val);
+        const str = toEnglishDigits(String(val));
         if (str.includes(",") || str.includes('"') || str.includes("\n")) {
           return `"${str.replace(/"/g, '""')}"`;
         }
@@ -2779,8 +2781,8 @@ export async function registerRoutes(
       entityType: "patient_case", entityId: caseId, action: "update",
       userId: branchSession?.userId ?? null, userName: branchSession?.displayName ?? null,
       branchId: patient.branchId, ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
-      notes: `تعديل كلفة الحالة #${caseId} إلى ${Math.round(cost).toLocaleString()} د.ع`
-        + ` — والإجماليّ إلى ${result.totalCost.toLocaleString()} د.ع`,
+      notes: `تعديل كلفة الحالة #${caseId} إلى ${Math.round(cost).toLocaleString("en-US")} د.ع`
+        + ` — والإجماليّ إلى ${result.totalCost.toLocaleString("en-US")} د.ع`,
     });
     //  **شكلُ الحالة كما كان** (توافقاً مع أيّ عميلٍ قائم يقرأ حقولها
     //  مباشرةً) **وإجماليٌّ إضافيّ** — لا كسرَ عقدٍ، وشفافيةٌ زائدة.
@@ -3329,6 +3331,8 @@ export async function registerRoutes(
       //  (الهاتفُ والمحافظةُ والعنوان) مفتوحٌ دائماً، وما يكتبه الفاحصُ ليس للاستعلامات في أيّ وقت. **بالقيمة لا بحضور المفتاح**:
       //  النموذجُ يرسل كائنَه كاملاً، فالمقفولُ الذي لم يتغيّر يُسقَط صامتاً، والذي تغيّر يُردّ الطلبُ كلُّه بأسماء خاناته.
       {
+        //  ما عاد بأرقامٍ لاتينية ولم يتغيّر معناه لا يُكتب (§4.hg).
+        for (const k of dropDigitOnlyChanges(patch, existingPatient as any)) delete (req.body as any)[k];
         const editState = await patientEditStateFor(id, branchSession);
         const lockOut = applyEditLocks(patch, existingPatient as any, lockedPatientFields(editState));
         if (lockOut.changed.length) {
@@ -4168,7 +4172,7 @@ export async function registerRoutes(
         entityType: "patient", entityId: patientId, action: "update",
         userId: branchSession?.userId ?? null, userName: branchSession?.displayName ?? null,
         branchId: patient.branchId, ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
-        notes: `تسعير علاج طبيعي بعد الفحص: ${typesJoined} — ${totalSessions} جلسة بكلفة ${totalCost.toLocaleString()} د.ع`,
+        notes: `تسعير علاج طبيعي بعد الفحص: ${typesJoined} — ${totalSessions} جلسة بكلفة ${totalCost.toLocaleString("en-US")} د.ع`,
       });
       res.json({ ok: true, totalCost, patient: updated });
     } catch (err) {
@@ -5369,7 +5373,7 @@ export async function registerRoutes(
   // Documents
   app.post(api.documents.create.path, isAuthenticated, (req, res, next) => {
     upload.single('file')(req, res, (err: any) => {
-      if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ message: "الملف أكبر من ١٠ ميغابايت" });
+      if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ message: "الملف أكبر من 10 ميغابايت" });
       if (err) return res.status(400).json({ message: "تعذّر قراءة الملف" });
       next();
     });
@@ -6701,6 +6705,8 @@ export async function registerRoutes(
         return res.status(400).json({ error: "قسم غير صالح" });
       }
 
+      //  §4.hg — الوصفُ يعود من الواجهة بأرقامٍ لاتينية: ما لم يتغيّر إلّا شكلُ أرقامه لا يُكتب (فبصمةُ ورقة الدفتر المطبوعة لا تتغيّر به).
+      if (req.body && typeof req.body === "object") dropDigitOnlyChanges(req.body, existingExpense as any);
       const expense = await storage.updateExpense(id, req.body);
 
       // عكس القيد القديم وإنشاء قيد جديد (لحماية سلامة الدفاتر)
@@ -7345,7 +7351,7 @@ export async function registerRoutes(
       );
       
       trends.push({
-        month: startDate.toLocaleDateString('ar-IQ', { year: 'numeric', month: 'long' }),
+        month: startDate.toLocaleDateString('ar-IQ-u-nu-latn', { year: 'numeric', month: 'long' }),
         monthDate: startStr,
         ...summary
       });
@@ -8859,7 +8865,8 @@ export async function registerRoutes(
     const injuryArea = parsed.map((e: any) => e?.area).filter(Boolean).join("، ");
     const before = { injuries: patient.injuries ?? null, injuryType: patient.injuryType ?? null, injuryArea: patient.injuryArea ?? null };
     const after = { injuries: String(injuriesJson), injuryType, injuryArea };
-    if (JSON.stringify(before) === JSON.stringify(after)) return true;
+    //  §4.hg — بمعنى الأرقام: إصاباتٌ عادت من الواجهة بأرقامٍ لاتينية ولم تتغيّر لا تُكتب ولا تُدقَّق.
+    if (sameJsonMeaning(before, after)) return true;
     await storage.updatePatient(patient.id, after);
     await logAudit({
       entityType: "patient", entityId: patient.id, action: "update", ...actorOfReq(req),

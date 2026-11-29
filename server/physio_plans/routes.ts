@@ -76,8 +76,8 @@ export function parsePlanBody(b: any): store.PlanInput | string {
   const durationWeeks = intIn(b?.durationWeeks, 1, 104);
   const sessionMinutes = intIn(b?.sessionMinutes, 5, 240);
   const totalSessions = intIn(b?.totalSessions, 1, TOTAL_SESSIONS_MAX);
-  if (sessionsPerWeek === "bad" || durationWeeks === "bad" || sessionMinutes === "bad") return "الجلسات في الأسبوع ١–١٤، والأسابيع ١–١٠٤، والدقائق ٥–٢٤٠";
-  if (totalSessions === "bad") return `عددُ الجلسات ١–${TOTAL_SESSIONS_MAX}`;
+  if (sessionsPerWeek === "bad" || durationWeeks === "bad" || sessionMinutes === "bad") return "الجلسات في الأسبوع 1–14، والأسابيع 1–104، والدقائق 5–240";
+  if (totalSessions === "bad") return `عددُ الجلسات 1–${TOTAL_SESSIONS_MAX}`;
   const dose = normalizeDose({ sessionsPerWeek, durationWeeks, totalSessions });
   const tooLong = doseError(dose);
   if (tooLong) return tooLong;
@@ -89,7 +89,7 @@ export function parsePlanBody(b: any): store.PlanInput | string {
     if (!Number.isInteger(deviceId) || deviceId <= 0 || seen.has(deviceId)) return "جهازٌ غير صالح أو مكرّر";
     seen.add(deviceId);
     const minutes = intIn(d?.minutes, 1, 120);
-    if (minutes === "bad") return "دقائقُ الجهاز ١–١٢٠";
+    if (minutes === "bad") return "دقائقُ الجهاز 1–120";
     //  ترحيل ١٢٢ — أساسيٌّ أو مساعدٌ بالتناوب؛ والغائبُ (شاشةٌ أقدم) أساسيٌّ كما كانت الخطّةُ تُنفَّذ.
     if (d?.centreUse !== undefined && d.centreUse !== null && d.centreUse !== "core" && d.centreUse !== "adjunct") return "استعمالُ الجهاز في الخطّة: أساسيّ أو مساعد";
     //  §4.dn — الموعدُ الدوريّ لهذا المريض (كلّ كم يوماً وكم مرّة).
@@ -321,7 +321,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
   //  لفريق العلاج في فرع الخطّة (كمن ينفّذ جلساتها)، وسطرُ تدقيقٍ بما أُرسل ولمن وبصمته.
   app.post("/api/physio/plans/:id/home-sheet/telegram", isAuthenticated, (req: any, res, next) => {
     homeSheetUpload.single("file")(req, res, (err: any) => {
-      if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "الورقةُ أكبرُ من الحدّ (١٥ م.ب)" });
+      if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "الورقةُ أكبرُ من الحدّ (15 م.ب)" });
       if (err) return res.status(400).json({ error: "تعذّر قراءةُ الورقة المرسَلة" });
       next();
     });
@@ -702,7 +702,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
         note: typeof i?.note === "string" && i.note.trim() ? i.note.trim().slice(0, 500) : null,
       }));
       if (items.some((i: any) => !Number.isInteger(i.deviceId) || (i.minutes !== null && (!Number.isInteger(i.minutes) || i.minutes < 0 || i.minutes > 240)))) {
-        return res.status(400).json({ error: "دقائقُ البند ٠–٢٤٠" });
+        return res.status(400).json({ error: "دقائقُ البند 0–240" });
       }
       const note = typeof req.body?.noteToSpecialist === "string" && req.body.noteToSpecialist.trim() ? req.body.noteToSpecialist.trim().slice(0, 2000) : null;
       //  §4.dr — تمارينُ المرحلة (نُفّذ أم لا وسببُه) والمرحلةُ المختارة؛ وغيابُها من صفحةٍ أقدم لا يُفشل الجلسة.

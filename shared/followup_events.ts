@@ -559,5 +559,5 @@ export function replacementEpisodeIdOf(
 function dayOnly(v: string): string {
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? v
-    : d.toLocaleDateString("ar-IQ", { year: "numeric", month: "2-digit", day: "2-digit" });
+    : d.toLocaleDateString("ar-IQ-u-nu-latn", { year: "numeric", month: "2-digit", day: "2-digit" });
 }

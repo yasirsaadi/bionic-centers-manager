@@ -71,14 +71,14 @@ export const PT_MMT_GROUPS: readonly Opt[] = [
 export const PT_MMT_GRADES = ["0", "1", "2", "3", "4", "5"] as const;
 export const PT_MMT_LEGEND: Record<Lang, string> = {
   en: "Grading: 0=No Contraction, 1=Trace, 2=Poor, 3=Fair, 4=Good, 5=Normal",
-  ar: "الدرجات: ٠=لا انقباض، ١=أثر، ٢=ضعيف، ٣=مقبول، ٤=جيّد، ٥=طبيعي",
+  ar: "الدرجات: 0=لا انقباض، 1=أثر، 2=ضعيف، 3=مقبول، 4=جيّد، 5=طبيعي",
 };
 
 export const PT_ASHWORTH_REGIONS: readonly Opt[] = [o("upper", "Upper Limb", "الطرف العلوي"), o("lower", "Lower Limb", "الطرف السفلي")];
 export const PT_ASHWORTH_GRADES = ["0", "1", "1+", "2", "3", "4"] as const;
 export const PT_ASHWORTH_LEGEND: Record<Lang, string> = {
   en: "0 = No increase in tone, 1 = Slight, 1+ = Slight (catch + minimal resistance), 2 = Marked, 3 = Considerable, 4 = Rigid",
-  ar: "٠ = لا زيادة في التوتّر، ١ = خفيفة، ١+ = خفيفة (التقاط + مقاومة دنيا)، ٢ = واضحة، ٣ = كبيرة، ٤ = تيبّس",
+  ar: "0 = لا زيادة في التوتّر، 1 = خفيفة، 1+ = خفيفة (التقاط + مقاومة دنيا)، 2 = واضحة، 3 = كبيرة، 4 = تيبّس",
 };
 
 export const PT_FUNCTIONAL: readonly Opt[] = [
@@ -131,7 +131,7 @@ export const PT_LABELS = {
   previousVisits: { en: "Number of Visits:", ar: "عدد الزيارات:" },
   pain: { en: "Pain Assessment", ar: "تقييم الألم" },
   symptoms: { en: "Symptoms:", ar: "الأعراض:" },
-  painScale: { en: "Pain Scale (0–10)", ar: "مقياس الألم (٠–١٠)" },
+  painScale: { en: "Pain Scale (0–10)", ar: "مقياس الألم (0–10)" },
   atBest: { en: "At Best:", ar: "في أفضل حالاته:" },
   atWorst: { en: "At Worst:", ar: "في أسوأ حالاته:" },
   location: { en: "Location:", ar: "الموقع:" },
@@ -298,14 +298,14 @@ export function parseInitialAssessment(raw: unknown, opts: { today?: string } = 
 
   const best = pickInt("painBest", 0, 10);
   const worst = pickInt("painWorst", 0, 10);
-  if (best === undefined) return bad("painBest", "الألم في أفضل حالاته رقمٌ صحيح من ٠ إلى ١٠");
-  if (worst === undefined) return bad("painWorst", "الألم في أسوأ حالاته رقمٌ صحيح من ٠ إلى ١٠");
+  if (best === undefined) return bad("painBest", "الألم في أفضل حالاته رقمٌ صحيح من 0 إلى 10");
+  if (worst === undefined) return bad("painWorst", "الألم في أسوأ حالاته رقمٌ صحيح من 0 إلى 10");
   if (best !== null && worst !== null && best > worst) return bad("painBest", "الألم في أفضل حالاته لا يزيد على أسوئها");
   a.painBest = best;
   a.painWorst = worst;
 
   const visits = pickInt("previousVisits", 0, 999);
-  if (visits === undefined) return bad("previousVisits", "عدد زيارات العلاج السابق رقمٌ صحيح من ٠ إلى ٩٩٩");
+  if (visits === undefined) return bad("previousVisits", "عدد زيارات العلاج السابق رقمٌ صحيح من 0 إلى 999");
   a.previousVisits = a.previousTherapy === "yes" ? visits : null;
 
   const surgery = txt(r.surgeryDate, 10);
@@ -421,7 +421,7 @@ export function assessmentSummaryAr(a: PhysioInitialAssessment | null): string |
   else {
     if (a.painBest !== null || a.painWorst !== null) {
       parts.push(a.painBest !== null && a.painWorst !== null && a.painBest !== a.painWorst
-        ? `الألم ${a.painBest}–${a.painWorst} من ١٠` : `الألم ${a.painWorst ?? a.painBest} من ١٠`);
+        ? `الألم ${a.painBest}–${a.painWorst} من 10` : `الألم ${a.painWorst ?? a.painBest} من 10`);
     }
     const loc = [...a.location.map((c) => optLabel(PT_LOCATIONS, c, "ar")), ...(a.locationOther ? [a.locationOther] : [])];
     if (loc.length) parts.push(loc.join("، "));

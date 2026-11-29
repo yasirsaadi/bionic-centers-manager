@@ -102,7 +102,7 @@ export function InstallmentFields({ patientId, caseType, amount, draft, onChange
       {draft.enabled && (
         <div className="grid grid-cols-2 gap-2 text-sm">
           <label className="grid gap-1 col-span-2">القسط الشهري
-            <MoneyInput value={draft.monthlyAmount || ""} onValueChange={(n) => set({ monthlyAmount: n })} placeholder="مثلاً ٢٥٠٬٠٠٠" data-testid="input-installment-monthly" />
+            <MoneyInput value={draft.monthlyAmount || ""} onValueChange={(n) => set({ monthlyAmount: n })} placeholder="مثلاً 250,000" data-testid="input-installment-monthly" />
           </label>
           <label className="grid gap-1">تاريخ القسط الأوّل
             <Input type="date" dir="ltr" value={draft.firstDueDate} min={baghdadToday()} onChange={(e) => set({ firstDueDate: e.target.value })} data-testid="input-installment-first" />

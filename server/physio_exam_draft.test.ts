@@ -29,6 +29,7 @@ import { contentFingerprint } from "./physio_agent/fingerprint";
 import { draftSubjectOf } from "./medical/physio_assessment_input";
 import { JOB_ERROR_TEXTS } from "@shared/physio_agent";
 import { AI_CAP_REACHED_TEXT, baghdadDayOf, baghdadMonthOf } from "@shared/ai_pricing";
+import { toEnglishDigits } from "@shared/digits";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -319,7 +320,9 @@ async function main() {
     const noDx = await call("POST", `/api/physio/exam-drafts/${dD.id}/opus`, S.spec, { baseVersion: 1 });
     await put(dD.id, 1, form({ assessment: completeExamV2({ redFlags: { cauda_equina: "yes" } }) }));
     const rf = await call("POST", `/api/physio/exam-drafts/${dD.id}/opus`, S.spec, { baseVersion: 2 });
-    const DX_A = "ألم أسفل الظهر المزمن — نصّ اللقطة";
+    //  **برقمٍ هنديّ** (§4.hg): الواجهةُ تقرأ المسوّدةَ بأرقامٍ لاتينية وتوقّع بها — فالتوقيعُ في هـ بالنصّ نفسِه بأرقامٍ لاتينية.
+    const DX_A = "ألم أسفل الظهر المزمن منذ ٣ أشهر — نصّ اللقطة";
+    const DX_A_LATN = toEnglishDigits(DX_A);
     await put(dD.id, 2, form({ diagnosis: DX_A }));
     const stale = await call("POST", `/api/physio/exam-drafts/${dD.id}/opus`, S.spec, { baseVersion: 2 });
     const before = await maxOutbox();
@@ -338,7 +341,7 @@ async function main() {
     const jD1 = (await jobsOf(pD))[0];
     const ctxD = JSON.parse((calls.find((c) => c.role === "writer")?.body.messages[0] as any).content[0].text);
     same("D.2 **الوكيلُ يقرأ اللقطةَ لا المسوّدةَ الحيّة**، ومهمّتُه «لم تُوقَّع بعد»، والاستمارةُ تقول «تغيّرت بعد أن بدأ»",
-      [ctxD.exam.diagnosis, /not signed yet/.test(ctxD.task), ctxD.exam.signedAt, gStale.json?.stale], [DX_A, true, null, true]);
+      [ctxD.exam.diagnosis, /not signed yet/.test(ctxD.task), ctxD.exam.signedAt, gStale.json?.stale], [DX_A_LATN, true, null, true]); //  والنموذجُ يقرأ الأرقامَ لاتينية (§4.hg)
     same("D.3 **ينجح باقتراحٍ لا بخطّة**: لا صفَّ في الخطط، والاقتراحُ على الوظيفة ببصمتها، وكاتبُ المسوّدة يُنبَّه برابط الاستمارة والمعتمِدون لا",
       [jD1.status, Boolean(jD1.result?.proposal?.acceptedGated), jD1.result?.proposal?.fingerprint === jD1.exam_fingerprint,
         (await q(`SELECT count(*)::int AS n FROM physio_plans WHERE patient_id = $1`, [pD]))[0].n,
@@ -351,10 +354,10 @@ async function main() {
     console.log("\n── هـ. التوقيعُ بعد الاقتراح ──");
     //  المحتوى عاد إلى اللقطة (التشخيصُ نفسُه) ⟵ يُتبنّى بلا نداءٍ للنموذج.
     const verD = Number((await draftRow(dD.id)).version);
-    await put(dD.id, verD, form({ diagnosis: DX_A }));
-    const sD = await signFrom(pD, { id: dD.id, version: verD + 1 }, form({ diagnosis: DX_A }));
+    await put(dD.id, verD, form({ diagnosis: DX_A_LATN }));
+    const sD = await signFrom(pD, { id: dD.id, version: verD + 1 }, form({ diagnosis: DX_A_LATN }));
     const adoptJob = (await jobsOf(pD)).find((j) => j.trigger === "draft_adopted");
-    same("E.1 **المحتوى نفسُه ⟵ «تُبنّيت»**: وظيفةٌ على المعاينة تبدأ من الحفظ (`draft_adopted`) بخطّته ومراجعاته",
+    same("E.1 **المحتوى نفسُه ⟵ «تُبنّيت»** (ولو عاد «٣» من اللقطة «3» — `contentFingerprint` بالأرقام بمعناها): وظيفةٌ على المعاينة تبدأ من الحفظ (`draft_adopted`) بخطّته ومراجعاته",
       [sD.status, sD.json?.agent, Number(adoptJob?.exam_id) === sD.json?.id, adoptJob?.status, adoptJob?.checkpoint?.stage, Boolean(adoptJob?.checkpoint?.accepted),
         Number(adoptJob?.checkpoint?.adoptedFromJobId)], [200, "adopted", true, "queued", "saving", true, Number(jD1.id)]);
     resetModel();

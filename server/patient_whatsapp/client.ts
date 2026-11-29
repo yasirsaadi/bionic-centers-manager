@@ -19,6 +19,7 @@
 // يُرجع نتيجةً مصنَّفة. الرميُ كان سيصعد إلى عامل الصادر فيُسقط الدفعة كلَّها
 // من أجل صفٍّ واحد.
 
+import { toEnglishDigits } from "@shared/digits";
 import { patientWhatsappConfig, templateNameFor, type TemplateKind } from "./config";
 
 /** مهلةُ الطلب. Graph سريع، والانتظارُ الطويل يعلّق عامل الصادر. */
@@ -58,6 +59,7 @@ export async function sendTemplate(
 ): Promise<WhatsappSendResult> {
   const config = patientWhatsappConfig();
   if (!config) return { ok: false, reason: "disabled" };
+  bodyParams = bodyParams.map((p) => toEnglishDigits(p)); //  أرقامٌ إنكليزية (`shared/digits.ts`).
 
   const name = templateNameFor(kind);
   // قالبٌ بلا اسمٍ ليس نداءً يُجرَّب: Graph سيردّ ٤٠٠ ويُحرَق عدّادُ محاولاتٍ

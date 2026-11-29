@@ -11,6 +11,7 @@
 //   • جهازٌ مساعدٌ في البروتوكول لم يؤشّره الأخصائيُّ لمريضه — اختيارٌ يتركه البروتوكولُ له (§4.dd)، لا خروجٌ عنه.
 //   • ترتيبُ الأجهزة، وعنوانُ الخطّة، و«ملاحظاتُ الأخصائيّ لهذا المريض» — ليست في البروتوكول.
 //   • والمقاييسُ ما دامت الخطّةُ تتبع مقاييسَ بروتوكولها (لم تُعدَّل لهذا المريض).
+import { toEnglishDigits } from "./digits";
 import { centreUseOf, CENTRE_USE_LABELS, CENTRE_USE_LABELS_EN, type ProtocolLang } from "./physio_protocols";
 import { deviceParamsLine, PHASE_TEXT_FIELDS } from "./physio_exercises";
 import { scheduleLabel } from "./physio_device_settings";
@@ -110,7 +111,7 @@ export interface DiffProtocolSide extends DoseSide, TextSide {
 }
 
 // ── أدوات ──────────────────────────────────────────────────────────────────────────────────────────────────
-const norm = (v: unknown): string => (v === null || v === undefined ? "" : String(v)).replace(/\s+/g, " ").trim();
+const norm = (v: unknown): string => toEnglishDigits(v === null || v === undefined ? "" : String(v)).replace(/\s+/g, " ").trim();
 const same = (a: unknown, b: unknown) => norm(a) === norm(b);
 const show = (v: unknown): string | null => (norm(v) ? String(v).trim() : null);
 const num = (v: unknown): string | null => (v === null || v === undefined || v === "" ? null : String(v));

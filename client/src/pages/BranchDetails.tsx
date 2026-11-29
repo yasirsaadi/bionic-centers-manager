@@ -198,7 +198,7 @@ export default function BranchDetails() {
               <Banknote className="w-4 h-4 md:w-5 md:h-5 text-emerald-600" />
             </div>
             <div className="min-w-0">
-              <p className="text-lg md:text-2xl font-bold text-slate-800 truncate">{totalCost.toLocaleString()}</p>
+              <p className="text-lg md:text-2xl font-bold text-slate-800 truncate">{totalCost.toLocaleString("en-US")}</p>
               <p className="text-xs md:text-sm text-muted-foreground truncate">{t.patients.costs} ({t.patientDetails.currency})</p>
             </div>
           </div>
@@ -306,7 +306,7 @@ export default function BranchDetails() {
                     )}
                     <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100">
                       <span className="text-xs text-slate-400 font-mono">
-                        {(patient.totalCost || 0).toLocaleString()} {t.patientDetails.currency}
+                        {(patient.totalCost || 0).toLocaleString("en-US")} {t.patientDetails.currency}
                       </span>
                       <Link href={`/patients/${patient.id}?branch=${branchId}`}>
                         <Button variant="ghost" size="sm" className="text-primary hover:text-primary hover:bg-primary/10 gap-1 h-8 text-xs">
@@ -353,7 +353,7 @@ export default function BranchDetails() {
                             </Badge>
                           )}
                           <span className="text-sm font-mono text-muted-foreground">
-                            {(patient.totalCost || 0).toLocaleString()} {t.patientDetails.currency}
+                            {(patient.totalCost || 0).toLocaleString("en-US")} {t.patientDetails.currency}
                           </span>
                         </div>
                       </div>

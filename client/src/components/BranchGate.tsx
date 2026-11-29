@@ -312,6 +312,7 @@ export function BranchGate({ children }: BranchGateProps) {
                 onChange={(e) => setPassword(e.target.value)}
                 className={`${inputPadding} h-12 ${dir === "rtl" ? "pl-10" : "pr-10"}`}
                 autoComplete="current-password"
+                data-password-field=""
                 data-testid="input-branch-password"
               />
               <button

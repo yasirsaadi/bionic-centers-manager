@@ -4,6 +4,7 @@
 // مملوءةً من باب الخادم الواحد (`physio-sheet`): حقولُ الاستعلامات · المعايناتُ (الأحدثُ أوّلاً) بتشخيصها ووصفتها وملاحظاتها وسطرِ تقييمها ·
 // الخطّةُ والتقدّم · المبلغ · الجلساتُ لكلّ نوع · المراجعاتُ وما دُفع يومها · ثمّ **التقييمُ الأوّليّ كاملاً** بهيئة الورقتين وزرّ اللغة.
 // شاشةٌ لا تحسب شيئاً.
+import { injuryTypeWithEnglish } from "@shared/medical_terms_en";
 import { useState, type ReactNode } from "react";
 import { IntakeSheetHeader, LockedCell, SheetBand, SheetPair, SheetRow, SheetTable } from "@/components/intake/IntakeSheetFrame";
 import { InitialAssessmentSheet } from "@/components/physio/InitialAssessmentSheet";
@@ -38,7 +39,7 @@ const yesNo = (v: boolean | null) => (v === true ? "نعم" : v === false ? "ل�
 export function PhysioSheetView({ data, showAssessment = true }: { data: PhysioSheetResponse; showAssessment?: boolean }) {
   const p = data.patient;
   const referral = [p.referralSource, p.referralSubSource].filter(Boolean).join(" — ");
-  const injuries = p.injuries.map((i) => [i.type, i.area, i.side].filter(Boolean).join(" — ")).filter(Boolean).join("\n");
+  const injuries = p.injuries.map((i) => [i.type && injuryTypeWithEnglish(i.type), i.area, i.side].filter(Boolean).join(" — ")).filter(Boolean).join("\n");
   const latestAssessed = data.exams.find((e) => e.assessment) ?? null;
   const [lang, setLang] = useState<Lang>("en");
   const onset = p.injuryDate ? p.injuryDate.slice(0, 10) : p.injuryDateStatus;

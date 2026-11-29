@@ -3,6 +3,7 @@
 // «إنهاء الجلسة» في معاملةٍ واحدة بقفل الخطّة: جلسةٌ وبنودُها، وزيارةُ جلسة العلاج الطبيعي (تُخصم من المدفوعة)، وعدّاداتُ الأجهزة
 // إن كان الفرعُ قد بلغ يومَ القفل، وتنبيهُ «ملاحظة للأخصائيّ». والإلغاءُ (للمسؤول والمشرف) يعكسها كلَّها: الزيارةُ تُحذف حذفاً ناعماً
 // والعدّادُ ينقص — والجلسةُ تبقى تاريخاً بسببها.
+import { digitText } from "@shared/digits";
 import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
@@ -29,7 +30,7 @@ export async function todayList(p: { branchIds: number[] | null; userId: number 
   const conds: any[] = [eq(physioPlans.status, "approved"), isNull(patients.deletedAt)];
   if (p.branchIds) conds.push(p.branchIds.length ? inArray(physioPlans.branchId, p.branchIds) : sql`false`);
   const rows = await db.select({
-    planId: physioPlans.id, titleAr: physioPlans.titleAr, branchId: physioPlans.branchId, branchName: branches.name,
+    planId: physioPlans.id, titleAr: physioPlans.titleAr, titleEn: physioPlans.titleEn, branchId: physioPlans.branchId, branchName: branches.name,
     patientId: patients.id, patientName: patients.name, patientCode: patients.patientCode,
     assignedToMe: sql<boolean>`EXISTS (SELECT 1 FROM physio_plan_assignees a WHERE a.plan_id = "physio_plans"."id" AND a.user_id = ${p.userId ?? 0})`,
     assignees: sql<string[]>`COALESCE((SELECT array_agg(u.display_name ORDER BY u.display_name) FROM physio_plan_assignees a
@@ -134,7 +135,7 @@ export async function hasApprovedPlan(patientId: number): Promise<boolean> {
 }
 
 /** **«إنهاء الجلسة»** — كلُّ شيءٍ في معاملةٍ واحدة. */
-const arDigitsOf = (n: number) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
+const arDigitsOf = (n: number) => digitText(n);
 
 export async function executeSession(p: {
   planId: number; items: ExecutionItemInput[]; noteToSpecialist: string | null; sessionDate: string; shift: "morning" | "evening";
@@ -597,7 +598,7 @@ export async function deviations(p: { branchIds: number[] | null; sinceDate: str
   const ss = await db.select({
     id: physioPlanSessions.id, planId: physioPlanSessions.planId, sessionDate: physioPlanSessions.sessionDate,
     executedByName: physioPlanSessions.executedByName, noteToSpecialist: physioPlanSessions.noteToSpecialist,
-    patientName: patients.name, patientCode: patients.patientCode, titleAr: physioPlans.titleAr, branchName: branches.name,
+    patientName: patients.name, patientCode: patients.patientCode, titleAr: physioPlans.titleAr, titleEn: physioPlans.titleEn, branchName: branches.name,
     partsRequired: physioPlanSessions.partsRequired, planParts: physioPlans.opusParts,
   }).from(physioPlanSessions)
     .innerJoin(patients, eq(patients.id, physioPlanSessions.patientId))

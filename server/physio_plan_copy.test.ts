@@ -109,7 +109,7 @@ async function main() {
   same("ق.٩ **نطاقُ المرحلة**: يُحفظ، والبدايةُ بعد النهاية تُردّ، وخارجَ ١–٣٠٠ يُردّ — والتسميةُ «الجلسات ١–٦»",
     [(ph(1, 6) as any)[0]?.sessionFrom, (ph(1, 6) as any)[0]?.sessionTo, typeof ph(7, 3), typeof ph(0, 3),
       sessionRangeLabel({ sessionFrom: 1, sessionTo: 6 }, "ar"), sessionRangeLabel({ sessionFrom: 17, sessionTo: 24 }, "en")],
-    [1, 6, "string", "string", "الجلسات ١–٦", "Sessions 17–24"]);
+    [1, 6, "string", "string", "الجلسات 1–6", "Sessions 17–24"]);
   const sx = (role: string, extra: Record<string, unknown> = {}) => ({ role, isAdmin: false, permissions: {}, ...extra }) as any;
   same("ق.١٠ **الصلاحيات** (قرارُ المالك): البروتوكولُ الأساسيّ ومقاييسُه للمشرف والمسؤول؛ والأخصائيُّ يكتب الخططَ ويستشير المكتبة",
     [canEditProtocols(sx("physio_specialist")), canEditMeasures(sx("physio_specialist")), canWritePlans(sx("physio_specialist")),

@@ -807,7 +807,7 @@ export function AiChatDrawer() {
                 {historyRows.map((r) => (
                   <div key={r.id} className="rounded-lg border p-3 space-y-1" data-testid={`history-row-${r.id}`}>
                     <div className="text-[11px] text-muted-foreground">
-                      {new Date(r.createdAt).toLocaleString("ar-IQ")}
+                      {new Date(r.createdAt).toLocaleString("ar-IQ-u-nu-latn")}
                     </div>
                     <div className="text-xs font-medium whitespace-pre-wrap">{r.question}</div>
                     <div className="text-xs text-muted-foreground whitespace-pre-wrap">{r.answer}</div>

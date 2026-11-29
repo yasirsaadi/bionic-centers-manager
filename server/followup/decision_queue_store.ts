@@ -128,7 +128,7 @@ const NO_STANDING_SALE = sql`(
   ELSE
     --  ولها حلقةٌ ⟶ **حلقتُها هي وحدها**، لا (مريض + قسم): العائدُ يملك
     --  أكثر من جهاز، ونسبةُ بيعِ أحدِهما إلى طلبِ الآخر هي بعينها ما يمنعه
-    --  قطارُ الإصلاح (٤.p/٤.q).
+    --  قطارُ الإصلاح (4.p/4.q).
     de.status NOT IN ('in_manufacturing', 'delivered')
     AND NOT EXISTS (
       SELECT 1 FROM prosthetic_work_orders wo
@@ -339,7 +339,7 @@ const RESOLVED_FROM = sql`
     LEFT JOIN system_users u ON u.id = f.selected_expert_user_id
     --  == الحاسمُ الفعليّ -- آخرُ حدثٍ مطابقٍ للحالة الحالية ==============
     --  لا purchase_decision_owner/purchase_decision_name: تلك تُكتب مرّةً
-    --  واحدة بحكم القاعدة (٠٦٦) ولا تتحرّك عند إعادة فتحٍ وحسمٍ ثانٍ --
+    --  واحدة بحكم القاعدة (066) ولا تتحرّك عند إعادة فتحٍ وحسمٍ ثانٍ --
     --  فتكذب على مَن يقرأ "مَن حسم" بعد إعادة فتح. ونوعُ الحدث يطابق
     --  الحالةَ الحاليّة حرفياً (converted/closed_without_purchase هما
     --  نفسُ نصّ الحالة) فلا حاجةَ لخريطة تحويل.

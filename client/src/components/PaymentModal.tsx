@@ -459,7 +459,7 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
 
                       {!entry.isFree && !MANUAL_AMOUNT_TYPES.has(entry.treatmentType) && (
                         <div className="text-sm font-mono text-muted-foreground">
-                          {entry.cost.toLocaleString()}
+                          {entry.cost.toLocaleString("en-US")}
                         </div>
                       )}
 

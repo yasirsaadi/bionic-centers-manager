@@ -1,5 +1,6 @@
 // **«اقترح خطّة» بالمساعد** (§4.co — المرحلةُ الخامسة). المساعدُ يقرأ معاينةَ العلاج الطبيعي وسطرَ الأخصائيّ، ويختار من مكتبتكم وحدها،
 // ويعدّل البروتوكولَ لهذا المريض داخل حدوده — والخادمُ يرفض ما خرج عنها ويقوله. والقبولُ يفتح مسوّدةً يعدّلها الأخصائيّ ويرسلها للاعتماد كالعادة.
+import { protocolTitleBoth } from "@shared/medical_terms_en";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
@@ -88,7 +89,7 @@ export function SuggestBox({ patientId, info, onCreated }: { patientId: number; 
     <div className="rounded-md border border-violet-300 bg-violet-50/60 p-3 space-y-2 text-sm" data-testid="suggest-result">
       <div className="flex items-center gap-2 flex-wrap">
         <Sparkles className="w-4 h-4 text-violet-700" />
-        <b data-testid="suggest-protocol">{p.titleAr}</b>
+        <b data-testid="suggest-protocol">{protocolTitleBoth(p.titleAr, p.titleEn)}</b>
         {p.status !== "approved" && <Badge variant="outline" className="bg-yellow-50 text-yellow-800 border-yellow-300">{UNAPPROVED_PROTOCOL_BADGE}</Badge>}
       </div>
       {p.reasonAr && <p className="text-xs">لماذا: {p.reasonAr}</p>}
@@ -116,7 +117,7 @@ export function SuggestBox({ patientId, info, onCreated }: { patientId: number; 
           <div className="text-xs font-medium">بدائل</div>
           {sg.alternatives.map((a) => (
             <div key={a.protocolId} className="flex items-center gap-2 text-xs">
-              <span className="flex-1">{a.titleAr}{a.reasonAr ? ` — ${a.reasonAr}` : ""}</span>
+              <span className="flex-1">{protocolTitleBoth(a.titleAr, a.titleEn)}{a.reasonAr ? ` — ${a.reasonAr}` : ""}</span>
               <Button size="sm" variant="outline" className="h-7" disabled={busy}
                 onClick={() => ask.mutate({ note: note.trim() || undefined, protocolId: a.protocolId, fromSuggestionId: sg.id })}
                 data-testid={`button-suggest-alt-${a.protocolId}`}>جرّب هذا</Button>
@@ -143,7 +144,7 @@ export function SuggestionSummary({ sg, lang }: { sg: Suggestion; lang: "ar" | "
     <details className="rounded-md border border-violet-200 bg-violet-50/50 p-3 text-sm print:hidden" data-testid="plan-ai-suggestion">
       <summary className="cursor-pointer font-medium">
         <Sparkles className="w-4 h-4 text-violet-700 inline" /> {en ? "Suggested by the assistant" : "مقترحة بالمساعد"}
-        <span className="text-xs text-muted-foreground"> — {sg.createdByName ?? "—"} · {new Date(sg.createdAt).toLocaleDateString(en ? "en-GB" : "ar-IQ")}</span>
+        <span className="text-xs text-muted-foreground"> — {sg.createdByName ?? "—"} · {new Date(sg.createdAt).toLocaleDateString(en ? "en-GB" : "ar-IQ-u-nu-latn")}</span>
       </summary>
       {rationale && <p className="text-xs mt-2">{rationale}</p>}
       {sg.changes.length > 0

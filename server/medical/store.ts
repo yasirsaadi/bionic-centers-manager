@@ -1493,7 +1493,7 @@ export function physioReturnedToReceptionSql() {
        AND rw.status IN ('returned', 'cancelled')
        --  **وفي فترة القسم الحاليّة وحدها** (مراجعةُ ما بعد البناء): قسمٌ أُغلق ثمّ فُتح لعودة المريض لخدمة («خدمة أخرى» ·
        --  «إضافة نوع حالة» · تسعيرُ جلسات — كلُّها «ensureCaseTx») يدخل الطابورَ من جديد، فإرجاعٌ قبل الفتح لا يُطفئه بعده.
-       --  وكلُّ فتحٍ يكتب سطرَ تدقيقه («reopenClosedCaseAuditedTx» — §4.ar البند ٣)، وقسمٌ حُذف ثمّ أُنشئ له «created_at» جديد.
+       --  وكلُّ فتحٍ يكتب سطرَ تدقيقه («reopenClosedCaseAuditedTx» — §4.ar البند 3)، وقسمٌ حُذف ثمّ أُنشئ له «created_at» جديد.
        AND GREATEST(rw.created_at, rw.decided_at) >= GREATEST(pc.created_at, COALESCE((
          SELECT MAX(al.created_at) FROM audit_log al
           WHERE al.entity_type = 'patient_case' AND al.entity_id = pc.id
@@ -1728,7 +1728,7 @@ export async function getPendingExams(
     FROM patient_cases pc
     JOIN patients p ON p.id = pc.patient_id
     WHERE pc.status = 'active'
-      -- **والمحذوفُ يخرج من كلّ طابور** (ترحيل ٠٦٨).
+      -- **والمحذوفُ يخرج من كلّ طابور** (ترحيل 068).
       AND p.deleted_at IS NULL
       AND ${scoped}
       AND ${filter}
@@ -1782,7 +1782,7 @@ export async function getUnroutedDeviceCases(
        AND NOT EXISTS (SELECT 1 FROM prosthetic_work_orders wo
                         WHERE wo.patient_id = pc.patient_id AND wo.service_type = pc.case_type
                           AND wo.status <> 'cancelled')
-       --  «متابعة أو تعديل على جهاز قائم» (فصلُ الزرّين، ٤.av): زيارةٌ **تحمل طلبَ مراجعة** — أيّاً كان قرارُ الطبيب
+       --  «متابعة أو تعديل على جهاز قائم» (فصلُ الزرّين، 4.av): زيارةٌ **تحمل طلبَ مراجعة** — أيّاً كان قرارُ الطبيب
        --  بعدها. ولا تُعدّ زيارةٌ بلا طلب: زيارةُ أمر الصيانة تبقى بعد إلغائه، فتُطفئ العلامةَ عن أمرٍ لم يعد قائماً.
        AND NOT EXISTS (SELECT 1 FROM visits v
                          JOIN medical_review_requests vr ON vr.visit_id = v.id
@@ -1970,12 +1970,12 @@ export async function getWorklist(
            -- **ورقمُ الفرع واسمُه من فرع الحلقة حين توجد** — الصفُّ يقول
            -- مَن يملك هذا العمل الآن لا أين سُجّل المريضُ يوماً. والصفُّ بلا
            -- حلقة يبقى على فرع الحالة ثمّ التسجيل كما كان.
-           -- **والصفُّ بلا حلقة بفرع طلبه** (طلبُ المالك ٢٠٢٦-١١-١٧): ملفُّ ذي قار أُتيح لبغداد وطلبت بغدادُ المعاينة ⟵ «بغداد»
+           -- **والصفُّ بلا حلقة بفرع طلبه** (طلبُ المالك 2026-11-17): ملفُّ ذي قار أُتيح لبغداد وطلبت بغدادُ المعاينة ⟵ «بغداد»
            -- لا فرعُ القسم — والطلبُ يحفظ فرعَه (createReviewRequestTx). والنطاقُ بالقاعدة نفسِها فيراه أخصائيُّ الفرع الطالب.
            COALESCE(ep.branch_id, rq.branch_id, pc.branch_id, p.branch_id) AS branch_id,
            b.name AS branch_name,
            pc.case_type,
-           -- **منذ متى ينتظر الطبيبَ** = آخرُ دخولٍ إلى الطابور (ترحيل ٠٧٧):
+           -- **منذ متى ينتظر الطبيبَ** = آخرُ دخولٍ إلى الطابور (ترحيل 077):
            -- «عاد للشراء» اليوم ينتظر منذ اليوم لا منذ فتح الطلب قبل شهرين.
            -- والصفُّ السابق للترحيل (awaiting_since NULL) يُقرأ بتاريخ فتح
            -- الطلب كما كان، والخيطُ بلا حلقة بتاريخ إنشائه.
@@ -1996,18 +1996,18 @@ export async function getWorklist(
     FROM patient_cases pc
     JOIN patients p ON p.id = pc.patient_id
     -- ══ صفٌّ لكلّ حلقةٍ منتظرة — **لا صفٌّ لكلّ خيط** ═══════════════════
-    -- بعد ترحيل ٠٧٣ (إسقاطُ uq_pde_case_open) قد ينتظر على الخيط الواحد
+    -- بعد ترحيل 073 (إسقاطُ uq_pde_case_open) قد ينتظر على الخيط الواحد
     -- أكثرُ من جهاز، وكلٌّ منها عملٌ مستقلٌّ للطبيب بهويّته (episode_id).
     -- فالانضمامُ يُكثِّر الصفوفَ عمداً، والمفتاحُ في الشاشة بالحلقة.
     LEFT JOIN patient_device_episodes ep
       ON ep.case_id = pc.id AND ep.status = 'awaiting_exam'
-      -- **والمسارُ يحسم لا التصنيف** (ترحيل ٠٦٥): طلبٌ قيل صراحةً إنه بلا
+      -- **والمسارُ يحسم لا التصنيف** (ترحيل 065): طلبٌ قيل صراحةً إنه بلا
       -- معاينة لا ينضمّ، فلا يظهر في قائمة عمل الطبيب. و«NULL» (حلقةُ ما
-      -- قبل ٠٦٥) تنضمّ كما كانت — الغيابُ ليس إعفاءً.
+      -- قبل 065) تنضمّ كما كانت — الغيابُ ليس إعفاءً.
      AND ep.service_path IS DISTINCT FROM 'no_exam'
-      -- **والمُرجَعُ للاستعلامات يخرج من القائمة** (§4.ar البند ١٨): آخرُ طلبٍ على
+      -- **والمُرجَعُ للاستعلامات يخرج من القائمة** (§4.ar البند 18): آخرُ طلبٍ على
       -- الحلقة returned ⟵ لا صفّ، حتى يُعيد الاستعلاماتُ إرسالَه. والحلقةُ بلا
-      -- طلبٍ قطّ (ما قبل ٠٥٥) تبقى كما كانت.
+      -- طلبٍ قطّ (ما قبل 055) تبقى كما كانت.
      AND COALESCE((SELECT r.status FROM medical_review_requests r
                     WHERE r.device_episode_id = ep.id
                     ORDER BY r.created_at DESC, r.id DESC LIMIT 1), '') <> 'returned'
@@ -2034,7 +2034,7 @@ export async function getWorklist(
         -- A device requested now is on the doctor's list whoever the patient
         -- is — legacy or not, examined before or not.
         ep.id IS NOT NULL
-        -- ══ المنتظِرُ معاينةً كاملة من المراجعة (ترحيل ٠٥٥) ═══════════
+        -- ══ المنتظِرُ معاينةً كاملة من المراجعة (ترحيل 055) ═══════════
         -- بابان: ما أرسله الاستقبال **كاملاً** من أوّله، وما أحاله الطبيب
         -- بعد نظرةٍ سريعة. ولا استثناءَ يعلو على أيّهما: لا «مريض قديم»،
         -- ولا خيطٌ بلا حلقة، ولا معاينةٌ قديمة.
@@ -2067,7 +2067,7 @@ export async function getWorklist(
           -- أجهزةٍ وُلد في حقبة المسار بلا حلقةٍ قطّ لم يُطلَب فيه جهاز.
           -- والسابقُ للحقبة يبقى على قاعدته حرفاً، والعلاجُ الطبيعي كذلك.
           AND ${preServicePathThreadSql(await servicePathEraStartedAt())}
-          -- **وعلاجٌ طبيعيّ سبق ٢٠٢٦-١٠-٠٢ مُعفى** (البند ١٧) — فلا يعلق في القائمة صفٌّ لا يُلغى.
+          -- **وعلاجٌ طبيعيّ سبق 2026-10-02 مُعفى** (البند 17) — فلا يعلق في القائمة صفٌّ لا يُلغى.
           AND NOT ${physioExamExemptSql()}
           -- **وما أرجعه الطبيبُ للاستعلامات خرج** (§4.gu) — ولا يعود إلّا بطلبٍ صريح.
           AND NOT ${physioReturnedToReceptionSql()}
@@ -2257,7 +2257,7 @@ export async function getPendingForPatient(patientId: number): Promise<string[]>
       AND pc.status = 'active'
       AND (
         -- ① الحلقةُ المنتظِرة — **ما لم يُقَل صراحةً إنها بلا معاينة**.
-        --    و«IS DISTINCT FROM» لا المساواةُ النافية: حلقةُ ما قبل ٠٦٥
+        --    و«IS DISTINCT FROM» لا المساواةُ النافية: حلقةُ ما قبل 065
         --    تحمل NULL (لم تُسأل)، والنافيةُ كانت ستُقيَّم NULL فتُعفيها
         --    بصمتٍ — أي تُسقط عن عمليةٍ شرطاً وُلدت تحته.
         EXISTS (
@@ -2286,7 +2286,7 @@ export async function getPendingForPatient(patientId: number): Promise<string[]>
           -- **وتسجيلُ المريض وحده لا يعني انتظاراً** — كما في الطابور
           -- وقائمة الطبيب بالضبط.
           AND ${preServicePath}
-          -- **وعلاجٌ طبيعيّ سبق ٢٠٢٦-١٠-٠٢ مُعفى** — كالطابور وقائمة الطبيب (البند ١٧).
+          -- **وعلاجٌ طبيعيّ سبق 2026-10-02 مُعفى** — كالطابور وقائمة الطبيب (البند 17).
           AND NOT ${physioExamExemptSql()}
           -- **وما أرجعه الطبيبُ للاستعلامات خرج** — كالطابور وقائمة الطبيب (§4.gu).
           AND NOT ${physioReturnedToReceptionSql()}

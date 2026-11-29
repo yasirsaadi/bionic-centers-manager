@@ -4,6 +4,7 @@
 // فالأسطرُ أسطرُ شاشة الاستعلامات (`IntakeSheetCreate.tsx`) بإطارها نفسِه (`IntakeSheetFrame.tsx`) وترويستها، مملوءةً:
 // حقولُ الاستعلامات من الملفّ، و«المعاينة الطبية» من معاينة **هذا الجهاز**، وخاناتُ الجهاز مدموجة، والمبلغُ من قرار الحسم،
 // والمراجعاتُ من سجلّ الزيارات. والبياناتُ كلُّها من باب الخادم الواحد (`intake-sheets`) — هذه شاشةٌ لا تحسب شيئاً.
+import { amputationSiteWithEnglish } from "@shared/medical_terms_en";
 import type { ReactNode } from "react";
 import { IntakeSheetHeader, LockedCell, SheetBand, SheetPair, SheetRow, SheetTable } from "@/components/intake/IntakeSheetFrame";
 import { EXAM_SHEET_TEXT_LABEL } from "@shared/exam_sheet";
@@ -78,7 +79,7 @@ export function IntakeSheetView({ patient, sheet }: { patient: IntakeSheetPatien
   const isProsthetic = sheet.serviceType === "prosthetic";
   const referral = [patient.referralSource, patient.referralSubSource].filter(Boolean).join(" — ");
   const injuryType = isProsthetic
-    ? [INTAKE_DEPARTMENT_LABELS.prosthetic, sheet.amputationSite].filter(Boolean).join(" — ")
+    ? [INTAKE_DEPARTMENT_LABELS.prosthetic, sheet.amputationSite && amputationSiteWithEnglish(sheet.amputationSite)].filter(Boolean).join(" — ")
     : [INTAKE_DEPARTMENT_LABELS.medical_support, sheet.supportType, sheet.injurySide && `الجهة: ${sheet.injurySide}`].filter(Boolean).join(" — ");
   const moneyLocked = sheet.money === null && sheet.decision.kind === "bought";
 

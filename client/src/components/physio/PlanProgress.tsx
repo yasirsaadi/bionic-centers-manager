@@ -1,3 +1,4 @@
+import { protocolTitleBoth } from "@shared/medical_terms_en";
 // **التقييمُ والتقدّم** (§4.cp — المرحلةُ السادسة): موعدُ التقييم التالي، و«تقييم جديد» لكاتبي الخطط، وجدولُ القياسات، ومنحنى التقدّم
 // (كلُّ مقياسٍ على ٠–١٠٠ حيث ١٠٠ الأفضل — محورٌ واحد لمقاييسَ مختلفة الوحدات)، وحكمُ الأوّل والأخير. والمنفّذُ يرى ولا يكتب.
 import { useMemo, useState } from "react";
@@ -124,7 +125,7 @@ export function PlanProgress({ planId, planStatus, lang, onModify, patientId, mo
               </ResponsiveContainer>
             </div>
           )}
-          {list.length >= 2 && <p className="text-[11px] text-muted-foreground">{en ? "Each measure on 0–100 where 100 is best — the table below has the raw values." : "كلُّ مقياسٍ على ٠–١٠٠ حيث ١٠٠ الأفضل — والقيمُ الفعلية في الجدول."}</p>}
+          {list.length >= 2 && <p className="text-[11px] text-muted-foreground">{en ? "Each measure on 0–100 where 100 is best — the table below has the raw values." : "كلُّ مقياسٍ على 0–100 حيث 100 الأفضل — والقيمُ الفعلية في الجدول."}</p>}
           <div className="overflow-x-auto">
             <table className="w-full text-xs" data-testid="plan-assessments">
               <thead><tr className="text-muted-foreground border-b">
@@ -217,7 +218,7 @@ function AssessmentDialog({ planId, planStatus, view, onClose, onSaved, prefillP
           </div>
           {prefillPain !== null && pain === String(prefillPain) && (
             <p className="text-[11px] text-sky-800" data-testid="assess-pain-prefill">
-              الألمُ من التقييم الأوّليّ في المعاينة (في أسوأ حالاته {prefillPain} من ١٠) — أكّده أو عدّله إن قِسته اليوم.
+              الألمُ من التقييم الأوّليّ في المعاينة (في أسوأ حالاته {prefillPain} من 10) — أكّده أو عدّله إن قِسته اليوم.
             </p>
           )}
           {!dateOk.ok && <p className="text-[11px] text-red-700">{dateOk.message}</p>}
@@ -282,7 +283,7 @@ function AssessmentDialog({ planId, planStatus, view, onClose, onSaved, prefillP
 }
 
 // ══ «مستحقّ التقييم» — تبويبٌ في صفحة الخطط لكاتبيها ══════════════════════════════════════════════════════
-interface DueRow { planId: number; titleAr: string; branchName: string | null; patientName: string; patientCode: string | null; createdByName: string | null; due: DueState }
+interface DueRow { planId: number; titleAr: string; titleEn?: string | null; branchName: string | null; patientName: string; patientCode: string | null; createdByName: string | null; due: DueState }
 
 export function DueAssessmentsList() {
   const q = useQuery<{ plans: DueRow[] }>({ queryKey: ["/api/physio/assessments/due"],
@@ -297,7 +298,7 @@ export function DueAssessmentsList() {
         <Link key={r.planId} href={`/physio/plans/${r.planId}`} className="block rounded-lg border bg-white px-3 py-2.5 hover:border-primary/40 hover:bg-slate-50" data-testid={`due-row-${r.planId}`}>
           <div className="flex items-center gap-2 flex-wrap text-sm">
             <span className="font-semibold">{r.patientName}{r.patientCode ? ` (${r.patientCode})` : ""}</span>
-            <span>— {r.titleAr}</span>
+            <span>— {protocolTitleBoth(r.titleAr, r.titleEn)}</span>
             <Badge variant="outline" className={r.due.overdueDays > 7 ? "bg-red-50 text-red-800 border-red-300" : "bg-amber-50 text-amber-900 border-amber-300"}>{dueText(r.due)}</Badge>
           </div>
           <div className="text-[11px] text-muted-foreground mt-0.5">{r.branchName ?? "—"} · كتبها {r.createdByName ?? "—"}</div>

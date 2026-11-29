@@ -1,5 +1,6 @@
 // عميلُ Bot API لبوت الموظّفين — نسخةُ عميل المرضى بحرفها على إعدادٍ آخر: بلا مكتبة، ولا يرمي،
 // **ولا يطبع خطأً خاماً** (التوكنُ في مسار العنوان).
+import { toEnglishDigits } from "@shared/digits";
 import { staffBotConfig } from "./config";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -10,6 +11,8 @@ export interface StaffSendResult {
 }
 
 export async function sendStaffMessage(chatId: string, text: string, replyMarkup?: unknown): Promise<StaffSendResult> {
+  //  أرقامٌ إنكليزية في كلّ رسالة (قرارُ المالك ٢٠٢٦-١١-٢٩ — `shared/digits.ts`): ما جاء من القاعدة بأرقامٍ هنديّة يُطبَّع هنا.
+  text = toEnglishDigits(text);
   const config = staffBotConfig();
   if (!config) return { ok: false, reason: "disabled" };
   try {

@@ -91,18 +91,8 @@ export function getNowIraq(): string {
   return dayjs().tz(IRAQ_TIMEZONE).toISOString();
 }
 
-// Convert Arabic/Persian digits to English digits
-export function toEnglishDigits(str: string): string {
-  const arabicDigits = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-  const persianDigits = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
-  
-  let result = str;
-  for (let i = 0; i < 10; i++) {
-    result = result.replace(new RegExp(arabicDigits[i], 'g'), String(i));
-    result = result.replace(new RegExp(persianDigits[i], 'g'), String(i));
-  }
-  return result;
-}
+// الأرقامُ العربية والفارسية والفواصلُ العربية ⟵ لاتينية — المصدرُ الواحد `shared/digits.ts`.
+export { toEnglishDigits } from "@shared/digits";
 
 // ══ قاعدةُ التطبيع صارت واحدةً للنظام كلّه ═════════════════════════════
 // كانت هنا قاعدةٌ ثالثة (ة/ه · أإآ/ا · ى/ي · التشكيل) تنقصها التطويلُ وصورُ

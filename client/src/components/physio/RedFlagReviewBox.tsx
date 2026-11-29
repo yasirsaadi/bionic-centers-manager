@@ -1,3 +1,4 @@
+import { redFlagEnglish } from "@shared/medical_terms_en";
 // **اعتمادُ العلامة الحمراء على بطاقة المعاينة** (ترحيل ١٩٨، §4.gz — قرارُ المالك ٢٠٢٦-١١-٢٧).
 //
 // الإجراءُ العاجل ظهر للفاحص فوراً في الاستمارة؛ هنا ما بعده: يكتب الفاحصُ ملاحظتَه ويضغط «أرسل للاعتماد» فيصل المالكَ وسليم تلغرامٌ
@@ -43,7 +44,7 @@ export function ForbiddenDevicePicker({ value, onChange, testId }: { value: stri
   const toggle = (c: string) => onChange(value.includes(c) ? value.filter((x) => x !== c) : [...value, c]);
   return (
     <details className="text-xs" data-testid={testId}>
-      <summary className="cursor-pointer text-slate-700">أجهزةٌ ممنوعة بهذا الاعتماد (اختياريّ){value.length ? ` — ${String(value.length).replace(/\d/g, (x) => "٠١٢٣٤٥٦٧٨٩"[Number(x)])}` : ""}</summary>
+      <summary className="cursor-pointer text-slate-700">أجهزةٌ ممنوعة بهذا الاعتماد (اختياريّ){value.length ? ` — ${value.length}` : ""}</summary>
       <div className="mt-1.5 flex flex-wrap gap-1.5">
         {devices.map((d) => (
           <button key={d.code} type="button" aria-pressed={value.includes(d.code)} onClick={() => toggle(d.code)}
@@ -130,7 +131,7 @@ export function RedFlagReviewBox({
       </div>
       {hits.length > 0 ? (
         <ul className="m-0 ps-5 list-disc text-xs text-red-900">
-          {hits.map((h) => <li key={h.key}><b>{RED_FLAG_URGENCY_AR[h.urgency]}:</b> {h.actionAr}</li>)}
+          {hits.map((h) => <li key={h.key}><b>{RED_FLAG_URGENCY_AR[h.urgency]}:</b> {h.actionAr}{redFlagEnglish(h.key) && <bdi dir="ltr" className="ms-1 text-xs font-semibold text-red-800/80" data-medical-en="">({redFlagEnglish(h.key)})</bdi>}</li>)}
         </ul>
       ) : (
         <p className="m-0 text-xs text-slate-700">أُجيبت العلاماتُ «لا» بعد الطلب — ويبقى القرارُ للمسؤول أو المشرف العام.</p>

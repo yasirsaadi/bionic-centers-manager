@@ -41,7 +41,7 @@ function shiftDate(date: string, days: number): string {
 function fmtTime(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "—"
-    : d.toLocaleString("ar-IQ", { timeZone: "Asia/Baghdad", hour: "2-digit", minute: "2-digit" });
+    : d.toLocaleString("ar-IQ-u-nu-latn", { timeZone: "Asia/Baghdad", hour: "2-digit", minute: "2-digit" });
 }
 const money = (n: number | null) => n === null ? MONEY_NOT_RECORDED_LABEL
   : `${n.toLocaleString("en-US")} د.ع`;

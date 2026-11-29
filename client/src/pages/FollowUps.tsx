@@ -79,7 +79,7 @@ const PAGE_SIZE_OPTIONS = [10, 50, 100];
 
 function formatDate(iso: string | null): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("ar-IQ", {
+  return new Date(iso).toLocaleDateString("ar-IQ-u-nu-latn", {
     year: "numeric",
     month: "long",
     day: "numeric",
@@ -249,7 +249,7 @@ export default function FollowUps() {
           متابعة المرضى
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
-          تذكير بالاتصال بمرضى العلاج الطبيعي الذين توقّفوا عن المراجعة منذ ٧ أيام أو أكثر.
+          تذكير بالاتصال بمرضى العلاج الطبيعي الذين توقّفوا عن المراجعة منذ 7 أيام أو أكثر.
           سجّل نتيجة الاتصال لإنهاء المتابعة.
         </p>
       </div>

@@ -17,7 +17,7 @@ const ordersKey = (patientId: number) => [`/api/manufacturing/patient/${patientI
 
 function fmtDate(ymd: string | null): string {
   if (!ymd) return "—";
-  return new Date(`${ymd}T00:00:00`).toLocaleDateString("ar-IQ", { year: "numeric", month: "short", day: "numeric" });
+  return new Date(`${ymd}T00:00:00`).toLocaleDateString("ar-IQ-u-nu-latn", { year: "numeric", month: "short", day: "numeric" });
 }
 
 /** أوامرُ المريض بانتظار القالب النهائي — المفتاحُ نفسُه الذي تقرؤه بطاقةُ التصنيع، فلا طلبَ ثانٍ. */

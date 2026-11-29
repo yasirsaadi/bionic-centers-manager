@@ -4,6 +4,7 @@
 // **الخطّةُ تُبنى من البروتوكول نفسِه** (`buildLibraryPlan` — مراحلُه وتمارينُه وإعداداتُ أجهزته)، وما يختاره النموذجُ داخلَ حدوده وحدها
 // (العددُ حتى سقفه بالتمديد المكتوب، والدقائقُ والتواترُ لا فوقه، وأجهزتُه وحدها، والتمارينُ بطاقاتٌ معتمَدة بأرقامها). والبرنامجُ ليس في
 // الكتالوج ⟵ يُحذف، والقيمةُ الاحتياطية خارجَ نطاق الشركة أو بلا مصدرٍ فُتح ⟵ **تُحذف ولا تُقصّ**. وكلُّ حذفٍ أو قصٍّ سطرٌ في السجلّ يراه المعتمِد.
+import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr, type BtlModel } from "./btl_devices";
 import { AGE_GROUPS, PROTOCOL_CATEGORIES, TOTAL_SESSIONS_MAX, doseError, normalizeDose, type CentreUse } from "./physio_protocols";
 import { BODY_REGIONS, EXERCISE_KINDS } from "./physio_exercises";
@@ -296,7 +297,7 @@ export const BTL_TO_PROTOCOL_KEY: Record<string, string> = {
 };
 const numOf = (s: string | undefined): number | null => {
   if (typeof s !== "string") return null;
-  const m = s.replace(/٫/g, ".").replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).match(/-?\d+(\.\d+)?/);
+  const m = s.replace(/٫/g, ".").replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c)).match(/-?\d+(\.\d+)?/);
   return m ? Number(m[0]) : null;
 };
 
@@ -402,21 +403,21 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
   if (total === null) add({ code: "dose_missing", kind: "blocking", target: "dose.total_sessions", reasonAr: GATE_REASONS.dose_missing });
   else if (total < 1 || total > ceiling) {
     const t = clampInt(total, 1, ceiling);
-    add({ code: "sessions_clamped", kind: "clamped", target: "dose.total_sessions", reasonAr: `${GATE_REASONS.sessions_clamped} (١–${arDigits(ceiling)})`, before: total, after: t });
+    add({ code: "sessions_clamped", kind: "clamped", target: "dose.total_sessions", reasonAr: `${GATE_REASONS.sessions_clamped} (1–${arDigits(ceiling)})`, before: total, after: t });
     total = t;
   }
   const spwMax = pr?.sessionsPerWeek ? Math.min(7, pr.sessionsPerWeek) : 7;
   let spw = s.dose.sessionsPerWeek ?? pr?.sessionsPerWeek ?? null;
   if (spw !== null && (spw < 1 || spw > spwMax)) {
     const v = clampInt(spw, 1, spwMax);
-    add({ code: "spw_clamped", kind: "clamped", target: "dose.sessions_per_week", reasonAr: `${GATE_REASONS.spw_clamped} (١–${arDigits(spwMax)})`, before: spw, after: v });
+    add({ code: "spw_clamped", kind: "clamped", target: "dose.sessions_per_week", reasonAr: `${GATE_REASONS.spw_clamped} (1–${arDigits(spwMax)})`, before: spw, after: v });
     spw = v;
   }
   const minMax = pr?.sessionMinutes ? Math.min(90, pr.sessionMinutes) : 90;
   let minutes = s.dose.sessionMinutes ?? pr?.sessionMinutes ?? null;
   if (minutes !== null && (minutes < 10 || minutes > minMax)) {
     const v = clampInt(minutes, Math.min(10, minMax), minMax);
-    add({ code: "session_minutes_clamped", kind: "clamped", target: "dose.session_minutes", reasonAr: `${GATE_REASONS.session_minutes_clamped} (١٠–${arDigits(minMax)})`, before: minutes, after: v });
+    add({ code: "session_minutes_clamped", kind: "clamped", target: "dose.session_minutes", reasonAr: `${GATE_REASONS.session_minutes_clamped} (10–${arDigits(minMax)})`, before: minutes, after: v });
     minutes = v;
   }
   const dose = normalizeDose({ sessionsPerWeek: spw, durationWeeks: null, totalSessions: total });
@@ -525,7 +526,7 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
     let dm = d.minutes;
     if (dm !== null && (dm < 1 || dm > minCap)) {
       const v = clampInt(dm, 1, minCap);
-      add({ code: "minutes_clamped", kind: "clamped", target: `device:${d.deviceCode}`, reasonAr: `${GATE_REASONS.minutes_clamped} (١–${arDigits(minCap)})`, before: dm, after: v });
+      add({ code: "minutes_clamped", kind: "clamped", target: `device:${d.deviceCode}`, reasonAr: `${GATE_REASONS.minutes_clamped} (1–${arDigits(minCap)})`, before: dm, after: v });
       dm = v;
     }
     if (dm === null && line?.minutes) dm = Math.min(line.minutes, minCap);

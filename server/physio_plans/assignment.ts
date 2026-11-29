@@ -1,5 +1,6 @@
 // **إسنادُ خطّة Bionic AI بأجزائها والبديلُ لغياب المُسنَد** (ترحيل ٢٠١، §4.hc — المرحلةُ الرابعة) — طبقةُ البيانات. القواعدُ الصرفة في
 // `shared/physio_plan_assignment.ts`. كلُّ كتابةٍ في معاملةٍ بسطر تدقيقٍ وتنبيهٍ في المعاملة نفسِها، وبعد الالتزام إشارةٌ حيّة لصاحبها (`notifyUser`).
+import { digitText } from "@shared/digits";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { logAudit } from "../accounting/ledger";
@@ -14,7 +15,7 @@ import {
 import { PlanError, type Actor } from "./store";
 
 const rows = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
-const ar = (n: number | string) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
+const ar = (n: number | string) => digitText(n);
 const ymd = (d: unknown): string => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d ?? "").slice(0, 10));
 /** يومُ بغداد (UTC+3 ثابتة) — كـ`baghdadTodayYmd`، والساعةُ قابلةٌ للحقن في الاختبار. */
 let clock: () => number = () => Date.now();
@@ -552,7 +553,7 @@ const asRead = (s: SubstitutionRow, today: string): SubstitutionRow & { expired:
 
 async function decorateSubs(ex: any, list: SubstitutionRow[]) {
   const planIds = Array.from(new Set(list.map((s) => s.planId).filter((x): x is number => x != null)));
-  const plans = planIds.length ? rows(await ex.execute(sql`SELECT p.id, p.title_ar, p.patient_id, p.branch_id, pt.name AS patient_name, pt.patient_code, b.name AS branch_name
+  const plans = planIds.length ? rows(await ex.execute(sql`SELECT p.id, p.title_ar, p.title_en, p.patient_id, p.branch_id, pt.name AS patient_name, pt.patient_code, b.name AS branch_name
       FROM physio_plans p JOIN patients pt ON pt.id = p.patient_id LEFT JOIN branches b ON b.id = p.branch_id
      WHERE p.id IN (${sql.join(planIds.map((i) => sql`${i}`), sql`, `)})`)) : [];
   const byPlan = new Map(plans.map((p) => [Number(p.id), p]));
@@ -562,7 +563,7 @@ async function decorateSubs(ex: any, list: SubstitutionRow[]) {
   const subUsers = await usersByIds(ex, list.map((s) => s.substituteId));
   return list.map((s) => {
     const p = s.planId ? byPlan.get(s.planId) : null;
-    return { ...s, statusLabel: s.status, plan: p ? { id: Number(p.id), titleAr: p.title_ar, patientId: Number(p.patient_id), patientName: p.patient_name,
+    return { ...s, statusLabel: s.status, plan: p ? { id: Number(p.id), titleAr: p.title_ar, titleEn: p.title_en ?? null, patientId: Number(p.patient_id), patientName: p.patient_name,
       patientCode: p.patient_code ?? null, branchName: p.branch_name ?? null } : null,
       coveredPlans: s.planId == null ? counts.get(s.assigneeId) ?? 0 : 1, substituteCanDryNeedle: subUsers.get(s.substituteId)?.canDryNeedle ?? false };
   });
@@ -608,7 +609,7 @@ export async function listUnassignedOpusPlans(branchIds: number[] | null) {
      ORDER BY p.decided_at ASC NULLS LAST, p.id ASC`));
   const v = await verdictsFor(db, plans, { userId: null, approver: true }, baghdadToday());
   return plans.map((p) => ({ p, missing: missingAssignments(v.get(Number(p.id))!) })).filter((x) => x.missing.length).map(({ p, missing }) => ({
-    id: Number(p.id), titleAr: p.title_ar, patientId: Number(p.patient_id), patientName: p.patient_name, patientCode: p.patient_code ?? null, branchId: Number(p.branch_id),
+    id: Number(p.id), titleAr: p.title_ar, titleEn: p.title_en ?? null, patientId: Number(p.patient_id), patientName: p.patient_name, patientCode: p.patient_code ?? null, branchId: Number(p.branch_id),
     branchName: p.branch_name ?? null, opusVersion: p.opus_version ?? null, decidedAt: iso(p.decided_at), decidedByName: p.decided_by_name ?? null,
     sessionsDone: Number(p.sessions_done ?? 0), totalSessions: p.total_sessions ?? null, missingParts: missing, parts: v.get(Number(p.id))!.plan.parts }));
 }

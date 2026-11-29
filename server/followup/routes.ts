@@ -601,7 +601,7 @@ export function registerFollowupRoutes(app: Express, isAuthenticated: any) {
         entityType: "post_exam_followup", entityId: f.id, action: "update",
         userId: s.userId, userName: s.userName, branchId: f.branchId,
         ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
-        notes: `المريض وافق على السعر المعتمد (${f.approvedPrice.toLocaleString()} د.ع) — بانتظار اعتماد الشراء`,
+        notes: `المريض وافق على السعر المعتمد (${f.approvedPrice.toLocaleString("en-US")} د.ع) — بانتظار اعتماد الشراء`,
       });
       res.json(updated);
     } catch (e) { if (!fail(res, e)) throw e; }
@@ -888,7 +888,7 @@ export function registerFollowupRoutes(app: Express, isAuthenticated: any) {
           ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
           notes: (out.workOrderId !== null ? `تم الشراء وبدأ التصنيع — متابعة #${f.id}`
             : `تم الشراء وسُلِّمت الأجزاء الجاهزة بلا أمر تصنيع — متابعة #${f.id}`)
-            + ` بسعر ${out.followup.approvedPrice.toLocaleString()} د.ع`
+            + ` بسعر ${out.followup.approvedPrice.toLocaleString("en-US")} د.ع`
             + (out.followup.priceKind === "free" ? " (مجاني)" : ""),
         });
       }
@@ -964,9 +964,9 @@ export function registerFollowupRoutes(app: Express, isAuthenticated: any) {
         },
         ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
         notes: `إتمامُ بيعٍ مبسّط لمتابعة #${f.id} — سعرٌ أصليّ`
-          + ` ${out.followup.originalPrice?.toLocaleString() ?? "—"} د.ع`
-          + ` وخصمٌ ${discountAmount.toLocaleString()} د.ع`
-          + ` ⟶ نهائيّ ${out.followup.approvedPrice.toLocaleString()} د.ع`
+          + ` ${out.followup.originalPrice?.toLocaleString("en-US") ?? "—"} د.ع`
+          + ` وخصمٌ ${discountAmount.toLocaleString("en-US")} د.ع`
+          + ` ⟶ نهائيّ ${out.followup.approvedPrice.toLocaleString("en-US")} د.ع`
           + (out.followup.priceKind === "free" ? " (مجاني)" : ""),
       });
       await logAudit({
@@ -976,7 +976,7 @@ export function registerFollowupRoutes(app: Express, isAuthenticated: any) {
         ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
         notes: (out.workOrderId !== null ? `تم الشراء وبدأ التصنيع — متابعة #${f.id} بسعر`
           : `تم الشراء وسُلِّمت الأجزاء الجاهزة بلا أمر تصنيع — متابعة #${f.id} بسعر`)
-          + ` ${out.followup.approvedPrice.toLocaleString()} د.ع`
+          + ` ${out.followup.approvedPrice.toLocaleString("en-US")} د.ع`
           + (out.followup.priceKind === "free" ? " (مجاني)" : ""),
       });
       // ══ القبضُ الاختياري — **بعد** نجاح المعاملة، خارجها تماماً ═══════
@@ -1164,8 +1164,8 @@ export function registerFollowupRoutes(app: Express, isAuthenticated: any) {
         },
         ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
         notes: c.changed
-          ? `تحديد السعر التجاري لمتابعة #${f.id}: ${c.previousPrice.toLocaleString()} ⟶ ${c.finalPrice.toLocaleString()} د.ع (${c.difference > 0 ? "+" : ""}${c.difference.toLocaleString()}، ${c.percentageDifference}٪)`
-          : `تثبيت السعر التجاري لمتابعة #${f.id} كما هو: ${c.finalPrice.toLocaleString()} د.ع`,
+          ? `تحديد السعر التجاري لمتابعة #${f.id}: ${c.previousPrice.toLocaleString("en-US")} ⟶ ${c.finalPrice.toLocaleString("en-US")} د.ع (${c.difference > 0 ? "+" : ""}${c.difference.toLocaleString("en-US")}، ${c.percentageDifference}%)`
+          : `تثبيت السعر التجاري لمتابعة #${f.id} كما هو: ${c.finalPrice.toLocaleString("en-US")} د.ع`,
       });
       res.json(out);
     } catch (e) { if (!fail(res, e)) throw e; }
@@ -1214,8 +1214,8 @@ export function registerFollowupRoutes(app: Express, isAuthenticated: any) {
         newValues: { approvedPrice: out.followup.approvedPrice, decision },
         ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
         notes: decision === "approve"
-          ? `اعتماد تعديل السعر #${requestId}: ${reqs.currentPrice.toLocaleString()} ⟶ ${out.followup.approvedPrice.toLocaleString()} د.ع`
-          : `رفض تعديل السعر #${requestId} — السعر المعتمد بقي ${out.followup.approvedPrice.toLocaleString()} د.ع`,
+          ? `اعتماد تعديل السعر #${requestId}: ${reqs.currentPrice.toLocaleString("en-US")} ⟶ ${out.followup.approvedPrice.toLocaleString("en-US")} د.ع`
+          : `رفض تعديل السعر #${requestId} — السعر المعتمد بقي ${out.followup.approvedPrice.toLocaleString("en-US")} د.ع`,
       });
       res.json(out);
     } catch (e) { if (!fail(res, e)) throw e; }
@@ -1326,7 +1326,7 @@ export function registerFollowupRoutes(app: Express, isAuthenticated: any) {
           oldValues: { approvedPrice: f.approvedPrice, priceSource: f.priceSource },
           newValues: { approvedPrice: asked, priceSource: "reception_set" },
           ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
-          notes: `تحديد السعر الأصلي لأول مرّة (المعاينة بلا كلفة): ${asked.toLocaleString()} د.ع`,
+          notes: `تحديد السعر الأصلي لأول مرّة (المعاينة بلا كلفة): ${asked.toLocaleString("en-US")} د.ع`,
         });
       } catch (e) { if (!fail(res, e)) throw e; return; }
     }
@@ -1414,7 +1414,7 @@ export function registerFollowupRoutes(app: Express, isAuthenticated: any) {
           approvedPrice: workingFollowup.approvedPrice,
         },
         ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
-        notes: `تأكيد الشراء لمتابعة #${f.id} بسعر ${workingFollowup.approvedPrice.toLocaleString()} د.ع — `
+        notes: `تأكيد الشراء لمتابعة #${f.id} بسعر ${workingFollowup.approvedPrice.toLocaleString("en-US")} د.ع — `
           + (out.workOrderId !== null ? `أمر تصنيع #${out.workOrderId}` : "أجزاء جاهزة سُلِّمت بلا أمر تصنيع"),
       });
       res.json(out);

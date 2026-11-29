@@ -14,6 +14,7 @@
 // from getUpdates (the owner has pressed Start on the bot, so their chat is
 // the latest update) and store it.
 
+import { toEnglishDigits } from "@shared/digits";
 import { storage } from "../storage";
 
 const SETTING_TOKEN = "telegram_bot_token";
@@ -30,6 +31,7 @@ async function getConfig(): Promise<{ token: string; chatId: string } | null> {
 
 /** Raw send. Returns true on success; never throws. */
 export async function sendTelegram(text: string): Promise<boolean> {
+  text = toEnglishDigits(text); //  أرقامٌ إنكليزية (`shared/digits.ts`).
   try {
     const config = await getConfig();
     if (!config) return false; // not configured — silently a no-op
@@ -54,7 +56,7 @@ function escapeHtml(s: string): string {
 }
 
 function baghdadTime(): string {
-  return new Date().toLocaleString("ar-IQ", {
+  return new Date().toLocaleString("ar-IQ-u-nu-latn", {
     timeZone: "Asia/Baghdad",
     hour: "numeric",
     minute: "2-digit",

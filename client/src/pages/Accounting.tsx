@@ -1,3 +1,4 @@
+import { digitText, toEnglishDigits } from "@shared/digits";
 import { useState, useCallback, useEffect, useMemo, Fragment } from "react";
 import { EXPENSE_CATEGORIES, writableExpenseCategories } from "@/lib/expense_categories";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -335,8 +336,7 @@ function formatCurrency(amount: number): string {
   // Arabic thousands separator (٬, U+066C) which looks like a stray
   // apostrophe in PDF rendering and confuses readers.
   const western = new Intl.NumberFormat("en-US").format(amount);
-  const arabicized = western.replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
-  return arabicized + " د.ع";
+  return western + " د.ع";
 }
 
 // Returns the number portion only (no currency suffix), formatted with
@@ -344,7 +344,7 @@ function formatCurrency(amount: number): string {
 // currency label is rendered as a separate styled span.
 function formatNumberOnly(amount: number): string {
   const western = new Intl.NumberFormat("en-US").format(amount);
-  return western.replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
+  return western;
 }
 
 // Converts Arabic-Indic digits (٠-٩) to Western (0-9) so amount fields
@@ -353,7 +353,7 @@ function formatNumberOnly(amount: number): string {
 // accounting inputs where a typo can corrupt totals.
 function arabicDigitsToWestern(input: string): string {
   return input
-    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c))
     .replace(/[^\d.]/g, "");
 }
 
@@ -474,7 +474,7 @@ function PatientFinancialChip({
             )}
             {data.lastPaymentDate && (
               <div className="opacity-80">
-                آخر دفعة: {new Date(data.lastPaymentDate).toLocaleDateString("ar-IQ")}
+                آخر دفعة: {new Date(data.lastPaymentDate).toLocaleDateString("ar-IQ-u-nu-latn")}
               </div>
             )}
           </>
@@ -687,7 +687,7 @@ function MonthlyNarrativeCard({
                   {report.snapshot.branchName ?? "كل الفروع"} — {report.snapshot.month}
                 </div>
                 <div className="text-xs text-muted-foreground mt-0.5">
-                  وُلِّد في {new Date(report.generatedAt).toLocaleString("ar-IQ")}
+                  وُلِّد في {new Date(report.generatedAt).toLocaleString("ar-IQ-u-nu-latn")}
                 </div>
               </div>
               <Button
@@ -849,7 +849,7 @@ function SmartAuditCard({
           <div className="space-y-3">
             <div className="border rounded-lg p-4 bg-muted/30">
               <div className="text-xs text-muted-foreground mb-2">
-                وُلِّد في {new Date(audit.generatedAt).toLocaleString("ar-IQ")} —
+                وُلِّد في {new Date(audit.generatedAt).toLocaleString("ar-IQ-u-nu-latn")} —
                 {" "}{audit.snapshot.branchName ?? "كل الفروع"} —
                 آخر {audit.snapshot.windowDays} يوماً
               </div>
@@ -1020,7 +1020,7 @@ function AccountingRevenueByTreatment({ selectedBranch }: { selectedBranch: stri
                   <Cell key={`cell-${index}`} fill={entry.color} />
                 ))}
               </Pie>
-              <Tooltip formatter={(value) => [`${Number(value).toLocaleString()} ${t.accounting.currency}`, '']} />
+              <Tooltip formatter={(value) => [`${Number(value).toLocaleString("en-US")} ${t.accounting.currency}`, '']} />
               <Legend />
             </RechartsPieChart>
           </ResponsiveContainer>
@@ -1081,15 +1081,9 @@ const ARABIC_MONTHS_IQ = [
   "كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران",
   "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول",
 ];
-const ARABIC_INDIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
+// الأرقامُ لاتينيةٌ الآن بقرار المالك (٢٠٢٦-١١-٢٩ — `shared/digits.ts`)؛ والاسمُ القديم باقٍ لمواضعه.
 function toArabicIndicDigits(value: number | string): string {
-  return String(value)
-    .split("")
-    .map((ch) => {
-      const code = ch.charCodeAt(0) - 48;
-      return code >= 0 && code <= 9 ? ARABIC_INDIC_DIGITS[code] : ch;
-    })
-    .join("");
+  return digitText(value);
 }
 function formatArabicDate(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -2313,7 +2307,7 @@ export default function Accounting() {
   };
 
   const displayCurrency = (amount: number): string => {
-    return new Intl.NumberFormat(t.dir === 'rtl' ? 'ar-IQ' : 'en-US').format(amount) + " " + t.accounting.currency;
+    return new Intl.NumberFormat(t.dir === 'rtl' ? 'ar-IQ-u-nu-latn' : 'en-US').format(amount) + " " + t.accounting.currency;
   };
 
   // Export to PDF
@@ -2555,7 +2549,7 @@ export default function Accounting() {
       ]) : [[
         reshapeArabic(formatNumberOnly(invoice.total)),
         reshapeArabic(formatNumberOnly(invoice.total)),
-        reshapeArabic("١"),
+        reshapeArabic("1"),
         reshapeArabic("—"),
         reshapeArabic("الخدمة المقدّمة"),
       ]];
@@ -3277,7 +3271,7 @@ export default function Accounting() {
                       <span className="text-xs font-medium text-muted-foreground shrink-0">د.ع</span>
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      {(summary?.ownerDrawings?.byBranch ?? []).map((b) => `${b.name} ${b.pct}٪`).join(" · ")} — من وارد كلّ يوم، وليست من المصاريف
+                      {(summary?.ownerDrawings?.byBranch ?? []).map((b) => `${b.name} ${b.pct}%`).join(" · ")} — من وارد كلّ يوم، وليست من المصاريف
                     </p>
                     <p className="mt-1 text-xs font-semibold" data-testid="text-net-after-drawings">
                       الصافي بعد نسبة الدكتور: <span className="tabular-nums" dir="ltr">{formatNumberOnly(summary?.ownerDrawings?.netAfter || 0)}</span> د.ع
@@ -5126,7 +5120,7 @@ export default function Accounting() {
                               )}
                               {patientsList.length > filtered.length && (
                                 <div className="px-3 py-2 text-xs text-muted-foreground text-center border-t bg-muted/30">
-                                  يُعرض أول ٥٠ نتيجة — أكمل البحث لتضييق النتائج
+                                  يُعرض أول 50 نتيجة — أكمل البحث لتضييق النتائج
                                 </div>
                               )}
                             </div>

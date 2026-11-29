@@ -226,9 +226,9 @@ function cityName(w: WeatherNow, en: boolean) {
 const km = (n: number, en: boolean) => (en ? `${n} km` : `${toArabicDigits(String(n))} كم`);
 function visibilityText(v: number | null, en: boolean) {
   if (v == null) return null;
-  if (v >= 10) return en ? "10 km or more" : "١٠ كم فأكثر";
+  if (v >= 10) return en ? "10 km or more" : "10 كم فأكثر";
   const n = v < 1 ? v.toFixed(1) : String(Math.round(v));
-  return en ? `${n} km` : `${toArabicDigits(n.replace(".", "٫"))} كم`;
+  return en ? `${n} km` : `${n} كم`;
 }
 
 /**

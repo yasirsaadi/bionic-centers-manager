@@ -10,6 +10,7 @@
 // سجلّ Render. لذلك **لا يُطبع كائن الخطأ ولا رسالته** — اسم النوع وحده،
 // وهو يكفي للتشخيص (`AbortError` مهلة، `TypeError` شبكة) ولا يحمل عنواناً.
 
+import { toEnglishDigits } from "@shared/digits";
 import { patientBotConfig } from "./config";
 
 /** مهلة الطلب. تلغرام سريع، والانتظار الطويل يعلّق مستمع الـwebhook. */
@@ -28,6 +29,7 @@ export interface SendResult {
  * (الربط في القاعدة). فالإرسال «أطلق وأبلغ»: يقول نجح أم لا، ولا يُسقط شيئاً.
  */
 export async function sendMessage(chatId: string, text: string, replyMarkup?: unknown): Promise<SendResult> {
+  text = toEnglishDigits(text); //  أرقامٌ إنكليزية في كلّ رسالة (`shared/digits.ts`).
   const config = patientBotConfig();
   if (!config) return { ok: false, reason: "disabled" };
 
@@ -62,6 +64,7 @@ const DOCUMENT_TIMEOUT_MS = 60_000;
  * يرسل ملفّاً (ورقةَ تمارين البيت PDF — §4.ds) مع نصٍّ تحته. **لا يرمي أبداً**، ولا يطبع خطأً خاماً (التوكن في العنوان) — كـ`sendMessage`.
  */
 export async function sendDocument(chatId: string, bytes: Uint8Array, fileName: string, caption: string): Promise<SendResult> {
+  caption = toEnglishDigits(caption);
   const config = patientBotConfig();
   if (!config) return { ok: false, reason: "disabled" };
 

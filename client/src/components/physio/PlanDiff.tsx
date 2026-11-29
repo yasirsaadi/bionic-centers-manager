@@ -74,7 +74,7 @@ export function DiffFields({ item, lang, testId }: { item: DiffItem | undefined;
 
 const diffCountAr = (n: number) => (n === 1 ? "فرقٌ واحد" : n === 2 ? "فرقان" : `${n} ${n <= 10 ? "فروق" : "فرقاً"}`);
 const fmt = (iso: string | null, en: boolean) =>
-  iso ? new Date(iso).toLocaleDateString(en ? "en-GB" : "ar-IQ", { year: "numeric", month: "short", day: "numeric" }) : "—";
+  iso ? new Date(iso).toLocaleDateString(en ? "en-GB" : "ar-IQ-u-nu-latn", { year: "numeric", month: "short", day: "numeric" }) : "—";
 
 /**
  * **المربّعُ الجامع**: المرجعُ (البروتوكولُ كما عدّله المشرفُ آخرَ مرّة وحالُ اعتماده)، وهل عُدّل بعد نسخ الخطّة، ثمّ الفروقُ مجموعةً بمجالها.

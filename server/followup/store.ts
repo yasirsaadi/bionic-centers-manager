@@ -455,7 +455,7 @@ export async function getFollowupsForPatient(patientId: number): Promise<
       LEFT JOIN patient_device_episodes de ON de.id = f.device_episode_id
       --  مَن سجّل «لم يشترِ» ومتى وبأي ملاحظة — من دفتر الأحداث نفسه.
       --  ولا جدولَ ملاحظاتٍ ثانٍ: دفترُ الأحداث يحمل الفاعل والسبب
-      --  والملاحظة والزمن منذ ٠٥٣، وإنشاءُ ثانٍ يجعلهما ينحرفان.
+      --  والملاحظة والزمن منذ 053، وإنشاءُ ثانٍ يجعلهما ينحرفان.
       LEFT JOIN LATERAL (
         SELECT actor_name, created_at, note FROM post_exam_followup_events
          WHERE followup_id = f.id
@@ -1541,9 +1541,9 @@ export async function correctSalePriceAfterConversion(params: {
         delta, deviceEpisodeId: ep.id, reason, ...(absorbed !== 0 ? { absorbedCaseCostEdit: absorbed } : {}),
       },
       ipAddress: params.audit?.ipAddress ?? null, userAgent: params.audit?.userAgent ?? null,
-      notes: `تصحيح سعر البيع لمتابعة #${cur.id}: ${cur.approvedPrice.toLocaleString()} ⟶ ${price.toLocaleString()} د.ع`
-        + ` (${delta > 0 ? "+" : ""}${delta.toLocaleString()})`
-        + (absorbed !== 0 ? ` — وأُلغي تعديلُ الكلفة بعد البيع (${absorbed.toLocaleString()})` : "")
+      notes: `تصحيح سعر البيع لمتابعة #${cur.id}: ${cur.approvedPrice.toLocaleString("en-US")} ⟶ ${price.toLocaleString("en-US")} د.ع`
+        + ` (${delta > 0 ? "+" : ""}${delta.toLocaleString("en-US")})`
+        + (absorbed !== 0 ? ` — وأُلغي تعديلُ الكلفة بعد البيع (${absorbed.toLocaleString("en-US")})` : "")
         + ` — ${reason}`,
     });
 
@@ -3294,7 +3294,7 @@ export async function listFollowups(params: {
       JOIN patients p ON p.id = f.patient_id
       LEFT JOIN branches b ON b.id = f.branch_id
       LEFT JOIN medical_exams e ON e.id = f.medical_exam_id
-     -- **والمحذوفُ يخرج من قائمة المتابعات** (ترحيل ٠٦٨): صفُّها باقٍ
+     -- **والمحذوفُ يخرج من قائمة المتابعات** (ترحيل 068): صفُّها باقٍ
      -- ويعود بعينه عند الاستعادة، ولا يُتَّصَل بمريضٍ أُخرج من النظام.
      WHERE p.deleted_at IS NULL AND ${scopeClause(params.scope)} AND ${filterClause}
      ORDER BY

@@ -1,5 +1,6 @@
 // **وكيلُ Opus في الواجهة** (§4.ha الفقرة ١١) — أشكالُ ما يردّه الخادمُ ونداءاتُه، وقاعدةُ المراحل التي يعرضها اللوح.
 // الخادمُ يحكم كلَّ شيء (مَن يشغّل ومَن يجيب ومَن يرى الخطّة) — هنا العرضُ وحده.
+import { digitText } from "@shared/digits";
 import { JOB_STAGE_LABELS, type JobStage, type JobStatus, type QuestionAffects, type Issue, type AgentSource, type PlanMeasure,
   type ProposedCard, type LibraryProtocolDraft } from "@shared/physio_agent";
 import type { GatedPlan, GateLogEntry } from "@shared/physio_agent_gates";
@@ -173,6 +174,6 @@ export function stageStates(job: Pick<OpusJobView, "status" | "stage" | "stages"
 
 /** أرقامٌ عربية للعرض — بلا فواصل آلاف («٢٠٠٠» كما على شاشة الجهاز). */
 export const ar = (n: number | null | undefined): string => (n === null || n === undefined ? "—"
-  : new Intl.NumberFormat("ar-IQ", { maximumFractionDigits: 3, useGrouping: false }).format(n));
+  : new Intl.NumberFormat("en-US", { maximumFractionDigits: 3, useGrouping: false }).format(n));
 /** النصُّ بأرقامٍ هنديّة (لما يُبنى نصّاً فيه رقم). */
-export const arText = (s: string | number): string => String(s).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
+export const arText = (s: string | number): string => digitText(s);

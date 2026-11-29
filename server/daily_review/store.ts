@@ -347,10 +347,10 @@ async function fetchComponentSaleOpenedRows(f: DailyReviewFilters): Promise<Dail
        -- ══ الحقلُ المُهيكَل غيرُ مشروط، لكنّ حقيقةَ «بيعُ جزء» مشروطةٌ صراحةً
        -- — تصحيحٌ لاحقٌ ثانٍ ═══════════════════════════════════════════
        -- إسقاطُ شرط component_sale_price_kind لا يعني إسقاطَ الدليل على
-       -- أن هذا بيعُ جزءٍ فعلاً: صفٌّ سابقٌ على ترحيل ٠٧٠ يحمل الحقلَ
+       -- أن هذا بيعُ جزءٍ فعلاً: صفٌّ سابقٌ على ترحيل 070 يحمل الحقلَ
        -- المُهيكَل فارغاً وهو بيعُ جزءٍ حقيقيّ لا يزال — moneyFromParts
        -- أدناه يعرض ما هو معروفٌ فعلاً (agreed_cost الحقيقيّ عادةً) و«غير
-       -- مسجل» لما لم يُلتقَط قبل ٠٧٠، لا صفراً وليس اختفاءً.
+       -- مسجل» لما لم يُلتقَط قبل 070، لا صفراً وليس اختفاءً.
        --
        -- فالحارسُ الحقيقيّ يعود هنا مباشرةً بدل الاعتماد على الحقل
        -- المُهيكَل بالصدفة: component IS NOT NULL يستبعد طلبَ الجهاز
@@ -358,13 +358,13 @@ async function fetchComponentSaleOpenedRows(f: DailyReviewFilters): Promise<Dail
        -- patient_device_episodes_component_check — الجهازُ الكامل وحده
        -- يترك العمودَ فارغاً)، وservice_type = prosthetic يستبعد أيّ
        -- شذوذٍ تاريخيّ على مسند طبّي — بيعُ الجزء منطقٌ مقصورٌ على
-       -- الأطراف وحدها منذ ٠٦٥/٠٦٧، والمساندُ بلا قائمة أجزاءٍ أصلاً.
+       -- الأطراف وحدها منذ 065/067، والمساندُ بلا قائمة أجزاءٍ أصلاً.
        AND de.component IS NOT NULL
        AND wo.service_type = 'prosthetic'
        AND ${branchClause(sql`de.branch_id`, f.branchId)}
        AND ${serviceClause(sql`wo.service_type`, f.serviceType)}
        AND ${baghdadDayEqTz(sql`wh.created_at`, f.date)}
-    -- ══ **والجاهزُ بلا أمر تصنيع** (ترحيل ١١٧، §4.cu): لا أمرَ ولا سجلَّ تصنيعٍ يُقرأ منه — فلحظتُه sold_ready_at
+    -- ══ **والجاهزُ بلا أمر تصنيع** (ترحيل 117، §4.cu): لا أمرَ ولا سجلَّ تصنيعٍ يُقرأ منه — فلحظتُه sold_ready_at
     -- على جهازه، ومَن سجّله فاتحُ الطلب في الحفظة نفسِها، ولا خبير. ══
     UNION ALL
     SELECT de.id AS episode_id, de.patient_id, de.branch_id, de.requested_item,

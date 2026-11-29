@@ -42,7 +42,7 @@ interface LiveInput {
   phases?: readonly { exercises?: readonly { exerciseId?: number; exercise?: { status?: string | null; nameAr?: string; images?: readonly { url?: string | null }[] | null } | null }[] }[];
 }
 
-const nAr = (n: number) => n.toLocaleString("ar-IQ");
+const nAr = (n: number) => n.toLocaleString("ar-IQ-u-nu-latn");
 
 /**
  * **المحسوبُ الآن** — بالترتيب الذي يمرّ به سليم: إعداداتُ الأجهزة (تمنع الاعتماد)، ثمّ البطاقات، ثمّ المقاييس، ثمّ الاعتماد نفسُه؛ والصورُ للمالك لا له.

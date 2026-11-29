@@ -24,7 +24,7 @@ export const TRIAL_AWAITING_KEY = ["/api/manufacturing/trial-awaiting"];
 
 function fmtDate(ymd: string | null): string {
   if (!ymd) return "—";
-  return new Date(`${ymd.slice(0, 10)}T00:00:00`).toLocaleDateString("ar-IQ", { year: "numeric", month: "short", day: "numeric" });
+  return new Date(`${ymd.slice(0, 10)}T00:00:00`).toLocaleDateString("ar-IQ-u-nu-latn", { year: "numeric", month: "short", day: "numeric" });
 }
 
 export function useTrialAwaitingRows() {

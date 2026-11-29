@@ -92,7 +92,7 @@ export function patientActiveBetween(from: string, to: string): SQL {
          AND ${bgdNaive("pm.date")} BETWEEN ${from}::date AND ${to}::date
     )
     -- ④ معاينةٌ وقّعها الطبيب — **الفعّالة وحدها**.
-    --    معاينةٌ أُلغيت (ترحيل ٠٦١) لا تُثبت حضوراً: أشيعُ سببٍ للإلغاء
+    --    معاينةٌ أُلغيت (ترحيل 061) لا تُثبت حضوراً: أشيعُ سببٍ للإلغاء
     --    «أُدخلت للمريض الخطأ» — وذلك المريضُ لم يأتِ أصلاً.
     OR EXISTS (
       SELECT 1 FROM medical_exams me

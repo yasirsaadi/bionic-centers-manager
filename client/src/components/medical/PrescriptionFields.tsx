@@ -1,3 +1,4 @@
+import { amputationLevelWithEnglish, injuryTypeWithEnglish } from "@shared/medical_terms_en";
 import { Button } from "@/components/ui/button";
 import { PatientVisibleBadge } from "@/components/patient/PatientVisibleBadge";
 import { Input } from "@/components/ui/input";
@@ -176,7 +177,7 @@ export function PrescriptionFields({
                       ? LOWER_AMPUTATION_DETAILS
                       : UPPER_AMPUTATION_DETAILS
                     ).map((o) => (
-                      <SelectItem key={o} value={o}>{o}</SelectItem>
+                      <SelectItem key={o} value={o}>{amputationLevelWithEnglish(o)}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -232,7 +233,7 @@ export function PrescriptionFields({
                               ? LOWER_AMPUTATION_DETAILS
                               : UPPER_AMPUTATION_DETAILS
                             ).map((o) => (
-                              <SelectItem key={o} value={o}>{o}</SelectItem>
+                              <SelectItem key={o} value={o}>{amputationLevelWithEnglish(o)}</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
@@ -267,7 +268,7 @@ export function PrescriptionFields({
                               ? LOWER_AMPUTATION_DETAILS
                               : UPPER_AMPUTATION_DETAILS
                             ).map((o) => (
-                              <SelectItem key={o} value={o}>{o}</SelectItem>
+                              <SelectItem key={o} value={o}>{amputationLevelWithEnglish(o)}</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
@@ -427,7 +428,7 @@ export function PhysioInjuriesEditor({ rows, onChange }: { rows: InjuryEntry[]; 
             </SelectTrigger>
             <SelectContent>
               {INJURY_TYPE_OPTIONS.map((o) => (
-                <SelectItem key={o} value={o}>{o}</SelectItem>
+                <SelectItem key={o} value={o}>{injuryTypeWithEnglish(o)}</SelectItem>
               ))}
             </SelectContent>
           </Select>

@@ -78,7 +78,7 @@ export function ReturnToOpusDialog({ planId, patientId, open, onClose }: { planI
   return (
     <NoteDialog open={open} onClose={onClose} pending={m.isPending} onSubmit={(n) => m.mutate(n)} testId="opus-return"
       title="أعِده إلى Bionic AI" label="ملاحظتك لـ Bionic AI (إلزامية — يقرؤها أمراً ملزماً)" submit="أرسل إلى Bionic AI"
-      placeholder="مثال: اجعل المشي ٣٠ دقيقة من الجلسة ١٠، وخفّف التحفيز الكهربائي"
+      placeholder="مثال: اجعل المشي 30 دقيقة من الجلسة 10، وخفّف التحفيز الكهربائي"
       helper="يعيد Bionic AI الكتابة، ويراجعها المراجع، وتمرّ ببوّابات الموانع، ثمّ تعود إليك للاعتماد. يرى الفاحص الحالَ وحدها." />
   );
 }

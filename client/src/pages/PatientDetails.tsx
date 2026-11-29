@@ -1282,7 +1282,7 @@ export default function PatientDetails() {
             <div className="space-y-4">
               <div className="flex justify-between items-end">
                 <span className="text-muted-foreground">{t.patientDetails.treatmentCost}</span>
-                <span className="font-bold text-xl">{patient.totalCost?.toLocaleString('ar-IQ')} {t.patientDetails.currency}</span>
+                <span className="font-bold text-xl">{patient.totalCost?.toLocaleString('ar-IQ-u-nu-latn')} {t.patientDetails.currency}</span>
               </div>
               
               <div className="w-full bg-slate-200 rounded-full h-3 overflow-hidden">
@@ -1295,7 +1295,7 @@ export default function PatientDetails() {
               <div className="flex justify-between text-sm pt-2">
                 <div>
                   <p className="text-muted-foreground">{t.patientDetails.paidAmount}</p>
-                  <p className="font-bold text-emerald-600">{totalPaid.toLocaleString('ar-IQ')} {t.patientDetails.currency}</p>
+                  <p className="font-bold text-emerald-600">{totalPaid.toLocaleString('ar-IQ-u-nu-latn')} {t.patientDetails.currency}</p>
                 </div>
                 {/*  ══ **الرصيدُ السالب يُقال رصيداً** (ترحيل ٠٦٤) ═══════════
                     بعد تصحيحٍ إداريّ يُعكَس فيه بيعٌ دُفع جزءٌ منه، يصير
@@ -1307,14 +1307,14 @@ export default function PatientDetails() {
                     <>
                       <p className="text-muted-foreground">رصيد للمريض</p>
                       <p className="font-bold text-emerald-600">
-                        {Math.abs(remaining).toLocaleString('ar-IQ')} {t.patientDetails.currency}
+                        {Math.abs(remaining).toLocaleString('ar-IQ-u-nu-latn')} {t.patientDetails.currency}
                       </p>
                       <p className="text-[11px] text-muted-foreground">يحتاج تسوية مالية</p>
                     </>
                   ) : (
                     <>
                       <p className="text-muted-foreground">{t.patientDetails.remainingAmount}</p>
-                      <p className="font-bold text-red-500">{remaining.toLocaleString('ar-IQ')} {t.patientDetails.currency}</p>
+                      <p className="font-bold text-red-500">{remaining.toLocaleString('ar-IQ-u-nu-latn')} {t.patientDetails.currency}</p>
                     </>
                   )}
                 </div>
@@ -1712,7 +1712,7 @@ export default function PatientDetails() {
                       casePayments?.map((payment) => (
                         <tr key={payment.id} className="hover:bg-slate-50">
                           <td className={`border border-slate-300 px-3 py-2 text-center font-bold ${payment.amount < 0 ? "text-rose-700 bg-rose-50" : "text-emerald-600"}`}>
-                            {payment.amount.toLocaleString('ar-IQ')} {t.patientDetails.currency}
+                            {payment.amount.toLocaleString('ar-IQ-u-nu-latn')} {t.patientDetails.currency}
                             {payment.amount < 0 && <span className="block text-[11px] font-semibold">استرجاع</span>}
                             {(payment as any).isFreeSessions && (
                               <Badge variant="secondary" className="mr-1 text-xs" data-testid={`badge-free-session-${payment.id}`}>{t.modals.freeSessions}</Badge>

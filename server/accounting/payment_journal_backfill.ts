@@ -154,7 +154,7 @@ export async function backfillPaymentJournals(opts: { delayMs?: number } = {}): 
         failedCount: result.failed.length,
         failed: result.failed.slice(0, MAX_LISTED_FAILURES),
       },
-      notes: "استدراكُ قيود الدفعات القديمة — §4.ar البند ٥",
+      notes: "استدراكُ قيود الدفعات القديمة — §4.ar البند 5",
     });
     await pool.query("INSERT INTO _migrations (name) VALUES ($1) ON CONFLICT (name) DO NOTHING",
       [PAYMENT_JOURNAL_BACKFILL_GUARD]);

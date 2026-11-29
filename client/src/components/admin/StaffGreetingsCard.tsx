@@ -156,7 +156,7 @@ export default function StaffGreetingsCard() {
       )}
       {c && (
         <p className="text-[11px] text-muted-foreground">
-          آخرُ تغيير: {new Date(c.updatedAt).toLocaleDateString("ar-IQ", { year: "numeric", month: "short", day: "numeric" })}
+          آخرُ تغيير: {new Date(c.updatedAt).toLocaleDateString("ar-IQ-u-nu-latn", { year: "numeric", month: "short", day: "numeric" })}
           {c.updatedByName ? ` — ${c.updatedByName}` : " — العباراتُ الأولى"}
         </p>
       )}

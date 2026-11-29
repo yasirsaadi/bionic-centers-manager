@@ -1,3 +1,4 @@
+import { protocolTitleBoth } from "@shared/medical_terms_en";
 // **خططُ العلاج الطبيعي في ملفّ المريض** (§4.cm) — أعلى تبويب «الخطط العلاجية»؛ والخططُ القديمة تحتها للقراءة.
 // «خطّة جديدة» تختار بروتوكولاً من المكتبة (أو بلا بروتوكول) فتُنشأ مسوّدةً ممتلئةً منه، وتُفتح صفحتُها للتعديل.
 import { titleMatches } from "@shared/protocol_search";
@@ -19,7 +20,7 @@ import { ExecuteSessionDialog } from "@/components/physio/ExecuteSession";
 import { SuggestBox, type SuggestInfo } from "@/components/physio/PlanSuggestion";
 import { LatestAssessmentBox } from "@/components/physio/LatestAssessment";
 
-interface PlanRow {
+interface PlanRow { titleEn?: string | null;
   id: number; titleAr: string; status: PlanStatus; createdByName: string | null; createdAt: string;
   decidedByName: string | null; protocolStatus: string | null; protocolId: number | null; deviceCount: number; assignees: string[];
   reviewStatus?: "awaiting" | "reviewed" | null;
@@ -44,7 +45,7 @@ const errText = (e: any): string => {
   const raw = String(e?.message ?? "").replace(/^\d+:\s*/, "");
   try { return JSON.parse(raw)?.error ?? raw; } catch { return raw; }
 };
-const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("ar-IQ", { year: "numeric", month: "short", day: "numeric" }) : "—");
+const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("ar-IQ-u-nu-latn", { year: "numeric", month: "short", day: "numeric" }) : "—");
 
 export function PhysioPlansSection({ patientId }: { patientId: number }) {
   const [, setLocation] = useLocation();
@@ -102,7 +103,7 @@ export function PhysioPlansSection({ patientId }: { patientId: number }) {
               className="flex-1 text-right rounded-lg border bg-white px-3 py-2.5 hover:border-primary/40 hover:bg-slate-50"
               data-testid={`physio-plan-row-${p.id}`}>
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-semibold text-sm">{p.titleAr}</span>
+                <span className="font-semibold text-sm">{protocolTitleBoth(p.titleAr, p.titleEn)}</span>
                 <Badge variant="outline" className={PLAN_STATUS_TONE[p.status]}>{PLAN_STATUS_LABELS[p.status]}</Badge>
                 {p.origin === "opus" && (
                   <Badge variant="outline" className="bg-violet-50 text-violet-800 border-violet-300" data-testid={`physio-plan-opus-${p.id}`}>

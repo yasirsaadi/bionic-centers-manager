@@ -319,7 +319,7 @@ function Page({ branchName, book, day, lines, sheet, stamp, blank, last, pad, pa
               <div className="box ratio">
                 <h3>نسبة العزل للدكتور</h3>
                 <div className="sum">
-                  <div>نسبة اليوم{sheet?.branch.config.drRatioPct ? <span className="colhint">({sheet.branch.config.drRatioPct}٪ من الوارد)</span> : null}</div>
+                  <div>نسبة اليوم{sheet?.branch.config.drRatioPct ? <span className="colhint">({sheet.branch.config.drRatioPct}% من الوارد)</span> : null}</div>
                   <div>{sheet ? fmt(sheet.ratio.today) : " "}{sheet?.branch.config.drRatioPct ? <span className="valhint">{fmt(sheet.totals.income - (sheet.refundTotal ?? 0))} × {sheet.branch.config.drRatioPct}%</span> : null}</div>
                   <div>المتبقي من نسبة أمس</div><div>{sheet ? fmt(sheet.ratio.prev) : " "}</div>
                   {sheet && sheet.ratio.received > 0 && (<><div>استلمه المالك اليوم</div><div>{fmt(sheet.ratio.received)}</div></>)}

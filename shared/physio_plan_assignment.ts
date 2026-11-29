@@ -99,10 +99,10 @@ export function substitutionInputError(p: { dateFrom: string; dateTo: string; re
   if (!realDay(p.dateFrom) || !realDay(p.dateTo)) return "التاريخان بصيغة سنة-شهر-يوم";
   if (p.dateFrom < p.today) return "لا يُطلب بديلٌ ليومٍ مضى";
   if (p.dateTo < p.dateFrom) return "تاريخُ النهاية قبل البداية";
-  if (dayNo(p.dateTo) - dayNo(p.dateFrom) + 1 > SUBSTITUTION_MAX_DAYS) return `أقصى مدّة البديل ${SUBSTITUTION_MAX_DAYS.toLocaleString("ar-IQ")} يوماً`;
+  if (dayNo(p.dateTo) - dayNo(p.dateFrom) + 1 > SUBSTITUTION_MAX_DAYS) return `أقصى مدّة البديل ${SUBSTITUTION_MAX_DAYS.toLocaleString("ar-IQ-u-nu-latn")} يوماً`;
   const r = (p.reason ?? "").trim();
   if (r.length < 3) return "اكتب سببَ الغياب (ثلاثةُ أحرفٍ على الأقلّ)";
-  if (r.length > 500) return "السببُ أطولُ من ٥٠٠ حرف";
+  if (r.length > 500) return "السببُ أطولُ من 500 حرف";
   return null;
 }
 

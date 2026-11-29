@@ -2,6 +2,7 @@
 //   /physio/plans/:id          — الخطّة (و`?edit=1` تفتحها للتعديل بعد الإنشاء مباشرةً)
 //   /physio/plans              — الاعتماداتُ (للمسؤول والمشرف العام) · المسندةُ إليّ
 // كلُّ قرار صلاحيةٍ من الخادم (`canWrite`/`canApprove`)؛ والصفحةُ تُظهر الأزرارَ بحسبه وبحسب الحالة.
+import { protocolTitleBoth } from "@shared/medical_terms_en";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -111,7 +112,7 @@ const errText = (e: any): string => {
   try { return JSON.parse(raw)?.error ?? raw; } catch { return raw; }
 };
 const fmt = (iso: string | null, lang: ProtocolLang) =>
-  iso ? new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "ar-IQ", { year: "numeric", month: "short", day: "numeric" }) : "—";
+  iso ? new Date(iso).toLocaleDateString(lang === "en" ? "en-GB" : "ar-IQ-u-nu-latn", { year: "numeric", month: "short", day: "numeric" }) : "—";
 
 const T = {
   ar: {
@@ -231,7 +232,7 @@ export default function PhysioPlanPage() {
       </div>
     );
   }
-  const title = lang === "en" && plan.titleEn ? plan.titleEn : plan.titleAr;
+  const title = lang === "en" && plan.titleEn ? plan.titleEn : protocolTitleBoth(plan.titleAr, plan.titleEn);
   const statusLabel = (lang === "en" ? PLAN_STATUS_LABELS_EN : PLAN_STATUS_LABELS)[plan.status];
   //  §4.do — كاتبُ الخطّة يبدؤها بنفسه على أيّ بروتوكول، وتعديلُه لا يوقفها؛ والمشرفُ يُنبَّه ويراجع بعدها.
   const selfStart = plan.canWrite && !plan.canApprove && canSelfActivate(plan.status);
@@ -288,7 +289,7 @@ export default function PhysioPlanPage() {
           {plan.protocol && (
             <div className="sm:col-span-2"><span className="text-muted-foreground">{t.protocol}: </span>
               <Link href={`/physio/protocols/${plan.protocol.id}`} className="text-primary underline print:no-underline print:text-inherit">
-                {lang === "en" ? plan.protocol.titleEn : plan.protocol.titleAr}
+                {lang === "en" ? plan.protocol.titleEn : protocolTitleBoth(plan.protocol.titleAr, plan.protocol.titleEn)}
               </Link>
             </div>
           )}
@@ -772,7 +773,7 @@ function PlanEditor({ plan, lang, onDone, onCancel }: { plan: Plan; lang: Protoc
 }
 
 // ══ قائمة الخطط: الاعتماداتُ و«للمراجعة» والمسندةُ إليّ ═══════════════════════════════════════════════════════════
-interface ListRow { id: number; titleAr: string; status: PlanStatus; branchName: string | null; patientId: number; patientName: string; patientCode: string | null; createdByName: string | null; submittedAt: string | null; updatedAt: string; protocolStatus: string | null; decidedByName?: string | null; decidedAt?: string | null; reviewStatus?: string | null }
+interface ListRow { id: number; titleAr: string; titleEn?: string | null; status: PlanStatus; branchName: string | null; patientId: number; patientName: string; patientCode: string | null; createdByName: string | null; submittedAt: string | null; updatedAt: string; protocolStatus: string | null; decidedByName?: string | null; decidedAt?: string | null; reviewStatus?: string | null }
 
 /** صفحةُ `/physio/plans` — تبويبُ الاعتمادات للمسؤول والمشرف العام وحدهما (والخادمُ يحرسه). */
 export function PhysioPlansPage() {
@@ -821,14 +822,14 @@ function PlansTable({ view }: { view: "pending" | "review" | "assigned" }) {
         <Link key={r.id} href={`/physio/plans/${r.id}`} className="block rounded-lg border bg-white px-3 py-2.5 hover:border-primary/40 hover:bg-slate-50" data-testid={`plans-list-row-${r.id}`}>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-semibold text-sm">{r.patientName}{r.patientCode ? ` (${r.patientCode})` : ""}</span>
-              <span className="text-sm">— {r.titleAr}</span>
+              <span className="text-sm">— {protocolTitleBoth(r.titleAr, r.titleEn)}</span>
               <Badge variant="outline" className={PLAN_STATUS_TONE[r.status]}>{PLAN_STATUS_LABELS[r.status]}</Badge>
               {r.protocolStatus && r.protocolStatus !== "approved" && (
                 <Badge variant="outline" className="bg-yellow-50 text-yellow-800 border-yellow-300">{UNAPPROVED_PROTOCOL_BADGE}</Badge>
               )}
             </div>
             <div className="text-[11px] text-muted-foreground mt-1">{r.branchName ?? "—"} · كتبها {r.createdByName ?? "—"}
-              {view === "review" && r.decidedByName ? ` · بدأها ${r.decidedByName}${r.decidedAt ? ` في ${new Date(r.decidedAt).toLocaleDateString("ar-IQ", { month: "short", day: "numeric" })}` : ""}` : ""}</div>
+              {view === "review" && r.decidedByName ? ` · بدأها ${r.decidedByName}${r.decidedAt ? ` في ${new Date(r.decidedAt).toLocaleDateString("ar-IQ-u-nu-latn", { month: "short", day: "numeric" })}` : ""}` : ""}</div>
         </Link>
       ))}
     </div>

@@ -303,7 +303,7 @@ export function RequestRefundDialog({ patientId, patientName, open, onClose }: {
                       {REFUND_REASONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                     </select>
                     <Textarea value={detail} maxLength={REFUND_DETAIL_MAX} onChange={(e) => setDetail(e.target.value)} rows={2}
-                      placeholder="التفصيل (إلزامي) — مثلاً: حضر ٤ جلسات من ١٠ وسافر" data-testid="refund-detail" />
+                      placeholder="التفصيل (إلزامي) — مثلاً: حضر 4 جلسات من 10 وسافر" data-testid="refund-detail" />
                   </div>
                 </FormRow>
                 <div className="rounded-lg border-[1.5px] border-blue-800/70 bg-sky-100/70 px-3 py-2 font-bold text-blue-950" data-testid="refund-form-received">

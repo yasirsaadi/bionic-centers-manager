@@ -26,7 +26,7 @@ interface Branch { id: number; name: string; }
 
 function fmtDate(d: string | Date | null | undefined): string {
   if (!d) return "بلا تاريخ";
-  return new Date(d).toLocaleDateString("ar-IQ", { year: "numeric", month: "long", day: "numeric" });
+  return new Date(d).toLocaleDateString("ar-IQ-u-nu-latn", { year: "numeric", month: "long", day: "numeric" });
 }
 
 // Admin-only tool for cleaning up duplicate patient records: merges THIS

@@ -26,7 +26,7 @@ const DRIFT_SOURCE_LABEL: Record<string, string> = {
   case_cost_edit: "قلم الكلفة",
   refund_cost_reduction: "تخفيضٌ مع استرجاع",
 };
-const signed = (n: number) => `${n > 0 ? "+" : "−"}${Math.abs(n).toLocaleString()} د.ع`;
+const signed = (n: number) => `${n > 0 ? "+" : "−"}${Math.abs(n).toLocaleString("en-US")} د.ع`;
 
 export function SalePriceCorrection(props: {
   followupId: number;
@@ -119,7 +119,7 @@ export function SalePriceCorrection(props: {
       toast({
         title: "صُحّح سعر البيع",
         description: credit > 0
-          ? `دفع المريض على هذا الجهاز أكثر من سعره الجديد بـ ${credit.toLocaleString()} د.ع — صار رصيداً له. لإرجاعه استعمل «طلب استرجاع» من حالة المريض.`
+          ? `دفع المريض على هذا الجهاز أكثر من سعره الجديد بـ ${credit.toLocaleString("en-US")} د.ع — صار رصيداً له. لإرجاعه استعمل «طلب استرجاع» من حالة المريض.`
           : Number(out?.delta ?? 0) === 0
             ? "طابقت كلفةُ القسم سعرَ البيع، وبقي أمر التصنيع كما هو."
             : "حُدّثت كلفة الجهاز وحساب المريض، وبقي أمر التصنيع كما هو.",
@@ -156,7 +156,7 @@ export function SalePriceCorrection(props: {
           </DialogHeader>
           <div className="space-y-3 text-sm">
             <p className="text-xs text-muted-foreground">
-              السعر المسجَّل الآن: <b className="text-foreground">{props.approvedPrice.toLocaleString()} د.ع</b>.
+              السعر المسجَّل الآن: <b className="text-foreground">{props.approvedPrice.toLocaleString("en-US")} د.ع</b>.
               أمرُ التصنيع وخبيرُه يبقيان كما هما — السعر وحده يتغيّر، ومعه كلفة الجهاز وحساب المريض.
             </p>
             <div className="space-y-1">
@@ -174,10 +174,10 @@ export function SalePriceCorrection(props: {
             <div className="rounded-md bg-muted px-3 py-2 text-xs" data-testid="text-correct-sale-preview">
               {offer.ok && finalPrice !== null ? (
                 <>
-                  السعر النهائي: <b>{offer.kind === "free" ? "مجاني (٠ د.ع)" : `${finalPrice.toLocaleString()} د.ع`}</b>
+                  السعر النهائي: <b>{offer.kind === "free" ? "مجاني (0 د.ع)" : `${finalPrice.toLocaleString("en-US")} د.ع`}</b>
                   {delta !== null && delta !== 0 && (
                     <> — الفرق: <b className={delta < 0 ? "text-green-700" : "text-red-700"}>
-                      {delta > 0 ? "+" : "−"}{Math.abs(delta).toLocaleString()} د.ع</b></>
+                      {delta > 0 ? "+" : "−"}{Math.abs(delta).toLocaleString("en-US")} د.ع</b></>
                   )}
                   {unchanged && <> — هو السعر المسجَّل نفسُه</>}
                 </>

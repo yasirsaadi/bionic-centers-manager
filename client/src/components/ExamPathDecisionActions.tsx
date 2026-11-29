@@ -446,10 +446,10 @@ export function ExamPathDecisionActions({
               {csOffer.ok ? (
                 csOffer.kind === "free" ? (
                   <b className="text-emerald-800" data-testid="text-complete-sale-free">
-                    مجاني — ٠ د.ع
+                    مجاني — 0 د.ع
                   </b>
                 ) : (
-                  <b>{csOffer.finalPrice?.toLocaleString()} د.ع</b>
+                  <b>{csOffer.finalPrice?.toLocaleString("en-US")} د.ع</b>
                 )
               ) : (
                 <span className="text-muted-foreground">—</span>
@@ -487,7 +487,7 @@ export function ExamPathDecisionActions({
                   </p>
                 ) : (
                   <p className="text-xs text-muted-foreground" data-testid="text-complete-sale-remaining">
-                    الباقي بعد هذا القبض: <b>{(csOffer.finalPrice - paidNowValue).toLocaleString()} د.ع</b>
+                    الباقي بعد هذا القبض: <b>{(csOffer.finalPrice - paidNowValue).toLocaleString("en-US")} د.ع</b>
                   </p>
                 )
               )}

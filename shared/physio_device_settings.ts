@@ -96,8 +96,8 @@ export function normalizeSchedule(everyDays: unknown, times: unknown): { everyDa
   };
   const e = n(everyDays, SCHEDULE_EVERY_DAYS_MAX);
   const t = n(times, SCHEDULE_TIMES_MAX);
-  if (e === "bad") return `الموعدُ الدوريّ: كلّ ١–${SCHEDULE_EVERY_DAYS_MAX} يوماً`;
-  if (t === "bad") return `عددُ المرّات ١–${SCHEDULE_TIMES_MAX}`;
+  if (e === "bad") return `الموعدُ الدوريّ: كلّ 1–${SCHEDULE_EVERY_DAYS_MAX} يوماً`;
+  if (t === "bad") return `عددُ المرّات 1–${SCHEDULE_TIMES_MAX}`;
   if (t !== null && e === null) return "عددُ المرّات يحتاج التباعد — «كلّ كم يوماً»";
   return { everyDays: e, times: t };
 }

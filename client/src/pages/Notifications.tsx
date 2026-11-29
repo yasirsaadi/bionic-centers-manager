@@ -51,7 +51,7 @@ const SECTION_ICONS: Record<SectionKey, any> = {
 };
 
 function fmtDate(d: string): string {
-  return new Date(d + "T00:00:00").toLocaleDateString("ar-IQ", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  return new Date(d + "T00:00:00").toLocaleDateString("ar-IQ-u-nu-latn", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 }
 
 // Delivery alerts — computed live from manufacturing work orders. Alerts fire

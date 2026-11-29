@@ -20,9 +20,9 @@ const T = {
   ar: {
     button: "اضغطه يا سليم", title: "ما ينتظرك يا سليم في هذا البروتوكول", now: "من البيانات الآن", asked: "ما يسألك عنه المساعد",
     nothingAsked: "لا أسئلةَ مكتوبة لهذا البروتوكول — يكفي ما في «من البيانات الآن».", done: "تمّ", reopen: "إعادته مفتوحاً",
-    decision: "قرارُك (اختياريّ) — مثلاً: «أبقيتُه مساعداً» أو «صار ١٨»", save: "تمّ — احفظ", cancel: "إلغاء", by: "علّمه",
-    allDone: "لا شيءَ ينتظرك هنا الآن.", left: (n: number) => `ينتظرك: ${n.toLocaleString("ar-IQ")}`, todo: "ينتظرك", ok: "تمّ", info: "للعلم",
-    open: (o: number, all: number) => `(مفتوحٌ ${o.toLocaleString("ar-IQ")} من ${all.toLocaleString("ar-IQ")})`,
+    decision: "قرارُك (اختياريّ) — مثلاً: «أبقيتُه مساعداً» أو «صار 18»", save: "تمّ — احفظ", cancel: "إلغاء", by: "علّمه",
+    allDone: "لا شيءَ ينتظرك هنا الآن.", left: (n: number) => `ينتظرك: ${n.toLocaleString("ar-IQ-u-nu-latn")}`, todo: "ينتظرك", ok: "تمّ", info: "للعلم",
+    open: (o: number, all: number) => `(مفتوحٌ ${o.toLocaleString("ar-IQ-u-nu-latn")} من ${all.toLocaleString("ar-IQ-u-nu-latn")})`,
   },
   en: {
     button: "Saleem, press here", title: "What awaits you in this protocol, Saleem", now: "From the data now", asked: "What the assistant asks you",

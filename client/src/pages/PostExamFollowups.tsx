@@ -109,7 +109,7 @@ interface ResolvedRow {
 }
 
 const fmtDateTime = (v: string | null) =>
-  v ? new Date(v).toLocaleString("ar-IQ", {
+  v ? new Date(v).toLocaleString("ar-IQ-u-nu-latn", {
     year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit",
   }) : "—";
@@ -258,17 +258,17 @@ function ResolvedCard({ row }: { row: ResolvedRow }) {
             <div>
               <span className="block text-muted-foreground">السعر الأصلي</span>
               <span className="font-medium">
-                {(row.originalPrice ?? row.approvedPrice).toLocaleString()} د.ع
+                {(row.originalPrice ?? row.approvedPrice).toLocaleString("en-US")} د.ع
               </span>
             </div>
             <div>
               <span className="block text-muted-foreground">الخصم</span>
-              <span className="font-medium">{(discount ?? 0).toLocaleString()} د.ع</span>
+              <span className="font-medium">{(discount ?? 0).toLocaleString("en-US")} د.ع</span>
             </div>
             <div>
               <span className="block text-muted-foreground">السعر النهائي</span>
               <span className="font-medium">
-                {row.priceKind === "free" ? "مجاني (٠ د.ع)" : `${row.approvedPrice.toLocaleString()} د.ع`}
+                {row.priceKind === "free" ? "مجاني (0 د.ع)" : `${row.approvedPrice.toLocaleString("en-US")} د.ع`}
               </span>
               {row.priceKind && (
                 <span className="mr-1 text-muted-foreground">

@@ -1,3 +1,4 @@
+import { protocolTitleBoth } from "@shared/medical_terms_en";
 // **نتائجُ العلاج الطبيعي** (§4.cp — المرحلةُ ٦ب، القرار ٥): نسبةُ مَن تحسّن من المرضى (أوّلُ تقييمٍ وآخرُه)، والتخرّجُ والإيقاف، والالتزامُ بعدد الجلسات،
 // والمتأخّرون عن التقييم — حسب البروتوكول والفرع والأخصائيّ والمعالج. النطاقُ من الخادم: المسؤولُ والمشرفُ كلُّ الفروع، والمديرُ فرعُه، والأخصائيُّ خططُه.
 import { useState } from "react";
@@ -14,7 +15,7 @@ import type { OutcomeGroup } from "@shared/physio_assessments";
 interface Report {
   scope: "all" | "branches" | "own"; period: { from: string; to: string }; totals: OutcomeGroup;
   byProtocol: OutcomeGroup[]; byBranch: OutcomeGroup[]; bySpecialist: OutcomeGroup[]; byExecutor: OutcomeGroup[];
-  overdue: { planId: number; titleAr: string; patientName: string; patientCode: string | null; branchName: string; specialistName: string }[];
+  overdue: { planId: number; titleAr: string; titleEn?: string | null; patientName: string; patientCode: string | null; branchName: string; specialistName: string }[];
   branches: { id: number; name: string }[];
 }
 
@@ -108,7 +109,7 @@ export default function PhysioOutcomes() {
               {r.overdue.length === 0 ? <p className="text-sm text-muted-foreground p-3">لا متأخّر.</p> : (
                 <div className="space-y-1">{r.overdue.map((o) => (
                   <Link key={o.planId} href={`/physio/plans/${o.planId}`} className="block rounded border bg-white px-3 py-2 text-sm hover:bg-slate-50">
-                    <b>{o.patientName}</b>{o.patientCode ? ` (${o.patientCode})` : ""} — {o.titleAr}
+                    <b>{o.patientName}</b>{o.patientCode ? ` (${o.patientCode})` : ""} — {protocolTitleBoth(o.titleAr, o.titleEn)}
                     <span className="text-xs text-muted-foreground"> · {o.branchName} · {o.specialistName}</span>
                   </Link>
                 ))}</div>

@@ -4,6 +4,7 @@
 // ولم يُعَد ملؤه صامتاً. و«راجِع البوّابات والفرق» يسأل الخادمَ (قراءةٌ وحدها): ما يمنع بالأحمر وتصحيحُه المقترح («طبّق تصحيحات البوّابات»)،
 // والتنبيهاتُ بالأصفر، والفرقُ عن النسخة النافذة. و«احفظ النسخة ن+١» لا يعمل قبل معاينةٍ طازجةٍ بلا مانعٍ وسببٍ مكتوب — والخادمُ يعيد الفحصَ كلَّه.
 // وسطرُ «الأجهزةُ الممنوعة» يركّبه الخادم — يُعرض هنا ولا يُكتب.
+import { toEnglishDigits } from "@shared/digits";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -29,7 +30,7 @@ type Lib = { id: number; nameAr: string; nameEn: string; status: string; isArchi
 
 const REASON_MIN = 3;
 const toNum = (v: string): number | null => {
-  const t = v.trim().replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace("٫", ".");
+  const t = v.trim().replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c));
   if (!t) return null;
   const n = Number(t);
   return Number.isFinite(n) ? n : null;
@@ -271,7 +272,7 @@ export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessi
       <SourcesEditor base={base} draft={draft} set={set} />
 
       <Box title="سبب التعديل (إلزاميّ)" testId="opus-editor-reason">
-        <Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="مثال: تحسّنٌ سريع، تقليل الجلسات إلى ١٨" className="bg-white text-sm" data-testid="input-opus-edit-reason" />
+        <Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="مثال: تحسّنٌ سريع، تقليل الجلسات إلى 18" className="bg-white text-sm" data-testid="input-opus-edit-reason" />
         <p className="m-0 text-[11px] text-muted-foreground">يظهر في «سجلّ النسخ» لكلّ قارئ الخطّة: مَن ومتى ولماذا.</p>
       </Box>
 

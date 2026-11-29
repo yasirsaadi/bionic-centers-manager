@@ -9,6 +9,7 @@
 //    وما يحسبه الخادمُ لا يُقرأ من الجسم أبداً (الوضعُ والبروتوكولُ والممنوعُ ونصوصُ البروتوكول والبطاقات والأسماءُ و`basis`).
 //  • `snapshotFromAmendDelta` / `snapshotFromAmendFull` — تعديلُ Opus: في المكتبة **فرقٌ** على مراحل النسخة النافذة، وخارجَها الخطّةُ كاملة.
 //  • `diffSnapshots` / `diffSummaryAr` — الفرقُ بين نسختين بالأقسام، وكلُّ تغييرٍ بمن أحدثه (البوّابات · Opus · المعتمِد).
+import { sameText, toEnglishDigits } from "./digits";
 import { btlLineText, rescalePhaseRanges, type BtlLine, type GateProtocolDevice } from "./physio_agent_gates";
 import { btlModelById } from "./btl_devices";
 import { arCount, arDigits, normalizeSourceUrl, type AgentSource, type PlanMeasure, type SubmittedPlan } from "./physio_agent";
@@ -132,7 +133,8 @@ export function snapshotContent(s: PlanSnapshot): Omit<PlanSnapshot, "basis" | "
   const { basis: _b, removed: _r, ...rest } = s;
   return rest;
 }
-export const sameContent = (a: PlanSnapshot, b: PlanSnapshot): boolean => canonicalJson(snapshotContent(a)) === canonicalJson(snapshotContent(b));
+//  المقارنةُ لا ترى فرقَ «٣» و«3» (قرارُ المالك ٢٠٢٦-١١-٢٩): ما خُزّن بأرقامٍ هنديّة يصل الشاشةَ لاتينياً ويعود منها كذلك — فليس تغييراً. والبصمةُ كما هي.
+export const sameContent = (a: PlanSnapshot, b: PlanSnapshot): boolean => toEnglishDigits(canonicalJson(snapshotContent(a))) === toEnglishDigits(canonicalJson(snapshotContent(b)));
 export const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
 // ══ جسمُ «تعديل الخطّة» ════════════════════════════════════════════════════════════════════════════════
@@ -182,7 +184,7 @@ export function parsePlanEdit(raw: unknown): { ok: true; value: PlanEdit } | { o
   if (!isObj(raw)) return bad("جسمُ التعديل غيرُ صالح");
   let e = keysOk(raw, EDIT_KEYS, "التعديل"); if (e) return bad(e);
   const totalSessions = int(raw.totalSessions, 1, 300), sessionsPerWeek = int(raw.sessionsPerWeek, 1, 14), sessionMinutes = int(raw.sessionMinutes, 5, 240);
-  if (totalSessions === undefined || sessionsPerWeek === undefined || sessionMinutes === undefined) return bad("الجرعة: العددُ ١–٣٠٠، وجلساتُ الأسبوع ١–١٤، والدقائقُ ٥–٢٤٠");
+  if (totalSessions === undefined || sessionsPerWeek === undefined || sessionMinutes === undefined) return bad("الجرعة: العددُ 1–300، وجلساتُ الأسبوع 1–14، والدقائقُ 5–240");
   const startingPhase = int(raw.startingPhase, 1, 100);
   if (startingPhase === undefined || startingPhase === null) return bad("مرحلةُ البدء رقمٌ صحيح");
   if (!Array.isArray(raw.devices) || raw.devices.length > 40) return bad("قائمةُ الأجهزة غيرُ صالحة");
@@ -316,6 +318,12 @@ const sameBtlInput = (a: BtlLine | null, b: BtlLine | null): boolean =>
   canonicalJson(a ? { m: a.modelId, p: a.program, f: a.fallback.map((x) => [x.key, x.value, x.source]) } : null)
     === canonicalJson(b ? { m: b.modelId, p: b.program, f: b.fallback.map((x) => [x.key, x.value, x.source]) } : null);
 
+/** **نصٌّ عاد من الواجهة بمعنى المخزَّن** (§4.hg): الردُّ يحوّل «٣» المخزَّنة «3» والنموذجُ يعيدها كذلك — فليس تعديلاً. `null` لا يساوي إلّا `null`. */
+const sameStored = (stored: string | null | undefined, sent: string | null | undefined): boolean =>
+  stored == null || sent == null ? (stored ?? null) === (sent ?? null) : sameText(stored, sent);
+/** المخزَّنُ بحرفه ما لم يتغيّر معناه، وإلّا المرسَل — فالتعديلُ الذي لم يمسّ نصّاً يُبقيه كما هو (وإنكليزيَّه) ولا يُحدث فرقاً. */
+const storedOr = (stored: string | null | undefined, sent: string | null): string | null => (sameStored(stored, sent) ? stored ?? null : sent);
+
 function lineParameters(btl: BtlLine | null, proto: GateProtocolDevice | null, lang: "ar" | "en"): string | null {
   return [lang === "ar" ? proto?.parameters : proto?.parametersEn, btlLineText(btl, lang)].filter(Boolean).join("\n") || null;
 }
@@ -334,43 +342,50 @@ export function applyPlanEdit(base: PlanSnapshot, e: PlanEdit, x: SnapLookups): 
       deviceCode: d.deviceCode, nameAr: b?.nameAr ?? label?.nameAr ?? d.deviceCode, nameEn: b?.nameEn ?? label?.nameEn ?? d.deviceCode,
       use: d.use, minutes: d.minutes, everyDays: d.everyDays, times: d.times,
       parameters: keepBtl ? b!.parameters : lineParameters(btl, proto, "ar"), parametersEn: keepBtl ? b!.parametersEn : lineParameters(btl, proto, "en"),
-      note: d.noteAr, noteEn: b && b.note === d.noteAr ? b.noteEn : null,
+      note: b ? storedOr(b.note, d.noteAr) : d.noteAr, noteEn: b && sameStored(b.note, d.noteAr) ? b.noteEn : null,
       evidence: proto?.evidence ?? b?.evidence ?? null, reasonAr: b?.reasonAr ?? "أضافه المعتمِد", reasonEn: b?.reasonEn ?? "",
       btl: keepBtl ? b!.btl : btl, protocolParams: proto?.params ?? b?.protocolParams ?? {},
     };
   });
   c.phases = e.phases.map((p) => {
     const b = base.phases.find((y) => y.position === p.position) ?? null;
-    const keep = <K extends keyof SnapPhase>(ar: K, en: K, v: string | null) => (b && b[ar] === v ? b[en] : null);
+    type PhaseText = "goals" | "education" | "progressCriteria" | "notes";
+    const ar = (k: PhaseText, v: string | null) => (b ? storedOr(b[k], v) : v);
+    const keep = (k: PhaseText, en: `${PhaseText}En`, v: string | null) => (b && sameStored(b[k], v) ? b[en] : null);
     return {
-      position: p.position, nameAr: p.nameAr, nameEn: b && b.nameAr === p.nameAr ? b.nameEn : `Phase ${p.position}`, sessionFrom: p.sessionFrom, sessionTo: p.sessionTo,
+      position: p.position, nameAr: b ? storedOr(b.nameAr, p.nameAr) ?? p.nameAr : p.nameAr, nameEn: b && sameStored(b.nameAr, p.nameAr) ? b.nameEn : `Phase ${p.position}`,
+      sessionFrom: p.sessionFrom, sessionTo: p.sessionTo,
       timeframe: b?.timeframe ?? null, timeframeEn: b?.timeframeEn ?? null,
-      goals: p.goals, goalsEn: keep("goals", "goalsEn", p.goals) as string | null, education: p.education, educationEn: keep("education", "educationEn", p.education) as string | null,
-      progressCriteria: p.progressCriteria, progressCriteriaEn: keep("progressCriteria", "progressCriteriaEn", p.progressCriteria) as string | null,
-      notes: p.notes, notesEn: keep("notes", "notesEn", p.notes) as string | null,
+      goals: ar("goals", p.goals), goalsEn: keep("goals", "goalsEn", p.goals), education: ar("education", p.education), educationEn: keep("education", "educationEn", p.education),
+      progressCriteria: ar("progressCriteria", p.progressCriteria), progressCriteriaEn: keep("progressCriteria", "progressCriteriaEn", p.progressCriteria),
+      notes: ar("notes", p.notes), notesEn: keep("notes", "notesEn", p.notes),
       exercises: p.exercises.map((ex) => {
         const bx = b?.exercises.find((y) => y.exerciseId === ex.exerciseId) ?? null;
         const card = x.cards.get(ex.exerciseId);
         return { exerciseId: ex.exerciseId, nameAr: bx?.nameAr ?? card?.nameAr ?? `#${ex.exerciseId}`, nameEn: bx?.nameEn ?? card?.nameEn ?? `#${ex.exerciseId}`,
-          sets: ex.sets, reps: ex.reps, holdSeconds: ex.holdSeconds, restSeconds: ex.restSeconds, doseNote: ex.doseNote,
-          doseNoteEn: bx && bx.doseNote === ex.doseNote ? bx.doseNoteEn : null, note: bx?.note ?? null, noteEn: bx?.noteEn ?? null, card: bx?.card ?? card?.card ?? null };
+          sets: ex.sets, reps: ex.reps, holdSeconds: ex.holdSeconds, restSeconds: ex.restSeconds, doseNote: bx ? storedOr(bx.doseNote, ex.doseNote) : ex.doseNote,
+          doseNoteEn: bx && sameStored(bx.doseNote, ex.doseNote) ? bx.doseNoteEn : null, note: bx?.note ?? null, noteEn: bx?.noteEn ?? null, card: bx?.card ?? card?.card ?? null };
       }),
     };
   });
   const reasons = new Map(e.exerciseReasons.map((r) => [`${r.phase}:${r.exerciseId}`, r.reasonAr]));
+  const baseReason = (phase: number, id: number) => base.exerciseChanges.find((ch) => ch.by === "approver" && ch.phase === phase && ch.toId === id)?.reasonAr;
   c.exerciseChanges = [
     ...base.exerciseChanges.filter((ch) => !(ch.by === "approver" && ch.toId !== null && reasons.has(`${ch.phase}:${ch.toId}`))),
-    ...e.exerciseReasons.map((r): SnapExerciseChange => ({ kind: "add", phase: r.phase, fromId: null, toId: r.exerciseId, reasonAr: r.reasonAr, by: "approver" })),
+    ...e.exerciseReasons.map((r): SnapExerciseChange => ({ kind: "add", phase: r.phase, fromId: null, toId: r.exerciseId,
+      reasonAr: storedOr(baseReason(r.phase, r.exerciseId), r.reasonAr) ?? r.reasonAr, by: "approver" })),
   ];
   const t = e.texts;
   c.texts = {
     ...base.texts,
-    precautionsAr: t.precautionsAr, precautionsEn: base.texts.precautionsAr === t.precautionsAr ? base.texts.precautionsEn : null,
-    stopRulesAr: t.stopRulesAr, stopRulesEn: base.texts.stopRulesAr === t.stopRulesAr ? base.texts.stopRulesEn : null,
-    homeProgramAr: t.homeProgramAr, homeProgramEn: base.texts.homeProgramAr === t.homeProgramAr ? base.texts.homeProgramEn : null,
-    goalsAr: t.goalsAr, goalsEn: base.texts.goalsAr === t.goalsAr ? base.texts.goalsEn : null,
+    precautionsAr: storedOr(base.texts.precautionsAr, t.precautionsAr), precautionsEn: sameStored(base.texts.precautionsAr, t.precautionsAr) ? base.texts.precautionsEn : null,
+    stopRulesAr: storedOr(base.texts.stopRulesAr, t.stopRulesAr), stopRulesEn: sameStored(base.texts.stopRulesAr, t.stopRulesAr) ? base.texts.stopRulesEn : null,
+    homeProgramAr: storedOr(base.texts.homeProgramAr, t.homeProgramAr), homeProgramEn: sameStored(base.texts.homeProgramAr, t.homeProgramAr) ? base.texts.homeProgramEn : null,
+    goalsAr: storedOr(base.texts.goalsAr, t.goalsAr), goalsEn: sameStored(base.texts.goalsAr, t.goalsAr) ? base.texts.goalsEn : null,
   };
-  c.measuresOwn = e.measures !== null; c.measures = e.measures ?? [];
+  //  والمقاييسُ كما هي بمعناها ⟵ مقاييسُ الأساس بحرفها.
+  const sameMeasures = e.measures !== null && base.measuresOwn && toEnglishDigits(canonicalJson(e.measures)) === toEnglishDigits(canonicalJson(base.measures));
+  c.measuresOwn = e.measures !== null; c.measures = sameMeasures ? base.measures : e.measures ?? [];
   const keep = new Set(e.keepSourceUrls.map(normalizeSourceUrl));
   c.sources = [...base.sources.filter((s) => keep.has(normalizeSourceUrl(s.url))),
     ...e.addSources.filter((a) => !base.sources.some((s) => normalizeSourceUrl(s.url) === normalizeSourceUrl(a.url)))
@@ -390,14 +405,18 @@ function deviceFromSubmitted(d: SubmittedPlan["devices"][number], b: SnapDevice 
     deviceCode: d.deviceCode, nameAr: b?.nameAr ?? label?.nameAr ?? d.deviceCode, nameEn: b?.nameEn ?? label?.nameEn ?? d.deviceCode,
     use: d.use, minutes: d.minutes, everyDays: d.everyDays, times: d.times,
     parameters: keepBtl ? b!.parameters : lineParameters(btl, proto, "ar"), parametersEn: keepBtl ? b!.parametersEn : lineParameters(btl, proto, "en"),
-    note: b && b.reasonAr === d.reasonAr ? b.note : note, noteEn: b && b.reasonAr === d.reasonAr ? b.noteEn : [proto?.noteEn, d.reasonEn].filter(Boolean).join("\n") || null,
-    evidence: proto?.evidence ?? b?.evidence ?? d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: keepBtl ? b!.btl : btl,
+    //  §4.hg (R1) — النموذجُ يكتب الأرقامَ «3» والمخزَّنُ «٣»: السببُ نفسُه بمعناه يُبقي الملاحظةَ (وتعديلَ المعتمِد عليها) والسببَ بحرفهما.
+    note: b && sameStored(b.reasonAr, d.reasonAr) ? b.note : note, noteEn: b && sameStored(b.reasonAr, d.reasonAr) ? b.noteEn : [proto?.noteEn, d.reasonEn].filter(Boolean).join("\n") || null,
+    evidence: proto?.evidence ?? b?.evidence ?? d.evidence, reasonAr: b ? storedOr(b.reasonAr, d.reasonAr) ?? d.reasonAr : d.reasonAr,
+    reasonEn: b && sameStored(b.reasonAr, d.reasonAr) ? (b.reasonEn ?? d.reasonEn) : d.reasonEn, btl: keepBtl ? b!.btl : btl,
     protocolParams: proto?.params ?? b?.protocolParams ?? {},
   };
 }
 
 function textsFromSubmitted(base: SnapTexts, s: SubmittedPlan): SnapTexts {
-  const pick = (ar: string | null, en: string | null, bAr: string | null, bEn: string | null) => (ar === null ? [bAr, bEn] : [ar, ar === bAr ? (en ?? bEn) : en]);
+  //  §4.hg (R1) — نصٌّ عاد من النموذج بمعنى المخزَّن (أرقامٌ إنكليزية فقط) يبقى بحرفه وإنكليزيِّه.
+  const pick = (ar: string | null, en: string | null, bAr: string | null, bEn: string | null) =>
+    (ar === null ? [bAr, bEn] : sameStored(bAr, ar) ? [bAr, en ?? bEn] : [ar, en]);
   const [precautionsAr, precautionsEn] = pick(s.precautionsAr, s.precautionsEn, base.precautionsAr, base.precautionsEn);
   const [stopRulesAr, stopRulesEn] = pick(s.stopRulesAr, s.stopRulesEn, base.stopRulesAr, base.stopRulesEn);
   const [homeProgramAr, homeProgramEn] = pick(s.homeProgramAr, s.homeProgramEn, base.homeProgramAr, base.homeProgramEn);
@@ -524,7 +543,7 @@ export function diffSnapshots(a: PlanSnapshot, b: PlanSnapshot, gateLog: readonl
   const gateTargets = gateLog.filter((g) => g.target && g.kind !== "info" && g.kind !== "warning").map((g) => String(g.target));
   const who = (target: string): ChangeBy => (gateTargets.some((g) => g === target || g.startsWith(`${target}:`) || target.startsWith(`${g}:`)) ? "gate" : by);
   const add = (sec: DiffSection, c: Omit<Change, "by">) => { const l = out.get(sec) ?? []; l.push({ ...c, by: who(c.target) }); out.set(sec, l); };
-  const eq = (x: unknown, y: unknown) => canonicalJson(x) === canonicalJson(y);
+  const eq = (x: unknown, y: unknown) => toEnglishDigits(canonicalJson(x)) === toEnglishDigits(canonicalJson(y));
   //  **كلُّ حقلٍ محفوظ له مكانٌ في الفرق** (مراجعةُ Codex على #775): ما لا يقارنه سطرٌ مسمّى أدناه يقارنه هذا بحقله — فلا يُحفظ ما لم يُرَ.
   const rest = (sec: DiffSection, target: string, prefix: string, x: Record<string, unknown>, y: Record<string, unknown>, handled: readonly string[]) => {
     for (const k of Array.from(new Set([...Object.keys(x), ...Object.keys(y)])).sort()) {

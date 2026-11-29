@@ -366,10 +366,10 @@ export default function Statistics() {
             const patientPayments = p.payments?.reduce((pSum, pay) => pSum + (pay.amount || 0), 0) || 0;
             return sum + patientPayments;
           }, 0);
-          label = `${value.toLocaleString()} ${t.statistics.currency}`;
+          label = `${value.toLocaleString("en-US")} ${t.statistics.currency}`;
         } else {
           value = patients.reduce((sum, p) => sum + (p.totalCost || 0), 0);
-          label = `${value.toLocaleString()} ${t.statistics.currency}`;
+          label = `${value.toLocaleString("en-US")} ${t.statistics.currency}`;
         }
         break;
       case "percentage":
@@ -834,9 +834,9 @@ export default function Statistics() {
         [reshapeArabic('مرضى البتر'), stats.amputeeCount.toString()],
         [reshapeArabic('مرضى العلاج الطبيعي'), stats.physioCount.toString()],
         [reshapeArabic('مرضى الدعم الطبي'), stats.medicalSupportCount.toString()],
-        [reshapeArabic('إجمالي الإيرادات'), `${stats.allTimeRevenue.toLocaleString()} ${reshapeArabic('د.ع')}`],
-        [reshapeArabic('المبالغ المحصلة'), `${stats.allTimePaid.toLocaleString()} ${reshapeArabic('د.ع')}`],
-        [reshapeArabic('المبالغ المتبقية'), `${stats.allTimeRemaining.toLocaleString()} ${reshapeArabic('د.ع')}`],
+        [reshapeArabic('إجمالي الإيرادات'), `${stats.allTimeRevenue.toLocaleString("en-US")} ${reshapeArabic('د.ع')}`],
+        [reshapeArabic('المبالغ المحصلة'), `${stats.allTimePaid.toLocaleString("en-US")} ${reshapeArabic('د.ع')}`],
+        [reshapeArabic('المبالغ المتبقية'), `${stats.allTimeRemaining.toLocaleString("en-US")} ${reshapeArabic('د.ع')}`],
         [reshapeArabic('نسبة التحصيل'), `${stats.collectionRate}%`],
         [reshapeArabic('إجمالي الزيارات (في الفترة)'), stats.totalVisits.toString()],
         [reshapeArabic('مرضى جدد (تصنيف)'), stats.classificationDistribution.find(d => d.name === t.patientForm.newPatient)?.value?.toString() || '0'],
@@ -907,7 +907,7 @@ export default function Statistics() {
         body: stats.branchDistribution.map(item => [
           reshapeArabic(item.name), 
           item.count.toString(),
-          `${item.revenue.toLocaleString()} ${reshapeArabic('د.ع')}`
+          `${item.revenue.toLocaleString("en-US")} ${reshapeArabic('د.ع')}`
         ]),
         styles: { font: 'Amiri', halign: 'right' },
         headStyles: { fillColor: [155, 89, 182], font: 'Amiri', textColor: [255, 255, 255] },
@@ -1265,15 +1265,15 @@ export default function Statistics() {
               <div className="flex flex-wrap gap-4 mt-2 text-sm">
                 <div className="flex items-center gap-2">
                   <div className="w-3 h-3 rounded" style={{ backgroundColor: '#0088FE' }} />
-                  <span>{t.statistics.collected}: <strong>{stats.allTimePaid.toLocaleString()}</strong> {t.statistics.currency}</span>
+                  <span>{t.statistics.collected}: <strong>{stats.allTimePaid.toLocaleString("en-US")}</strong> {t.statistics.currency}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="w-3 h-3 rounded" style={{ backgroundColor: '#FF8042' }} />
-                  <span>{t.statistics.remaining}: <strong>{stats.allTimeRemaining.toLocaleString()}</strong> {t.statistics.currency}</span>
+                  <span>{t.statistics.remaining}: <strong>{stats.allTimeRemaining.toLocaleString("en-US")}</strong> {t.statistics.currency}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="w-3 h-3 rounded" style={{ backgroundColor: '#00C49F' }} />
-                  <span>المجموع الكلي: <strong>{(stats.allTimePaid + stats.allTimeRemaining).toLocaleString()}</strong> {t.statistics.currency}</span>
+                  <span>المجموع الكلي: <strong>{(stats.allTimePaid + stats.allTimeRemaining).toLocaleString("en-US")}</strong> {t.statistics.currency}</span>
                 </div>
               </div>
             </CardHeader>
@@ -1283,7 +1283,7 @@ export default function Statistics() {
                   <CartesianGrid strokeDasharray="3 3" />
                   <XAxis dataKey="month" />
                   <YAxis />
-                  <Tooltip formatter={(value: number) => [`${value.toLocaleString()} ${t.statistics.currency}`, '']} />
+                  <Tooltip formatter={(value: number) => [`${value.toLocaleString("en-US")} ${t.statistics.currency}`, '']} />
                   <Legend />
                   <Bar dataKey="collected" name={t.statistics.collected} fill="#0088FE" radius={[4, 4, 0, 0]} stackId="a" />
                   <Bar dataKey="remaining" name={t.statistics.remaining} fill="#FF8042" radius={[4, 4, 0, 0]} stackId="a" />
@@ -1339,7 +1339,7 @@ export default function Statistics() {
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm text-green-600 font-medium">{t.statistics.totalRevenue}</p>
-                    <p className="text-xl md:text-2xl font-bold text-green-700">{stats.allTimeRevenue.toLocaleString()}</p>
+                    <p className="text-xl md:text-2xl font-bold text-green-700">{stats.allTimeRevenue.toLocaleString("en-US")}</p>
                     <p className="text-xs text-green-600">{t.statistics.currency}</p>
                   </div>
                   <Banknote className="w-10 h-10 text-green-500 opacity-80" />
@@ -1600,7 +1600,7 @@ export default function Statistics() {
                         <Cell key={`cell-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
-                    <Tooltip formatter={(value) => [`${Number(value).toLocaleString()} ${t.statistics.visits}`, '']} />
+                    <Tooltip formatter={(value) => [`${Number(value).toLocaleString("en-US")} ${t.statistics.visits}`, '']} />
                     <Legend />
                   </PieChart>
                 </ResponsiveContainer>
@@ -1614,7 +1614,7 @@ export default function Statistics() {
                           <span className="text-sm font-medium">{item.name}</span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold">{item.value.toLocaleString()} {t.statistics.visits}</span>
+                          <span className="text-sm font-bold">{item.value.toLocaleString("en-US")} {t.statistics.visits}</span>
                           <span className="text-xs text-muted-foreground">({total > 0 ? ((item.value / total) * 100).toFixed(1) : 0}%)</span>
                         </div>
                       </div>
@@ -1651,7 +1651,7 @@ export default function Statistics() {
                         <Cell key={`cell-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
-                    <Tooltip formatter={(value) => [`${Number(value).toLocaleString()} ${t.statistics.currency}`, '']} />
+                    <Tooltip formatter={(value) => [`${Number(value).toLocaleString("en-US")} ${t.statistics.currency}`, '']} />
                     <Legend />
                   </PieChart>
                 </ResponsiveContainer>
@@ -1665,7 +1665,7 @@ export default function Statistics() {
                           <span className="text-sm font-medium">{item.name}</span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold">{item.value.toLocaleString()} {t.statistics.currency}</span>
+                          <span className="text-sm font-bold">{item.value.toLocaleString("en-US")} {t.statistics.currency}</span>
                           <span className="text-xs text-muted-foreground">({item.count} {t.statistics.payment})</span>
                           <span className="text-xs text-muted-foreground">({total > 0 ? ((item.value / total) * 100).toFixed(1) : 0}%)</span>
                         </div>
@@ -1874,15 +1874,15 @@ export default function Statistics() {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 <div className="p-4 bg-green-50 rounded-xl border border-green-200">
                   <p className="text-sm text-green-600 mb-1">{t.statistics.totalCosts}</p>
-                  <p className="text-2xl font-bold text-green-700">{stats.allTimeRevenue.toLocaleString()} {t.statistics.currency}</p>
+                  <p className="text-2xl font-bold text-green-700">{stats.allTimeRevenue.toLocaleString("en-US")} {t.statistics.currency}</p>
                 </div>
                 <div className="p-4 bg-blue-50 rounded-xl border border-blue-200">
                   <p className="text-sm text-blue-600 mb-1">{t.statistics.amountsCollected}</p>
-                  <p className="text-2xl font-bold text-blue-700">{stats.allTimePaid.toLocaleString()} {t.statistics.currency}</p>
+                  <p className="text-2xl font-bold text-blue-700">{stats.allTimePaid.toLocaleString("en-US")} {t.statistics.currency}</p>
                 </div>
                 <div className="p-4 bg-orange-50 rounded-xl border border-orange-200">
                   <p className="text-sm text-orange-600 mb-1">{t.statistics.amountsRemaining}</p>
-                  <p className="text-2xl font-bold text-orange-700">{stats.allTimeRemaining.toLocaleString()} {t.statistics.currency}</p>
+                  <p className="text-2xl font-bold text-orange-700">{stats.allTimeRemaining.toLocaleString("en-US")} {t.statistics.currency}</p>
                 </div>
               </div>
 
@@ -1895,7 +1895,7 @@ export default function Statistics() {
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis dataKey="name" />
                       <YAxis />
-                      <Tooltip formatter={(value) => [`${Number(value).toLocaleString()} ${t.statistics.currency}`, t.statistics.revenue]} />
+                      <Tooltip formatter={(value) => [`${Number(value).toLocaleString("en-US")} ${t.statistics.currency}`, t.statistics.revenue]} />
                       <Bar dataKey="revenue" name={t.statistics.revenue} fill="#00C49F" radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
