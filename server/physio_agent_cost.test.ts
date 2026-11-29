@@ -626,6 +626,17 @@ async function main() {
     same("F.5 **سألت ⟵ تُسجَّل الأسئلةُ وتقف** (لا «ينتظر أجوبة» ولا تنبيهَ للفاحص)",
       [evQRow.status, evQRow.result?.eval?.outcome, evQRow.result?.eval?.questions?.length, (await q(`SELECT count(*)::int AS n FROM staff_notification_outbox WHERE id > $1`, [outQ]))[0].n],
       ["succeeded", "questions", 1, 0]);
+    {
+      //  **عنوانُ الصفّ في «تكلفة Bionic AI» بنتيجته لا بحالته** — التجربةُ تنتهي `succeeded` ولو وجدت ما لم تسجّله المعاينة (كانت «كتب الخطّة — بانتظار الاعتماد»).
+      const { jobOutcomeLabel } = await import("@shared/physio_agent");
+      const rep = (await call("GET", `/api/physio/ai-cost`, S.admin)).json;
+      const row = (id: unknown) => rep?.rows?.find((x: any) => Number(x.jobId) === Number(id));
+      const [rN, rP, rQ] = [row(ev.json?.job?.id), row(evF.json?.job?.id), row(evQ.json?.job?.id)];
+      same("F.5ب **صفُّ التجربة بنتيجتها**: ما لم تسجّله المعاينة · خطّة · أسئلة — لا «بانتظار الاعتماد»",
+        [rN?.status, rN?.outcome, jobOutcomeLabel(rN ?? {}).text, jobOutcomeLabel(rN ?? {}).tone, rP?.outcome, jobOutcomeLabel(rP ?? {}).text, rQ?.outcome, jobOutcomeLabel(rQ ?? {}).text,
+          /بانتظار الاعتماد/.test(jobOutcomeLabel(rN ?? {}).text), row(jA.id)?.outcome],
+        ["succeeded", "new_finding", "وجد Bionic AI ما لم تسجّله المعاينة", "warn", "plan", "كتب Bionic AI الخطّة", "questions", "سأل Bionic AI أسئلة", false, "new_finding"]);
+    }
     same("F.6 **والتجربةُ لا تظهر وظيفةً للمعاينة** (لوحُ الفاحص يقرأ الحقيقيّة)", (await call("GET", `/api/physio/exams/${f.examId}/opus-job`, S.spec)).json?.job?.id, f.jobId);
     {
       //  البوّابةُ لا تُتجاوز لتجربة: علامةٌ حمراء معلَّقة ⟵ ٤٠٩.

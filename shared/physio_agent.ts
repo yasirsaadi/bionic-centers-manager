@@ -24,6 +24,21 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   failed: "لم يكتب Bionic AI الخطّة",
   cancelled: "أُلغيت",
 };
+/**
+ * **عنوانُ وظيفةٍ انتهت بما انتهت إليه لا بحالتها في الطابور** (صفحةُ «تكلفة Bionic AI»). التجربةُ (`eval`) تنتهي `succeeded` أيّاً كانت نتيجتُها —
+ * فعنوانُ الحالة («كتب الخطّة — بانتظار الاعتماد») يكذب على تجربةٍ وجدت ما لم تسجّله المعاينة؛ ووظيفةُ الكتابة قد اعتُمدت خطّتُها بعد ذلك.
+ * `outcome` من الخادم (`outcomeSummaryOf`)، والجاريةُ (`outcome = null`) بعنوان حالتها.
+ */
+export const JOB_OUTCOME_LABELS: Record<string, string> = {
+  plan: "كتب Bionic AI الخطّة", new_finding: "وجد Bionic AI ما لم تسجّله المعاينة", questions: "سأل Bionic AI أسئلة",
+  declined: "رفض Bionic AI أن يكتب", failed: "لم يكتب Bionic AI الخطّة", cancelled: "أُلغيت",
+};
+export type JobOutcomeTone = "good" | "warn" | "bad" | "neutral";
+export function jobOutcomeLabel(x: { status: JobStatus | string; outcome?: string | null }): { text: string; tone: JobOutcomeTone } {
+  if (isActiveJobStatus(x.status) || !x.outcome) return { text: JOB_STATUS_LABELS[x.status as JobStatus] ?? String(x.status), tone: "neutral" };
+  const tone: JobOutcomeTone = x.outcome === "plan" ? "good" : x.outcome === "failed" ? "bad" : x.outcome === "cancelled" ? "neutral" : "warn";
+  return { text: JOB_OUTCOME_LABELS[x.outcome] ?? JOB_STATUS_LABELS[x.status as JobStatus] ?? String(x.status), tone };
+}
 export const JOB_STAGES = ["reading", "research", "writing", "review", "audit", "gates", "questions", "saving"] as const;
 export type JobStage = (typeof JOB_STAGES)[number];
 export const JOB_STAGE_LABELS: Record<JobStage, string> = {

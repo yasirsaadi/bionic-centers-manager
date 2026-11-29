@@ -18,7 +18,7 @@ import {
   AI_CAP_REACHED_TEXT, AI_CYCLE_DAY_KEY, AI_MONTHLY_CAP_KEY, baghdadDayOf, baghdadMonthOf, capLevelsReached, costUsdOf, cycleBounds, cycleOf, legacyCostUsage,
   parseCycleDay, parseMonthlyCap, totalUsage, USAGE_KEYS, usageUsd, zeroUsage, type CostUsage, type TurnUsage,
 } from "@shared/ai_pricing";
-import { JOB_ERROR_TEXTS, PROVIDER_BLOCK_HUMAN_EXEMPT, PROVIDER_BLOCKED_TRIGGERS } from "@shared/physio_agent";
+import { JOB_ERROR_TEXTS, PROVIDER_BLOCK_HUMAN_EXEMPT, PROVIDER_BLOCKED_TRIGGERS, isActiveJobStatus } from "@shared/physio_agent";
 import type { AgentRole } from "./model";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
@@ -297,7 +297,9 @@ export async function costReport(month?: string, ex: any = db) {
       patientCode: r.patient_code ?? null, examId: r.exam_id == null ? null : Number(r.exam_id), draftId: r.draft_id == null ? null : Number(r.draft_id),
       baseJobId: r.base_job_id == null ? null : Number(r.base_job_id), usd: Math.round(monthUsd * 10000) / 10000, jobUsd: Math.round(c.usd * 10000) / 10000, estimated: c.estimated,
       tokens: { in: t.in, out: t.out, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite5m + t.cacheWrite1h }, web: { searches: t.webSearches, fetches: t.webFetches },
-      turns: t.turns, byRole: c.usage };
+      turns: t.turns, byRole: c.usage,
+      //  ما انتهت إليه (لا حالتُها في الطابور: التجربةُ تنتهي `succeeded` أيّاً كانت نتيجتُها) — والجاريةُ `null`.
+      outcome: isActiveJobStatus(r.status) ? null : String(outcomeSummaryOf(r).outcome) };
   });
   const cap = await monthlyCapUsd(ex);
   //  مراجعةُ المرحلة — **منعُ التلقائيّ ظاهرٌ هنا** (ولو كشفته «أعِد التجربة» بلا تنبيه): رمزُه ونصُّه ومتى يسقط.
