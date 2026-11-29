@@ -25,6 +25,7 @@
 // فحالةٌ نشطةٌ لا تُلمَس ولا يُحدَّث ختمُها الزمنيُّ بلا سبب.
 
 import { notifyExamRequest } from "../staff_telegram/notify";
+import { adoptCaselessRowsTx } from "./adopt_caseless";
 import { sql } from "drizzle-orm";
 
 type Executor = { execute: (q: any) => Promise<any> };
@@ -158,7 +159,12 @@ export async function ensureCaseTx(
   if (fresh && params.caseType === "physiotherapy" && params.notifyExam !== false) {
     await notifyExamRequest(tx as any, { patientId: params.patientId, specialty: "physiotherapy", branchId: params.branchId });
   }
-  if (fresh) return settle(fresh, true);
+  //  **والقسمُ الجديد يتبنّى ما سُجّل للمريض بلا قسم** ممّا تقول قاعدةُ الإسناد إنه له (§4.hh — `adopt_caseless.ts`) — فدفعةٌ
+  //  سُجّلت قبل أن يكون للمريض قسم لا تبقى خارجَ كلّ بطاقة. ولا تخمينَ عبر الأنواع.
+  if (fresh) {
+    await adoptCaselessRowsTx(tx, { patientId: params.patientId, caseId: Number(fresh.id), caseType: params.caseType });
+    return settle(fresh, true);
+  }
   //  سبقَنا إليه أحد بين القراءة والإدراج — يُقرأ الصفُّ القائم ويُعامَل كقائم.
   const raced = await read();
   if (!raced) throw new Error("ensureCaseTx: تعذّر فتح خيط الاختصاص");

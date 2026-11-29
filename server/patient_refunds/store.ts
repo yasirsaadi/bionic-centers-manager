@@ -80,7 +80,10 @@ export interface PhysioSessionState {
 
 /**
  * **جلساتُ قسم العلاج الطبيعي لكلّ نوع** — بقاعدة ملفّ المريض نفسِها (`resolvePurchasedSessions` ثمّ `physioSessionRows`):
- * دفعاتُ الحالة وما بلا حالة، وزياراتُها بلا حلقة جهاز. والمُرجَعُ سابقاً مطروحٌ بالقاعدة نفسِها.
+ * **دفعاتُ الحالة وحدها** — قاعدةُ المال نفسُها (`caseMoneyTx`) وبطاقةُ القسم (`paymentCountsOnCase`، §4.hh): كانت تقرأ «ما بلا حالة»
+ * أيضاً فتُحسب جلساتُ دفعةٍ لا يدخل مالُها صافيَ الحالة، فيخرج سعرُ الجلسة (المالُ ÷ الجلسات) ناقصاً. وما بلا حالة «بلا قسم» يُعرض
+ * وحده ويُنسب بتصحيحه. والزياراتُ (الجلساتُ المحضورة — حقيقةٌ سريرية) بقاعدة تبويب الزيارات كما كانت، بلا حلقة جهاز.
+ * والمُرجَعُ سابقاً مطروحٌ بالقاعدة نفسِها.
  */
 export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: number, exceptRequestId?: number) {
   const [pt] = await rows<{ physio_plan: unknown; treatment_type: string | null; total_cost: number | null }>(ex, sql`
@@ -88,7 +91,7 @@ export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: nu
   const [c] = await rows<{ cost: number | null }>(ex, sql`SELECT cost FROM patient_cases WHERE id = ${caseId}`);
   const pays = await rows<{ payment_treatment_type: string | null; session_count: number | null; is_free_sessions: boolean | null; returned_sessions: unknown }>(ex, sql`
     SELECT payment_treatment_type, session_count, is_free_sessions, returned_sessions FROM payments
-     WHERE patient_id = ${patientId} AND (case_id = ${caseId} OR case_id IS NULL)`);
+     WHERE patient_id = ${patientId} AND case_id = ${caseId}`);
   const visits = await rows<{ treatment_type: string | null; details: string | null; notes: string | null }>(ex, sql`
     SELECT treatment_type, details, notes FROM visits
      WHERE patient_id = ${patientId} AND deleted_at IS NULL AND device_episode_id IS NULL
@@ -182,7 +185,7 @@ async function freezeCostPlanTx(tx: Tx, patientId: number, caseId: number, befor
   await writePlanTx(tx, patientId, minusReturned(byType, list));
   await tx.execute(sql`
     UPDATE payments SET plan_credited = true
-     WHERE patient_id = ${patientId} AND (case_id = ${caseId} OR case_id IS NULL)
+     WHERE patient_id = ${patientId} AND case_id = ${caseId}
        AND COALESCE(is_free_sessions, false) AND session_count > 0 AND COALESCE(payment_treatment_type, '') <> 'استشارة طبية'`);
 }
 

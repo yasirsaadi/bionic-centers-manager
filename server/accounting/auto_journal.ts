@@ -789,6 +789,17 @@ export async function reverseJournalForSource(
 // لا عميل pool مستقلّ — فتصير كتابةُ القيد جزءاً من نفس معاملة الدفعة.
 // ولا تُستعمَل من أيّ مسارٍ آخر، ولا تمسّ الدوالَّ التاريخية أعلاه بحرف.
 
+/**
+ * **فترةٌ محاسبيةٌ مغلقة** — خطأٌ مسمّى (بالرسالة نفسِها التي كان يرميها `Error` عارٍ، فمَن يقرأ الرسالةَ لا ينكسر) كي يُرَدّ
+ * تصحيحُ الدفعة ٤٠٩ بنصٍّ عربيّ يقول السبب بدل ٥٠٠ (§4.hh).
+ */
+export class ClosedPeriodError extends Error {
+  constructor(public entryDate: string) {
+    super("لا يمكن إضافة قيود في فترة محاسبية مغلقة");
+    this.name = "ClosedPeriodError";
+  }
+}
+
 async function generateEntryNumberTx(tx: any, entryDate: string): Promise<string> {
   //  نفسُ قاعدة `createJournalEntry` (§4.bo): قفلُ الشهر داخل معاملة المستدعي، ثمّ أكبرُ لاحقةٍ + ١.
   const { prefix, lockKey } = entryNumberMonthKey(entryDate);
@@ -840,7 +851,7 @@ async function createJournalEntryTx(tx: any, input: {
   `);
   const period = periodRows.rows?.[0] as any;
   if (period && period.status === "closed") {
-    throw new Error("لا يمكن إضافة قيود في فترة محاسبية مغلقة");
+    throw new ClosedPeriodError(input.entryDate);
   }
 
   const entryNumber = input.entryNumber ?? await generateEntryNumberTx(tx, input.entryDate);
@@ -930,15 +941,31 @@ export async function reverseJournalForPaymentTx(
  * ينشئ قيدَ دفعةٍ **تحت معاملة المستدعي** — نظيرُ `createJournalForPayment`
  * أعلاه الصارم. تشترط `amount > 0` كالأصل، وتُلقي بدل أن تبتلع.
  */
+export type PaymentJournalTxResult =
+  | { posted: true }
+  | { posted: false; reason: "no_amount" | "no_cash_account" | "no_revenue_account" };
+
 export async function createJournalForPaymentTx(
   tx: any, payment: Payment, createdBy?: number | null,
-  opts: { entryNumber?: string; includeTrashedPatient?: boolean } = {},
-): Promise<void> {
+  opts: {
+    entryNumber?: string; includeTrashedPatient?: boolean;
+    /**
+     *  **كالإنشاء** (§4.hh): `createJournalForPayment` — البابُ الذي تدخل منه كلُّ دفعة — يتخطّى القيدَ بتحذيرٍ حين لا صندوقَ للفرع ولا
+     *  حسابَ إيراد، والدفعةُ تُحفَظ. فالتصحيحُ بـ`lenient` يفعل مثله ويُرجع السبب، كي لا يصير مستحيلاً ما كان الإنشاءُ ممكناً.
+     *  وأيُّ فشلٍ آخر (والفترةُ المغلقة `ClosedPeriodError`) يصعد كما كان. والاستدراكُ بلاه صارمٌ كما كان.
+     */
+    lenient?: boolean;
+  } = {},
+): Promise<PaymentJournalTxResult> {
   const amount = payment.amount ?? 0;
-  if (amount <= 0) return;
+  if (amount <= 0) return { posted: false, reason: "no_amount" };
 
   const cashAccountId = await getCashAccountForBranch(payment.branchId);
   if (!cashAccountId) {
+    if (opts.lenient) {
+      console.warn(`[auto-journal-tx] no cash account for branch ${payment.branchId}, payment ${payment.id} — corrected without a journal entry`);
+      return { posted: false, reason: "no_cash_account" };
+    }
     throw new Error(`[auto-journal-tx] no cash account for branch ${payment.branchId}`);
   }
 
@@ -946,6 +973,10 @@ export async function createJournalForPaymentTx(
   const revenueCode = await resolvePaymentRevenueCode(tx, payment, opts.includeTrashedPatient === true);
   const revenueAccountId = await getAccountIdByCode(revenueCode);
   if (!revenueAccountId) {
+    if (opts.lenient) {
+      console.warn(`[auto-journal-tx] revenue account ${revenueCode} not found, payment ${payment.id} — corrected without a journal entry`);
+      return { posted: false, reason: "no_revenue_account" };
+    }
     throw new Error(`[auto-journal-tx] revenue account ${revenueCode} not found`);
   }
 
@@ -975,6 +1006,7 @@ export async function createJournalForPaymentTx(
       },
     ],
   });
+  return { posted: true };
 }
 
 /**

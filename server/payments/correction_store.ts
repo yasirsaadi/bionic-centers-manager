@@ -47,9 +47,12 @@ import { payments, financialCorrectionRequests, patients, branches } from "@shar
 import type { Payment } from "@shared/schema";
 import { eq, and, desc, sql } from "drizzle-orm";
 import { logAudit } from "../accounting/ledger";
-import { createJournalForPaymentTx, reverseJournalForPaymentTx } from "../accounting/auto_journal";
+import { createJournalForPaymentTx, reverseJournalForPaymentTx, ClosedPeriodError } from "../accounting/auto_journal";
 import { deviceServiceOfPaymentType } from "@shared/device_attribution";
+import { sameText, toEnglishDigits } from "@shared/digits";
 import { storage } from "../storage";
+import { rehomePaymentCaseTx, paymentHomeTx, type RehomeResult } from "./case_home";
+import { snapshotPlanOpeningSumsTx, rebaseFrozenPlansTx, type PlanRebase } from "../installments/store";
 
 /** خطأُ عملٍ بحالة HTTP — تُرجعها النقطة كما هي بدل 500. */
 export class CorrectionError extends Error {
@@ -135,7 +138,8 @@ export function diffPaymentPatch(before: Payment, raw: RawPaymentPatch): {
   let touchesProtected = false;
 
   if (raw.amount !== undefined) {
-    const n = Number(raw.amount);
+    //  والمبلغُ المكتوب بأرقامٍ عربية رقمٌ (§4.hg) — لا «ليس رقماً».
+    const n = Number(typeof raw.amount === "string" ? toEnglishDigits(raw.amount) : raw.amount);
     if (!Number.isFinite(n) || n < 0) {
       throw new CorrectionError("المبلغ يجب أن يكون رقماً غير سالب", 400);
     }
@@ -147,7 +151,7 @@ export function diffPaymentPatch(before: Payment, raw: RawPaymentPatch): {
   }
 
   if (raw.customDate !== undefined && raw.customDate !== null && String(raw.customDate).trim() !== "") {
-    const nextDate = backdatedFromCustomDate(String(raw.customDate));
+    const nextDate = backdatedFromCustomDate(toEnglishDigits(String(raw.customDate).trim()));
     const beforeYmd = toBaghdadYMD(before.date ? new Date(before.date as any) : new Date());
     if (toBaghdadYMD(nextDate) !== beforeYmd) {
       changed.date = nextDate;
@@ -155,10 +159,13 @@ export function diffPaymentPatch(before: Payment, raw: RawPaymentPatch): {
     }
   }
 
+  //  ══ **الوسمُ والملاحظةُ بمعناهما** (§4.hg — `sameText`) ══
+  //  ردُّ الخادم يحوّل الأرقامَ الهنديّة المخزَّنة إلى لاتينية، فيعود الوسمُ «مختلفاً» وما تغيّر فيه شيء — فيصير تعديلُ ملاحظةٍ
+  //  «تغييراً محمياً» يطلب سبباً ويُعيد وسمَ الدفعة. فالمقارنةُ بالأرقام بمعناها وبلا مسافات الطرفين، وما لم يتغيّر لا يُكتب.
   if (raw.paymentTreatmentType !== undefined) {
     const next = raw.paymentTreatmentType ? String(raw.paymentTreatmentType).trim() || null : null;
     const cur = before.paymentTreatmentType ?? null;
-    if (next !== cur) {
+    if (!sameText(next, cur?.trim() || null)) {
       changed.paymentTreatmentType = next;
       touchesProtected = true;
     }
@@ -176,7 +183,7 @@ export function diffPaymentPatch(before: Payment, raw: RawPaymentPatch): {
   if (raw.notes !== undefined) {
     const next = raw.notes ? String(raw.notes).trim() || null : null;
     const cur = before.notes ?? null;
-    if (next !== cur) changed.notes = next;
+    if (!sameText(next, cur?.trim() || null)) changed.notes = next;
   }
   if (raw.sessionCount !== undefined) {
     const next = raw.sessionCount === null || raw.sessionCount === ""
@@ -245,37 +252,80 @@ function isStale(current: Payment, snapshot: Record<string, unknown>): boolean {
   return false;
 }
 
+/** **فترةٌ مغلقة تُقال** (§4.hh): عكسُ القيد أو قيدُ الدفعة الجديد في فترةٍ مغلقة ⟵ ٤٠٩ بنصٍّ عربيّ لا ٥٠٠. */
+async function inOpenPeriod<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof ClosedPeriodError) {
+      throw new CorrectionError(
+        `الفترةُ المحاسبيةُ لتاريخ ${err.entryDate} مغلقة — لا يُصحَّح مالُ هذه الدفعة ما دامت مغلقة. افتح الفترةَ من شاشة المحاسبة ثمّ أعد التصحيح.`,
+        409,
+      );
+    }
+    throw err;
+  }
+}
+
+export interface CorrectionWriteResult {
+  payment: Payment | null;
+  journalRebuilt: boolean;
+  /** القيدُ الجديد لم يُكتب لأنّ الفرعَ بلا صندوقٍ أو حسابِ إيراد — كما يتخطّاه الإنشاء (§4.hh). */
+  journalSkipped: "no_cash_account" | "no_revenue_account" | null;
+  /** إعادةُ نسبة الدفعة إلى قسمها إن كانت بلا قسم أو على قسم مريضٍ آخر (`case_home.ts`). */
+  rehome: RehomeResult | null;
+  /** خططُ الأقساط التي أُعيد حسابُ مبلغها المجمَّد. */
+  plans: PlanRebase[];
+}
+
+/** سطرٌ يُلحق بملاحظة التدقيق بما فعله الكاتبُ فوق التصحيح نفسِه. */
+export function correctionSideNotes(r: CorrectionWriteResult): string {
+  const parts: string[] = [];
+  if (r.rehome?.changed) parts.push(`نُسبت الدفعةُ إلى القسم #${r.rehome.to ?? "—"}`);
+  if (r.journalSkipped) parts.push("بلا قيدٍ محاسبيّ جديد: الفرعُ بلا صندوقٍ أو حسابِ إيراد في الدليل");
+  for (const p of r.plans) parts.push(`خطّةُ الأقساط #${p.planId}: ${p.totalBefore} ⟵ ${p.totalAfter} (${p.countBefore} ⟵ ${p.countAfter} قسطاً)`);
+  return parts.length ? ` — ${parts.join(" · ")}` : "";
+}
+
 /**
  * الكتابةُ الوحيدة على صفّ الدفعة — تحت معاملة المستدعي دائماً.
- * ترتيبٌ ملزَم: (١) عكسُ القيد القائم إن لَمس التصحيحُ حقلاً مالياً · (٢)
- * تطبيقُ الدفعة النهائية · (٣) إعادةُ إسناد الحالة **صارمةً** إن تغيّر
- * نوعُ العلاج فعلاً — تحت نفس `tx`، بلا try يبتلع فشلها · (٤) القيدُ
- * الجديد إن كان المبلغُ موجباً والدفعةُ ليست جلسةً مجانية. فشلٌ حقيقيّ في
- * أيّ خطوةٍ يُسقط المعاملةَ كاملةً — لا نصفَ كتابة.
+ * ترتيبٌ ملزَم: (٠) لقطةُ خطط الأقساط · (١) عكسُ القيد القائم إن لَمس التصحيحُ حقلاً مالياً · (٢) تطبيقُ الدفعة النهائية ·
+ * (٣) إعادةُ إسناد الحالة **صارمةً** إن تغيّر نوعُ العلاج فعلاً — تحت نفس `tx`، بلا try يبتلع فشلها · (٣ب) **وإعادتُها إلى قسمها
+ * إن كانت بلا قسم أو على قسم مريضٍ آخر** (§4.hh) · (٤) القيدُ الجديد إن كان المبلغُ موجباً والدفعةُ ليست جلسةً مجانية — **وبلا صندوقٍ
+ * أو حسابِ إيراد يُتخطّى كما يتخطّاه الإنشاء، والفترةُ المغلقة ٤٠٩** · (٥) خططُ الأقساط بفرق ما دُفع حتى دفعة فتحها.
+ * فشلٌ حقيقيّ في أيّ خطوةٍ يُسقط المعاملةَ كاملةً — لا نصفَ كتابة.
  */
 async function applyCorrectionWriteTx(tx: any, params: {
   before: Payment;
   action: "update" | "delete";
   changed: NormalizedPatch;
   reversedBy: number | null;
-}): Promise<{ payment: Payment | null; journalRebuilt: boolean }> {
+  actorName?: string | null;
+}): Promise<CorrectionWriteResult> {
   const { before, action, changed } = params;
   //  والحارسُ هنا أيضاً: طلبٌ معلَّقٌ قديم يُعتمَد بعد اليوم يمرّ من هذه الكتابة وحدها.
   assertNotInvoicePayment(before);
   const touchesJournal = action === "delete"
     || PROTECTED_KEYS.some((k) => (changed as any)[k] !== undefined);
+  //  (٠) ما دُفع حتى دفعة الفتح لكلّ خطّةٍ نشطة — قبل أيّ كتابة، وتحت قفل الخطط.
+  const planSnap = await snapshotPlanOpeningSumsTx(tx, before.patientId, [before.caseId]);
+  const rebase = (why: string) => rebaseFrozenPlansTx(tx, planSnap, {
+    paymentId: before.id, actorUserId: params.reversedBy, actorName: params.actorName ?? null,
+    branchId: before.branchId ?? null, why,
+  });
 
   if (action === "delete") {
     if (touchesJournal) {
-      await reverseJournalForPaymentTx(tx, before.id, params.reversedBy, "حذفٌ مصحَّح");
+      await inOpenPeriod(() => reverseJournalForPaymentTx(tx, before.id, params.reversedBy, "حذفٌ مصحَّح"));
     }
     await tx.delete(payments).where(eq(payments.id, before.id));
     await storage.reconcileGiftPlanTx(tx, before, null);
-    return { payment: null, journalRebuilt: touchesJournal };
+    const plans = await rebase("حذف");
+    return { payment: null, journalRebuilt: touchesJournal, journalSkipped: null, rehome: null, plans };
   }
 
   if (touchesJournal) {
-    await reverseJournalForPaymentTx(tx, before.id, params.reversedBy, "تصحيحٌ ماليّ");
+    await inOpenPeriod(() => reverseJournalForPaymentTx(tx, before.id, params.reversedBy, "تصحيحٌ ماليّ"));
   }
 
   const setFields: Record<string, unknown> = {};
@@ -317,14 +367,64 @@ async function applyCorrectionWriteTx(tx: any, params: {
   if (changed.paymentTreatmentType !== undefined) {
     await storage.reattachPaymentCase(before.id, before.patientId, changed.paymentTreatmentType, tx);
   }
+  //  ── (٣ب) **وإلى قسمها إن كانت بلا قسم** (§4.hh): وإلّا تحرّك بتصحيحها كلُّ موضعٍ إلّا بطاقةَ القسم. قبل القيد الجديد، فحسابُ
+  //  إيراده يتبع قسمَها (`resolvePaymentRevenueCode` يقرأ القسمَ من الصفّ الآن).
+  const rehome = await rehomePaymentCaseTx(tx, before.id, {
+    actorUserId: params.reversedBy, actorName: params.actorName ?? null, why: "تصحيح الدفعة",
+  });
+  //  الصفُّ كما هو بعد إعادة الإسناد — قسمُه الحاضر، لا ما التقطه `returning()` قبلها.
+  const [fresh] = await tx.select().from(payments).where(eq(payments.id, before.id));
+  const final: Payment = fresh ?? updated;
 
-  if (touchesJournal && updated.amount > 0 && !updated.isFreeSessions) {
-    await createJournalForPaymentTx(tx, updated, params.reversedBy);
+  let journalSkipped: CorrectionWriteResult["journalSkipped"] = null;
+  if (touchesJournal && final.amount > 0 && !final.isFreeSessions) {
+    const j = await inOpenPeriod(() => createJournalForPaymentTx(tx, final, params.reversedBy, { lenient: true }));
+    if (!j.posted && (j.reason === "no_cash_account" || j.reason === "no_revenue_account")) journalSkipped = j.reason;
   }
 
-  await storage.reconcileGiftPlanTx(tx, before, updated);
+  await storage.reconcileGiftPlanTx(tx, before, final);
+  const plans = await rebase("تصحيح");
 
-  return { payment: updated, journalRebuilt: touchesJournal };
+  return { payment: final, journalRebuilt: touchesJournal && !journalSkipped, journalSkipped, rehome, plans };
+}
+
+/**
+ * **«انسبها إلى قسمها»** — للمسؤول العامّ وحده (§4.hh): دفعةٌ «بلا قسم» صحيحةُ المبلغ لا تحتاج تصحيحاً لتعود إلى قسمها. الأقفالُ نفسُها
+ * والقيدُ يُعاد بحساب إيراد قسمها (والفترةُ المغلقة ٤٠٩، وبلا صندوقٍ يُتخطّى) وخططُ الأقساط بالفرق — كلُّه بمعاملةٍ واحدة وسطرِ تدقيق.
+ */
+export async function rehomePaymentDirect(params: {
+  paymentId: number; actor: CorrectionActor; tx?: any;
+}): Promise<{ payment: Payment; rehome: RehomeResult; journalSkipped: CorrectionWriteResult["journalSkipped"]; plans: PlanRebase[] }> {
+  const body = async (tx: any) => {
+    await storage.lockPatientForPaymentWriteTx(tx, params.paymentId);
+    await tx.execute(sql`SELECT id FROM payments WHERE id = ${params.paymentId} FOR UPDATE`);
+    const [before] = await tx.select().from(payments).where(eq(payments.id, params.paymentId));
+    if (!before) throw new CorrectionError("الدفعة غير موجودة", 404);
+    assertNotInvoicePayment(before);
+    const home = await paymentHomeTx(tx, before.id);
+    if (home?.homed) throw new CorrectionError("الدفعةُ على قسمها — لا شيءَ يُنسب", 409);
+    const planSnap = await snapshotPlanOpeningSumsTx(tx, before.patientId, [before.caseId]);
+    const rehome = await rehomePaymentCaseTx(tx, before.id, {
+      actorUserId: params.actor.userId, actorName: params.actor.userName, why: "«انسبها إلى قسمها» من المسؤول العام",
+    });
+    if (!rehome.changed) {
+      throw new CorrectionError("لا قسمَ لهذا المريض تُنسب إليه الدفعة — افتح قسمَه أوّلاً («إضافة خدمة جديدة») ثمّ أعد المحاولة", 409);
+    }
+    const [after] = await tx.select().from(payments).where(eq(payments.id, before.id));
+    //  حسابُ الإيراد يتبع القسم ⟵ القيدُ يُعاد بقسمها الجديد.
+    let journalSkipped: CorrectionWriteResult["journalSkipped"] = null;
+    if (after.amount > 0 && !after.isFreeSessions) {
+      await inOpenPeriod(() => reverseJournalForPaymentTx(tx, before.id, params.actor.userId, "إعادةُ نسبة الدفعة إلى قسمها"));
+      const j = await inOpenPeriod(() => createJournalForPaymentTx(tx, after, params.actor.userId, { lenient: true }));
+      if (!j.posted && (j.reason === "no_cash_account" || j.reason === "no_revenue_account")) journalSkipped = j.reason;
+    }
+    const plans = await rebaseFrozenPlansTx(tx, planSnap, {
+      paymentId: before.id, actorUserId: params.actor.userId, actorName: params.actor.userName,
+      branchId: before.branchId ?? null, why: "إعادة نسبة",
+    });
+    return { payment: after as Payment, rehome, journalSkipped, plans };
+  };
+  return params.tx ? await body(params.tx) : await db.transaction(body);
 }
 
 // ══ الطلبُ المعلَّق — لغير المسؤول العام ═══════════════════════════════
@@ -407,7 +507,7 @@ export async function applyPaymentCorrectionDirect(params: {
   reason: string;
   actor: CorrectionActor;
   tx?: any;
-}): Promise<{ payment: Payment | null; before: Payment }> {
+}): Promise<{ payment: Payment | null; before: Payment; result: CorrectionWriteResult }> {
   const reason = String(params.reason ?? "").trim();
   if (!reason) throw new CorrectionError("سبب التصحيح مطلوب", 400);
 
@@ -429,7 +529,7 @@ export async function applyPaymentCorrectionDirect(params: {
     }
 
     const result = await applyCorrectionWriteTx(tx, {
-      before, action: params.action, changed, reversedBy: params.actor.userId,
+      before, action: params.action, changed, reversedBy: params.actor.userId, actorName: params.actor.userName,
     });
 
     await logAudit({
@@ -441,11 +541,11 @@ export async function applyPaymentCorrectionDirect(params: {
       branchId: before.branchId,
       oldValues: before,
       newValues: result.payment ?? undefined,
-      notes: `تصحيحٌ ماليٌّ مباشر من المسؤول العام — ${reason}`,
+      notes: `تصحيحٌ ماليٌّ مباشر من المسؤول العام — ${reason}${correctionSideNotes(result)}`,
       tx,
     });
 
-    return { payment: result.payment, before };
+    return { payment: result.payment, before, result };
   };
   return params.tx ? await body(params.tx) : await db.transaction(body);
 }
@@ -472,7 +572,12 @@ export async function approveCorrection(params: {
     const [current] = await tx.select().from(payments).where(eq(payments.id, reqRow.targetId));
     if (!current) throw new CorrectionError("الدفعة الهدف لم تعد موجودة", 409);
 
-    const snapshot = (reqRow.beforeSnapshot ?? {}) as Record<string, unknown>;
+    const snapshot = { ...((reqRow.beforeSnapshot ?? {}) as Record<string, unknown>) };
+    //  **ودفعةٌ طُلب تصحيحُها وهي بلا قسم ثمّ تبنّاها قسمُها** (فُتح قسمُها، أو نسبتها مزامنةٌ — §4.hh) لم تتقادم: النسبةُ تصحيحٌ للإسناد
+    //  لا للمال، وردُّ الطلب بها كان يُلزم الموظّفَ بطلبٍ ثانٍ لما لم يتغيّر. وكلُّ حقلٍ آخر يُقارَن كما كان.
+    if (snapshot.caseId == null && current.caseId != null && (await paymentHomeTx(tx, current.id))?.homed) {
+      delete snapshot.caseId;
+    }
     if (isStale(current, snapshot)) {
       throw new CorrectionError(
         "تغيّرت بيانات الدفعة منذ تقديم الطلب — أُلغي الاعتماد. راجِع الطلب من جديد.",
@@ -488,7 +593,7 @@ export async function approveCorrection(params: {
 
     const result = await applyCorrectionWriteTx(tx, {
       before: current, action: reqRow.action as "update" | "delete", changed,
-      reversedBy: params.actor.userId,
+      reversedBy: params.actor.userId, actorName: params.actor.userName,
     });
 
     const [updatedRequest] = await tx.update(financialCorrectionRequests)
@@ -516,7 +621,7 @@ export async function approveCorrection(params: {
       branchId: current.branchId,
       oldValues: current,
       newValues: result.payment ?? undefined,
-      notes: `اعتمادُ طلب تصحيحٍ مالي #${reqRow.id} — ${reqRow.reason}`,
+      notes: `اعتمادُ طلب تصحيحٍ مالي #${reqRow.id} — ${reqRow.reason}${correctionSideNotes(result)}`,
       tx,
     });
 

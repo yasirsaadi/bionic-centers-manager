@@ -64,7 +64,11 @@ export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: a
       res.json(out);
     } catch (err: any) {
       if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message });
-      throw err;
+      //  ══ **ولا رفضٌ عارٍ يخرج من معالجٍ غيرِ متزامن** (§4.hh) ══
+      //  `throw err` في Express 4 رفضٌ غيرُ ملتقَط: لا يصل الطلبَ ردٌّ وتدور شاشةُ المسؤول بلا نهاية. والاعتمادُ معاملةٌ واحدة ترتدّ
+      //  كلُّها (الدفعةُ والقيدُ وحالةُ الطلب) — فـ«لم يتغيّر شيء» صادقة، والطلبُ باقٍ معلَّقاً.
+      console.error("[payment-corrections] فشلٌ غيرُ متوقَّع في اعتماد طلب التصحيح:", err);
+      return res.status(500).json({ message: "تعذّر اعتماد طلب التصحيح — لم يتغيّر شيء والطلبُ ما زال معلَّقاً. أعد المحاولة، وإن تكرّر فأبلغ الدعم." });
     }
   });
 
@@ -81,7 +85,8 @@ export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: a
       res.json(out);
     } catch (err: any) {
       if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message });
-      throw err;
+      console.error("[payment-corrections] فشلٌ غيرُ متوقَّع في رفض طلب التصحيح:", err);
+      return res.status(500).json({ message: "تعذّر رفض طلب التصحيح — لم يتغيّر شيء والطلبُ ما زال معلَّقاً. أعد المحاولة." });
     }
   });
 }

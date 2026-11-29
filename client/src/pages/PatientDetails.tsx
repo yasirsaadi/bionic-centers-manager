@@ -88,11 +88,15 @@ import {
   ArrowLeftRight,
   Plus,
   X,
-  HelpCircle
+  HelpCircle,
+  AlertTriangle,
+  Link2
 } from "lucide-react";
 import { PaymentModal } from "@/components/PaymentModal";
 import { PatientRefundsBar } from "@/components/PatientRefund";
 import { deviceOrdinalLabel } from "@shared/device_label";
+import { UNATTRIBUTED_CASE_LABEL, unattributedPaymentsWarning, paymentCountsOnCase } from "@shared/payment_case";
+import { formatMoney } from "@shared/digits";
 import { VisitModal } from "@/components/VisitModal";
 import { EditVisitModal } from "@/components/EditVisitModal";
 import { PatientServiceLauncher } from "@/components/PatientServiceLauncher";
@@ -139,9 +143,19 @@ const PAYMENT_TYPE_OPTIONS = [
   { value: "مساند طبية", label: "مساند طبية" },
 ];
 
-/** قائمةُ التعديل: النوعُ المتقاعد لا يظهر إلّا إن كان نوعَ ما يُعدَّل (§4.fx). */
-const optionsFor = (current: string | null | undefined) =>
-  PAYMENT_TYPE_OPTIONS.filter((o) => !PHYSIO_RETIRED_TREATMENT_TYPES.includes(o.value) || o.value === current);
+/**
+ * قائمةُ التعديل: النوعُ المتقاعد لا يظهر إلّا إن كان نوعَ ما يُعدَّل (§4.fx).
+ * **والوسمُ المخزَّن كاملاً خيارٌ أوّل** (§4.hh): وسمٌ مركّب («روبوت, تمارين تأهيلية» — وصل بفاصلةٍ لاتينية) أو قديمٌ ليس في القائمة كان
+ * يُقصّ عند أوّل فاصلة («روبوت»)، فيصير تعديلُ ملاحظةٍ «تغييرَ نوع» يطلب سبباً ويُعيد وسمَ الدفعة، وتردّه نافذةُ الجلسات ٤٠٠.
+ */
+const optionsFor = (current: string | null | undefined) => {
+  const base = PAYMENT_TYPE_OPTIONS.filter((o) => !PHYSIO_RETIRED_TREATMENT_TYPES.includes(o.value) || o.value === current);
+  const cur = String(current ?? "").trim();
+  return cur && !base.some((o) => o.value === cur) ? [{ value: cur, label: cur }, ...base] : base;
+};
+
+/** وسمُ الدفعة كما خُزّن — كاملاً بلا قصّ عند الفاصلة (§4.hh). */
+const storedPaymentTag = (tag: string | null | undefined): string => String(tag ?? "").trim();
 
 const injuryTypeOptions = [
   "التهاب اوتار", "وثي", "قطع اوتار", "تشنج عضلي", "إصابة عصب محيطي", "التهاب اعصاب سكري",
@@ -558,7 +572,7 @@ export default function PatientDetails() {
 
   const openEditPaymentSession = (payment: { id: number, sessionCount: number | null, paymentTreatmentType: string | null }) => {
     setEditSessionCount(payment.sessionCount ? String(payment.sessionCount) : "");
-    setEditTreatmentType(payment.paymentTreatmentType?.split(",")[0]?.trim() || "");
+    setEditTreatmentType(storedPaymentTag(payment.paymentTreatmentType));
     setEditingPaymentSession(payment);
   };
 
@@ -606,11 +620,26 @@ export default function PatientDetails() {
     },
   });
 
+  //  «انسبها إلى قسمها» (§4.hh) — للمسؤول العام: دفعةٌ «بلا قسم» تعود إلى قسمها فتعدّها بطاقتُه.
+  const rehomePayment = useMutation({
+    mutationFn: async (paymentId: number) => {
+      const res = await fetch(`/api/payments/${paymentId}/rehome`, { method: "POST", credentials: "include" });
+      const body = await res.json().catch(() => ({} as any));
+      if (!res.ok) throw new Error(body?.message || "تعذّرت إعادةُ نسبة الدفعة");
+      return body;
+    },
+    onSuccess: () => {
+      invalidatePatientData(queryClient, Number(id));
+      toast({ title: "تم", description: "نُسبت الدفعةُ إلى قسمها — وتحدّثت بطاقتُه" });
+    },
+    onError: (error: any) => toast({ title: "خطأ", description: error.message, variant: "destructive" }),
+  });
+
   const openEditPayment = (payment: { id: number, amount: number, notes: string | null, sessionCount: number | null, paymentTreatmentType: string | null, date: string | null, isFreeSessions?: boolean | null }) => {
     setEditPaymentAmount(String(payment.amount));
     setEditPaymentNotes(payment.notes || "");
     setEditPaymentSessionCount(payment.sessionCount ? String(payment.sessionCount) : "");
-    setEditPaymentTreatmentType(payment.paymentTreatmentType?.split(",")[0]?.trim() || "");
+    setEditPaymentTreatmentType(storedPaymentTag(payment.paymentTreatmentType));
     setEditPaymentFreeSessions(!!payment.isFreeSessions);
     setEditPaymentReason("");
     if (payment.date) {
@@ -633,8 +662,9 @@ export default function PatientDetails() {
     const nextAmount = editPaymentAmount === "" ? NaN : Math.round(Number(editPaymentAmount));
     if (Number.isFinite(nextAmount) && nextAmount !== (editingPayment.amount ?? 0)) return true;
     if (Boolean(editPaymentFreeSessions) !== Boolean(editingPayment.isFreeSessions)) return true;
-    const nextTag = editPaymentTreatmentType || null;
-    const curTag = editingPayment.paymentTreatmentType?.split(",")[0]?.trim() || null;
+    //  الوسمُ كاملاً وبأرقامه بمعناها — قاعدةُ `diffPaymentPatch` في الخادم (`sameText`، §4.hg · §4.hh).
+    const nextTag = toEnglishDigits(editPaymentTreatmentType || "");
+    const curTag = toEnglishDigits(storedPaymentTag(editingPayment.paymentTreatmentType));
     if (nextTag !== curTag) return true;
     if (editPaymentDate) {
       const origYmd = editingPayment.date
@@ -706,10 +736,12 @@ export default function PatientDetails() {
   if (isLoading) return <div className="p-8"><Skeleton className="h-96 w-full rounded-3xl" /></div>;
   if (!patient) return <div className="p-8 text-center text-muted-foreground">{t.patientDetails.patientNotFound}</div>;
 
-  // Case isolation: when a case is selected (chips), the visits/payments tabs
-  // show that case's rows PLUS any rows not yet attributed to a case
-  // (caseId null) — a row must never vanish from every tab just because the
-  // background sync hasn't attributed it yet. «الكل» (ALL_CASES) shows all.
+  // Case isolation: when a case is selected (chips), the visits tab shows that
+  // case's rows PLUS any rows not yet attributed to a case (caseId null) — a
+  // row must never vanish from every tab. «الكل» (ALL_CASES) shows all.
+  //  ══ **والدفعاتُ بقاعدة البطاقة** (§4.hh — طلبُ المالك ٢٠٢٦-١١-٢٩) ══
+  //  كانت دفعةٌ بلا قسم تظهر داخل كلّ قسمٍ ولا تعدّها بطاقتُه: تُصحَّح فيتغيّر السجلُّ ولا يتغيّر «المدفوع/المتبقّي». فدفعاتُ القسم
+  //  ما يشير إليه `caseId` وحده (`paymentCountsOnCase`)، و«بلا قسم» مجموعةٌ وحدها في السجلّ بتحذيرٍ ومجموعٍ يقوله الخادم.
   const allVisits = patient.visits || [];
   const allPayments = patient.payments || [];
   //  ══ ملخّصُ جلساتٍ للمرضى القدامى — يعمل بلا `canViewPayments` (إصلاحٌ
@@ -742,7 +774,7 @@ export default function PatientDetails() {
       : ((patient as any).paymentSessionsSummary ?? []);
   const showAll = selectedCaseId == null || selectedCaseId === ALL_CASES;
   const caseVisits = showAll ? allVisits : allVisits.filter((v: any) => v.caseId === selectedCaseId || v.caseId == null);
-  const casePayments = showAll ? allPayments : allPayments.filter((p: any) => p.caseId === selectedCaseId || p.caseId == null);
+  const casePayments = showAll ? allPayments : allPayments.filter((p: any) => selectedCaseId != null && paymentCountsOnCase(p, selectedCaseId));
   const freeRows = freeDeviceRows(sheetsForPayments?.sheets ?? [])
     .filter((r) => showAll || patientCasesList.find((c) => c.id === selectedCaseId)?.caseType === r.serviceType);
   //  ══ **ما دُفع في كلّ زيارة — سطرٌ خفيفٌ تحتها** (ملاحظةُ المالك ٢٠٢٦-١٠-٠٨، §4.cv): «عاد واشترى القالب، وتحتها خفيفاً أنه دفع
@@ -1086,6 +1118,16 @@ export default function PatientDetails() {
       {/* key: switching chips must remount the panel so an OPEN cost editor's
           draft can never be saved onto the newly-selected case. */}
       {selectedCase && <PatientCasePanel key={selectedCase.id} caseRow={selectedCase} patientId={patient.id} />}
+      {/*  ══ **«بلا قسم» تُقال قرب البطاقات** (§4.hh) — مالٌ قُبض ولا تعدّه أيُّ بطاقة، فلا يُقرأ «المتبقّي» وكأنه الحقيقةُ كلُّها. ══ */}
+      {Number((patient as any).unattributedPaymentsCount ?? 0) > 0 && (
+        <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+          data-testid="warning-unattributed-payments" role="alert">
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+          <span>{unattributedPaymentsWarning(
+            formatMoney(Number((patient as any).unattributedPaid)),
+            Number((patient as any).unattributedPaymentsCount ?? 0), Boolean(isAdmin))}</span>
+        </div>
+      )}
 
       {(patient.isAmputee || patient.isMedicalSupport) && (
         <div className="mb-6 space-y-3">
@@ -1705,12 +1747,17 @@ export default function PatientDetails() {
                         {(permissions.canEditPayments || permissions.canDeletePayments) && <td className="border border-slate-300 px-3 py-2" />}
                       </tr>
                     ))}
-                    {casePayments?.length === 0 && freeRows.length > 0 ? null : casePayments?.length === 0 ? (
-                      <tr><td colSpan={(isAdmin ? (patient.isPhysiotherapy ? 6 : 4) : (patient.isPhysiotherapy ? 5 : 3))
-                        + (hasDeviceService ? 1 : 0)} className="border border-slate-300 p-8 text-center text-muted-foreground">{t.patientDetails.noPayments}</td></tr>
-                    ) : (
-                      casePayments?.map((payment) => (
-                        <tr key={payment.id} className="hover:bg-slate-50">
+                    {(() => {
+                      //  ══ **قاعدةُ البطاقة في السجلّ أيضاً** (§4.hh — `shared/payment_case.ts`) ══
+                      //  سجلُّ القسم يعرض ما تعدّه بطاقتُه وحده؛ و«بلا قسم» (لا تعدّه أيُّ بطاقة) مجموعةٌ وحدها في آخر السجلّ بتحذير —
+                      //  ظاهرةٌ في كلّ قسمٍ وفي «الكل» فلا تختفي، ولا تُقرأ داخل قسمٍ لا يحسبها.
+                      const attributedRows = (casePayments ?? []).filter((p: any) => !p.unattributed);
+                      const unattributedRows = (allPayments ?? []).filter((p: any) => p.unattributed);
+                      const colSpanAll = (isAdmin ? (patient.isPhysiotherapy ? 6 : 4) : (patient.isPhysiotherapy ? 5 : 3))
+                        + (hasDeviceService ? 1 : 0);
+                      const renderPaymentRow = (payment: any) => (
+                        <tr key={payment.id} className={payment.unattributed ? "bg-amber-50/60 hover:bg-amber-50" : "hover:bg-slate-50"}
+                          data-testid={payment.unattributed ? `row-unattributed-payment-${payment.id}` : undefined}>
                           <td className={`border border-slate-300 px-3 py-2 text-center font-bold ${payment.amount < 0 ? "text-rose-700 bg-rose-50" : "text-emerald-600"}`}>
                             {payment.amount.toLocaleString('ar-IQ-u-nu-latn')} {t.patientDetails.currency}
                             {payment.amount < 0 && <span className="block text-[11px] font-semibold">استرجاع</span>}
@@ -1751,6 +1798,21 @@ export default function PatientDetails() {
                                 <span className="text-[11px] text-slate-400" title="دفعةُ استرجاعٍ بسندها — لا تُعدَّل ولا تُحذف">—</span>
                               ) : (
                               <div className="flex gap-1 justify-center">
+                                {/*  «انسبها إلى قسمها» — للمسؤول العامّ على صفٍّ «بلا قسم» (§4.hh): المبلغُ صحيح، فلا يحتاج تصحيحاً ليعود. */}
+                                {isAdmin && payment.unattributed && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="text-amber-600 hover:text-amber-800 hover:bg-amber-50"
+                                  title="انسبها إلى قسمها"
+                                  aria-label="انسبها إلى قسمها"
+                                  onClick={() => rehomePayment.mutate(payment.id)}
+                                  disabled={rehomePayment.isPending}
+                                  data-testid={`button-rehome-payment-${payment.id}`}
+                                >
+                                  <Link2 className="w-4 h-4" />
+                                </Button>
+                                )}
                                 {permissions.canEditPayments && (
                                 <Button 
                                   variant="ghost" 
@@ -1779,8 +1841,32 @@ export default function PatientDetails() {
                             </td>
                           )}
                         </tr>
-                      ))
-                    )}
+                      );
+                      return (
+                        <>
+                          {attributedRows.length === 0 && (freeRows.length > 0 || unattributedRows.length > 0) ? null : attributedRows.length === 0 ? (
+                            <tr><td colSpan={colSpanAll} className="border border-slate-300 p-8 text-center text-muted-foreground">{t.patientDetails.noPayments}</td></tr>
+                          ) : attributedRows.map(renderPaymentRow)}
+                          {unattributedRows.length > 0 && (
+                            <>
+                              <tr className="bg-amber-100/70" data-testid="row-unattributed-header">
+                                <td colSpan={colSpanAll} className="border border-amber-300 px-3 py-2 text-right text-amber-900">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                                    <span className="font-bold">{UNATTRIBUTED_CASE_LABEL}</span>
+                                    <span className="text-xs">
+                                      لا تُحسب في «المدفوع» ولا «المتبقّي» لأيّ قسم
+                                      {isAdmin ? " — «انسبها إلى قسمها» أو صحّحها فتعود إلى قسمها" : " — المسؤولُ يعيدها إلى قسمها"}
+                                    </span>
+                                  </div>
+                                </td>
+                              </tr>
+                              {unattributedRows.map(renderPaymentRow)}
+                            </>
+                          )}
+                        </>
+                      );
+                    })()}
                   </tbody>
                 </table>
               </div>
@@ -2311,7 +2397,7 @@ export default function PatientDetails() {
                 <SelectContent>
                   {optionsFor(editTreatmentType).map((option) => (
                     <SelectItem key={option.value} value={option.value}>
-                      {translateTreatmentType(option.value)}
+                      {option.value.split(/[،,]/).map((x) => translateTreatmentType(x.trim())).join("، ")}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -2410,7 +2496,7 @@ export default function PatientDetails() {
                 <SelectContent>
                   {optionsFor(editPaymentTreatmentType).map((option) => (
                     <SelectItem key={option.value} value={option.value}>
-                      {translateTreatmentType(option.value)}
+                      {option.value.split(/[،,]/).map((x) => translateTreatmentType(x.trim())).join("، ")}
                     </SelectItem>
                   ))}
                 </SelectContent>

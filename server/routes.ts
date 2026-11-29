@@ -166,9 +166,10 @@ import { computeActiveReminders, getReminderSnapshot } from "./followups/service
 import { logAudit } from "./accounting/ledger";
 import { auditableUser, userAuditDiff } from "./system_user_audit";
 import { registerPaymentCorrectionRoutes } from "./payments/correction_routes";
+import { paymentCountsOnCase, isUnattributedPayment, unattributedTotals } from "@shared/payment_case";
 import { registerDailyReviewRoutes } from "./daily_review/routes";
 import {
-  requestPaymentCorrection, applyPaymentCorrectionDirect, diffPaymentPatch,
+  requestPaymentCorrection, applyPaymentCorrectionDirect, diffPaymentPatch, rehomePaymentDirect,
   assertDeviceAttributionCompatible, CorrectionError,
 } from "./payments/correction_store";
 
@@ -2511,11 +2512,16 @@ export async function registerRoutes(
     const canViewThisPatient = ctx.isAdmin || Boolean(branchSessionForView?.permissions?.canViewPatients);
     if (!canViewThisPatient) return res.status(403).json({ message: "ليس لديك صلاحية عرض المرضى" });
 
-    const [payments, documents, visits] = await Promise.all([
+    const [payments, documents, visits, ownCases] = await Promise.all([
       storage.getPaymentsByPatientId(id),
       storage.getDocumentsByPatientId(id),
-      storage.getVisitsByPatientId(id)
+      storage.getVisitsByPatientId(id),
+      storage.getCasesByPatientId(id),
     ]);
+    //  ══ **«بلا قسم»** (§4.hh): دفعةٌ لا تعدّها أيُّ بطاقة (بلا قسم، أو على قسم مريضٍ آخر) — تُوسَم صفّاً صفّاً ويُقال مجموعُها،
+    //  فلا تظهر في سجلّ قسمٍ لا تعدّها بطاقتُه، ويرى الملفُّ تحذيراً قرب البطاقات. قاعدةٌ واحدة (`shared/payment_case.ts`).
+    const ownCaseIds = ownCases.map((c) => c.id);
+    const unattributed = unattributedTotals(payments, ownCaseIds);
 
     //  ══ وصفٌ أغنى لدفعات الأجهزة — بلا مسّ `payment.notes` المخزَّن
     //  (المرحلة السابعة) ══════════════════════════════════════════════════
@@ -2557,6 +2563,7 @@ export async function registerRoutes(
         //  `canViewPayments` (الفحصُ أدناه)، فلا يفتحان باباً جديداً.
         deviceSequence: ep ? ep.sequenceNumber : null,
         deviceRequestedItem: ep ? ep.requestedItem : null,
+        unattributed: isUnattributedPayment(p, ownCaseIds),
       };
     });
 
@@ -2608,7 +2615,7 @@ export async function registerRoutes(
       phoneSharedWith,
       phoneSharedBy,
       ...(canViewPaymentsForThisPatient
-        ? { payments: paymentsWithDisplay }
+        ? { payments: paymentsWithDisplay, unattributedPaid: unattributed.amount, unattributedPaymentsCount: unattributed.count }
         //  ══ ملخّصُ جلساتٍ غيرُ ماليّ — راجع تعليق `summarizePaymentSessions`
         //  أعلاه ═════════════════════════════════════════════════════════
         : { paymentSessionsSummary: summarizePaymentSessions(payments) }),
@@ -2703,7 +2710,8 @@ export async function registerRoutes(
       if (!canViewPayments) {
         return { ...c, visitCount: caseVisits.length };
       }
-      const casePayments = payments.filter((p: any) => p.caseId === c.id);
+      //  **قاعدةُ البطاقة** (`paymentCountsOnCase` — §4.hh): ما يشير إليه `case_id` وحده؛ و«بلا قسم» خارجَ كلّ بطاقة يقوله `unattributedPaid`.
+      const casePayments = payments.filter((p: any) => paymentCountsOnCase(p, c.id));
       const paid = casePayments.reduce((s: number, p: any) => s + (p.amount || 0), 0);
       return {
         ...c,
@@ -5168,6 +5176,8 @@ export async function registerRoutes(
     }
 
     const id = Number(req.params.id);
+    //  معرّفٌ ليس رقماً كان يصل استعلاماً يرمي خارجَ أيّ `try` — رفضٌ بلا ردّ (§4.hh).
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "دفعة غير صالحة" });
     const sessionInfo = (req.session as any).branchSession;
     const userId = sessionInfo?.userId ?? null;
     const userName = sessionInfo?.displayName ?? null;
@@ -5205,7 +5215,30 @@ export async function registerRoutes(
       return res.status(202).json({ status: "pending", request: result.request });
     } catch (err: any) {
       if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message });
-      throw err;
+      //  **ولا `throw err`** (§4.hh): رفضٌ غيرُ ملتقَط في Express 4 لا يُردّ عليه. والكاتبان معاملةٌ واحدة ترتدّ كلُّها.
+      console.error("[payments] فشلٌ غيرُ متوقَّع في حذف الدفعة:", err);
+      return res.status(500).json({ message: "تعذّر حذف الدفعة — لم يُحذف شيء. أعد المحاولة، وإن تكرّر فأبلغ المسؤول." });
+    }
+  });
+
+  // ══ «انسبها إلى قسمها» — للمسؤول العامّ وحده (§4.hh) ═══════════════════════
+  //  دفعةٌ «بلا قسم» (لا تعدّها أيُّ بطاقة) صحيحةُ المبلغ: لا تحتاج تصحيحاً لتعود إلى قسمها. والكتابةُ في `rehomePaymentDirect`
+  //  بأقفال التصحيح وقيده وخطط أقساطه؛ وغيرُ المسؤول لا يصلها (والتصحيحُ المعتمَد يعيد نسبتها أيضاً).
+  app.post("/api/payments/:id/rehome", isAuthenticated, async (req, res) => {
+    const s = (req.session as any)?.branchSession;
+    if (!s?.isAdmin) return res.status(403).json({ message: "إعادةُ نسبة الدفعة إلى قسمها للمسؤول العام وحده" });
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "دفعة غير صالحة" });
+    if (!(await refundPaymentGuard(id, res))) return;
+    try {
+      const out = await rehomePaymentDirect({
+        paymentId: id, actor: { userId: s.userId ?? null, userName: s.displayName ?? null, role: s.role ?? null },
+      });
+      return res.json(out);
+    } catch (err: any) {
+      if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message });
+      console.error("[payments] فشلٌ غيرُ متوقَّع في إعادة نسبة الدفعة:", err);
+      return res.status(500).json({ message: "تعذّرت إعادةُ نسبة الدفعة — لم يتغيّر شيء. أعد المحاولة." });
     }
   });
 
@@ -5278,6 +5311,7 @@ export async function registerRoutes(
     const userName = branchSession?.displayName ?? null;
 
     const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "دفعة غير صالحة" });
     // Branch isolation — same guard as /session-info: a branch-A user must not
     // edit (or retag, which restructures cases) another branch's payments.
     const allowedBranches = accessibleBranchesFor(req);
