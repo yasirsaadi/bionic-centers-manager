@@ -244,16 +244,49 @@ export function notifyCancelRequest(ex: Executor | null | undefined, p: {
   });
 }
 
+/**
+ * **طلبُ تصحيح دفعة ينتظر قرارَ المسؤول** — داخل معاملة الطلب. والنصُّ يقول ما يحتاجه القرار (طلبُ المالك ٢٠٢٦-١١-٢٩، §4.hh): المريضُ
+ * ورمزُه والفرع، ومَن طلب، **وما تغيّر قبل ← بعد** (`paymentCorrectionChangeLines` — المبلغُ بأرقامٍ إنكليزية) أو ما يُحذف، والسبب.
+ */
 export function notifyPaymentCorrection(ex: Executor | null | undefined, p: {
   patientId: number; branchId: number | null; kind: string; reason?: string | null; actorName?: string | null;
-  actorUserId?: number | null;
+  actorUserId?: number | null; changes?: readonly string[]; requestId?: number | null;
 }) {
   return safe(ex, async () => {
     const c = await ctx(ex, p.patientId, p.branchId);
     await enqueueStaffEvent(ex, {
       event: "payment_correction_pending", excludeUserId: p.actorUserId ?? null,
-      text: `💳 طلب ${p.kind} دفعة ينتظر قرارك: ${c.who}${c.branch}${p.actorName ? ` — من ${p.actorName}` : ""}${p.reason ? `\nالسبب: ${p.reason}` : ""}`,
+      text: [
+        `💳 طلب ${p.kind} دفعة ينتظر قرارك${p.requestId ? ` (#${p.requestId})` : ""}`,
+        `المريض: ${c.who}${c.branch}`,
+        p.actorName ? `الطالب: ${p.actorName}` : "",
+        ...(p.changes ?? []),
+        p.reason ? `السبب: ${p.reason}` : "",
+      ].filter(Boolean).join("\n"),
       linkPath: "/payment-corrections",
+    });
+  });
+}
+
+/** **قرارُ المسؤول على طلب تصحيح الدفعة** (§4.hh) — لطالبه وحده: المريضُ وما طلبه قبل ← بعد، وملاحظةُ المسؤول أو سببُ الرفض. */
+export function notifyPaymentCorrectionDecided(ex: Executor | null | undefined, p: {
+  requesterUserId: number; approved: boolean; patientId: number; branchId: number | null; kind: string;
+  changes?: readonly string[]; note?: string | null; requestId: number;
+}) {
+  return safe(ex, async () => {
+    const c = await ctx(ex, p.patientId, p.branchId);
+    const what = p.kind === "حذف" ? "لحذف" : "لتعديل";
+    await enqueueStaffEvent(ex, {
+      event: "payment_correction_decided", targetUserIds: [p.requesterUserId],
+      text: [
+        p.approved
+          ? `✅ اعتُمد طلبُك ${what} دفعة (#${p.requestId}) — وطُبّق على الدفعة`
+          : `❌ رُفض طلبُك ${what} دفعة (#${p.requestId}) — لم تتغيّر الدفعة`,
+        `المريض: ${c.who}${c.branch}`,
+        ...(p.changes ?? []),
+        p.note ? (p.approved ? `ملاحظة المسؤول: ${p.note}` : `السبب: ${p.note}`) : "",
+      ].filter(Boolean).join("\n"),
+      linkPath: `/patients/${p.patientId}`,
     });
   });
 }

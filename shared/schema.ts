@@ -2096,6 +2096,8 @@ export const systemUsers = pgTable("system_users", {
   /** «طلب سحب من القاصات» (ترحيل ١٨٩، §4.fy) — يطلب السحبَ من قاصة المواد أو قاصة الرواتب والإيجار، ولا يُنفَّذ حتى يعتمده المسؤول. لا يمنحه دور. */
   canRequestReserveWithdrawal: boolean("can_request_reserve_withdrawal").notNull().default(false),
   canRequestRefund: boolean("can_request_refund").notNull().default(false),
+  /** «طلب تصحيح المدفوعات (بموافقة المسؤول)» (ترحيل ٢٠٦، §4.hh) — حاملُه يعدّل الدفعةَ أو يحذفها وكلُّ ما يغيّره طلبٌ يعتمده المسؤول. لا يمنحه دور. */
+  canRequestPaymentCorrection: boolean("can_request_payment_correction").notNull().default(false),
   // Which specialties this doctor may sign for: a subset of
   // ["prosthetic","medical_support","physiotherapy"]. Empty = may sign nothing,
   // so granting the flag without a specialty is a no-op by design.

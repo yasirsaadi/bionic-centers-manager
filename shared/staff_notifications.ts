@@ -1,4 +1,5 @@
-// **أنواعُ تنبيهات الموظّفين** (§4.by) — أربعةَ عشرَ نوعاً (الرابعَ عشرَ «كلُّ مبلغٍ يدخل» للمسؤول وحده)، وأنواعُ العلاج الطبيعي (§4.cm)، و«طلبُ تصحيح صرف» (§4.ce). وثلاثةٌ عرضها المساعدُ ثمّ أُسقطت لأنها لا تقع اليوم:
+// **أنواعُ تنبيهات الموظّفين** (§4.by) — أربعةَ عشرَ نوعاً (الرابعَ عشرَ «كلُّ مبلغٍ يدخل» للمسؤول وحده)، وأنواعُ العلاج الطبيعي (§4.cm)، و«طلبُ تصحيح صرف» (§4.ce)،
+// و«قرارُ طلب تصحيح الدفعة» لطالبه (§4.hh) — فهي سبعةٌ وثلاثون. وثلاثةٌ عرضها المساعدُ ثمّ أُسقطت لأنها لا تقع اليوم:
 // «خصمٌ ينتظر الاعتماد» و«خصمٌ قُرِّر» (الطلبُ يُعتمَد في حفظه نفسِه — `applyDiscountImmediatelyTx`)، و«مبلغٌ أُعيد للتصحيح»
 // (`pending_service_charges` تاريخٌ لا مسار).
 // — مصدرٌ واحد يقرؤه الخادمُ ولوحةُ المسؤول.
@@ -30,6 +31,8 @@ export const STAFF_EVENTS: readonly StaffEventDef[] = [
   { key: "installment_due", label: "قسطٌ مستحقّ غداً أو اليوم — المريض والمبلغ والموعد", group: "الاستقبال ومدير الفرع", scope: "branch" },
   { key: "payment_received", label: "كلّ مبلغ يدخل أيّ فرع — المبلغ والمريض والقسم والفرع", group: "المسؤول", scope: "global" },
   { key: "payment_correction_pending", label: "طلب تصحيح دفعة ينتظر القرار", group: "المسؤول", scope: "global" },
+  //  §4.hh (ترحيل ٢٠٦) — قرارُ المسؤول على طلب تصحيح الدفعة: لطالبه وحده بما تغيّر قبل ← بعد.
+  { key: "payment_correction_decided", label: "طلبُه لتصحيح دفعة اعتُمد أو رُفض", group: "الاستقبال ومدير الفرع", scope: "targeted" },
   //  طلبُ تصحيح مصروفٍ أو سطرِ دفتر (§4.ce التكملة) — كان يظهر في الدفتر وحده فلا يعرف به المالكُ إلّا إن فتحه.
   { key: "money_correction_pending", label: "طلب تصحيح صرف أو سطر في دفتر القاصة ينتظر القرار", group: "المسؤول", scope: "global" },
   //  طلبُ سحبٍ من قاصة المواد أو قاصة الرواتب والإيجار (§4.fy) — للمسؤول؛ وقرارُه لطالبه وحده.
@@ -108,7 +111,8 @@ const ADMIN_ONLY_EVENTS = ["payment_received", "payment_correction_pending", "mo
 //  قرارُ طلب السحب (§4.fy) — لمَن يكتب دفترَ القاصة (المحاسبُ ومديرُ الفرع)، وهو وحده يطلب.
 const CASH_BOOK_EVENTS = ["reserve_withdrawal_decided", "hospital_delivery_decided"];
 //  قرارُ طلب الاسترجاع (§4.fz) — لمن يقف أمام المريض (الاستقبالُ ومديرُ الفرع والمحاسب)؛ وحاملُ المفتاح يصله ولو كان دورُه غيرَها.
-const REFUND_EVENTS = ["refund_request_decided"];
+//  وقرارُ طلب تصحيح الدفعة (§4.hh) كذلك — الطالبون هم الاستقبالُ ومديرُ الفرع والمحاسب.
+const REFUND_EVENTS = ["refund_request_decided", "payment_correction_decided"];
 
 /**
  * **أنواعٌ موجَّهةٌ لصاحب طلبٍ قدّمه** — تصله ولو تغيّر دورُه بعد الطلب (مراجعةُ Codex على #698): الطلبُ قُدّم بحقّ، والقرارُ جوابُه.
@@ -116,6 +120,8 @@ const REFUND_EVENTS = ["refund_request_decided"];
  * والأهليّةُ بالدور تبقى لما يُعرض في «تنبيهات الموظفين».
  */
 export const REQUESTER_REPLY_EVENTS: readonly string[] = ["reserve_withdrawal_decided", "refund_request_decided", "hospital_delivery_decided",
+  //  §4.hh — قرارُ طلب تصحيح الدفعة لطالبه.
+  "payment_correction_decided",
   //  «خطّتُه اعتُمدت» لكاتبها — وكاتبُ خطّة Opus هو الفاحص، وقد يكون طبيباً باختصاص العلاج الطبيعي لا أخصائيّاً (§4.ha).
   "physio_exam_red_flag_decided", "physio_opus_questions", "physio_plan_decided",
   //  §4.hc — قرارُ طلب البديل لصاحبه وللمُسنَد وللبديل.

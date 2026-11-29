@@ -90,13 +90,15 @@ import {
   X,
   HelpCircle,
   AlertTriangle,
-  Link2
+  Link2,
+  Hourglass
 } from "lucide-react";
 import { PaymentModal } from "@/components/PaymentModal";
 import { PatientRefundsBar } from "@/components/PatientRefund";
 import { deviceOrdinalLabel } from "@shared/device_label";
 import { UNATTRIBUTED_CASE_LABEL, unattributedPaymentsWarning, paymentCountsOnCase } from "@shared/payment_case";
-import { formatMoney } from "@shared/digits";
+import { formatMoney, sameText } from "@shared/digits";
+import { paymentEditMode, paymentDeleteMode } from "@shared/payment_correction_access";
 import { VisitModal } from "@/components/VisitModal";
 import { EditVisitModal } from "@/components/EditVisitModal";
 import { PatientServiceLauncher } from "@/components/PatientServiceLauncher";
@@ -215,6 +217,12 @@ export default function PatientDetails() {
   // expose the buttons.
   //  «تعديل تاريخ الإضافة» بمفتاح «تعديل مرضى» لا بالدور (قرارُ المالك ٢٠٢٦-٠٩-٣٠) — كالخادم.
   const mayEditCreatedAt = isAdmin || Boolean(permissions.canEditPatients);
+  //  ══ **مَن يعدّل الدفعة وكيف** (§4.hh — `shared/payment_correction_access.ts`) — قاعدةُ الخادم نفسُها ══
+  //  المسؤولُ مباشرةً · «تعديل المدفوعات» كما كان · و«طلب تصحيح المدفوعات» ⟵ كلُّ ما يغيّره طلبٌ يعتمده المسؤول.
+  const paymentEdit = paymentEditMode({ isAdmin, permissions });
+  const paymentDelete = paymentDeleteMode({ isAdmin, permissions });
+  const paymentRequestsAll = paymentEdit === "request_all";
+  const hasPaymentActions = Boolean(paymentEdit || paymentDelete);
   const { data: patient, isLoading } = usePatient(Number(id));
   //  **عمودُ «الجهاز» في جدول الدفعات يظهر لمريض الأجهزة وحده** — مريضُ
   //  العلاج الطبيعي لا حلقاتِ أجهزةٍ له، فعمودٌ كلُّه شرطاتٌ ضجيجٌ لا خبر.
@@ -560,14 +568,20 @@ export default function PatientDetails() {
         body: JSON.stringify({ sessionCount: data.sessionCount, paymentTreatmentType: data.paymentTreatmentType }),
         credentials: "include",
       });
-      if (!res.ok) throw new Error(t.patientDetails.failedToUpdateSession);
-      return res.json();
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({} as any));
+        throw new Error(err?.message || t.patientDetails.failedToUpdateSession);
+      }
+      return { pending: res.status === 202 };
     },
-    onSuccess: () => {
+    onSuccess: ({ pending }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/patients/:id", Number(id)] });
       queryClient.invalidateQueries({ queryKey: ["/api/patients"] });
       setEditingPaymentSession(null);
-    }
+      //  «طلب تصحيح المدفوعات» (§4.hh): عددُ الجلسات طلبٌ لا تعديل — لا يوهم بأنه تغيّر.
+      if (pending) toast({ title: "أُرسل طلبُ التصحيح", description: "أُرسل تعديلُ عدد الجلسات إلى المسؤول العام للاعتماد — لم تتغيّر الدفعة بعد" });
+    },
+    onError: (error: any) => toast({ title: "خطأ", description: error.message, variant: "destructive" }),
   });
 
   const openEditPaymentSession = (payment: { id: number, sessionCount: number | null, paymentTreatmentType: string | null }) => {
@@ -606,6 +620,9 @@ export default function PatientDetails() {
     onSuccess: ({ pending }) => {
       setEditingPayment(null);
       if (pending) {
+        //  لم يتغيّر المال — وتغيّر وسمُ الصفّ («بانتظار اعتماد المسؤول»، §4.hh) وقائمةُ «طلباتي»: هذان وحدهما يُجلبان.
+        queryClient.invalidateQueries({ queryKey: ["/api/patients/:id", Number(id)] });
+        queryClient.invalidateQueries({ queryKey: ["/api/payment-corrections/mine"] });
         toast({
           title: "أُرسل طلبُ التصحيح",
           description: "أُرسل تصحيحُ الدفعة إلى المسؤول العام للاعتماد — لم تتغيّر الدفعة بعد",
@@ -678,6 +695,18 @@ export default function PatientDetails() {
     }
     return false;
   })();
+  //  **وفي «طلب تصحيح المدفوعات» كلُّ تغييرٍ طلب** (§4.hh): الملاحظةُ وعددُ الجلسات أيضاً — فالسببُ يُطلب لأيّ تغيير، وبلا تغييرٍ لا يُرسَل شيء.
+  const paymentEditChangesAnything = (() => {
+    if (!editingPayment) return false;
+    if (paymentEditTouchesProtected) return true;
+    if (!sameText(editPaymentNotes.trim() || null, (editingPayment.notes ?? "").trim() || null)) return true;
+    if (patient?.isPhysiotherapy) {
+      const n = editPaymentSessionCount.trim() === "" ? null : Number(toEnglishDigits(editPaymentSessionCount));
+      if ((Number.isNaN(n as number) ? null : n) !== (editingPayment.sessionCount ?? null)) return true;
+    }
+    return false;
+  })();
+  const paymentEditNeedsReason = paymentRequestsAll ? paymentEditChangesAnything : paymentEditTouchesProtected;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1721,7 +1750,7 @@ export default function PatientDetails() {
                         <th className="border border-slate-300 px-3 py-2 text-center font-bold text-slate-700">{t.patientDetails.sessionCount}</th>
                       )}
                       <th className="border border-slate-300 px-3 py-2 text-center font-bold text-slate-700">{t.patientDetails.notes}</th>
-                      {(permissions.canEditPayments || permissions.canDeletePayments) && <th className="border border-slate-300 px-3 py-2 text-center font-bold text-slate-700">{t.common.actions}</th>}
+                      {hasPaymentActions && <th className="border border-slate-300 px-3 py-2 text-center font-bold text-slate-700">{t.common.actions}</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -1744,7 +1773,7 @@ export default function PatientDetails() {
                         <td className="border border-slate-300 px-3 py-2 text-center text-slate-600">
                           {r.serviceType === "prosthetic" ? "طرف صناعي" : "مسند"} مُهدى — لم يُقبض مبلغ
                         </td>
-                        {(permissions.canEditPayments || permissions.canDeletePayments) && <td className="border border-slate-300 px-3 py-2" />}
+                        {hasPaymentActions && <td className="border border-slate-300 px-3 py-2" />}
                       </tr>
                     ))}
                     {(() => {
@@ -1753,7 +1782,7 @@ export default function PatientDetails() {
                       //  ظاهرةٌ في كلّ قسمٍ وفي «الكل» فلا تختفي، ولا تُقرأ داخل قسمٍ لا يحسبها.
                       const attributedRows = (casePayments ?? []).filter((p: any) => !p.unattributed);
                       const unattributedRows = (allPayments ?? []).filter((p: any) => p.unattributed);
-                      const colSpanAll = (isAdmin ? (patient.isPhysiotherapy ? 6 : 4) : (patient.isPhysiotherapy ? 5 : 3))
+                      const colSpanAll = (patient.isPhysiotherapy ? 5 : 3) + (hasPaymentActions ? 1 : 0)
                         + (hasDeviceService ? 1 : 0);
                       const renderPaymentRow = (payment: any) => (
                         <tr key={payment.id} className={payment.unattributed ? "bg-amber-50/60 hover:bg-amber-50" : "hover:bg-slate-50"}
@@ -1763,6 +1792,15 @@ export default function PatientDetails() {
                             {payment.amount < 0 && <span className="block text-[11px] font-semibold">استرجاع</span>}
                             {(payment as any).isFreeSessions && (
                               <Badge variant="secondary" className="mr-1 text-xs" data-testid={`badge-free-session-${payment.id}`}>{t.modals.freeSessions}</Badge>
+                            )}
+                            {/*  **«بانتظار اعتماد المسؤول»** (§4.hh) — على الدفعة طلبُ تصحيحٍ لم يُقرَّر: لم يتغيّر شيءٌ فيها بعد. */}
+                            {payment.pendingCorrection && (
+                              <span className="mt-1 flex items-center justify-center gap-1 text-[11px] font-semibold text-amber-700"
+                                title={`طلب ${payment.pendingCorrection.action === "delete" ? "حذف" : "تعديل"} #${payment.pendingCorrection.requestId}${payment.pendingCorrection.requestedByName ? ` من ${payment.pendingCorrection.requestedByName}` : ""}`}
+                                data-testid={`badge-pending-correction-${payment.id}`}>
+                                <Hourglass className="w-3 h-3 shrink-0" />
+                                {payment.pendingCorrection.action === "delete" ? "طلبُ حذفٍ بانتظار اعتماد المسؤول" : "بانتظار اعتماد المسؤول"}
+                              </span>
                             )}
                           </td>
                           <td className="border border-slate-300 px-3 py-2 text-center text-slate-600">
@@ -1792,7 +1830,7 @@ export default function PatientDetails() {
                             </td>
                           )}
                           <td className="border border-slate-300 px-3 py-2 text-center text-slate-600" dir="auto" style={{ unicodeBidi: "plaintext" }}>{(payment as any).displayDescription || payment.notes || "-"}</td>
-                          {(permissions.canEditPayments || permissions.canDeletePayments) && (
+                          {hasPaymentActions && (
                             <td className="border border-slate-300 px-3 py-2 text-center">
                               {payment.amount < 0 && /^سند \d+/.test(payment.notes ?? "") ? (
                                 <span className="text-[11px] text-slate-400" title="دفعةُ استرجاعٍ بسندها — لا تُعدَّل ولا تُحذف">—</span>
@@ -1813,24 +1851,28 @@ export default function PatientDetails() {
                                   <Link2 className="w-4 h-4" />
                                 </Button>
                                 )}
-                                {permissions.canEditPayments && (
+                                {/*  و«طلب تصحيح المدفوعات» لا يقدّم طلباً ثانياً على دفعةٍ معلَّقة (الخادمُ يردّه ٤٠٩ بنصّه) — فالزرّان معطَّلان بسببهما. */}
+                                {paymentEdit && (
                                 <Button 
                                   variant="ghost" 
                                   size="icon" 
                                   className="text-blue-500 hover:text-blue-700 hover:bg-blue-50"
                                   onClick={() => openEditPayment({ id: payment.id, amount: payment.amount, notes: payment.notes, sessionCount: payment.sessionCount, paymentTreatmentType: payment.paymentTreatmentType, date: payment.date ? String(payment.date) : null, isFreeSessions: (payment as any).isFreeSessions })}
+                                  disabled={paymentRequestsAll && Boolean(payment.pendingCorrection)}
+                                  title={paymentRequestsAll && payment.pendingCorrection ? "على هذه الدفعة طلبٌ ينتظر اعتماد المسؤول — لا يُقدَّم طلبٌ ثانٍ حتى يُعتمد أو يُرفض" : undefined}
                                   data-testid={`button-edit-payment-${payment.id}`}
                                 >
                                   <Pencil className="w-4 h-4" />
                                 </Button>
                                 )}
-                                {permissions.canDeletePayments && (
+                                {paymentDelete && (
                                 <Button
                                   variant="ghost"
                                   size="icon"
                                   className="text-red-500 hover:text-red-700 hover:bg-red-50"
                                   onClick={() => { setDeletePaymentReason(""); setDeletingPayment({ id: payment.id }); }}
-                                  disabled={isDeletingPayment}
+                                  disabled={isDeletingPayment || (paymentRequestsAll && Boolean(payment.pendingCorrection))}
+                                  title={paymentRequestsAll && payment.pendingCorrection ? "على هذه الدفعة طلبٌ ينتظر اعتماد المسؤول — لا يُقدَّم طلبٌ ثانٍ حتى يُعتمد أو يُرفض" : undefined}
                                   data-testid={`button-delete-payment-${payment.id}`}
                                 >
                                   <Trash2 className="w-4 h-4" />
@@ -2445,7 +2487,15 @@ export default function PatientDetails() {
             <DialogTitle className="font-display text-xl text-primary">{t.patientDetails.editPayment}</DialogTitle>
           </DialogHeader>
           <div className="space-y-6 mt-4">
-            {permissions.canEditPayments && (
+            {/*  «طلب تصحيح المدفوعات» (§4.hh): يعدّل كالمسؤول، وكلُّ ما يغيّره طلبٌ — يُقال قبل أن يكتب. */}
+            {paymentRequestsAll && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900"
+                data-testid="text-payment-request-only">
+                <Hourglass className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>كلُّ ما تغيّره هنا يُرسَل طلباً إلى المسؤول العام — ولا تتغيّر الدفعة حتى يعتمده.</span>
+              </div>
+            )}
+            {paymentEdit && (
               <div className="space-y-2">
                 <label className="text-sm font-medium flex items-center gap-2">
                   <Calendar className="w-4 h-4" />
@@ -2458,7 +2508,7 @@ export default function PatientDetails() {
                 />
               </div>
             )}
-            {(isAdmin || permissions.canApproveDiscount) && patient.isPhysiotherapy && (
+            {(isAdmin || permissions.canApproveDiscount || paymentRequestsAll) && patient.isPhysiotherapy && (
               <div className="flex items-center gap-3 p-3 rounded-lg border border-dashed border-primary/30 bg-primary/5">
                 <Checkbox 
                   id="editFreeSessions"
@@ -2528,14 +2578,14 @@ export default function PatientDetails() {
             {/* سببُ التصحيح — يظهر ويُلزَم فقط حين يمسّ الحفظُ حقلاً محمياً
                 فعلاً (تحكّمُ تصحيح الدفعات، القسم ب). تعديلٌ للملاحظات أو
                 عدد الجلسات وحدهما يبقى فورياً بلا هذا الحقل إطلاقاً. */}
-            {paymentEditTouchesProtected && (
+            {paymentEditNeedsReason && (
               <div className="space-y-2 rounded-lg border border-dashed border-amber-400/60 bg-amber-50 p-3">
                 <label className="text-sm font-medium flex items-center gap-1">
                   سبب التصحيح <span className="text-red-500">*</span>
                 </label>
                 <Textarea
                   className="text-right bg-white"
-                  placeholder="اكتب سبب تصحيح المبلغ/التاريخ/نوع العلاج/الجلسات المجانية"
+                  placeholder={paymentRequestsAll ? "اكتب سبب التصحيح — يقرؤه المسؤول قبل أن يعتمده" : "اكتب سبب تصحيح المبلغ/التاريخ/نوع العلاج/الجلسات المجانية"}
                   value={editPaymentReason}
                   onChange={(e) => setEditPaymentReason(e.target.value)}
                   data-testid="input-edit-payment-reason"
@@ -2543,7 +2593,9 @@ export default function PatientDetails() {
                 <p className="text-xs text-muted-foreground">
                   {isAdmin
                     ? "تعديلٌ لبياناتٍ محمية — سيُطبَّق مباشرةً بصفتك المسؤول العام."
-                    : "تعديلٌ لبياناتٍ محمية — سيُرسَل طلبُ تصحيحٍ إلى المسؤول العام للاعتماد، ولن تتغيّر الدفعة قبل ذلك."}
+                    : paymentRequestsAll
+                      ? "سيُرسَل طلبُ تصحيحٍ إلى المسؤول العام للاعتماد، ولن تتغيّر الدفعة قبل ذلك."
+                      : "تعديلٌ لبياناتٍ محمية — سيُرسَل طلبُ تصحيحٍ إلى المسؤول العام للاعتماد، ولن تتغيّر الدفعة قبل ذلك."}
                 </p>
               </div>
             )}
@@ -2567,17 +2619,18 @@ export default function PatientDetails() {
                     // من مجّانيّ إلى غير مجّانيّ صامتاً (متابعةُ تحكّم
                     // تصحيح الدفعات، القسم ج، 2026-08-29).
                     isFreeSessions: editPaymentFreeSessions,
-                    reason: paymentEditTouchesProtected ? editPaymentReason : undefined,
+                    reason: paymentEditNeedsReason ? editPaymentReason : undefined,
                   } as any);
                 }
               }}
               disabled={
                 updatePaymentFull.isPending || !editPaymentAmount
-                || (paymentEditTouchesProtected && !editPaymentReason.trim())
+                || (paymentEditNeedsReason && !editPaymentReason.trim())
+                || (paymentRequestsAll && !paymentEditChangesAnything)
               }
               data-testid="button-save-payment-edit"
             >
-              {updatePaymentFull.isPending ? t.patientDetails.saving : t.patientDetails.saveChanges}
+              {updatePaymentFull.isPending ? t.patientDetails.saving : paymentRequestsAll ? "إرسال طلب التصحيح" : t.patientDetails.saveChanges}
             </Button>
           </DialogFooter>
         </DialogContent>

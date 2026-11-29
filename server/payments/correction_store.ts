@@ -17,6 +17,11 @@
 // **طالبٌ لا معتمِدٌ نهائيّ أبداً**: لا اعتماد ولا رفض إلا للمسؤول العام،
 // من `server/payments/correction_routes.ts`.
 //
+// ══ «طلب تصحيح المدفوعات (بموافقة المسؤول)» — كلُّ الحقول طلب (ترحيل ٢٠٦، §4.hh) ══════════════════
+// حاملُ المفتاح بلا «تعديل المدفوعات» (`paymentEditMode` ⟵ `request_all` في `shared/payment_correction_access.ts`) يعدّل
+// كما يعدّل المسؤول — **وكلُّ ما يغيّره طلبٌ** (`requestPaymentCorrection(…, { allFields: true })`): الملاحظةُ وعددُ الجلسات
+// أيضاً، فلا يُطبَّق شيءٌ قبل الاعتماد. والاعتمادُ يمرّ من الكاتب الواحد نفسِه. ومَن يحمل «تعديل المدفوعات» كما كان.
+//
 // ══ الكاتبُ الواحد ═══════════════════════════════════════════════════════
 // `applyCorrectionWriteTx` هي **الكتابةُ الوحيدة** على صفّ الدفعة تحت هذا
 // المسار — ينادِيها البابان: التصحيحُ المباشر للمسؤول، واعتمادُ طلبٍ
@@ -41,7 +46,8 @@
 // القيدَ والدفعةَ وحالةَ الطلب معاً — لا خطأً يُبتلع بصمت. `storage`
 // تحتفظ بسلوكها التاريخيّ (أطلِق وانسَ) لكلّ مُستدعٍ آخر لا يمرّر `tx`.
 
-import { notifyPaymentCorrection } from "../staff_telegram/notify";
+import { notifyPaymentCorrection, notifyPaymentCorrectionDecided } from "../staff_telegram/notify";
+import { paymentCorrectionChangeLines } from "@shared/payment_correction_access";
 import { db } from "../db";
 import { payments, financialCorrectionRequests, patients, branches } from "@shared/schema";
 import type { Payment } from "@shared/schema";
@@ -188,7 +194,7 @@ export function diffPaymentPatch(before: Payment, raw: RawPaymentPatch): {
   if (raw.sessionCount !== undefined) {
     const next = raw.sessionCount === null || raw.sessionCount === ""
       ? null
-      : Number(raw.sessionCount);
+      : Number(typeof raw.sessionCount === "string" ? toEnglishDigits(raw.sessionCount) : raw.sessionCount);
     const cur = before.sessionCount ?? null;
     const normalizedNext = next === null || Number.isNaN(next) ? null : next;
     if (normalizedNext !== cur) changed.sessionCount = normalizedNext;
@@ -369,9 +375,13 @@ async function applyCorrectionWriteTx(tx: any, params: {
   }
   //  ── (٣ب) **وإلى قسمها إن كانت بلا قسم** (§4.hh): وإلّا تحرّك بتصحيحها كلُّ موضعٍ إلّا بطاقةَ القسم. قبل القيد الجديد، فحسابُ
   //  إيراده يتبع قسمَها (`resolvePaymentRevenueCode` يقرأ القسمَ من الصفّ الآن).
-  const rehome = await rehomePaymentCaseTx(tx, before.id, {
-    actorUserId: params.reversedBy, actorName: params.actorName ?? null, why: "تصحيح الدفعة",
-  });
+  //  **وتعديلُ الملاحظة أو عدد الجلسات وحده لا يعيد النسبة** (طلبٌ معتمَد من «طلب تصحيح المدفوعات» — §4.hh التكملة): لا مالَ تغيّر
+  //  ولا قيدَ يُعاد، فنسبةٌ جديدة بلا قيدٍ جديد تترك حسابَ الإيراد على غير قسمه. («انسبها إلى قسمها» بابُ ذلك.)
+  const rehome = touchesJournal
+    ? await rehomePaymentCaseTx(tx, before.id, {
+      actorUserId: params.reversedBy, actorName: params.actorName ?? null, why: "تصحيح الدفعة",
+    })
+    : null;
   //  الصفُّ كما هو بعد إعادة الإسناد — قسمُه الحاضر، لا ما التقطه `returning()` قبلها.
   const [fresh] = await tx.select().from(payments).where(eq(payments.id, before.id));
   const final: Payment = fresh ?? updated;
@@ -437,6 +447,11 @@ export async function requestPaymentCorrection(params: {
   actor: CorrectionActor;
   /** `null` = بلا قيدِ فرع (لا يصل هذا المسار عادةً إلا لغير المسؤول). */
   accessibleBranches: number[] | null;
+  /**
+   * **كلُّ الحقول طلب** (`request_all` — حاملُ «طلب تصحيح المدفوعات» بلا «تعديل المدفوعات»، §4.hh): الملاحظةُ وعددُ الجلسات تدخلان الطلبَ
+   * وحدهما أيضاً، فلا شرطَ حقلٍ محميّ — يكفي أن يتغيّر شيء. وبلاه (المديرُ ومَن يحمل «تعديل المدفوعات») الشرطُ كما كان.
+   */
+  allFields?: boolean;
   tx?: any;
 }): Promise<{ request: any }> {
   const reason = String(params.reason ?? "").trim();
@@ -458,20 +473,32 @@ export async function requestPaymentCorrection(params: {
     if (params.action === "update") {
       const diff = diffPaymentPatch(before, params.rawPatch);
       assertDeviceAttributionCompatible(before, diff.changed);
-      if (!diff.touchesProtected) {
+      if (params.allFields) {
+        if (Object.keys(diff.changed).length === 0) {
+          throw new CorrectionError("لم يتغيّر شيءٌ في الدفعة — لم يُرسَل طلب", 400);
+        }
+      } else if (!diff.touchesProtected) {
         throw new CorrectionError("لا يوجد تغييرٌ في حقلٍ محميّ يستدعي تصحيحاً", 400);
       }
       changed = diff.changed;
     }
 
-    const [dup] = await tx.select({ id: financialCorrectionRequests.id })
+    const [dup] = await tx.select({
+      id: financialCorrectionRequests.id, byName: financialCorrectionRequests.requestedByName,
+    })
       .from(financialCorrectionRequests)
       .where(and(
         eq(financialCorrectionRequests.targetType, "payment"),
         eq(financialCorrectionRequests.targetId, params.paymentId),
         eq(financialCorrectionRequests.status, "pending"),
       ));
-    if (dup) throw new CorrectionError("يوجد طلبُ تصحيحٍ معلَّق لهذه الدفعة بالفعل", 409);
+    //  **طلبٌ معلَّقٌ واحد للدفعة** (فهرسُ ٠٧١ الجزئيّ حارسٌ ثانٍ) — والرسالةُ تقول مَن ينتظر ومتى يُفتح البابُ ثانية.
+    if (dup) {
+      throw new CorrectionError(
+        `على هذه الدفعة طلبُ تصحيحٍ ينتظر اعتمادَ المسؤول (#${dup.id}${dup.byName ? ` من ${dup.byName}` : ""}) — لا يُقدَّم طلبٌ ثانٍ عليها حتى يُعتمد أو يُرفض.`,
+        409,
+      );
+    }
 
     const [inserted] = await tx.insert(financialCorrectionRequests).values({
       targetType: "payment",
@@ -487,11 +514,13 @@ export async function requestPaymentCorrection(params: {
       requestedByName: params.actor.userName,
       requestedRole: params.actor.role,
     }).returning();
-    //  **تنبيهُ المسؤول** (§4.by) — طلبُ تصحيحٍ ينتظر قراره.
+    //  **تنبيهُ المسؤول** (§4.by) — طلبُ تصحيحٍ ينتظر قراره، **بما تغيّر قبل ← بعد** (§4.hh).
     await notifyPaymentCorrection(tx as any, {
       patientId: before.patientId, branchId: before.branchId ?? null,
       kind: params.action === "delete" ? "حذف" : "تعديل", reason,
       actorName: params.actor.userName ?? null, actorUserId: params.actor.userId ?? null,
+      requestId: inserted.id,
+      changes: paymentCorrectionChangeLines(params.action, inserted.beforeSnapshot as any, inserted.requestedPatch as any),
     });
     return { request: inserted };
   };
@@ -624,10 +653,23 @@ export async function approveCorrection(params: {
       notes: `اعتمادُ طلب تصحيحٍ مالي #${reqRow.id} — ${reqRow.reason}${correctionSideNotes(result)}`,
       tx,
     });
+    await notifyDecidedTx(tx, reqRow, true, params.decisionNote ?? null);
 
     return { request: updatedRequest, payment: result.payment };
   };
   return params.tx ? await body(params.tx) : await db.transaction(body);
+}
+
+/** **ردُّ القرار لطالبه** (§4.hh — `payment_correction_decided`) — في معاملة القرار: قرارٌ ارتدّ لا يترك تنبيهاً. وطلبٌ بلا طالبٍ مسجَّل لا يُنبَّه به. */
+async function notifyDecidedTx(tx: any, reqRow: any, approved: boolean, note: string | null): Promise<void> {
+  if (reqRow.requestedBy == null) return;
+  await notifyPaymentCorrectionDecided(tx, {
+    requesterUserId: Number(reqRow.requestedBy), approved, requestId: reqRow.id,
+    patientId: reqRow.patientId, branchId: reqRow.branchId ?? null,
+    kind: reqRow.action === "delete" ? "حذف" : "تعديل",
+    changes: paymentCorrectionChangeLines(reqRow.action, reqRow.beforeSnapshot, reqRow.requestedPatch),
+    note: note && String(note).trim() ? String(note).trim() : null,
+  });
 }
 
 export async function rejectCorrection(params: {
@@ -657,6 +699,7 @@ export async function rejectCorrection(params: {
       ))
       .returning();
     if (!updated) throw new CorrectionError("تغيّرت حالة الطلب", 409);
+    await notifyDecidedTx(tx, reqRow, false, params.decisionNote ?? null);
     return { request: updated };
   };
   return params.tx ? await body(params.tx) : await db.transaction(body);
@@ -750,6 +793,62 @@ export async function listCorrectionRequests(status?: "pending" | "approved" | "
       eq(financialCorrectionRequests.targetType, "payment"),
     ))
     .orderBy(desc(financialCorrectionRequests.requestedAt));
+}
+
+/**
+ * **طلباتي** (§4.hh) — ما قدّمه السائلُ وحده (`requested_by`)، بالإثراء نفسِه الذي يقرؤه المسؤول (المريضُ والفرعُ والدفعةُ الآن)
+ * وبقرار المسؤول وملاحظته. **ولا مرشِّحَ يوسّعها**: الهويّةُ من الجلسة وحدها.
+ */
+export async function listMyCorrectionRequests(userId: number, status?: "pending" | "approved" | "rejected") {
+  const mine = eq(financialCorrectionRequests.requestedBy, userId);
+  return db
+    .select(correctionListSelection())
+    .from(financialCorrectionRequests)
+    .leftJoin(patients, eq(patients.id, financialCorrectionRequests.patientId))
+    .leftJoin(branches, eq(branches.id, financialCorrectionRequests.branchId))
+    .leftJoin(payments, and(
+      eq(payments.id, financialCorrectionRequests.targetId),
+      eq(financialCorrectionRequests.targetType, "payment"),
+    ))
+    .where(status ? and(mine, eq(financialCorrectionRequests.status, status)) : mine)
+    .orderBy(desc(financialCorrectionRequests.requestedAt));
+}
+
+export interface PendingCorrectionMark {
+  requestId: number;
+  action: string;
+  requestedBy: number | null;
+  requestedByName: string | null;
+  requestedAt: string | null;
+}
+
+/**
+ * **«بانتظار اعتماد المسؤول» على صفّ الدفعة** (§4.hh) — الطلبُ المعلَّق لكلّ دفعةٍ من دفعات المريض (واحدٌ لكلّ دفعة بفهرس ٠٧١).
+ * يصل مع الدفعات نفسِها في `GET /api/patients/:id`، فلا يراه إلّا مَن يرى الدفعات.
+ */
+export async function pendingCorrectionsForPatient(patientId: number): Promise<Map<number, PendingCorrectionMark>> {
+  const rows = await db.select({
+    requestId: financialCorrectionRequests.id,
+    targetId: financialCorrectionRequests.targetId,
+    action: financialCorrectionRequests.action,
+    requestedBy: financialCorrectionRequests.requestedBy,
+    requestedByName: financialCorrectionRequests.requestedByName,
+    requestedAt: financialCorrectionRequests.requestedAt,
+  }).from(financialCorrectionRequests)
+    .where(and(
+      eq(financialCorrectionRequests.patientId, patientId),
+      eq(financialCorrectionRequests.targetType, "payment"),
+      eq(financialCorrectionRequests.status, "pending"),
+    ));
+  const out = new Map<number, PendingCorrectionMark>();
+  for (const r of rows) {
+    out.set(Number(r.targetId), {
+      requestId: r.requestId, action: r.action, requestedBy: r.requestedBy ?? null,
+      requestedByName: r.requestedByName ?? null,
+      requestedAt: r.requestedAt ? new Date(r.requestedAt as any).toISOString() : null,
+    });
+  }
+  return out;
 }
 
 export async function countPendingCorrections(): Promise<number> {

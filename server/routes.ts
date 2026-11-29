@@ -165,12 +165,13 @@ import { detectAnomalies, type Anomaly } from "./anomalies/detector";
 import { computeActiveReminders, getReminderSnapshot } from "./followups/service";
 import { logAudit } from "./accounting/ledger";
 import { auditableUser, userAuditDiff } from "./system_user_audit";
-import { registerPaymentCorrectionRoutes } from "./payments/correction_routes";
+import { registerPaymentCorrectionRoutes, enablePaymentCorrectionDecidedNotice } from "./payments/correction_routes";
+import { paymentEditMode, paymentDeleteMode } from "@shared/payment_correction_access";
 import { paymentCountsOnCase, isUnattributedPayment, unattributedTotals } from "@shared/payment_case";
 import { registerDailyReviewRoutes } from "./daily_review/routes";
 import {
   requestPaymentCorrection, applyPaymentCorrectionDirect, diffPaymentPatch, rehomePaymentDirect,
-  assertDeviceAttributionCompatible, CorrectionError,
+  assertDeviceAttributionCompatible, CorrectionError, pendingCorrectionsForPatient,
 } from "./payments/correction_store";
 
 /** نصٌّ غيرُ فارغ أو `null` — والفراغُ لا يُحفَظ كسلسلةٍ فارغة. */
@@ -376,6 +377,8 @@ function buildStoredPermissions(systemUser: SystemUser) {
     canRequestReserveWithdrawal: !isAdminRow && Boolean(systemUser.canRequestReserveWithdrawal),
     //  «طلب استرجاع مبلغ لمريض» (§4.fz) — مفتاحٌ مخزَّن لا يمنحه دور؛ والمسؤولُ يسترجع مباشرةً.
     canRequestRefund: !isAdminRow && Boolean(systemUser.canRequestRefund),
+    //  «طلب تصحيح المدفوعات (بموافقة المسؤول)» (ترحيل ٢٠٦، §4.hh) — مفتاحٌ مخزَّن لا يمنحه دور؛ والمسؤولُ يصحّح مباشرةً فلا يطلب.
+    canRequestPaymentCorrection: !isAdminRow && Boolean(systemUser.canRequestPaymentCorrection),
     //  «ملخص مرضى اليوم» (ترحيل ١٩٧، §4.gy) — مفتاحٌ مخزَّن يشعله المالكُ لموظّفٍ بعينه، لا يمنحه دور؛ والمسؤولُ بسلطته.
     canViewTodaySummary: isAdminRow || Boolean(systemUser.canViewTodaySummary),
     //  «استخدام Bionic AI بلا اعتماد» (ترحيل ٢٠٤، §4.hf) — مفتاحٌ مخزَّن يشعله المالكُ لموظّفٍ بعينه، لا يمنحه دور؛ والمسؤولُ بسلطته.
@@ -1487,7 +1490,7 @@ export async function registerRoutes(
           userData.canApproveDiscount === true || userData.canApproveDiscount === "true";
       }
       // عَلَما العلاج الطبيعي (ترحيل ١٠٤) و«زيارات أقدم من ٣ أيام» (ترحيل ١٨٧) و«طلب سحب من القاصات» (ترحيل ١٨٩) — نفسُ التطبيع.
-      for (const k of ["canSupervisePhysio", "canDryNeedle", "canBackdateVisits", "canRequestReserveWithdrawal", "canRequestRefund", "canViewTodaySummary", "canUseBionicAi"] as const) {
+      for (const k of ["canSupervisePhysio", "canDryNeedle", "canBackdateVisits", "canRequestReserveWithdrawal", "canRequestRefund", "canViewTodaySummary", "canUseBionicAi", "canRequestPaymentCorrection"] as const) {
         if (userData[k] !== undefined) userData[k] = userData[k] === true || userData[k] === "true";
       }
       if (userData.medicalSpecialties !== undefined) {
@@ -1567,6 +1570,9 @@ export async function registerRoutes(
       }
       if (user.canRequestRefund) {
         await enableRefundDecidedNotice(user.id).catch((e) => console.error("[patient-refunds] notice pref failed:", e));
+      }
+      if (user.canRequestPaymentCorrection) {
+        await enablePaymentCorrectionDecidedNotice(user.id).catch((e) => console.error("[payment-corrections] notice pref failed:", e));
       }
 
       res.json({ ...user, passwordHash: undefined, passwordPlain: undefined });
@@ -1650,7 +1656,7 @@ export async function registerRoutes(
           userData.canApproveDiscount === true || userData.canApproveDiscount === "true";
       }
       // عَلَما العلاج الطبيعي (ترحيل ١٠٤) و«زيارات أقدم من ٣ أيام» (ترحيل ١٨٧) و«طلب سحب من القاصات» (ترحيل ١٨٩) — نفسُ التطبيع.
-      for (const k of ["canSupervisePhysio", "canDryNeedle", "canBackdateVisits", "canRequestReserveWithdrawal", "canRequestRefund", "canViewTodaySummary", "canUseBionicAi"] as const) {
+      for (const k of ["canSupervisePhysio", "canDryNeedle", "canBackdateVisits", "canRequestReserveWithdrawal", "canRequestRefund", "canViewTodaySummary", "canUseBionicAi", "canRequestPaymentCorrection"] as const) {
         if (userData[k] !== undefined) userData[k] = userData[k] === true || userData[k] === "true";
       }
       if (userData.medicalSpecialties !== undefined) {
@@ -1736,6 +1742,10 @@ export async function registerRoutes(
       //  ومفتاحُ «طلب استرجاع مبلغ لمريض» كذلك (§4.fz).
       if (!before?.canRequestRefund && user.canRequestRefund) {
         await enableRefundDecidedNotice(id).catch((e) => console.error("[patient-refunds] notice pref failed:", e));
+      }
+      //  ومفتاحُ «طلب تصحيح المدفوعات» كذلك (§4.hh): قرارُ طلبه يصله في تلغرام.
+      if (!before?.canRequestPaymentCorrection && user.canRequestPaymentCorrection) {
+        await enablePaymentCorrectionDecidedNotice(id).catch((e) => console.error("[payment-corrections] notice pref failed:", e));
       }
 
       const diff = userAuditDiff(before as any, user as any);
@@ -2522,6 +2532,8 @@ export async function registerRoutes(
     //  فلا تظهر في سجلّ قسمٍ لا تعدّها بطاقتُه، ويرى الملفُّ تحذيراً قرب البطاقات. قاعدةٌ واحدة (`shared/payment_case.ts`).
     const ownCaseIds = ownCases.map((c) => c.id);
     const unattributed = unattributedTotals(payments, ownCaseIds);
+    //  **«بانتظار اعتماد المسؤول»** (§4.hh): الطلبُ المعلَّق على كلّ دفعة — يصل مع الدفعات وحدها (المحجوبةِ عمّن لا يرى المال أدناه).
+    const pendingCorrections = payments.length ? await pendingCorrectionsForPatient(id) : new Map();
 
     //  ══ وصفٌ أغنى لدفعات الأجهزة — بلا مسّ `payment.notes` المخزَّن
     //  (المرحلة السابعة) ══════════════════════════════════════════════════
@@ -2564,6 +2576,7 @@ export async function registerRoutes(
         deviceSequence: ep ? ep.sequenceNumber : null,
         deviceRequestedItem: ep ? ep.requestedItem : null,
         unattributed: isUnattributedPayment(p, ownCaseIds),
+        pendingCorrection: pendingCorrections.get(p.id) ?? null,
       };
     });
 
@@ -5170,8 +5183,8 @@ export async function registerRoutes(
   }
 
   app.delete("/api/payments/:id", isAuthenticated, async (req, res) => {
-    const permissions = getPermissions(req);
-    if (!permissions.canDeletePayments) {
+    //  **«حذف المدفوعات» أو «طلب تصحيح المدفوعات»** (§4.hh — `paymentDeleteMode`): المسؤولُ يحذف مباشرةً، وغيرُه يطلب.
+    if (!paymentDeleteMode({ ...(req.session as any)?.branchSession, permissions: getPermissions(req) })) {
       return res.status(403).json({ message: "ليس لديك صلاحية لحذف المدفوعات" });
     }
 
@@ -5257,10 +5270,13 @@ export async function registerRoutes(
     //  **المفتاحُ يحكم لا الدور** (قرارُ المالك ٢٠٢٦-٠٩-٣٠، تدقيقُ لوحة الصلاحيات): «إن كان الزرّ مطفأً
     //  على أيٍّ كان — مدير أو موظّف — فلا يتمكّن؛ وإن كان مفعّلاً فيتمكّن». والمسؤولُ العامّ وحده فوقه.
     const ps = (req.session as any)?.branchSession;
-    if (!(ps?.isAdmin || ps?.permissions?.canEditPayments)) {
+    //  و«طلب تصحيح المدفوعات» (§4.hh — `request_all`): عددُ الجلسات طلبٌ يعتمده المسؤول، لا تعديلٌ مباشر.
+    const editMode = paymentEditMode(ps);
+    if (!editMode) {
       return res.status(403).json({ message: "ليس لديك صلاحية تعديل الدفعات" });
     }
     const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "دفعة غير صالحة" });
     const [existing] = await db.select().from(payments).where(eq(payments.id, id));
     if (!existing) return res.status(404).json({ message: "الدفعة غير موجودة" });
     const allowed = accessibleBranchesFor(req);
@@ -5275,6 +5291,23 @@ export async function registerRoutes(
       return res.status(400).json({
         message: "تغييرُ نوع العلاج المدفوع لم يعد يُقبل من هذه النقطة — استعمل تعديل الدفعة (PATCH /api/payments/:id)، وقد يتطلّب سبباً وتصحيحاً معتمَداً",
       });
+    }
+
+    if (editMode === "request_all") {
+      const reason = strOrNull(req.body?.reason);
+      if (!reason) return res.status(400).json({ message: "سبب التصحيح مطلوب — تعديلُك يُرسَل طلباً يعتمده المسؤول" });
+      try {
+        const result = await requestPaymentCorrection({
+          paymentId: id, action: "update", rawPatch: { sessionCount }, reason,
+          actor: { userId: ps?.userId ?? null, userName: ps?.displayName ?? null, role: ps?.role ?? null },
+          accessibleBranches: allowed, allFields: true,
+        });
+        return res.status(202).json({ status: "pending", request: result.request });
+      } catch (err: any) {
+        if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message });
+        console.error("[payments] فشلٌ غيرُ متوقَّع في طلب تصحيح جلسات الدفعة:", err);
+        return res.status(500).json({ message: "تعذّر إرسال طلب التصحيح — لم يُحفَظ شيء. أعد المحاولة." });
+      }
     }
 
     const updated = await storage.updatePaymentSessionInfo(id, sessionCount ?? null);
@@ -5300,8 +5333,11 @@ export async function registerRoutes(
   // تنتظر**: تغيّرٌ محميٌّ يسحب معه أيّ تغيّرٍ مباشرٍ رافقه إلى نفس التصحيح.
   app.patch("/api/payments/:id", isAuthenticated, async (req, res) => {
     const permissions = getPermissions(req);
-
-    if (!permissions.canEditPayments) {
+    //  ══ **ثلاثُ طرق** (`paymentEditMode` — `shared/payment_correction_access.ts`، §4.hh) ══
+    //  المسؤولُ مباشرةً · «تعديل المدفوعات» كما كان (المحميُّ طلبٌ والملاحظةُ وعددُ الجلسات مباشران) · و«طلب تصحيح المدفوعات» بلا
+    //  «تعديل المدفوعات» ⟵ **كلُّ ما يغيّره طلبٌ** ولا يُطبَّق شيءٌ قبل الاعتماد.
+    const editMode = paymentEditMode({ ...(req.session as any)?.branchSession, permissions });
+    if (!editMode) {
       return res.status(403).json({ message: "ليس لديك صلاحية لتعديل المدفوعات" });
     }
 
@@ -5341,6 +5377,23 @@ export async function registerRoutes(
         if (added.length > 0 && !(await patientOwnsPhysioTypes(beforeEdit.patientId, added))) {
           return res.status(400).json({ message: RETIRED_TYPE_ERROR(added[0]) });
         }
+      }
+
+      if (editMode === "request_all") {
+        if (Object.keys(diff.changed).length === 0) {
+          return res.status(400).json({ message: "لم يتغيّر شيءٌ في الدفعة — لم يُرسَل طلب" });
+        }
+        const requestReason = strOrNull(reason);
+        if (!requestReason) {
+          return res.status(400).json({ message: "سبب التصحيح مطلوب — تعديلُك يُرسَل طلباً يعتمده المسؤول" });
+        }
+        const result = await requestPaymentCorrection({
+          paymentId: id, action: "update",
+          rawPatch: { amount, customDate, paymentTreatmentType, isFreeSessions, notes, sessionCount },
+          reason: requestReason, actor: { userId, userName, role: branchSession?.role ?? null },
+          accessibleBranches: allowedBranches, allFields: true,
+        });
+        return res.status(202).json({ status: "pending", request: result.request });
       }
 
       if (!diff.touchesProtected) {

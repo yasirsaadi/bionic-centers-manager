@@ -62,6 +62,8 @@ const NoExamReview = lazy(() => import("@/pages/NoExamReview"));
 const ReturnedCharges = lazy(() => import("@/pages/ReturnedCharges"));
 const ReturnedFromDoctor = lazy(() => import("@/pages/ReturnedFromDoctor"));
 const PaymentCorrections = lazy(() => import("@/pages/PaymentCorrections"));
+//  «طلباتي لتصحيح الدفعات» (§4.hh) — لحامل «طلب تصحيح المدفوعات»: طلباتُه وحدها قراءةً.
+const MyPaymentCorrections = lazy(() => import("@/pages/MyPaymentCorrections"));
 const Installments = lazy(() => import("@/pages/Installments"));
 const DailyReview = lazy(() => import("@/pages/DailyReview"));
 const PatientTrash = lazy(() => import("@/pages/PatientTrash"));
@@ -377,6 +379,7 @@ function Router() {
             <Route path="/returned-from-doctor" component={ReturnedFromDoctor} />
             {/* اعتمادٌ ورفضٌ للمسؤول العام، مع عنصر شريطٍ جانبيّ وشارة
                 عددٍ (`Sidebar.tsx`) — أُكملت الواجهةُ في 2026-08-30. */}
+            <Route path="/payment-corrections/mine" component={MyPaymentCorrections} />
             <Route path="/payment-corrections" component={PaymentCorrections} />
             <Route path="/installments" component={Installments} />
             {/* سردٌ إشرافيٌّ للقراءة فقط — بلا أفعال. راجع server/daily_review/store.ts. */}

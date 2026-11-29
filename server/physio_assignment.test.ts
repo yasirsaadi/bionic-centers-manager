@@ -104,11 +104,11 @@ async function main() {
     [executionItemsError({ planDeviceIds: [1], items: [it(1, false, "رفض")], needleDeviceId: null, canDryNeedle: false }) !== null,
       executionItemsError({ planDeviceIds: [1], items: [it(1, false, "رفض")], needleDeviceId: null, canDryNeedle: false, requireOneDone: false }),
       executionItemsError({ planDeviceIds: [], items: [], needleDeviceId: null, canDryNeedle: false, requireOneDone: false })], [true, null, null]);
-  same("N.1 الأنواعُ ستّةٌ وثلاثون (§4.hf)، و«طلبُ بديل» للمعتمِد وقرارُه لأدوار القسم — لا للاستقبال",
+  same("N.1 الأنواعُ سبعةٌ وثلاثون (§4.hh)، و«طلبُ بديل» للمعتمِد وقرارُه لأدوار القسم — لا للاستقبال",
     [STAFF_EVENT_KEYS.length, eligibleStaffEvents({ role: "branch_manager", canSupervisePhysio: true } as any).includes("physio_substitute_pending"),
       eligibleStaffEvents({ role: "therapist" } as any).includes("physio_substitute_pending"),
       ["therapist", "physio_technician", "physio_trainer", "physio_specialist"].every((r) => eligibleStaffEvents({ role: r } as any).includes("physio_substitute_decided")),
-      eligibleStaffEvents({ role: "reception" } as any).includes("physio_substitute_decided")], [36, true, false, true, false]);
+      eligibleStaffEvents({ role: "reception" } as any).includes("physio_substitute_decided")], [37, true, false, true, false]);
   same("N.2 والقرارُ ردٌّ موجَّه يصل صاحبَه ولو تغيّر دورُه", [staffEventDeliverable({ role: "reception" }, "physio_substitute_decided", true),
     staffEventDeliverable({ role: "reception" }, "physio_substitute_decided", false)], [true, false]);
   same("N.3 كلُّ كتابةٍ جديدة تبثّ الإشارةَ الحيّة", ["/api/physio/plans/5/part-assignments", "/api/physio/part-assignments/seen", "/api/physio/substitutes",

@@ -407,6 +407,9 @@ export function useDeletePayment() {
     //  (المسؤولُ مباشرةً) فكان يفوته السجلّ — نفسُ عطب بقيّة هذا الملفّ.
     onSuccess: ({ patientId, pending }) => {
       if (pending) {
+        //  لم يُحذف شيء — وتغيّر وسمُ الصفّ («بانتظار اعتماد المسؤول»، §4.hh) وقائمةُ «طلباتي»: هذان وحدهما يُجلبان.
+        queryClient.invalidateQueries({ queryKey: ["/api/patients/:id", patientId] });
+        queryClient.invalidateQueries({ queryKey: ["/api/payment-corrections/mine"] });
         toast({
           title: "أُرسل طلبُ حذف الدفعة",
           description: "أُرسل الطلبُ إلى المسؤول العام للاعتماد — الدفعةُ لم تُحذف بعد",

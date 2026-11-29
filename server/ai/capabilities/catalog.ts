@@ -284,6 +284,12 @@ export const DESCRIBED: Record<string, { d: string; q?: string[]; f?: true }> = 
   "/api/discounts/patient/:patientId": { d: "خصوماتُ مريضٍ بعينه.", f: true },
   "/api/admin/payment-corrections": { d: "طلباتُ تصحيح الدفعات.", f: true },
   "/api/admin/payment-corrections/pending-count": { d: "عددُ تصحيحات الدفعات المعلَّقة." },
+  //  «طلباتي لتصحيح الدفعات» (§4.hh): طلباتُ السائل وحده — بحارس النقطة (الهويّةُ من الجلسة).
+  "/api/payment-corrections/mine": {
+    d: "طلباتُ تصحيح الدفعات التي قدّمها السائلُ نفسُه وحده: المريضُ ورمزُه والفرع، والإجراء (update تعديل · delete حذف)، والقيمةُ قبل الطلب (beforeSnapshot) والمطلوب (requestedPatch: المبلغ والتاريخ ونوعُ العلاج والجلساتُ المجانية والملاحظة وعددُ الجلسات)، "
+      + "والسبب، ومتى طلب، والحالة: pending بانتظار اعتماد المسؤول (لم تتغيّر الدفعة بعد)، approved اعتُمد وطُبّق، rejected رُفض — ومَن قرّر ومتى وملاحظتُه (decisionNote)، والدفعةُ كما هي الآن (current*).",
+    q: ["status"], f: true,
+  },
   "/api/purchases": { d: "مشترياتُ المركز.", f: true },
   "/api/purchases/:id": { d: "عمليةُ شراءٍ واحدة.", f: true },
   "/api/purchases/stats/summary": { d: "ملخّصُ المشتريات.", f: true },
