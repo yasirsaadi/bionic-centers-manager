@@ -352,7 +352,7 @@ export default function PhysioPlanPage() {
           {opusCanEdit && !opusEditing && <Button size="sm" variant="outline" className="border-red-300 text-red-800" onClick={() => setOpusEditing(true)} data-testid="button-forbidden-now-edit">تعديل الخطّة</Button>}
         </div>
       )}
-      {plan.parallelOpus && <ParallelOpusBanner view={plan.parallelOpus} onPermit={() => setPermitOpen(true)} />}
+      {plan.parallelOpus && <ParallelOpusBanner view={plan.parallelOpus} status={plan.status} onPermit={() => setPermitOpen(true)} />}
       {isOpus && plan.newerExamSinceVersion && (
         <p className="text-xs text-sky-900 rounded-md bg-sky-50 border border-sky-200 px-2 py-1 print:hidden" dir="rtl" data-testid="plan-newer-exam">
           وُقّعت للمريض معاينةٌ أحدث من التي بُنيت عليها النسخة السارية — {opusCanEdit ? "راجِعها، وعدّل الخطّة أو اطلب من Bionic AI تعديلاً إن غيّرت شيئاً." : "يراجعها المعتمِد."}
@@ -926,7 +926,7 @@ function AdjunctChecklist({ options, lines, setLines, lang }: {
  * §4.hi (الثغرةُ ١) — **خطّةٌ يدوية والمريضُ له خطّةُ Bionic AI معتمَدة**: تقف («بدء العلاج» و«اعتماد» والتنفيذ) حتى تُوقَف تلك أو يسمح بها المعتمِدُ
  * بسببٍ مكتوب — فإن سُمح بها قال الشريطُ مَن ولماذا ومتى (والسماحُ باسم الترحيل لخطّةٍ كانت تُنفَّذ يومَ القاعدة).
  */
-export function ParallelOpusBanner({ view, onPermit }: { view: ParallelOpusView; onPermit?: () => void }) {
+export function ParallelOpusBanner({ view, status, onPermit }: { view: ParallelOpusView; status: string; onPermit?: () => void }) {
   if (view.blocked) {
     return (
       <div className="rounded-md border-2 border-amber-400 bg-amber-50 p-2 text-sm text-amber-950 space-y-1.5 print:hidden" dir="rtl" data-testid="plan-parallel-blocked">
@@ -940,7 +940,10 @@ export function ParallelOpusBanner({ view, onPermit }: { view: ParallelOpusView;
           )}
           {view.canPermit && onPermit
             ? <Button size="sm" variant="outline" className="border-amber-400 text-amber-900" onClick={onPermit} data-testid="button-parallel-permit">اسمح بخطّةٍ موازية</Button>
-            : <span className="text-[11px] text-amber-900">يسمح بها المسؤولُ أو المشرفُ العام — والمسوّدةُ تُكتب وتُعدَّل كما هي.</span>}
+            : <span className="text-[11px] text-amber-900" data-testid="text-parallel-who">
+                {/* «والمسوّدةُ…» لما لم يبدأ وحده — المعتمَدةُ الواقفةُ ليست مسوّدة. */}
+                يسمح بها المسؤولُ أو المشرفُ العام{status === "approved" ? " — وحتى ذلك لا تُنفَّذ جلساتُها." : " — والمسوّدةُ تُكتب وتُعدَّل كما هي."}
+              </span>}
         </div>
       </div>
     );

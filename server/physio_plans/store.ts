@@ -589,6 +589,15 @@ export async function parallelBlockOf(ex: any, plan: { id: number; patientId: nu
   if (plan.origin === "opus" || plan.parallelPermitAt) return null;
   return activeOpusPlanOf(ex, plan.patientId, plan.id);
 }
+/**
+ * **قفلُ المريض قبل «بدء العلاج» و«اعتماد» خطّةٍ يدوية** — القفلُ الاستشاريّ نفسُه الذي يأخذه اعتمادُ خطّة Bionic AI قبل صفّ خطّتها (`lockPlanForOpus`)،
+ * فلا يلتقي الاعتمادان في لحظةٍ واحدة: الثاني ينتظر الأوّل ثمّ يرى خطّتَه معتمَدة (هذا يُردّ `parallel_opus_plan_active`، وذاك `patient_has_active_plan`).
+ * الترتيبُ: المريضُ ⟵ صفُّ الخطّة، كترتيب §4.hc.
+ */
+async function lockPatientOfPlanTx(tx: any, id: number): Promise<void> {
+  const p0 = ((await tx.execute(sql`SELECT patient_id FROM physio_plans WHERE id = ${id}`)) as any).rows?.[0];
+  if (p0) await (await import("../physio_agent/store")).lockPatientAgent(tx, Number(p0.patient_id));
+}
 /** يرفض «بدء العلاج» و«اعتماد» والتنفيذ بلا سماح — ٤٠٩ `parallel_opus_plan_active` برقم خطّة Bionic AI. */
 export async function assertNotParallelTx(ex: any, plan: Parameters<typeof parallelBlockOf>[1]): Promise<void> {
   const opus = await parallelBlockOf(ex, plan);
@@ -743,6 +752,7 @@ async function diffLineOf(ex: any, plan: PhysioPlan): Promise<string> {
  */
 export async function activatePlan(id: number, actor: Actor) {
   return db.transaction(async (tx) => {
+    await lockPatientOfPlanTx(tx, id);
     const before = await lockPlan(tx, id);
     if (!canSelfActivate(before.status)) throw new PlanError(409, ALREADY_STARTED);
     //  §4.hi — لا تبدأ يدويةٌ بجانب خطّة Bionic AI نافذة بلا سماحٍ مكتوب.
@@ -790,6 +800,7 @@ export async function submitPlan(id: number, actor: Actor) {
 /** **اعتمادٌ أو إعادة** — والكاتبُ يُنبَّه، والمنفّذون عند الاعتماد. */
 export async function decidePlan(id: number, decision: "approve" | "return", note: string | null, actor: Actor) {
   return db.transaction(async (tx) => {
+    if (decision === "approve") await lockPatientOfPlanTx(tx, id);
     const before = await lockPlan(tx, id);
     if (decision === "approve" ? !canApproveFrom(before.status) : !canReturnFrom(before.status)) {
       throw new PlanError(409, decision === "approve" ? "الخطّةُ معتمَدةٌ أو موقوفة" : "تُعاد الخطّةُ المنتظِرةُ للاعتماد وحدها");

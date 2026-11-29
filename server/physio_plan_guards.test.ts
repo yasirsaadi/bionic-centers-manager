@@ -20,6 +20,8 @@ import {
 } from "@shared/physio_plan_guards";
 import { completeExamV2 } from "./test_fixtures/physio_exam_v2";
 import * as migration209 from "./migrations/209_physio_parallel_plan_permit";
+import { approveOpusPlanVersioned, proposalHashOf } from "./physio_agent/versions";
+import { hasActivePlan } from "./physio_agent/store";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -55,6 +57,9 @@ async function main() {
   same("Q.4 **ورقةُ البيت لخطّة Bionic AI**: المعتمِدُ وحاملُ التمارين — لا غيرُهما، والسببُ يسمّي الحامل أو «بانتظار الإسناد»",
     [acc({ approver: true }).ok, acc({ userId: 7 }).ok, acc({}).ok, /مريم/.test(acc({}).reasonAr ?? ""), /بانتظار الإسناد/.test(acc({ exerciseHolderIds: [], exerciseHolderNames: [] }).reasonAr ?? ""),
       acc({ userId: null }).ok], [true, true, false, true, true, false]);
+  const noEx = acc({ exerciseHolderIds: [], exerciseHolderNames: [], exercisePart: false });
+  same("Q.5 **خطّةٌ بلا جزء «تمارين»**: السببُ «بلا جزء التمارين» لا «بانتظار الإسناد»، والمعتمِدُ يطبعها",
+    [noEx.ok, /بلا جزء «تمارين»/.test(noEx.reasonAr ?? ""), /بانتظار الإسناد/.test(noEx.reasonAr ?? ""), acc({ approver: true, exercisePart: false }).ok], [false, true, false, true]);
 
   // ══ التجهيز ═══════════════════════════════════════════════════════════════════════════════════════════════════
   await q(`INSERT INTO branches (id, name) VALUES ($1, 'فرع قيود الخطط') ON CONFLICT DO NOTHING`, [B1]);
@@ -210,12 +215,44 @@ async function main() {
     const rc = await run(MC, S[T1], { items: items({ laser: { done: true } }) });
     const todayRow = (await call("GET", `/api/physio/today`, S[T1])).json?.plans?.find((p: any) => p.planId === MC);
     const listRow = (await call("GET", `/api/patients/${PC}/physio-plans`, S[T1])).json?.plans?.find((p: any) => p.id === MC);
-    same("P.9 **يدويةٌ معتمَدة بلا سماح** (اعتُمدت Bionic AI بعدها): التنفيذُ ٤٠٩ بلا جلسةٍ ولا زيارة، و«جلسات اليوم» وملفُّ المريض بلا «تنفيذ»",
+    same("P.9 **يدويةٌ معتمَدة بلا سماح** (اعتُمدت قبل القاعدة أو في سباقٍ مع اعتماد Bionic AI): التنفيذُ ٤٠٩ بلا جلسةٍ ولا زيارة، و«جلسات اليوم» وملفُّ المريض بلا «تنفيذ»",
       [rc.status, rc.json?.code, await sessionsOf(MC) - sC, await visitsOf(PC) - vC, todayRow?.parallelBlocked, listRow?.parallelBlocked, listRow?.canExecute, (await plan(MC, S[T1])).json?.canExecute],
       [409, PARALLEL_OPUS_CODE, 0, 0, true, true, false, false]);
-    same("P.11 **أُوقفت خطّةُ Bionic AI** ⟵ اليدويةُ تُنفَّذ بلا سماح", [(await call("POST", `/api/physio/plans/${OC}/stop`, S[SUP], { reason: "انتهت حالةُ الظهر" })).status,
+    //  P.10 — **السباق**: اعتمادُ خطّة Bionic AI يأخذ قفلَ المريض ثمّ يُعتمد؛ «بدء العلاج» و«اعتماد» اليدوية في اللحظة نفسِها ينتظرانه ثمّ يريانه.
+    const PR = await mkPatient("مريض السباق");
+    const OR = await mkPlan(PR, "خطّة Bionic AI تُعتمد الآن", ["laser", "exercise"], { status: "pending" });
+    const MR1 = await mkPlan(PR, "يدويةٌ تبدأ في اللحظة نفسِها", ["laser"], { origin: "manual", status: "draft", phases: [] });
+    const MR2 = await mkPlan(PR, "يدويةٌ تُعتمد في اللحظة نفسِها", ["laser"], { origin: "manual", status: "pending", phases: [] });
+    const race = await pool.connect();
+    try {
+      await race.query("BEGIN");
+      await race.query(`SELECT pg_advisory_xact_lock(hashtext('physio_agent_patient'), $1)`, [PR]);
+      await race.query(`UPDATE physio_plans SET status = 'approved' WHERE id = $1`, [OR]);
+      const pa = call("POST", `/api/physio/plans/${MR1}/activate`, S[SPEC]);
+      const pd = call("POST", `/api/physio/plans/${MR2}/approve`, S[SUP]);
+      await new Promise((r) => setTimeout(r, 400));
+      await race.query("COMMIT");
+      const [a, d] = [await pa, await pd];
+      same("P.10 **السباق**: «بدء العلاج» و«اعتماد» يدويةٍ في لحظة اعتماد خطّة Bionic AI ينتظران قفلَ المريض ثمّ يُردّان ٤٠٩ — لا تبدأ خطّتان معاً",
+        [a.status, a.json?.code, d.status, d.json?.code, (await q(`SELECT array_agg(status ORDER BY id) AS s FROM physio_plans WHERE id IN ($1, $2)`, [MR1, MR2]))[0].s],
+        [409, PARALLEL_OPUS_CODE, 409, PARALLEL_OPUS_CODE, ["draft", "pending"]]);
+    } finally { try { await race.query("ROLLBACK"); } catch { /* */ } race.release(); }
+    //  P.11 — **والعكس لا يقع أصلاً**: اعتمادُ خطّة Bionic AI يُردّ ما دامت للمريض خطّةٌ معتمَدة (`patient_has_active_plan` «أوقفها أوّلاً») — فاليدويةُ القائمة لا تقف بصمت.
+    const PK = await mkPatient("مريض اليدوية القائمة");
+    await mkPlan(PK, "يدويةٌ معتمَدة قائمة", ["laser"], { origin: "manual", phases: [] });
+    const OK = await mkPlan(PK, "خطّة Bionic AI تنتظر الاعتماد", ["laser", "exercise"], { status: "pending" });
+    const examK = await signPacemakerExam(PK);
+    const jobK = Number((await q(`INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, kind, trigger, exam_fingerprint, status, finished_at)
+        VALUES ($1, $2, $3, 'write', 'manual', 'x', 'succeeded', now()) RETURNING id`, [PK, examK, B1]))[0].id);
+    await q(`UPDATE physio_plans SET agent_job_id = $1 WHERE id = $2`, [jobK, OK]);
+    const ak = await approveOpusPlanVersioned(OK, { fromProposal: true, agentJobId: jobK, proposalHash: proposalHashOf(jobK, {}) }, { userId: SUP, name: "سليم" },
+      { opusStaleness: async () => null, hasActivePlan, saveDraftProtocolTx: async () => { throw new Error("unreachable"); } });
+    same("P.11 **اعتمادُ خطّة Bionic AI يُردّ ما دامت يدويةٌ معتمَدة قائمة** — فلا تقف اليدويةُ بصمتٍ بعد اعتمادها",
+      [ak.ok, (ak as any).code, (await q(`SELECT status FROM physio_plans WHERE id = $1`, [OK]))[0].status], [false, "patient_has_active_plan", "pending"]);
+
+    same("P.12 **أُوقفت خطّةُ Bionic AI** ⟵ اليدويةُ تُنفَّذ بلا سماح", [(await call("POST", `/api/physio/plans/${OC}/stop`, S[SUP], { reason: "انتهت حالةُ الظهر" })).status,
       (await plan(MC, S[T1])).json?.parallelOpus, (await run(MC, S[T1], { items: items({ laser: { done: true } }) })).status], [200, null, 200]);
-    same("P.12 ولا سماحَ بلا خطّة Bionic AI نافذة", [(await call("POST", `/api/physio/plans/${MC}/parallel-permit`, S[SUP], { reason: "لا داعي" })).json?.code], ["no_parallel_opus"]);
+    same("P.13 ولا سماحَ بلا خطّة Bionic AI نافذة", [(await call("POST", `/api/physio/plans/${MC}/parallel-permit`, S[SUP], { reason: "لا داعي" })).json?.code], ["no_parallel_opus"]);
 
     console.log("\n── م٢. ترحيل ٢٠٩ — ما يُنفَّذ يومَ النشر يبقى ──");
     const PD = await mkPatient("مريض يوم النشر");
@@ -258,6 +295,12 @@ async function main() {
     same("H.4 **بديلُ مريم المعتمَد النافذ** (نور) يطبع ويرسل — قبل الاعتماد لا", [(await hsOf(S[T5]))?.canPrint,
       (await call("POST", `/api/physio/substitutes/${sub?.id}/decide`, S[SUP], { decision: "approve" })).status, (await hsOf(S[T5]))?.canPrint, (await tg(S[T5])).status !== 403],
       [false, 200, true, true]);
+    const PNE = await mkPatient("مريض بلا تمارين");
+    const ONE = await mkPlan(PNE, "خطّة Bionic AI أجهزةٌ وحدها", ["laser"], { phases: [] });
+    await call("PUT", `/api/physio/plans/${ONE}/part-assignments`, S[SUP], { devices: T1 });
+    const hne = (await plan(ONE, S[T1])).json?.homeSheet;
+    same("H.6 **خطّةٌ بلا جزء «تمارين»**: السببُ يقول ذلك لا «بانتظار الإسناد»", [hne?.canPrint, /بلا جزء «تمارين»/.test(hne?.blockedReason ?? ""),
+      /بانتظار الإسناد/.test(hne?.blockedReason ?? ""), (await plan(ONE, S[SUP])).json?.homeSheet?.canPrint], [false, true, false, true]);
     const PMH = await mkPatient("مريض ورقة يدوية");
     const MH = await mkPlan(PMH, "يدوية بتمارين", ["laser"], { origin: "manual" });
     const hm = (await plan(MH, S[T1])).json?.homeSheet;

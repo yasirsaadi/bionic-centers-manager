@@ -45,12 +45,17 @@ export const HOME_SHEET_OPUS_HOLDERS_CODE = "home_sheet_exercise_holders_only";
  * **مَن يطبع الورقةَ ويرسلها** لخطّة Bionic AI: المعتمِد (المسؤولُ أو المشرفُ العام)، أو حاملُ جزء «التمارين» اليوم (`partHoldersOf` — المُسنَدُ المؤهَّل
  * وبديلُه المعتمَد النافذ). واليدويةُ بقاعدتها القديمة (لا تمرّ هنا).
  */
-export function homeSheetOpusAccess(p: { approver: boolean; userId: number | null; exerciseHolderIds: readonly number[]; exerciseHolderNames: readonly string[] }):
+export function homeSheetOpusAccess(p: { approver: boolean; userId: number | null; exerciseHolderIds: readonly number[]; exerciseHolderNames: readonly string[];
+  /** هل في الخطّة جزءُ «تمارين» أصلاً (`partsOfPlanTx`) — بلاه لا «بانتظار الإسناد» بل «لا تمارين». الافتراضُ: نعم. */
+  exercisePart?: boolean }):
   { ok: boolean; reasonAr: string | null } {
   if (p.approver) return { ok: true, reasonAr: null };
   if (p.userId != null && p.exerciseHolderIds.includes(p.userId)) return { ok: true, reasonAr: null };
+  if (p.exercisePart === false) {
+    return { ok: false, reasonAr: `خطّةُ ${AI_BRAND} هذه بلا جزء «تمارين» — ورقةُ تمارين البيت لها يطبعها ويرسلها المسؤولُ أو المشرفُ العام وحدهما` };
+  }
   const who = p.exerciseHolderNames.length ? p.exerciseHolderNames.join(" أو ") : null;
   return { ok: false, reasonAr: who
     ? `ورقةُ تمارين البيت لخطّة ${AI_BRAND} يطبعها ويرسلها حاملُ جزء «التمارين» (${who}) أو المسؤولُ أو المشرفُ العام`
-    : `ورقةُ تمارين البيت لخطّة ${AI_BRAND}: جزءُ «التمارين» بانتظار الإسناد — يطبعها ويرسلها المسؤولُ أو المشرفُ العام حتى يُسنَد` };
+    : `ورقةُ تمارين البيت لخطّة ${AI_BRAND}: جزءُ «التمارين» بلا حاملٍ اليوم (بانتظار الإسناد أو بديلٍ معتمَد) — يطبعها ويرسلها المسؤولُ أو المشرفُ العام حتى يُسنَد` };
 }

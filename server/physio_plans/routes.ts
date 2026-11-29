@@ -146,7 +146,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
     const holders = (await assignment.partHoldersOf(db, Number(row.id))).exercises;
     const names = holders.length ? ((await db.execute(sql`SELECT display_name FROM system_users WHERE id IN (${sql.join(holders.map((i) => sql`${i}`), sql`, `)})
         ORDER BY display_name`)) as any).rows.map((r: any) => String(r.display_name ?? "")).filter(Boolean) : [];
-    const a = homeSheetOpusAccess({ approver: canApproveProtocols(s), userId: s.userId ?? null, exerciseHolderIds: holders, exerciseHolderNames: names });
+    const exercisePart = (await assignment.partsOfPlanTx(db, row)).includes("exercises");
+    const a = homeSheetOpusAccess({ approver: canApproveProtocols(s), userId: s.userId ?? null, exerciseHolderIds: holders, exerciseHolderNames: names, exercisePart });
     return { canPrint: a.ok, canSend: a.ok, reasonAr: a.reasonAr, code: a.ok ? null : HOME_SHEET_OPUS_HOLDERS_CODE };
   }
   async function homeSheetFor(row: any, s: any, scope: number[] | null) {
