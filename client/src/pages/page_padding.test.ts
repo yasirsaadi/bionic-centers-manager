@@ -41,5 +41,14 @@ for (const f of readdirSync(here).filter((n) => n.endsWith(".tsx"))) {
 }
 check(wrappers.length === 0, "٣. **ولا غلافَ صفحةٍ (`container` · `mx-auto`) يضيف حشوةً فوقها**", wrappers.join(" | "));
 
+//  **مُمرِّرٌ واحد** (ملاحظةُ المالك ٢٠٢٦-١١-٢٩ في دفتر القاصة — §4.ca التكملة): القائمةُ الأصليّة الخفيّة التي يضعها Radix بجانب كلّ
+//  قائمةٍ منسدلة في `<form>` مطلَقةُ الموضع، فبلا `relative` على `app-main` تمدّ المستندَ؛ وحشوةُ `body` السفلى فوق إطارٍ بارتفاع الشاشة كذلك.
+const css = readFileSync(join(here, "..", "index.css"), "utf8");
+check(/className="app-main [^"]*(?<![\w:-])relative(?![\w-])[^"]*"/.test(app),
+  "٤. `app-main` حاويةُ كلّ عنصرٍ مطلَق في الصفحة (`relative`) — فلا يمدّ المستندَ مُمرِّراً ثانياً");
+check(/className="app-shell [^"]*"/.test(app) && /body:has\(\.app-shell\)\s*\{\s*padding-bottom:\s*0;/.test(css)
+  && /className="app-main [^"]*\bpb-\[calc\(env\(safe-area-inset-bottom\)\+1rem\)\][^"]*\bmd:pb-\[calc\(env\(safe-area-inset-bottom\)\+1\.25rem\)\]/.test(app),
+  "٥. ومسافةُ شريط الإشارة في حشوة `app-main` لا في `body` حين يحمل الإطار");
+
 console.log(`\n${fails === 0 ? "✅ كلُّها نجحت" : `❌ ${fails} فشل`}`);
 process.exit(fails === 0 ? 0 : 1);

@@ -91,7 +91,7 @@ function DashboardRoute() {
 function Layout({ children }: { children: React.ReactNode }) {
   const { dir } = useLanguage();
   return (
-    <div className="flex min-h-screen bg-slate-50/50" dir={dir}>
+    <div className="app-shell flex min-h-screen bg-slate-50/50" dir={dir}>
       <Sidebar />
       <main
         // Mobile: reserve space for the fixed header AND the iOS notch
@@ -103,7 +103,13 @@ function Layout({ children }: { children: React.ReactNode }) {
         //  **والشاشةُ العريضة (الآيباد) تبدأ تحت شريط الحالة** — `app-main` في `index.css` (§4.cw).
         //  **وحشوةُ الحاسوب ٢٠ نقطة، وهي وحدها** (طلبُ المالك ٢٠٢٦-١١-٠٩ — §4.gg): كانت ٢٤ أعلى و٣٢ جانباً وتضيف إليها صفحاتٌ كثيرة
         //  حشوتَها (٢٤–٣٢ أخرى) فيبدأ أوّلُ سطرٍ بعد ٥٦ نقطة؛ فحُذفت حشوةُ الصفحات وبقيت هذه.
-        className="app-main flex-1 min-w-0 p-4 pt-[calc(env(safe-area-inset-top)+5rem)] md:p-5 md:pt-5 overflow-y-auto overscroll-x-none h-screen"
+        //  **و`relative` حاويةُ كلّ عنصرٍ مطلَق في الصفحة** (ملاحظةُ المالك ٢٠٢٦-١١-٢٩ في دفتر القاصة: «العرضُ غير سلس عند التمرير»، §4.ca التكملة):
+        //  Radix يضع بجانب كلّ قائمةٍ منسدلة داخل `<form>` قائمةً أصليّةً خفيّة بـ`position: absolute` — وبلا حاويةٍ موضَّعة تُحسب من
+        //  الصفحة لا من منطقة التمرير، فتمدّ المستندَ تحتها (٩٩٣ بدل ٦٦٤ على آيفون ١٣)؛ فصار في الصفحة مُمرِّران: هذا والمستندُ كلُّه،
+        //  وبعد آخرها ينزلق الإطارُ كلُّه ويبقى فراغٌ أبيض. وبها يبقى المطلَقُ داخل منطقة التمرير فلا يُمرَّر إلّا هي.
+        //  **ومسافةُ شريط الإشارة في حشوة هذه المنطقة لا في `body`** (`app-shell` في `index.css`): حشوةُ `body` السفلى فوق إطارٍ بارتفاع
+        //  الشاشة كانت تمدّ المستندَ بقدرها (٣٤ نقطة على آيفون) فيبقى مُمرِّرٌ ثانٍ في كلّ صفحة.
+        className="app-main relative flex-1 min-w-0 p-4 pt-[calc(env(safe-area-inset-top)+5rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)] md:p-5 md:pt-5 md:pb-[calc(env(safe-area-inset-bottom)+1.25rem)] overflow-y-auto overscroll-x-none h-screen"
       >
         <div className="max-w-7xl mx-auto">
           {children}
