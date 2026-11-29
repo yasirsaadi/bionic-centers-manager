@@ -489,6 +489,13 @@ export async function returnFullRequestToReception(params: {
   }
 
   return await db.transaction(async (tx) => {
+    //  §4.he (المراجعة) — طلبُ العلاج الطبيعي يُغلق مسوّدةَ معاينته أدناه: **قفلُ وكيل المريض قبل صفّ الطلب** (التوقيعُ يأخذه ثمّ يُغلق الطلبات،
+    //  وأبوابُ المسوّدة تأخذه ثمّ صفَّها) — فلا يتبادل الإرجاعُ الانتظارَ معهما. والطلبُ يُعاد فحصُه تحت القفل.
+    const head = ((await tx.execute(sql`SELECT patient_id, service_type FROM medical_review_requests WHERE id = ${params.requestId}`)).rows ?? [])[0] as
+      { patient_id: number; service_type: string } | undefined;
+    if (head && String(head.service_type) === "physiotherapy") {
+      await (await import("../physio_agent/store")).lockPatientAgent(tx, Number(head.patient_id));
+    }
     const cur = await tx.execute<{
       id: number; branch_id: number | null; status: string; requested_path: string;
       patient_id: number; service_type: string; created_by: number | null;
@@ -501,6 +508,9 @@ export async function returnFullRequestToReception(params: {
     `);
     const row = (cur.rows ?? [])[0];
     if (!row) throw new ReviewError("طلب المراجعة غير موجود", 404);
+    if (head && (Number(head.patient_id) !== Number(row.patient_id) || String(head.service_type) !== String(row.service_type))) {
+      throw new ReviewError("تغيّرت حالة الطلب — حدّث الصفحة", 409);
+    }
     if (!requestBranchInScope(params.branchIds, row.branch_id)) {
       throw new ReviewError("غير مصرح لك بهذا الفرع", 403);
     }
@@ -556,6 +566,10 @@ export async function returnFullRequestToReception(params: {
     `);
     const out = (upd.rows ?? [])[0];
     if (!out) throw new ReviewError("تغيّرت حالة الطلب — حدّث الصفحة", 409);
+    //  §4.he — طلبُ العلاج الطبيعي أُرجع ⟵ مسوّدةُ معاينته المفتوحة تُغلق في المعاملة نفسِها.
+    if (String(out.service_type) === "physiotherapy") {
+      await (await import("../physio_exam_drafts/store")).closeOpenDraftsTx(tx, Number(out.patient_id), "draft_closed", { userId: params.actorUserId ?? null, name: null });
+    }
     await notifyReturnedFromDoctor(tx, {
       patientId: Number(out.patient_id), branchId: out.branch_id ?? null, reason, actorUserId: params.actorUserId,
     });

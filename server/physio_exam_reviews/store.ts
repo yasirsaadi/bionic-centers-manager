@@ -96,6 +96,15 @@ export async function examAgentGate(examId: number, ex: any = db): Promise<Agent
   return { ...gate, examId, decisionNote: gate.allowed && review?.status === "approved" ? review.decisionNote : null };
 }
 
+/**
+ * **بوّابةُ الوكيل على مسوّدة معاينة** (§4.he) — القاعدةُ نفسُها (`agentGateFor`) على لقطة المسوّدة: لم تُوقَّع فلا طلبَ اعتمادٍ لها، فعلامةٌ «نعم»
+ * فيها تغلقها حتى تُوقَّع وتُرسَل للاعتماد؛ والمعلَّقُ أو المرفوضُ على معاينةٍ سابقة يغلقها كما يغلق المعاينة.
+ */
+export async function draftAgentGate(ex: any, patientId: number, subject: { assessment: unknown; diagnosis: unknown }): Promise<AgentGate> {
+  const otherExamReview = newestOtherExamReview(await liveReviewsOfPatient(ex, patientId), 0);
+  return agentGateFor({ assessment: subject.assessment, diagnosis: subject.diagnosis ?? "", cancelled: false, review: null, otherExamReview });
+}
+
 async function patientLabel(ex: any, patientId: number, branchId: number | null): Promise<string> {
   const r = await ex.execute(sql`
     SELECT p.name, p.patient_code, b.name AS branch FROM patients p LEFT JOIN branches b ON b.id = ${branchId ?? 0} WHERE p.id = ${patientId}`);
@@ -282,7 +291,8 @@ const LIVE_EXAM = sql`me.case_type = 'physiotherapy' AND NOT EXISTS (SELECT 1 FR
 /** **ما ينتظر المعتمِد** — والمحسومُ للعلم (`decided`)، بالمريض والفرع والفاحص والعلامات. */
 export async function listReviews(view: "pending" | "decided", limit = 100) {
   const r = await db.execute(sql`
-    SELECT rv.*, p.name AS patient_name, p.patient_code, b.name AS branch_name, me.doctor_id AS examiner_id, me.doctor_name, me.signed_at, me.diagnosis
+    SELECT rv.*, p.name AS patient_name, p.patient_code, b.name AS branch_name, me.doctor_id AS examiner_id, me.doctor_name, me.signed_at, me.diagnosis,
+           me.assessment->'aiAssisted' AS ai_assisted
       FROM physio_exam_red_flag_reviews rv
       JOIN patients p ON p.id = rv.patient_id
       JOIN medical_exams me ON me.id = rv.exam_id
@@ -295,6 +305,8 @@ export async function listReviews(view: "pending" | "decided", limit = 100) {
     ...summaryOf(x), examId: Number(x.exam_id), patientId: Number(x.patient_id), patientName: x.patient_name ?? null,
     patientCode: x.patient_code ?? null, branchId: x.branch_id == null ? null : Number(x.branch_id), branchName: x.branch_name ?? null,
     examinerId: x.examiner_id == null ? null : Number(x.examiner_id), examinerName: x.doctor_name ?? null, signedAt: iso(x.signed_at), diagnosis: x.diagnosis ?? null,
+    //  §4.he — وسمُ Bionic AI على المعاينة (`null` للقديمة).
+    aiAssisted: typeof x.ai_assisted === "boolean" ? x.ai_assisted : null,
   }));
 }
 

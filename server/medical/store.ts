@@ -382,6 +382,12 @@ export async function createExam(values: {
    * آخر. غيابُه/`null` = بلا حراسةٍ هنا (مسؤولٌ عام، أو منادٍ داخليّ).
    */
   branchIds?: number[] | null;
+  /**
+   * §4.he — **معاينةُ العلاج الطبيعي**: `before` أوّلُ ما في المعاملة (القفلُ الاستشاريّ للمريض — قبل أيّ قفلٍ آخر، فترتيبُ «الوكيل ⟵ المعاينة ⟵ ٩١٩ ⟵ المريض»
+   * لا ينقلب)، و`after` بعد إدراج المعاينة في المعاملة نفسِها (إغلاقُ المسوّدة ومصيرُ وظيفتها) — ورميُه يتراجع بالتوقيع كلِّه.
+   * ولا يُنادى `after` في الإعادة (`created: false`).
+   */
+  physioTx?: { before(tx: any): Promise<void>; after(tx: any, exam: MedicalExam): Promise<void> } | null;
 }): Promise<{
   exam: MedicalExam;
   created: boolean;
@@ -405,6 +411,7 @@ export async function createExam(values: {
 
   try {
     return await db.transaction(async (tx) => {
+      if (opts?.physioTx) await opts.physioTx.before(tx);
       let episodeId: number | null = null;
       let retypedEpisode = false;
       let retypedFrom: string | null = null;
@@ -577,6 +584,7 @@ export async function createExam(values: {
         }
       }
 
+      if (opts?.physioTx) await opts.physioTx.after(tx, row);
       return { exam: row, created: true, retypedFrom };
     });
   } catch (err: any) {

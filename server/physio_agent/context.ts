@@ -43,6 +43,23 @@ export async function loadExam(ex: any, examId: number, lock = false): Promise<E
 }
 export const fingerprintOf = (e: ExamRow): string => examFingerprint(e);
 
+/** وظيفةٌ كما يقرؤها السياق — على معاينةٍ (`examId`) أو على مسوّدة (`draftId` ولقطتُها). */
+export interface SubjectJob { id?: number; patientId: number; examId: number; branchId: number; draftId?: number | null; subjectSnapshot?: Record<string, any> | null; requestedBy?: number | null; requestedByName?: string | null }
+/**
+ * **ما يقرؤه Bionic AI من وظيفة المسوّدة** (§4.he) — **اللقطةُ وحدها** التي أُخذت حين طُلب (أو حين أكمل الفاحصُ بعد الأسئلة)، لا المسوّدةُ الحيّة:
+ * الحفظُ التلقائيّ بعدها لا يغيّر ما يكتب عليه، وبصمةُ الوظيفة بصمةُ اللقطة نفسِها — فلا تُتبنّى خطّةٌ على محتوى غير الذي رآه.
+ */
+export function subjectFromSnapshot(job: SubjectJob): ExamRow {
+  const s = job.subjectSnapshot ?? {};
+  return { id: 0, patientId: job.patientId, branchId: job.branchId, caseType: "physiotherapy", doctorId: job.requestedBy ?? null, doctorName: String(job.requestedByName ?? ""),
+    assessment: s.assessment ?? null, diagnosis: s.diagnosis ?? null, chiefComplaint: s.chiefComplaint ?? null, clinicalFindings: s.clinicalFindings ?? null,
+    plan: s.plan ?? null, notes: s.notes ?? null, signedAt: null, cancelled: false };
+}
+/** معاينةُ الوظيفة أو لقطةُ مسوّدتها. */
+export async function loadSubject(ex: any, job: SubjectJob): Promise<ExamRow | null> {
+  return job.draftId ? subjectFromSnapshot(job) : loadExam(ex, job.examId);
+}
+
 /** **أحدثُ معاينة علاجٍ طبيعيّ حيّة على الاستمارة الثانية للمريض** — بها وحدها يعمل Opus. */
 export async function newestV2ExamId(ex: any, patientId: number): Promise<number | null> {
   const r = rows(await ex.execute(sql`
@@ -221,7 +238,7 @@ export const examSafetyTexts = (exam: Pick<ExamRow, "diagnosis" | "chiefComplain
 /** أجوبةُ وظائفَ سابقة على هذه المعاينة نفسِها (أُلغيت بتعديل المعاينة) — بياناتٌ للكاتب، وكلُّ خانةٍ كُتبت بجواب: أما زالت في المعاينة؟ */
 async function earlierAnswersOfExam(ex: any, examId: number, beforeJobId: number | null, a: unknown, ids: IdentifierSet) {
   if (!beforeJobId) return [];
-  const list = rows(await ex.execute(sql`SELECT id, qa FROM physio_agent_jobs WHERE exam_id = ${examId} AND kind <> 'revise' AND id < ${beforeJobId}
+  const list = rows(await ex.execute(sql`SELECT id, qa FROM physio_agent_jobs WHERE exam_id = ${examId} AND kind = 'write' AND id < ${beforeJobId}
      AND jsonb_array_length(COALESCE(qa, '[]'::jsonb)) > 0 ORDER BY id`));
   const now = isExamV2(a) ? a : null;
   const cur = (key: string) => { const [p, k] = key.split("."); return p === "core" ? now?.core?.[k] : now?.module?.[k]; };
@@ -259,9 +276,10 @@ export function revisionBlockText(scope: string, note: string): string {
 }
 
 /** **السياقُ كلُّه** ورسالةُ المستخدم الأولى JSON بمفاتيحَ ثابتة. */
-export async function buildAgentContext(job: { id?: number; patientId: number; examId: number; branchId: number; qa: QaRound[]; questionRounds: number }, ex: any = db,
+export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; questionRounds: number }, ex: any = db,
   web: { searches: number; fetches: number } = { searches: 0, fetches: 0 }, revision: RevisionForContext | null = null): Promise<AgentContext> {
-  const exam = await loadExam(ex, job.examId);
+  const exam = await loadSubject(ex, job);
+  const onDraft = Boolean(job.draftId);
   if (!exam) throw new Error("exam not found");
   const today = baghdadTodayYmd();
   const ids = await patientIds(ex, job.patientId);
@@ -285,9 +303,11 @@ export async function buildAgentContext(job: { id?: number; patientId: number; e
   const v3 = isExamV2(a) && examRuleset(a) === "v3";
   const askableFields = v3 ? examAskableFields(a) : [];
   const mustAsk = v3 && !revision ? examMustAskBeforePlan(a) : [];
-  const earlier = !revision && v3 ? await earlierAnswersOfExam(ex, exam.id, job.id ?? null, a, ids) : [];
+  const earlier = !revision && v3 && !onDraft ? await earlierAnswersOfExam(ex, exam.id, job.id ?? null, a, ids) : [];
   const payload: Record<string, unknown> = {
-    task: revision ? REVISION_TASK_LINE : "Write one physiotherapy treatment plan for this patient from the signed examination below.",
+    task: revision ? REVISION_TASK_LINE : onDraft
+      ? "Write one physiotherapy treatment plan for this patient from the examination below. It is not signed yet: the examiner is filling it in now, answers your questions inside the form, and signs it after reading your plan."
+      : "Write one physiotherapy treatment plan for this patient from the signed examination below.",
     today,
     patient: { ageYearsFile: num(p.age), ageYearsExam: core.ageYears ?? null, sex: core.sex ?? null, weightKg: core.weightKg ?? num(p.weight),
       heightCm: num(p.height), pregnant: core.pregnant ?? null, breastfeeding: core.breastfeeding ?? null },
@@ -333,8 +353,9 @@ export async function buildAgentContext(job: { id?: number; patientId: number; e
 
 /** سياقُ البوّابة — يُعاد بناؤه طازجاً قبل كلّ تطبيق (البوّابةُ والممنوعُ والتوفّرُ تتغيّر). */
 export async function buildGateContext(ex: any, p: { patientId: number; examId: number; branchId: number; protocolId: number | null;
-  exerciseIds: number[]; fetched: Set<string>; searched: Set<string>; final: boolean; at?: string; agentGate: GateContext["agentGate"]; qa?: readonly QaRound[] }): Promise<GateContext> {
-  const exam = await loadExam(ex, p.examId);
+  exerciseIds: number[]; fetched: Set<string>; searched: Set<string>; final: boolean; at?: string; agentGate: GateContext["agentGate"]; qa?: readonly QaRound[];
+  /** §4.he — لقطةُ المسوّدة بدل المعاينة. */ subject?: ExamRow | null }): Promise<GateContext> {
+  const exam = p.subject ?? await loadExam(ex, p.examId);
   const today = baghdadTodayYmd();
   const ids = await patientIds(ex, p.patientId);
   const constraints = exam ? await approverConstraints(ex, p.patientId, p.examId, ids) : [];

@@ -22,11 +22,14 @@ import { cn } from "@/lib/utils";
 import { SubstitutionItem, type SubstitutionView } from "@/components/physio/OpusAssignment";
 import { PART_LABELS, type PlanPart } from "@shared/physio_plan_assignment";
 import { AI_BRAND } from "@shared/ai_brand";
+import { AiAssistedBadge } from "@/components/physio/AiAssistedBadge";
 import { APPROVE_LABEL, DECISION_NOTE_PLACEHOLDER, ForbiddenDevicePicker, REJECT_LABEL, requestNoteLabel } from "@/components/physio/RedFlagReviewBox";
 
 interface ReviewRow extends RedFlagReviewSummary {
   examId: number; patientId: number; patientName: string | null; patientCode: string | null; branchName: string | null;
   examinerId: number | null; examinerName: string | null; signedAt: string | null; diagnosis: string | null;
+  /** §4.he — وسمُ Bionic AI على المعاينة (`null` للقديمة). */
+  aiAssisted?: boolean | null;
 }
 
 /** نصُّ الخطأ من الخادم كما هو (الملاحظةُ الإلزامية، أو حُسم من قبل) — لا رمزُ الحالة. */
@@ -58,6 +61,7 @@ function ReviewCard({ r, decided }: { r: ReviewRow; decided: boolean }) {
       <div className="flex flex-wrap items-center gap-2">
         <Link href={`/patients/${r.patientId}`} className="font-semibold hover:underline">{r.patientName ?? "—"}{r.patientCode ? ` (${r.patientCode})` : ""}</Link>
         <span className="text-xs text-muted-foreground">{r.branchName ?? "—"} · الفاحص: {r.examinerName ?? "—"}{r.signedAt ? ` · ${formatDateIraq(r.signedAt)} ${formatTimeIraq(r.signedAt)}` : ""}</span>
+        <AiAssistedBadge assessment={{ aiAssisted: r.aiAssisted ?? undefined }} testId={`approval-ai-tag-${r.id}`} />
         {decided && (
           <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", r.status === "approved" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800")}>
             {r.status === "approved" ? "اعتُمدت" : "رُفضت"} — {r.decidedByName ?? ""}
@@ -130,6 +134,7 @@ function OpusPlanCard({ r, view }: { r: OpusPlanRow; view: Exclude<OpusView, "pr
           {r.outOfLibrary ? OPUS_OUT_OF_LIBRARY_LABEL : "من المكتبة"}
         </span>
         {r.revising && <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold bg-violet-600 text-white" data-testid={`opus-plan-revising-${r.id}`}>يعيد Bionic AI كتابتها</span>}
+        <AiAssistedBadge assessment={{ aiAssisted: r.aiAssisted ?? undefined }} testId={`opus-plan-ai-tag-${r.id}`} />
         {view === "decided" && <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold bg-emerald-100 text-emerald-800">{r.status === "approved" ? "اعتُمدت" : "أُغلقت"}{r.decidedByName ? ` — ${r.decidedByName}` : ""}</span>}
       </div>
       <div className="text-sm" dir="auto">{r.titleAr}</div>

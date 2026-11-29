@@ -6,7 +6,7 @@ import { sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   ASK_QUESTIONS_SCHEMA, DECLINE_SCHEMA, GET_EXERCISES_SCHEMA, GET_PROTOCOL_SCHEMA, NEW_FINDING_SCHEMA, SEARCH_EXERCISES_SCHEMA, STRICT_TOOLS,
-  SUBMIT_AUDIT_SCHEMA, SUBMIT_PLAN_SCHEMA, SUBMIT_REVIEW_SCHEMA, protocolSessionCeiling,
+  SUBMIT_AUDIT_SCHEMA, SUBMIT_PLAN_SCHEMA, SUBMIT_REVIEW_SCHEMA, protocolSessionCeiling, REQUEST_OOL_SCHEMA, LIBRARY_WEB_BUDGET, LIBRARY_FETCH_MAX_CONTENT_TOKENS,
 } from "@shared/physio_agent";
 import type { AgentRole } from "./model";
 
@@ -27,20 +27,43 @@ const SUBMIT_REVIEW = tool("submit_review", "Submit your review: verdict pass|re
 const SUBMIT_AUDIT = tool("submit_audit", "Submit your audit: verdict pass|concerns, an Arabic summary, issues and every source you checked. Finishing tool: call it alone.", SUBMIT_AUDIT_SCHEMA);
 
 //  `allowed_callers: ["direct"]`: كلُّ بحثٍ وفتحٍ كتلةٌ ظاهرة (`server_tool_use`) يفحصها الخادمُ للهويّة ويعدّ مصادرَها — لا استدعاءَ من شيفرةٍ
-//  يمرّ خفيّاً (التصفيةُ الديناميكية في `_20260209` تجعله ممكناً افتراضاً). و١٢ ألفَ رمزٍ للصفحة: كلُّ ما يُفتح يبقى في المحادثة (نافذةُ المليون).
+//  يمرّ خفيّاً (التصفيةُ الديناميكية في `_20260209` تجعله ممكناً افتراضاً). و١٢ ألفَ رمزٍ للصفحة خارجَ المكتبة: كلُّ ما يُفتح يبقى في المحادثة.
 export const WEB_FETCH_MAX_CONTENT_TOKENS = 12_000;
 const webSearch = (maxUses: number) => ({ type: "web_search_20260209", name: "web_search", max_uses: maxUses, allowed_callers: ["direct"] } as Anthropic.WebSearchTool20260209);
-const webFetch = (maxUses: number) => ({ type: "web_fetch_20260209", name: "web_fetch", max_uses: maxUses, max_content_tokens: WEB_FETCH_MAX_CONTENT_TOKENS,
-  allowed_callers: ["direct"] } as Anthropic.WebFetchTool20260209);
+const webFetch = (maxUses: number, maxContent = WEB_FETCH_MAX_CONTENT_TOKENS) => ({ type: "web_fetch_20260209", name: "web_fetch", max_uses: maxUses,
+  max_content_tokens: maxContent, allowed_callers: ["direct"] } as Anthropic.WebFetchTool20260209);
 
-/** القائمةُ الثابتة لكلّ دور — نفسُ المصفوفة في كلّ طلبٍ من المحادثة. */
-export const TOOLS: Record<AgentRole, Anthropic.ToolUnion[]> = {
-  writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, ASK_QUESTIONS, DECLINE, NEW_FINDING, SUBMIT_PLAN, webSearch(20), webFetch(25)],
-  reviewer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_REVIEW, webSearch(15), webFetch(20)],
-  auditor: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, NEW_FINDING, SUBMIT_AUDIT, webSearch(20), webFetch(30)],
+/**
+ * **§4.he (C1) — الكاتبُ يبدأ في وضع المكتبة** (لا يُعرف نوعُ الخطّة قبل أن يقرأ الفهرس): بحثٌ وفتحٌ قليلان (`LIBRARY_WEB_BUDGET`) وصفحةٌ بستّة آلاف رمز،
+ * وأداةُ إنهاءٍ واحدةٌ زائدة: `request_out_of_library_research` — «لا بروتوكولَ في المكتبة يناسب». حينها **تنتهي المحادثةُ وتبدأ محادثةٌ جديدة** بأدوات
+ * «خارج المكتبة» وميزانيّتها كما كانت. لماذا لا نغيّر حدودَ الأدوات في المحادثة نفسِها: الأدواتُ أوّلُ ما في البادئة المخزَّنة، فتغييرُها يُبطل التخزينَ
+ * كلَّه (السياقُ كلُّه يُكتب ثانيةً بكلفة الكتابة)؛ والمحادثةُ الجديدة تدفع ذلك مرّةً واحدة فقط ولا تحمل صفحاتٍ قديمة. ولماذا لا نعطي الكاتبَ ميزانيةَ
+ * «خارج المكتبة» من أوّله: الإنتاجُ أظهر أنّ الصفحاتِ المفتوحة هي الكلفة، وبروتوكولُ المكتبة لا يحتاجها. والأمانُ لا يتغيّر: «أوقف» (`report_new_finding`)
+ * و«لا خطّة» (`decline_plan`) وكلُّ البوّابات الحتمية في الوضعين.
+ */
+const REQUEST_OOL = tool("request_out_of_library_research", "Call this ALONE, before any guideline research, only when NO library protocol fits this patient. It ends this conversation; a new one starts with the out-of-library research budget. Do not call it to check a contraindication for a library plan — use your small web budget for that.", REQUEST_OOL_SCHEMA);
+
+export type ToolMode = "library" | "out_of_library";
+const LIB_FETCH = LIBRARY_FETCH_MAX_CONTENT_TOKENS;
+/** **القائمةُ الثابتة لكلّ دورٍ ووضع** — نفسُ المصفوفة في كلّ طلبٍ من المحادثة. والمدقّقُ لخارج المكتبة وحده. */
+export const TOOLS_BY_MODE: Record<ToolMode, Record<AgentRole, Anthropic.ToolUnion[]>> = {
+  library: {
+    writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, ASK_QUESTIONS, DECLINE, NEW_FINDING, SUBMIT_PLAN, REQUEST_OOL,
+      webSearch(LIBRARY_WEB_BUDGET.writer.searches), webFetch(LIBRARY_WEB_BUDGET.writer.fetches, LIB_FETCH)],
+    reviewer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_REVIEW,
+      webSearch(LIBRARY_WEB_BUDGET.reviewer.searches), webFetch(LIBRARY_WEB_BUDGET.reviewer.fetches, LIB_FETCH)],
+    auditor: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, NEW_FINDING, SUBMIT_AUDIT, webSearch(20), webFetch(30)],
+  },
+  out_of_library: {
+    writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, ASK_QUESTIONS, DECLINE, NEW_FINDING, SUBMIT_PLAN, webSearch(20), webFetch(25)],
+    reviewer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_REVIEW, webSearch(15), webFetch(20)],
+    auditor: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, NEW_FINDING, SUBMIT_AUDIT, webSearch(20), webFetch(30)],
+  },
 };
+/** التوافقُ: «خارج المكتبة» هو ما كانت عليه القائمةُ الواحدة. */
+export const TOOLS: Record<AgentRole, Anthropic.ToolUnion[]> = TOOLS_BY_MODE.out_of_library;
 export const TERMINALS: Record<AgentRole, readonly string[]> = {
-  writer: ["submit_plan", "ask_questions", "decline_plan", "report_new_finding"],
+  writer: ["submit_plan", "ask_questions", "decline_plan", "report_new_finding", "request_out_of_library_research"],
   reviewer: ["submit_review", "decline_plan", "report_new_finding"],
   auditor: ["submit_audit", "report_new_finding"],
 };

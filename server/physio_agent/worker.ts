@@ -10,9 +10,10 @@ import { JOB_ERROR_TEXTS, JOB_STAGE_LABELS, type JobStage } from "@shared/physio
 import { AgentFatal, AgentStop, agentEnabled } from "./model";
 import { TransientExhausted } from "./conversation";
 import { runJob, type Outcome } from "./pipeline";
-import { jobOf, lostRequestNoticeTx, notifyApproversTx, notifyExaminerTx, questionCheckpoint, signalJob, type JobRecord } from "./store";
+import { cancelActiveJobsTx, jobOf, lockPatientAgent, lostRequestNoticeTx, notifyApproversTx, notifyExaminerTx, questionCheckpoint, signalJob, SYSTEM_ACTOR, type JobRecord } from "./store";
 import { stripNoteEcho } from "@shared/physio_agent_privacy";
 import { reconcilerScan, setWorkerNudge } from "./reconcile";
+import { addJobUsageDelta, costThresholdNotices, seedLegacyCost } from "./cost";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 
@@ -115,6 +116,24 @@ async function reviseFailedNoticeTx(tx: any, j: JobRecord, code: string): Promis
   await notifyApproversTx(tx, j, `⚠️ لم يُكمل Bionic AI طلبَ التعديل: ${JOB_ERROR_TEXTS[code] ?? code}`, j.planId ? `/physio/plans/${j.planId}` : `/patients/${j.patientId}`);
 }
 
+/** مفتاحُ آخر تنبيهٍ بنفاد الرصيد في `system_settings` — الرصيدُ واحدٌ للحساب كلّه، فالتنبيهُ عامٌّ لا لكلّ وظيفة. */
+export const CREDIT_NOTICE_KEY = "physio_agent_credit_notice_at";
+export const CREDIT_NOTICE_HOURS = 6;
+/**
+ * **نفد رصيدُ حساب Bionic AI** (§4.he) — المعتمِدون (والمسؤولُ منهم: المالك) والفاحصُ يُنبَّهون **مرّةً كلَّ ست ساعات على الأكثر**:
+ * عاملان فشلا معاً لا يرسلان تنبيهين — `UPDATE … WHERE value < now() - 6h RETURNING` جملةٌ واحدة، والثاني يجد القيمةَ الجديدة بعد قفل الصفّ.
+ */
+export async function creditNoticeTx(tx: any, j: JobRecord): Promise<boolean> {
+  await tx.execute(sql`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${CREDIT_NOTICE_KEY}, '1970-01-01T00:00:00Z', now())
+    ON CONFLICT (setting_key) DO NOTHING`);
+  const won = rows(await tx.execute(sql`UPDATE system_settings SET setting_value = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), updated_at = now()
+     WHERE setting_key = ${CREDIT_NOTICE_KEY} AND setting_value::timestamptz < now() - make_interval(hours => ${CREDIT_NOTICE_HOURS}) RETURNING 1`)).length > 0;
+  if (!won) return false;
+  await notifyApproversTx(tx, j, "⚠️ نفد رصيدُ حساب Bionic AI — لم تُكتب الخطّة. اشحن الرصيد ثمّ اضغط «أعِد المحاولة» من ملفّ المريض", `/patients/${j.patientId}`);
+  await notifyExaminerTx(tx, j, "⚠️ نفد رصيدُ حساب Bionic AI فلم تُكتب الخطّة — أخبر المالك ليشحن الرصيد");
+  return true;
+}
+
 /** ملاحظةٌ على آخر سطرٍ في المراحل — يُنتظر في `pipeline.ts` قبل المرحلة التالية، فهو سطرُ مرحلتها. */
 async function noteStage(job: JobRecord, me: string, noteAr: string): Promise<void> {
   await db.execute(sql`UPDATE physio_agent_jobs
@@ -135,6 +154,7 @@ async function setStage(job: JobRecord, me: string, stage: JobStage): Promise<vo
 async function finishRun(job: JobRecord, me: string, o: Outcome | { kind: "requeue"; code: string; error: string; delayMs: number; countFailure: boolean }
   | { kind: "release" }): Promise<void> {
   if (o.kind === "succeeded" || o.kind === "done") { await signalJob(job); return; }
+  if (job.kind === "eval") { await finishEvalRun(job, me, o); return; }
   await db.transaction(async (tx) => {
     const cur = rows(await tx.execute(sql`SELECT * FROM physio_agent_jobs WHERE id = ${job.id} AND locked_by = ${me} AND status = 'running' FOR UPDATE`))[0];
     if (!cur) return;
@@ -189,18 +209,20 @@ async function finishRun(job: JobRecord, me: string, o: Outcome | { kind: "reque
         return;
       case "declined":
         await terminal("failed", "agent_declined", `يرى Bionic AI ألّا تُكتب خطّةٌ الآن: ${o.decline.reasonAr}`, { result: o.result });
-        await notifyApproversTx(tx, j, `⚠️ لم يكتب Bionic AI خطّة (${o.decline.reasonAr.slice(0, 200)})`, `/patients/${j.patientId}`);
+        //  §4.he — وظيفةُ المسوّدة: الفاحصُ يقرؤها في الاستمارة قبل التوقيع، ولا خطّةَ ولا معاينةَ تنتظر معتمِداً بعد.
+        if (!j.draftId) await notifyApproversTx(tx, j, `⚠️ لم يكتب Bionic AI خطّة (${o.decline.reasonAr.slice(0, 200)})`, `/patients/${j.patientId}`);
         await notifyExaminerTx(tx, j, `⚠️ لم يكتب Bionic AI خطّة: ${o.decline.reasonAr.slice(0, 200)}${o.decline.recommendedActionAr ? ` — المقترح: ${o.decline.recommendedActionAr.slice(0, 200)}` : ""}`);
         return;
       case "new_finding":
         await terminal("needs_exam_revision", "new_finding", `وجد Bionic AI ما لم تسجّله المعاينة: ${o.finding.textAr}`, { result: o.result });
-        await notifyApproversTx(tx, j, "⚠️ لم يكتب Bionic AI خطّة: وجد ما لم تسجّله المعاينة", `/patients/${j.patientId}`);
+        if (!j.draftId) await notifyApproversTx(tx, j, "⚠️ لم يكتب Bionic AI خطّة: وجد ما لم تسجّله المعاينة", `/patients/${j.patientId}`);
         await notifyExaminerTx(tx, j, `⚠️ Bionic AI يحتاج تعديلَ المعاينة: ${o.finding.textAr.slice(0, 300)}`);
         return;
       case "failed":
         await terminal("failed", o.code, JOB_ERROR_TEXTS[o.code] ?? o.code, { result: o.result, detail: o.detail ?? null });
+        if (o.code === "api_credit") { await creditNoticeTx(tx, j); return; }
         if (o.code === "unresolved_critical" || o.code === "empty_plan" || o.code === "gates_blocking") {
-          await notifyApproversTx(tx, j, `⚠️ لم يكتب Bionic AI خطّة: ${JOB_ERROR_TEXTS[o.code]}`, `/patients/${j.patientId}`);
+          if (!j.draftId) await notifyApproversTx(tx, j, `⚠️ لم يكتب Bionic AI خطّة: ${JOB_ERROR_TEXTS[o.code]}`, `/patients/${j.patientId}`);
           await notifyExaminerTx(tx, j, `⚠️ لم يكتب Bionic AI خطّة: ${JOB_ERROR_TEXTS[o.code]}`);
         }
         return;
@@ -225,6 +247,55 @@ async function finishRun(job: JobRecord, me: string, o: Outcome | { kind: "reque
     }
   });
   await signalJob(job);
+  //  §4.he — وظيفةُ مسوّدةٍ انتهت بلا اقتراح **والمسوّدةُ وُقّعت في الأثناء** («يكمل بعد التوقيع»): المصالحةُ على المعاينة الموقّعة — وما قرّره
+  //  على المحتوى نفسِه لا يُعاد (`enqueueTx` يقرأ وظائفَ المسوّدة مع وظائف المعاينة).
+  if (job.draftId) await reconcileAfterDraftJob(job);
+}
+async function reconcileAfterDraftJob(job: JobRecord): Promise<void> {
+  const r = rows(await db.execute(sql`SELECT j.status, d.status AS draft_status FROM physio_agent_jobs j JOIN physio_exam_drafts d ON d.id = j.draft_id WHERE j.id = ${job.id}`))[0];
+  if (!r || r.draft_status !== "signed" || ["queued", "running"].includes(String(r.status))) return;
+  //  سأل بعد أن وُقّعت المسوّدة: لا استمارةَ مفتوحة يُجاب فيها — تُلغى ويسأل على المعاينة الموقّعة.
+  if (r.status === "needs_answers") {
+    await db.transaction(async (tx) => {
+      await lockPatientAgent(tx, job.patientId);
+      await cancelActiveJobsTx(tx, { patientId: job.patientId, draftId: job.draftId, reason: "draft_signed", actor: SYSTEM_ACTOR });
+    });
+  }
+  await (await import("./reconcile")).autoReconcile(job.patientId, "exam_signed");
+}
+
+/**
+ * **نهايةُ التجربة** (§4.he — C6): **لا خطّةَ ولا نسخةَ ولا كتابةَ في المعاينة ولا تنبيه** — النتيجةُ على الوظيفة وحدها (`result.eval`): الأسئلةُ تُسجَّل
+ * وتقف (لا أحدَ يجيب)، والرفضُ وما لم تسجّله المعاينةُ والخطّةُ المقبولة «انتهت» بملخّصها، وإخفاقُ الخدمة إخفاقٌ بسببه (والرصيدُ لا يُعاد ولا يُنبَّه به هنا).
+ */
+async function finishEvalRun(job: JobRecord, me: string, o: Outcome | { kind: "requeue"; code: string; error: string; delayMs: number; countFailure: boolean } | { kind: "release" }): Promise<void> {
+  await db.transaction(async (tx) => {
+    const cur = rows(await tx.execute(sql`SELECT * FROM physio_agent_jobs WHERE id = ${job.id} AND locked_by = ${me} AND status = 'running' FOR UPDATE`))[0];
+    if (!cur) return;
+    const j = jobOf(cur);
+    const end = async (status: string, code: string | null, error: string | null, result: Record<string, any>, detail: string | null = null) => {
+      await tx.execute(sql`UPDATE physio_agent_jobs SET status = ${status}, error_code = ${code}, error = ${error}, error_detail = ${detail},
+        result = ${JSON.stringify(result)}::jsonb, questions = '[]'::jsonb, finished_at = now(), locked_by = NULL, locked_at = NULL, updated_at = now() WHERE id = ${j.id}`);
+      await logAudit({ entityType: "physio_agent_job", entityId: j.id, action: `eval_${status}`, userName: "Bionic AI", branchId: j.branchId,
+        newValues: { code, outcome: result.eval?.outcome ?? null }, notes: "تجربةُ Bionic AI بالإعدادات الحالية — بلا خطّةٍ ولا كتابة", tx });
+    };
+    if (j.cancelRequested) return end("cancelled", j.cancelReason ?? "cancelled_by_user", JOB_ERROR_TEXTS[j.cancelReason ?? "cancelled_by_user"] ?? "أُلغيت", j.result ?? {});
+    switch (o.kind) {
+      case "eval_plan": return end("succeeded", null, null, { ...o.result, eval: { outcome: "plan" } });
+      case "questions": return end("succeeded", null, null, { ...o.result, eval: { outcome: "questions", questions: o.questions } });
+      case "declined": return end("succeeded", null, null, { ...o.result, eval: { outcome: "declined", decline: o.decline } });
+      case "new_finding": return end("succeeded", null, null, { ...o.result, eval: { outcome: "new_finding", finding: o.finding } });
+      case "failed": return end("failed", o.code, JOB_ERROR_TEXTS[o.code] ?? o.code, { ...(o.result ?? j.result ?? {}), eval: { outcome: "failed", code: o.code } }, o.detail ?? null);
+      case "cancelled": return end("cancelled", o.code, JOB_ERROR_TEXTS[o.code] ?? o.code, { ...(o.result ?? j.result ?? {}), eval: { outcome: "cancelled", code: o.code } });
+      case "requeue":
+        //  التجربةُ لا تُعاد تلقائياً (المالكُ يضغطها ثانيةً إن شاء) — إخفاقٌ بسببه.
+        return end("failed", o.code, JOB_ERROR_TEXTS[o.code] ?? o.error, { ...(j.result ?? {}), eval: { outcome: "failed", code: o.code } }, o.error.slice(0, 2000));
+      case "release":
+        await tx.execute(sql`UPDATE physio_agent_jobs SET status = 'queued', locked_by = NULL, locked_at = NULL, run_after = now(), updated_at = now() WHERE id = ${j.id}`);
+        return;
+    }
+  });
+  await signalJob(job);
 }
 
 /** **تشغيلُ وظيفةٍ أُخذت** — حتى نهايتها، والنبضُ والمهلةُ حولها. */
@@ -245,6 +316,8 @@ export async function runClaimed(job: JobRecord, me = INSTANCE_ID): Promise<void
   }, timing.heartbeatMs);
   const deadline = setTimeout(() => ac.abort(new AgentStop("deadline")), timing.runCapMs);
   try {
+    //  §4.he (C4) — كلفةُ وظيفةٍ لم تُعدّ بعد تُبذر مرّةً (ما استهلكته قبل الترحيل)، ثمّ كلُّ جولةٍ تُجمع فوقها فور وصولها.
+    await seedLegacyCost(job.id).catch((e) => console.error(`[physio-agent] job ${job.id} cost seed failed:`, e));
     const outcome = await runJob(job, {
       me, signal: ac.signal, sleep: (ms) => sleepImpl(ms, ac.signal),
       setStage: (stage) => setStage(job, me, stage as JobStage),
@@ -255,6 +328,10 @@ export async function runClaimed(job: JobRecord, me = INSTANCE_ID): Promise<void
         if (Number(r.rowCount ?? 0) === 0) throw new AgentStop("lost");
       },
       onRetry: (role, attempt, e) => console.warn(`[physio-agent] job ${job.id} ${role} retry ${attempt}: ${(e as Error)?.message ?? e}`),
+      recordUsage: async (role, usage) => {
+        await addJobUsageDelta(job.id, role, usage);
+        await costThresholdNotices().catch((e) => console.error("[physio-agent] cost notice failed:", e));
+      },
       onPrivacyStop: async (kinds) => {
         await logAudit({ entityType: "physio_agent_job", entityId: job.id, action: "privacy_stop", userName: "Bionic AI", branchId: job.branchId,
           newValues: { kinds }, notes: JOB_ERROR_TEXTS.identifier_in_query, tx: db });

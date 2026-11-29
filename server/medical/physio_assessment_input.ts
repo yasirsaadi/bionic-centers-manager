@@ -112,6 +112,9 @@ export function prepareAssessmentForRevise(caseType: unknown, body: any, existin
  * والتنقيحُ المباشر يُبقي من المخزَّن ما لم تتغيّر قيمتُه، وما غيّره الفاحصُ يسقط (صار هو مَن يشهد به).
  */
 function carryFieldSources(value: Record<string, any> | null | undefined, existing: unknown): Record<string, any> | null | undefined {
+  //  §4.he — ووسمُ «بمساعدة Bionic AI» / «لم يستخدم المساعد الذكي» يبقى كما خُتم: لا يكتبه العميلُ في التنقيح ولا يمحوه.
+  const tag = examAiAssisted(existing);
+  if (value && tag !== null) value = { ...value, aiAssisted: tag };
   if (!value || !isExamV2(existing) || !existing.fieldSources) return value;
   const keep: Record<string, ExamFieldSource> = {};
   for (const [key, src] of Object.entries(existing.fieldSources)) {
@@ -121,4 +124,45 @@ function carryFieldSources(value: Record<string, any> | null | undefined, existi
     if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null)) keep[key] = src;
   }
   return Object.keys(keep).length ? { ...value, fieldSources: keep } : value;
+}
+
+// ══ §4.he — مسوّدةُ المعاينة قبل التوقيع (ترحيل ٢٠٢) ══════════════════════════════════════════════════════════════════════════════
+/** نصٌّ مقصوصُ الطرفين أو `null` — **القاعدةُ نفسُها التي يكتب بها التوقيعُ أعمدةَ النصّ** (فبصمةُ المسوّدة وبصمةُ المعاينة من تحويلٍ واحد). */
+export function cleanExamText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+/** أعمدةُ النصّ الخمسة من جسم الحفظ — التوقيعُ (`POST …/exams`) ولقطةُ المسوّدة كلاهما من هنا. */
+export function examTextColumns(body: any): { chiefComplaint: string | null; clinicalFindings: string | null; diagnosis: string | null; plan: string | null; notes: string | null } {
+  return {
+    chiefComplaint: cleanExamText(body?.chiefComplaint), clinicalFindings: cleanExamText(body?.clinicalFindings),
+    diagnosis: cleanExamText(body?.diagnosis), plan: cleanExamText(body?.plan), notes: cleanExamText(body?.notes),
+  };
+}
+/** مفاتيحُ يكتبها الخادمُ وحده على تقييم المعاينة — لا تُقبل من العميل ولا تدخل بصمةَ المحتوى السريريّ. */
+export const SERVER_ONLY_ASSESSMENT_KEYS = ["onsetAtSigning", "fieldSources", "aiAssisted"] as const;
+/**
+ * **وسمُ Bionic AI على المعاينة** (`assessment.aiAssisted` — تحديثُ المالك ٢٠٢٦-١١-٢٩): يكتبه الخادمُ وحده عند التوقيع — `true` «بمساعدة Bionic AI» حين
+ * طُلب Bionic AI في الاستمارة (وظيفةٌ ما على مسوّدتها)، و`false` «لم يستخدم المساعد الذكي» لمعاينة الإصدار الثالث بلاه؛ والغيابُ (`null`) = قديمة.
+ */
+export const examAiAssisted = (a: unknown): boolean | null => {
+  const v = a && typeof a === "object" ? (a as any).aiAssisted : undefined;
+  return typeof v === "boolean" ? v : null;
+};
+
+/**
+ * **لقطةُ المسوّدة كما سيختمها التوقيع** — أعمدةُ النصّ بـ`examTextColumns`، والتقييمُ بـ`parseExamV2` نفسِه الذي يطبّعه به `prepareAssessmentForCreate`
+ * (الناقصُ لا يمنع: المسوّدةُ تُكتب ناقصة)، بلا مفاتيح الخادم. قيمةٌ غيرُ صالحة ⟵ تُترك كما هي (فلا تطابق المعاينةَ ولا تُتبنّى خطّتُها — الاتّجاهُ الآمن).
+ */
+export function draftSubjectOf(payload: any): { assessment: Record<string, any> | null } & ReturnType<typeof examTextColumns> {
+  const cols = examTextColumns(payload);
+  const raw = payload?.assessment;
+  let assessment: Record<string, any> | null = null;
+  if (isExamV2(raw)) {
+    const r = parseExamV2(raw, { today: baghdadTodayYmd(), diagnosis: typeof payload?.diagnosis === "string" ? payload.diagnosis : "" });
+    assessment = r.ok ? (r.value as unknown as Record<string, any>) : { ...(raw as Record<string, any>) };
+  }
+  if (assessment) for (const k of SERVER_ONLY_ASSESSMENT_KEYS) delete assessment[k];
+  return { assessment, ...cols };
 }

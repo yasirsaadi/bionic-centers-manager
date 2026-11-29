@@ -30,9 +30,11 @@ export const JOB_STAGE_LABELS: Record<JobStage, string> = {
   reading: "يقرأ المعاينة", research: "يبحث في الإرشادات", writing: "يكتب الخطّة", review: "المراجع يدقّق",
   audit: "المدقّق", gates: "البوّابات في الشيفرة", questions: "ينتظر الأجوبة", saving: "يحفظ الخطّة",
 };
-export const JOB_TRIGGERS = ["exam_signed", "red_flag_approved", "exam_revised", "manual", "reconcile", "approver_return", "approver_request"] as const;
+//  §4.he (ترحيل ٢٠٢) — `draft`: وظيفةٌ على مسوّدة المعاينة بطلب الفاحص؛ `draft_adopted`: ما كتبه على المسوّدة يُتبنّى على المعاينة الموقّعة بلا نداءٍ للنموذج.
+//  و`eval` (C6): «أعِد التجربة بالإعدادات الحالية» للمسؤول — بلا خطّةٍ ولا كتابة.
+export const JOB_TRIGGERS = ["exam_signed", "red_flag_approved", "exam_revised", "manual", "reconcile", "approver_return", "approver_request", "draft", "draft_adopted", "eval"] as const;
 export type JobTrigger = (typeof JOB_TRIGGERS)[number];
-export const AUTO_TRIGGERS: readonly JobTrigger[] = ["exam_signed", "red_flag_approved", "exam_revised", "reconcile"];
+export const AUTO_TRIGGERS: readonly JobTrigger[] = ["exam_signed", "red_flag_approved", "exam_revised", "reconcile", "draft_adopted"];
 /** **وظيفةُ «تعديل»** (ترحيل ٢٠٠، §4.hb): `return` — المعتمِدُ يعيد الخطّةَ المنتظرة إلى Opus بملاحظة؛ `amend` — يطلب تعديلَ خطّةٍ معتمَدة. */
 export const REVISE_SCOPES = ["return", "amend"] as const;
 export type ReviseScope = (typeof REVISE_SCOPES)[number];
@@ -50,6 +52,27 @@ export const MAX_WRITER_ROUNDS = 2;
 export const JOB_MAX_FAILURES = 5;
 export const WEB_SEARCH_BUDGET = 60;
 export const WEB_FETCH_BUDGET = 80;
+/**
+ * **ميزانيةُ البحث بحسب نوع الخطّة** (§4.he — C1، المالك: «أقلُّ كلفةً مع سلامة المعاينة»). بروتوكولُ المكتبة **حجّةٌ قائمة** (الجرعةُ والمراحلُ والأجهزةُ
+ * من البروتوكول)، فالويبُ فيه لسؤالٍ بعينه لا يغطّيه البروتوكول (مرضٌ مصاحب، مانع، دواء) — والقياسُ على الإنتاج: صفحاتُ البحث هي أكثرُ ما يكبّر
+ * سياقَ المراجع (≈٢٤٤ ألف رمز للجولة). وخارجُ المكتبة والمدقّقُ بميزانيّتهما كما كانت. **الحدودُ لكلّ دورٍ ولكلّ وظيفة** (العدّادُ في `RunCtx.web`)،
+ * و`max_uses` في تعريف الأداة حدُّ الطلب الواحد (ثابتٌ طوالَ المحادثة — التخزينُ المؤقّت).
+ */
+export const LIBRARY_WEB_BUDGET = { writer: { searches: 3, fetches: 3 }, reviewer: { searches: 2, fetches: 3 } } as const;
+export const OUT_OF_LIBRARY_WEB_BUDGET = { searches: WEB_SEARCH_BUDGET, fetches: WEB_FETCH_BUDGET } as const;
+/** ما يُقرأ من الصفحة الواحدة في وضع المكتبة (وخارجَه ١٢ ألفاً كما كان). */
+export const LIBRARY_FETCH_MAX_CONTENT_TOKENS = 6_000;
+export type WebMode = "library" | "out_of_library";
+export function webBudgetFor(role: "writer" | "reviewer" | "auditor", mode: WebMode): { searches: number; fetches: number } {
+  if (role === "auditor" || mode === "out_of_library") return { ...OUT_OF_LIBRARY_WEB_BUDGET };
+  return { ...LIBRARY_WEB_BUDGET[role] };
+}
+/** الحدُّ الصلب الذي يُنهي الوظيفة (`research_budget`) — بعد ملاحظة «اكتفِ» عند الميزانية: خارجَ المكتبة مرّةٌ ونصف كما كان، وفي المكتبة ضعفُها واثنان
+ *  (`max_uses` للطلب الواحد، فجولةٌ واحدة قد تتجاوز الميزانيةَ قليلاً قبل أن يقرأ الملاحظة — وإنهاءُ الوظيفة يضيّع ما دُفع). */
+export function webHardCapFor(budget: number, mode: WebMode): number {
+  return mode === "out_of_library" ? budget * 1.5 : budget * 2 + 2;
+}
+
 /** **سقفُ السياق الليّن** — حين يبلغ ما يُرسَل في الجولة (المدخلُ والمقروءُ والمكتوبُ من التخزين) هذا الحدّ يُقال للنموذج «اكتفِ بالبحث وقدّم»
  *  (نافذةُ Opus مليونُ رمز، وكلُّ صفحةٍ تُفتح تبقى في المحادثة). */
 export const CONTEXT_SOFT_LIMIT_TOKENS = 650_000;
@@ -119,6 +142,12 @@ export const JOB_ERROR_TEXTS: Record<string, string> = {
   context_too_long: "طالت المحادثةُ أكثرَ ممّا تتّسع له خدمةُ Bionic AI",
   api_unavailable: "خدمةُ Bionic AI غيرُ متاحة بعد عدّة محاولات",
   api_error: "رفضت خدمةُ Bionic AI الطلب",
+  //  §4.he — **رصيدُ الحساب نفد** (فوترةٌ لا شيفرة): يُقال للجميع صراحةً ولا يُعاد تلقائياً.
+  api_credit: "نفد رصيدُ حساب Bionic AI فلم تُكتب الخطّة — على المالك أن يشحن رصيد الحساب، ثمّ يضغط «أعِد المحاولة»",
+  //  §4.he (C5) — الحدُّ الشهريّ الذي وضعه المالك.
+  cost_cap: "بلغت كلفةُ Bionic AI هذا الشهر الحدَّ الذي وضعه المالك",
+  //  §4.he — تحديثُ المالك: لا وظيفةَ تلقائية — Bionic AI بطلبٍ صريح وحده.
+  ai_not_requested: "لم يُطلب Bionic AI لهذه المعاينة — يُطلب بالزرّ",
   timeout: "تجاوزت الوظيفةُ وقتَها مراراً",
   worker_lost: "توقّف العاملُ عن الوظيفة مراراً",
   internal: "خطأٌ داخليّ في الوكيل",
@@ -135,6 +164,11 @@ export const JOB_ERROR_TEXTS: Record<string, string> = {
   patient_trashed: "المريضُ في السلّة",
   proposal_new_request: "حلّ محلَّه طلبٌ أحدث نجح",
   edited_directly: "عُدّلت الخطّةُ مباشرةً بعده",
+  //  §4.he — وظيفةُ المسوّدة (Bionic AI داخل الاستمارة).
+  draft_signed: "وُقّعت المعاينةُ قبل أجوبة Bionic AI — يسأل Bionic AI على المعاينة الموقّعة",
+  draft_superseded: "وُقّعت معاينةٌ للمريض من غير هذه المسوّدة",
+  draft_closed: "أُغلقت مسوّدةُ المعاينة (أُلغي الطلب أو أُرجع أو خرج المريض)",
+  draft_discarded: "تُجوهلت مسوّدةُ المعاينة",
   //  §4.hd — انتهت جولاتُ الأسئلة وما زال في المعاينة ما يلزم قبل الخطّة.
   exam_confirmation_needed: "يحتاج Bionic AI تأكيدَ خاناتٍ في المعاينة قبل الخطّة — أكمل مجموعةَ التشخيص وما تحتاجه في المعاينة",
 };
@@ -152,7 +186,7 @@ export function jobErrorDetailAr(code: string | null, detail: string | null, rea
   }
   const named = parts.map((c) => reasons[c]).filter(Boolean);
   if (named.length && named.length === parts.length) return `${base}: ${Array.from(new Set(named)).join("؛ ")}`;
-  if (code === "api_error" || code === "internal" || code === "api_unavailable") return `${base} (${detail.slice(0, 200)})`;
+  if (code === "api_error" || code === "internal" || code === "api_unavailable" || code === "api_credit") return `${base} (${detail.slice(0, 200)})`;
   return base;
 }
 
@@ -562,6 +596,8 @@ export const ASK_QUESTIONS_SCHEMA: Js = O({ questions: A(O({ id: S(), text_ar: S
   exam_fields: A(S()), suggestions: A(O({ field: S(), value: S() })) })) });
 export const DECLINE_SCHEMA: Js = O({ reason_ar: S(), reason_en: S(), recommended_action_ar: S() });
 export const NEW_FINDING_SCHEMA: Js = O({ kind: E(["red_flag", "contraindication"]), text_ar: S(), text_en: S(), source_question_id: nul(S()) });
+/** §4.he (C1) — «لا بروتوكولَ يناسب: أريد ميزانيةَ خارج المكتبة» (أداةُ إنهاءٍ في وضع المكتبة وحده). */
+export const REQUEST_OOL_SCHEMA: Js = O({ reason_en: S() });
 export const SUBMIT_REVIEW_SCHEMA: Js = O({ verdict: E(["pass", "revise"]), summary_ar: S(), issues: A(ISSUE), checked: A(S()) });
 export const SUBMIT_AUDIT_SCHEMA: Js = O({ verdict: E(["pass", "concerns"]), summary_ar: S(), issues: A(ISSUE),
   sources_checked: A(O({ url: S(), reachable: B(), supports_claim: B(), note_en: S() })) });

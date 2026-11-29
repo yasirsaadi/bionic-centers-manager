@@ -28,7 +28,7 @@ const dmy = (iso: string) => (iso ? iso.slice(0, 10).split("-").reverse().join("
 
 export function PhysioExamSheetForm({
   branchName, registeredAt, sheet, onSheet, rx, onRx, diagnosis, onDiagnosis, notes, onNotes, onRedFlagsBulkNo,
-  assessment, onAssessment, lang, onLang, missing, assessMissing, today, prefilled = [],
+  assessment, onAssessment, lang, onLang, missing, assessMissing, today, prefilled = [], asked = [],
 }: {
   branchName: string | null;
   registeredAt: string | null;
@@ -54,6 +54,8 @@ export function PhysioExamSheetForm({
   prefilled?: string[];
   /** §4.hd — «لا شيء ممّا يلي» في العلامات الحمراء ضُغطت. */
   onRedFlagsBulkNo?: (stillAccurate?: boolean) => void;
+  /** §4.he — ما سأل عنه Bionic AI ويُجاب في الاستمارة. */
+  asked?: string[];
 }) {
   const miss = (k: string) => missing.includes(k);
   //  **الثانيةُ إلزامية** (§4.gz): الناقصُ يمنع الحفظ ويُسمّى؛ والأولى (معاينةٌ قديمة تُنقَّح) تنبيهٌ كما كانت.
@@ -78,7 +80,7 @@ export function PhysioExamSheetForm({
       <div className="p-2 md:p-3 bg-slate-50 border-b border-slate-700">
         <ExamV2Form value={assessment} onChange={(v) => onAssessment(v)} diagnosis={diagnosis} onDiagnosis={onDiagnosis}
           missing={[...assessMissing, ...(miss("diagnosis") ? ["diagnosis"] : [])]} today={today} prefilled={prefilled} testIdPrefix="pt-v2"
-          onRedFlagsBulkNo={onRedFlagsBulkNo} diagnosisStarter={sheet.presentingComplaint} />
+          onRedFlagsBulkNo={onRedFlagsBulkNo} diagnosisStarter={sheet.presentingComplaint} asked={asked} />
       </div>
     </>
   ) : null;

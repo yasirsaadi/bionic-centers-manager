@@ -8,7 +8,7 @@
 // والقراءةُ (بلا `onChange`): التشخيصُ، وورقةُ السلامة، وما مُلئ وحده، و«نعم» بالأحمر، و«باقي العلامات: لا»، ومَن أضاف الخانةَ بجوابٍ لـ Bionic AI.
 // والقواعدُ كلُّها من `shared/physio_exam_v2.ts` — والخادمُ يحكم.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, Siren, ChevronDown, Sparkles, Check } from "lucide-react";
+import { AlertTriangle, Siren, ChevronDown, Sparkles, Check, X } from "lucide-react";
 import {
   GATE_INPUTS, V2_MODULES, V2_DEVICE_NAMES, V2_RED_FLAGS, RED_FLAG_URGENCY_AR, V3_GROUPS, V3_OTHER_GROUP, V3_REQUIRED_CORE, NOT_RECORDED_PREFIX,
   coreFieldsFor, examCautionInputsMissing, examGroupConfirmed, examV2Acuity, examV2Ctx, examV2ValueText, fieldApplies, fieldRequired,
@@ -94,10 +94,11 @@ function SourceSummary({ a, tid }: { a: PhysioExamV2; tid: string }) {
 }
 
 export function ExamV3Form({
-  value, onChange, diagnosis, onDiagnosis, missing = [], today, prefilled = [], testIdPrefix = "v3", onRedFlagsBulkNo, diagnosisStarter,
+  value, onChange, diagnosis, onDiagnosis, missing = [], today, prefilled = [], testIdPrefix = "v3", onRedFlagsBulkNo, diagnosisStarter, asked = [],
 }: ExamFormProps) {
   const edit = Boolean(onChange);
   const miss = (k: string) => missing.includes(k);
+  const isAsked = (k: string) => edit && asked.includes(k);
   const tid = (s: string) => `${testIdPrefix}-${s}`;
   const ctx = examV2Ctx(value);
   const mod = moduleOf(ctx.group);
@@ -111,6 +112,9 @@ export function ExamV3Form({
   const [detailsOpen, setDetailsOpen] = useState(!edit);
   const missingInDetails = missing.some((k) => (k.startsWith("core.") && !V3_REQUIRED_CORE.has(k.slice(5)) && k !== "core.group") || (k.startsWith("module.") && k !== "module.condition"));
   useEffect(() => { if (missingInDetails) setDetailsOpen(true); }, [missingInDetails]);
+  //  §4.he — وما سأل عنه Bionic AI في التفاصيل يفتحها كذلك (يُجاب في مكانه).
+  const askedInDetails = asked.some((k) => (k.startsWith("core.") && !V3_REQUIRED_CORE.has(k.slice(5)) && k !== "core.group") || (k.startsWith("module.") && k !== "module.condition"));
+  useEffect(() => { if (askedInDetails && edit) setDetailsOpen(true); }, [askedInDetails, edit]);
 
   const setCore = (k: string, v: V2Value) => {
     const core = { ...value.core, [k]: v };
@@ -156,7 +160,7 @@ export function ExamV3Form({
     const id = key.replace(".", "-");
     const src = <SourceMark a={value} k={key} tid={tid(`src-${id}`)} />;
     return (
-      <FieldBox key={key} label={f.ar} required={edit && (opts.required ?? fieldRequired(f, ctx))} missing={miss(key)} testId={tid(id)} inline={opts.inline ?? true}
+      <FieldBox key={key} label={f.ar} required={edit && (opts.required ?? fieldRequired(f, ctx))} missing={miss(key)} asked={isAsked(key)} testId={tid(id)} inline={opts.inline ?? true}
         hint={opts.hint || value.fieldSources?.[key] ? <>{opts.hint}{opts.hint && value.fieldSources?.[key] ? " · " : ""}{src}</> : undefined}>
         <FieldInput f={f} value={v} onChange={edit ? (x) => setKey(key, x) : undefined} testId={tid(`${id}-in`)} />
       </FieldBox>
@@ -240,7 +244,7 @@ export function ExamV3Form({
       <div key={q.key}>
         {edit ? (
           <label className={cn("flex items-start gap-2.5 border-b border-slate-100 py-2 cursor-pointer min-w-0", miss(`redFlags.${q.key}`) && "bg-red-50",
-            a === "yes" && "bg-red-50/60")} data-testid={tid(`rf-${q.key}`)} data-missing={miss(`redFlags.${q.key}`) ? "1" : undefined} data-answer={a ?? ""}>
+            a === "yes" && "bg-red-50/60", !a && isAsked(`redFlags.${q.key}`) && "bg-violet-50 ring-2 ring-violet-400 rounded-md px-1")} data-testid={tid(`rf-${q.key}`)} data-missing={miss(`redFlags.${q.key}`) ? "1" : undefined} data-answer={a ?? ""}>
             <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-red-600" checked={a === "yes"}
               onChange={(e) => setFlag(q.key, e.target.checked ? "yes" : bulkUsed && requiredKeys.has(q.key) ? "no" : null)} data-testid={tid(`rf-${q.key}-yes`)} />
             <span className="text-sm text-slate-800 min-w-0 flex-1">{q.questionAr}</span>
@@ -304,16 +308,33 @@ export function ExamV3Form({
           </div>
         )}
 
-        <div className="mt-3 flex flex-col gap-2 min-w-0" data-testid={tid("group-pick")}>
-          <div className="text-sm font-semibold text-slate-800">
-            مجموعةُ التشخيص {edit && <span className="text-xs font-normal text-slate-500">— اختياري، يوفّر عليك سؤالاً من Bionic AI</span>}
+        <div className={cn("mt-3 flex flex-col gap-2 min-w-0 rounded-md", isAsked("core.group") && "bg-violet-50 ring-2 ring-violet-400 p-1.5")}
+          data-testid={tid("group-pick")} data-asked={isAsked("core.group") ? "1" : undefined}>
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <span className="text-sm font-semibold text-slate-800">
+              مجموعةُ التشخيص {edit && <span className="text-xs font-normal text-slate-500">— اختياري، يوفّر عليك سؤالاً من Bionic AI</span>}
+            </span>
+            {/*  §4.he (شكوى المالك ٢٠٢٦-١١-٢٩: «لا أستطيع إلغاءَ الاختيار») — الضغطُ ثانيةً على المختارة يلغيها، وهذا الزرُّ ظاهرٌ يقول ذلك. */}
+            {edit && ctx.group && (
+              <button type="button" onClick={() => setCore("group", null)}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-700 hover:bg-slate-50"
+                data-testid={tid("core-group-clear")}>
+                <X className="w-3.5 h-3.5" /> إلغاء الاختيار
+              </button>
+            )}
           </div>
           {edit ? (
             <div className="flex flex-wrap gap-1.5" role="group" aria-label={groupField.ar}>
-              {V3_GROUPS.map((o) => (
-                <button key={o.code} type="button" aria-pressed={ctx.group === o.code} className={cn(segBtn(ctx.group === o.code), "text-xs leading-5 px-2 py-0.5", o.code === V3_OTHER_GROUP && "border-dashed")}
-                  onClick={() => setCore("group", ctx.group === o.code ? null : o.code)} data-testid={tid(`core-group-in-${o.code}`)}>{o.ar}</button>
-              ))}
+              {V3_GROUPS.map((o) => {
+                const on = ctx.group === o.code;
+                return (
+                  <button key={o.code} type="button" aria-pressed={on} className={cn(segBtn(on), "text-xs leading-5 px-2 py-0.5 inline-flex items-center gap-1", o.code === V3_OTHER_GROUP && "border-dashed")}
+                    title={on ? "اضغطها ثانيةً لإلغاء الاختيار" : undefined}
+                    onClick={() => setCore("group", on ? null : o.code)} data-testid={tid(`core-group-in-${o.code}`)}>
+                    {o.ar}{on && <X className="w-3 h-3 shrink-0" aria-label="إلغاء الاختيار" />}
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <span className={cn("text-sm", ctx.group ? "font-bold" : "text-slate-500")} data-testid={tid("core-group-value")}>
@@ -327,7 +348,7 @@ export function ExamV3Form({
             </p>
           )}
           {condField && (edit || !isEmpty(value.module?.condition)) && (
-            <FieldBox label={condField.ar} required={false} missing={miss("module.condition")} testId={tid("module-condition")}
+            <FieldBox label={condField.ar} required={false} missing={miss("module.condition")} asked={isAsked("module.condition")} testId={tid("module-condition")}
               hint={value.fieldSources?.["module.condition"] ? <SourceMark a={value} k="module.condition" tid={tid("src-module-condition")} />
                 : edit && isEmpty(value.module?.condition) ? "تحتاجها الموانع — إن تركتَها سألك Bionic AI عنها" : undefined}>
               <FieldInput f={condField} value={value.module?.condition ?? null} onChange={edit ? (x) => setModule("condition", x) : undefined} testId={tid("module-condition-in")} />
@@ -407,7 +428,7 @@ export function ExamV3Form({
             </button>
             {!mod && edit && <p className="m-0 text-xs text-slate-500" data-testid={tid("rf-group-later")}>علاماتُ مجموعة التشخيص تُسأل حين تُختار — هنا، أو في سؤال Bionic AI عنها.</p>}
             {sections.others.length > 0 && (
-              <details className="mt-1 border-t border-slate-200" open={sections.others.some((x) => x.list.some((q) => value.redFlags?.[q.key] === "yes"))} data-testid={tid("rf-others")}>
+              <details className="mt-1 border-t border-slate-200" open={sections.others.some((x) => x.list.some((q) => value.redFlags?.[q.key] === "yes" || isAsked(`redFlags.${q.key}`)))} data-testid={tid("rf-others")}>
                 <summary className="flex cursor-pointer items-center justify-between gap-2 py-2 text-sm font-semibold text-slate-600 list-none">
                   <span className="min-w-0">علاماتُ مجموعاتٍ أخرى — اختيارية <span className="text-xs font-normal">(علّم ما وجدتَه فيها)</span></span>
                   <ChevronDown className="w-4 h-4 shrink-0" />
@@ -454,7 +475,7 @@ export function ExamV3Form({
             <div className="rounded-lg border border-violet-200 bg-violet-50/50 p-2" data-testid={tid("caution")}>
               <h4 className="m-0 mb-1 text-sm font-bold text-violet-900">يحتاجها Bionic AI قبل الخطّة — إن تركتَها سألك</h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1">
-                {cautionRows.map((k) => fieldRow(k, examFieldOf(k, ctx.group)!, { hint: edit && cautionMissing.has(k) ? "سيسألك عنها" : undefined }))}
+                {cautionRows.map((k) => fieldRow(k, examFieldOf(k, ctx.group)!, { hint: isAsked(k) ? "يسألك عنها Bionic AI الآن" : edit && cautionMissing.has(k) ? "سيسألك عنها" : undefined }))}
               </div>
             </div>
             {mod ? (

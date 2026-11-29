@@ -24,7 +24,7 @@ import { ar, opusGet, opusJobKey, opusPost, stageStates, type OpusJobResponse, t
 export const RUN_LABEL = "اكتب الخطّة بـ Bionic AI";
 export const RERUN_LABEL = "أعد";
 
-function errorText(job: Pick<OpusJobView, "error" | "errorCode" | "errorDetailAr">): string {
+export function errorText(job: Pick<OpusJobView, "error" | "errorCode" | "errorDetailAr">): string {
   //  C3 — للمعتمِد سببُ الإخفاق مفصَّلاً (الخادمُ لا يرسله لغيره).
   return job.errorDetailAr || job.error || (job.errorCode ? JOB_ERROR_TEXTS[job.errorCode] : "") || "لم يكتب Bionic AI الخطّة";
 }
@@ -201,7 +201,10 @@ export function OpusPanel({ examId, patientId, gate, summary, assessment }: {
           <p className="m-0 text-xs font-semibold text-violet-900" data-testid={`opus-status-${examId}`}>{JOB_STATUS_LABELS[job.status]}</p>
           {reviseLine(job) && <p className="m-0 text-xs text-violet-950" data-testid={`opus-revise-${examId}`}>{reviseLine(job)}</p>}
           {job.kind === "revise" && job.reviseNote && <p className="m-0 text-xs text-violet-950 bg-white/70 rounded px-2 py-1" dir="auto">ملاحظةُ المعتمِد: «{job.reviseNote}»</p>}
-          <StageList job={job} />
+          {/*  §4.he — تبنّي اقتراح الاستمارة: لا نموذجَ ولا مراحل — يُحفظ ما اقترحه بعد البوّابات. */}
+          {job.trigger === "draft_adopted"
+            ? <p className="m-0 text-xs text-violet-950" data-testid={`opus-adopting-${examId}`}>يحفظ الخطّةَ التي اقترحها Bionic AI في الاستمارة (بعد فحص البوّابات على المعاينة الموقّعة) — بلا كتابةٍ جديدة.</p>
+            : <StageList job={job} />}
           {job.failures > 0 && job.status !== "needs_answers" && (
             <p className="m-0 text-[11px] text-amber-800" data-testid={`opus-retry-${examId}`}>تعذّر الاتّصال بخدمة Bionic AI — إعادةُ المحاولة {ar(job.failures)} من {ar(job.maxFailures)}.</p>
           )}
@@ -389,7 +392,7 @@ function Shell({ examId, children }: { examId: number; children: React.ReactNode
   );
 }
 
-function StageList({ job }: { job: OpusJobView }) {
+export function StageList({ job }: { job: OpusJobView }) {
   return (
     <ul className="m-0 p-0 list-none flex flex-col gap-1" data-testid={`opus-stages-${job.examId}`}>
       {stageStates(job).map((s) => (

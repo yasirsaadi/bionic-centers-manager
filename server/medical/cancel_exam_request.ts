@@ -110,6 +110,9 @@ export async function cancelExamRequestTx(
   }
 
   {
+    //  §4.he (المراجعة) — **قفلُ وكيل المريض قبل ٩١٩ وصفِّ المريض**: الترتيبُ الواحد (التوقيعُ والتنقيحُ والسلّة) — فأبوابُ المسوّدة
+    //  (القفلُ الاستشاريّ ⟵ صفُّ المسوّدة ⟵ إدراجُ وظيفةٍ بـ`FOR KEY SHARE` على المريض) لا تتبادل الانتظارَ مع إغلاق المسوّدة هنا.
+    await (await import("../physio_agent/store")).lockPatientAgent(tx, params.patientId);
     await tx.execute(sql`SELECT pg_advisory_xact_lock(919, ${params.patientId})`);
 
     // ── ① المريضُ تحت القفل — لا لقطةَ ما قبلَه ────────────────────────────
@@ -257,6 +260,10 @@ export async function cancelExamRequestTx(
       cancelledRequestIds.push(...pendingIds);
     }
 
+    //  §4.he — طلبُ معاينة العلاج الطبيعي أُلغي ⟵ مسوّدتُه المفتوحة (ووظيفةُ Bionic AI عليها) تُغلق في المعاملة نفسِها؛ فلا تحجز المريضَ.
+    if (params.caseType === "physiotherapy") {
+      await (await import("../physio_exam_drafts/store")).closeOpenDraftsTx(tx, params.patientId, "draft_closed", { userId: params.actor.userId, name: params.actor.userName });
+    }
     return {
       cancelledEpisodeId: episodeToCancel,
       //  فرزٌ وإزالةُ تكرارٍ بلا `Set` مُفكَّك: هدفُ TypeScript في هذا

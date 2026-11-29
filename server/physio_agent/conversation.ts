@@ -1,13 +1,13 @@
-// **حلقةُ محادثة Opus** (§4.ha، الفقرتان ٣.٢ و٣.٣) — طلبٌ بالبثّ، والتفكيرُ `adaptive` بلا عرض، والعمقُ `high` للكاتب و`xhigh` للمراجع والمدقّق
-// (و`xhigh` يلزمه `max_tokens` ≥ ٦٤ ألفاً)، و`tool_choice: auto` (القسريُّ ٤٠٠ على Opus 5.5)، والأدواتُ ثابتة. ومحتوى المساعد يُعاد **كما هو حرفاً**
+// **حلقةُ محادثة Opus** (§4.ha، الفقرتان ٣.٢ و٣.٣) — طلبٌ بالبثّ، والتفكيرُ `adaptive` بلا عرض، والعمقُ `high` للكاتب والمراجع و`xhigh` للمدقّق
+// (§4.he C2: المراجعُ نزل إلى `high` — كلفةُ جولاته على الإنتاج كانت تقارب الكاتب؛ و`max_tokens` ≥ ٦٤ ألفاً باقٍ)، و`tool_choice: auto` (القسريُّ ٤٠٠ على Opus 5.5)، والأدواتُ ثابتة. ومحتوى المساعد يُعاد **كما هو حرفاً**
 // (التفكيرُ ونتائجُ البحث)، و`pause_turn` يُكمَل بلا رسالة مستخدمٍ زائدة، و`refusal` نهائيٌّ لا يُعاد ولا تُنفَّذ أداتُه، و`max_tokens` يُعاد مرّةً بسقفٍ أعلى.
 import Anthropic from "@anthropic-ai/sdk";
 import { MODEL_OPUS } from "../ai/provider";
 import { findQueryLeaks, type IdentifierSet } from "@shared/physio_agent_privacy";
-import { CONTEXT_SOFT_LIMIT_TOKENS, normalizeSourceUrl, WEB_FETCH_BUDGET, WEB_SEARCH_BUDGET } from "@shared/physio_agent";
+import { CONTEXT_SOFT_LIMIT_TOKENS, normalizeSourceUrl, webBudgetFor, webHardCapFor, type WebMode } from "@shared/physio_agent";
 import { AgentFatal, AgentStop, callModel, type AgentRole } from "./model";
 import { SYSTEM, NUDGE, BUDGET_NOTE, MULTI_TERMINAL_ERROR, TRUNCATION_NOTE } from "./prompts";
-import { READ_TOOLS, runReadTool, TERMINALS, TOOLS } from "./tools";
+import { READ_TOOLS, runReadTool, TERMINALS, TOOLS_BY_MODE } from "./tools";
 
 export const MAX_TURNS = 80;
 export const MAX_PAUSES = 20;
@@ -52,6 +52,22 @@ export function isTransient(e: unknown): boolean {
   //  خطأُ شبكةٍ من خارج الـSDK، في أيّ حلقةٍ من سلسلة الأسباب.
   return causeChain(e).some((c) => (typeof c?.code === "string" && NET_CODE.test(c.code)) || (c instanceof Error && /^terminated$|socket hang up|other side closed/i.test(c.message)));
 }
+/** **رصيدُ حساب Bionic AI نفد** (§4.he) — الخدمةُ تقولها ٤٠٢ أو `billing_error` أو ٤٠٠ «credit balance is too low». **يُفحص قبل العابر**:
+ *  `x-should-retry` لا يجعل الفوترةَ إعادة، والإعادةُ لا تشحن رصيداً. */
+//  §4.he (C3) — **وفي منتصف البثّ بلا رمز حالة**: خطأُ SSE يصل `APIError` بلا `status` (أو `AnthropicError` ملفوفاً)، ونوعُه أو نصُّه وحدهما يقولانه —
+//  فتُفحص سلسلةُ الأسباب كلُّها بالنوع (`billing_error`) والنصّ («credit balance»، «billing»). وخطأٌ عاديٌّ من خارج الـSDK بهذا النصّ ليس من الخدمة فلا يُعدّ.
+const CREDIT_TEXT = /credit balance|insufficient (credit|balance|funds)|billing/i;
+export function isCreditExhausted(e: unknown): boolean {
+  for (const c of causeChain(e)) {
+    if (!(c instanceof Anthropic.AnthropicError)) continue;
+    const st = (c as any).status as number | undefined;
+    const t = String((c as any).error?.error?.type ?? (c as any).error?.type ?? "");
+    const msg = `${String((c as Error).message ?? "")} ${String((c as any).error?.error?.message ?? (c as any).error?.message ?? "")}`;
+    if (st === 402 || t === "billing_error") return true;
+    if ((st === undefined || st === null || st === 400) && CREDIT_TEXT.test(msg)) return true;
+  }
+  return false;
+}
 export class TransientExhausted extends Error {
   constructor(public last: unknown) { super(`transient error after retries: ${(last as any)?.message ?? last}`); }
 }
@@ -77,6 +93,8 @@ export interface RunCtx {
   onPrivacyStop(kinds: string[]): Promise<void>;
   /** رفضٌ أوّل يُعاد — يُسجَّل في الأثر. */
   onRefusal?(role: AgentRole, details: unknown): void;
+  /** §4.he (C4) — **بعد كلّ جولة** بـ`usage` كما وصل (يُحفظ في الحال: ما بعد آخر نقطة استئنافٍ كان يضيع مع الإخفاق). */
+  onTurn?(role: AgentRole, usage: unknown): Promise<void> | void;
 }
 
 export type TerminalResult =
@@ -86,19 +104,22 @@ export type TerminalHandler = (name: string, input: unknown, ctx: RunCtx) => Pro
 
 /** الطلب: التعليماتُ بعلامة تخزينٍ صريحة ساعةً (الأطولُ أوّلاً)، والذيلُ المتنامي بالتخزين التلقائيّ خمسَ دقائق — فكتابةُ أدوات الخادم (خمسُ دقائق)
  *  لا تأتي قبل علامةٍ أطول منها. وبعد انقطاعٍ (`max_tokens`): المراجعُ والمدقّقُ بسقفٍ مضاعف، والكاتبُ في سقفه الأعلى أصلاً — فيُضاف له «اختصر». */
-export function requestBody(role: AgentRole, messages: Anthropic.MessageParam[], truncRetry: boolean): Anthropic.MessageCreateParamsNonStreaming {
+export function requestBody(role: AgentRole, messages: Anthropic.MessageParam[], truncRetry: boolean, mode: WebMode = "out_of_library"): Anthropic.MessageCreateParamsNonStreaming {
   return {
     model: MODEL_OPUS,
     max_tokens: role === "writer" ? 128000 : 64000 * (truncRetry ? 2 : 1),
     thinking: { type: "adaptive", display: "omitted" },
-    output_config: { effort: role === "writer" ? "high" : "xhigh" },
+    output_config: { effort: EFFORT[role] },
     cache_control: { type: "ephemeral" },
     system: [{ type: "text", text: SYSTEM[role], cache_control: { type: "ephemeral", ttl: "1h" } }],
-    tools: TOOLS[role],
+    tools: TOOLS_BY_MODE[mode][role],
     tool_choice: { type: "auto" },
     messages: truncRetry ? withTruncationNote(messages) : messages,
   };
 }
+/** عمقُ التفكير لكلّ دور (§4.he C2): المراجعُ `high` كالكاتب، والمدقّقُ (خارج المكتبة وحده) `xhigh`. */
+export const EFFORT: Record<AgentRole, "high" | "xhigh"> = { writer: "high", reviewer: "high", auditor: "xhigh" };
+
 /** «اختصر» في آخر رسالة مستخدمٍ لم يُجَب عنها بعد — لا يمسّ ما قبلها (ربطُ التفكير بما سبق باقٍ). وفي الرسالة الأولى **قبل «كتلة التعديل»**:
  *  هي آخرُ كتلة نصٍّ فيها وحدها، والتعليماتُ لا تعدّها أصيلةً في غير موضعها. */
 export function withTruncationNote(messages: Anthropic.MessageParam[]): Anthropic.MessageParam[] {
@@ -123,6 +144,7 @@ async function callWithRetry(role: AgentRole, body: Anthropic.MessageCreateParam
         const r = (ctx.signal as any).reason;
         throw r instanceof AgentStop ? r : new AgentStop("cancel");
       }
+      if (isCreditExhausted(e)) throw new AgentFatal("api_credit", undefined, `${(e as any).status ?? ""} ${(e as Error).message}`.slice(0, 2000));
       if (!isTransient(e)) {
         if (e instanceof AgentFatal) throw e;
         if (isPromptTooLong(e)) throw new AgentFatal("context_too_long", undefined, String((e as Error).message).slice(0, 2000));
@@ -160,14 +182,20 @@ function scanServerBlocks(role: AgentRole, msg: Anthropic.Message, ctx: RunCtx, 
 }
 
 /** **محادثةٌ واحدة حتى أداة إنهاء** — `outcome` ما أرجعه معالجُ الإنهاء. */
-export async function runConversation(role: AgentRole, initialUser: string, ctx: RunCtx, onTerminal: TerminalHandler, finalBlocks: string[] = []): Promise<unknown> {
+export async function runConversation(role: AgentRole, initialUser: string, ctx: RunCtx, onTerminal: TerminalHandler, finalBlocks: string[] = [],
+  opts: { mode?: WebMode } = {}): Promise<unknown> {
+  //  §4.he (C1) — الأدواتُ والميزانيةُ بوضع المحادثة، **ثابتان طوالَها** (التخزينُ المؤقّت). المدقّقُ لخارج المكتبة دائماً.
+  const mode: WebMode = role === "auditor" ? "out_of_library" : opts.mode ?? "out_of_library";
+  const budget = webBudgetFor(role, mode);
+  const terminalsHere = TERMINALS[role].filter((n) => mode === "library" || n !== "request_out_of_library_research");
   //  §4.hb — «كتلةُ التعديل» من الخادم آخرَ كتلة نصٍّ في الرسالة الأولى وحدها (لا في JSON، ولا في رسالةٍ بعدها).
   let messages: Anthropic.MessageParam[] = [{ role: "user", content: [{ type: "text", text: initialUser }, ...finalBlocks.map((t) => ({ type: "text" as const, text: t }))] }];
   let pauses = 0, trunc = 0, nudges = 0, refusals = 0;
   for (let turn = 0; ; turn++) {
     if (turn >= MAX_TURNS) throw new AgentFatal("too_many_turns");
     ctx.checkpoint();
-    const msg = await callWithRetry(role, requestBody(role, messages, trunc > 0), ctx);
+    const msg = await callWithRetry(role, requestBody(role, messages, trunc > 0, mode), ctx);
+    await ctx.onTurn?.(role, msg.usage);
     const u = ctx.usage[role];
     u.in += msg.usage?.input_tokens ?? 0; u.out += msg.usage?.output_tokens ?? 0; u.turns += 1;
     u.cacheRead += msg.usage?.cache_read_input_tokens ?? 0; u.cacheWrite += msg.usage?.cache_creation_input_tokens ?? 0;
@@ -184,8 +212,8 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
       const kinds = findQueryLeaks(q, ctx.ids);
       if (kinds.length) { await ctx.onPrivacyStop(kinds); throw new AgentFatal("identifier_in_query", undefined, kinds.join(",")); }
     }
-    if (web.searches > WEB_SEARCH_BUDGET * 1.5 || web.fetches > WEB_FETCH_BUDGET * 1.5) throw new AgentFatal("research_budget", undefined, role);
-    const budgetReached = web.searches >= WEB_SEARCH_BUDGET || web.fetches >= WEB_FETCH_BUDGET || contextTokens >= CONTEXT_SOFT_LIMIT_TOKENS;
+    if (web.searches > webHardCapFor(budget.searches, mode) || web.fetches > webHardCapFor(budget.fetches, mode)) throw new AgentFatal("research_budget", undefined, `${role}:${mode}`);
+    const budgetReached = web.searches >= budget.searches || web.fetches >= budget.fetches || contextTokens >= CONTEXT_SOFT_LIMIT_TOKENS;
 
     if (msg.stop_reason === "refusal") {
       //  المصنِّفُ قد يخطئ في النصّ الطبيّ — يُعاد الطلبُ نفسُه مرّةً، ثمّ نهائيّ بفئته.
@@ -210,7 +238,7 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
       messages = [...messages, { role: "user", content: [{ type: "text", text: budgetReached ? `${NUDGE[role]} ${BUDGET_NOTE}` : NUDGE[role] }] }];
       continue;
     }
-    const terminals = toolUses.filter((t) => TERMINALS[role].includes(t.name));
+    const terminals = toolUses.filter((t) => terminalsHere.includes(t.name));
     if (terminals.length > 1 || (terminals.length === 1 && toolUses.length > 1)) {
       messages = [...messages, { role: "user", content: toolUses.map((tu) => ({ type: "tool_result" as const, tool_use_id: tu.id, is_error: true, content: MULTI_TERMINAL_ERROR })) }];
       continue;
@@ -218,7 +246,7 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const tu of toolUses) {
       let content: string; let isError: boolean;
-      if (TERMINALS[role].includes(tu.name)) {
+      if (terminalsHere.includes(tu.name)) {
         const r = await onTerminal(tu.name, tu.input, ctx);
         if (r.kind === "done") return r.outcome;
         content = r.content; isError = r.isError;

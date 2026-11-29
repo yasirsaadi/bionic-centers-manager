@@ -3500,7 +3500,13 @@ export const physioAgentReconcileSkips = pgTable("physio_agent_reconcile_skips",
 export const physioAgentJobs = pgTable("physio_agent_jobs", {
   id: serial("id").primaryKey(),
   patientId: integer("patient_id").notNull().references(() => patients.id),
-  examId: integer("exam_id").notNull().references(() => medicalExams.id),
+  //  ترحيل ٢٠٢ (§4.he) — الوظيفةُ على معاينةٍ موقّعة **أو** على مسوّدة (`ck_paj_subject`)، ولقطةُ المسوّدة التي تعمل عليها.
+  examId: integer("exam_id").references(() => medicalExams.id),
+  draftId: integer("draft_id").references((): AnyPgColumn => physioExamDrafts.id),
+  subjectSnapshot: jsonb("subject_snapshot").$type<Record<string, any>>(),
+  //  ترحيل ٢٠٢ (C4) — ما استهلكه كلُّ دورٍ بعد كلّ جولة، ومجموعُه بالدولار (`shared/ai_pricing.ts`). فارغٌ لما سبقه.
+  costUsage: jsonb("cost_usage").$type<Record<string, any>>(),
+  costUsd: numeric("cost_usd", { precision: 12, scale: 6 }),
   branchId: integer("branch_id").notNull().references(() => branches.id),
   kind: text("kind").notNull().default("write"),
   trigger: text("trigger").notNull(),
@@ -3548,6 +3554,28 @@ export const physioAgentJobs = pgTable("physio_agent_jobs", {
   index("ix_paj_patient").on(t.patientId),
 ]);
 export type PhysioAgentJob = typeof physioAgentJobs.$inferSelect;
+
+// ══ مسوّدةُ معاينة العلاج الطبيعي قبل التوقيع (ترحيل ٢٠٢، §4.he) — Bionic AI يعمل داخل الاستمارة ══════════
+//  مسوّدةٌ مفتوحةٌ واحدة لكلّ مريض (`uq_ped_open_patient`)، والقيودُ CHECK في الترحيل وحده.
+export const physioExamDrafts = pgTable("physio_exam_drafts", {
+  id: serial("id").primaryKey(),
+  patientId: integer("patient_id").notNull().references(() => patients.id),
+  branchId: integer("branch_id").references(() => branches.id),
+  examRequestId: integer("exam_request_id").references(() => medicalReviewRequests.id, { onDelete: "set null" }),
+  authorId: integer("author_id").references(() => systemUsers.id),
+  authorName: text("author_name").notNull(),
+  payload: jsonb("payload").$type<Record<string, any>>().notNull().default({}),
+  version: integer("version").notNull().default(1),
+  status: text("status").notNull().default("open"),
+  signedExamId: integer("signed_exam_id").references(() => medicalExams.id),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  closedBy: integer("closed_by").references(() => systemUsers.id),
+  closedByName: text("closed_by_name"),
+  closeReason: text("close_reason"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("ix_ped_patient").on(t.patientId, t.id)]);
+export type PhysioExamDraft = typeof physioExamDrafts.$inferSelect;
 
 /**
  * **نسخُ خطّة Opus المرقّمة** (ترحيل ٢٠٠، §4.hb — قرارُ المالك ٦): لقطةٌ كاملة لا تتغيّر لكلّ حفظ (الاعتمادُ ثمّ كلُّ تعديلٍ مباشر أو تعديلٍ من Opus)،

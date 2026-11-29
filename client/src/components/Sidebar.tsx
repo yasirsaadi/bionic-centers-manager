@@ -1,5 +1,5 @@
 import { Link, useLocation } from "wouter";
-import { LayoutDashboard, Users, UserPlus, LogOut, FileBarChart, Building2, ShieldCheck, Menu, X, BarChart3, Calculator, Settings, User, Globe, ClipboardCheck, CalendarDays, Activity, Target, ClipboardList, TrendingUp, PhoneCall, Wrench, Bell, Stethoscope, KeyRound, BadgePercent, Wallet, Undo2, Trash2, Banknote, Eye, BookOpen, Dumbbell, CalendarCheck, CalendarClock, ScrollText, ArrowUpDown, ArrowUpToLine, ChevronUp, ChevronDown, ShieldAlert } from "lucide-react";
+import { LayoutDashboard, Users, UserPlus, LogOut, FileBarChart, Building2, ShieldCheck, Menu, X, BarChart3, Calculator, Settings, User, Globe, ClipboardCheck, CalendarDays, Activity, Target, ClipboardList, TrendingUp, PhoneCall, Wrench, Bell, Stethoscope, KeyRound, BadgePercent, Wallet, Undo2, Trash2, Banknote, Eye, BookOpen, Dumbbell, CalendarCheck, CalendarClock, ScrollText, ArrowUpDown, ArrowUpToLine, ChevronUp, ChevronDown, ShieldAlert, Coins } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { cn } from "@/lib/utils";
 import { clearBranchSession, useBranchSession } from "@/components/BranchGate";
@@ -442,6 +442,8 @@ export function Sidebar() {
     { label: "نتائج العلاج الطبيعي", icon: TrendingUp, href: "/physio/outcomes", adminOnly: false, settingKey: null, permission: null, eligible: canViewOutcomes(branchSession ? { ...branchSession, permissions } : null) },
     //  اعتماداتُ العلاج الطبيعي (§4.gz) — العلاماتُ الحمراء في المعاينات، للمسؤول والمشرف العام وحدهما.
     { label: "اعتمادات العلاج الطبيعي", icon: ShieldAlert, href: "/physio/approvals", adminOnly: false, settingKey: null, permission: null, eligible: physioApprover, badge: redFlagPending },
+    //  «تكلفة Bionic AI» (§4.he — C5) — مجموعُ الشهر والحدُّ الشهريّ وتجربةُ الإعدادات، للمسؤول وحده كبوّابة الخادم.
+    { label: "تكلفة Bionic AI", icon: Coins, href: "/physio/ai-cost", adminOnly: true, settingKey: null, permission: null },
     //  ══ **«بانتظار الحسم»** (المرحلة الخامسة — كانت «متابعة ما بعد
     //  المعاينة») ══════════════════════════════════════════════════════
     //  **ولا الطبيبُ بعد اليوم**: الحسمُ صار حصراً لمن يحمل
