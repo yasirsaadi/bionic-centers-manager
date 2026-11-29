@@ -268,6 +268,18 @@ async function main() {
     const s = snapshotFromAmendDelta(baseSnap(), sub.value, lookups);
     return [s.phases.map((p) => [p.sessionFrom, p.sessionTo, p.exercises.map((x) => x.exerciseId)]), s.exerciseChanges.map((c) => [c.kind, c.by]), s.phases[0].exercises[0].card?.steps]; })(),
     [[[1, 3, [3]], [4, 6, [2]]], [["substitute", "opus"]], "خ٣"]);
+  same("P.8hg **تعديلُ Bionic AI يعيد المخزَّنَ بأرقامٍ إنكليزية ⟵ ليس تعديلاً** (§4.hg R1): ملاحظةُ المعتمِد على الجهاز والسببُ والنصوصُ وإنكليزيُّها كما هي، والنصوصُ كما هي", (() => {
+    const base = baseSnap();
+    base.devices[0] = { ...base.devices[0], reasonAr: "ألمٌ ٧ من ١٠", reasonEn: "pain 7/10", note: "ملاحظةُ المعتمِد: ١٥ دقيقة فقط", noteEn: "approver: 15 min only" };
+    base.texts = { ...base.texts, precautionsAr: "لا حرارة فوق ٤٠ درجة", precautionsEn: "no heat above 40", goalsAr: "المشي ٢٠٠ متر", goalsEn: "walk 200 m" };
+    const sub = parseSubmittedPlan({ mode: "library", protocol_id: 77, starting_phase: 1, dose: { total_sessions: base.totalSessions },
+      devices: [dev("electro", { btl_model_id: "btl-4825s-electro", reason_ar: "ألمٌ 7 من 10", reason_en: null })], phases: [], exercise_changes: [],
+      precautions_ar: "لا حرارة فوق 40 درجة", precautions_en: null, goals_ar: "المشي 200 متر", goals_en: null }, { mode: "library", protocolId: 77 });
+    if (!sub.ok) throw new Error(sub.errors.join());
+    const s = snapshotFromAmendDelta(base, sub.value, lookups);
+    const d = s.devices.find((x) => x.deviceCode === "electro")!;
+    return [d.note, d.noteEn, d.reasonAr, s.texts.precautionsAr, s.texts.precautionsEn, s.texts.goalsEn, canonicalJson(s.texts) === canonicalJson(base.texts)]; })(),
+    ["ملاحظةُ المعتمِد: ١٥ دقيقة فقط", "approver: 15 min only", "ألمٌ ٧ من ١٠", "لا حرارة فوق ٤٠ درجة", "no heat above 40", "walk 200 m", true]);
   same("P.9 **التنقيةُ في العمق** تبلغ النصوصَ المتداخلة", (() => {
     const ids = patientIdentifierSet({ name: "علي حسين كاظم" });
     return JSON.stringify(redactDeep({ a: [{ b: "المريض علي حسين يشكو" }], n: 3 }, ids)).includes("علي حسين"); })(), false);

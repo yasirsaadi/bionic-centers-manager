@@ -405,14 +405,18 @@ function deviceFromSubmitted(d: SubmittedPlan["devices"][number], b: SnapDevice 
     deviceCode: d.deviceCode, nameAr: b?.nameAr ?? label?.nameAr ?? d.deviceCode, nameEn: b?.nameEn ?? label?.nameEn ?? d.deviceCode,
     use: d.use, minutes: d.minutes, everyDays: d.everyDays, times: d.times,
     parameters: keepBtl ? b!.parameters : lineParameters(btl, proto, "ar"), parametersEn: keepBtl ? b!.parametersEn : lineParameters(btl, proto, "en"),
-    note: b && b.reasonAr === d.reasonAr ? b.note : note, noteEn: b && b.reasonAr === d.reasonAr ? b.noteEn : [proto?.noteEn, d.reasonEn].filter(Boolean).join("\n") || null,
-    evidence: proto?.evidence ?? b?.evidence ?? d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: keepBtl ? b!.btl : btl,
+    //  §4.hg (R1) — النموذجُ يكتب الأرقامَ «3» والمخزَّنُ «٣»: السببُ نفسُه بمعناه يُبقي الملاحظةَ (وتعديلَ المعتمِد عليها) والسببَ بحرفهما.
+    note: b && sameStored(b.reasonAr, d.reasonAr) ? b.note : note, noteEn: b && sameStored(b.reasonAr, d.reasonAr) ? b.noteEn : [proto?.noteEn, d.reasonEn].filter(Boolean).join("\n") || null,
+    evidence: proto?.evidence ?? b?.evidence ?? d.evidence, reasonAr: b ? storedOr(b.reasonAr, d.reasonAr) ?? d.reasonAr : d.reasonAr,
+    reasonEn: b && sameStored(b.reasonAr, d.reasonAr) ? (b.reasonEn ?? d.reasonEn) : d.reasonEn, btl: keepBtl ? b!.btl : btl,
     protocolParams: proto?.params ?? b?.protocolParams ?? {},
   };
 }
 
 function textsFromSubmitted(base: SnapTexts, s: SubmittedPlan): SnapTexts {
-  const pick = (ar: string | null, en: string | null, bAr: string | null, bEn: string | null) => (ar === null ? [bAr, bEn] : [ar, ar === bAr ? (en ?? bEn) : en]);
+  //  §4.hg (R1) — نصٌّ عاد من النموذج بمعنى المخزَّن (أرقامٌ إنكليزية فقط) يبقى بحرفه وإنكليزيِّه.
+  const pick = (ar: string | null, en: string | null, bAr: string | null, bEn: string | null) =>
+    (ar === null ? [bAr, bEn] : sameStored(bAr, ar) ? [bAr, en ?? bEn] : [ar, en]);
   const [precautionsAr, precautionsEn] = pick(s.precautionsAr, s.precautionsEn, base.precautionsAr, base.precautionsEn);
   const [stopRulesAr, stopRulesEn] = pick(s.stopRulesAr, s.stopRulesEn, base.stopRulesAr, base.stopRulesEn);
   const [homeProgramAr, homeProgramEn] = pick(s.homeProgramAr, s.homeProgramEn, base.homeProgramAr, base.homeProgramEn);
