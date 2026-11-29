@@ -637,6 +637,51 @@ async function main() {
           /بانتظار الاعتماد/.test(jobOutcomeLabel(rN ?? {}).text), row(jA.id)?.outcome],
         ["succeeded", "new_finding", "وجد Bionic AI ما لم تسجّله المعاينة", "warn", "plan", "كتب Bionic AI الخطّة", "questions", "سأل Bionic AI أسئلة", false, "new_finding"]);
     }
+    {
+      //  §4.he التكملة ٥ — **الخطّةُ معاينةٌ كُتبت لها خطّةٌ فعلاً، مرّةً واحدة، بكلفة عمرها بلا التجارب**.
+      const { planStatsOf } = await import("./physio_agent/cost");
+      //  الولاداتُ: خطّةٌ ١٠١ على المعاينة ١ · ١٠٢ على ٢ (من مسوّدة) · ١٠٣ على ٣ ثمّ حُذفت وكُتبت ١٠٤ على ٣ · ١٠٥ خطّةٌ ثانية على ١ بعد أن أُغلقت الأولى.
+      const B = (planId: number, examId: number, at: number) => ({ planId, examId, at });
+      const births = [B(101, 1, 10), B(102, 2, 20), B(103, 3, 30), B(104, 3, 50), B(105, 1, 70)];
+      const J = (id: number, kind: string, examId: number | null, at: number, usd: number, draftExamId: number | null = null, planId: number | null = null) => ({ id, kind, examId, draftExamId, planId, at, usd });
+      const jobs = [
+        J(1, "write", 1, 9, 1.2), J(2, "eval", 1, 11, 1.1),                                   // كتابةُ ١٠١، وتجربةٌ خارجَ الكلفة
+        J(3, "write", null, 15, 2.0, 2), J(4, "write", 2, 19, 0),                              // مسوّدةٌ وُقّعت إلى ٢ وتبنّيها ⟵ ١٠٢
+        J(5, "write", 3, 25, 0.5), J(6, "write", 3, 29, 1.0), J(7, "revise", 3, 40, 0.4, null, 103), // محاولةٌ ثمّ ١٠٣ ثمّ «أعِده» عليها
+        J(8, "write", 3, 45, 0.6),                                                             // بعد حذف ١٠٣ ⟵ ١٠٤
+        J(9, "revise", 9, 60, 0.7, null, 104),                                                 // تعديلُ ١٠٤ على معاينةٍ أحدث يتبعها
+        J(10, "write", 1, 65, 0.8), J(11, "write", null, 90, 0.9, null),                     // كتابةُ ١٠٥ · اقتراحُ مسوّدةٍ لم يصر خطّة ⟵ خارجَ الكلفة
+        J(7, "revise", 3, 40, 0.4, null, 103),                                                 // الوظيفةُ نفسُها مرّتين ⟵ مرّةً واحدة
+      ];
+      const r = (set: number[]) => { const x = planStatsOf(births, new Set(set), jobs); return [x.plans, Math.round(x.usd * 100) / 100]; };
+      same("F.5ج **«خططٌ اكتملت» بولادة الخطّة لا بالوظيفة**: كلُّ خطّةٍ مرّةً بكلفة ما أُنفق لأجلها — المحذوفةُ تبقى خطّةً في دورتها، والثانيةُ على المعاينة نفسِها خطّةٌ ثانية، والتجربةُ واقتراحُ المسوّدة خارجَها",
+        [r([101, 102, 103, 104, 105]), r([103]), r([104]), r([105])], [[5, 7.2], [1, 1.9], [1, 1.3], [1, 0.8]]);
+      //  مراجعةُ Codex على #790 — **تعديلٌ رفضه Bionic AI «رفض» لا «أخفق»** (`revision_declined`).
+      const { outcomeSummaryOf } = await import("./physio_agent/cost");
+      same("F.5هـ **رفضُ التعديل وكتابةِ الخطّة كلاهما «رفض»** — والإخفاقُ الآخر «أخفق»",
+        [outcomeSummaryOf({ status: "failed", error_code: "revision_declined", error: "يرى…" }).outcome, outcomeSummaryOf({ status: "failed", error_code: "agent_declined" }).outcome,
+          outcomeSummaryOf({ status: "failed", error_code: "gates_blocking" }).outcome], ["declined", "declined", "failed"]);
+      //  وعلى القاعدة: العددُ ولاداتُ خطط Bionic AI — والتجربتان اللتان كتبتا خطّةً (F.4) ووجدتا (F.2) لا تزيدانه، **وحذفُ خطّةٍ لا يُنقصه**.
+      const repP = (await call("GET", `/api/physio/ai-cost`, S.admin)).json;
+      const bornN = (await q(`SELECT count(*)::int AS n FROM audit_log WHERE entity_type = 'physio_plan' AND action = 'create_by_agent'`))[0].n;
+      const evalsWithPlan = (await q(`SELECT count(*)::int AS n FROM physio_agent_jobs WHERE kind = 'eval' AND result->'eval'->>'outcome' = 'plan'`))[0].n;
+      const victim = (await q(`SELECT p.id FROM physio_plans p WHERE p.origin = 'opus' AND NOT EXISTS (SELECT 1 FROM physio_plan_sessions s WHERE s.plan_id = p.id) ORDER BY p.id DESC LIMIT 1`))[0]?.id;
+      //  «أعِده» على الخطّة الضحيّة بكلفة ٣ دولارات — على معاينةٍ أخرى بلا خطّة (كالتعديل على معاينةٍ أحدث)، ثمّ تُحذف الخطّةُ فيصير `plan_id` فارغاً.
+      const vic = (await q(`SELECT p.agent_job_id, (SELECT me.id FROM medical_exams me WHERE me.id <> p.source_exam_id AND NOT EXISTS (SELECT 1 FROM physio_plans x WHERE x.source_exam_id = me.id) ORDER BY me.id LIMIT 1) AS other_exam
+        FROM physio_plans p WHERE p.id = $1`, [victim]))[0];
+      const rv = (await q(`INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, kind, trigger, status, exam_fingerprint, max_failures, plan_id, revise_scope, revise_note, base_job_id, cost_usd, cost_usage, finished_at)
+        SELECT j.patient_id, $2, j.branch_id, 'revise', 'approver_return', 'succeeded', j.exam_fingerprint, j.max_failures, $1, 'return', 'أعِده', j.id, 3, '{}'::jsonb, now()
+        FROM physio_agent_jobs j WHERE j.id = $3 RETURNING id`, [victim, vic.other_exam, vic.agent_job_id]))[0].id;
+      await q(`INSERT INTO audit_log (entity_type, entity_id, action, user_name, new_values, created_at) VALUES ('physio_agent_job', $1, 'enqueue_revise', 'اختبار', $2, (now() AT TIME ZONE 'UTC'))`,
+        [rv, JSON.stringify({ scope: "return", planId: victim })]);
+      const repWith = (await call("GET", `/api/physio/ai-cost`, S.admin)).json;
+      const del = await (async () => { try { await q(`DELETE FROM physio_plans WHERE id = $1`, [victim]); return "ok"; } catch (e: any) { return String(e?.message ?? e); } })();
+      const repAfter = (await call("GET", `/api/physio/ai-cost`, S.admin)).json;
+      same("F.5د **التقريرُ على القاعدة**: «خططٌ اكتملت» = ولاداتُ خطط Bionic AI — والتجربةُ التي كتبت خطّةً خارجها، وحذفُ خطّةٍ لا يغيّر العددَ ولا المتوسّط",
+        [repP?.finishedPlans === bornN, bornN > 0, evalsWithPlan > 0, Math.round((repWith.avgPerPlanUsd - repP.avgPerPlanUsd) * repP.finishedPlans * 100) / 100, del,
+          repAfter?.finishedPlans === repWith?.finishedPlans, repAfter?.avgPerPlanUsd === repWith?.avgPerPlanUsd, (await q(`SELECT plan_id FROM physio_agent_jobs WHERE id = $1`, [rv]))[0].plan_id],
+        [true, true, true, 3, "ok", true, true, null]);
+    }
     same("F.6 **والتجربةُ لا تظهر وظيفةً للمعاينة** (لوحُ الفاحص يقرأ الحقيقيّة)", (await call("GET", `/api/physio/exams/${f.examId}/opus-job`, S.spec)).json?.job?.id, f.jobId);
     {
       //  البوّابةُ لا تُتجاوز لتجربة: علامةٌ حمراء معلَّقة ⟵ ٤٠٩.
