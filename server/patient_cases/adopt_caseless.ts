@@ -6,11 +6,25 @@
 // `shared/payment_case.ts`) — **ولا تخمينَ عبر الأنواع**: دفعةٌ وسمُها «أطراف صناعية» لا يتبنّاها قسمُ علاجٍ طبيعيّ، والفارغةُ لا يتبنّاها
 // إلّا القسمُ الوحيد. وكلُّ دفعةٍ تُتبنّى بسطر تدقيق، والزياراتُ بسطرٍ على القسم.
 //
-// **لا كلفةَ تتحرّك** هنا ولا قيدَ دفتر: النسبةُ وحدها. ولا `FOR UPDATE` على القراءة — الكتابةُ تعيد الشرطَ (`case_id IS NULL`) فصفٌّ
-// نسبه بابٌ آخر في اللحظة نفسِها لا يُكتب فوقه.
+// **لا كلفةَ تتحرّك** هنا: النسبةُ وحدها. **والقيدُ يتبع القسم** (تحقّقُ الفرع ٢٠٢٦-١١-٢٩): حسابُ إيراد الدفعة يُقرأ من قسمها حين لا يقول
+// وسمُها حساباً (بلا وسم، «روبوت»، …)، فدفعةٌ قُيّدت على 4900 وهي بلا قسم يُعاد قيدُها بحساب قسمها (`followPaymentJournalToCaseTx` — عكسٌ
+// وقيدٌ جديد تحت نقطة حفظ؛ والفترةُ المغلقة تُبقي القديمَ ويقولها سطرُ التدقيق، ولا تمنع فتحَ القسم). ولا `FOR UPDATE` على القراءة —
+// الكتابةُ تعيد الشرطَ (`case_id IS NULL`) فصفٌّ نسبه بابٌ آخر في اللحظة نفسِها لا يُكتب فوقه.
 import { sql } from "drizzle-orm";
 import { caseAdoptsPayment, caseAdoptsVisit } from "@shared/payment_case";
+import { followPaymentJournalToCaseTx, type PaymentJournalFollowResult } from "../accounting/auto_journal";
 
+/** ما فعله التبنّي بقيد الدفعة — يُلحق بسطر تدقيقها. */
+export function journalFollowNote(j: PaymentJournalFollowResult): string {
+  switch (j.status) {
+    case "rebuilt": return ` — وأُعيد قيدُها بحساب إيراد قسمها (${j.from} ⟵ ${j.to})`;
+    case "closed_period": return ` — وقيدُها بقي على ${j.from} لا ${j.to}: الفترةُ المحاسبيةُ لتاريخ ${j.entryDate} مغلقة`;
+    case "skipped": return " — وقيدُها لم يُنقل إلى حساب قسمها (تعذّر القيدُ الجديد فبقي القديم)";
+    default: return "";
+  }
+}
+
+//  معاملةُ drizzle (القيدُ يكتب بمنشئها) — كلُّ مُنادٍ لـ`ensureCaseTx` يمرّر معاملته.
 type Executor = { execute: (q: any) => Promise<any> };
 const rowsOf = (r: any): any[] => (r?.rows ?? []) as any[];
 
@@ -43,11 +57,12 @@ export async function adoptCaselessRowsTx(
      WHERE id IN (${sql.join(payIds.map((id) => sql`${id}`), sql`, `)}) AND case_id IS NULL
      RETURNING id, branch_id, amount`));
   for (const r of adoptedPays) {
+    const j = await followPaymentJournalToCaseTx(tx, Number(r.id), null, "نسبةُ الدفعة إلى قسمها عند فتحه");
     await tx.execute(sql`
       INSERT INTO audit_log (entity_type, entity_id, action, branch_id, old_values, new_values, notes)
       VALUES ('payment', ${Number(r.id)}, 'update', ${r.branch_id == null ? null : Number(r.branch_id)},
               ${JSON.stringify({ caseId: null })}, ${JSON.stringify({ caseId: p.caseId })},
-              ${`نُسبت الدفعة (بلا قسم) إلى القسم #${p.caseId} عند فتحه — بوسمها، بلا تغييرٍ في مبلغها`})`);
+              ${`نُسبت الدفعة (بلا قسم) إلى القسم #${p.caseId} عند فتحه — بوسمها، بلا تغييرٍ في مبلغها${journalFollowNote(j)}`})`);
   }
   const adoptedVis = visIds.length === 0 ? [] : rowsOf(await tx.execute(sql`
     UPDATE visits SET case_id = ${p.caseId}

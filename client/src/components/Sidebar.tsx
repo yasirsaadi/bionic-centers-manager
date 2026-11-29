@@ -6,6 +6,7 @@ import { clearBranchSession, useBranchSession } from "@/components/BranchGate";
 import { BranchSwitcher, branchSwitcherVisible } from "@/components/BranchSwitcher";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
 import { usePermissions } from "@/hooks/usePermissions";
+import { canRequestPaymentCorrection } from "@shared/payment_correction_access";
 import { canTrashPatients, TRASH_TITLE, trashBadgeSeenKey } from "@shared/patient_trash";
 import { LEGACY_QUEUE_TITLE } from "@shared/pending_charge";
 import { DECISION_QUEUE_SIDEBAR_LABEL } from "@shared/decision_queue";
@@ -497,8 +498,8 @@ export function Sidebar() {
     //  **ويبقى ظاهراً ولو فرغ المعلَّق** (قرارُ المالك ٢٠٢٦-١٠-٠٧) — والصفحةُ صارت تعرض المعتمَد والمرفوض بقرارهما.
     //  **وصارت «طلبات التصحيح»** تجمع الدفعات والمصاريف وسطورَ الدفتر (قرارُ المالك ٢٠٢٦-١٠-١٣، §4.ce التكملة).
     { label: "طلبات التصحيح", icon: Banknote, href: "/payment-corrections", adminOnly: true, settingKey: null, permission: null, badge: paymentCorrectionsCount },
-    //  «طلباتي لتصحيح الدفعات» (§4.hh) — لحامل «طلب تصحيح المدفوعات» وحده (والمسؤولُ لا يحمله في الجلسة): طلباتُه وحالُها قراءةً.
-    { label: "طلباتي لتصحيح الدفعات", icon: Hourglass, href: "/payment-corrections/mine", adminOnly: false, settingKey: null, permission: null, eligible: permissions.canRequestPaymentCorrection },
+    //  «طلباتي لتصحيح الدفعات» (§4.hh) — لحامل «طلب تصحيح المدفوعات» ومعه «عرض المدفوعات» (القاعدةُ المشتركة؛ والمسؤولُ لا يحمله): طلباتُه وحالُها قراءةً.
+    { label: "طلباتي لتصحيح الدفعات", icon: Hourglass, href: "/payment-corrections/mine", adminOnly: false, settingKey: null, permission: null, eligible: canRequestPaymentCorrection({ isAdmin: Boolean(branchSession?.isAdmin), permissions }) },
     //  الأقساطُ (§4.ea): ظاهرةٌ ولو صفرَ المتأخّر — ففيها المستحقُّ قريباً وكلُّ الخطط.
     { label: "الأقساط", icon: CalendarClock, href: "/installments", adminOnly: false, settingKey: null, permission: null, eligible: installmentsEligible, badge: installmentsOverdue },
     //  سردٌ إشرافيٌّ للقراءة فقط — بلا شارةٍ (ليست طابورَ انتظار).

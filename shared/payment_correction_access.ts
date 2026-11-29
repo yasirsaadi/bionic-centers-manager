@@ -6,6 +6,8 @@
 //    طلبٌ يعتمده المسؤول، والملاحظةُ وعددُ الجلسات مباشران. (لم يُطلب تغييرُ المدراء.)
 //  • **«طلب تصحيح المدفوعات (بموافقة المسؤول)»** (`canRequestPaymentCorrection`) بلا «تعديل المدفوعات» ⟵ **كلُّ ما يغيّره طلبٌ** (`request_all`):
 //    المبلغُ والتاريخُ والوسمُ والمجّانيُّ والملاحظةُ وعددُ الجلسات — ولا يُطبَّق شيءٌ قبل اعتماد المسؤول (طلبُ المالك ٢٠٢٦-١١-٢٩).
+//    **ولا يعمل بلا «عرض المدفوعات»** (تحقّقُ الفرع ٢٠٢٦-١١-٢٩): مَن لا يرى الدفعاتِ لا يطلب تصحيحَها — كان يقرأ مبلغَ أيّ دفعةٍ في فرعه
+//    وملاحظتَها برقمها من ردّ الطلب (`beforeSnapshot`) ويطلب حذفَ ما لا يراه. والخادمُ والواجهةُ يقرآن الدالّةَ نفسَها.
 //  • والحذفُ: المسؤولُ مباشرةً، و«حذف المدفوعات» أو المفتاحُ الجديد ⟵ طلب.
 
 import { toEnglishDigits } from "./digits";
@@ -16,15 +18,16 @@ export type PaymentDeleteMode = "direct" | "request";
 type SessionLike = {
   isAdmin?: unknown;
   permissions?: {
+    canViewPayments?: unknown;
     canEditPayments?: unknown;
     canDeletePayments?: unknown;
     canRequestPaymentCorrection?: unknown;
   } | null;
 } | null | undefined;
 
-/** حاملُ «طلب تصحيح المدفوعات» — والمسؤولُ لا يطلب ولو حمله (يصحّح مباشرةً). */
+/** حاملُ «طلب تصحيح المدفوعات» **ومعه «عرض المدفوعات»** — والمسؤولُ لا يطلب ولو حمله (يصحّح مباشرةً). */
 export function canRequestPaymentCorrection(s: SessionLike): boolean {
-  return s?.isAdmin !== true && s?.permissions?.canRequestPaymentCorrection === true;
+  return s?.isAdmin !== true && s?.permissions?.canRequestPaymentCorrection === true && s?.permissions?.canViewPayments === true;
 }
 
 /** كيف يعدّل هذا الحسابُ الدفعة — أو `null` لا يعدّلها. */

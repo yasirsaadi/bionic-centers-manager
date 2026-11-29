@@ -1,5 +1,5 @@
 import { db } from "../db";
-import { chartOfAccounts, journalEntries, journalLines } from "@shared/schema";
+import { chartOfAccounts, journalEntries, journalLines, payments } from "@shared/schema";
 import type { Payment, Expense, Invoice, InvoiceItem, Purchase } from "@shared/schema";
 import { eq, and, sql, asc } from "drizzle-orm";
 import { createJournalEntry, logAudit, JOURNAL_NUMBER_LOCK_NAMESPACE, entryNumberMonthKey, formatEntryNumber } from "./ledger";
@@ -1007,6 +1007,57 @@ export async function createJournalForPaymentTx(
     ],
   });
   return { posted: true };
+}
+
+export type PaymentJournalFollowResult =
+  | { status: "no_entry" | "unchanged" | "skipped" }
+  | { status: "rebuilt"; from: string; to: string }
+  | { status: "closed_period"; from: string; to: string; entryDate: string };
+
+/**
+ * **قيدُ الدفعة يتبع قسمَها حين يتبنّاها قسمٌ** (§4.hh — تحقّقُ الفرع ٢٠٢٦-١١-٢٩): حسابُ الإيراد يُقرأ من القسم حين لا يقول الوسمُ حساباً
+ * (`resolvePaymentRevenueCode` — بلا وسم، «روبوت»، …)، فدفعةٌ «بلا قسم» قُيّدت على 4900 ثمّ تبنّاها قسمُها يبقى قيدُها على 4900 حتى يمسّها
+ * تصحيحٌ — إيرادٌ في «إيرادات أخرى» لا في قسمه. فإن كان حسابُ إيراد قيدها القائم غيرَ ما يقوله قسمُها الآن ⟵ عكسٌ وقيدٌ جديد بحسابه.
+ *
+ * **ولا يُسقط المُنادي** (فتحُ القسم بابٌ واحد لكلّ قسمٍ جديد — `ensureCaseTx`): كلُّه تحت نقطة حفظ، فالفترةُ المغلقة لتاريخ الدفعة (أو حسابٌ
+ * غائب، أو أيُّ فشلٍ في القيد) تُبقي القيدَ القديم كما هو ويُقال السببُ للمُنادي — لا نصفَ عكس. وبلا قيدٍ قائم (لم يُكتب أصلاً) لا شيء.
+ */
+export async function followPaymentJournalToCaseTx(
+  tx: any, paymentId: number, createdBy: number | null, reason: string,
+): Promise<PaymentJournalFollowResult> {
+  const [payment] = await tx.select().from(payments).where(eq(payments.id, paymentId));
+  if (!payment || (payment.amount ?? 0) <= 0 || payment.isFreeSessions) return { status: "skipped" };
+  const posted = await tx.execute(sql`
+    SELECT a.account_code AS code
+      FROM journal_entries e
+      JOIN journal_lines l ON l.entry_id = e.id
+      JOIN chart_of_accounts a ON a.id = l.account_id
+     WHERE e.source_type = 'payment' AND e.source_id = ${paymentId} AND e.status = 'posted' AND COALESCE(l.credit, 0) > 0
+     ORDER BY e.id DESC, l.id LIMIT 1`);
+  const from = (posted.rows?.[0] as any)?.code as string | undefined;
+  if (!from) return { status: "no_entry" };
+  const to = await resolvePaymentRevenueCode(tx, payment, false);
+  if (to === from) return { status: "unchanged" };
+
+  try {
+    await tx.execute(sql`SAVEPOINT payment_journal_follow`);
+  } catch (err) {
+    console.warn(`[auto-journal-tx] payment ${paymentId}: لا معاملةَ تحمل نقطة الحفظ — القيدُ لم يُنقل إلى حساب قسمه`, err);
+    return { status: "skipped" };
+  }
+  try {
+    await reverseJournalForPaymentTx(tx, paymentId, createdBy, reason);
+    const j = await createJournalForPaymentTx(tx, payment, createdBy, { lenient: true });
+    if (!j.posted) throw new Error(`no new entry: ${j.reason}`);
+    await tx.execute(sql`RELEASE SAVEPOINT payment_journal_follow`);
+    return { status: "rebuilt", from, to };
+  } catch (err) {
+    await tx.execute(sql`ROLLBACK TO SAVEPOINT payment_journal_follow`);
+    await tx.execute(sql`RELEASE SAVEPOINT payment_journal_follow`);
+    if (err instanceof ClosedPeriodError) return { status: "closed_period", from, to, entryDate: err.entryDate };
+    console.warn(`[auto-journal-tx] payment ${paymentId}: تعذّر نقلُ القيد إلى حساب قسمه — بقي كما هو`, err);
+    return { status: "skipped" };
+  }
 }
 
 /**

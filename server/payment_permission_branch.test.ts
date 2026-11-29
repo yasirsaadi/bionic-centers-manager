@@ -290,6 +290,8 @@ async function cleanup() {
   await q(`DELETE FROM journal_lines WHERE entry_id IN (
              SELECT id FROM journal_entries WHERE created_by = ANY(ARRAY[${USERS.join(",")}]))`);
   await q(`DELETE FROM journal_entries WHERE created_by = ANY(ARRAY[${USERS.join(",")}])`);
+  //  **وقيودُ التبنّي** (قسم ظ١٢): يكتبها فتحُ القسم بلا فاعل (`created_by` فارغ) وسطورُها تشير إلى المريض.
+  await q(`DELETE FROM journal_entries WHERE id IN (SELECT entry_id FROM journal_lines WHERE patient_id IN (${ids}))`);
   //  **كلُّ سطرِ تدقيقٍ كتبه مستخدمو الاختبار** — لا سطورَ المريض وحدها:
   //  إنشاءُ الدفعة يكتب `audit_log.user_id`، وFK يمنع حذف `system_users`
   //  ما دام سطرٌ يشير إليها.
@@ -1526,6 +1528,99 @@ async function main() {
       same("ظ١٠هـ. ثمّ فُتح قسمُها فتبنّاها", await caseOfPayment(payN), ensuredN?.id);
       const rN = await approveCorrectionHttp((await pendingFcrFor(payN)).id, S.admin);
       same("ظ١٠و. **والاعتمادُ يمرّ (٢٠٠) — التبنّي ليس تقادماً**", [rN.status, (await getPayment(payN))?.amount], [200, 18000]);
+
+      // ── ظ١١ — إعادةُ النسبة تكتب صفَّ الدفعة وحده: لا مزامنةَ تفتح قسماً أو تحرّك كلفةً أو تنسب غيرَها (تحقّقُ الفرع ٢٠٢٦-١١-٢٩) ──
+      //  الأقسامُ هنا **تلقائيةُ الكلفة** (`auto`) — أرضيّةُ المزامنة تتخطّى اليدوية، فبها وحدها يظهر العطب.
+      const mkAutoCase = async (pid: number, type: string, cost: number) => (await q<{ id: number }>(
+        `INSERT INTO patient_cases (patient_id, branch_id, case_type, cost, cost_source) VALUES ($1,1,$2,$3,'auto') RETURNING id`,
+        [pid, type, cost]))[0].id;
+      const casesOf = async (pid: number) => (await q<{ case_type: string; cost: number }>(
+        `SELECT case_type, cost FROM patient_cases WHERE patient_id=$1 ORDER BY id`, [pid])).map((c) => [c.case_type, Number(c.cost)]);
+      const revenueOf = async (payId: number) => (await q<{ code: string; status: string }>(
+        `SELECT a.account_code AS code, e.status FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id
+           JOIN chart_of_accounts a ON a.id = l.account_id
+          WHERE e.source_type='payment' AND e.source_id=$1 AND l.credit > 0 ORDER BY e.id`, [payId])).map((r) => `${r.code}:${r.status}`);
+      const pOther = await mkPatient("ظ١١ مريضٌ آخر", 1, 0);
+      const cOther = await mkAutoCase(pOther, "physiotherapy", 0);
+
+      //  ظ١١أ–ج: طرفٌ مدفوعٌ كاملاً وعلاجٌ طبيعيّ، ودفعةُ أطرافٍ على قسم مريضٍ آخر يُصحَّح مبلغُها.
+      const pO = await mkPatient("ظ١١ طرفٌ وعلاج", 1, 1500000);
+      await q(`UPDATE patients SET is_amputee = true, is_physiotherapy = true WHERE id=$1`, [pO]);
+      const cOPros = await mkAutoCase(pO, "prosthetic", 1000000);
+      await mkAutoCase(pO, "physiotherapy", 500000);
+      await mkPaymentRaw({ patientId: pO, branchId: 1, amount: 1000000, paymentTreatmentType: "أطراف صناعية", caseId: cOPros });
+      const payO = await mkPaymentRaw({ patientId: pO, branchId: 1, amount: 200000, paymentTreatmentType: "أطراف صناعية", caseId: cOther });
+      const rO = await patchPayment(payO, S.admin, { amount: 210000, reason: "تصحيح مبلغ دفعة الأطراف" });
+      same("ظ١١أ. التصحيحُ ٢٠٠ والدفعةُ على قسم أطرافها", [rO.status, await caseOfPayment(payO)], [200, cOPros]);
+      same("ظ١١ب. **وكلفةُ القسمين كما كانت** — لا أرضيّةَ ترفع الطرفَ إلى مدفوعه وتسحب الفرقَ من العلاج الطبيعيّ بلا قيد كلفة",
+        await casesOf(pO), [["prosthetic", 1000000], ["physiotherapy", 500000]]);
+      const cardO = await cardOf(pO, cOPros);
+      same("ظ١١ج. **وبطاقةُ الطرف تقول الحقيقة**: المدفوعُ ١٬٢١٠٬٠٠٠ فوق كلفته (رصيدٌ ظاهر لا كلفةٌ تُخترع)",
+        [cardO?.paid, cardO?.remaining], [1210000, -210000]);
+
+      //  ظ١١د–ح: علاجٌ طبيعيّ وحده بكلفةٍ تشتقّ جلساتها (روبوت)، ودفعةُ مساند على قسم مريضٍ آخر.
+      const pS = await mkPatient("ظ١١ علاجٌ وحده", 1, 600000);
+      await q(`UPDATE patients SET is_physiotherapy = true, treatment_type = 'روبوت', physio_plan = NULL WHERE id=$1`, [pS]);
+      const cSPhy = await mkAutoCase(pS, "physiotherapy", 600000);
+      await mkPaymentRaw({ patientId: pS, branchId: 1, amount: 75000, paymentTreatmentType: "روبوت", sessionCount: 1, caseId: cSPhy });
+      const paySup = await mkPaymentRaw({ patientId: pS, branchId: 1, amount: 250000, paymentTreatmentType: "مساند طبية", caseId: cOther });
+      const sessionsOf = async () => {
+        const st = await physioSessionStateTx(db as any, pS, cSPhy);
+        return [st.state.find((r) => r.treatmentType === "روبوت")?.bought ?? null, st.source];
+      };
+      const sessions0 = await sessionsOf();
+      same("ظ١١د٠. تمهيد: ثماني جلسات «روبوت» مشتقّةٌ من كلفة القسم (٦٠٠ ألف ÷ ٧٥ ألفاً)", sessions0, [8, "cost"]);
+      const rRehomeS = await http("POST", `/api/payments/${paySup}/rehome`, S.admin);
+      check(rRehomeS.status === 409 && /ولا قسمَ المساند الطبية لهذا المريض/.test(rRehomeS.body?.message ?? ""),
+        "ظ١١د. **«انسبها» لدفعة مساندٍ ولا قسمَ مساندٍ للمريض ⟵ ٤٠٩ بالسبب** — لا قسمَ يُفتح ولا نسبةَ إلى قسمٍ من نوعٍ آخر", JSON.stringify(rRehomeS));
+      same("ظ١١هـ. ولم يتغيّر شيء: الدفعةُ حيث كانت، والأقسامُ كما هي", [await caseOfPayment(paySup), await casesOf(pS)], [cOther, [["physiotherapy", 600000]]]);
+      const rS = await patchPayment(paySup, S.admin, { amount: 260000, reason: "تصحيح مبلغ دفعة المساند" });
+      same("ظ١١و. **وتصحيحُ مبلغها ٢٠٠: تُفكّ من قسم المريض الآخر وتبقى «بلا قسم»** — لا قسمَ مساندٍ يُنشأ", [rS.status, await caseOfPayment(paySup), await casesOf(pS)],
+        [200, null, [["physiotherapy", 600000]]]);
+      same("ظ١١ز. **وجلساتُ العلاج الطبيعيّ المشتقّة من الكلفة كما كانت** (كانت تسقط من ٨ إلى ١ بسحب الكلفة)", await sessionsOf(), sessions0);
+      check((await auditNotes("payment", paySup)).some((n) => n.includes("فُكّت الدفعة من قسم مريضٍ آخر") && n.includes("بقيت بلا قسم")),
+        "ظ١١ح. وسطرُ تدقيقٍ يقول الفكَّ وأنها بقيت بلا قسم", JSON.stringify(await auditNotes("payment", paySup)));
+
+      //  ظ١١ط–ك: دفعتان «روبوت» بلا قسم — تصحيحُ الأولى لا ينسب الثانية.
+      const pT = await mkPatient("ظ١١ دفعتان بلا قسم", 1, 300000);
+      await q(`UPDATE patients SET is_physiotherapy = true WHERE id=$1`, [pT]);
+      const cTPhy = await mkAutoCase(pT, "physiotherapy", 300000);
+      const payT1 = await mkPaymentRaw({ patientId: pT, branchId: 1, amount: 50000, paymentTreatmentType: "روبوت", caseId: null });
+      const payT2 = await mkPaymentRaw({ patientId: pT, branchId: 1, amount: 60000, paymentTreatmentType: "روبوت", caseId: null });
+      same("ظ١١ط. تمهيد: قيدُ الدفعتين على 4900", [await revenueOf(payT1), await revenueOf(payT2)], [["4900:posted"], ["4900:posted"]]);
+      await patchPayment(payT1, S.admin, { amount: 55000, reason: "تصحيح الأولى" });
+      same("ظ١١ي. **الأولى على قسمها وقيدُها أُعيد بحسابه؛ والثانيةُ كما هي** — بلا قسم ولا قيدٍ جديد",
+        [await caseOfPayment(payT1), await revenueOf(payT1), await caseOfPayment(payT2), await revenueOf(payT2)],
+        [cTPhy, ["4900:reversed", "4100:posted"], null, ["4900:posted"]]);
+      same("ظ١١ك. **ولا سطرَ تدقيقٍ على الثانية** — لم يمسّها شيء", (await auditNotes("payment", payT2)).length, 0);
+
+      // ── ظ١٢ — التبنّي عند فتح القسم يعيد القيدَ بحساب القسم (والفترةُ المغلقة لا تمنع الفتح) ──
+      const pU = await mkPatient("ظ١٢ تبنّي بقيد", 1, 0);
+      const payU = await mkPaymentRaw({ patientId: pU, branchId: 1, amount: 40000, paymentTreatmentType: null, caseId: null });
+      const payUPros = await mkPaymentRaw({ patientId: pU, branchId: 1, amount: 10000, paymentTreatmentType: "روبوت", caseId: null });
+      await q(`UPDATE journal_lines SET account_id = (SELECT id FROM chart_of_accounts WHERE account_code='4100')
+                WHERE credit > 0 AND entry_id IN (SELECT id FROM journal_entries WHERE source_type='payment' AND source_id=$1)`, [payUPros]);
+      const ensuredU = await ensureCase(pU, "physiotherapy");
+      same("ظ١٢أ. **دفعةٌ بلا وسم قُيّدت على 4900 تبنّاها القسمُ فأُعيد قيدُها على 4100**",
+        [await caseOfPayment(payU), await revenueOf(payU)], [ensuredU?.id, ["4900:reversed", "4100:posted"]]);
+      check((await auditNotes("payment", payU)).some((n) => n.includes("عند فتحه") && n.includes("أُعيد قيدُها بحساب إيراد قسمها (4900 ⟵ 4100)")),
+        "ظ١٢ب. وسطرُ التبنّي يقول إعادةَ القيد", JSON.stringify(await auditNotes("payment", payU)));
+      same("ظ١٢ج. **وقيدٌ على حسابه الصحيح لا يُمسّ** — لا عكسَ بلا داعٍ", [await caseOfPayment(payUPros), await revenueOf(payUPros)], [ensuredU?.id, ["4100:posted"]]);
+      const pW = await mkPatient("ظ١٢ تبنّي في فترة مغلقة", 1, 0);
+      const payW = await mkPaymentRaw({ patientId: pW, branchId: 1, amount: 30000, paymentTreatmentType: null, caseId: null });
+      await q(`UPDATE payments SET date = '2025-03-15 10:00:00' WHERE id=$1`, [payW]);
+      const perW = (await q<{ id: number }>(`INSERT INTO accounting_periods (period_name, start_date, end_date, status)
+        VALUES ('اختبار-مغلقة-2025-03','2025-03-01','2025-03-31','closed') RETURNING id`))[0].id;
+      try {
+        //  فشلُ الفتح يصير تأكيداً ساقطاً لا انهياراً للحزمة.
+        const ensuredW: any = await ensureCase(pW, "physiotherapy").catch((e: any) => ({ error: String(e?.message ?? e) }));
+        same("ظ١٢د. **الفترةُ المغلقة لا تمنع فتحَ القسم ولا التبنّي** — والقيدُ القديم كما هو بلا نصف عكس",
+          [ensuredW?.created, await caseOfPayment(payW), await revenueOf(payW)], [true, ensuredW?.id, ["4900:posted"]]);
+        check((await auditNotes("payment", payW)).some((n) => n.includes("الفترةُ المحاسبيةُ لتاريخ 2025-03-15 مغلقة")),
+          "ظ١٢هـ. وسطرُ التبنّي يقول لماذا بقي القيدُ على 4900", JSON.stringify(await auditNotes("payment", payW)));
+      } finally {
+        await q(`DELETE FROM accounting_periods WHERE id=$1`, [perW]);
+      }
     }
 
     console.log(`\n${failures === 0 ? "✅ كل فحوص صلاحية الدفعات ونطاق الفرع نجحت"

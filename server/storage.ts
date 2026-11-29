@@ -2,7 +2,8 @@ import { BALANCE_ONLY_COST_SOURCE } from "@shared/cost_ledger";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import { db } from "./db";
 import { notePaymentAmount } from "./payments/big_payment_notice";
-import { notifyOrderAssigned, notifyPaymentReceived } from "./staff_telegram/notify";
+import { notifyOrderAssigned, notifyPaymentReceived, notifyPaymentCorrectionDecided } from "./staff_telegram/notify";
+import { paymentCorrectionChangeLines } from "@shared/payment_correction_access";
 import { recordAttendanceVisitTx } from "./visits/attendance";
 import { devicePurchaseReason } from "@shared/attendance";
 import {
@@ -3803,12 +3804,25 @@ export class DatabaseStorage implements IStorage {
       // **دائماً وبلا شرطِ تصادم** — لا معتمِدَ بشرياً هنا: `decided_by`/
       // `decided_by_name` تبقيان فارغتين، والنصُّ يقول «تلقائياً» صراحةً.
       // **ولا مالَ يتحرّك ولا `applied_at` يُكتب** — الطلبُ لم يُطبَّق قط.
-      await tx.execute(sql`
+      const mergeClosedFcr = await tx.execute(sql`
         UPDATE financial_correction_requests
            SET status = 'rejected', decided_at = NOW(),
                decision_note = 'أُغلق طلب التصحيح تلقائياً بسبب دمج ملف المريض'
          WHERE patient_id = ${sourceId} AND status = 'pending'
+        RETURNING id, target_type, action, requested_by, branch_id, before_snapshot, requested_patch, decision_note
       `);
+      //  **وطالبُ كلّ طلبٍ أُغلق يُبلَّغ** (`payment_correction_decided` — تحقّقُ الفرع ٢٠٢٦-١١-٢٩): كان الإغلاقُ هنا صامتاً فلا يعرف الموظّفُ
+      //  إلّا من «طلباتي». في معاملة الدمج نفسِها (دمجٌ ارتدّ لا يترك تنبيهاً)، والرابطُ إلى الملفّ الباقي.
+      for (const r of (mergeClosedFcr.rows ?? []) as any[]) {
+        if (r.target_type !== "payment" || r.requested_by == null) continue;
+        await notifyPaymentCorrectionDecided(tx as any, {
+          requesterUserId: Number(r.requested_by), approved: false, requestId: Number(r.id),
+          patientId: targetId, branchId: r.branch_id == null ? null : Number(r.branch_id),
+          kind: r.action === "delete" ? "حذف" : "تعديل",
+          changes: paymentCorrectionChangeLines(String(r.action), r.before_snapshot, r.requested_patch),
+          note: r.decision_note ?? null,
+        });
+      }
       // **والتاريخُ كلُّه يتبع صاحبَه** — بما فيه ما اعتُمد أو رُفض بشرياً من
       // قبل. `target_id` (لقطةُ رقم الدفعة، بلا مفتاح أجنبي — درسُ
       // `payments.visitId` نفسُه) لا يتغيّر: الدفعةُ نفسُها تحتفظ بمعرّفها

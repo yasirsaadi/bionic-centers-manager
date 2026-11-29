@@ -13,6 +13,7 @@
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
+import { accessibleBranchesFor } from "../sessions_module/permissions";
 import {
   approveCorrection, rejectCorrection, listCorrectionRequests, countPendingCorrections, listMyCorrectionRequests,
   CorrectionError,
@@ -44,14 +45,20 @@ function isGlobalAdmin(req: Req): boolean {
 export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: any) {
   //  ══ **طلباتي لتصحيح الدفعات** (§4.hh) — لكلّ حسابٍ طلباتُه هو وحده (المعلَّقة والمعتمدة والمرفوضة) بقرار المسؤول وملاحظته.
   //  الهويّةُ من الجلسة لا من الطلب، فلا يُقرأ طلبُ زميل؛ والمسؤولُ يقرأ الكلَّ من `/api/admin/payment-corrections`.
+  //  **وبـ«عرض المدفوعات» وفي فروع السائل الآن** (تحقّقُ الفرع ٢٠٢٦-١١-٢٩): الطلبُ يحمل مبلغَ الدفعة وملاحظتَها واسمَ المريض — فمَن نُزع عنه
+  //  «عرض المدفوعات» أو نُقل من فرعه لا يبقى يقرؤها من طلباته القديمة.
   app.get("/api/payment-corrections/mine", isAuthenticated, async (req: Req, res) => {
-    const userId = Number((req.session as any)?.branchSession?.userId);
+    const bs = (req.session as any)?.branchSession;
+    const userId = Number(bs?.userId);
     if (!Number.isInteger(userId) || userId <= 0) return res.json([]);
+    if (!bs?.isAdmin && bs?.permissions?.canViewPayments !== true) {
+      return res.status(403).json({ message: "طلباتُك لتصحيح الدفعات تُعرض لمن يملك «عرض المدفوعات»" });
+    }
     const status = ["pending", "approved", "rejected"].includes(String(req.query.status))
       ? (req.query.status as "pending" | "approved" | "rejected")
       : undefined;
     try {
-      res.json(await listMyCorrectionRequests(userId, status));
+      res.json(await listMyCorrectionRequests(userId, status, accessibleBranchesFor(req)));
     } catch (err) {
       console.error("[payment-corrections] تعذّر جلب طلبات الموظّف:", err);
       res.status(500).json({ message: "تعذّر جلب طلباتك لتصحيح الدفعات — أعد المحاولة." });

@@ -17,7 +17,7 @@ export function unattributedPaymentsWarning(amountText: string, count: number, i
   const n = count === 1 ? "دفعةٌ واحدة" : count === 2 ? "دفعتان" : `${count} دفعات`;
   return `${n} بلا قسم مجموعها ${amountText} — لا تُحسب في «المدفوع» ولا «المتبقّي» لأيّ قسم. تظهر في «سجل المدفوعات» تحت «${UNATTRIBUTED_CASE_LABEL}»، `
     + (isAdmin
-      ? "و«انسبها إلى قسمها» (أو أيُّ تصحيحٍ لها) يعيدها إلى قسمها."
+      ? "و«انسبها إلى قسمها» (أو تصحيحُ مالها) يعيدها إلى قسم وسمها إن كان للمريض — وإلّا تبقى حتى يُفتح قسمُها فيتبنّاها."
       : "والمسؤولُ يعيدها إلى قسمها من هناك.");
 }
 
@@ -79,18 +79,49 @@ export function resolveCaseIdFrom(
   return primary;
 }
 
+const CASE_TYPE_LABELS: Record<CaseType, string> = {
+  prosthetic: "الأطراف الصناعية",
+  medical_support: "المساند الطبية",
+  physiotherapy: "العلاج الطبيعي",
+};
+
 /**
- * **يتبنّى القسمُ الجديد هذه الدفعةَ بلا قسم؟** — بالقاعدة نفسِها (`resolveCaseIdFrom`) **ولا تخمينَ عبر الأنواع**: الوسمُ يقول نوعاً
- * فيُتبنّى بقسم نوعه وحده؛ والفارغُ (لا نوعَ له) لا يُتبنّى إلّا وقسمُ المريض الوحيدُ هو هذا.
+ * **قسمُ الدفعة «بلا قسم» من أقسام صاحبها القائمة — بلا تخمينٍ عبر الأنواع** (§4.hh): الوسمُ يقول نوعاً ⟵ قسمُ ذلك النوع إن كان،
+ * وإلّا لا قسم (`null`) — لا «القسمُ الأوّل» كما يفعل `resolveCaseIdFrom` للصفّ الجديد؛ والفارغُ (لا نوعَ له) ⟵ القسمُ الوحيد، وإلّا لا قسم.
+ *
+ * قاعدةٌ واحدة لبابين: **التبنّي** حين يُفتح قسمٌ (`caseAdoptsPayment`) و**إعادةُ النسبة** في تصحيح الدفعة و«انسبها إلى قسمها»
+ * (`server/payments/case_home.ts`). ولا تُنشئ قسماً ولا تحرّك كلفة: ما لا قسمَ له بوسمه يبقى «بلا قسم» ظاهراً حتى يُفتح قسمُه.
+ */
+export function homeCaseIdForPayment(
+  cases: readonly { id: number; caseType: string }[],
+  tag: string | null | undefined,
+): number | null {
+  const t = caseTypeOfPaymentTag(tag);
+  if (t !== null) return cases.find((c) => c.caseType === t)?.id ?? null;
+  return cases.length === 1 ? cases[0].id : null;
+}
+
+/** لماذا لا قسمَ للدفعة — نصٌّ عربيّ لمن طلب نسبتها («انسبها إلى قسمها»). */
+export function noHomeCaseReason(cases: readonly { caseType: string }[], tag: string | null | undefined): string {
+  if (cases.length === 0) return "لا قسمَ لهذا المريض تُنسب إليه الدفعة — افتح قسمَه أوّلاً («إضافة خدمة جديدة») ثمّ أعد المحاولة";
+  const t = caseTypeOfPaymentTag(tag);
+  if (t !== null) {
+    const label = CASE_TYPE_LABELS[t];
+    return `وسمُ الدفعة «${String(tag ?? "").trim()}» يقول قسمَ ${label}، ولا قسمَ ${label} لهذا المريض — افتحه أوّلاً («إضافة خدمة جديدة») أو صحّح وسمَ الدفعة، ثمّ أعد المحاولة. لا تُنسب الدفعةُ إلى قسمٍ من نوعٍ آخر`;
+  }
+  return "الدفعةُ بلا وسمٍ يقول قسمَها وللمريض أكثرُ من قسم — صحّح وسمَها (تعديل الدفعة) فتُنسب إلى قسم وسمها";
+}
+
+/**
+ * **يتبنّى القسمُ الجديد هذه الدفعةَ بلا قسم؟** — بقاعدة إعادة النسبة نفسِها (`homeCaseIdForPayment`) **ولا تخمينَ عبر الأنواع**:
+ * الوسمُ يقول نوعاً فيُتبنّى بقسم نوعه وحده؛ والفارغُ (لا نوعَ له) لا يُتبنّى إلّا وقسمُ المريض الوحيدُ هو هذا.
  */
 export function caseAdoptsPayment(
   cases: readonly { id: number; caseType: string }[],
   newCase: { id: number; caseType: string },
   tag: string | null | undefined,
 ): boolean {
-  if (resolveCaseIdFrom(cases, { tag: tag ?? null }) !== newCase.id) return false;
-  const t = caseTypeOfPaymentTag(tag);
-  return t === null ? cases.length === 1 : t === newCase.caseType;
+  return homeCaseIdForPayment(cases, tag) === newCase.id;
 }
 
 /**

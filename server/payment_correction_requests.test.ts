@@ -17,6 +17,7 @@ import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import bcrypt from "bcryptjs";
 import { pool } from "./db";
+import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 import { seedChartOfAccounts } from "./migrations/seed_chart_of_accounts";
 import { resolveStaffRecipients } from "./staff_telegram/dispatcher";
@@ -46,8 +47,8 @@ const PORT = 6911;
 const BASE = `http://127.0.0.1:${PORT}`;
 const MARK = "اختبار-طلب-تصحيح-الدفعات";
 const B1 = 1, B2 = 2;
-const ADMIN = 9871, RECV = 9872, RECV_NO = 9873, MGR = 9874, RECV_B2 = 9875;
-const USERS = [ADMIN, RECV, RECV_NO, MGR, RECV_B2];
+const ADMIN = 9871, RECV = 9872, RECV_NO = 9873, MGR = 9874, RECV_B2 = 9875, RECV_NV = 9876;
+const USERS = [ADMIN, RECV, RECV_NO, MGR, RECV_B2, RECV_NV];
 
 const S: Record<string, any> = {
   admin: { userId: ADMIN, role: "admin", isAdmin: true, branchId: B1, accessibleBranches: [B1, B2], displayName: "المسؤول", permissions: {} },
@@ -55,6 +56,7 @@ const S: Record<string, any> = {
   recvNo: { userId: RECV_NO, role: "reception", isAdmin: false, branchId: B1, accessibleBranches: [B1], displayName: "استقبالٌ بلا مفتاح", permissions: {} },
   mgr: { userId: MGR, role: "branch_manager", isAdmin: false, branchId: B1, accessibleBranches: [B1], displayName: "مدير بغداد", permissions: {} },
   recvB2: { userId: RECV_B2, role: "reception", isAdmin: false, branchId: B2, accessibleBranches: [B2], displayName: "استقبالُ الفرع الثاني", permissions: {} },
+  recvNv: { userId: RECV_NV, role: "reception", isAdmin: false, branchId: B1, accessibleBranches: [B1], displayName: "استقبالٌ بلا عرض المدفوعات", permissions: {} },
 };
 
 async function q<T = any>(text: string, params: any[] = []): Promise<T[]> {
@@ -121,6 +123,8 @@ async function cleanup() {
   await q(`DELETE FROM payments WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM patient_cases WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM cost_entries WHERE patient_id IN (${ids})`);
+  //  **قسم ز (الدمج)** يترك رمزَ المصدر اسماً بديلاً على الهدف — يُفرَّغ قبل صفوف المرضى.
+  await q(`DELETE FROM patient_code_aliases WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM patients WHERE referral_source = '${MARK}'`);
 }
 
@@ -130,7 +134,7 @@ async function main() {
   await seedChartOfAccounts();
   //  الصلاحياتُ تُقرأ حيّاً من صفّ الحساب في كلّ طلب — فالصفُّ هو الحقيقة لا رأسُ الجلسة.
   for (const [id, role, br, edit] of [[ADMIN, "admin", B1, true], [RECV, "reception", B1, false], [RECV_NO, "reception", B1, false],
-    [MGR, "branch_manager", B1, true], [RECV_B2, "reception", B2, false]] as const) {
+    [MGR, "branch_manager", B1, true], [RECV_B2, "reception", B2, false], [RECV_NV, "reception", B1, false]] as const) {
     await q(`INSERT INTO system_users (id,username,password_hash,display_name,role,branch_id,branch_ids,is_active,
                can_view_patients,can_view_payments,can_add_payments,can_edit_payments,can_delete_payments,can_request_payment_correction)
              VALUES ($1,$2,'x',$3,$4,$5,$6::jsonb,true,true,true,true,$7,$7,false)
@@ -204,11 +208,15 @@ async function main() {
     same("أ٤ب. **والدخولُ يبنيه من الصفّ**: منتظر يحمله، والمسؤولُ لا (ولو كان مُشعَلاً في صفّه)",
       [(await loginAs(RECV))?.permissions?.canRequestPaymentCorrection, (await loginAs(ADMIN))?.permissions?.canRequestPaymentCorrection], [true, false]);
     same("أ٥. **القاعدةُ المشتركة** (`shared/payment_correction_access.ts`): المسؤولُ مباشرةً · «تعديل المدفوعات» كما كان · المفتاحُ ⟵ كلُّ الحقول طلب · بلا شيءٍ لا شيء",
-      [paymentEditMode({ isAdmin: true }), paymentEditMode({ permissions: { canEditPayments: true, canRequestPaymentCorrection: true } }),
-       paymentEditMode({ permissions: { canRequestPaymentCorrection: true } }), paymentEditMode({ permissions: {} }),
-       paymentDeleteMode({ isAdmin: true }), paymentDeleteMode({ permissions: { canRequestPaymentCorrection: true } }), paymentDeleteMode({ permissions: {} }),
-       canRequestPaymentCorrection({ isAdmin: true, permissions: { canRequestPaymentCorrection: true } })],
+      [paymentEditMode({ isAdmin: true }), paymentEditMode({ permissions: { canEditPayments: true, canRequestPaymentCorrection: true, canViewPayments: true } }),
+       paymentEditMode({ permissions: { canRequestPaymentCorrection: true, canViewPayments: true } }), paymentEditMode({ permissions: {} }),
+       paymentDeleteMode({ isAdmin: true }), paymentDeleteMode({ permissions: { canRequestPaymentCorrection: true, canViewPayments: true } }), paymentDeleteMode({ permissions: {} }),
+       canRequestPaymentCorrection({ isAdmin: true, permissions: { canRequestPaymentCorrection: true, canViewPayments: true } })],
       ["direct", "protected", "request_all", null, "direct", "request", null, false]);
+    same("أ٥ب. **والمفتاحُ بلا «عرض المدفوعات» لا يعمل** — لا تعديلَ ولا حذفَ ولا «طلباتي» (تحقّقُ الفرع ٢٠٢٦-١١-٢٩)",
+      [paymentEditMode({ permissions: { canRequestPaymentCorrection: true } }), paymentDeleteMode({ permissions: { canRequestPaymentCorrection: true } }),
+       canRequestPaymentCorrection({ permissions: { canRequestPaymentCorrection: true, canViewPayments: false } })],
+      [null, null, false]);
 
     // ══ ب. كلُّ حقلٍ طلب — لا شيءَ يُطبَّق قبل الاعتماد ═════════════════════════════════════
     console.log("\n── ب. كلُّ حقلٍ طلب ──");
@@ -390,8 +398,9 @@ async function main() {
       && /disabled=\{paymentRequestsAll && Boolean\(payment\.pendingCorrection\)\}/.test(pd),
       "و٣. **ونافذةُ التعديل تطلب السببَ لكلّ تغييرٍ في «كلُّ الحقول طلب»** وتقول ذلك، والزرُّ معطَّلٌ على دفعةٍ معلَّقة");
     const sb = src("client/src/components/Sidebar.tsx");
-    check(/href: "\/payment-corrections\/mine"[^\n]*eligible: permissions\.canRequestPaymentCorrection/.test(sb),
-      "و٤. **«طلباتي لتصحيح الدفعات» في الشريط لحامل المفتاح وحده**");
+    check(/href: "\/payment-corrections\/mine"[^\n]*eligible: canRequestPaymentCorrection\(\{ isAdmin: Boolean\(branchSession\?\.isAdmin\), permissions \}\)/.test(sb)
+      && /import \{ canRequestPaymentCorrection \} from "@shared\/payment_correction_access"/.test(sb),
+      "و٤. **«طلباتي لتصحيح الدفعات» في الشريط لحامل المفتاح ومعه «عرض المدفوعات»** — بالقاعدة المشتركة نفسِها");
     check(/path="\/payment-corrections\/mine"/.test(src("client/src/App.tsx")) && /\/api\/payment-corrections\/mine/.test(src("client/src/pages/MyPaymentCorrections.tsx")),
       "و٥. والمسارُ مسجَّلٌ وصفحتُه تقرأ «طلباتي»");
     check(/switch-canRequestPaymentCorrection/.test(src("client/src/pages/AdminSettings.tsx"))
@@ -402,6 +411,71 @@ async function main() {
     const vt = src("client/src/pages/PaymentCorrections.tsx").split("export function ValueTransition")[1]?.split("\n}\n")[0] ?? "";
     check((vt.match(/dir="auto" style=\{\{ unicodeBidi: "isolate" \}\}/g) ?? []).length === 2,
       "و٨. **و«قبل ← بعد» كلُّ قيمةٍ معزولةٌ وحدها** — «100,000 د.ع» والملاحظةُ العربية لا تنقلبان حول السهم");
+
+    // ══ ز. تحقّقُ الفرع (٢٠٢٦-١١-٢٩): «عرض المدفوعات» شرطٌ، والمتقادمُ لا يحبس الدفعة، والدمجُ يُبلغ الطالب ══════════
+    console.log("\n── ز. «عرض المدفوعات» والمتقادم والدمج ──");
+    await q(`UPDATE system_users SET can_view_payments = false, can_request_payment_correction = true WHERE id = $1`, [RECV_NV]);
+    const pidZ = await mkPatient("ز بلا عرض", 200000);
+    await mkCase(pidZ, 200000);
+    const payZ = await mkPayment(pidZ, 123456);
+    const zPatch = await patchPay(payZ, S.recvNv, { notes: "x", reason: "r" });
+    const zMine = await http("GET", "/api/payment-corrections/mine", S.recvNv);
+    same("ز١. **المفتاحُ بلا «عرض المدفوعات» ⟵ ٤٠٣** على التعديل والحذف وعدد الجلسات و«طلباتي» — ولا طلبَ يُكتب ولا مبلغَ يُقرأ",
+      [zPatch.status, zPatch.body?.request?.beforeSnapshot?.amount ?? null,
+       (await http("DELETE", `/api/payments/${payZ}`, S.recvNv, { reason: "r" })).status,
+       (await http("PATCH", `/api/payments/${payZ}/session-info`, S.recvNv, { sessionCount: 9, reason: "r" })).status,
+       zMine.status, Array.isArray(zMine.body) ? zMine.body.length : null, await reqCount(payZ)],
+      [403, null, 403, 403, 403, null, 0]);
+
+    //  «طلباتي» بفروع السائل الآن: منتظر يُنقل إلى الفرع الثاني فلا يقرأ طلباتِه في الأوّل.
+    await q(`UPDATE system_users SET branch_id = $2, branch_ids = $3::jsonb WHERE id = $1`, [RECV, B2, JSON.stringify([B2])]);
+    const movedMine = await http("GET", "/api/payment-corrections/mine", { ...S.recv, branchId: B2, accessibleBranches: [B2] });
+    await q(`UPDATE system_users SET branch_id = $2, branch_ids = $3::jsonb WHERE id = $1`, [RECV, B1, JSON.stringify([B1])]);
+    const backMine = await http("GET", "/api/payment-corrections/mine", S.recv);
+    same("ز٢. **و«طلباتي» في فروع السائل وحدها** — نُقل إلى فرعٍ آخر فلا يقرأ طلباتِه القديمة، وعاد فعادت",
+      [movedMine.status, movedMine.body?.length, backMine.status, (backMine.body?.length ?? 0) > 0], [200, 0, 200, true]);
+
+    //  المتقادم: طلبُ ملاحظةٍ من منتظر، ثمّ المديرُ يعدّل الملاحظةَ مباشرةً، فالطلبُ لا يُعتمد — ولا يحبس الدفعة.
+    const pidL = await mkPatient("ز متقادم", 200000);
+    await mkCase(pidL, 200000);
+    const payL = await mkPayment(pidL, 70000);
+    same("ز٣. تمهيد: طلبُ منتظر (٢٠٢) ثمّ تعديلُ المدير المباشر للملاحظة (٢٠٠)",
+      [(await patchPay(payL, S.recv, { notes: "ملاحظة الاستقبال", reason: "تصحيح الملاحظة" })).status,
+       (await patchPay(payL, S.mgr, { notes: "ملاحظة المدير" })).status], [202, 200]);
+    const reqL1 = await pendingReq(payL);
+    const apL1 = await approve(reqL1.id);
+    same("ز٤. الاعتمادُ ⟵ ٤٠٩ والطلبُ باقٍ معلَّقاً للمسؤول (العقدُ القائم)", [apL1.status, (await pendingReq(payL))?.id], [409, reqL1.id]);
+    const rL2 = await patchPay(payL, S.recv, { amount: 75000, reason: "طلبٌ على حالها الآن" });
+    const l1 = (await q<any>(`SELECT status, decision_note, decided_by FROM financial_correction_requests WHERE id=$1`, [reqL1.id]))[0];
+    const reqL2 = await pendingReq(payL);
+    same("ز٥. **طلبٌ جديد يُقبل (٢٠٢) ويُسقط المتقادمَ تلقائياً** — «مرفوض» بلا معتمِدٍ بشريّ وبسببه، والجديدُ معلَّقٌ بمبلغه",
+      [rL2.status, l1?.status, String(l1?.decision_note).startsWith("سقط الطلب تلقائياً"), l1?.decided_by, reqL2?.id !== reqL1.id, reqL2?.requested_patch?.amount],
+      [202, "rejected", true, null, true, 75000]);
+    const dL1 = (await outbox("payment_correction_decided")).find((r: any) => r.text.includes(`#${reqL1.id})`));
+    const auL = (await q<{ notes: string | null }>(`SELECT notes FROM audit_log WHERE entity_type='payment' AND entity_id=$1 ORDER BY id`, [payL])).map((r) => r.notes ?? "");
+    same("ز٦. **وطالبُه يُبلَّغ بسببه، وسطرُ تدقيقٍ على الدفعة**",
+      [dL1?.target_user_ids, String(dL1?.text).startsWith("❌ رُفض طلبُك لتعديل دفعة"), String(dL1?.text).includes("سقط الطلب تلقائياً"),
+       auL.some((n) => n.includes(`سقط طلبُ التصحيح #${reqL1.id}`))],
+      [[RECV], true, true, true]);
+    const rL3 = await patchPay(payL, S.recv, { amount: 76000, reason: "طلبٌ ثالث" });
+    same("ز٧. **والمعلَّقُ غيرُ المتقادم يردّ الطلبَ الثاني كما كان (٤٠٩)**", [rL3.status, (await pendingReq(payL))?.id], [409, reqL2?.id]);
+    await reject(reqL2.id, "تنظيف");
+
+    //  الدمج: طلبٌ معلَّق على ملفٍّ يُدمج في غيره يُغلق تلقائياً — وطالبُه يُبلَّغ.
+    const pidSrc = await mkPatient("ز دمج مصدر", 100000);
+    await mkCase(pidSrc, 100000);
+    const payM = await mkPayment(pidSrc, 30000);
+    await patchPay(payM, S.recv, { amount: 35000, reason: "قبل الدمج" });
+    const reqM = await pendingReq(payM);
+    const pidDst = await mkPatient("ز دمج هدف", 100000);
+    await mkCase(pidDst, 100000);
+    await storage.mergePatients(pidSrc, pidDst);
+    const mRow = (await q<any>(`SELECT status, patient_id FROM financial_correction_requests WHERE id=$1`, [reqM.id]))[0];
+    const dM = (await outbox("payment_correction_decided")).find((r: any) => r.text.includes(`#${reqM.id})`));
+    same("ز٨. **الدمجُ يُغلق المعلَّقَ ويُبلغ طالبَه** — بسببه، والرابطُ إلى الملفّ الباقي",
+      [mRow?.status, mRow?.patient_id, dM?.target_user_ids, String(dM?.text).includes("أُغلق طلب التصحيح تلقائياً بسبب دمج ملف المريض"),
+       String(dM?.text).includes("المبلغ: 30,000 د.ع ← 35,000 د.ع"), dM?.link_path],
+      ["rejected", pidDst, [RECV], true, true, `/patients/${pidDst}`]);
   } finally {
     await cleanup();
     await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [USERS]).catch(() => { /* حساباتٌ لها أثر */ });

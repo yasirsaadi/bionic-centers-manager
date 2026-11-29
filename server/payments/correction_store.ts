@@ -51,7 +51,7 @@ import { paymentCorrectionChangeLines } from "@shared/payment_correction_access"
 import { db } from "../db";
 import { payments, financialCorrectionRequests, patients, branches } from "@shared/schema";
 import type { Payment } from "@shared/schema";
-import { eq, and, desc, sql } from "drizzle-orm";
+import { eq, and, desc, sql, inArray } from "drizzle-orm";
 import { logAudit } from "../accounting/ledger";
 import { createJournalForPaymentTx, reverseJournalForPaymentTx, ClosedPeriodError } from "../accounting/auto_journal";
 import { deviceServiceOfPaymentType } from "@shared/device_attribution";
@@ -258,6 +258,23 @@ function isStale(current: Payment, snapshot: Record<string, unknown>): boolean {
   return false;
 }
 
+/**
+ * **تقادمُ طلبٍ معلَّق** — لقطتُه تقارَن بالدفعة الحاضرة تحت القفل، **ودفعةٌ طُلب تصحيحُها وهي بلا قسم ثمّ تبنّاها قسمُها** (فُتح قسمُها،
+ * أو «انسبها»، أو تصحيحٌ — §4.hh) لم تتقادم: النسبةُ تصحيحٌ للإسناد لا للمال، وردُّ الطلب بها كان يُلزم الموظّفَ بطلبٍ ثانٍ لما لم يتغيّر.
+ * وكلُّ حقلٍ آخر يُقارَن كما كان. قاعدةٌ واحدة للاعتماد ولإسقاط المتقادم عند طلبٍ جديد.
+ */
+async function requestIsStaleTx(tx: any, current: Payment, beforeSnapshot: unknown): Promise<boolean> {
+  const snapshot = { ...((beforeSnapshot ?? {}) as Record<string, unknown>) };
+  if (snapshot.caseId == null && current.caseId != null && (await paymentHomeTx(tx, current.id))?.homed) {
+    delete snapshot.caseId;
+  }
+  return isStale(current, snapshot);
+}
+
+/** نصُّ إسقاط الطلب المتقادم — يصل طالبَه في تلغرام و«طلباتي». */
+export const STALE_REQUEST_LAPSE_NOTE =
+  "سقط الطلب تلقائياً: تغيّرت الدفعة بعد تقديمه فلا يُطبَّق على ما لم يره صاحبُه — وقُدّم على الدفعة طلبٌ جديد على حالها الآن";
+
 /** **فترةٌ مغلقة تُقال** (§4.hh): عكسُ القيد أو قيدُ الدفعة الجديد في فترةٍ مغلقة ⟵ ٤٠٩ بنصٍّ عربيّ لا ٥٠٠. */
 async function inOpenPeriod<T>(fn: () => Promise<T>): Promise<T> {
   try {
@@ -287,7 +304,11 @@ export interface CorrectionWriteResult {
 /** سطرٌ يُلحق بملاحظة التدقيق بما فعله الكاتبُ فوق التصحيح نفسِه. */
 export function correctionSideNotes(r: CorrectionWriteResult): string {
   const parts: string[] = [];
-  if (r.rehome?.changed) parts.push(`نُسبت الدفعةُ إلى القسم #${r.rehome.to ?? "—"}`);
+  if (r.rehome?.changed) {
+    parts.push(r.rehome.to != null ? `نُسبت الدفعةُ إلى القسم #${r.rehome.to}` : "فُكّت الدفعةُ من قسم مريضٍ آخر وبقيت بلا قسم");
+  } else if (r.rehome && r.rehome.to == null && r.rehome.reason) {
+    parts.push("بقيت الدفعةُ بلا قسم — لا قسمَ لصاحبها بوسمها");
+  }
   if (r.journalSkipped) parts.push("بلا قيدٍ محاسبيّ جديد: الفرعُ بلا صندوقٍ أو حسابِ إيراد في الدليل");
   for (const p of r.plans) parts.push(`خطّةُ الأقساط #${p.planId}: ${p.totalBefore} ⟵ ${p.totalAfter} (${p.countBefore} ⟵ ${p.countAfter} قسطاً)`);
   return parts.length ? ` — ${parts.join(" · ")}` : "";
@@ -374,7 +395,8 @@ async function applyCorrectionWriteTx(tx: any, params: {
     await storage.reattachPaymentCase(before.id, before.patientId, changed.paymentTreatmentType, tx);
   }
   //  ── (٣ب) **وإلى قسمها إن كانت بلا قسم** (§4.hh): وإلّا تحرّك بتصحيحها كلُّ موضعٍ إلّا بطاقةَ القسم. قبل القيد الجديد، فحسابُ
-  //  إيراده يتبع قسمَها (`resolvePaymentRevenueCode` يقرأ القسمَ من الصفّ الآن).
+  //  إيراده يتبع قسمَها (`resolvePaymentRevenueCode` يقرأ القسمَ من الصفّ الآن). **صفُّ هذه الدفعة وحده** — قسمٌ قائم بوسمها، لا مزامنةَ
+  //  تفتح قسماً أو تحرّك كلفةً أو تنسب غيرَها (`case_home.ts`).
   //  **وتعديلُ الملاحظة أو عدد الجلسات وحده لا يعيد النسبة** (طلبٌ معتمَد من «طلب تصحيح المدفوعات» — §4.hh التكملة): لا مالَ تغيّر
   //  ولا قيدَ يُعاد، فنسبةٌ جديدة بلا قيدٍ جديد تترك حسابَ الإيراد على غير قسمه. («انسبها إلى قسمها» بابُ ذلك.)
   const rehome = touchesJournal
@@ -417,8 +439,9 @@ export async function rehomePaymentDirect(params: {
     const rehome = await rehomePaymentCaseTx(tx, before.id, {
       actorUserId: params.actor.userId, actorName: params.actor.userName, why: "«انسبها إلى قسمها» من المسؤول العام",
     });
-    if (!rehome.changed) {
-      throw new CorrectionError("لا قسمَ لهذا المريض تُنسب إليه الدفعة — افتح قسمَه أوّلاً («إضافة خدمة جديدة») ثمّ أعد المحاولة", 409);
+    //  لا قسمَ لها بوسمها بين أقسام صاحبها ⟵ ٤٠٩ بالسبب، **ولا شيءَ يتغيّر** (فكُّ قسم مريضٍ آخر يرتدّ مع المعاملة): «انسبها» نسبةٌ أو لا شيء.
+    if (rehome.to == null || !rehome.changed) {
+      throw new CorrectionError(rehome.reason ?? "لا قسمَ لهذا المريض تُنسب إليه الدفعة — افتح قسمَه أوّلاً («إضافة خدمة جديدة») ثمّ أعد المحاولة", 409);
     }
     const [after] = await tx.select().from(payments).where(eq(payments.id, before.id));
     //  حسابُ الإيراد يتبع القسم ⟵ القيدُ يُعاد بقسمها الجديد.
@@ -483,19 +506,22 @@ export async function requestPaymentCorrection(params: {
       changed = diff.changed;
     }
 
-    const [dup] = await tx.select({
-      id: financialCorrectionRequests.id, byName: financialCorrectionRequests.requestedByName,
-    })
+    const [dup] = await tx.select()
       .from(financialCorrectionRequests)
       .where(and(
         eq(financialCorrectionRequests.targetType, "payment"),
         eq(financialCorrectionRequests.targetId, params.paymentId),
         eq(financialCorrectionRequests.status, "pending"),
       ));
-    //  **طلبٌ معلَّقٌ واحد للدفعة** (فهرسُ ٠٧١ الجزئيّ حارسٌ ثانٍ) — والرسالةُ تقول مَن ينتظر ومتى يُفتح البابُ ثانية.
-    if (dup) {
+    //  ══ **والمعلَّقُ المتقادم لا يحبس الدفعة** (تحقّقُ الفرع ٢٠٢٦-١١-٢٩) ══
+    //  طلبٌ تغيّرت دفعتُه بعده (تعديلٌ مباشر من المدير أو المسؤول) لا يُعتمد أبداً — الاعتمادُ يردّه ٤٠٩ — وكان يبقى معلَّقاً فيردّ كلَّ طلبٍ
+    //  جديد على الدفعة حتى يرفضه المسؤولُ بيده. فيسقط هنا، تحت قفل الدفعة نفسِه، **بسببٍ مكتوب وردٍّ لطالبه**، ويُقدَّم الجديدُ على حالها الآن.
+    if (dup && await requestIsStaleTx(tx, before, dup.beforeSnapshot)) {
+      await lapseStaleRequestTx(tx, dup, STALE_REQUEST_LAPSE_NOTE);
+    } else if (dup) {
+      //  **طلبٌ معلَّقٌ واحد للدفعة** (فهرسُ ٠٧١ الجزئيّ حارسٌ ثانٍ) — والرسالةُ تقول مَن ينتظر ومتى يُفتح البابُ ثانية.
       throw new CorrectionError(
-        `على هذه الدفعة طلبُ تصحيحٍ ينتظر اعتمادَ المسؤول (#${dup.id}${dup.byName ? ` من ${dup.byName}` : ""}) — لا يُقدَّم طلبٌ ثانٍ عليها حتى يُعتمد أو يُرفض.`,
+        `على هذه الدفعة طلبُ تصحيحٍ ينتظر اعتمادَ المسؤول (#${dup.id}${dup.requestedByName ? ` من ${dup.requestedByName}` : ""}) — لا يُقدَّم طلبٌ ثانٍ عليها حتى يُعتمد أو يُرفض.`,
         409,
       );
     }
@@ -601,13 +627,9 @@ export async function approveCorrection(params: {
     const [current] = await tx.select().from(payments).where(eq(payments.id, reqRow.targetId));
     if (!current) throw new CorrectionError("الدفعة الهدف لم تعد موجودة", 409);
 
-    const snapshot = { ...((reqRow.beforeSnapshot ?? {}) as Record<string, unknown>) };
-    //  **ودفعةٌ طُلب تصحيحُها وهي بلا قسم ثمّ تبنّاها قسمُها** (فُتح قسمُها، أو نسبتها مزامنةٌ — §4.hh) لم تتقادم: النسبةُ تصحيحٌ للإسناد
-    //  لا للمال، وردُّ الطلب بها كان يُلزم الموظّفَ بطلبٍ ثانٍ لما لم يتغيّر. وكلُّ حقلٍ آخر يُقارَن كما كان.
-    if (snapshot.caseId == null && current.caseId != null && (await paymentHomeTx(tx, current.id))?.homed) {
-      delete snapshot.caseId;
-    }
-    if (isStale(current, snapshot)) {
+    //  **والتبنّي ليس تقادماً** (`requestIsStaleTx` — §4.hh). والمتقادمُ يُردّ ٤٠٩ ويبقى معلَّقاً للمسؤول (يرفضه بسببه)، ويُسقطه تلقائياً
+    //  أوّلُ طلبٍ جديد على الدفعة (`requestPaymentCorrection`) — فلا يحبسها.
+    if (await requestIsStaleTx(tx, current, reqRow.beforeSnapshot)) {
       throw new CorrectionError(
         "تغيّرت بيانات الدفعة منذ تقديم الطلب — أُلغي الاعتماد. راجِع الطلب من جديد.",
         409,
@@ -658,6 +680,28 @@ export async function approveCorrection(params: {
     return { request: updatedRequest, payment: result.payment };
   };
   return params.tx ? await body(params.tx) : await db.transaction(body);
+}
+
+/**
+ * **إسقاطُ طلبٍ معلَّقٍ متقادم** — «مرفوض» بلا معتمِدٍ بشريّ (`decided_by` فارغ، كإغلاق الدمج) وبسببه مكتوباً، وسطرُ تدقيقٍ على الدفعة، وردٌّ
+ * لطالبه في المعاملة نفسِها. ولا مالَ يتحرّك ولا `applied_at`: الطلبُ لم يُطبَّق قط.
+ */
+async function lapseStaleRequestTx(tx: any, reqRow: any, note: string): Promise<boolean> {
+  const [closed] = await tx.update(financialCorrectionRequests)
+    .set({ status: "rejected", decidedAt: new Date(), decisionNote: note })
+    .where(and(eq(financialCorrectionRequests.id, reqRow.id), eq(financialCorrectionRequests.status, "pending")))
+    .returning();
+  if (!closed) return false;
+  await logAudit({
+    entityType: "payment", entityId: reqRow.targetId, action: "update",
+    userId: null, userName: null, branchId: reqRow.branchId ?? null,
+    oldValues: { correctionRequestId: reqRow.id, status: "pending" },
+    newValues: { correctionRequestId: reqRow.id, status: "rejected" },
+    notes: `سقط طلبُ التصحيح #${reqRow.id}${reqRow.requestedByName ? ` (من ${reqRow.requestedByName})` : ""} تلقائياً — ${note}`,
+    tx,
+  });
+  await notifyDecidedTx(tx, reqRow, false, note);
+  return true;
 }
 
 /** **ردُّ القرار لطالبه** (§4.hh — `payment_correction_decided`) — في معاملة القرار: قرارٌ ارتدّ لا يترك تنبيهاً. وطلبٌ بلا طالبٍ مسجَّل لا يُنبَّه به. */
@@ -799,8 +843,17 @@ export async function listCorrectionRequests(status?: "pending" | "approved" | "
  * **طلباتي** (§4.hh) — ما قدّمه السائلُ وحده (`requested_by`)، بالإثراء نفسِه الذي يقرؤه المسؤول (المريضُ والفرعُ والدفعةُ الآن)
  * وبقرار المسؤول وملاحظته. **ولا مرشِّحَ يوسّعها**: الهويّةُ من الجلسة وحدها.
  */
-export async function listMyCorrectionRequests(userId: number, status?: "pending" | "approved" | "rejected") {
-  const mine = eq(financialCorrectionRequests.requestedBy, userId);
+export async function listMyCorrectionRequests(
+  userId: number, status?: "pending" | "approved" | "rejected",
+  /** فروعُ السائل الآن (`null` = كلُّها) — طلبٌ في فرعٍ لم يعد له لا يُقرأ. */
+  branchIds: number[] | null = null,
+) {
+  const own = eq(financialCorrectionRequests.requestedBy, userId);
+  const mine = branchIds === null
+    ? own
+    : branchIds.length === 0
+      ? sql`false`
+      : and(own, inArray(financialCorrectionRequests.branchId, branchIds));
   return db
     .select(correctionListSelection())
     .from(financialCorrectionRequests)
