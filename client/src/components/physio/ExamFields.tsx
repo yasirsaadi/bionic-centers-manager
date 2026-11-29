@@ -99,7 +99,9 @@ export function FieldInput({ f, value, onChange, testId }: { f: V2Field; value: 
           value={value === null || value === undefined ? "" : String(value)} data-testid={testId}
           onChange={(e) => {
             //  رقمٌ مكتمل ⟵ رقم؛ وما يُكتب بعدُ («4.» أو «٤٫») يبقى نصّاً كما كُتب — والخادمُ يطبّع ويفحص.
-            const raw = e.target.value.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace("٫", ".").trim();
+            //  §4.hf (التكملة) — والأرقامُ الفارسية (لوحةُ بعض الهواتف) والفاصلةُ العشرية «,» كالعربية — بقاعدة الخادم نفسِها (`normalizeField`).
+            const raw = e.target.value.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+              .replace("٫", ".").replace(",", ".").trim();
             if (raw === "") return onChange(null);
             onChange(/^\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw);
           }} />

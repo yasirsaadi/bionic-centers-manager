@@ -768,6 +768,33 @@ async function main() {
       [mergeOk, Number((await draftRow(dSrc.id)).patient_id) === pTgt, (await draftRow(dSrc.id)).status, (await draftRow(dSrc.id)).close_reason, (await draftRow(dTgt.id)).status],
       ["ok", true, "discarded", "patient_merged", "open"]);
 
+    console.log("\n── ك. كاتبةُ المسوّدة تعدّل ما وقّعه غيرُها (§4.hf التكملة — واقعةُ أمير سداد صباح) ──");
+    {
+      const v1 = { form: "BC-PT-01", version: 1, locationOther: "Upper Middle back", sensation: "intact" };
+      const pK = await patient("كتبتها ووقّعها غيرها");
+      const dK = await openDraft(pK, form({ assessment: v1 }), S.spec);
+      const signedK = await signFrom(pK, dK, form({ assessment: v1 }), S.admin);
+      const exK = Number(signedK.json?.id);
+      const listAs = async (s: string) => ((await call("GET", `/api/medical/patients/${pK}/exams`, s)).json?.exams ?? []).find((e: any) => e.id === exK);
+      const asSpec = await listAs(S.spec), asSpec2 = await listAs(S.spec2);
+      same("K.1 **المسؤولُ وقّع مسوّدةَ الأخصائيّة**: الموقِّعُ هو، والبطاقةُ تعرف كاتبتَها، و«تعديل» لها لا لزميلتها",
+        [signedK.status, asSpec?.doctorId, asSpec?.draftAuthorId, asSpec?.draftAuthorName, asSpec?.canEdit, asSpec2?.canEdit],
+        [200, ADMIN, SPEC, `مستخدم ${SPEC}`, true, false]);
+      const editSpec = await call("PATCH", `/api/medical/exams/${exK}`, S.spec, { ...form({ assessment: { ...v1, painBest: 2, painWorst: 6 } }), baseVersion: 1 });
+      const editSpec2 = await call("PATCH", `/api/medical/exams/${exK}`, S.spec2, { ...form({ assessment: v1 }) });
+      same("K.2 **كاتبةُ المسوّدة تعدّلها** (٢٠٠ والتقييمُ الجديد) — **وزميلتُها لا** (٤٠٣)، والموقِّعُ باقٍ على المعاينة",
+        [editSpec.status, (await examsOf(pK))[0]?.assessment?.painWorst, editSpec2.status, Number((await q(`SELECT doctor_id FROM medical_exams WHERE id = $1`, [exK]))[0].doctor_id)],
+        [200, 6, 403, ADMIN]);
+      //  ضابط: معاينةٌ وقّعها المسؤولُ بلا مسوّدة ⟵ القاعدةُ القديمة وحدها.
+      const pK2 = await patient("بلا مسوّدة");
+      const direct = await call("POST", `/api/medical/patients/${pK2}/exams`, S.admin, { ...form({ assessment: v1 }), idempotencyKey: randomUUID() });
+      const exK2 = Number(direct.json?.id);
+      const editNo = await call("PATCH", `/api/medical/exams/${exK2}`, S.spec, { ...form({ assessment: v1 }) });
+      const rowK2 = ((await call("GET", `/api/medical/patients/${pK2}/exams`, S.spec)).json?.exams ?? []).find((e: any) => e.id === exK2);
+      same("K.3 **بلا مسوّدة ⟵ القاعدةُ القديمة**: لا كاتبةَ ولا «تعديل» للأخصائيّة (٤٠٣)",
+        [direct.status, rowK2?.draftAuthorId, rowK2?.canEdit, editNo.status], [200, null, false, 403]);
+    }
+
     console.log("\n── ي. نقاطُ القراءة ──");
     const openList = await call("GET", `/api/physio/exam-drafts/open`, S.spec);
     same("J.1 «المسوّداتُ المفتوحة» في نطاق السائل — وفرعٌ آخر لا يراها",

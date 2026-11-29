@@ -384,6 +384,7 @@ export function NewExamDialog({
   const v2Fresh = !isEdit || exam?.caseType !== "physiotherapy";
   //  §4.hf — ما كُتب في ورقة السلامة قبل «إغلاق قسم Bionic AI» — يعود إن فُتح القسمُ ثانيةً في النافذة نفسِها.
   const aiStashRef = useRef<PhysioExamV2 | null>(null);
+  const legacyLoadRef = useRef(false);
   const assessIsV2 = isExamV2(assessment);
   const today = baghdadTodayYmd();
 
@@ -610,6 +611,8 @@ export function NewExamDialog({
     ...(sheetVals && sheetSource ? { sheet: sheetVals } : {}),
     ui: { lang: assessLang },
     ...(Object.keys(aiAnswerDrafts).length ? { aiAnswerDrafts } : {}),
+    //  §4.hf (التكملة) — ورقةُ السلامة حين يُغلق القسم (أو مسوّدةٌ قديمة فُتحت بالأولى) تبقى في المسوّدة جانباً وتعود إن فُتح — خارجَ ما يُوقَّع.
+    ...(!isExamV2(assessment) && aiStashRef.current ? { aiStash: aiStashRef.current } : {}),
   }), [form, rx, assessment, sheetVals, sheetSource, assessLang, aiAnswerDrafts]);
   const payloadStr = JSON.stringify(draftPayload);
   //  مسوّدةٌ قائمة ⟵ تُقرأ في الاستمارة مرّةً واحدة (ولا تُقرأ ثانيةً مع كلّ إشارةٍ حيّة: ما على الشاشة يغلب).
@@ -623,8 +626,15 @@ export function NewExamDialog({
     setForm({ chiefComplaint: pl.chiefComplaint ?? "", clinicalFindings: pl.clinicalFindings ?? "", diagnosis: pl.diagnosis ?? "", plan: pl.plan ?? "", notes: pl.notes ?? "" });
     if (pl.prescription && typeof pl.prescription === "object") setRx(pl.prescription as PrescriptionValue);
     //  §4.hf — المسوّدةُ بالأولى (بلا Bionic AI) أو بالثالثة (فُتح قسمُه).
-    const plV2 = isExamV2(pl.assessment);
-    if (plV2) setAssessment(pl.assessment as PhysioInitialAssessment);
+    //  §4.hf (التكملة — واقعةُ أمير سداد صباح): **مسوّدةٌ كُتبت قبل الاستمارة الأولى** (الثالثةُ بلا `carriesV1`، أو الثانية) ولم يعمل عليها Bionic AI
+    //  تُفتح بالأولى وقسمُه مغلق — لا يُفتح القسمُ بإلزامه لمن لم يضغط زرَّه (قرارُ المالك «أ»)؛ وما كُتب في ورقة السلامة محفوظٌ يعود إن فُتح القسم.
+    const legacyV2 = isExamV2(pl.assessment) && (pl.assessment as any).carriesV1 !== true && !draftQ.data.job;
+    const plV2 = isExamV2(pl.assessment) && !legacyV2;
+    //  والمحفوظُ يتبع ما يُرى: تُحفظ الأولى ومعها ورقةُ السلامة جانباً (`aiStash`) — فلا يضيع ما كُتب فيها، ولا تُوقَّع معاينةٌ ومسوّدتُها بغير محتواها.
+    legacyLoadRef.current = legacyV2;
+    if (legacyV2) { aiStashRef.current = pl.assessment as PhysioExamV2; setAssessment(pickV1(pl.assessment)); }
+    else if (plV2) setAssessment(pl.assessment as PhysioInitialAssessment);
+    else if (pl.aiStash && isExamV2(pl.aiStash)) aiStashRef.current = pl.aiStash as PhysioExamV2;
     else if (pl.assessment && typeof pl.assessment === "object" && !Array.isArray(pl.assessment)) setAssessment(readStoredAssessment(pl.assessment) ?? emptyInitialAssessment());
     if (pl.sheet && typeof pl.sheet === "object") setSheetVals(pl.sheet as ExamSheetValues);
     if (pl.ui?.lang === "ar" || pl.ui?.lang === "en") setAssessLang(pl.ui.lang);
@@ -637,7 +647,7 @@ export function NewExamDialog({
   }, [draftOn, draftQ.data, draftQ.isFetching, draftReload]);
   //  بعد القراءة: ما حُفظ هو ما على الشاشة (فلا يُحفظ مرّةً بلا تعديل).
   useEffect(() => {
-    if (draftOn && draftLoadedRef.current && resumedFrom && !lastSavedRef.current) lastSavedRef.current = payloadStr;
+    if (draftOn && draftLoadedRef.current && resumedFrom && !lastSavedRef.current) lastSavedRef.current = legacyLoadRef.current ? "legacy-v3" : payloadStr;
   }, [draftOn, resumedFrom, payloadStr]);
   //  **متى تُنشأ المسوّدة**: أوّلُ ما يكتبه الفاحصُ نفسُه (تشخيصٌ أو علامةٌ حمراء) — لا ما ملأه الملفّ عند الفتح.
   //  والمراجعة: **ما لمسه وغيّر** — المحتوى غيرُ ما كان قبل أوّل لمسة (والملءُ من الملفّ يحرّك الخطَّ ما لم يكتب الفاحصُ بعد).
@@ -645,7 +655,9 @@ export function NewExamDialog({
   const worthDraft = dirtyRef.current;
   const markTouched = () => {
     if (baselineRef.current === null) baselineRef.current = payloadStrRef.current;
-    if (!touched) setTouched(true);
+    //  §4.hf (التكملة) — **لا تُحدَّث الحالةُ في التقاط الضغطة نفسِها**: كان أوّلُ مربّعِ اختيارٍ يُضغط في الاستمارة لا يُعلَّم (الإعادةُ قبل `onChange`
+    //  تُرجع المربّعَ المتحكَّمَ فيه إلى قيمته) — فيظنّ الفاحصُ أنّه ملأ ما لم يُملأ. يُؤجَّل إلى ما بعد الحدث (الخطُّ الأساس التُقط أعلاه).
+    if (!touched) setTimeout(() => setTouched(true), 0);
   };
   const saveDraftNow = (force = false): Promise<{ id: number; version: number } | null> => {
     const run = async () => {
@@ -839,6 +851,9 @@ export function NewExamDialog({
   const aiKeepOpen = aiOpen && Boolean(draftState?.job && (aiAccess?.continues || draftState.job.status === "succeeded"));
   //  إغلاقُ القسم يمحو ورقة السلامة من المسوّدة — يُسأل قبله؛ والتوقيعُ بلا Bionic AI وطلبُه معلَّقٌ أو معتمَد يُسقطه — يُسأل قبله.
   const [aiCloseAsk, setAiCloseAsk] = useState(false);
+  //  §4.hf (التكملة) — «وقّع بلا Bionic AI» من نافذة الناقص: يُغلق القسمَ ثمّ يوقّع بالأولى حين تصل الحالةُ الجديدة.
+  const [aiIncompleteAsk, setAiIncompleteAsk] = useState<{ count: number; error: string | null } | null>(null);
+  const signAfterCloseRef = useRef(false);
   const [aiLapseAsk, setAiLapseAsk] = useState(false);
   const aiLapseOkRef = useRef(false);
   const openAiSection = () => {
@@ -864,6 +879,13 @@ export function NewExamDialog({
     setAssessMissing([]);
     redFlagsBulkNoRef.current = false;
   };
+  useEffect(() => {
+    if (!signAfterCloseRef.current || aiOpen) return;
+    signAfterCloseRef.current = false;
+    //  اختار التوقيعَ بلا Bionic AI صراحةً — فلا تُسأل ثانيةً عن إسقاط الطلب.
+    aiLapseOkRef.current = true;
+    submitRef.current?.();
+  }, [aiOpen, assessment]);
   const requestAi = async (note: string) => {
     try {
       const d = await flushDraft(true);
@@ -1085,9 +1107,21 @@ export function NewExamDialog({
   const hasContent = hasNarrative || hasPrescription;
 
   //  **إلى أوّل خانةٍ ناقصة** — على الهاتف ستّون خانة، والرسالةُ وحدها لا تدلّ (مراجعةُ المرحلة الأولى).
+  //  §4.hf (التكملة — واقعةُ أمير سداد صباح): **إلى خانةٍ ظاهرة**، وقسمُ Bionic AI أوّلاً حين يكون مفتوحاً (ورقةُ الاستمارة الأولى فوقه تُعلَّم بالمفتاح نفسِه
+  //  — «الإحساس» — فكانت الشاشةُ تنزل إلى «تقييم الألم» أعلاه لا إلى الخانة الناقصة في القسم)، والمطويُّ (`<details>`) يُفتح قبل النزول.
   const scrollToFirstMissing = () => {
     setTimeout(() => {
-      const el = document.querySelector<HTMLElement>('[role="dialog"] [data-missing="1"]');
+      const root = document.querySelector<HTMLElement>('[role="dialog"]');
+      if (!root) return;
+      const scopes = [root.querySelector<HTMLElement>('[data-testid="exam-ai-section"]'), root].filter((x): x is HTMLElement => Boolean(x));
+      let el: HTMLElement | null = null;
+      for (const sc of scopes) {
+        for (const c of Array.from(sc.querySelectorAll<HTMLElement>('[data-missing="1"]'))) {
+          for (let d = c.parentElement?.closest("details"); d; d = d.parentElement?.closest("details")) if (!(d as HTMLDetailsElement).open) (d as HTMLDetailsElement).open = true;
+          if (c.getClientRects().length > 0) { el = c; break; }
+        }
+        if (el) break;
+      }
       if (!el) return;
       el.scrollIntoView({ block: "center", behavior: "smooth" });
       el.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
@@ -1134,7 +1168,11 @@ export function NewExamDialog({
       if (!r.ok || r.missing.length) {
         setAssessMissing(r.missing);
         scrollToFirstMissing();
-        toast({ title: "المعاينة إلزامية — أكمل الخانات المعلَّمة", description: r.ok ? missingToast(r.missing, r.value.core?.group) : r.error, variant: "destructive" });
+        //  §4.hf (التكملة) — **القسمُ مفتوحٌ ولم يعمل Bionic AI بعد**: إلزامُه لمن يستعين به وحده، فيُسأل الفاحصُ صراحةً — يكمل الخانات، أو يغلق القسمَ
+        //  ويوقّع بالاستمارة الأولى بلا إلزام بضغطةٍ واحدة (كانت الأخصائيّةُ تُعاد إلى الخانات مرّةً بعد مرّة ولا ترى الطريقَ إلى التوقيع بلاه).
+        //  والنافذةُ تقول الناقصَ بنفسها — فلا رسالةٌ فوقها تغطّي زرّيها على الهاتف.
+        if (aiCanClose) setAiIncompleteAsk({ count: r.ok ? r.missing.length : 1, error: r.ok ? null : r.error });
+        else toast({ title: "المعاينة إلزامية — أكمل الخانات المعلَّمة", description: r.ok ? missingToast(r.missing, r.value.core?.group) : r.error, variant: "destructive" });
         return;
       }
       //  **والعمرُ يطابق الورقة** حين يغيّر الفرقُ سؤالَ سلامة — بقاعدة الخادم نفسِها (`examV2AgeConflict`).
@@ -1161,6 +1199,9 @@ export function NewExamDialog({
     save.mutate();
   };
 
+  const submitRef = useRef<(() => void) | null>(null);
+  submitRef.current = submit;
+
   const answerCross = (decision: "retire" | "keep") => {
     crossDecisionRef.current = decision;
     crossEpisodeIdsRef.current = crossPrompt?.episodeIds ?? [];
@@ -1184,6 +1225,26 @@ export function NewExamDialog({
           <AlertDialogAction className="bg-red-700 hover:bg-red-800" data-testid="button-exam-ai-lapse-sign"
             onClick={() => { setAiLapseAsk(false); aiLapseOkRef.current = true; submit(); }}>
             وقّع بلا Bionic AI
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    <AlertDialog open={aiIncompleteAsk !== null} onOpenChange={(o) => { if (!o) setAiIncompleteAsk(null); }}>
+      <AlertDialogContent dir="rtl" data-testid="dialog-exam-ai-incomplete">
+        <AlertDialogHeader>
+          <AlertDialogTitle>قسمُ Bionic AI مفتوح — خاناتُه ناقصة</AlertDialogTitle>
+          <AlertDialogDescription>
+            {aiIncompleteAsk?.error
+              ? <>قيمةٌ تحتاج تصحيحاً في قسم Bionic AI: {aiIncompleteAsk.error}.</>
+              : <>ينقص {arDigits(aiIncompleteAsk?.count ?? 0)} من خانات قسم Bionic AI (ورقة السلامة والعلامات الحمراء والتشخيص) — وهي إلزاميةٌ لمن يستعين به وحده.</>}
+            أكملها لتستعين بـ Bionic AI، أو أغلق القسمَ ووقّع المعاينةَ بالاستمارة كما هي بلا أيّ خانةٍ إلزامية (ما كتبتَه في الاستمارة أعلاه يبقى).
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter className="gap-2">
+          <AlertDialogCancel data-testid="button-exam-ai-incomplete-fill">أكمل الخانات</AlertDialogCancel>
+          <AlertDialogAction className="bg-red-600 hover:bg-red-700 text-white" data-testid="button-exam-ai-incomplete-sign"
+            onClick={() => { setAiIncompleteAsk(null); signAfterCloseRef.current = true; closeAiSection(); }}>
+            أغلق القسم ووقّع بلا Bionic AI
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -1473,7 +1534,8 @@ export function NewExamDialog({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-bold text-violet-900">Bionic AI — التشخيص وورقة السلامة</span>
               {aiCanClose && (
-                <Button type="button" size="sm" variant="ghost" className="h-8 text-xs text-slate-700" onClick={() => setAiCloseAsk(true)} disabled={aiBusy || save.isPending}
+                <Button type="button" size="sm" variant="destructive" className="h-9 px-3 text-sm font-bold bg-red-600 hover:bg-red-700 text-white shadow-sm"
+                  onClick={() => setAiCloseAsk(true)} disabled={aiBusy || save.isPending}
                   data-testid="button-exam-ai-close">إغلاق القسم — أوقّع بلا Bionic AI</Button>
               )}
             </div>
