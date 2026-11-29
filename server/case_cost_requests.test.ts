@@ -11,6 +11,8 @@
 //   • **و**: القسمُ المُباع والجهازُ المنتظِر قرارَ البيع — يُردّ الطلبُ بالرسالة نفسِها التي يراها المسؤول، ولا طلب.
 //   • **ز**: المسؤولُ و«تعديل مرضى» كما كانا (مباشرةً ٢٠٠)، والمفتاحُ بلا «عرض المدفوعات» لا يفعل شيئاً، والدمجُ يُبلغ الطالب.
 //   • **ح**: القوائم («طلباتي» وصفحةُ المسؤول) وعقدُ الواجهة.
+//   • **ط**: تحقّقُ الفرع — مريضُ «المحذوفات» لا يُعتمد طلبُه ولا تتغيّر تكلفتُه (والرفضُ والاستعادةُ مفتوحان)، واعتمادُ المتقادم مع طلبٍ جديد
+//     على القسم نفسِه في اللحظة نفسِها بلا جمود (٩١٩ ⟵ المريض ⟵ صفُّ الطلب).
 
 import express from "express";
 import { createServer } from "http";
@@ -18,11 +20,14 @@ import { readFileSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import crypto from "node:crypto";
-import { pool } from "./db";
+import { pool, db } from "./db";
 import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 import * as migration207 from "./migrations/207_case_cost_correction_requests";
 import { caseCostEditMode, caseCostChangeLines } from "@shared/payment_correction_access";
+import { requestCaseCostChange, applyCaseCostEditTx, CASE_COST_PATIENT_IN_TRASH_MESSAGE, CASE_COST_STALE_LAPSE_NOTE } from "./payments/case_cost_request";
+import { approveCorrection } from "./payments/correction_store";
+import { PATIENT_IN_TRASH_APPROVAL_MESSAGE } from "./payments/correction_common";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const src = (p: string) => readFileSync(join(__dirname, "..", p), "utf8");
@@ -425,6 +430,73 @@ async function main() {
       [mRow?.status, dM?.target_user_ids, String(dM?.text).startsWith(`❌ رُفض طلبُك لتعديل تكلفة قسم (#${reqM.id})`),
        String(dM?.text).includes("أُغلق طلب التصحيح تلقائياً بسبب دمج ملف المريض"), String(dM?.text).includes("100,000 د.ع ← 90,000 د.ع")],
       ["rejected", [RECV], true, true, true]);
+
+    // ══ ط. تحقّقُ الفرع: «المحذوفات» وترتيبُ الأقفال ════════════════════════════════════════════════════════════
+    console.log("\n── ط. المحذوفات وترتيبُ الأقفال ──");
+    const deletedTotal = async (pid: number) => Number((await q<any>(`SELECT deleted_total_cost FROM patients WHERE id=$1`, [pid]))[0]?.deleted_total_cost);
+    const pidT = await mkPatient("ط محذوف", 500000);
+    const cT = await mkCase(pidT, 300000);
+    const cT2 = await mkCase(pidT, 200000, "medical_support");
+    const rT = await patchCost(pidT, cT, S.recv, { cost: 100000, reason: "قبل الحذف" });
+    const rT2 = await patchCost(pidT, cT2, S.recv, { cost: 150000, reason: "قبل الحذف أيضاً" });
+    const reqT = await pendingReq(cT);
+    const reqT2 = await pendingReq(cT2);
+    const delT = await http("DELETE", `/api/patients/${pidT}`, S.admin, { reason: "ملفٌّ للاختبار يُحذف" });
+    const ledT = await ledger(pidT);
+    const apT = await approve(reqT.id);
+    same("ط١. **طلبٌ قُدّم ثمّ حُذف صاحبُه ⟵ الاعتمادُ ٤٠٩ برسالة «المحذوفات»** — التكلفةُ والإجماليُّ ولقطةُ السلّة والدفترُ كما هي، والطلبُ معلَّق",
+      [rT.status, rT2.status, delT.status, apT.status, apT.body?.message,
+       await caseCost(cT), await totalOf(pidT), await deletedTotal(pidT), await ledger(pidT), (await pendingReq(cT))?.id],
+      [202, 202, 200, 409, PATIENT_IN_TRASH_APPROVAL_MESSAGE, 300000, 500000, 500000, ledT, reqT.id]);
+    const rjT2 = await reject(reqT2.id, "حُذف الملفّ");
+    same("ط٢. **والرفضُ مفتوحٌ على مريض «المحذوفات»** — ولا تتغيّر التكلفة",
+      [rjT2.status, rjT2.body?.request?.status, await caseCost(cT2)], [200, "rejected", 200000]);
+    const rsT = await http("POST", `/api/patient-trash/${pidT}/restore`, S.admin, {});
+    const apT3 = await approve(reqT.id);
+    same("ط٣. **والاستعادةُ تفتح الاعتماد** — يطبّق كما يطبّق القلم (١٠٠ ألف، والإجماليُّ بالفرق)",
+      [rsT.status, apT3.status, apT3.body?.request?.status, await caseCost(cT), await totalOf(pidT)], [200, 200, "approved", 100000, 300000]);
+
+    //  الكاتبُ الواحد والطلبُ تحت القفل — حذفٌ يقع بين قراءة النقطة والمعاملة لا يكتب تحت لقطة السلّة.
+    const pidW = await mkPatient("ط الكاتب", 200000);
+    const cW = await mkCase(pidW, 200000);
+    const delW = await http("DELETE", `/api/patients/${pidW}`, S.admin, { reason: "ملفٌّ للاختبار يُحذف" });
+    const ledW = await ledger(pidW);
+    const errOf = async (fn: () => Promise<unknown>) => { try { await fn(); return "ok"; } catch (e: any) { return `${e?.status} ${e?.message}`; } };
+    const w1 = await errOf(() => db.transaction((tx) => applyCaseCostEditTx(tx as any, {
+      patientId: pidW, caseId: cW, cost: 150000, actor: { userId: ADMIN, userName: "المسؤول" } })));
+    const w2 = await errOf(() => requestCaseCostChange({
+      patientId: pidW, caseId: cW, cost: 150000, reason: "سبب", actor: { userId: RECV, userName: "منتظر", role: "reception" } }));
+    same("ط٤. **الكاتبُ الواحد والطلبُ يردّان مريضَ «المحذوفات» تحت القفل** (٤٠٩ برسالتهما) — والقلمُ ٤٠٤ كما كان، ولا شيءَ يتغيّر",
+      [delW.status, w1, w2, (await patchCost(pidW, cW, S.admin, { cost: 150000 })).status, (await patchCost(pidW, cW, S.recv, { cost: 150000, reason: "سبب" })).status,
+       await caseCost(cW), await totalOf(pidW), await reqCount(cW), await ledger(pidW)],
+      [200, `409 ${CASE_COST_PATIENT_IN_TRASH_MESSAGE}`, `409 ${CASE_COST_PATIENT_IN_TRASH_MESSAGE}`, 404, 404, 200000, 200000, 0, ledW]);
+
+    //  الجمود: R1 تقادم (المسؤولُ عدّل القسم)، ثمّ طلبٌ جديد على القسم واعتمادُ R1 في اللحظة نفسِها. صفُّ المريض محجوزٌ من اتّصالٍ ثالث
+    //  فيقف الطلبُ الجديد وفي يده ٩١٩، ثمّ يبدأ الاعتماد، ثمّ يُفرَج. قبل الإصلاح: الاعتمادُ يقفل صفَّ R1 ثمّ ينتظر ٩١٩، والطلبُ يُسقط R1 فينتظر صفَّه ⟵ 40P01.
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const pidL = await mkPatient("ط الأقفال", 300000);
+    const cL = await mkCase(pidL, 300000);
+    await patchCost(pidL, cL, S.recv, { cost: 400000, reason: "الأوّل" });
+    const reqL1 = await pendingReq(cL);
+    await patchCost(pidL, cL, S.admin, { cost: 350000 });
+    const holder = await pool.connect();
+    await holder.query("BEGIN");
+    await holder.query("SELECT id FROM patients WHERE id = $1 FOR UPDATE", [pidL]);
+    const newReq = requestCaseCostChange({ patientId: pidL, caseId: cL, cost: 500000, reason: "الثاني", actor: { userId: RECV, userName: "منتظر", role: "reception" } });
+    await sleep(400);
+    const appr = approveCorrection({ requestId: reqL1.id, actor: { userId: ADMIN, userName: "المسؤول", role: "admin" } });
+    await sleep(400);
+    await holder.query("COMMIT");
+    holder.release();
+    const [ra, rb] = await Promise.allSettled([appr, newReq]);
+    const l1 = (await q<any>(`SELECT status, decision_note FROM financial_correction_requests WHERE id=$1`, [reqL1.id]))[0];
+    const pendL = await pendingReq(cL);
+    same("ط٥. **اعتمادُ المتقادم وطلبٌ جديد في اللحظة نفسِها بلا جمود**: الطلبُ يُقبل ويُسقط المتقادمَ بسببه، والاعتمادُ ٤٠٩ «لم يعد معلَّقاً» لا 40P01 — والقسمُ كما عدّله المسؤول",
+      [rb.status, rb.status === "fulfilled" ? (rb.value as any).request?.id === pendL?.id : `${(rb as any).reason?.code} ${(rb as any).reason?.message}`,
+       ra.status, ra.status === "rejected" ? `${(ra as any).reason?.status ?? (ra as any).reason?.code} ${(ra as any).reason?.message}` : "اعتُمد",
+       l1?.status, l1?.decision_note, pendL?.requested_patch?.cost, await caseCost(cL)],
+      ["fulfilled", true, "rejected", "409 طلبُ التصحيح لم يعد معلَّقاً", "rejected", CASE_COST_STALE_LAPSE_NOTE, 500000, 350000]);
+    if (pendL) await reject(pendL.id, "تنظيف");
 
     // ══ ح. القوائم وعقدُ الواجهة ═════════════════════════════════════════════════════════════════════════════
     console.log("\n── ح. القوائم والواجهة ──");

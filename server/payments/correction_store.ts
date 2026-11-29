@@ -59,8 +59,9 @@ import { sameText, toEnglishDigits } from "@shared/digits";
 import { storage } from "../storage";
 import { rehomePaymentCaseTx, paymentHomeTx, type RehomeResult } from "./case_home";
 import { snapshotPlanOpeningSumsTx, rebaseFrozenPlansTx, type PlanRebase } from "../installments/store";
-import { CorrectionError, notifyCorrectionDecidedTx } from "./correction_common";
+import { CorrectionError, notifyCorrectionDecidedTx, lockRequestPatientTx, PATIENT_IN_TRASH_APPROVAL_MESSAGE } from "./correction_common";
 import { approveCaseCostRequestTx } from "./case_cost_request";
+import { isPatientInTrash } from "../patients/active_patient";
 
 //  خطأُ العمل في ملفٍّ مشترك مع طلب تكلفة القسم (`correction_common.ts`) — ويُصدَّر من هنا كما كان لكلّ مستورِدٍ قائم.
 export { CorrectionError };
@@ -609,11 +610,16 @@ export async function approveCorrection(params: {
   tx?: any;
 }): Promise<{ request: any; payment: Payment | null; case?: any; totalCost?: number }> {
   const body = async (tx: any) => {
+    //  **مريضُ الطلب أوّلاً ثمّ صفُّ الطلب** (`lockRequestPatientTx` — ترتيبُ الطلب الجديد الذي يُسقط المتقادم، فلا جمودَ بينهما).
+    const requestPatientId = await lockRequestPatientTx(tx, params.requestId);
+    if (requestPatientId == null) throw new CorrectionError("طلب التصحيح غير موجود", 404);
     await tx.execute(sql`SELECT id FROM financial_correction_requests WHERE id = ${params.requestId} FOR UPDATE`);
     const [reqRow] = await tx.select().from(financialCorrectionRequests)
       .where(eq(financialCorrectionRequests.id, params.requestId));
     if (!reqRow) throw new CorrectionError("طلب التصحيح غير موجود", 404);
     if (reqRow.status !== "pending") throw new CorrectionError("طلبُ التصحيح لم يعد معلَّقاً", 409);
+    //  **ومريضُ «المحذوفات» لا يتغيّر مالُه بالاعتماد** — تحت قفله، فحذفٌ يسبق الاعتمادَ يردّه وحذفٌ يليه يلتقط لقطتَه بعده.
+    if (await isPatientInTrash(requestPatientId, tx)) throw new CorrectionError(PATIENT_IN_TRASH_APPROVAL_MESSAGE, 409);
     //  **طلبُ تعديل تكلفة القسم** (§4.hh التكملة ٣) — يُطبَّق من كاتب القلم الواحد (`applyCaseCostEditTx`) بحرّاسه وتدقيقه في هذه المعاملة.
     if (reqRow.targetType === "case_cost") {
       return await approveCaseCostRequestTx(tx, reqRow, params.actor, params.decisionNote ?? null);

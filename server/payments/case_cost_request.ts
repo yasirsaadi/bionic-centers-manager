@@ -34,6 +34,13 @@ export const CASE_COST_PENDING_SALE_MESSAGE =
 export const CASE_COST_SOLD_MESSAGE =
   "في هذا القسم جهازٌ مُباع — كلفتُه تُعدَّل من «تصحيح سعر البيع» فتتحرّك معها كلفةُ الجهاز وحسابُ المريض وسعرُ البيع معاً.";
 
+/**
+ * **ومريضُ «المحذوفات» لا تتغيّر تكلفةُ قسمه** (تحقّقُ الفرع ٢٠٢٦-١١-٢٩) — تحت القفل في الكاتب الواحد والطلب: النقطةُ تردّه قبلهما بـ٤٠٤
+ * (`storage.getPatient` لا يرى المحذوف)، وحذفٌ يقع بين القراءتين لا يكتب تحت لقطة السلّة. والاعتمادُ يردّه قبل هذا برسالته (`approveCorrection`).
+ */
+export const CASE_COST_PATIENT_IN_TRASH_MESSAGE =
+  "المريضُ في «المحذوفات» — لا تتغيّر تكلفةُ قسمه وهو فيها، فمالُه محفوظٌ كما كان يومَ حذفه. استعِده من «المحذوفات» أوّلاً.";
+
 export const CASE_COST_STALE_LAPSE_NOTE =
   "سقط الطلب تلقائياً: تغيّرت تكلفة القسم أو إجمالي حساب المريض بعد تقديمه فلا يُطبَّق على ما لم يره صاحبُه — وقُدّم على القسم طلبٌ جديد على حاله الآن";
 
@@ -46,6 +53,8 @@ interface LockedCase {
   branchId: number;
   patientBranchId: number | null;
   totalCost: number;
+  /** المريضُ في «المحذوفات» (`patients.deleted_at`) — يُقرأ تحت القفل. */
+  patientInTrash: boolean;
 }
 
 /**
@@ -57,7 +66,7 @@ async function lockCaseTx(tx: any, patientId: number, caseId: number): Promise<L
   await tx.execute(sql`SELECT id FROM patients WHERE id = ${patientId} FOR UPDATE`);
   const r: any = await tx.execute(sql`
     SELECT pc.case_type, pc.cost, pc.cost_source, COALESCE(pc.branch_id, p.branch_id) AS branch_id,
-           p.branch_id AS patient_branch_id, p.total_cost
+           p.branch_id AS patient_branch_id, p.total_cost, (p.deleted_at IS NOT NULL) AS patient_in_trash
       FROM patient_cases pc
       JOIN patients p ON p.id = pc.patient_id
      WHERE pc.id = ${caseId} AND pc.patient_id = ${patientId}
@@ -67,7 +76,7 @@ async function lockCaseTx(tx: any, patientId: number, caseId: number): Promise<L
   return {
     caseType: String(row.case_type), cost: Number(row.cost) || 0, costSource: row.cost_source ?? null,
     branchId: Number(row.branch_id), patientBranchId: row.patient_branch_id == null ? null : Number(row.patient_branch_id),
-    totalCost: Number(row.total_cost) || 0,
+    totalCost: Number(row.total_cost) || 0, patientInTrash: row.patient_in_trash === true,
   };
 }
 
@@ -97,6 +106,7 @@ export async function applyCaseCostEditTx(tx: any, p: {
 }): Promise<{ case: any; totalCost: number; before: LockedCase } | null> {
   const locked = await lockCaseTx(tx, p.patientId, p.caseId);
   if (!locked) return null;
+  if (locked.patientInTrash) throw new CorrectionError(CASE_COST_PATIENT_IN_TRASH_MESSAGE, 409);
   await caseCostEditBlockTx(tx, p.patientId, p.caseId, locked.caseType);
   const cost = Math.round(p.cost);
   const result = await storage.updateCaseCost(p.patientId, p.caseId, cost, tx);
@@ -156,6 +166,7 @@ export async function requestCaseCostChange(params: {
   const body = async (tx: any) => {
     const locked = await lockCaseTx(tx, params.patientId, params.caseId);
     if (!locked) throw new CorrectionError("الحالة غير موجودة", 404);
+    if (locked.patientInTrash) throw new CorrectionError(CASE_COST_PATIENT_IN_TRASH_MESSAGE, 409);
     //  **الحارسان نفساهما قبل الطلب** — طلبٌ على قسمٍ مُباع لا يُقبل ثمّ يُردّ عند الاعتماد: يُردّ الآن بالرسالة التي يراها المسؤولُ على قلمه.
     await caseCostEditBlockTx(tx, params.patientId, params.caseId, locked.caseType);
     if (cost === locked.cost) throw new CorrectionError("لم تتغيّر تكلفةُ القسم — لم يُرسَل طلب", 400);
@@ -201,7 +212,7 @@ export async function requestCaseCostChange(params: {
   return params.tx ? await body(params.tx) : await db.transaction(body);
 }
 
-// ══ الاعتماد — من `approveCorrection` (نقطةُ المسؤول نفسُها) بعد قفل صفّ الطلب ═══════════════════════════════════════
+// ══ الاعتماد — من `approveCorrection` (نقطةُ المسؤول نفسُها) بعد قفل مريضه ثمّ صفّ الطلب (`lockRequestPatientTx`) ══════════════════
 
 export async function approveCaseCostRequestTx(tx: any, reqRow: any, actor: CaseCostActor, decisionNote: string | null): Promise<{
   request: any; payment: null; case: any; totalCost: number;
