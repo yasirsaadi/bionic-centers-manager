@@ -42,6 +42,7 @@ const CashBookPrint = lazy(() => import("@/pages/CashBookPrint"));
 const IntakeSheetPrint = lazy(() => import("@/pages/IntakeSheetPrint"));
 const PhysioSheetPrint = lazy(() => import("@/pages/PhysioSheetPrint"));
 const PhysioHomeSheetPrint = lazy(() => import("@/pages/PhysioHomeSheetPrint"));
+const PhysioPlanSheetPrint = lazy(() => import("@/pages/PhysioPlanSheetPrint"));
 const PatientRecordPrint = lazy(() => import("@/pages/PatientRecordPrint"));
 const RefundVoucherPrint = lazy(() => import("@/pages/RefundVoucherPrint"));
 const ExpertOpenOrdersPrint = lazy(() => import("@/pages/ExpertOpenOrdersPrint"));
@@ -328,6 +329,17 @@ function Router() {
       <BranchGate>
         <Suspense fallback={<div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-primary animate-spin" /></div>}>
           <PhysioHomeSheetPrint />
+        </Suspense>
+      </BranchGate>
+    );
+  }
+
+  //  و«أوراقُ خطّة Bionic AI» الثلاث (§4.hj) — نسخةُ الملفّ وورقتا الأجهزة والتمارين، الورقةُ وحدها كذلك.
+  if (location.startsWith("/physio-plan-sheet/print")) {
+    return (
+      <BranchGate>
+        <Suspense fallback={<div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-primary animate-spin" /></div>}>
+          <PhysioPlanSheetPrint />
         </Suspense>
       </BranchGate>
     );

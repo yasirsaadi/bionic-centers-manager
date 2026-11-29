@@ -831,6 +831,10 @@ export async function deletePlan(id: number, actor: Actor) {
   return db.transaction(async (tx) => {
     await lockOpusPatientFirstTx(tx, id);
     const plan = await lockPlan(tx, id);
+    //  §4.hj — **ورقةٌ مطبوعة تشير إلى نسخة** (نقطةُ المرحلة ٨ في §4.hb): الورقةُ في يد المعالج أو في الملفّ — فالخطّةُ لا تُحذف (تُوقَف).
+    if (plan.origin === "opus" && await (await import("./sheets")).hasPrintedSheetTx(tx, id)) {
+      throw new PlanError(409, "طُبعت من هذه الخطّة ورقةٌ تشير إلى نسختها — لا تُحذف؛ أوقفها بدل حذفها", "plan_sheet_printed");
+    }
     //  §4.hb — نسخُ خطّة Opus في صورة سطر التدقيق، ووظيفتُها تُلغى واقتراحُها يقدُم (والنسخُ تتبع الخطّةَ بـ`ON DELETE CASCADE`).
     const opusVersions = plan.origin === "opus" ? (await tx.execute(sql`SELECT version, how, reason, snapshot_hash, created_by_name, created_at FROM physio_plan_versions
         WHERE plan_id = ${id} ORDER BY version`) as any).rows : [];

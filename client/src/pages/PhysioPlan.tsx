@@ -10,7 +10,8 @@ import { OpusProposalView } from "@/components/physio/OpusProposalView";
 import { OpusVersionBadge, OpusVersionHistory } from "@/components/physio/OpusVersions";
 import { OpusRevisionStrip, RequestOpusAmendDialog } from "@/components/physio/OpusAmend";
 import { OpusPlanEditor } from "@/components/physio/OpusPlanEditor";
-import { AssignedToYouBanner, AssignPartsDialog, holdersOf, OpusAssignmentCard, SubstituteRequestDialog, type AssignmentView } from "@/components/physio/OpusAssignment";
+import { AssignedToYouBanner, AssignPartsDialog, holdersOf, OpusAssignmentCard, SubstituteRequestDialog, useAssignmentRefresh, type AssignmentView } from "@/components/physio/OpusAssignment";
+import { PartVersionNotices } from "@/components/physio/PartVersionNotice";
 import { AI_BRAND } from "@shared/ai_brand";
 import { isOpusAwaiting } from "@shared/physio_agent";
 import { ArrowDown, ArrowRight, ArrowUp, CheckCircle2, ClipboardList, Eye, Home, Pencil, Play, Printer, RefreshCcw, ShieldAlert, Sparkles, Trash2, Undo2, UserPlus, XCircle } from "lucide-react";
@@ -174,6 +175,7 @@ export default function PhysioPlanPage() {
   const [partsOpen, setPartsOpen] = useState(false);
   const [subOpen, setSubOpen] = useState(false);
   const viewerId = useBranchSession()?.userId ?? null;
+  const refreshAssignment = useAssignmentRefresh();
   const search = useSearch();
   //  بعد الاعتماد أو تعديلٍ ترك جزءاً بلا إسناد: `?assign=1` تفتح «إسناد» مرّةً.
   useEffect(() => {
@@ -338,6 +340,11 @@ export default function PhysioPlanPage() {
         </p>
       )}
       {isOpus && plan.assignment && plan.assignment.myUnseen.length > 0 && <AssignedToYouBanner planId={plan.id} unseen={plan.assignment.myUnseen} />}
+      {/* §4.hj — «لديك نسخةٌ أحدث من المطبوعة»: لجزءٍ أحمله تغيّر منذ رأيتُه (وما لم أفتحه بعدُ يبذره فتحُه الآن — فلا لافتةَ تومض). */}
+      {isOpus && plan.assignment && (
+        <PartVersionNotices planId={plan.id} notices={(plan.assignment.versionNotices ?? []).filter((n) => !plan.assignment!.myUnseen.includes(n.part))}
+          canPrint={plan.assignment.sheets ?? {}} onAcked={() => refreshAssignment(plan.id)} />
+      )}
       {/*  §4.dq — الخطّةُ لا تُمنع، **ومَن يبدؤها أو يعتمدها يُطلب منه أن يذكّر المشرف** بإعدادات الجهاز الناقصة في البروتوكول. */}
       {!editing && !opusEditing && plan.settingsGaps && (
         <PlanSettingsReminder planId={plan.id} protocolId={plan.protocol?.id ?? null} view={plan.settingsGaps} onSent={refresh} />

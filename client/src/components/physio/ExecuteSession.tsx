@@ -18,7 +18,8 @@ import { checkVisitDate, baghdadTodayYmd, mayBackdateVisits } from "@shared/visi
 import { isScheduled, scheduleOffNote, scheduleState } from "@shared/physio_device_settings";
 import { EXERCISE_DEVICE_CODE, phaseForSession, sessionAdjuncts } from "@shared/physio_plans";
 import { PART_LABELS, partOfDeviceCode, type PlanPart } from "@shared/physio_plan_assignment";
-import { dayAr, timeAr, type AssignmentView } from "@/components/physio/OpusAssignment";
+import { dayAr, timeAr, useAssignmentRefresh, type AssignmentView } from "@/components/physio/OpusAssignment";
+import { PartVersionNotices } from "@/components/physio/PartVersionNotice";
 import { arDigits, doseLine, mergeDose, sessionRangeLabel } from "@shared/physio_exercises";
 
 interface PlanDevice {
@@ -64,6 +65,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   const mayBackdate = mayBackdateVisits(useBranchSession() as any);
   const canNeedle = permissions.canDryNeedle === true;
   const [reloadKey, setReloadKey] = useState(0);
+  const refreshAssignment = useAssignmentRefresh();
   const q = useQuery<PlanLite>({
     queryKey: [`/api/physio/plans/${planId}`],
     queryFn: async () => (await apiRequest("GET", `/api/physio/plans/${planId}`)).json(),
@@ -178,6 +180,10 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
       //  مرحلةٌ تغيّرت تحت اليد (٤٠٩) أو غيرُها: الخطّةُ تُعاد فتُحسب مرحلةُ رقم الجلسة من جديد.
       qc.invalidateQueries({ queryKey: [`/api/physio/plans/${planId}`] });
       //  §4.hc — زميلٌ فتح جلسةَ اليوم بجزئه قبلي ⟵ تعود الشاشةُ «إكمال جلسة اليوم» على الزيارة نفسِها.
+      if (errCode(e) === "part_version_unacknowledged") {
+        toast({ title: "نسخةٌ أحدث لم تقرّ بها", description: errText(e) });
+        return;
+      }
       if (errCode(e) === "open_session_exists") {
         toast({ title: "سُجّل جزءٌ من جلسة اليوم", description: "أُعيد فتحُها لتُكمل جزءك على الزيارة نفسِها — راجِعه ثمّ احفظ." });
         return;
@@ -204,6 +210,9 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
     ? (!openSession && !activeLines.some((l) => l.done) && !(recordsExercises && !exerciseDeviceOff && exLines.some((x) => x.done)))
     : !lines.some((l) => l.done);
   const noPart = Boolean(asg) && chosen.length === 0;
+  //  §4.hj — **قرارُ المالك ٩**: جزءٌ أحمله تغيّر في نسخةٍ لم أقرّ بها ⟵ لا يُحفظ حتى «قرأتُها» (والخادمُ يردّه ٤٠٩ `part_version_unacknowledged`).
+  const notices = (asg?.versionNotices ?? []).filter((n) => recordable.includes(n.part));
+  const unackedChosen = notices.filter((n) => chosen.includes(n.part)).map((n) => n.part);
   return (
     <Dialog open={planId !== null} onOpenChange={(v) => { if (!v) onClose(); }}>
       <DialogContent dir="rtl" className="max-w-lg max-h-[92vh] overflow-y-auto">
@@ -219,6 +228,9 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
                 <span className="min-w-0">عُدّلت الخطّة الآن إلى النسخة {arDigits(q.data.executionVersion ?? 0)} — أعد فتح الجلسة على النسخة الجديدة قبل الحفظ.</span>
                 <Button size="sm" variant="outline" onClick={() => setReloadKey((k) => k + 1)} data-testid="button-exec-reload-version">افتحها على النسخة الجديدة</Button>
               </div>
+            )}
+            {notices.length > 0 && !waitingReadOnly && (
+              <PartVersionNotices planId={q.data.id} notices={notices} compact canPrint={asg?.sheets ?? {}} onAcked={() => refreshAssignment(q.data!.id)} />
             )}
             {openSession && (
               <div className="rounded-md border border-sky-300 bg-sky-50 p-2 text-xs text-sky-950" data-testid="exec-attach">
@@ -361,9 +373,14 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
             </>)}
           </div>
         )}
+        {unackedChosen.length > 0 && !waitingReadOnly && (
+          <p className="text-[11px] text-amber-900 m-0" data-testid="exec-unacked-hint">
+            اضغط «قرأتُها» على النسخة الأحدث لجزء {unackedChosen.map((p) => `«${PART_LABELS[p]}»`).join(" و")} أوّلاً — ثمّ يُحفظ.
+          </p>
+        )}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>{waitingReadOnly ? "إغلاق" : "إلغاء"}</Button>
-          {!waitingReadOnly && <Button disabled={m.isPending || !q.data || noneDone || noPart || missingReason || allExercisesSkipped || (!openSession && !dateVerdict.ok) || Boolean(waitingOther && date === waitingOther.date)
+          {!waitingReadOnly && <Button disabled={m.isPending || !q.data || noneDone || noPart || unackedChosen.length > 0 || missingReason || allExercisesSkipped || (!openSession && !dateVerdict.ok) || Boolean(waitingOther && date === waitingOther.date)
             || (q.data.origin === "opus" && (q.data.executionVersion ?? null) !== shownVersion)} onClick={() => m.mutate()} data-testid="button-finish-session">
             {m.isPending ? "جارٍ الحفظ…" : openSession ? "إكمال الجلسة" : "إنهاء الجلسة"}
           </Button>}

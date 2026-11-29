@@ -9,12 +9,21 @@
 //   POST /api/physio/substitutes/:id/end          — إنهاءُ بديلٍ معتمَد مبكّراً (المعتمِد أو المُسنَد): { reason }
 //   POST /api/physio/substitutes/seen             — رأى القرار: { ids }
 //   GET  /api/physio/substitutes?view=pending|decided — طابورُ المعتمِد
+//   §4.hj — المرحلةُ الخامسة:
+//   POST /api/physio/plans/:id/part-ack           — «قرأتُها» (حاملُ الجزء اليوم): { part, version }
+//   GET  /api/physio/plans/:id/sheets/:sheet      — ورقةُ file|devices|exercises من النسخة النافذة (المعتمِد · حاملو الجزء · الأخصائيُّ لنسخة الملفّ)
+//   POST /api/physio/plans/:id/sheets/:sheet/printed — سجلُّ الطباعة: { version } (وطباعةُ حامل الجزء ورقتَه إقرار)
 import type { Express } from "express";
 import { canApproveProtocols } from "@shared/physio_protocols";
 import { canExecutePlans } from "@shared/physio_plans";
 import { AI_BRAND } from "@shared/ai_brand";
 import { canAssignOpusPlans, isPlanPart, type PlanPart } from "@shared/physio_plan_assignment";
 import * as assignment from "./assignment";
+import * as sheets from "./sheets";
+import { isPlanSheet, sheetPart } from "@shared/physio_plan_sheets";
+import { canClosePlan } from "@shared/physio_plan_assignment";
+import { sql } from "drizzle-orm";
+import { db } from "../db";
 import type { Actor } from "./store";
 
 interface Deps {
@@ -158,6 +167,86 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
       if (!canApproveProtocols(s)) return res.status(403).json({ error: "طلباتُ البديل للمسؤول والمشرف العام", code: "approver_only" });
       const view = req.query.view === "decided" ? "decided" : "pending";
       res.json({ view, rows: await assignment.listSubstitutions(view) });
+    } catch (e) { d.fail(res, e); }
+  });
+
+  // ══ §4.hj — الأوراقُ الثلاث ولافتةُ «نسخةٌ أحدث» ════════════════════════════════════════════════════
+  /** خطّةُ Bionic AI مرقّمة النسخ (معتمَدةٌ أو انتهت) — وإلّا ٤٠٩. */
+  const opusLive = (res: any, row: any) => {
+    if (row.origin !== "opus" || !row.opusVersion || !["approved", "stopped", "graduated"].includes(row.status)) {
+      res.status(409).json({ error: `الأوراقُ والإقرارُ لخطّة ${AI_BRAND} المعتمَدة وحدها`, code: "opus_only" });
+      return false;
+    }
+    return true;
+  };
+  const versionOf = (v: unknown): number | null => { const n = Number(v); return Number.isInteger(n) && n >= 1 ? n : null; };
+
+  app.post("/api/physio/plans/:id/part-ack", isAuthenticated, async (req: any, res) => {
+    try {
+      const l = await d.loadPlan(req, res, d.idOf(req.params.id));
+      if (!l || !opusLive(res, l.row)) return;
+      if (!isPlanPart(req.body?.part)) return res.status(400).json({ error: "الجزء: الأجهزة أو التمارين", code: "part_invalid" });
+      const version = versionOf(req.body?.version);
+      if (!version) return res.status(400).json({ error: "رقمُ النسخة غير صالح", code: "version_invalid" });
+      const r = await sheets.acknowledgePart(l.row.id, req.body.part, version, d.actor(l.s), "read", undefined, meta(req));
+      res.json({ ok: true, ...r });
+    } catch (e) { d.fail(res, e); }
+  });
+
+  async function sheetFor(req: any, res: any) {
+    const l = await d.loadPlan(req, res, d.idOf(req.params.id));
+    if (!l || !opusLive(res, l.row)) return null;
+    const sheet = req.params.sheet;
+    if (!isPlanSheet(sheet)) { res.status(400).json({ error: "الورقة: نسخة الملف أو الأجهزة أو التمارين", code: "sheet_invalid" }); return null; }
+    const approver = canApproveProtocols(l.s);
+    const canClose = canClosePlan(l.s, l.row, d.scopeOf(req, l.s));
+    const acc = await sheets.sheetAccess(l.row.id, sheet, { userId: l.s.userId ?? null, approver, canClose });
+    if (!acc.ok) {
+      res.status(403).json({ error: sheet === "file" ? "نسخةُ الملفّ للمسؤول والمشرف العام والأخصائيّ" : "الورقةُ لحاملي جزئها اليوم والمعتمِد", code: "sheet_forbidden" });
+      return null;
+    }
+    return { l, sheet, approver, holder: acc.holder };
+  }
+
+  app.get("/api/physio/plans/:id/sheets/:sheet", isAuthenticated, async (req: any, res) => {
+    try {
+      const x = await sheetFor(req, res);
+      if (!x) return;
+      const { l, sheet } = x;
+      const v = await sheets.versionRowTx(db, l.row.id, Number(l.row.opusVersion));
+      if (!v) return res.status(409).json({ error: "النسخةُ النافذة غير موجودة", code: "version_missing" });
+      const pt = ((await db.execute(sql`SELECT p.name, p.patient_code, b.name AS branch FROM patients p LEFT JOIN branches b ON b.id = ${l.row.branchId}
+          WHERE p.id = ${l.row.patientId}`)) as any).rows?.[0];
+      const view = await assignment.assignmentView(l.row as any, { userId: l.s.userId ?? null, approver: x.approver, session: l.s, scope: d.scopeOf(req, l.s) });
+      const part = sheetPart(sheet);
+      //  (أ) نسخةُ الملفّ تبدأ بملخّص المعاينة التي بُنيت عليها النسخة (`basis.examId`).
+      const examId = (v.snapshot as any)?.basis?.examId ?? null;
+      const ex = sheet === "file" && examId ? ((await db.execute(sql`SELECT id, doctor_name, chief_complaint, diagnosis, signed_at FROM medical_exams
+          WHERE id = ${examId} AND patient_id = ${l.row.patientId}`)) as any).rows?.[0] : null;
+      res.json({
+        exam: ex ? { id: Number(ex.id), doctorName: ex.doctor_name ?? null, chiefComplaint: ex.chief_complaint ?? null, diagnosis: ex.diagnosis ?? null,
+          signedAt: ex.signed_at ? new Date(ex.signed_at).toISOString() : null } : null,
+        sheet, part, version: v.version, versionId: v.id, snapshotHash: v.snapshotHash, how: v.how, reason: v.reason, versionAt: v.createdAt, versionBy: v.createdByName,
+        snapshot: v.snapshot,
+        plan: { id: l.row.id, titleAr: l.row.titleAr, status: l.row.status, branchName: pt?.branch ?? null, patient: { id: l.row.patientId, name: pt?.name ?? null, code: pt?.patient_code ?? null } },
+        parts: view.parts.map((p: any) => ({ part: p.part, assignee: p.assignee ? { id: p.assignee.id, name: p.assignee.name } : null, assignedByName: p.assignedByName,
+          assignedAt: p.assignedAt, assignedVersion: p.assignedVersion })),
+        substitutions: sheet === "file" ? view.substitutions.filter((s: any) => s.status === "approved") : [],
+        acks: sheet === "file" ? view.acks : null,
+        notice: part ? view.versionNotices.find((n: any) => n.part === part) ?? null : null,
+        holder: x.holder,
+        prints: view.prints,
+      });
+    } catch (e) { d.fail(res, e); }
+  });
+
+  app.post("/api/physio/plans/:id/sheets/:sheet/printed", isAuthenticated, async (req: any, res) => {
+    try {
+      const x = await sheetFor(req, res);
+      if (!x) return;
+      const version = versionOf(req.body?.version);
+      if (!version) return res.status(400).json({ error: "رقمُ النسخة غير صالح", code: "version_invalid" });
+      res.json({ ok: true, ...(await sheets.recordPrint(x.l.row.id, x.sheet, version, d.actor(x.l.s), x.holder, meta(req))) });
     } catch (e) { d.fail(res, e); }
   });
 }

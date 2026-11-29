@@ -2743,6 +2743,9 @@ export class DatabaseStorage implements IStorage {
       await tx.delete(documents).where(eq(documents.patientId, id));
       //  §4.hc (ترحيل ٢٠١) — **أجزاءُ الجلسات صراحةً قبل الجلسات** (CLAUDE.md §٨): تشير إلى البديل بلا كاسكيد (`NO ACTION`) فتُحذف قبله.
       await tx.execute(sql`DELETE FROM physio_plan_session_parts WHERE session_id IN (SELECT id FROM physio_plan_sessions WHERE patient_id = ${id})`);
+      //  §4.hj (ترحيل ٢١٠) — **الأوراقُ المطبوعة والإقرارات صراحةً قبل النسخ والخطط** (CLAUDE.md §٨): تشير إلى النسخة والخطّة (والكاسكيدُ حزامُ أمان).
+      await tx.execute(sql`DELETE FROM physio_plan_sheet_prints WHERE plan_id IN (SELECT id FROM physio_plans WHERE patient_id = ${id})`);
+      await tx.execute(sql`DELETE FROM physio_plan_part_acks WHERE plan_id IN (SELECT id FROM physio_plans WHERE patient_id = ${id})`);
       //  جلساتُ تنفيذ خطط العلاج الطبيعي (ترحيل ١١١، §4.cn) تشير إلى الزيارة والخطّة — قبلهما، وبنودُها تتبعها بـ`ON DELETE CASCADE`.
       await tx.delete(physioPlanSessions).where(eq(physioPlanSessions.patientId, id));
       //  نسخُ خطط Opus (ترحيل ٢٠٠، §4.hb) — لا تُحذف إلّا من هنا أو مع خطّتها (`trg_ppv_nodelete`): البابُ مفتوحٌ لهذه المعاملة وحدها.

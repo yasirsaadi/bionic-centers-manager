@@ -30,6 +30,8 @@ interface TodayRow {
   /** §4.hc — خطّةُ Bionic AI وحدها. */
   parts?: TodayPart[]; myParts?: PlanPart[]; awaitingAssignment?: boolean; awaitingMyPart?: boolean; openSessionId?: number | null; unseen?: boolean;
   substituteFor?: { part: PlanPart | null; assigneeName: string | null; dateTo: string }[];
+  /** §4.hj — أجزائي التي غيّرتها نسخةٌ بعد آخر ما رأيتُه أو طبعتُه. */
+  newerVersion?: { part: PlanPart; fromVersion: number; toVersion: number }[];
 }
 interface TodayResponse { today: string; plans: TodayRow[]; awaitingAssignment?: number[]; mySubstitutions?: (SubstitutionView & { unseen?: boolean })[] }
 
@@ -100,6 +102,12 @@ export default function PhysioToday() {
           {r.origin !== "opus" && (r.assignees.length ? ` · المنفّذون: ${r.assignees.join("، ")}` : " · لم تُسنَد")}
         </div>
         {r.origin === "opus" && <PartChips r={r} />}
+        {(r.newerVersion ?? []).length > 0 && (
+          <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-300 rounded px-1.5 py-0.5 mt-1 inline-block" data-testid={`today-newer-${r.planId}`}>
+            لديك نسخةٌ أحدث من المطبوعة — النسخة {arText(Math.max(...(r.newerVersion ?? []).map((n) => n.toVersion)))}: تغيّر {(r.newerVersion ?? []).map((n) => `«${PART_LABELS[n.part]}»`).join(" و")}.
+            {" "}لا تنفّذ من الورقة القديمة — افتح الخطّة واقرأ ما تغيّر.
+          </div>
+        )}
         {(r.substituteFor ?? []).map((x, i) => (
           <div key={i} className="text-[11px] text-violet-800 mt-0.5" data-testid={`today-substitute-for-${r.planId}`}>
             بديلٌ عن {x.assigneeName ?? "—"} في {x.part ? PART_LABELS[x.part] : "الأجزاء المُسنَدة كلِّها"} — حتى {dayAr(x.dateTo)}
