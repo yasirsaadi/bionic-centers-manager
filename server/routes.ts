@@ -166,13 +166,14 @@ import { computeActiveReminders, getReminderSnapshot } from "./followups/service
 import { logAudit } from "./accounting/ledger";
 import { auditableUser, userAuditDiff } from "./system_user_audit";
 import { registerPaymentCorrectionRoutes, enablePaymentCorrectionDecidedNotice } from "./payments/correction_routes";
-import { paymentEditMode, paymentDeleteMode } from "@shared/payment_correction_access";
+import { paymentEditMode, paymentDeleteMode, caseCostEditMode } from "@shared/payment_correction_access";
 import { paymentCountsOnCase, isUnattributedPayment, unattributedTotals } from "@shared/payment_case";
 import { registerDailyReviewRoutes } from "./daily_review/routes";
 import {
   requestPaymentCorrection, applyPaymentCorrectionDirect, diffPaymentPatch, rehomePaymentDirect,
   assertDeviceAttributionCompatible, CorrectionError, pendingCorrectionsForPatient,
 } from "./payments/correction_store";
+import { applyCaseCostEditTx, requestCaseCostChange, pendingCaseCostRequestsForPatient } from "./payments/case_cost_request";
 
 /** نصٌّ غيرُ فارغ أو `null` — والفراغُ لا يُحفَظ كسلسلةٍ فارغة. */
 const strOrNull = (v: unknown): string | null =>
@@ -2707,8 +2708,12 @@ export async function registerRoutes(
       });
       saleCorrectionsByCase.set(x.caseId, list);
     }
+    //  ══ **«بانتظار اعتماد المسؤول» على تكلفة القسم** (§4.hh التكملة ٣) — طلبُ التعديل المعلَّق لكلّ قسم، لمن يرى الكلفة (لا الطبيب المحجوب عنها).
+    const pendingCost = financiallyBlind ? new Map() : await pendingCaseCostRequestsForPatient(id);
     // Attach per-case paid total + visit count (case-attributed rows).
-    const enriched = cases.map((c000) => {
+    const enriched = cases.map((c0000) => {
+      const pc = pendingCost.get(c0000.id);
+      const c000 = pc ? { ...c0000, pendingCostRequest: pc } : c0000;
       const sc = saleCorrectionsByCase.get(c000.id);
       const c00 = sc ? { ...c000, saleCorrections: sc } : c000;
       const devs = devicesByCase.get(c00.id);
@@ -2750,19 +2755,45 @@ export async function registerRoutes(
     const patientId = Number(req.params.id);
     const caseId = Number(req.params.caseId);
     const branchSession = (req.session as any).branchSession;
-    const isAdmin = branchSession?.isAdmin;
     //  **المفتاحُ يحكم لا الدور** (قرارُ المالك ٢٠٢٦-٠٩-٣٠، تدقيقُ لوحة الصلاحيات): «إن كان الزرّ مطفأً
     //  على أيٍّ كان — مدير أو موظّف — فلا يتمكّن؛ وإن كان مفعّلاً فيتمكّن». والمسؤولُ العامّ وحده فوقه.
     //  كلفةُ الحالة تعديلٌ لبيانات المريض ⟵ مفتاحُ «تعديل مرضى».
-    const mayEdit = isAdmin || Boolean(branchSession?.permissions?.canEditPatients);
-    if (!mayEdit) return res.status(403).json({ message: "ليس لديك صلاحية تعديل بيانات المرضى" });
+    //  ══ **وحاملُ «طلب تصحيح المدفوعات وتكلفة الأقسام» يطلب** (§4.hh التكملة ٣ — `caseCostEditMode`): بلا «تعديل مرضى» يكتب الرقمَ كما يكتبه
+    //  المسؤول، ويُحفظ طلباً يعتمده المسؤولُ (٢٠٢) بسببٍ إلزاميّ — ولا يُطبَّق شيءٌ قبل الاعتماد. والمسؤولُ و«تعديل مرضى» كما كانا حرفاً.
+    const costMode = caseCostEditMode({ ...branchSession, permissions: getPermissions(req) });
+    if (!costMode) return res.status(403).json({ message: "ليس لديك صلاحية تعديل بيانات المرضى" });
+    if (!Number.isInteger(patientId) || patientId <= 0 || !Number.isInteger(caseId) || caseId <= 0) {
+      return res.status(400).json({ message: "معرّف غير صالح" });
+    }
 
     const patient = await storage.getPatient(patientId);
     if (!patient) return res.status(404).json({ message: "المريض غير موجود" });
     if (!(await reachesPatient(req, patient))) return res.status(403).json({ message: "غير مصرح لك بهذا الفرع" });
 
-    const cost = Number(req.body?.cost);
+    //  كما كان (`Number(cost)`)، والنصُّ بأرقامٍ عربية يُقرأ بمعناه (§4.hg).
+    const rawCost = req.body?.cost;
+    const cost = Number(typeof rawCost === "string" ? toEnglishDigits(rawCost) : rawCost);
     if (!Number.isFinite(cost) || cost < 0) return res.status(400).json({ message: "قيمة غير صالحة" });
+
+    const actor = { userId: branchSession?.userId ?? null, userName: branchSession?.displayName ?? null, role: branchSession?.role ?? null };
+    //  رمزُ الحارس (`case_has_sale_price_correction`) يصل الشاشةَ كما كان — وحارسُ «جهازٌ ينتظر قرار البيع» بنصّه وحده.
+    const fail = (err: any) => {
+      if (err instanceof CorrectionError) {
+        return res.status(err.status).json(err.code ? { code: err.code, message: err.message } : { message: err.message });
+      }
+      console.error("[case-cost] فشلٌ غيرُ متوقَّع في تعديل تكلفة القسم:", err);
+      return res.status(500).json({ message: "تعذّر حفظ تكلفة القسم — لم يتغيّر شيء. أعد المحاولة." });
+    };
+
+    if (costMode === "request") {
+      //  السببُ إلزاميٌّ والتغييرُ فعليّ والطلبُ واحدٌ للقسم والحارسان — كلُّها في `requestCaseCostChange` تحت أقفاله.
+      try {
+        const out = await requestCaseCostChange({ patientId, caseId, cost, reason: String(req.body?.reason ?? ""), actor });
+        return res.status(202).json({ status: "pending", request: out.request });
+      } catch (err) {
+        return fail(err);
+      }
+    }
 
     // ══ لا التفاف على اعتماد السعر (ترحيل ٠٥٣) ═══════════════════════════
     // حالةُ جهازٍ تحت متابعةٍ حيّة سعرُها ما اعتمده الطبيب. ومديرُ الفرع
@@ -2772,42 +2803,26 @@ export async function registerRoutes(
     // **ولا المسؤولُ العام مستثنى.** أن يملك صلاحية الاعتماد لا يعني أن
     // يتخطّى التاريخ: التعديل من هنا يترك الرقم يقفز بلا «كان كذا فصار
     // كذا» ولا مَن اعتمده. فليعتمد من بابه — الباب مفتوح له، وأثرُه يبقى.
-    const caseRow = (await storage.getCasesByPatientId(patientId))
-      .find((c: any) => c.id === caseId);
-    if (caseRow
-      && (caseRow.caseType === "prosthetic" || caseRow.caseType === "medical_support")
-      && await followupStore.hasActiveFollowup({
-        patientId, serviceType: caseRow.caseType as "prosthetic" | "medical_support",
-      })) {
-      return res.status(409).json({
-        //  طلبُ تعديل السعر تقاعد؛ والسعرُ في البيع الجديد يُكتب داخل «إتمام البيع» (§4.bt — «تحديد السعر النهائي» للمسار الموروث وحده).
-        message: "لهذا القسم جهازٌ ينتظر قرار البيع — احسمه أوّلاً من بطاقة «قرار المريض بعد المعاينة»: «إتمام البيع» (والسعرُ يُكتب فيه) أو «لم يشترِ»، ثمّ عدّل الكلفة",
-      });
-    }
-
+    //
     //  ══ **وحالةٌ فيها بيعٌ يُصحَّح سعرُه: مكانٌ واحد** (§4.gh — قرارُ المالك ٢٠٢٦-١١-١٠: «إن عدّلتُ من الأعلى أو من الأسفل يتعدّل في
     //  كلّ مكان، أو اترك مكاناً واحداً كي لا أتوه») ══
     //  القلمُ الحرّ كان يحرّك الكلفةَ وحدها ويُبقي السعرَ والجهاز — ثمّ يقفل «تصحيح سعر البيع» لأنّ الفرقَ يُطرح مرّتين. فالقلمُ في
     //  الشاشة يفتح نافذةَ التصحيح نفسَها، وهذا البابُ يردّه هنا — **والمسؤولُ ليس مستثنى**.
-    if ((await followupStore.salePriceCorrectablesForPatient(patientId)).some((x) => x.caseId === caseId)) {
-      return res.status(409).json({
-        code: "case_has_sale_price_correction",
-        message: "في هذا القسم جهازٌ مُباع — كلفتُه تُعدَّل من «تصحيح سعر البيع» فتتحرّك معها كلفةُ الجهاز وحسابُ المريض وسعرُ البيع معاً.",
-      });
+    //
+    //  ══ والحارسان والكتابةُ وسطرُ التدقيق في **الكاتب الواحد** (`applyCaseCostEditTx` — §4.hh التكملة ٣) تحت معاملةٍ واحدة: هو نفسُه الذي يطبّق
+    //  به اعتمادُ «طلب تعديل التكلفة»، فلا يختلف ما يفعله القلمُ عمّا يفعله الاعتماد.
+    try {
+      const result = await db.transaction((tx) => applyCaseCostEditTx(tx as any, {
+        patientId, caseId, cost, actor,
+        ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
+      }));
+      if (!result) return res.status(404).json({ message: "الحالة غير موجودة" });
+      //  **شكلُ الحالة كما كان** (توافقاً مع أيّ عميلٍ قائم يقرأ حقولها
+      //  مباشرةً) **وإجماليٌّ إضافيّ** — لا كسرَ عقدٍ، وشفافيةٌ زائدة.
+      res.json({ ...result.case, totalCost: result.totalCost });
+    } catch (err) {
+      return fail(err);
     }
-
-    const result = await storage.updateCaseCost(patientId, caseId, Math.round(cost));
-    if (!result) return res.status(404).json({ message: "الحالة غير موجودة" });
-    await logAudit({
-      entityType: "patient_case", entityId: caseId, action: "update",
-      userId: branchSession?.userId ?? null, userName: branchSession?.displayName ?? null,
-      branchId: patient.branchId, ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
-      notes: `تعديل كلفة الحالة #${caseId} إلى ${Math.round(cost).toLocaleString("en-US")} د.ع`
-        + ` — والإجماليّ إلى ${result.totalCost.toLocaleString("en-US")} د.ع`,
-    });
-    //  **شكلُ الحالة كما كان** (توافقاً مع أيّ عميلٍ قائم يقرأ حقولها
-    //  مباشرةً) **وإجماليٌّ إضافيّ** — لا كسرَ عقدٍ، وشفافيةٌ زائدة.
-    res.json({ ...result.case, totalCost: result.totalCost });
   });
 
   // ══ **بابان لا واحد: السقالةُ تُهدَم، والتاريخُ يُغلَق** ═══════════════════

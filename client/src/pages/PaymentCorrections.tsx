@@ -47,7 +47,7 @@ import {
   Banknote, Loader2, ShieldAlert, AlertTriangle, AlertCircle, Trash2, Pencil, Check, X,
 } from "lucide-react";
 import {
-  PAYMENT_CORRECTION_FIELD_LABELS, PAYMENT_CORRECTION_FIELD_ORDER, paymentCorrectionValueText,
+  PAYMENT_CORRECTION_FIELD_LABELS, PAYMENT_CORRECTION_FIELD_ORDER, paymentCorrectionValueText, caseCostCaseLabel,
 } from "@shared/payment_correction_access";
 
 export interface CorrectionRow {
@@ -80,7 +80,16 @@ export interface CorrectionRow {
   currentIsFreeSessions: boolean | null;
   currentSessionCount: number | null;
   currentNotes: string | null;
+  /** **طلبُ تعديل تكلفة القسم** (`targetType: "case_cost"` — §4.hh التكملة ٣): القسمُ كما هو الآن وإجماليُّ المريض. */
+  currentCaseExists?: boolean;
+  currentCaseType?: string | null;
+  currentCaseCost?: number | null;
+  currentPatientTotalCost?: number | null;
 }
+
+/** هل الطلبُ طلبُ تعديل تكلفة قسم؟ */
+export const isCaseCostRequest = (r: Pick<CorrectionRow, "targetType">) => r.targetType === "case_cost";
+
 
 // ══ تسمياتٌ عربيّة صديقة وترتيبٌ ثابت — من مصدرٍ واحد مع رسالة تلغرام (`shared/payment_correction_access.ts`، §4.hh) ══
 const FIELD_LABELS: Record<string, string> = PAYMENT_CORRECTION_FIELD_LABELS;
@@ -160,6 +169,60 @@ function CurrentPaymentSummary({ r }: { r: CorrectionRow }) {
 }
 
 /**
+ * **تكلفةُ القسم قبل → بعد** (§4.hh التكملة ٣) — من لقطة الطلب: تكلفةُ القسم، وإجماليُّ حساب المريض بعدها (يتحرّك بالفرق نفسِه كالقلم).
+ */
+function CaseCostPatch({ r }: { r: CorrectionRow }) {
+  const b = (r.beforeSnapshot ?? {}) as Record<string, unknown>;
+  const from = Number(b.cost ?? 0) || 0;
+  const to = Number((r.requestedPatch as any)?.cost ?? from) || 0;
+  const total = b.totalCost === undefined || b.totalCost === null ? null : Number(b.totalCost) || 0;
+  return (
+    <div className="space-y-1.5" data-testid={`correction-${r.id}-patch`}>
+      <p className="font-medium text-muted-foreground text-xs">التغييرُ المطلوب</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-muted-foreground">تكلفة قسم {caseCostCaseLabel(b.caseType)}:</span>
+        <ValueTransition testId={`correction-${r.id}-field-cost`} from={money(from)} to={money(to)} />
+      </div>
+      {total !== null && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-muted-foreground">إجمالي حساب المريض:</span>
+          <ValueTransition testId={`correction-${r.id}-field-total`} from={money(total)} to={money(total + (to - from))} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** **القسمُ كما هو الآن** — للمعلَّق: إن تغيّرت تكلفتُه أو إجماليُّ المريض منذ الطلب يقولها، فالاعتمادُ سيُردّ (التقادم). */
+function CurrentCaseSummary({ r }: { r: CorrectionRow }) {
+  if (!r.currentCaseExists) {
+    return (
+      <div className="flex items-center gap-2 text-red-800 bg-red-50 border border-red-300 rounded-md px-3 py-2 text-sm"
+        data-testid={`correction-${r.id}-missing-case`}>
+        <AlertTriangle className="w-4 h-4 shrink-0" />
+        <span><b>القسمُ المستهدَف لم يعد موجوداً</b> — لا يمكن اعتمادُ هذا الطلب. يبقى بإمكانك رفضُه.</span>
+      </div>
+    );
+  }
+  const b = (r.beforeSnapshot ?? {}) as Record<string, unknown>;
+  const changed = Number(b.cost) !== Number(r.currentCaseCost) || Number(b.totalCost) !== Number(r.currentPatientTotalCost);
+  return (
+    <div className="rounded-md border bg-muted/30 px-3 py-2 text-sm space-y-1" data-testid={`correction-${r.id}-current-case`}>
+      <p className="font-medium text-muted-foreground text-xs">القسمُ الآن (كما هو)</p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        <span>تكلفة القسم: <b className="font-mono">{money(r.currentCaseCost)}</b></span>
+        <span>إجمالي حساب المريض: <b className="font-mono">{money(r.currentPatientTotalCost)}</b></span>
+      </div>
+      {changed && (
+        <p className="text-amber-800" data-testid={`correction-${r.id}-case-changed`}>
+          تغيّرت التكلفة أو الإجمالي منذ الطلب — الاعتمادُ يُردّ، فارفضه ويقدّم الموظّفُ طلباً جديداً.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
  * **الدفعةُ التي يُطلب حذفُها** (§4.hh) — كما كانت لحظةَ الطلب (اللقطة)، حقلاً حقلاً، فيرى المسؤولُ ما يذهب قبل أن يعتمد.
  */
 function DeletedPaymentSnapshot({ r }: { r: CorrectionRow }) {
@@ -189,7 +252,8 @@ export function CorrectionCard({
   /** «طلباتي» (§4.hh): الطالبُ يقرأ طلبه وحالَه بلا أزرار قرار. */
   readOnly?: boolean;
 }) {
-  const patchKeys = r.requestedPatch
+  const caseCost = isCaseCostRequest(r);
+  const patchKeys = r.requestedPatch && !caseCost
     ? FIELD_ORDER.filter((k) => Object.prototype.hasOwnProperty.call(r.requestedPatch as object, k))
     : [];
 
@@ -206,7 +270,11 @@ export function CorrectionCard({
             <Badge variant="secondary" data-testid={`correction-${r.id}-branch`}>{r.branchName}</Badge>
           )}
           <span className="text-xs font-mono text-muted-foreground" data-testid={`correction-${r.id}-number`}>#{r.id}</span>
-          {r.action === "delete" ? (
+          {caseCost ? (
+            <Badge className="bg-violet-100 text-violet-800 hover:bg-violet-100 gap-1" data-testid={`correction-${r.id}-kind-case-cost`}>
+              <Pencil className="w-3 h-3" /> طلبُ تعديل تكلفة قسم
+            </Badge>
+          ) : r.action === "delete" ? (
             <Badge className="bg-red-100 text-red-800 hover:bg-red-100 gap-1">
               <Trash2 className="w-3 h-3" /> طلبُ حذف دفعة
             </Badge>
@@ -232,7 +300,9 @@ export function CorrectionCard({
           <span className="text-muted-foreground">السبب: </span>{r.reason}
         </p>
 
-        {r.action === "delete" && <DeletedPaymentSnapshot r={r} />}
+        {r.action === "delete" && !caseCost && <DeletedPaymentSnapshot r={r} />}
+
+        {caseCost && <CaseCostPatch r={r} />}
 
         {r.action === "update" && patchKeys.length > 0 && (
           <div className="space-y-1.5" data-testid={`correction-${r.id}-patch`}>
@@ -250,18 +320,20 @@ export function CorrectionCard({
           </div>
         )}
 
-        {r.status === "pending" && !readOnly && <CurrentPaymentSummary r={r} />}
+        {r.status === "pending" && !readOnly && (caseCost ? <CurrentCaseSummary r={r} /> : <CurrentPaymentSummary r={r} />)}
 
         {readOnly && r.status === "pending" ? (
           <div className="rounded-md border border-amber-300 bg-amber-50/70 px-3 py-2 text-sm text-amber-900"
             data-testid={`correction-${r.id}-awaiting`}>
-            بانتظار اعتماد المسؤول — لم تتغيّر الدفعة بعد.
+            {caseCost ? "بانتظار اعتماد المسؤول — لم تتغيّر التكلفة بعد." : "بانتظار اعتماد المسؤول — لم تتغيّر الدفعة بعد."}
           </div>
         ) : r.status !== "pending" ? (
           <div className={`rounded-md border px-3 py-2 text-sm space-y-0.5 ${r.status === "approved" ? "border-emerald-300 bg-emerald-50/60" : "border-red-300 bg-red-50/60"}`}
             data-testid={`correction-${r.id}-decision`}>
             <p className="font-medium">
-              {r.status === "approved" ? "اعتُمد وطُبِّق على الدفعة" : "رُفض — لم تتغيّر الدفعة"}
+              {caseCost
+                ? (r.status === "approved" ? "اعتُمد وطُبِّق على تكلفة القسم" : "رُفض — لم تتغيّر التكلفة")
+                : (r.status === "approved" ? "اعتُمد وطُبِّق على الدفعة" : "رُفض — لم تتغيّر الدفعة")}
             </p>
             <p className="text-muted-foreground">
               بقرار <b className="text-foreground">{r.decidedByName ?? "—"}</b> · {fmt(r.decidedAt)}
@@ -340,7 +412,7 @@ export default function PaymentCorrections() {
   // نداءٌ واحدٌ يخدم الاثنين معاً (`kind` يختار المسار)، فلا منطقَ مكرَّراً.
   const decide = useMutation({
     mutationFn: async (
-      v: { id: number; kind: "approve" | "reject"; decisionNote: string; patientId: number },
+      v: { id: number; kind: "approve" | "reject"; decisionNote: string; patientId: number; caseCost?: boolean },
     ) => {
       const res = await fetch(`/api/admin/payment-corrections/${v.id}/${v.kind}`, {
         method: "POST",
@@ -370,9 +442,13 @@ export default function PaymentCorrections() {
       }
       toast({
         title: v.kind === "approve" ? "تمّ اعتماد الطلب" : "تمّ رفض الطلب",
-        description: v.kind === "approve"
-          ? "طُبِّق التصحيحُ على الدفعة، وقُيِّد أثرُها المحاسبيّ."
-          : "لم يتغيّر شيءٌ في الدفعة — أُغلق الطلبُ دون تنفيذه.",
+        description: v.caseCost
+          ? (v.kind === "approve"
+            ? "طُبِّقت التكلفةُ الجديدة على القسم، وتحرّك إجماليُّ حساب المريض بالفرق."
+            : "لم تتغيّر تكلفةُ القسم — أُغلق الطلبُ دون تنفيذه.")
+          : (v.kind === "approve"
+            ? "طُبِّق التصحيحُ على الدفعة، وقُيِّد أثرُها المحاسبيّ."
+            : "لم يتغيّر شيءٌ في الدفعة — أُغلق الطلبُ دون تنفيذه."),
       });
     },
     // تعارضٌ (٤٠٩ — تغيّرت بياناتُ الدفعة أو حالةُ الطلب منذ الفتح) أو أيُّ
@@ -425,7 +501,7 @@ export default function PaymentCorrections() {
       </div>
 
       <div className="flex items-center gap-2">
-        <h2 className="text-lg font-bold">تصحيح الدفعات</h2>
+        <h2 className="text-lg font-bold">تصحيح الدفعات وتكلفة الأقسام</h2>
         {status === "pending" && rows.length > 0 && (
           <Badge className="bg-primary/10 text-primary hover:bg-primary/10" data-testid="corrections-count">
             {rows.length}
@@ -435,9 +511,9 @@ export default function PaymentCorrections() {
       <p className="text-sm text-muted-foreground">
         تعديلٌ أو حذفٌ لدفعة قدّمه موظّفٌ غيرُ المسؤول العام، وينتظر قرارك:
         المبلغ · التاريخ الماليّ · نوع العلاج · الجلسات المجانية — ومن أشعلتَ له
-        «طلب تصحيح المدفوعات» الملاحظةُ وعددُ الجلسات أيضاً. لكلّ طلبٍ قيمتُه قبل
-        وبعد. الاعتمادُ يُطبِّق التغييرَ فوراً على الدفعة ويُقيِّد أثرَه
-        المحاسبيّ؛ والرفضُ يُغلق الطلبَ بلا أثرٍ مالي.
+        «طلب تصحيح المدفوعات وتكلفة الأقسام» الملاحظةُ وعددُ الجلسات أيضاً، وتكلفةُ القسم
+        من قلم «التكلفة». لكلّ طلبٍ قيمتُه قبل وبعد. الاعتمادُ يُطبِّق التغييرَ فوراً
+        (على الدفعة بقيدها، أو على تكلفة القسم وإجماليّ المريض)؛ والرفضُ يُغلق الطلبَ بلا أثرٍ مالي.
       </p>
 
       {isLoading ? (
@@ -462,7 +538,7 @@ export default function PaymentCorrections() {
             <CorrectionCard
               key={r.id}
               r={r}
-              approveDisabled={!r.currentPaymentExists || (decide.isPending && decide.variables?.id === r.id)}
+              approveDisabled={!(isCaseCostRequest(r) ? r.currentCaseExists : r.currentPaymentExists) || (decide.isPending && decide.variables?.id === r.id)}
               rejectDisabled={decide.isPending && decide.variables?.id === r.id}
               onApprove={() => { setNote(""); setConfirm({ row: r, kind: "approve" }); }}
               onReject={() => { setNote(""); setConfirm({ row: r, kind: "reject" }); }}
@@ -488,15 +564,20 @@ export default function PaymentCorrections() {
           <AlertDialogHeader>
             <AlertDialogTitle data-testid="text-decision-dialog-title">
               {confirm?.kind === "approve"
-                ? (confirm.row.action === "delete" ? "اعتماد حذف الدفعة؟" : "اعتماد تعديل الدفعة؟")
+                ? (isCaseCostRequest(confirm.row) ? "اعتماد تعديل تكلفة القسم؟"
+                  : confirm.row.action === "delete" ? "اعتماد حذف الدفعة؟" : "اعتماد تعديل الدفعة؟")
                 : "رفض طلب التصحيح؟"}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm?.kind === "approve"
-                ? (confirm.row.action === "delete"
+                ? (isCaseCostRequest(confirm.row)
+                  ? "ستُكتب التكلفةُ الجديدة على القسم فوراً كما يكتبها قلمُك، ويتحرّك إجماليُّ حساب المريض بالفرق ويُقيَّد."
+                  : confirm.row.action === "delete"
                   ? "سيُحذَف صفّ الدفعة نهائياً ويُعكَس قيدُها المحاسبي فوراً — هذا الإجراء لا رجعة فيه."
                   : "سيُطبَّق التغييرُ المطلوب على الدفعة فوراً، ويُعاد بناء قيدها المحاسبي إن لزم.")
-                : "لن يتغيّر شيءٌ في الدفعة — يُغلَق الطلبُ دون تنفيذه، ويبقى بإمكان مقدّمه إرسالَ طلبٍ آخر."}
+                : (confirm && isCaseCostRequest(confirm.row)
+                  ? "لن تتغيّر تكلفةُ القسم — يُغلَق الطلبُ دون تنفيذه، ويبقى بإمكان مقدّمه إرسالَ طلبٍ آخر."
+                  : "لن يتغيّر شيءٌ في الدفعة — يُغلَق الطلبُ دون تنفيذه، ويبقى بإمكان مقدّمه إرسالَ طلبٍ آخر.")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-2 py-2">
@@ -516,7 +597,7 @@ export default function PaymentCorrections() {
                 if (!confirm) return;
                 decide.mutate({
                   id: confirm.row.id, kind: confirm.kind, decisionNote: note,
-                  patientId: confirm.row.patientId,
+                  patientId: confirm.row.patientId, caseCost: isCaseCostRequest(confirm.row),
                 });
               }}
               className={confirm?.kind === "approve" ? "bg-emerald-600 hover:bg-emerald-700" : "bg-red-600 hover:bg-red-700"}

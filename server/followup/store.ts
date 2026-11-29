@@ -605,8 +605,9 @@ export async function approvedPriceFor(params: {
 export async function hasActiveFollowup(params: {
   patientId: number;
   serviceType: "prosthetic" | "medical_support";
-}): Promise<boolean> {
-  const r = await db.execute(sql`
+}, tx?: any): Promise<boolean> {
+  //  `tx` اختياريّ (§4.hh التكملة ٣): حارسُ قلم التكلفة يُقرأ داخل معاملة الكتابة وأقفالها.
+  const r = await (tx ?? db).execute(sql`
     SELECT 1 FROM post_exam_followups
      WHERE patient_id = ${params.patientId} AND service_type = ${params.serviceType}
        AND status NOT IN (${sql.raw(TERMINAL_STATUS_SQL_LIST)})

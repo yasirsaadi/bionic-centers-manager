@@ -9,6 +9,8 @@
 //   • **د**: الاعتمادُ يطبّق من الكاتب الواحد (والبطاقةُ والقيدُ يتحرّكان)، والرفضُ لا يغيّر شيئاً.
 //   • **هـ**: الرؤية — «بانتظار اعتماد المسؤول» على صفّ الدفعة، و«طلباتي» لصاحبها وحده.
 //   • **و**: عقدُ الواجهة — الأزرارُ بقاعدة الخادم، والوسمُ، والشريطُ، ونافذةُ المستخدم.
+//   • **ح**: تحقّقُ فرع تكلفة القسم (§4.hh التكملة ٣) — مريضُ «المحذوفات» لا يُعتمد طلبُ دفعته (والرفضُ والاستعادةُ مفتوحان)، واعتمادُ المتقادم مع
+//     طلبٍ جديد على الدفعة نفسِها في اللحظة نفسِها بلا جمود (٩١٩ ⟵ المريض ⟵ صفُّ الطلب).
 
 import express from "express";
 import { createServer } from "http";
@@ -17,6 +19,8 @@ import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import bcrypt from "bcryptjs";
 import { pool } from "./db";
+import { approveCorrection, requestPaymentCorrection, STALE_REQUEST_LAPSE_NOTE } from "./payments/correction_store";
+import { PATIENT_IN_TRASH_APPROVAL_MESSAGE } from "./payments/correction_common";
 import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 import { seedChartOfAccounts } from "./migrations/seed_chart_of_accounts";
@@ -404,8 +408,8 @@ async function main() {
     check(/path="\/payment-corrections\/mine"/.test(src("client/src/App.tsx")) && /\/api\/payment-corrections\/mine/.test(src("client/src/pages/MyPaymentCorrections.tsx")),
       "و٥. والمسارُ مسجَّلٌ وصفحتُه تقرأ «طلباتي»");
     check(/switch-canRequestPaymentCorrection/.test(src("client/src/pages/AdminSettings.tsx"))
-      && /طلب تصحيح المدفوعات \(بموافقة المسؤول\)/.test(src("client/src/pages/AdminSettings.tsx")),
-      "و٦. **ومفتاحُه في نافذة المستخدم باسمه**");
+      && /طلب تصحيح المدفوعات وتكلفة الأقسام \(بموافقة المسؤول\)/.test(src("client/src/pages/AdminSettings.tsx")),
+      "و٦. **ومفتاحُه في نافذة المستخدم باسمه** — «…وتكلفة الأقسام» منذ §4.hh التكملة ٣");
     check(/correction-\$\{r\.id\}-delete/.test(src("client/src/pages/PaymentCorrections.tsx")),
       "و٧. **وصفحةُ المسؤول تعرض الدفعةَ التي تُحذف حقلاً حقلاً**");
     const vt = src("client/src/pages/PaymentCorrections.tsx").split("export function ValueTransition")[1]?.split("\n}\n")[0] ?? "";
@@ -476,6 +480,57 @@ async function main() {
       [mRow?.status, mRow?.patient_id, dM?.target_user_ids, String(dM?.text).includes("أُغلق طلب التصحيح تلقائياً بسبب دمج ملف المريض"),
        String(dM?.text).includes("المبلغ: 30,000 د.ع ← 35,000 د.ع"), dM?.link_path],
       ["rejected", pidDst, [RECV], true, true, `/patients/${pidDst}`]);
+
+    // ══ ح. «المحذوفات» وترتيبُ الأقفال (تحقّقُ فرع تكلفة القسم ٢٠٢٦-١١-٢٩) ══════════════════════════════════════════
+    console.log("\n── ح. المحذوفات وترتيبُ الأقفال ──");
+    {
+    const pidT = await mkPatient("ح محذوف", 300000);
+    await mkCase(pidT, 300000);
+    const payT = await mkPayment(pidT, 100000);
+    const rT = await patchPay(payT, S.recv, { amount: 80000, reason: "قبل الحذف" });
+    const reqT = await pendingReq(payT);
+    const delT = await http("DELETE", `/api/patients/${pidT}`, S.admin, { reason: "ملفٌّ للاختبار يُحذف" });
+    const jT = await journalCount(payT);
+    const apT = await approve(reqT.id);
+    const paidSnap = Number((await q<any>(`SELECT deleted_total_paid FROM patients WHERE id=$1`, [pidT]))[0]?.deleted_total_paid);
+    same("ح١. **طلبٌ قُدّم ثمّ حُذف صاحبُه ⟵ الاعتمادُ ٤٠٩ برسالة «المحذوفات»** — المبلغُ والقيدُ ولقطةُ السلّة كما هي، والطلبُ معلَّق",
+      [rT.status, delT.status, apT.status, apT.body?.message, (await payment(payT))?.amount, await journalCount(payT), paidSnap, (await pendingReq(payT))?.id],
+      [202, 200, 409, PATIENT_IN_TRASH_APPROVAL_MESSAGE, 100000, jT, 100000, reqT.id]);
+    const rsT = await http("POST", `/api/patient-trash/${pidT}/restore`, S.admin, {});
+    const apT2 = await approve(reqT.id);
+    same("ح٢. **والاستعادةُ تفتح الاعتماد** — يطبّق من الكاتب الواحد كما كان", [rsT.status, apT2.status, (await payment(payT))?.amount], [200, 200, 80000]);
+
+    //  الجمود: R1 تقادم (المديرُ عدّل الملاحظةَ مباشرةً)، ثمّ طلبٌ جديد على الدفعة واعتمادُ R1 في اللحظة نفسِها. صفُّ المريض محجوزٌ من اتّصالٍ ثالث
+    //  فيقف الطلبُ الجديد وفي يده ٩١٩، ثمّ يبدأ الاعتماد، ثمّ يُفرَج. قبل الإصلاح: الاعتمادُ يقفل صفَّ R1 ثمّ ينتظر ٩١٩، والطلبُ يُسقط R1 فينتظر صفَّه ⟵ 40P01.
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const pidK = await mkPatient("ح الأقفال", 200000);
+    await mkCase(pidK, 200000);
+    const payK = await mkPayment(pidK, 60000);
+    await patchPay(payK, S.recv, { notes: "ملاحظة الاستقبال", reason: "الأوّل" });
+    const reqK1 = await pendingReq(payK);
+    await patchPay(payK, S.mgr, { notes: "ملاحظة المدير" });
+    const holder = await pool.connect();
+    await holder.query("BEGIN");
+    await holder.query("SELECT id FROM patients WHERE id = $1 FOR UPDATE", [pidK]);
+    const newReq = requestPaymentCorrection({
+      paymentId: payK, action: "update", rawPatch: { amount: 65000 }, reason: "الثاني",
+      actor: { userId: RECV, userName: "منتظر", role: "reception" }, accessibleBranches: [B1], allFields: true,
+    });
+    await sleep(400);
+    const appr = approveCorrection({ requestId: reqK1.id, actor: { userId: ADMIN, userName: "المسؤول", role: "admin" } });
+    await sleep(400);
+    await holder.query("COMMIT");
+    holder.release();
+    const [ra, rb] = await Promise.allSettled([appr, newReq]);
+    const k1 = (await q<any>(`SELECT status, decision_note FROM financial_correction_requests WHERE id=$1`, [reqK1.id]))[0];
+    const pendK = await pendingReq(payK);
+    same("ح٣. **اعتمادُ المتقادم وطلبٌ جديد في اللحظة نفسِها بلا جمود**: الطلبُ يُقبل ويُسقط المتقادمَ بسببه، والاعتمادُ ٤٠٩ «لم يعد معلَّقاً» لا 40P01 — والدفعةُ كما هي",
+      [rb.status, rb.status === "fulfilled" ? (rb.value as any).request?.id === pendK?.id : `${(rb as any).reason?.code} ${(rb as any).reason?.message}`,
+       ra.status, ra.status === "rejected" ? `${(ra as any).reason?.status ?? (ra as any).reason?.code} ${(ra as any).reason?.message}` : "اعتُمد",
+       k1?.status, k1?.decision_note, pendK?.requested_patch?.amount, (await payment(payK))?.amount, (await payment(payK))?.notes],
+      ["fulfilled", true, "rejected", "409 طلبُ التصحيح لم يعد معلَّقاً", "rejected", STALE_REQUEST_LAPSE_NOTE, 65000, 60000, "ملاحظة المدير"]);
+    if (pendK) await reject(pendK.id, "تنظيف");
+    }
   } finally {
     await cleanup();
     await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [USERS]).catch(() => { /* حساباتٌ لها أثر */ });

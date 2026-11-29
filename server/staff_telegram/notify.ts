@@ -251,13 +251,19 @@ export function notifyCancelRequest(ex: Executor | null | undefined, p: {
 export function notifyPaymentCorrection(ex: Executor | null | undefined, p: {
   patientId: number; branchId: number | null; kind: string; reason?: string | null; actorName?: string | null;
   actorUserId?: number | null; changes?: readonly string[]; requestId?: number | null;
+  /**
+   * **ما يُطلب تصحيحُه** — الدفعةُ (الافتراض) أو **تكلفةُ القسم** (§4.hh التكملة ٣): النوعُ نفسُه (`payment_correction_pending`) فيصل المسؤولَ
+   * الذي يتابعه بلا تفعيلٍ جديد، والسطرُ الأوّل يقول أيُّهما، والقسمُ وقبل ← بعد في `changes`.
+   */
+  subject?: "payment" | "case_cost";
 }) {
   return safe(ex, async () => {
     const c = await ctx(ex, p.patientId, p.branchId);
+    const num = p.requestId ? ` (#${p.requestId})` : "";
     await enqueueStaffEvent(ex, {
       event: "payment_correction_pending", excludeUserId: p.actorUserId ?? null,
       text: [
-        `💳 طلب ${p.kind} دفعة ينتظر قرارك${p.requestId ? ` (#${p.requestId})` : ""}`,
+        p.subject === "case_cost" ? `🧾 طلب تعديل تكلفة قسم ينتظر قرارك${num}` : `💳 طلب ${p.kind} دفعة ينتظر قرارك${num}`,
         `المريض: ${c.who}${c.branch}`,
         p.actorName ? `الطالب: ${p.actorName}` : "",
         ...(p.changes ?? []),
@@ -272,16 +278,23 @@ export function notifyPaymentCorrection(ex: Executor | null | undefined, p: {
 export function notifyPaymentCorrectionDecided(ex: Executor | null | undefined, p: {
   requesterUserId: number; approved: boolean; patientId: number; branchId: number | null; kind: string;
   changes?: readonly string[]; note?: string | null; requestId: number;
+  /** الدفعةُ (الافتراض) أو تكلفةُ القسم (§4.hh التكملة ٣) — بالنوع نفسِه `payment_correction_decided`. */
+  subject?: "payment" | "case_cost";
 }) {
   return safe(ex, async () => {
     const c = await ctx(ex, p.patientId, p.branchId);
     const what = p.kind === "حذف" ? "لحذف" : "لتعديل";
+    const head = p.subject === "case_cost"
+      ? (p.approved
+        ? `✅ اعتُمد طلبُك لتعديل تكلفة قسم (#${p.requestId}) — وطُبّق على القسم`
+        : `❌ رُفض طلبُك لتعديل تكلفة قسم (#${p.requestId}) — لم تتغيّر التكلفة`)
+      : (p.approved
+        ? `✅ اعتُمد طلبُك ${what} دفعة (#${p.requestId}) — وطُبّق على الدفعة`
+        : `❌ رُفض طلبُك ${what} دفعة (#${p.requestId}) — لم تتغيّر الدفعة`);
     await enqueueStaffEvent(ex, {
       event: "payment_correction_decided", targetUserIds: [p.requesterUserId],
       text: [
-        p.approved
-          ? `✅ اعتُمد طلبُك ${what} دفعة (#${p.requestId}) — وطُبّق على الدفعة`
-          : `❌ رُفض طلبُك ${what} دفعة (#${p.requestId}) — لم تتغيّر الدفعة`,
+        head,
         `المريض: ${c.who}${c.branch}`,
         ...(p.changes ?? []),
         p.note ? (p.approved ? `ملاحظة المسؤول: ${p.note}` : `السبب: ${p.note}`) : "",

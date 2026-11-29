@@ -3,7 +3,7 @@ import { sortBranchesForDisplay } from "@shared/branch_order";
 import { db } from "./db";
 import { notePaymentAmount } from "./payments/big_payment_notice";
 import { notifyOrderAssigned, notifyPaymentReceived, notifyPaymentCorrectionDecided } from "./staff_telegram/notify";
-import { paymentCorrectionChangeLines } from "@shared/payment_correction_access";
+import { correctionChangeLines } from "@shared/payment_correction_access";
 import { recordAttendanceVisitTx } from "./visits/attendance";
 import { devicePurchaseReason } from "@shared/attendance";
 import {
@@ -1437,10 +1437,14 @@ export class DatabaseStorage implements IStorage {
    * دفترٍ واحدٌ موقَّعٌ بمصدرٍ مميَّز `case_cost_edit` — أو لا شيء. **ولا
    * مساسَ بالدفعات إطلاقاً.**
    */
+  /**
+   * `tx` اختياريّ (§4.hh التكملة ٣): قلمُ «التكلفة» واعتمادُ «طلب تعديل التكلفة» يكتبان من `applyCaseCostEditTx` داخل معاملةٍ واحدة مع حرّاسهما
+   * وسطر التدقيق — فتنضمّ إليها بدل فتح معاملتها. **والجسمُ لم يتغيّر حرفاً** — والمستدعون بلا `tx` على سلوكهم.
+   */
   async updateCaseCost(
-    patientId: number, caseId: number, cost: number,
+    patientId: number, caseId: number, cost: number, outerTx?: any,
   ): Promise<{ case: PatientCase; totalCost: number } | undefined> {
-    return await db.transaction(async (tx) => {
+    const body = async (tx: any) => {
       const locked = await tx.execute(sql`
         SELECT pc.cost AS case_cost, COALESCE(pc.branch_id, p.branch_id) AS branch_id, p.total_cost
           FROM patient_cases pc
@@ -1476,7 +1480,8 @@ export class DatabaseStorage implements IStorage {
       }
 
       return { case: updatedCase!, totalCost };
-    });
+    };
+    return outerTx ? await body(outerTx) : await db.transaction(body);
   }
 
   // Ensure a patient_cases row exists for each active case flag, copying the
@@ -3813,14 +3818,16 @@ export class DatabaseStorage implements IStorage {
       `);
       //  **وطالبُ كلّ طلبٍ أُغلق يُبلَّغ** (`payment_correction_decided` — تحقّقُ الفرع ٢٠٢٦-١١-٢٩): كان الإغلاقُ هنا صامتاً فلا يعرف الموظّفُ
       //  إلّا من «طلباتي». في معاملة الدمج نفسِها (دمجٌ ارتدّ لا يترك تنبيهاً)، والرابطُ إلى الملفّ الباقي.
+      //  **وطلبُ تعديل تكلفة القسم كذلك** (§4.hh التكملة ٣) — بنصّه («لتعديل تكلفة قسم») وقبل ← بعد من المصدر الواحد.
       for (const r of (mergeClosedFcr.rows ?? []) as any[]) {
-        if (r.target_type !== "payment" || r.requested_by == null) continue;
+        if ((r.target_type !== "payment" && r.target_type !== "case_cost") || r.requested_by == null) continue;
         await notifyPaymentCorrectionDecided(tx as any, {
           requesterUserId: Number(r.requested_by), approved: false, requestId: Number(r.id),
           patientId: targetId, branchId: r.branch_id == null ? null : Number(r.branch_id),
           kind: r.action === "delete" ? "حذف" : "تعديل",
-          changes: paymentCorrectionChangeLines(String(r.action), r.before_snapshot, r.requested_patch),
+          changes: correctionChangeLines(r.target_type, String(r.action), r.before_snapshot, r.requested_patch),
           note: r.decision_note ?? null,
+          subject: r.target_type === "case_cost" ? "case_cost" : "payment",
         });
       }
       // **والتاريخُ كلُّه يتبع صاحبَه** — بما فيه ما اعتُمد أو رُفض بشرياً من
