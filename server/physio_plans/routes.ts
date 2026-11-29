@@ -52,6 +52,7 @@ import { registerPhysioAssignmentRoutes } from "./assignment_routes";
 import { canClosePlan, closeOpusForbidden, isPlanPart, type PlanPart } from "@shared/physio_plan_assignment";
 import { AI_BRAND } from "@shared/ai_brand";
 import { aiDirect, aiUseAuthTx, SUGGEST_DIRECT_ONLY_TEXT } from "../physio_ai_access/store";
+import { HOME_SHEET_OPUS_HOLDERS_CODE, homeSheetOpusAccess, parallelBlockedText, parallelReasonError } from "@shared/physio_plan_guards";
 
 const homeSheetUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: HOME_SHEET_MAX_BYTES, files: 1, fields: 4 } });
 
@@ -135,6 +136,37 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
     return out;
   }
 
+  /**
+   * §4.hi (الثغرةُ ٣) — **مَن يطبع ورقةَ تمارين البيت ويرسلها**: لخطّة Bionic AI حاملُ جزء «التمارين» اليوم (`partHoldersOf` — المُسنَدُ المؤهَّل وبديلُه
+   * المعتمَد النافذ) أو المعتمِد؛ واليدويةُ كما كانت: الطباعةُ لكلّ قارئ، والإرسالُ لفريق العلاج في فرعها.
+   */
+  async function homeSheetAccessOf(row: any, s: any, scope: number[] | null): Promise<{ canPrint: boolean; canSend: boolean; reasonAr: string | null; code: string | null }> {
+    const teamHere = canExecutePlans(s) && (scope === null || scope.includes(Number(row.branchId)));
+    if (row.origin !== "opus") return { canPrint: true, canSend: teamHere, reasonAr: null, code: null };
+    const holders = (await assignment.partHoldersOf(db, Number(row.id))).exercises;
+    const names = holders.length ? ((await db.execute(sql`SELECT display_name FROM system_users WHERE id IN (${sql.join(holders.map((i) => sql`${i}`), sql`, `)})
+        ORDER BY display_name`)) as any).rows.map((r: any) => String(r.display_name ?? "")).filter(Boolean) : [];
+    const a = homeSheetOpusAccess({ approver: canApproveProtocols(s), userId: s.userId ?? null, exerciseHolderIds: holders, exerciseHolderNames: names });
+    return { canPrint: a.ok, canSend: a.ok, reasonAr: a.reasonAr, code: a.ok ? null : HOME_SHEET_OPUS_HOLDERS_CODE };
+  }
+  async function homeSheetFor(row: any, s: any, scope: number[] | null) {
+    const a = await homeSheetAccessOf(row, s, scope);
+    return { allowed: homeSheetAllowed(row.status), botEnabled: patientBotEnabled(), telegramRecipients: await homeSheet.telegramRecipients(row.patientId),
+      canPrint: a.canPrint, canSend: a.canSend, blockedReason: a.reasonAr };
+  }
+  /** §4.hi (الثغرةُ ١) — حالُ «الخطّة اليدوية الموازية» لصفحتها: خطّةُ Bionic AI النافذة، والسماحُ إن كان، وهل تقف، ومَن يسمح. */
+  async function parallelView(row: any, s: any) {
+    if (row.origin === "opus") return null;
+    const opus = await store.activeOpusPlanOf(db, Number(row.patientId), Number(row.id));
+    const permit = row.parallelPermitAt ? { at: new Date(row.parallelPermitAt).toISOString(), byName: row.parallelPermitByName ?? null,
+      reason: row.parallelPermitReason ?? null, opusPlanId: row.parallelPermitOpusPlanId ?? null, byMigration: row.parallelPermitBy == null } : null;
+    if (!opus && !permit) return null;
+    const blocked = Boolean(opus) && !permit && !isPlanClosed(row.status);
+    return { opusPlanId: opus?.id ?? null, opusTitleAr: opus?.titleAr ?? null, permit, blocked,
+      blockedText: blocked ? parallelBlockedText(opus!.titleAr) : null,
+      canPermit: blocked && canApproveProtocols(s) };
+  }
+
   /** الخطّةُ وحارساها: قراءةُ المريض بنطاق السائل، ورؤيةُ حالتها. */
   async function loadPlan(req: any, res: any, id: number | null) {
     const s = sess(req);
@@ -186,7 +218,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
         if (access === "none") return [];
         if (access === "stub") return [opusPlanStub({ id: p.id, patientId, status: p.status, createdAt: p.createdAt })];
         if (p.origin === "opus") return [{ ...p, canExecute: opusExec.get(p.id) ?? false, awaitingAssignment: unassigned.has(p.id) }];
-        return [{ ...p, canExecute: p.status === "approved" && canExecutePlans(s) && (scope === null || scope.includes(p.branchId)) }];
+        return [{ ...p, canExecute: p.status === "approved" && canExecutePlans(s) && (scope === null || scope.includes(p.branchId)) && !p.parallelBlocked }];
       });
       //  «اقترح خطّة» (§4.co) — لكاتبي الخطط، ومعه ما سيقرؤه المساعدُ من المعاينة كي يرى الأخصائيُّ مصدرَه قبل الضغط.
       //  **ومعه التقييمُ الأوّليّ** (§4.da المرحلة ٤): سطرُه وبنودُ خطّة العلاج التي أشّرها الفاحص — تُعرَض بجانب اختيار البروتوكول.
@@ -288,8 +320,10 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       const writesOrApproves = canWritePlans(l.s) || canApprovePlans(l.s);
       const gaps = writesOrApproves && !isPlanClosed(l.row.status) ? await store.planSettingsGapsFor(l.row) : null;
       const isOpusLive = l.row.origin === "opus" && !isOpusAwaiting(l.row);
+      //  §4.hi — يدويةٌ بجانب خطّة Bionic AI معتمَدة: لا تبدأ ولا تُنفَّذ بلا سماحٍ مكتوب.
+      const parallel = await parallelView(l.row, l.s);
       const canExecute = l.row.origin === "opus" ? (await opusExecMap(l.s, scope, [l.row])).get(l.row.id) ?? false
-        : canExecutePlans(l.s) && (scope === null || scope.includes(l.row.branchId));
+        : canExecutePlans(l.s) && (scope === null || scope.includes(l.row.branchId)) && !parallel?.blocked;
       res.json({ ...plan, canWrite: canWritePlans(l.s), canApprove: canApprovePlans(l.s), canDelete: canDeletePlans(l.s),
         canExecute, canCancelSessions: canCancelSessions(l.s),
         //  §4.hc — قرارُ المالك D: الإيقافُ والتخرّجُ لخطّة Bionic AI للأخصائيّ والمسؤول والمشرف العام وحدهم (وغيرُها بقاعدتها).
@@ -297,9 +331,9 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
         assignment: isOpusLive ? await assignment.assignmentView(l.row as any, { userId: l.s.userId ?? null, approver: canApproveProtocols(l.s), session: l.s, scope }) : null,
         aiSuggestion: await suggest.suggestionOfPlan(l.row.id),
         //  §4.ds — ورقةُ تمارين البيت: تُطبع لكلّ قارئ، وتُرسَل عبر تلغرام بيد فريق العلاج في فرعها لمريضٍ مربوط.
-        homeSheet: { allowed: homeSheetAllowed(l.row.status), botEnabled: patientBotEnabled(),
-          telegramRecipients: await homeSheet.telegramRecipients(l.row.patientId),
-          canSend: canExecutePlans(l.s) && (scope === null || scope.includes(l.row.branchId)) },
+        //  §4.hi (الثغرةُ ٣) — ولخطّة Bionic AI: لحامل جزء «التمارين» والمعتمِد وحدهم (`canPrint` · `blockedReason`).
+        homeSheet: await homeSheetFor(l.row, l.s, scope),
+        parallelOpus: parallel,
         settingsGaps: gaps ? { ...gaps, supervisors: gaps.supervisors.map((u) => u.name), youFill: l.s.permissions?.canSupervisePhysio === true } : null,
         ...(await opusPlanFields(l.row, l.s)) });
     } catch (e) { fail(res, e); }
@@ -330,8 +364,11 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       const l = await loadPlan(req, res, idOf(req.params.id));
       if (!l) return;
       const scope = scopeOf(req, l.s);
-      if (!canExecutePlans(l.s) || !(scope === null || scope.includes(l.row.branchId))) {
-        return res.status(403).json({ error: "إرسالُ الورقة للمريض لفريق العلاج الطبيعي في فرع الخطّة" });
+      //  §4.hi (الثغرةُ ٣) — خطّةُ Bionic AI: حاملُ جزء «التمارين» أو المعتمِد وحدهم؛ واليدويةُ بقاعدتها.
+      const access = await homeSheetAccessOf(l.row, l.s, scope);
+      if (!access.canSend) {
+        return res.status(403).json({ error: access.reasonAr ?? "إرسالُ الورقة للمريض لفريق العلاج الطبيعي في فرع الخطّة",
+          ...(access.code ? { code: access.code } : {}) });
       }
       const plan = await store.getPlan(l.row.id);
       const phase = intIn(req.body?.phasePosition, 1, 1000);
@@ -465,6 +502,23 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       }
     });
   }
+
+  //  §4.hi (الثغرةُ ١) — **«اسمح بخطّةٍ يدويةٍ موازية»**: المسؤولُ أو المشرفُ العام، بسببٍ مكتوب يبقى على الخطّة وفي سجلّ التدقيق.
+  app.post("/api/physio/plans/:id/parallel-permit", isAuthenticated, async (req: any, res) => {
+    try {
+      const l = await loadPlan(req, res, idOf(req.params.id));
+      if (!l) return;
+      if (!canApproveProtocols(l.s)) return res.status(403).json({ error: "يسمح بخطّةٍ يدويةٍ موازية المسؤولُ أو المشرفُ العام", code: "parallel_permit_approver_only" });
+      const bad = parallelReasonError(req.body?.reason);
+      if (bad) return res.status(400).json({ error: bad, code: "parallel_reason_required" });
+      const reason = String(req.body.reason).trim();
+      const r = await store.permitParallelPlan(l.row.id, reason, actor(l.s));
+      await audit(req, l.s, { entityId: l.row.id, action: "parallel_permit", branchId: l.row.branchId,
+        oldValues: { parallelPermit: null }, newValues: { parallelPermitReason: reason, parallelPermitOpusPlanId: r.opus.id, status: r.after.status },
+        notes: `سُمح بخطّةٍ يدوية بجانب خطّة ${AI_BRAND} #${r.opus.id}: ${reason}` });
+      res.json({ ok: true, parallelPermitAt: r.after.parallelPermitAt, parallelPermitReason: r.after.parallelPermitReason, opusPlanId: r.opus.id });
+    } catch (e) { fail(res, e); }
+  });
 
   app.post("/api/physio/plans/:id/stop", isAuthenticated, async (req: any, res) => {
     try {

@@ -846,13 +846,14 @@ export async function sessionsPerVersion(planId: number): Promise<Map<number, nu
 }
 
 /** **ما تمنعه المعاينةُ الآن في خطّةٍ نافذة** (§4.hb ٤.٨) — الشريطُ الأحمر لكلّ قارئ. */
-export async function forbiddenNowOf(plan: Record<string, any>): Promise<{ deviceCode: string; nameAr: string; reasonAr: string }[]> {
-  if (plan.origin !== "opus" || plan.status !== "approved") return [];
-  const examId = await newestV2ExamId(db, Number(plan.patient_id));
-  const exam = examId ? await loadExam(db, examId) : null;
-  const current = await currentVersionTx(db, plan);
-  const forbidden = await forbiddenForPatientTx(db, Number(plan.patient_id), exam, current?.snapshot ?? null);
-  const codes = rows(await db.execute(sql`SELECT d.code FROM physio_plan_devices l JOIN devices d ON d.id = l.device_id WHERE l.plan_id = ${plan.id}`)).map((r) => String(r.code));
+//  §4.hi (OQ-1) — **والتنفيذُ يقرؤه تحت قفل الخطّة** (`ex` معاملتُه): ما يمنعه هنا لا يُعلَّم «نُفّذ».
+export async function forbiddenNowOf(plan: Record<string, any>, ex: any = db): Promise<{ deviceCode: string; nameAr: string; reasonAr: string }[]> {
+  if (!plan || plan.origin !== "opus" || plan.status !== "approved") return [];
+  const examId = await newestV2ExamId(ex, Number(plan.patient_id));
+  const exam = examId ? await loadExam(ex, examId) : null;
+  const current = await currentVersionTx(ex, plan);
+  const forbidden = await forbiddenForPatientTx(ex, Number(plan.patient_id), exam, current?.snapshot ?? null);
+  const codes = rows(await ex.execute(sql`SELECT d.code FROM physio_plan_devices l JOIN devices d ON d.id = l.device_id WHERE l.plan_id = ${plan.id}`)).map((r) => String(r.code));
   return forbidden.filter((f) => codes.includes(f.deviceCode)).map((f) => ({ deviceCode: f.deviceCode, nameAr: f.nameAr, reasonAr: f.reasonAr }));
 }
 

@@ -1,6 +1,7 @@
 import { protocolTitleBoth } from "@shared/medical_terms_en";
 // **خططُ العلاج الطبيعي في ملفّ المريض** (§4.cm) — أعلى تبويب «الخطط العلاجية»؛ والخططُ القديمة تحتها للقراءة.
 // «خطّة جديدة» تختار بروتوكولاً من المكتبة (أو بلا بروتوكول) فتُنشأ مسوّدةً ممتلئةً منه، وتُفتح صفحتُها للتعديل.
+import { AI_BRAND } from "@shared/ai_brand";
 import { titleMatches } from "@shared/protocol_search";
 import { useMemo, useState } from "react";
 import { useLocation } from "wouter";
@@ -25,6 +26,8 @@ interface PlanRow { titleEn?: string | null;
   decidedByName: string | null; protocolStatus: string | null; protocolId: number | null; deviceCount: number; assignees: string[];
   reviewStatus?: "awaiting" | "reviewed" | null;
   canExecute?: boolean;
+  /** §4.hi — يدويةٌ بجانب خطّة Bionic AI معتمَدة بلا سماح. */
+  parallelBlocked?: boolean;
   /** §4.ha — خطّةُ Opus: `stub` سطرٌ بلا تفصيلٍ لغير المعتمِد حتى تُعتمد. */
   origin?: "manual" | "suggest" | "opus" | null; stub?: boolean;
   /** §4.hc — خطّةُ Bionic AI معتمَدةٌ بجزءٍ بلا مُسنَد (للمعتمِد). */
@@ -126,6 +129,11 @@ export function PhysioPlansSection({ patientId }: { patientId: number }) {
                 {p.decidedByName && p.status === "approved" ? ` · اعتمدها ${p.decidedByName}` : ""}
                 {p.assignees.length ? ` · المنفّذون: ${p.assignees.join("، ")}` : ""}
               </div>
+              {p.parallelBlocked && !["stopped", "graduated"].includes(p.status) && (
+                <div className="text-[11px] text-amber-900 mt-0.5" data-testid={`physio-plan-parallel-blocked-${p.id}`}>
+                  لا تبدأ ولا تُنفَّذ بجانب خطّة {AI_BRAND} المعتمَدة — إلّا بسماح المسؤول أو المشرف العام
+                </div>
+              )}
             </button>
             {/*  «تنفيذ جلسة» — لمنفّذي القسم في فرع الخطّة المعتمَدة (§4.cn). */}
             {p.canExecute && (

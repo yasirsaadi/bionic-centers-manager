@@ -28,6 +28,8 @@ import {
 import type { MeasureDef } from "@shared/physio_assessments";
 import { withImageUrls } from "../physio_protocols/exercises_store";
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
+import { PARALLEL_OPUS_CODE, parallelBlockedText } from "@shared/physio_plan_guards";
+import { AI_BRAND } from "@shared/ai_brand";
 
 export class PlanError extends Error {
   constructor(public status: number, message: string, public code?: string, public extra?: Record<string, unknown>) { super(message); }
@@ -89,6 +91,9 @@ export async function listPatientPlans(patientId: number) {
     deviceCount: sql<number>`(SELECT count(*)::int FROM physio_plan_devices d WHERE d.plan_id = "physio_plans"."id")`,
     assignees: sql<string[]>`COALESCE((SELECT array_agg(u.display_name ORDER BY u.display_name) FROM physio_plan_assignees a
       JOIN system_users u ON u.id = a.user_id WHERE a.plan_id = "physio_plans"."id"), '{}')`,
+    //  §4.hi — يدويةٌ بجانب خطّة Bionic AI معتمَدة بلا سماح (`parallelBlockOf` بالقاعدة نفسِها).
+    parallelBlocked: sql<boolean>`("physio_plans"."origin" <> 'opus' AND "physio_plans"."parallel_permit_at" IS NULL AND EXISTS (SELECT 1 FROM physio_plans o
+      WHERE o.patient_id = "physio_plans"."patient_id" AND o.origin = 'opus' AND o.status = 'approved' AND o.id <> "physio_plans"."id"))`,
   }).from(physioPlans).leftJoin(physioProtocols, eq(physioProtocols.id, physioPlans.protocolId))
     .where(eq(physioPlans.patientId, patientId)).orderBy(desc(physioPlans.createdAt));
 }
@@ -568,6 +573,53 @@ async function lockPlan(tx: any, id: number): Promise<PhysioPlan> {
   return row;
 }
 
+// ══ §4.hi — خطّةٌ يدويةٌ موازية لخطّة Bionic AI نافذة (ترحيل ٢٠٩) ═════════════════════════════════════
+/** **خطّةُ Bionic AI المعتمَدة النافذة للمريض** (غيرُ هذه الخطّة) — الأحدثُ إن كانت أكثر. */
+export async function activeOpusPlanOf(ex: any, patientId: number, excludePlanId: number): Promise<{ id: number; titleAr: string } | null> {
+  const r = ((await ex.execute(sql`SELECT id, title_ar FROM physio_plans WHERE patient_id = ${patientId} AND origin = 'opus' AND status = 'approved'
+      AND id <> ${excludePlanId} ORDER BY id DESC LIMIT 1`)) as any).rows?.[0];
+  return r ? { id: Number(r.id), titleAr: String(r.title_ar ?? "") } : null;
+}
+/**
+ * **هل تقف هذه الخطّةُ اليدوية؟** — للمريض خطّةُ Bionic AI معتمَدة، ولا سماحَ مكتوبٌ على هذه (`parallel_permit_at`). وخطّةُ Bionic AI نفسُها لا تقف هنا.
+ * ⟵ خطّةُ Bionic AI النافذة (للرسالة) أو `null`.
+ */
+export async function parallelBlockOf(ex: any, plan: { id: number; patientId: number; origin: string | null; parallelPermitAt?: Date | string | null }):
+  Promise<{ id: number; titleAr: string } | null> {
+  if (plan.origin === "opus" || plan.parallelPermitAt) return null;
+  return activeOpusPlanOf(ex, plan.patientId, plan.id);
+}
+/** يرفض «بدء العلاج» و«اعتماد» والتنفيذ بلا سماح — ٤٠٩ `parallel_opus_plan_active` برقم خطّة Bionic AI. */
+export async function assertNotParallelTx(ex: any, plan: Parameters<typeof parallelBlockOf>[1]): Promise<void> {
+  const opus = await parallelBlockOf(ex, plan);
+  if (opus) throw new PlanError(409, parallelBlockedText(opus.titleAr), PARALLEL_OPUS_CODE, { opusPlanId: opus.id });
+}
+/**
+ * **«اسمح بخطّةٍ يدويةٍ موازية»** — المعتمِدُ وحده (الحارسُ في الباب)، بسببٍ مكتوب، على خطّةٍ يدويةٍ غير منتهية والمريضُ له خطّةُ Bionic AI معتمَدة.
+ * يُكتب على الخطّة (يراه كلُّ قارئ) ويُنبَّه كاتبُها؛ وسطرُ التدقيق في الباب.
+ */
+export async function permitParallelPlan(id: number, reason: string, actor: Actor) {
+  return db.transaction(async (tx) => {
+    const before = await lockPlan(tx, id);
+    if (before.origin === "opus") throw new PlanError(400, `السماحُ لخطّةٍ يدوية بجانب خطّة ${AI_BRAND} — لا لخطّة ${AI_BRAND} نفسِها`, "parallel_not_manual");
+    if (!isPlanEditable(before.status)) throw new PlanError(409, "الخطّةُ منتهية");
+    if (before.parallelPermitAt) throw new PlanError(409, "سُمح بهذه الخطّة من قبل", "parallel_already_permitted");
+    const opus = await activeOpusPlanOf(tx, before.patientId, before.id);
+    if (!opus) throw new PlanError(409, `لا خطّةَ ${AI_BRAND} معتمَدة لهذا المريض — لا حاجةَ للسماح`, "no_parallel_opus");
+    const now = new Date();
+    const [after] = await tx.update(physioPlans).set({ parallelPermitAt: now, parallelPermitBy: actor.userId, parallelPermitByName: actor.name,
+      parallelPermitReason: reason, parallelPermitOpusPlanId: opus.id, updatedAt: now }).where(eq(physioPlans.id, id)).returning();
+    if (after.createdBy) {
+      await enqueueStaffEvent(tx, {
+        event: "physio_plan_decided", targetUserIds: [after.createdBy], excludeUserId: actor.userId,
+        text: `✅ سُمح بخطّتك اليدوية بجانب خطّة ${AI_BRAND}: ${await patientLabel(tx, after.patientId, after.branchId)}\n${after.titleAr}\nالسبب: ${reason}\n— ${actor.name ?? ""}`,
+        linkPath: `/physio/plans/${id}`,
+      });
+    }
+    return { before, after, opus };
+  });
+}
+
 /** حالةُ بروتوكول الخطّة الآن — `null` لخطّةٍ بلا بروتوكول. */
 async function protocolStatusOf(ex: any, protocolId: number | null): Promise<string | null> {
   if (!protocolId) return null;
@@ -693,6 +745,8 @@ export async function activatePlan(id: number, actor: Actor) {
   return db.transaction(async (tx) => {
     const before = await lockPlan(tx, id);
     if (!canSelfActivate(before.status)) throw new PlanError(409, ALREADY_STARTED);
+    //  §4.hi — لا تبدأ يدويةٌ بجانب خطّة Bionic AI نافذة بلا سماحٍ مكتوب.
+    await assertNotParallelTx(tx, before);
     const now = new Date();
     const [after] = await tx.update(physioPlans).set({
       status: "approved", submittedAt: now, decidedBy: actor.userId, decidedByName: actor.name, decidedAt: now, returnNote: null,
@@ -740,6 +794,8 @@ export async function decidePlan(id: number, decision: "approve" | "return", not
     if (decision === "approve" ? !canApproveFrom(before.status) : !canReturnFrom(before.status)) {
       throw new PlanError(409, decision === "approve" ? "الخطّةُ معتمَدةٌ أو موقوفة" : "تُعاد الخطّةُ المنتظِرةُ للاعتماد وحدها");
     }
+    //  §4.hi — ولا تُعتمد بجانبها: المعتمِدُ يسمح أوّلاً بسببٍ مكتوب («اسمح بخطّةٍ موازية»)، فيبقى السببُ على الخطّة.
+    if (decision === "approve") await assertNotParallelTx(tx, before);
     const [after] = await tx.update(physioPlans).set({
       status: decision === "approve" ? "approved" : "returned",
       decidedBy: actor.userId, decidedByName: actor.name, decidedAt: new Date(),
