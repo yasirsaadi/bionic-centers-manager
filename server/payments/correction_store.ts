@@ -46,10 +46,10 @@
 // القيدَ والدفعةَ وحالةَ الطلب معاً — لا خطأً يُبتلع بصمت. `storage`
 // تحتفظ بسلوكها التاريخيّ (أطلِق وانسَ) لكلّ مُستدعٍ آخر لا يمرّر `tx`.
 
-import { notifyPaymentCorrection, notifyPaymentCorrectionDecided } from "../staff_telegram/notify";
+import { notifyPaymentCorrection } from "../staff_telegram/notify";
 import { paymentCorrectionChangeLines } from "@shared/payment_correction_access";
 import { db } from "../db";
-import { payments, financialCorrectionRequests, patients, branches } from "@shared/schema";
+import { payments, financialCorrectionRequests, patients, branches, patientCases } from "@shared/schema";
 import type { Payment } from "@shared/schema";
 import { eq, and, desc, sql, inArray } from "drizzle-orm";
 import { logAudit } from "../accounting/ledger";
@@ -59,16 +59,11 @@ import { sameText, toEnglishDigits } from "@shared/digits";
 import { storage } from "../storage";
 import { rehomePaymentCaseTx, paymentHomeTx, type RehomeResult } from "./case_home";
 import { snapshotPlanOpeningSumsTx, rebaseFrozenPlansTx, type PlanRebase } from "../installments/store";
+import { CorrectionError, notifyCorrectionDecidedTx } from "./correction_common";
+import { approveCaseCostRequestTx } from "./case_cost_request";
 
-/** خطأُ عملٍ بحالة HTTP — تُرجعها النقطة كما هي بدل 500. */
-export class CorrectionError extends Error {
-  status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.name = "CorrectionError";
-    this.status = status;
-  }
-}
+//  خطأُ العمل في ملفٍّ مشترك مع طلب تكلفة القسم (`correction_common.ts`) — ويُصدَّر من هنا كما كان لكلّ مستورِدٍ قائم.
+export { CorrectionError };
 
 /**
  *  **دفعةُ الفاتورة لا تُصحَّح من هنا** (§4.ar البند ٦). مالُها يعيش في ثلاثة أماكن: صفُّ الدفعة، و`invoices.paid_amount`
@@ -612,13 +607,17 @@ export async function approveCorrection(params: {
   actor: CorrectionActor;
   decisionNote?: string | null;
   tx?: any;
-}): Promise<{ request: any; payment: Payment | null }> {
+}): Promise<{ request: any; payment: Payment | null; case?: any; totalCost?: number }> {
   const body = async (tx: any) => {
     await tx.execute(sql`SELECT id FROM financial_correction_requests WHERE id = ${params.requestId} FOR UPDATE`);
     const [reqRow] = await tx.select().from(financialCorrectionRequests)
       .where(eq(financialCorrectionRequests.id, params.requestId));
     if (!reqRow) throw new CorrectionError("طلب التصحيح غير موجود", 404);
     if (reqRow.status !== "pending") throw new CorrectionError("طلبُ التصحيح لم يعد معلَّقاً", 409);
+    //  **طلبُ تعديل تكلفة القسم** (§4.hh التكملة ٣) — يُطبَّق من كاتب القلم الواحد (`applyCaseCostEditTx`) بحرّاسه وتدقيقه في هذه المعاملة.
+    if (reqRow.targetType === "case_cost") {
+      return await approveCaseCostRequestTx(tx, reqRow, params.actor, params.decisionNote ?? null);
+    }
     if (reqRow.targetType !== "payment") throw new CorrectionError("نوعُ الهدف غير مدعوم", 400);
 
     //  وكذلك هنا — راجع `storage.lockPatientForPaymentWriteTx`.
@@ -704,17 +703,9 @@ async function lapseStaleRequestTx(tx: any, reqRow: any, note: string): Promise<
   return true;
 }
 
-/** **ردُّ القرار لطالبه** (§4.hh — `payment_correction_decided`) — في معاملة القرار: قرارٌ ارتدّ لا يترك تنبيهاً. وطلبٌ بلا طالبٍ مسجَّل لا يُنبَّه به. */
-async function notifyDecidedTx(tx: any, reqRow: any, approved: boolean, note: string | null): Promise<void> {
-  if (reqRow.requestedBy == null) return;
-  await notifyPaymentCorrectionDecided(tx, {
-    requesterUserId: Number(reqRow.requestedBy), approved, requestId: reqRow.id,
-    patientId: reqRow.patientId, branchId: reqRow.branchId ?? null,
-    kind: reqRow.action === "delete" ? "حذف" : "تعديل",
-    changes: paymentCorrectionChangeLines(reqRow.action, reqRow.beforeSnapshot, reqRow.requestedPatch),
-    note: note && String(note).trim() ? String(note).trim() : null,
-  });
-}
+/** **ردُّ القرار لطالبه** (§4.hh — `payment_correction_decided`) — المصدرُ المشترك بنوع الهدف (`correction_common.ts`). */
+const notifyDecidedTx = (tx: any, reqRow: any, approved: boolean, note: string | null) =>
+  notifyCorrectionDecidedTx(tx, reqRow, approved, note);
 
 export async function rejectCorrection(params: {
   requestId: number;
@@ -810,8 +801,20 @@ function correctionListSelection() {
     currentIsFreeSessions: payments.isFreeSessions,
     currentSessionCount: payments.sessionCount,
     currentNotes: payments.notes,
+    //  **طلبُ تعديل تكلفة القسم** (§4.hh التكملة ٣): القسمُ كما هو الآن وإجماليُّ المريض — للمعلَّق، فيرى المسؤولُ أتغيّر شيءٌ منذ الطلب.
+    currentCaseExists: sql<boolean>`(${patientCases.id} IS NOT NULL)`,
+    currentCaseType: patientCases.caseType,
+    currentCaseCost: patientCases.cost,
+    currentPatientTotalCost: patients.totalCost,
   };
 }
+
+/** القسمُ الهدف لطلب التكلفة وحده — كربط الدفعة بنوعها. */
+const caseCostJoin = and(
+  eq(patientCases.id, financialCorrectionRequests.targetId),
+  eq(financialCorrectionRequests.targetType, "case_cost"),
+  eq(patientCases.patientId, financialCorrectionRequests.patientId),
+);
 
 export async function listCorrectionRequests(status?: "pending" | "approved" | "rejected") {
   if (status) {
@@ -824,6 +827,7 @@ export async function listCorrectionRequests(status?: "pending" | "approved" | "
         eq(payments.id, financialCorrectionRequests.targetId),
         eq(financialCorrectionRequests.targetType, "payment"),
       ))
+      .leftJoin(patientCases, caseCostJoin)
       .where(eq(financialCorrectionRequests.status, status))
       .orderBy(desc(financialCorrectionRequests.requestedAt));
   }
@@ -836,6 +840,7 @@ export async function listCorrectionRequests(status?: "pending" | "approved" | "
       eq(payments.id, financialCorrectionRequests.targetId),
       eq(financialCorrectionRequests.targetType, "payment"),
     ))
+    .leftJoin(patientCases, caseCostJoin)
     .orderBy(desc(financialCorrectionRequests.requestedAt));
 }
 
@@ -863,6 +868,7 @@ export async function listMyCorrectionRequests(
       eq(payments.id, financialCorrectionRequests.targetId),
       eq(financialCorrectionRequests.targetType, "payment"),
     ))
+    .leftJoin(patientCases, caseCostJoin)
     .where(status ? and(mine, eq(financialCorrectionRequests.status, status)) : mine)
     .orderBy(desc(financialCorrectionRequests.requestedAt));
 }

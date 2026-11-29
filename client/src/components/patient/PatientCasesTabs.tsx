@@ -21,6 +21,8 @@ import { specKeysCoveredBySheets } from "@shared/intake_sheet_view";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SalePriceCorrection, type SaleCostDrift } from "@/components/SalePriceCorrection";
+import { Textarea } from "@/components/ui/textarea";
+import { caseCostEditMode } from "@shared/payment_correction_access";
 
 // Phase 2 (relocated): the case selector lives as clickable CHIPS in the
 // patient header (next to the branch), and clicking a chip shows that case's
@@ -58,6 +60,11 @@ export interface CaseRow {
     followupId: number; deviceEpisodeId: number; sequenceNumber: number | null; approvedPrice: number; originalPrice: number | null;
     label: string; mayCorrect: boolean; costDrift?: SaleCostDrift | null;
   }[];
+  /**
+   * **طلبُ تعديل التكلفة المعلَّق** (§4.hh التكملة ٣) — قدّمه حاملُ «طلب تصحيح المدفوعات وتكلفة الأقسام» وينتظر اعتمادَ المسؤول؛ التكلفةُ لم تتغيّر بعد.
+   * غائبٌ حين لا طلبَ معلَّق (ولمن لا يرى الكلفة).
+   */
+  pendingCostRequest?: { requestId: number; requestedCost: number; requestedBy: number | null; requestedByName: string | null; requestedAt: string | null };
 }
 
 const CASE_META: Record<string, { label: string; icon: any }> = {
@@ -150,7 +157,13 @@ export function PatientCasePanel({ caseRow, patientId }: { caseRow: CaseRow; pat
 
   const session = useBranchSession();
   //  المفتاحُ يحكم لا الدور (قرارُ المالك ٢٠٢٦-٠٩-٣٠) — «تعديل مرضى»، كالخادم.
-  const canEditCost = !!session?.isAdmin || (session as any)?.permissions?.canEditPatients === true;
+  //  ══ **وحاملُ «طلب تصحيح المدفوعات وتكلفة الأقسام» يطلب** (§4.hh التكملة ٣) — القاعدةُ نفسُها التي يقرؤها الخادم (`caseCostEditMode`):
+  //  القلمُ نفسُه والمحرِّرُ نفسُه، والحفظُ يسأل السببَ ويُرسل طلباً يعتمده المسؤول — والمسؤولُ و«تعديل مرضى» كما كانا.
+  const costMode = caseCostEditMode({ isAdmin: !!session?.isAdmin, permissions: (session as any)?.permissions ?? null });
+  const costRequestsOnly = costMode === "request";
+  const pendingCost = caseRow.pendingCostRequest ?? null;
+  //  وطلبٌ معلَّق على القسم يمنع الطالبَ من ثانٍ (الخادمُ يردّه ٤٠٩ بنصّه) — فلا قلمَ له حتى يُحسم؛ والمسؤولُ يعدّل مباشرةً كما كان.
+  const canEditCost = costMode !== null && !(costRequestsOnly && pendingCost);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -180,10 +193,40 @@ export function PatientCasePanel({ caseRow, patientId }: { caseRow: CaseRow; pat
     if (correctable.length === 1) setCorrectingId(correctable[0].followupId);
     else setPickDevice(true);
   };
+  const [requestOpen, setRequestOpen] = useState(false);
+  const [requestReason, setRequestReason] = useState("");
   const trySave = () => {
+    //  الطالبُ: نافذةُ «طلب تعديل التكلفة» بالسبب (وتنبيهُ «تحت سعر المُباع» داخلها) — لا شيءَ يُحفظ مباشرةً.
+    if (costRequestsOnly) {
+      if (Math.round(draft) === Math.round(caseRow.cost || 0)) {
+        toast({ title: "لم تتغيّر التكلفة", description: "اكتب التكلفةَ الجديدة ثمّ أرسل الطلب." });
+        return;
+      }
+      setRequestReason("");
+      setRequestOpen(true);
+      return;
+    }
     if (needsBelowSoldConfirm(draft, soldTotal)) setConfirmBelowSold(true);
     else save.mutate();
   };
+  const requestCost = useMutation({
+    mutationFn: async () => {
+      const res = await fetch(`/api/patients/${patientId}/cases/${caseRow.id}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include",
+        body: JSON.stringify({ cost: draft, reason: requestReason.trim() }),
+      });
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || "تعذّر إرسال الطلب"); }
+      return res.json();
+    },
+    onSuccess: () => {
+      invalidatePatientData(queryClient, patientId);
+      queryClient.invalidateQueries({ queryKey: ["/api/payment-corrections/mine"] });
+      setRequestOpen(false);
+      setEditing(false);
+      toast({ title: "أُرسل طلبُ تعديل التكلفة إلى المسؤول", description: "لا تتغيّر التكلفة حتى يعتمده، ويصلك قرارُه." });
+    },
+    onError: (err: any) => toast({ title: "لم يُرسَل الطلب", description: err.message, variant: "destructive" }),
+  });
 
   const save = useMutation({
     mutationFn: async () => {
@@ -535,6 +578,15 @@ export function PatientCasePanel({ caseRow, patientId }: { caseRow: CaseRow; pat
           ) : (
             <div className="font-bold text-sm md:text-base">{fmtIQD(caseRow.cost)}</div>
           )}
+          {/*  ══ «بانتظار اعتماد المسؤول» (§4.hh التكملة ٣) — التكلفةُ أعلاه لم تتغيّر، والمطلوبُ تحتها حتى يُحسم. */}
+          {pendingCost && !editing && (
+            <div className="mt-1 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-1 text-[11px] leading-snug text-amber-900"
+              data-testid={`badge-pending-cost-${caseRow.id}`}
+              title={pendingCost.requestedByName ? `طلبه ${pendingCost.requestedByName}` : undefined}>
+              <div className="font-semibold">بانتظار اعتماد المسؤول</div>
+              <div>المطلوب: {fmtIQD(pendingCost.requestedCost)}</div>
+            </div>
+          )}
           {editing && soldTotal > 0 && (
             <div className="text-[11px] text-muted-foreground mt-1" data-testid={`case-cost-sold-hint-${caseRow.id}`}>
               أسعار الأجهزة المُباعة في هذا القسم: {fmtIQD(soldTotal)}
@@ -569,6 +621,44 @@ export function PatientCasePanel({ caseRow, patientId }: { caseRow: CaseRow; pat
                 ? `${correcting.sequenceNumber !== null ? `#${correcting.sequenceNumber} ` : ""}${correcting.label}` : null}
               drift={correcting.costDrift ?? null}
               hideTrigger open onOpenChange={(v) => { if (!v) setCorrectingId(null); }} />
+          )}
+          {costRequestsOnly && (
+            <Dialog open={requestOpen} onOpenChange={(v) => { if (!requestCost.isPending) setRequestOpen(v); }}>
+              <DialogContent className="max-w-sm" dir="rtl" data-testid={`dialog-cost-request-${caseRow.id}`}>
+                <DialogHeader><DialogTitle>طلب تعديل التكلفة</DialogTitle></DialogHeader>
+                <p className="text-xs text-muted-foreground" data-testid="text-cost-request-only">
+                  لا تتغيّر التكلفة الآن — يُرسَل طلبُك إلى المسؤول العام، ويُطبَّق حين يعتمده.
+                </p>
+                <div className="rounded-md border bg-muted/30 px-3 py-2 text-sm flex flex-wrap items-center gap-2">
+                  <span className="text-muted-foreground">تكلفة قسم {meta(caseRow.caseType).label}:</span>
+                  <span dir="ltr" style={{ unicodeBidi: "isolate" }} className="inline-flex flex-wrap items-baseline gap-x-1"
+                    data-testid={`cost-request-transition-${caseRow.id}`}>
+                    <span dir="auto" style={{ unicodeBidi: "isolate" }} className="text-muted-foreground line-through">{fmtIQD(caseRow.cost)}</span>
+                    <span aria-hidden="true">→</span>
+                    <b dir="auto" style={{ unicodeBidi: "isolate" }}>{fmtIQD(draft)}</b>
+                  </span>
+                </div>
+                {needsBelowSoldConfirm(draft, soldTotal) && (
+                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5"
+                    data-testid={`cost-request-below-sold-${caseRow.id}`}>
+                    سعر الأجهزة المُباعة في هذا القسم {fmtIQD(soldTotal)}، والتكلفة المطلوبة أقلّ منه.
+                  </p>
+                )}
+                <div className="space-y-1">
+                  <label className="text-sm font-medium" htmlFor={`cost-request-reason-${caseRow.id}`}>سبب التعديل (إلزامي)</label>
+                  <Textarea id={`cost-request-reason-${caseRow.id}`} className="text-right" value={requestReason}
+                    onChange={(e) => setRequestReason(e.target.value)} placeholder="لماذا تتغيّر التكلفة؟"
+                    data-testid={`input-cost-request-reason-${caseRow.id}`} />
+                </div>
+                <div className="flex gap-2 justify-end">
+                  <Button type="button" variant="outline" disabled={requestCost.isPending} onClick={() => setRequestOpen(false)}>إلغاء</Button>
+                  <Button type="button" disabled={!requestReason.trim() || requestCost.isPending} onClick={() => requestCost.mutate()}
+                    data-testid={`submit-cost-request-${caseRow.id}`}>
+                    {requestCost.isPending ? "جارٍ الإرسال..." : "إرسال الطلب إلى المسؤول"}
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
           )}
           <AlertDialog open={confirmBelowSold} onOpenChange={setConfirmBelowSold}>
             <AlertDialogContent dir="rtl">

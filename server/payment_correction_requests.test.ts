@@ -404,8 +404,8 @@ async function main() {
     check(/path="\/payment-corrections\/mine"/.test(src("client/src/App.tsx")) && /\/api\/payment-corrections\/mine/.test(src("client/src/pages/MyPaymentCorrections.tsx")),
       "و٥. والمسارُ مسجَّلٌ وصفحتُه تقرأ «طلباتي»");
     check(/switch-canRequestPaymentCorrection/.test(src("client/src/pages/AdminSettings.tsx"))
-      && /طلب تصحيح المدفوعات \(بموافقة المسؤول\)/.test(src("client/src/pages/AdminSettings.tsx")),
-      "و٦. **ومفتاحُه في نافذة المستخدم باسمه**");
+      && /طلب تصحيح المدفوعات وتكلفة الأقسام \(بموافقة المسؤول\)/.test(src("client/src/pages/AdminSettings.tsx")),
+      "و٦. **ومفتاحُه في نافذة المستخدم باسمه** — «…وتكلفة الأقسام» منذ §4.hh التكملة ٣");
     check(/correction-\$\{r\.id\}-delete/.test(src("client/src/pages/PaymentCorrections.tsx")),
       "و٧. **وصفحةُ المسؤول تعرض الدفعةَ التي تُحذف حقلاً حقلاً**");
     const vt = src("client/src/pages/PaymentCorrections.tsx").split("export function ValueTransition")[1]?.split("\n}\n")[0] ?? "";

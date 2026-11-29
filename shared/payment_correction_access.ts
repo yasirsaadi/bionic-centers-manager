@@ -9,6 +9,8 @@
 //    **ولا يعمل بلا «عرض المدفوعات»** (تحقّقُ الفرع ٢٠٢٦-١١-٢٩): مَن لا يرى الدفعاتِ لا يطلب تصحيحَها — كان يقرأ مبلغَ أيّ دفعةٍ في فرعه
 //    وملاحظتَها برقمها من ردّ الطلب (`beforeSnapshot`) ويطلب حذفَ ما لا يراه. والخادمُ والواجهةُ يقرآن الدالّةَ نفسَها.
 //  • والحذفُ: المسؤولُ مباشرةً، و«حذف المدفوعات» أو المفتاحُ الجديد ⟵ طلب.
+//  • **وتكلفةُ القسم** («التكلفة» في بطاقة القسم — §4.hh التكملة ٣، ترحيل ٢٠٧): المسؤولُ و«تعديل مرضى» ⟵ مباشرةً **كما كان**، والمفتاحُ نفسُه
+//    بلا «تعديل مرضى» ⟵ **طلبٌ يعتمده المسؤول** (`caseCostEditMode`) — والقسمُ المُباع بابُه «تصحيح سعر البيع» للجميع (§4.gh) فيُردّ الطلبُ كما يُردّ القلم.
 
 import { toEnglishDigits } from "./digits";
 
@@ -35,6 +37,21 @@ export function paymentEditMode(s: SessionLike): PaymentEditMode | null {
   if (s?.isAdmin === true) return "direct";
   if (s?.permissions?.canEditPayments === true) return "protected";
   if (canRequestPaymentCorrection(s)) return "request_all";
+  return null;
+}
+
+export type CaseCostEditMode = "direct" | "request";
+
+type CaseCostSessionLike = SessionLike & { permissions?: { canEditPatients?: unknown } | null };
+
+/**
+ * **كيف يعدّل هذا الحسابُ تكلفةَ القسم** (قلمُ «التكلفة» — `PATCH /api/patients/:id/cases/:caseId`، §4.hh التكملة ٣) — أو `null` لا يعدّلها.
+ * المسؤولُ و«تعديل مرضى» ⟵ `direct` كما كان (المفتاحُ يحكم لا الدور — قرارُ المالك ٢٠٢٦-٠٩-٣٠)؛ وحاملُ «طلب تصحيح المدفوعات وتكلفة الأقسام» ومعه
+ * «عرض المدفوعات» بلا «تعديل مرضى» ⟵ `request`: يكتب الرقمَ كما يكتبه المسؤول، ويُحفظ طلباً لا يُطبَّق قبل اعتماده.
+ */
+export function caseCostEditMode(s: CaseCostSessionLike): CaseCostEditMode | null {
+  if (s?.isAdmin === true || s?.permissions?.canEditPatients === true) return "direct";
+  if (canRequestPaymentCorrection(s)) return "request";
   return null;
 }
 
@@ -108,4 +125,47 @@ export function paymentCorrectionChangeLines(
   }
   return paymentCorrectionPatchKeys(patch).map((k) =>
     `${PAYMENT_CORRECTION_FIELD_LABELS[k] ?? k}: ${paymentCorrectionValueText(k, b[k])} ← ${paymentCorrectionValueText(k, (patch as any)[k])}`);
+}
+
+// ══ طلبُ تعديل تكلفة القسم (§4.hh التكملة ٣ — ترحيل ٢٠٧) — ما تغيّر مقروءاً ═════════════════════════════════════════
+
+/** نوعُ الهدف في `financial_correction_requests` — الدفعةُ (٠٧١) وتكلفةُ القسم (٢٠٧). */
+export type CorrectionTargetType = "payment" | "case_cost";
+
+export const CASE_COST_CASE_TYPE_LABELS: Record<string, string> = {
+  prosthetic: "أطراف صناعية",
+  medical_support: "مساند طبية",
+  physiotherapy: "علاج طبيعي",
+};
+
+export const caseCostCaseLabel = (caseType: unknown): string =>
+  CASE_COST_CASE_TYPE_LABELS[String(caseType ?? "")] ?? (caseType ? String(caseType) : "القسم");
+
+/**
+ * **سطورُ «قبل ← بعد» لطلب تعديل التكلفة** — من لقطة الطلب (`cost` · `totalCost` · `caseType`) والمطلوب (`cost`): تكلفةُ القسم، وإجماليُّ حساب
+ * المريض بعدها (الإجماليُّ يتحرّك بالفرق نفسِه كما يحرّكه القلم — `storage.updateCaseCost`). مصدرٌ واحد لتلغرام والصفحة و«طلباتي».
+ */
+export function caseCostChangeLines(
+  before: Record<string, unknown> | null | undefined,
+  patch: Record<string, unknown> | null | undefined,
+): string[] {
+  const b = before ?? {};
+  const from = Number(latin(String(b.cost ?? 0))) || 0;
+  const to = Number(latin(String((patch ?? {} as any).cost ?? from))) || 0;
+  const lines = [`تكلفة قسم ${caseCostCaseLabel(b.caseType)}: ${paymentCorrectionValueText("amount", from)} ← ${paymentCorrectionValueText("amount", to)}`];
+  if (b.totalCost !== undefined && b.totalCost !== null && b.totalCost !== "") {
+    const total = Number(latin(String(b.totalCost))) || 0;
+    lines.push(`إجمالي حساب المريض: ${paymentCorrectionValueText("amount", total)} ← ${paymentCorrectionValueText("amount", total + (to - from))}`);
+  }
+  return lines;
+}
+
+/** سطورُ «قبل ← بعد» لأيّ طلبٍ في الطابور بنوع هدفه — الدفعةُ أو تكلفةُ القسم. */
+export function correctionChangeLines(
+  targetType: unknown,
+  action: string,
+  before: Record<string, unknown> | null | undefined,
+  patch: Record<string, unknown> | null | undefined,
+): string[] {
+  return targetType === "case_cost" ? caseCostChangeLines(before, patch) : paymentCorrectionChangeLines(action, before, patch);
 }

@@ -821,7 +821,7 @@ export const payments = pgTable("payments", {
 // فقط) بلا ترحيلٍ ثانٍ يبدّل الشكل.
 export const financialCorrectionRequests = pgTable("financial_correction_requests", {
   id: serial("id").primaryKey(),
-  targetType: text("target_type").notNull(), // "payment" فقط اليوم
+  targetType: text("target_type").notNull(), // "payment" (٠٧١) · "case_cost" تكلفةُ القسم (٢٠٧، §4.hh التكملة ٣)
   /**
    * لقطةُ رقمٍ بلا مفتاح أجنبي — درسُ `payments.visitId`/`invoiceId` (٠٣٨)
    * و`proposed_expert_user_id` (٠٣٥) نفسُه: الاعتمادُ قد **يحذف** الدفعة
@@ -848,7 +848,7 @@ export const financialCorrectionRequests = pgTable("financial_correction_request
   appliedAt: timestamp("applied_at", { withTimezone: true }),
 }, (t) => [
   check("financial_correction_requests_target_type_check",
-    sql`${t.targetType} IN ('payment')`),
+    sql`${t.targetType} IN ('payment', 'case_cost')`),
   check("financial_correction_requests_action_check",
     sql`${t.action} IN ('update', 'delete')`),
   check("financial_correction_requests_status_check",
