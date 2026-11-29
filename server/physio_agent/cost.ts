@@ -18,7 +18,7 @@ import {
   AI_CAP_REACHED_TEXT, AI_CYCLE_DAY_KEY, AI_MONTHLY_CAP_KEY, baghdadDayOf, baghdadMonthOf, capLevelsReached, costUsdOf, cycleBounds, cycleOf, legacyCostUsage,
   parseCycleDay, parseMonthlyCap, totalUsage, USAGE_KEYS, usageUsd, zeroUsage, type CostUsage, type TurnUsage,
 } from "@shared/ai_pricing";
-import { JOB_ERROR_TEXTS } from "@shared/physio_agent";
+import { JOB_ERROR_TEXTS, PROVIDER_BLOCK_HUMAN_EXEMPT, PROVIDER_BLOCKED_TRIGGERS } from "@shared/physio_agent";
 import type { AgentRole } from "./model";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
@@ -176,9 +176,26 @@ export async function costCapBlock(isAdmin: boolean, ex: any = db, at: Date = ne
 export const PROVIDER_BLOCK_KEY = "physio_agent_provider_block";
 export const PROVIDER_BLOCK_HOURS = 6;
 export const PROVIDER_BLOCK_CODES = ["api_spend_limit", "api_credit"] as const;
-/** وظيفةٌ انتهت بحدّ المنصّة أو بالرصيد ⟵ يُسجَّل الرمزُ ووقتُه (والأحدثُ يغلب). */
-export async function setProviderBlock(code: string, ex: any = db): Promise<void> {
+/**
+ * **صفُّ الوظيفة يوقفه المنع** — `providerBlockApplies` (`@shared/physio_agent`) بلغة SQL، من الثابتين نفسيهما (التكملة ٣): `claimOne` لا يأخذ ما وُضع
+ * قبل المنع ما دام قائماً — يبقى في الطابور (لا يُلغى، فلا يضيع طلبٌ) ويُؤخذ حين يسقط المنعُ بستّ ساعاته أو بجولةٍ ناجحة. و`requested_by` فاعلُ الوضع.
+ */
+export function providerBlockedJobSql(alias = "physio_agent_jobs"): SQL {
+  const t = sql.raw(`${alias}.trigger`), by = sql.raw(`${alias}.requested_by`);
+  const list = (xs: readonly string[]) => sql.join(xs.map((x) => sql`${x}`), sql`, `);
+  return sql`(${t} IN (${list(PROVIDER_BLOCKED_TRIGGERS)}) AND NOT (${t} IN (${list(PROVIDER_BLOCK_HUMAN_EXEMPT)}) AND ${by} IS NOT NULL))`;
+}
+/**
+ * وظيفةٌ انتهت بحدّ المنصّة أو بالرصيد ⟵ يُسجَّل الرمزُ ووقتُه. **ومنعٌ قائم لا يُمدَّد بتشغيلٍ أُخذ قبله** (`runStartedAt` — `locked_at` التشغيل؛ التكملة ٣):
+ * وظائفُ كانت تعمل حين اصطدمت الأولى بالحدّ حادثةٌ واحدة، فلا تؤخّر كلُّ واحدةٍ منها السقوطَ ستَّ ساعاتٍ أخرى. وما أُخذ بعد المنع — والتلقائيُّ لا يُؤخذ
+ * حينها، فهو ضغطةٌ أو توقيعٌ بيد إنسان — دليلٌ جديد أنّ الحدَّ باقٍ فيبدأ العدُّ منه. وبلا `runStartedAt` يُكتب كما كان.
+ */
+export async function setProviderBlock(code: string, ex: any = db, runStartedAt?: Date | null): Promise<void> {
   if (!(PROVIDER_BLOCK_CODES as readonly string[]).includes(code)) return;
+  if (runStartedAt) {
+    const cur = await providerBlock(ex);
+    if (cur && new Date(runStartedAt).getTime() <= Date.parse(cur.since)) return;
+  }
   const v = JSON.stringify({ code, at: new Date().toISOString() });
   await ex.execute(sql`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${PROVIDER_BLOCK_KEY}, ${v}, now())
     ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = now()`);
@@ -188,13 +205,22 @@ export async function setProviderBlock(code: string, ex: any = db): Promise<void
  * بعد المنع فلا يقول شيئاً عن الآن (مراجعةُ المرحلة). والحذفُ بالقيمة التي قُرئت — منعٌ أحدثُ كُتب بينهما يبقى. وبلا `sentAt` (الاختبار) يُرفع.
  */
 export async function clearProviderBlock(ex: any = db, sentAt?: Date): Promise<void> {
-  if (!sentAt) { await ex.execute(sql`DELETE FROM system_settings WHERE setting_key = ${PROVIDER_BLOCK_KEY}`); return; }
-  const r = rows(await ex.execute(sql`SELECT setting_value FROM system_settings WHERE setting_key = ${PROVIDER_BLOCK_KEY}`))[0];
-  if (!r) return;
-  let at = NaN;
-  try { at = Date.parse(String(JSON.parse(String(r.setting_value))?.at ?? "")); } catch { /* تالفٌ ⟵ يُرفع */ }
-  if (Number.isFinite(at) && sentAt.getTime() <= at) return;
-  await ex.execute(sql`DELETE FROM system_settings WHERE setting_key = ${PROVIDER_BLOCK_KEY} AND setting_value = ${String(r.setting_value)}`);
+  const run = async (tx: any) => {
+    let gone = 0;
+    if (!sentAt) {
+      gone = Number((await tx.execute(sql`DELETE FROM system_settings WHERE setting_key = ${PROVIDER_BLOCK_KEY}`)).rowCount ?? 0);
+    } else {
+      const r = rows(await tx.execute(sql`SELECT setting_value FROM system_settings WHERE setting_key = ${PROVIDER_BLOCK_KEY}`))[0];
+      if (!r) return;
+      let at = NaN;
+      try { at = Date.parse(String(JSON.parse(String(r.setting_value))?.at ?? "")); } catch { /* تالفٌ ⟵ يُرفع */ }
+      if (Number.isFinite(at) && sentAt.getTime() <= at) return;
+      gone = Number((await tx.execute(sql`DELETE FROM system_settings WHERE setting_key = ${PROVIDER_BLOCK_KEY} AND setting_value = ${String(r.setting_value)}`)).rowCount ?? 0);
+    }
+    //  التكملة ٣ — **وما تخطّاه المصالِحُ بسبب المنع يسقط معه** في المعاملة نفسِها: وإلّا بقيت معاينتُه ستَّ ساعاتٍ موقوفةً بعد رفعه.
+    if (gone > 0) await tx.execute(sql`DELETE FROM physio_agent_reconcile_skips WHERE reason IN (${sql.join(PROVIDER_BLOCK_CODES.map((c) => sql`${c}`), sql`, `)})`);
+  };
+  await (ex === db ? db.transaction(run) : run(ex));
 }
 /** **المنعُ القائم** — آخرُ حدٍّ أو رصيدٍ نافدٍ منذ أقلَّ من ستّ ساعات ولم تنجح جولةٌ بعده ⟵ رمزُه ونصُّه، وإلّا `null`. */
 export async function providerBlock(ex: any = db, at: Date = new Date()): Promise<{ code: string; reason: string; since: string; until: string } | null> {

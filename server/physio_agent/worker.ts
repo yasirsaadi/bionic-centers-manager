@@ -13,7 +13,7 @@ import { runJob, type Outcome } from "./pipeline";
 import { cancelActiveJobsTx, jobOf, lockPatientAgent, lostRequestNoticeTx, notifyApproversTx, notifyExaminerTx, questionCheckpoint, signalJob, SYSTEM_ACTOR, type JobRecord } from "./store";
 import { stripNoteEcho } from "@shared/physio_agent_privacy";
 import { reconcilerScan, setWorkerNudge } from "./reconcile";
-import { addJobUsageDelta, clearProviderBlock, costThresholdNotices, seedLegacyCost, setProviderBlock } from "./cost";
+import { addJobUsageDelta, clearProviderBlock, costThresholdNotices, providerBlock, providerBlockedJobSql, seedLegacyCost, setProviderBlock } from "./cost";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 
@@ -48,9 +48,12 @@ const inflight = new Map<number, { ac: AbortController; token: string; done: Pro
 export async function claimOne(me = INSTANCE_ID): Promise<JobRecord | null> {
   const token = `${me}:${randomUUID().slice(0, 8)}`;
   return db.transaction(async (tx) => {
+    //  §4.he التكملة ٣ — **منعُ المنصّة قائم ⟵ لا يُؤخذ ما يوقفه** (القاعدةُ نفسُها في `enqueueTx`): ما وُضع قبل المنع يبقى في الطابور ويُؤخذ بعد سقوطه،
+    //  فلا يصطدم بالحدّ نفسِه ولا يمدّه. والضغطةُ والتوقيعُ بيد إنسان يُؤخذان.
+    const held = (await providerBlock(tx)) ? sql`AND NOT ${providerBlockedJobSql()}` : sql``;
     const r = rows(await tx.execute(sql`
       WITH c AS (SELECT id FROM physio_agent_jobs
-                  WHERE status = 'queued' AND NOT cancel_requested AND run_after <= now() AND failures < max_failures
+                  WHERE status = 'queued' AND NOT cancel_requested AND run_after <= now() AND failures < max_failures ${held}
                   ORDER BY run_after, id FOR UPDATE SKIP LOCKED LIMIT 1)
       UPDATE physio_agent_jobs j SET status = 'running', locked_at = now(), locked_by = ${token}, heartbeat_at = now(), runs = j.runs + 1,
              started_at = COALESCE(j.started_at, now()), stage = 'reading', updated_at = now()
@@ -173,7 +176,7 @@ async function finishRun(job: JobRecord, me: string, o: Outcome | { kind: "reque
     const j = jobOf(cur);
     //  §4.he التكملة ٢ — حدُّ المنصّة أو الرصيدُ النافد ⟵ لا وظيفةَ تلقائية ستَّ ساعات أو حتى أوّلِ جولةٍ تنجح. **بعد التحقّق أنّ التشغيلَ ما زال لنا**
     //  وفي معاملة النهاية (مراجعةُ المرحلة): تشغيلٌ قديمٌ أُخذ منه الصفُّ لا يكتب منعاً عامّاً.
-    if (o.kind === "failed") await setProviderBlock(o.code, tx);
+    if (o.kind === "failed") await setProviderBlock(o.code, tx, j.lockedAt);
     const audit = (action: string, newValues: unknown, notes?: string) => logAudit({ entityType: "physio_agent_job", entityId: j.id, action, userName: "Bionic AI",
       branchId: j.branchId, newValues, notes: notes ?? null, tx });
     const terminal = async (status: string, code: string, error: string, extra: Record<string, any> = {}) => {
@@ -290,7 +293,7 @@ async function finishEvalRun(job: JobRecord, me: string, o: Outcome | { kind: "r
     if (!cur) return;
     const j = jobOf(cur);
     //  والتجربةُ تكشف الحدَّ كذلك فتمنع التلقائيّ — وصفحةُ «تكلفة Bionic AI» تقوله (`providerBlock` في التقرير) لمَن ضغطها.
-    if (o.kind === "failed") await setProviderBlock(o.code, tx);
+    if (o.kind === "failed") await setProviderBlock(o.code, tx, j.lockedAt);
     const end = async (status: string, code: string | null, error: string | null, result: Record<string, any>, detail: string | null = null) => {
       await tx.execute(sql`UPDATE physio_agent_jobs SET status = ${status}, error_code = ${code}, error = ${error}, error_detail = ${detail},
         result = ${JSON.stringify(result)}::jsonb, questions = '[]'::jsonb, finished_at = now(), locked_by = NULL, locked_at = NULL, updated_at = now() WHERE id = ${j.id}`);

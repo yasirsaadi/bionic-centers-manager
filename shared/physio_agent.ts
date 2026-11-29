@@ -35,6 +35,17 @@ export const JOB_STAGE_LABELS: Record<JobStage, string> = {
 export const JOB_TRIGGERS = ["exam_signed", "red_flag_approved", "exam_revised", "manual", "reconcile", "approver_return", "approver_request", "draft", "draft_adopted", "eval"] as const;
 export type JobTrigger = (typeof JOB_TRIGGERS)[number];
 export const AUTO_TRIGGERS: readonly JobTrigger[] = ["exam_signed", "red_flag_approved", "exam_revised", "reconcile", "draft_adopted"];
+/**
+ * **ما يوقفه منعُ المنصّة** (§4.he التكملتان ٢ و٣ — `providerBlock`): المُطلِقاتُ التلقائية **عدا التبنّي** (بلا نداءٍ للنموذج)، **وعدا التوقيعِ بيد إنسان**
+ * (`exam_signed` بفاعلٍ له حساب — تتمّةُ ضغطة الاستمارة). والضغطاتُ الصريحة (`manual` · `draft` · `approver_*` · `eval`) خارجه — هي ما يتحقّق بعد رفع الحدّ.
+ * **قاعدةٌ واحدة** يقرؤها `enqueueTx` عند الوضع و`claimOne` عند الأخذ (`providerBlockedJobSql` مبنيٌّ من الثابتين نفسيهما).
+ */
+export const PROVIDER_BLOCKED_TRIGGERS: readonly JobTrigger[] = AUTO_TRIGGERS.filter((t) => t !== "draft_adopted");
+export const PROVIDER_BLOCK_HUMAN_EXEMPT: readonly JobTrigger[] = ["exam_signed"];
+export function providerBlockApplies(trigger: JobTrigger | string, actorUserId: number | null | undefined): boolean {
+  if (!(PROVIDER_BLOCKED_TRIGGERS as readonly string[]).includes(trigger)) return false;
+  return !((PROVIDER_BLOCK_HUMAN_EXEMPT as readonly string[]).includes(trigger) && actorUserId != null);
+}
 /** **وظيفةُ «تعديل»** (ترحيل ٢٠٠، §4.hb): `return` — المعتمِدُ يعيد الخطّةَ المنتظرة إلى Opus بملاحظة؛ `amend` — يطلب تعديلَ خطّةٍ معتمَدة. */
 export const REVISE_SCOPES = ["return", "amend"] as const;
 export type ReviseScope = (typeof REVISE_SCOPES)[number];
