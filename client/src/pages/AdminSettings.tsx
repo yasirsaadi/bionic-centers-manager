@@ -85,6 +85,7 @@ import { userEditPatch } from "./user_edit_patch";
 import StaffNotificationsTab from "@/components/admin/StaffNotificationsTab";
 import StaffGreetingsCard from "@/components/admin/StaffGreetingsCard";
 import { coveredBy, normalizeRoles, rolesOf, type UserRoleValue } from "@shared/user_roles";
+import { paymentCorrectionSwitchAfterRoleToggle } from "@shared/payment_correction_access";
 
 interface BranchWithDetails extends Branch {
   patientCount: number;
@@ -2970,7 +2971,9 @@ export default function AdminSettings() {
       for (const r of roles.slice(1)) {
         for (const [k, v] of Object.entries(defaultPermissions[r])) perms[k] = perms[k] || v;
       }
-      return { ...prev, role: picked.role as UserRole, roles, ...(perms as PermissionSet) };
+      //  «طلب تصحيح المدفوعات» مفتاحٌ لكلّ شخص (§4.hh التكملة ٥): لا يُطفئه تبديلُ دور، ويُشعله إضافةُ «مدير فرع».
+      const canRequestPaymentCorrection = paymentCorrectionSwitchAfterRoleToggle(prev.canRequestPaymentCorrection, role, checked);
+      return { ...prev, role: picked.role as UserRole, roles, ...(perms as PermissionSet), canRequestPaymentCorrection };
     });
   };
 
@@ -4502,7 +4505,7 @@ export default function AdminSettings() {
                         <Label htmlFor="canRequestPaymentCorrection" className="text-sm">طلب تصحيح المدفوعات وتكلفة الأقسام (بموافقة المسؤول)</Label>
                       </div>
                       <p className="text-xs text-muted-foreground mt-1">
-                        هذا هو المفتاح الوحيد لتعديل المدفوعات وحذفها لغيرك: يعدّل الموظف الدفعة أو يحذفها من سجل المدفوعات في ملفّ المريض كما تعدّلها أنت — المبلغ والتاريخ ونوع العلاج والجلسات المجانية والملاحظة وعدد الجلسات — ويغيّر تكلفة القسم من قلم «التكلفة» في بطاقته، وكلّ ما يغيّره يصلك طلباً في «طلبات التصحيح»، ولا يتغيّر شيء حتى تعتمده أنت. لا يعمل إلّا مع «عرض المدفوعات» (مَن لا يرى الدفعات لا يطلب تصحيحها)؛ ومَن معه «تعديل مرضى» يعدّل التكلفة مباشرةً كما كان. والقسم الذي فيه جهاز مُباع تُعدَّل تكلفته من «تصحيح سعر البيع» وحده.
+                        هذا هو المفتاح الوحيد لتعديل المدفوعات وحذفها لغيرك، ولا يُطفئه تغيير الدور: يعدّل الموظف الدفعة أو يحذفها من سجل المدفوعات في ملفّ المريض كما تعدّلها أنت — المبلغ والتاريخ ونوع العلاج والجلسات المجانية والملاحظة وعدد الجلسات — ويغيّر تكلفة القسم من قلم «التكلفة» في بطاقته، وكلّ ما يغيّره يصلك طلباً في «طلبات التصحيح»، ولا يتغيّر شيء حتى تعتمده أنت. لا يعمل إلّا مع «عرض المدفوعات» (مَن لا يرى الدفعات لا يطلب تصحيحها)؛ ومَن معه «تعديل مرضى» يعدّل التكلفة مباشرةً كما كان. والقسم الذي فيه جهاز مُباع تُعدَّل تكلفته من «تصحيح سعر البيع» وحده.
                       </p>
                     </div>
                     {/* Session-tracking module permissions (migration 009).

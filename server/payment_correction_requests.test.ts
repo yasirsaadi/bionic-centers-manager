@@ -28,7 +28,7 @@ import { resolveStaffRecipients } from "./staff_telegram/dispatcher";
 import * as migration206 from "./migrations/206_payment_correction_requester";
 import * as migration208 from "./migrations/208_payment_switch_unified";
 import { eligibleStaffEvents, REQUESTER_REPLY_EVENTS, staffEventDeliverable } from "@shared/staff_notifications";
-import { paymentEditMode, paymentDeleteMode, canRequestPaymentCorrection, paymentCorrectionChangeLines } from "@shared/payment_correction_access";
+import { paymentEditMode, paymentDeleteMode, canRequestPaymentCorrection, paymentCorrectionChangeLines, paymentCorrectionSwitchAfterRoleToggle } from "@shared/payment_correction_access";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -629,6 +629,14 @@ async function main() {
       check(!/canEditPayments|canDeletePayments|useCanEditPayments|useCanDeletePayments/.test(up) && !/canEditPayments|canDeletePayments/.test(acc)
         && !/canEditPayments: |canDeletePayments: /.test(rt),
         "ط١٢. **ولا يقرؤهما خادمٌ ولا واجهةٌ منحاً** — لا في الجلسة ولا في القاعدة المشتركة ولا في الخطّافات");
+      //  ط١٣–ط١٤ (التكملة ٥): المفتاحُ لكلّ شخص — تبديلُ الدور لا يُطفئه، وإضافةُ «مدير فرع» تُشعله.
+      same("ط١٣. **تبديلُ الدور لا يُطفئ المفتاحَ الذي أعطاه المسؤول** — إضافةُ «محاسب» أو إزالةُ دورٍ تُبقيه، وإضافةُ «مدير فرع» تُشعله، وغيرُها لا",
+        [paymentCorrectionSwitchAfterRoleToggle(true, "accountant", true), paymentCorrectionSwitchAfterRoleToggle(true, "reception", false),
+         paymentCorrectionSwitchAfterRoleToggle(false, "branch_manager", true), paymentCorrectionSwitchAfterRoleToggle(false, "accountant", true),
+         paymentCorrectionSwitchAfterRoleToggle(false, "branch_manager", false)],
+        [true, true, true, false, false]);
+      check(/const canRequestPaymentCorrection = paymentCorrectionSwitchAfterRoleToggle\(prev\.canRequestPaymentCorrection, role, checked\);\s*return \{ \.\.\.prev, role: picked\.role as UserRole, roles, \.\.\.\(perms as PermissionSet\), canRequestPaymentCorrection \};/.test(as),
+        "ط١٤. **ونافذةُ المستخدم تطبّق القاعدةَ بعد قالب الأدوار** — فلا يكتب القالبُ فوقها");
     }
   } finally {
     await cleanup();

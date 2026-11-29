@@ -61,6 +61,16 @@ export function paymentDeleteMode(s: SessionLike): PaymentDeleteMode | null {
 
 // ══ ما تغيّر — مقروءاً، للمسؤول في «طلبات التصحيح» وفي تلغرام، وللطالب في «طلباتي» ═════════════════════════
 
+/**
+ * **المفتاحُ يُعطى لكلّ شخصٍ بعينه** (قرارُ المالك «اعطيه لمن اريد»، §4.hh التكملة ٥): تبديلُ أدوار
+ * الحساب في نافذة المستخدم يعيد بقيّةَ الصلاحيات إلى قالب أدوارها، **وهذا المفتاحُ لا يُطفأ به** —
+ * يبقى كما أعطاه المسؤول، ويُشعَل وحدَه حين يُضاف دورُ «مدير فرع» (قالبُه يحمله). فلا يُطفئه إضافةُ
+ * «محاسب» لموظّفة استقبالٍ أُعطيته، ولا إزالةُ دورٍ آخر.
+ */
+export function paymentCorrectionSwitchAfterRoleToggle(prevOn: boolean, role: string, checked: boolean): boolean {
+  return prevOn === true || (checked && role === "branch_manager");
+}
+
 export const PAYMENT_CORRECTION_FIELD_LABELS: Record<string, string> = {
   amount: "المبلغ",
   date: "التاريخ المالي",
