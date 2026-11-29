@@ -3514,6 +3514,8 @@ export const physioAgentJobs = pgTable("physio_agent_jobs", {
   costUsd: numeric("cost_usd", { precision: 12, scale: 6 }),
   //  ترحيل ٢٠٣ (مراجعةُ Codex على #782) — ما أُنفق في كلّ شهر بغداد (`{"YYYY-MM": usd}`) يُجمع مع الجولة نفسِها: الحدُّ الشهريّ لا يُنسب بتاريخ الإنشاء.
   costByMonth: jsonb("cost_by_month").$type<Record<string, number>>(),
+  //  §4.he التكملة ٢ (ترحيل ٢٠٥) — كلفةُ كلّ يومِ بغداد `{"YYYY-MM-DD": usd}`؛ الدورةُ الشهرية مجموعُ أيّامها.
+  costByDay: jsonb("cost_by_day").$type<Record<string, number>>(),
   branchId: integer("branch_id").notNull().references(() => branches.id),
   kind: text("kind").notNull().default("write"),
   trigger: text("trigger").notNull(),

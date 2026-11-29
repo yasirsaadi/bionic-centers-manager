@@ -80,7 +80,7 @@ export function costUsdOf(c: CostUsage | null | undefined): number {
 /** الحدُّ الشهريّ الافتراضيّ (الرصيدُ المدفوعُ مقدّماً ٢٠٠ دولار والشحنُ التلقائيّ مطفأ — المالك). */
 export const AI_MONTHLY_CAP_DEFAULT_USD = 180;
 export const AI_MONTHLY_CAP_KEY = "physio_agent_monthly_cap_usd";
-export const AI_CAP_REACHED_TEXT = "بلغت كلفةُ Bionic AI هذا الشهر الحدَّ الذي وضعه المالك";
+export const AI_CAP_REACHED_TEXT = "بلغت كلفةُ Bionic AI في هذه الدورة الشهرية الحدَّ الذي وضعه المالك";
 /** الحدُّ المقروء من `system_settings` — غيرُ الصالح ⟵ الافتراضيّ. */
 export function parseMonthlyCap(v: unknown): number {
   const n = Number(v);
@@ -103,4 +103,35 @@ export function baghdadMonthBounds(month: string): { start: Date; end: Date } | 
   const y = Number(m[1]), mo = Number(m[2]);
   if (mo < 1 || mo > 12) return null;
   return { start: new Date(Date.UTC(y, mo - 1, 1) - 3 * 3600_000), end: new Date(Date.UTC(mo === 12 ? y + 1 : y, mo === 12 ? 0 : mo, 1) - 3 * 3600_000) };
+}
+
+// ══ الدورةُ الشهرية (§4.he التكملة ٢ — قرارُ المالك ٢٠٢٦-١١-٢٩) ═════════════════════════════════════════
+//  الحدُّ والتنبيهُ والصفحةُ تقرأ **دورةً** تبدأ يومَ D من الشهر (الافتراضُ ٤ — يومُ تجدّد الرصيد الترويجيّ) في منتصف ليل بغداد:
+//  الدورةُ `M` = `[D من M 00:00 بغداد, D من M+1 00:00 بغداد)`. وتُسمّى بشهر بدايتها `YYYY-MM`. واليومُ ١–٢٨ (فلكلّ شهرٍ يومُه).
+export const AI_CYCLE_DAY_KEY = "physio_agent_cost_cycle_day";
+export const AI_CYCLE_DAY_DEFAULT = 4;
+/** يومُ بداية الدورة المقروء — غيرُ الصالح (ليس عدداً صحيحاً من ١ إلى ٢٨) ⟵ الافتراضيّ. */
+export function parseCycleDay(v: unknown): number {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= 28 ? n : AI_CYCLE_DAY_DEFAULT;
+}
+/** يومُ بغداد (UTC+3 ثابتة) لوقتٍ ما — «YYYY-MM-DD» (مفتاحُ `cost_by_day`). */
+export function baghdadDayOf(d: Date): string {
+  const b = new Date(d.getTime() + 3 * 3600_000);
+  return `${b.getUTCFullYear()}-${String(b.getUTCMonth() + 1).padStart(2, "0")}-${String(b.getUTCDate()).padStart(2, "0")}`;
+}
+/** الدورةُ (شهرُ بدايتها `YYYY-MM`) التي يقع فيها وقتٌ ما، بيوم البداية `day`. */
+export function cycleOf(d: Date, day: number): string {
+  const b = new Date(d.getTime() + 3 * 3600_000);
+  const m = new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth() - (b.getUTCDate() < day ? 1 : 0), 1));
+  return `${m.getUTCFullYear()}-${String(m.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+/** حدّا الدورة بالتوقيت العالميّ `[start, end)` ويوما بغداد `[startDay, endDay)` — وغيرُ الصالح ⟵ `null`. */
+export function cycleBounds(cycle: string, day: number): { start: Date; end: Date; startDay: string; endDay: string } | null {
+  const m = /^(\d{4})-(\d{2})$/.exec(cycle);
+  if (!m || !Number.isInteger(day) || day < 1 || day > 28) return null;
+  const y = Number(m[1]), mo = Number(m[2]);
+  if (mo < 1 || mo > 12) return null;
+  const start = new Date(Date.UTC(y, mo - 1, day) - 3 * 3600_000), end = new Date(Date.UTC(y, mo, day) - 3 * 3600_000);
+  return { start, end, startDay: baghdadDayOf(start), endDay: baghdadDayOf(end) };
 }

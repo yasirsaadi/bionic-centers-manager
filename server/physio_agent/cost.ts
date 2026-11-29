@@ -5,15 +5,20 @@
 //  • ما قبل ترحيل ٢٠٢: `cost_usage` فارغ ⟵ يُقرأ تقديراً من `result.usage` (أو `checkpoint.usage`)، والوظيفةُ الجارية لحظةَ النشر تُبذر منه
 //    عند أوّل أخذٍ لها (`seedLegacyCostTx`) ثمّ تجمع جولاتِها فوقه.
 //  • وشهرُ الإنفاق (`cost_by_month`، ترحيل ٢٠٣) يُجمع في الجملة نفسِها — فالحدُّ الشهريّ يقرأ ما أُنفق في الشهر لا ما أُنشئ فيه (مراجعةُ Codex على #782).
-//  • الحدُّ الشهريّ (`system_settings`، افتراضُه ١٨٠ دولاراً): بلوغُه يردّ بدءَ وظيفةٍ جديدة لغير المسؤول (`costCapBlockTx`)، والمسؤولُ يبدأ.
-//    والتنبيهُ مرّةً لكلّ عتبةٍ في الشهر (`INSERT … ON CONFLICT DO NOTHING RETURNING` — عاملان معاً لا يرسلان اثنين).
+//  • ويومُ الإنفاق (`cost_by_day` — `{"YYYY-MM-DD": usd}` بيوم بغداد، ترحيل ٢٠٥) يُجمع فيها أيضاً — **وهو وحدَه ما يُقرأ**: الدورةُ الشهرية
+//    (§4.he التكملة ٢ — تبدأ يومَ D من الشهر، الافتراضُ ٤) مجموعُ أيّامها، فتغييرُ D لا يُفسد ماضياً. و`cost_by_month` يبقى يُكتب تاريخاً لا يُقرأ.
+//  • الحدُّ الشهريّ (`system_settings`، افتراضُه ١٨٠ دولاراً): بلوغُه في الدورة يردّ بدءَ وظيفةٍ جديدة لغير المسؤول (`costCapBlock`)، والمسؤولُ يبدأ.
+//    والتنبيهُ مرّةً لكلّ عتبةٍ في الدورة (`INSERT … ON CONFLICT DO NOTHING RETURNING` — عاملان معاً لا يرسلان اثنين).
+//  • وحدُّ الإنفاق في لوحة المنصّة أو الرصيدُ النافد (`api_spend_limit` · `api_credit`) يوقف الوظائفَ التلقائية ستَّ ساعات أو حتى أوّلِ جولةٍ تنجح
+//    (`providerBlock`) — فلا حلقةَ إعاداتٍ تلقائية تصطدم بالحدّ نفسِه.
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
 import {
-  AI_CAP_REACHED_TEXT, AI_MONTHLY_CAP_KEY, baghdadMonthBounds, baghdadMonthOf, capLevelsReached, costUsdOf, legacyCostUsage, parseMonthlyCap,
-  totalUsage, USAGE_KEYS, usageUsd, zeroUsage, type CostUsage, type TurnUsage,
+  AI_CAP_REACHED_TEXT, AI_CYCLE_DAY_KEY, AI_MONTHLY_CAP_KEY, baghdadDayOf, baghdadMonthOf, capLevelsReached, costUsdOf, cycleBounds, cycleOf, legacyCostUsage,
+  parseCycleDay, parseMonthlyCap, totalUsage, USAGE_KEYS, usageUsd, zeroUsage, type CostUsage, type TurnUsage,
 } from "@shared/ai_pricing";
+import { JOB_ERROR_TEXTS } from "@shared/physio_agent";
 import type { AgentRole } from "./model";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
@@ -23,6 +28,10 @@ const ROLES: readonly AgentRole[] = ["writer", "reviewer", "auditor"];
 const CREATED_MONTH = sql.raw(`to_char((created_at AT TIME ZONE 'UTC') + interval '3 hours', 'YYYY-MM')`);
 /** ما في `cost_by_month` قبل الجولة — وصفٌّ بلا عمودٍ وله كلفة (كُتب قبل ٢٠٣ ولم يمسّه الترحيل) يبدأ بها في شهر إنشائه. */
 const BY_MONTH_BASE = sql`COALESCE(cost_by_month, CASE WHEN COALESCE(cost_usd, 0) > 0 THEN jsonb_build_object(${CREATED_MONTH}, cost_usd) ELSE '{}'::jsonb END)`;
+/** يومُ بغداد لإنشاء الوظيفة — بالقاعدة نفسِها التي يكتب بها ترحيلُ ٢٠٥ ما قبله (`baghdadDayOf`). */
+const CREATED_DAY = sql.raw(`to_char((created_at AT TIME ZONE 'UTC') + interval '3 hours', 'YYYY-MM-DD')`);
+/** ما في `cost_by_day` قبل الجولة — وصفٌّ بلا عمودٍ وله كلفة يبدأ بها في يوم إنشائه. */
+const BY_DAY_BASE = sql`COALESCE(cost_by_day, CASE WHEN COALESCE(cost_usd, 0) > 0 THEN jsonb_build_object(${CREATED_DAY}, cost_usd) ELSE '{}'::jsonb END)`;
 
 /**
  * **جولةٌ تُجمع إلى كلفة الوظيفة** — ذرّيّاً في القاعدة: إلى الدور (`cost_usage`) والمجموع (`cost_usd`) **وشهر بغداد لحظةَ الكتابة** (`cost_by_month` —
@@ -33,14 +42,37 @@ export async function addJobUsageDelta(jobId: number, role: AgentRole, d: TurnUs
   const delta: Record<string, number> = {};
   for (const k of USAGE_KEYS) delta[k] = Number(d[k]) || 0;
   const usd = usageUsd(d);
-  const month = baghdadMonthOf(at);
+  const month = baghdadMonthOf(at), day = baghdadDayOf(at);
+  //  مراجعةُ المرحلة (§4.he التكملة ٢): ما جمعه عاملٌ قديم بعد الترحيل في `cost_usd` وحده (نسخةُ النشر السابقة) يُردّ إلى يوم هذه الجولة قبلها.
+  await healCostByDay(ex, sql`id = ${jobId}`, sql`${day}::text`);
   await ex.execute(sql`UPDATE physio_agent_jobs SET
       cost_usage = jsonb_set(COALESCE(cost_usage, '{}'::jsonb), ARRAY[${role}::text],
         (SELECT jsonb_object_agg(k, COALESCE((cost_usage -> ${role}::text ->> k)::numeric, 0) + (${JSON.stringify(delta)}::jsonb ->> k)::numeric)
            FROM jsonb_object_keys(${JSON.stringify(delta)}::jsonb) AS k)),
       cost_usd = COALESCE(cost_usd, 0) + ${usd},
+      cost_by_day = ${BY_DAY_BASE} || jsonb_build_object(${day}::text, COALESCE((${BY_DAY_BASE} ->> ${day}::text)::numeric, 0) + ${usd}::numeric),
       cost_by_month = ${BY_MONTH_BASE} || jsonb_build_object(${month}::text, COALESCE((${BY_MONTH_BASE} ->> ${month}::text)::numeric, 0) + ${usd}::numeric)
     WHERE id = ${jobId}`);
+}
+
+/** أقلُّ فرقٍ يُردّ — `cost_usd` بستّ خاناتٍ عشرية والأيّامُ بلا تقريب، فما دون جزءٍ من عشرة آلاف من الدولار تقريبٌ لا جولة. */
+const HEAL_MIN_USD = 0.0001;
+/** مجموعُ أيّام `cost_by_day`. */
+const DAY_SUM = sql.raw(`(SELECT COALESCE(SUM(v.value::numeric), 0) FROM jsonb_each_text(cost_by_day) v)`);
+/**
+ * **ما في `cost_usd` ولم يُكتب في يومٍ** (مراجعةُ المرحلة — §4.he التكملة ٢): ساعةَ النشر تبقى النسخةُ السابقة تعمل دقائق، ووظيفتُها الجارية تجمع
+ * جولاتِها في `cost_usd` و`cost_by_month` وحدهما — فما بعد الترحيل يغيب عن الدورة والحدّ والتنبيه، ولا يعود (`BY_DAY_BASE` لا يقرأ `cost_usd` إلّا
+ * لصفٍّ بلا عمود). فالفرقُ يُضاف إلى يومٍ: يومِ الجولة التالية (`addJobUsageDelta`) أو يومِ آخر تحديثٍ للوظيفة (`reconcileCostByDay` — للمصالِح الدوريّ).
+ */
+async function healCostByDay(ex: any, where: SQL, day: SQL): Promise<number> {
+  const r = await ex.execute(sql`UPDATE physio_agent_jobs
+      SET cost_by_day = cost_by_day || jsonb_build_object(${day}, COALESCE((cost_by_day ->> ${day})::numeric, 0) + (cost_usd - ${DAY_SUM}))
+    WHERE ${where} AND cost_by_day IS NOT NULL AND cost_usd IS NOT NULL AND cost_usd - ${DAY_SUM} > ${HEAL_MIN_USD}`);
+  return Number(r?.rowCount ?? 0);
+}
+/** **مصالحةُ `cost_by_day` بـ`cost_usd`** — كلُّ وظيفةٍ فرقُها إلى يوم بغداد لآخر تحديثٍ لها. يستدعيه المصالِحُ الدوريّ (`reconcilerScan`). */
+export async function reconcileCostByDay(ex: any = db): Promise<number> {
+  return healCostByDay(ex, sql`TRUE`, sql.raw(`to_char((COALESCE(updated_at, finished_at, created_at) AT TIME ZONE 'UTC') + interval '3 hours', 'YYYY-MM-DD')`));
 }
 
 /** وظيفةٌ بلا كلفةٍ محفوظة (أُخذت أوّلَ مرّةٍ قبل الترحيل أو بعده) — تُبذر مرّةً: من استهلاكها القديم إن كان، وإلّا صفر. */
@@ -51,7 +83,8 @@ export async function seedLegacyCost(jobId: number, ex: any = db): Promise<void>
   //  والاستهلاكُ القديم يُنسب إلى شهر إنشاء الوظيفة (كما كان يُقرأ قبل ٢٠٣).
   const usd = costUsdOf(legacy);
   await ex.execute(sql`UPDATE physio_agent_jobs SET cost_usage = ${JSON.stringify(legacy)}::jsonb, cost_usd = ${usd},
-      cost_by_month = CASE WHEN ${usd}::numeric > 0 THEN jsonb_build_object(${CREATED_MONTH}, ${usd}::numeric) ELSE '{}'::jsonb END
+      cost_by_month = CASE WHEN ${usd}::numeric > 0 THEN jsonb_build_object(${CREATED_MONTH}, ${usd}::numeric) ELSE '{}'::jsonb END,
+      cost_by_day = CASE WHEN ${usd}::numeric > 0 THEN jsonb_build_object(${CREATED_DAY}, ${usd}::numeric) ELSE '{}'::jsonb END
     WHERE id = ${jobId} AND cost_usage IS NULL`);
 }
 
@@ -75,30 +108,105 @@ export async function setMonthlyCapUsd(value: unknown, ex: any = db): Promise<nu
   return v;
 }
 
-/**
- * **وظائفُ الشهر وما أنفقته فيه** — ما له `cost_by_month` بحصّة الشهر وحدها (ترحيل ٢٠٣ — وظيفةٌ عبرت منتصفَ ليل الشهر تُقسم بين الشهرين، مراجعةُ Codex
- * على #782)، وما قبل ٢٠٢ بلا عمود بتقديره كلِّه في شهر إنشائه كما كان.
- */
-async function monthJobs(month: string, ex: any, cols: SQL): Promise<{ r: Record<string, any>; monthUsd: number }[]> {
-  const b = baghdadMonthBounds(month);
-  if (!b) return [];
-  const list = rows(await ex.execute(sql`SELECT ${cols}, j.cost_by_month ->> ${month}::text AS month_usd FROM physio_agent_jobs j
-    WHERE (j.cost_by_month -> ${month}::text) IS NOT NULL
-       OR (j.cost_by_month IS NULL AND j.created_at >= ${b.start.toISOString()} AND j.created_at < ${b.end.toISOString()})`));
-  return list.map((r) => ({ r, monthUsd: r.cost_by_month == null ? jobCostOf(r).usd : Number(r.month_usd) || 0 }));
+/** **يومُ بداية الدورة الشهرية** (١–٢٨، الافتراضُ ٤ — يومُ تجدّد الرصيد الترويجيّ) من `system_settings`. */
+export async function cycleDay(ex: any = db): Promise<number> {
+  const r = rows(await ex.execute(sql`SELECT setting_value FROM system_settings WHERE setting_key = ${AI_CYCLE_DAY_KEY}`))[0];
+  return parseCycleDay(r?.setting_value);
+}
+export async function setCycleDay(value: unknown, ex: any = db, at: Date = new Date()): Promise<number> {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > 28) throw new Error("cycle_day_invalid");
+  const before = await currentCycle(ex, at);
+  await ex.execute(sql`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${AI_CYCLE_DAY_KEY}, ${String(n)}, now())
+    ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = now()`);
+  //  مراجعةُ المرحلة — **تغييرُ اليوم في منتصف الدورة لا يعيد تنبيهاً**: ما نُبِّه به في الدورة الجارية يُحمل إلى الدورة الجارية بيومها الجديد
+  //  (تتداخلان على الإنفاق نفسِه) — فلا ٨٠٪ ولا ١٠٠٪ ثانيةً لِما قيل.
+  const after = await currentCycle(ex, at);
+  if (after.startDay !== before.startDay) {
+    for (const level of [80, 100]) {
+      await ex.execute(sql`INSERT INTO system_settings (setting_key, setting_value, updated_at)
+        SELECT ${noticeKey(after.startDay, level)}, setting_value, now() FROM system_settings WHERE setting_key = ${noticeKey(before.startDay, level)}
+        ON CONFLICT (setting_key) DO NOTHING`);
+    }
+  }
+  return n;
+}
+/** مفتاحُ تنبيه العتبة في الدورة التي تبدأ `startDay`. */
+const noticeKey = (startDay: string, level: number) => `physio_agent_cost_notice_${startDay}_${level}`;
+/** اليومُ السابق لـ`YYYY-MM-DD` (آخرُ يومٍ في الدورة قبل بداية التالية). */
+const lastDayOf = (endDay: string) => new Date(Date.parse(`${endDay}T00:00:00Z`) - 86400_000).toISOString().slice(0, 10);
+/** الدورةُ الحاليّة (أو التي فيها `at`) بيومها المضبوط — `{cycle, day, ...حدّاها}`. */
+export async function currentCycle(ex: any = db, at: Date = new Date()) {
+  const day = await cycleDay(ex);
+  const cycle = cycleOf(at, day);
+  return { cycle, day, ...cycleBounds(cycle, day)! };
 }
 
-/** ما أُنفق في شهر بغداد (`YYYY-MM`، افتراضُه الحاليّ) — **بشهر الإنفاق** لا بشهر إنشاء الوظيفة. */
-export async function monthSpendUsd(month = baghdadMonthOf(new Date()), ex: any = db): Promise<number> {
-  const list = await monthJobs(month, ex, sql`j.cost_usd, j.cost_usage, j.cost_by_month, j.result, j.checkpoint`);
+/**
+ * **وظائفُ الدورة وما أنفقته فيها** — ما له `cost_by_day` بمجموع أيّام الدورة وحدها (ترحيل ٢٠٥ — وظيفةٌ عبرت حدَّ الدورة تُقسم بين الدورتين، وتغييرُ
+ * يوم البداية يعيد القسمةَ بدقّة)، وما قبل ٢٠٢ بلا عمود بتقديره كلِّه في يوم إنشائه كما كان.
+ */
+async function cycleJobs(b: { start: Date; end: Date; startDay: string; endDay: string }, ex: any, cols: SQL): Promise<{ r: Record<string, any>; monthUsd: number }[]> {
+  const list = rows(await ex.execute(sql`SELECT ${cols},
+      (SELECT SUM(d.value::numeric) FROM jsonb_each_text(j.cost_by_day) d WHERE d.key >= ${b.startDay} AND d.key < ${b.endDay}) AS cycle_usd
+    FROM physio_agent_jobs j
+    WHERE (j.cost_by_day IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_object_keys(j.cost_by_day) k WHERE k >= ${b.startDay} AND k < ${b.endDay}))
+       OR (j.cost_by_day IS NULL AND j.created_at >= ${b.start.toISOString()} AND j.created_at < ${b.end.toISOString()})`));
+  return list.map((r) => ({ r, monthUsd: r.cost_by_day == null ? jobCostOf(r).usd : Number(r.cycle_usd) || 0 }));
+}
+
+/** ما أُنفق في الدورة (شهرُ بدايتها `YYYY-MM`، افتراضُها الحاليّة) — **بيوم الإنفاق** لا بيوم إنشاء الوظيفة. */
+export async function cycleSpendUsd(cycle?: string, ex: any = db): Promise<number> {
+  const day = await cycleDay(ex);
+  const b = cycleBounds(cycle ?? cycleOf(new Date(), day), day);
+  if (!b) return 0;
+  const list = await cycleJobs(b, ex, sql`j.cost_usd, j.cost_usage, j.cost_by_day, j.result, j.checkpoint`);
   return list.reduce((s, x) => s + x.monthUsd, 0);
 }
 
-/** **الحدُّ الشهريّ** — بلغه الشهرُ ⟵ السبب (لغير المسؤول)، وإلّا `null`. و`at` للاختبار وحده. */
+/** **الحدُّ الشهريّ** — بلغته الدورةُ التي فيها `at` ⟵ السبب (لغير المسؤول)، وإلّا `null`. و`at` للاختبار وحده. */
 export async function costCapBlock(isAdmin: boolean, ex: any = db, at: Date = new Date()): Promise<{ code: "cost_cap"; reason: string } | null> {
   if (isAdmin) return null;
-  const [spent, cap] = [await monthSpendUsd(baghdadMonthOf(at), ex), await monthlyCapUsd(ex)];
+  const day = await cycleDay(ex);
+  const [spent, cap] = [await cycleSpendUsd(cycleOf(at, day), ex), await monthlyCapUsd(ex)];
   return spent >= cap ? { code: "cost_cap", reason: AI_CAP_REACHED_TEXT } : null;
+}
+
+// ══ حدُّ المنصّة أو الرصيدُ النافد — لا تلقائيَّ ما دام قائماً (§4.he التكملة ٢) ═══════════════════════════════
+export const PROVIDER_BLOCK_KEY = "physio_agent_provider_block";
+export const PROVIDER_BLOCK_HOURS = 6;
+export const PROVIDER_BLOCK_CODES = ["api_spend_limit", "api_credit"] as const;
+/** وظيفةٌ انتهت بحدّ المنصّة أو بالرصيد ⟵ يُسجَّل الرمزُ ووقتُه (والأحدثُ يغلب). */
+export async function setProviderBlock(code: string, ex: any = db): Promise<void> {
+  if (!(PROVIDER_BLOCK_CODES as readonly string[]).includes(code)) return;
+  const v = JSON.stringify({ code, at: new Date().toISOString() });
+  await ex.execute(sql`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${PROVIDER_BLOCK_KEY}, ${v}, now())
+    ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = now()`);
+}
+/**
+ * جولةٌ نجحت ⟵ الخدمةُ تجيب: يُرفع المنع — **إن أُرسل نداؤها بعده** (`sentAt`): نداءُ وظيفةٍ أخرى أُرسل قبل أن تصطدم الأولى بالحدّ قد يعود ناجحاً
+ * بعد المنع فلا يقول شيئاً عن الآن (مراجعةُ المرحلة). والحذفُ بالقيمة التي قُرئت — منعٌ أحدثُ كُتب بينهما يبقى. وبلا `sentAt` (الاختبار) يُرفع.
+ */
+export async function clearProviderBlock(ex: any = db, sentAt?: Date): Promise<void> {
+  if (!sentAt) { await ex.execute(sql`DELETE FROM system_settings WHERE setting_key = ${PROVIDER_BLOCK_KEY}`); return; }
+  const r = rows(await ex.execute(sql`SELECT setting_value FROM system_settings WHERE setting_key = ${PROVIDER_BLOCK_KEY}`))[0];
+  if (!r) return;
+  let at = NaN;
+  try { at = Date.parse(String(JSON.parse(String(r.setting_value))?.at ?? "")); } catch { /* تالفٌ ⟵ يُرفع */ }
+  if (Number.isFinite(at) && sentAt.getTime() <= at) return;
+  await ex.execute(sql`DELETE FROM system_settings WHERE setting_key = ${PROVIDER_BLOCK_KEY} AND setting_value = ${String(r.setting_value)}`);
+}
+/** **المنعُ القائم** — آخرُ حدٍّ أو رصيدٍ نافدٍ منذ أقلَّ من ستّ ساعات ولم تنجح جولةٌ بعده ⟵ رمزُه ونصُّه، وإلّا `null`. */
+export async function providerBlock(ex: any = db, at: Date = new Date()): Promise<{ code: string; reason: string; since: string; until: string } | null> {
+  const r = rows(await ex.execute(sql`SELECT setting_value FROM system_settings WHERE setting_key = ${PROVIDER_BLOCK_KEY}`))[0];
+  if (!r) return null;
+  let v: any = null;
+  try { v = JSON.parse(String(r.setting_value)); } catch { return null; }
+  const t = Date.parse(String(v?.at ?? ""));
+  if (!v || !(PROVIDER_BLOCK_CODES as readonly string[]).includes(String(v.code)) || !Number.isFinite(t)) return null;
+  if (at.getTime() - t >= PROVIDER_BLOCK_HOURS * 3600_000) return null;
+  return { code: String(v.code), reason: JOB_ERROR_TEXTS[String(v.code)] ?? String(v.code), since: new Date(t).toISOString(),
+    until: new Date(t + PROVIDER_BLOCK_HOURS * 3600_000).toISOString() };
 }
 
 /** حساباتُ المسؤول الفعّالة. */
@@ -110,12 +218,19 @@ async function adminIds(ex: any): Promise<number[]> {
  * **تنبيهُ المسؤول بالعتبة** (٨٠٪ ثمّ ١٠٠٪ من الحدّ) — مرّةً لكلّ عتبةٍ في الشهر. يُعاد استعمالُ `physio_opus_plan_ready` (تنبيهاتُ Bionic AI التي يشترك فيها
  * المسؤولُ أصلاً) **موجَّهاً إلى المسؤول وحده** (`targetUserIds`) — فلا نوعَ جديدٌ يُضاف إلى أربعةٍ وثلاثين ولا يصل المشرفَ ما يخصّ الحساب.
  */
-export async function costThresholdNotices(ex: any = db): Promise<number[]> {
-  const month = baghdadMonthOf(new Date());
-  const [spent, cap] = [await monthSpendUsd(month, ex), await monthlyCapUsd(ex)];
+export async function costThresholdNotices(ex: any = db, at: Date = new Date()): Promise<number[]> {
+  const c = await currentCycle(ex, at);
+  const [spent, cap] = [await cycleSpendUsd(c.cycle, ex), await monthlyCapUsd(ex)];
   const sent: number[] = [];
   for (const level of capLevelsReached(spent, cap)) {
-    const key = `physio_agent_cost_notice_${month}_${level}`;
+    //  المفتاحُ بيوم بداية الدورة (`YYYY-MM-DD`) — مرّةً لكلّ عتبةٍ في الدورة.
+    const key = noticeKey(c.startDay, level);
+    //  مراجعةُ المرحلة — **ما نُبِّه به قبل النشر بمفتاح الشهر** (`…_YYYY-MM_L`، شهرٌ يتداخل مع الدورة) لا يُعاد: يُكتب مفتاحُ الدورة بلا تنبيه.
+    const legacy = Array.from(new Set([c.startDay.slice(0, 7), lastDayOf(c.endDay).slice(0, 7)])).map((m) => `physio_agent_cost_notice_${m}_${level}`);
+    if (rows(await ex.execute(sql`SELECT 1 FROM system_settings WHERE setting_key IN (${sql.join(legacy.map((k) => sql`${k}`), sql`, `)}) LIMIT 1`)).length) {
+      await ex.execute(sql`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${key}, ${new Date().toISOString()}, now()) ON CONFLICT (setting_key) DO NOTHING`);
+      continue;
+    }
     const won = rows(await ex.execute(sql`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${key}, ${new Date().toISOString()}, now())
       ON CONFLICT (setting_key) DO NOTHING RETURNING 1`)).length > 0;
     if (!won) continue;
@@ -123,8 +238,8 @@ export async function costThresholdNotices(ex: any = db): Promise<number[]> {
     if (targets.length) {
       await enqueueStaffEvent(ex, { event: "physio_opus_plan_ready", targetUserIds: targets, linkPath: "/physio/ai-cost",
         text: level >= 100
-          ? `⚠️ ${AI_CAP_REACHED_TEXT} (${spent.toFixed(2)} من ${cap.toFixed(2)} دولار) — لا يبدأ غيرُك وظيفةً جديدة حتى أوّل الشهر أو ترفع الحدّ`
-          : `⚠️ بلغت كلفةُ Bionic AI هذا الشهر ${level}٪ من الحدّ (${spent.toFixed(2)} من ${cap.toFixed(2)} دولار)` });
+          ? `⚠️ ${AI_CAP_REACHED_TEXT} (${spent.toFixed(2)} من ${cap.toFixed(2)} دولار) — لا يبدأ غيرُك وظيفةً جديدة حتى بداية الدورة التالية (${c.endDay}) أو ترفع الحدّ`
+          : `⚠️ بلغت كلفةُ Bionic AI في هذه الدورة (من ${c.startDay}) ${level}٪ من الحدّ (${spent.toFixed(2)} من ${cap.toFixed(2)} دولار)` });
     }
     sent.push(level);
   }
@@ -135,10 +250,14 @@ export async function costThresholdNotices(ex: any = db): Promise<number[]> {
  * **صفحةُ «تكلفة Bionic AI»** (للمسؤول) — مجموعُ الشهر وعددُ الوظائف ومتوسّطُ الخطّة المكتملة وصفٌّ لكلّ وظيفة. ترحيل ٢٠٣: الصفُّ وظيفةٌ أنفقت في الشهر
  * و`usd` حصّتُه (فالمجموعُ مجموعُ الصفوف ويطابق الحدّ)، و`jobUsd` مجموعُ الوظيفة كلِّها — ومتوسّطُ الخطّة بمجموعها، والرموزُ للوظيفة كلِّها.
  */
-export async function costReport(month = baghdadMonthOf(new Date()), ex: any = db) {
-  if (!baghdadMonthBounds(month)) return null;
-  const list = (await monthJobs(month, ex, sql`j.id, j.created_at, j.kind, j.trigger, j.status, j.error_code, j.exam_id, j.draft_id, j.base_job_id, j.cost_usd,
-      j.cost_usage, j.cost_by_month, j.result, j.checkpoint,
+export async function costReport(month?: string, ex: any = db) {
+  const day = await cycleDay(ex);
+  const current = cycleOf(new Date(), day);
+  if (month === undefined) month = current;
+  const b = cycleBounds(month, day);
+  if (!b) return null;
+  const list = (await cycleJobs(b, ex, sql`j.id, j.created_at, j.kind, j.trigger, j.status, j.error_code, j.exam_id, j.draft_id, j.base_job_id, j.cost_usd,
+      j.cost_usage, j.cost_by_day, j.result, j.checkpoint,
       (SELECT p.patient_code FROM patients p WHERE p.id = j.patient_id) AS patient_code,
       EXISTS (SELECT 1 FROM physio_plans pl WHERE pl.agent_job_id = j.id) AS made_plan`)).sort((x, y) => Number(y.r.id) - Number(x.r.id));
   let total = 0, plans = 0, plansUsd = 0;
@@ -155,7 +274,9 @@ export async function costReport(month = baghdadMonthOf(new Date()), ex: any = d
       turns: t.turns, byRole: c.usage };
   });
   const cap = await monthlyCapUsd(ex);
-  return { month, capUsd: cap, totalUsd: Math.round(total * 10000) / 10000, jobs: out.length, finishedPlans: plans,
+  //  مراجعةُ المرحلة — **منعُ التلقائيّ ظاهرٌ هنا** (ولو كشفته «أعِد التجربة» بلا تنبيه): رمزُه ونصُّه ومتى يسقط.
+  const blocked = await providerBlock(ex);
+  return { providerBlock: blocked, month, cycleDay: day, cycleStart: b.startDay, cycleEnd: b.endDay, currentCycle: current, capUsd: cap, totalUsd: Math.round(total * 10000) / 10000, jobs: out.length, finishedPlans: plans,
     avgPerPlanUsd: plans ? Math.round((plansUsd / plans) * 10000) / 10000 : null, capReached: total >= cap, rows: out };
 }
 export { zeroUsage };

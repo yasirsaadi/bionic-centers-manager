@@ -13,7 +13,7 @@ import { runJob, type Outcome } from "./pipeline";
 import { cancelActiveJobsTx, jobOf, lockPatientAgent, lostRequestNoticeTx, notifyApproversTx, notifyExaminerTx, questionCheckpoint, signalJob, SYSTEM_ACTOR, type JobRecord } from "./store";
 import { stripNoteEcho } from "@shared/physio_agent_privacy";
 import { reconcilerScan, setWorkerNudge } from "./reconcile";
-import { addJobUsageDelta, costThresholdNotices, seedLegacyCost } from "./cost";
+import { addJobUsageDelta, clearProviderBlock, costThresholdNotices, seedLegacyCost, setProviderBlock } from "./cost";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 
@@ -118,19 +118,31 @@ async function reviseFailedNoticeTx(tx: any, j: JobRecord, code: string): Promis
 
 /** مفتاحُ آخر تنبيهٍ بنفاد الرصيد في `system_settings` — الرصيدُ واحدٌ للحساب كلّه، فالتنبيهُ عامٌّ لا لكلّ وظيفة. */
 export const CREDIT_NOTICE_KEY = "physio_agent_credit_notice_at";
+/** ومفتاحُ آخر تنبيهٍ بحدّ الإنفاق في لوحة المنصّة (§4.he التكملة ٢) — مستقلٌّ عن الرصيد: قد يقع الاثنان. */
+export const SPEND_LIMIT_NOTICE_KEY = "physio_agent_spend_limit_notice_at";
 export const CREDIT_NOTICE_HOURS = 6;
+/** **مرّةً كلَّ ست ساعات على الأكثر** لكلّ مفتاح — `UPDATE … WHERE value < now() - 6h RETURNING` جملةٌ واحدة، والثاني يجد القيمةَ الجديدة بعد قفل الصفّ. */
+async function throttleNoticeTx(tx: any, key: string): Promise<boolean> {
+  await tx.execute(sql`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${key}, '1970-01-01T00:00:00Z', now())
+    ON CONFLICT (setting_key) DO NOTHING`);
+  return rows(await tx.execute(sql`UPDATE system_settings SET setting_value = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), updated_at = now()
+     WHERE setting_key = ${key} AND setting_value::timestamptz < now() - make_interval(hours => ${CREDIT_NOTICE_HOURS}) RETURNING 1`)).length > 0;
+}
 /**
  * **نفد رصيدُ حساب Bionic AI** (§4.he) — المعتمِدون (والمسؤولُ منهم: المالك) والفاحصُ يُنبَّهون **مرّةً كلَّ ست ساعات على الأكثر**:
- * عاملان فشلا معاً لا يرسلان تنبيهين — `UPDATE … WHERE value < now() - 6h RETURNING` جملةٌ واحدة، والثاني يجد القيمةَ الجديدة بعد قفل الصفّ.
+ * عاملان فشلا معاً لا يرسلان تنبيهين.
  */
 export async function creditNoticeTx(tx: any, j: JobRecord): Promise<boolean> {
-  await tx.execute(sql`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${CREDIT_NOTICE_KEY}, '1970-01-01T00:00:00Z', now())
-    ON CONFLICT (setting_key) DO NOTHING`);
-  const won = rows(await tx.execute(sql`UPDATE system_settings SET setting_value = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), updated_at = now()
-     WHERE setting_key = ${CREDIT_NOTICE_KEY} AND setting_value::timestamptz < now() - make_interval(hours => ${CREDIT_NOTICE_HOURS}) RETURNING 1`)).length > 0;
-  if (!won) return false;
+  if (!(await throttleNoticeTx(tx, CREDIT_NOTICE_KEY))) return false;
   await notifyApproversTx(tx, j, "⚠️ نفد رصيدُ حساب Bionic AI — لم تُكتب الخطّة. اشحن الرصيد ثمّ اضغط «أعِد المحاولة» من ملفّ المريض", `/patients/${j.patientId}`);
   await notifyExaminerTx(tx, j, "⚠️ نفد رصيدُ حساب Bionic AI فلم تُكتب الخطّة — أخبر المالك ليشحن الرصيد");
+  return true;
+}
+/** **بلغ حدُّ الإنفاق في لوحة المنصّة** (§4.he التكملة ٢) — بالقاعدة نفسِها: مرّةً كلَّ ست ساعات، للمعتمِدين والفاحص. */
+export async function spendLimitNoticeTx(tx: any, j: JobRecord): Promise<boolean> {
+  if (!(await throttleNoticeTx(tx, SPEND_LIMIT_NOTICE_KEY))) return false;
+  await notifyApproversTx(tx, j, "⚠️ بلغ Bionic AI حدَّ الإنفاق الذي ضُبط في لوحة المنصّة — لم تُكتب الخطّة. ارفع الحدّ من لوحة المنصّة (أو انتظر بداية الشهر) ثمّ اضغط «أعِد المحاولة» من ملفّ المريض", `/patients/${j.patientId}`);
+  await notifyExaminerTx(tx, j, "⚠️ بلغ Bionic AI حدَّ الإنفاق الذي ضُبط في لوحة المنصّة فلم تُكتب الخطّة — أخبر المالك");
   return true;
 }
 
@@ -159,6 +171,9 @@ async function finishRun(job: JobRecord, me: string, o: Outcome | { kind: "reque
     const cur = rows(await tx.execute(sql`SELECT * FROM physio_agent_jobs WHERE id = ${job.id} AND locked_by = ${me} AND status = 'running' FOR UPDATE`))[0];
     if (!cur) return;
     const j = jobOf(cur);
+    //  §4.he التكملة ٢ — حدُّ المنصّة أو الرصيدُ النافد ⟵ لا وظيفةَ تلقائية ستَّ ساعات أو حتى أوّلِ جولةٍ تنجح. **بعد التحقّق أنّ التشغيلَ ما زال لنا**
+    //  وفي معاملة النهاية (مراجعةُ المرحلة): تشغيلٌ قديمٌ أُخذ منه الصفُّ لا يكتب منعاً عامّاً.
+    if (o.kind === "failed") await setProviderBlock(o.code, tx);
     const audit = (action: string, newValues: unknown, notes?: string) => logAudit({ entityType: "physio_agent_job", entityId: j.id, action, userName: "Bionic AI",
       branchId: j.branchId, newValues, notes: notes ?? null, tx });
     const terminal = async (status: string, code: string, error: string, extra: Record<string, any> = {}) => {
@@ -221,6 +236,7 @@ async function finishRun(job: JobRecord, me: string, o: Outcome | { kind: "reque
       case "failed":
         await terminal("failed", o.code, JOB_ERROR_TEXTS[o.code] ?? o.code, { result: o.result, detail: o.detail ?? null });
         if (o.code === "api_credit") { await creditNoticeTx(tx, j); return; }
+        if (o.code === "api_spend_limit") { await spendLimitNoticeTx(tx, j); return; }
         if (o.code === "unresolved_critical" || o.code === "empty_plan" || o.code === "gates_blocking") {
           if (!j.draftId) await notifyApproversTx(tx, j, `⚠️ لم يكتب Bionic AI خطّة: ${JOB_ERROR_TEXTS[o.code]}`, `/patients/${j.patientId}`);
           await notifyExaminerTx(tx, j, `⚠️ لم يكتب Bionic AI خطّة: ${JOB_ERROR_TEXTS[o.code]}`);
@@ -273,6 +289,8 @@ async function finishEvalRun(job: JobRecord, me: string, o: Outcome | { kind: "r
     const cur = rows(await tx.execute(sql`SELECT * FROM physio_agent_jobs WHERE id = ${job.id} AND locked_by = ${me} AND status = 'running' FOR UPDATE`))[0];
     if (!cur) return;
     const j = jobOf(cur);
+    //  والتجربةُ تكشف الحدَّ كذلك فتمنع التلقائيّ — وصفحةُ «تكلفة Bionic AI» تقوله (`providerBlock` في التقرير) لمَن ضغطها.
+    if (o.kind === "failed") await setProviderBlock(o.code, tx);
     const end = async (status: string, code: string | null, error: string | null, result: Record<string, any>, detail: string | null = null) => {
       await tx.execute(sql`UPDATE physio_agent_jobs SET status = ${status}, error_code = ${code}, error = ${error}, error_detail = ${detail},
         result = ${JSON.stringify(result)}::jsonb, questions = '[]'::jsonb, finished_at = now(), locked_by = NULL, locked_at = NULL, updated_at = now() WHERE id = ${j.id}`);
@@ -328,8 +346,10 @@ export async function runClaimed(job: JobRecord, me = INSTANCE_ID): Promise<void
         if (Number(r.rowCount ?? 0) === 0) throw new AgentStop("lost");
       },
       onRetry: (role, attempt, e) => console.warn(`[physio-agent] job ${job.id} ${role} retry ${attempt}: ${(e as Error)?.message ?? e}`),
-      recordUsage: async (role, usage) => {
+      recordUsage: async (role, usage, sentAt) => {
         await addJobUsageDelta(job.id, role, usage);
+        //  مراجعةُ المرحلة — نداءٌ أُرسل **قبل** المنع ونجح (وظيفةٌ أخرى في الطريق) لا يرفعه: الخدمةُ أجابت قبل الحدّ لا بعده.
+        await clearProviderBlock(db, sentAt).catch((e) => console.error("[physio-agent] provider unblock failed:", e));
         await costThresholdNotices().catch((e) => console.error("[physio-agent] cost notice failed:", e));
       },
       onPrivacyStop: async (kinds) => {

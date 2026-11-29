@@ -26,7 +26,8 @@ export interface DraftState {
 }
 export const draftKey = (patientId: number) => [`/api/physio/patients/${patientId}/exam-draft`];
 export const OPEN_DRAFTS_KEY = ["/api/physio/exam-drafts/open"];
-export const AI_COST_KEY = (month: string) => [`/api/physio/ai-cost?month=${month}`];
+/** `null` = الدورةُ الحاليّة كما يحسبها الخادمُ بيومها المضبوط (§4.he التكملة ٢). */
+export const AI_COST_KEY = (month: string | null) => [month ? `/api/physio/ai-cost?month=${month}` : "/api/physio/ai-cost"];
 
 /** نداءٌ بخطئه ورمزه وجسمه (العربيةُ من الخادم كما هي). */
 export async function draftFetch<T = any>(url: string, method: "GET" | "POST" | "PUT", body?: unknown): Promise<T> {

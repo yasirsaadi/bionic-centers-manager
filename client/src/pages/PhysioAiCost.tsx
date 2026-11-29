@@ -1,4 +1,4 @@
-// **«تكلفة Bionic AI»** (§4.he — C5 وC6، للمسؤول وحده): مجموعُ الشهر بتوقيت بغداد والحدُّ الشهريّ الذي يضعه المالك (افتراضُه ١٨٠ دولاراً — بلوغُه يردّ بدءَ
+// **«تكلفة Bionic AI»** (§4.he — C5 وC6، للمسؤول وحده): مجموعُ الدورة الشهرية بتوقيت بغداد (تبدأ يومَ يضبطه المالك، الافتراضُ ٤ — التكملة ٢) والحدُّ الشهريّ الذي يضعه المالك (افتراضُه ١٨٠ دولاراً — بلوغُه يردّ بدءَ
 // وظيفةٍ جديدة لغيره)، وعددُ الوظائف ومتوسّطُ الخطّة المكتملة، وصفٌّ لكلّ وظيفة (التاريخ · النوع · الحال · رمزُ الملفّ · الدولار · الرموز · البحث)؛
 // و**«أعِد التجربة بالإعدادات الحالية»**: تجربةٌ على المعاينة نفسِها بلا خطّةٍ ولا نسخةٍ ولا كتابةٍ ولا تنبيه، ونتيجتُها جنباً إلى جنب مع الأصل.
 // الأرقامُ من الخادم (`cost_usd` يُجمع بعد كلّ جولة — والمنتهيةُ قبل النشر تقديرٌ معلَّم «≈»). والأسعارُ في `shared/ai_pricing.ts`.
@@ -17,21 +17,29 @@ import { useBranchSession } from "@/components/BranchGate";
 import { cn, formatDateIraq, formatTimeIraq } from "@/lib/utils";
 import { JOB_ERROR_TEXTS, JOB_STATUS_LABELS, isActiveJobStatus, type JobStatus } from "@shared/physio_agent";
 import { V2_DEVICE_NAMES } from "@shared/physio_exam_v2";
-import { AI_COST_KEY, baghdadMonthNow, draftFetch, kTokens, shiftMonth, usd } from "@/lib/exam_draft";
+import { AI_COST_KEY, draftFetch, kTokens, shiftMonth, usd } from "@/lib/exam_draft";
 
 interface CostRow {
   jobId: number; at: string; kind: string; trigger: string; status: JobStatus; errorCode: string | null; patientCode: string | null;
   examId: number | null; draftId: number | null; baseJobId: number | null; usd: number; estimated: boolean;
   tokens: { in: number; out: number; cacheRead: number; cacheWrite: number }; web: { searches: number; fetches: number }; turns: number;
 }
-interface CostReport { month: string; capUsd: number; totalUsd: number; jobs: number; finishedPlans: number; avgPerPlanUsd: number | null; capReached: boolean; rows: CostRow[] }
+interface CostReport { providerBlock?: { code: string; reason: string; since: string; until: string } | null; month: string; cycleDay: number; cycleStart: string; cycleEnd: string; currentCycle: string; capUsd: number; totalUsd: number; jobs: number; finishedPlans: number; avgPerPlanUsd: number | null; capReached: boolean; rows: CostRow[] }
 interface Outcome { outcome: string; textAr?: string | null; questions?: (string | null)[]; code?: string | null;
   plan?: { mode: string | null; protocolId: number | null; protocolTitleAr?: string | null; protocolCode?: string | null; totalSessions: number | null; sessionsPerWeek: number | null; devices: string[] } | null }
 interface CompareItem { jobId: number; kind: string; status: JobStatus; at: string; examId: number | null; sameExamContent: boolean | null; outcome: Outcome;
   usd: number; estimated: boolean; tokens: CostRow["tokens"]; web: CostRow["web"]; turns: number }
 
 const MONTHS_AR = ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"];
-const monthLabel = (m: string) => { const [y, mm] = m.split("-").map(Number); return `${MONTHS_AR[mm - 1]} ${y}`; };
+/** **الدورةُ بيومَيها** («٤ تشرين الثاني – ٣ كانون الأول ٢٠٢٦») — `end` أوّلُ يومٍ من الدورة التالية فيُعرض اليومُ قبله. */
+const dayParts = (d: string) => { const [y, m, dd] = d.split("-").map(Number); return { y, m, dd }; };
+function cycleLabel(start: string, endExclusive: string): string {
+  const a = dayParts(start);
+  const e = new Date(Date.UTC(dayParts(endExclusive).y, dayParts(endExclusive).m - 1, dayParts(endExclusive).dd - 1));
+  const b = { y: e.getUTCFullYear(), m: e.getUTCMonth() + 1, dd: e.getUTCDate() };
+  const left = `${a.dd} ${MONTHS_AR[a.m - 1]}${a.y !== b.y ? ` ${a.y}` : ""}`;
+  return `${left} – ${b.dd} ${MONTHS_AR[b.m - 1]} ${b.y}`;
+}
 const KIND_AR: Record<string, string> = { write: "كتابة خطّة", revise: "تعديل", eval: "تجربة" };
 const TRIGGER_AR: Record<string, string> = {
   draft: "من الاستمارة", draft_adopted: "تبنّي اقتراح الاستمارة (بلا نموذج)", manual: "من بطاقة المعاينة", exam_signed: "بعد التوقيع",
@@ -107,16 +115,29 @@ export default function PhysioAiCost() {
   const session = useBranchSession();
   const { toast } = useToast();
   const qc = useQueryClient();
-  const [month, setMonth] = useState(baghdadMonthNow());
+  //  `null` = الدورةُ الحاليّة (يحسبها الخادمُ بيوم البداية المضبوط)؛ والسهمان يتنقّلان بين الدورات بشهر بدايتها.
+  const [month, setMonth] = useState<string | null>(null);
   const [capInput, setCapInput] = useState("");
+  const [dayInput, setDayInput] = useState("");
   const initialCompare = useMemo(() => {
     if (typeof window === "undefined") return null;
     const n = Number(new URLSearchParams(window.location.search).get("compare"));
     return Number.isInteger(n) && n > 0 ? n : null;
   }, []);
   const [compareId, setCompareId] = useState<number | null>(initialCompare);
-  const q = useQuery<CostReport>({ queryKey: AI_COST_KEY(month), queryFn: () => draftFetch<CostReport>(`/api/physio/ai-cost?month=${month}`, "GET"), enabled: Boolean(session?.isAdmin) });
-  useEffect(() => { if (q.data && capInput === "") setCapInput(String(q.data.capUsd)); }, [q.data]);
+  const q = useQuery<CostReport>({ queryKey: AI_COST_KEY(month), queryFn: () => draftFetch<CostReport>(AI_COST_KEY(month)[0], "GET"), enabled: Boolean(session?.isAdmin) });
+  useEffect(() => {
+    if (q.data && capInput === "") setCapInput(String(q.data.capUsd));
+    if (q.data && dayInput === "") setDayInput(String(q.data.cycleDay));
+  }, [q.data]);
+  const toLatin = (v: string) => v.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace("٫", ".");
+  const saveDay = useMutation({
+    mutationFn: () => draftFetch<{ day: number }>("/api/physio/ai-cost/cycle-day", "PUT", { day: Number(toLatin(dayInput.trim())) }),
+    //  اليومُ يغيّر حدودَ كلّ دورة ⟵ العودةُ إلى الحاليّة بحدودها الجديدة.
+    onSuccess: (r) => { setDayInput(String(r.day)); setMonth(null); qc.invalidateQueries({ predicate: (x) => String(x.queryKey[0] ?? "").startsWith("/api/physio/ai-cost") });
+      toast({ title: "حُفظ يومُ بداية الدورة", description: `تبدأ الدورةُ يومَ ${r.day} من كلّ شهر` }); },
+    onError: (e: any) => toast({ title: "خطأ", description: e.message, variant: "destructive" }),
+  });
   const saveCap = useMutation({
     mutationFn: () => draftFetch<{ capUsd: number }>("/api/physio/ai-cost/cap", "PUT", { capUsd: Number(capInput.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace("٫", ".")) }),
     onSuccess: (r) => { setCapInput(String(r.capUsd)); qc.invalidateQueries({ queryKey: AI_COST_KEY(month) }); toast({ title: "حُفظ الحدّ الشهريّ", description: usd(r.capUsd) }); },
@@ -131,15 +152,16 @@ export default function PhysioAiCost() {
   if (!session?.isAdmin) return <Card className="p-4 text-sm text-muted-foreground m-4" data-testid="ai-cost-admin-only">للمسؤول وحده.</Card>;
   const r = q.data;
   const pct = r ? Math.min(100, Math.round((r.totalUsd / Math.max(r.capUsd, 0.01)) * 100)) : 0;
-  const isCurrent = month === baghdadMonthNow();
+  const shown = r?.month ?? month;
+  const isCurrent = !r || r.month === r.currentCycle;
   return (
     <div className="space-y-4 max-w-5xl mx-auto" dir="rtl" data-testid="page-ai-cost">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-bold flex items-center gap-2"><Coins className="w-5 h-5 text-amber-600" /> تكلفة Bionic AI</h1>
         <div className="flex items-center gap-1" data-testid="ai-cost-month">
-          <Button size="icon" variant="outline" className="h-8 w-8" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="الشهر السابق"><ChevronRight className="w-4 h-4" /></Button>
-          <span className="text-sm font-semibold min-w-[8.5rem] text-center">{monthLabel(month)}</span>
-          <Button size="icon" variant="outline" className="h-8 w-8" disabled={isCurrent} onClick={() => setMonth(shiftMonth(month, 1))} aria-label="الشهر التالي"><ChevronLeft className="w-4 h-4" /></Button>
+          <Button size="icon" variant="outline" className="h-8 w-8" disabled={!shown} onClick={() => shown && setMonth(shiftMonth(shown, -1))} aria-label="الدورة السابقة"><ChevronRight className="w-4 h-4" /></Button>
+          <span className="text-sm font-semibold min-w-[11rem] text-center" data-testid="ai-cost-cycle-label">{r ? cycleLabel(r.cycleStart, r.cycleEnd) : "…"}</span>
+          <Button size="icon" variant="outline" className="h-8 w-8" disabled={isCurrent || !shown} onClick={() => shown && setMonth(shiftMonth(shown, 1))} aria-label="الدورة التالية"><ChevronLeft className="w-4 h-4" /></Button>
         </div>
       </div>
 
@@ -147,7 +169,7 @@ export default function PhysioAiCost() {
         <>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
             <Card className="p-3 col-span-2 md:col-span-1" data-testid="ai-cost-total">
-              <div className="text-xs text-slate-600">مجموع الشهر</div>
+              <div className="text-xs text-slate-600">مجموع الدورة</div>
               <div className="text-2xl font-bold" dir="ltr">{usd(r.totalUsd)}</div>
               <div className="mt-1 h-2 rounded bg-slate-100 overflow-hidden"><div className={cn("h-full", pct >= 100 ? "bg-red-600" : pct >= 80 ? "bg-amber-500" : "bg-emerald-600")} style={{ width: `${pct}%` }} /></div>
               <div className="text-[11px] text-slate-600 mt-0.5">{pct}٪ من الحدّ {usd(r.capUsd)}</div>
@@ -156,9 +178,14 @@ export default function PhysioAiCost() {
             <Card className="p-3"><div className="text-xs text-slate-600">خططٌ اكتملت</div><div className="text-2xl font-bold">{r.finishedPlans}</div></Card>
             <Card className="p-3"><div className="text-xs text-slate-600">متوسّط الخطّة</div><div className="text-2xl font-bold" dir="ltr">{usd(r.avgPerPlanUsd)}</div></Card>
           </div>
+          {r.providerBlock && (
+            <p role="alert" className="m-0 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900" data-testid="ai-cost-provider-block">
+              {r.providerBlock.reason} — <b>لا تبدأ وظيفةٌ تلقائية</b> حتى {formatDateIraq(r.providerBlock.until)} {formatTimeIraq(r.providerBlock.until)} أو أوّلِ جولةٍ تنجح بعد رفع الحدّ (اضغط «أعِد المحاولة» أو «أعِد التجربة»).
+            </p>
+          )}
           {r.capReached && (
             <p role="alert" className="m-0 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900" data-testid="ai-cost-cap-reached">
-              بلغت كلفةُ Bionic AI هذا الشهر الحدَّ — لا يبدأ غيرُك وظيفةً جديدة حتى أوّل الشهر أو ترفع الحدّ. وأنت تبدأ.
+              بلغت كلفةُ Bionic AI في هذه الدورة الحدَّ — لا يبدأ غيرُك وظيفةً جديدة حتى بداية الدورة التالية (يوم {r.cycleDay}) أو ترفع الحدّ. وأنت تبدأ.
             </p>
           )}
           <Card className="p-3 flex flex-wrap items-end gap-2" data-testid="ai-cost-cap">
@@ -167,11 +194,19 @@ export default function PhysioAiCost() {
               <Input id="ai-cap" className="w-32" dir="ltr" inputMode="decimal" value={capInput} onChange={(e) => setCapInput(e.target.value)} data-testid="input-ai-cap" />
             </div>
             <Button size="sm" disabled={saveCap.isPending} onClick={() => saveCap.mutate()} data-testid="button-save-ai-cap">حفظ الحدّ</Button>
-            <p className="m-0 text-xs text-slate-600 basis-full">عند بلوغه: لا يبدأ غيرُك وظيفةً جديدة، وتصلك رسالةٌ عند ٨٠٪ و١٠٠٪ مرّةً في الشهر. والرصيدُ المدفوع مقدّماً في حساب Anthropic شيءٌ آخر — نفادُه يوقف Bionic AI لكلّ أحد.</p>
+            <div className="flex items-end gap-2 ms-0 md:ms-4" data-testid="ai-cost-cycle-day">
+              <div className="flex flex-col gap-1">
+                <label className="text-sm font-semibold" htmlFor="ai-cycle-day">يوم بداية الدورة</label>
+                <Input id="ai-cycle-day" className="w-20" dir="ltr" inputMode="numeric" value={dayInput} onChange={(e) => setDayInput(e.target.value)} data-testid="input-ai-cycle-day" />
+              </div>
+              <Button size="sm" variant="outline" disabled={saveDay.isPending} onClick={() => saveDay.mutate()} data-testid="button-save-ai-cycle-day">حفظ اليوم</Button>
+            </div>
+            <p className="m-0 text-xs text-slate-600 basis-full">الدورةُ تبدأ هذا اليوم من كلّ شهر (١–٢٨) في منتصف ليل بغداد — اجعله يومَ تجدّد رصيد Anthropic. الحدُّ ومجموعُ الدورة والتنبيهُ تُحسب بها، وتغييرُ اليوم يعيد حسابَ كلّ دورةٍ بدقّة (الكلفةُ محفوظةٌ لكلّ يوم).</p>
+            <p className="m-0 text-xs text-slate-600 basis-full">عند بلوغ الحدّ: لا يبدأ غيرُك وظيفةً جديدة، وتصلك رسالةٌ عند ٨٠٪ و١٠٠٪ مرّةً في الدورة. والرصيدُ المدفوع مقدّماً في حساب Anthropic شيءٌ آخر — نفادُه يوقف Bionic AI لكلّ أحد.</p>
           </Card>
 
           <div className="space-y-2" data-testid="ai-cost-rows">
-            {r.rows.length === 0 && <Card className="p-4 text-sm text-muted-foreground">لا وظائفَ في هذا الشهر.</Card>}
+            {r.rows.length === 0 && <Card className="p-4 text-sm text-muted-foreground">لا وظائفَ في هذه الدورة.</Card>}
             {r.rows.map((x) => {
               const canEval = x.kind !== "eval" && (x.examId !== null || x.draftId !== null) && !isActiveJobStatus(x.status);
               return (

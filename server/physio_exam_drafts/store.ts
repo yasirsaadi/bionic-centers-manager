@@ -406,6 +406,8 @@ export class DraftSignError extends Error {
   constructor(public status: number, message: string, public code: string, public extra: Record<string, unknown> = {}) { super(message); }
 }
 //  `none` (تحديثُ المالك): لم يُطلب Bionic AI في الاستمارة — لا وظيفة.
+/** ما يردّ وظيفةَ «يكتب الآن» فيقول التوقيعُ «لم يبدأ» بنصّه: الحدُّ الشهريّ وحدُّ المنصّة والرصيد. */
+const NO_JOB_CODES = new Set<string>(["cost_cap", "api_spend_limit", "api_credit"]);
 export type SignAgentOutcome = "adopted" | "continuing" | "queued" | "none" | "decided" | "skipped";
 /** قراراتٌ في المعاينة نفسِها — على المحتوى نفسِه لا تُعاد بكلفتها بعد التوقيع. */
 const DECIDED_CODES = new Set(["agent_declined", "exam_confirmation_needed", "gates_blocking", "empty_plan", "unresolved_critical"]);
@@ -479,7 +481,8 @@ export async function signDraftTx(tx: any, p: { draftId: number; draftVersion: n
       const r = await tx.transaction((sp: any) => reconcilePatientJobs(sp, p.patientId, p.actor, "exam_signed"));
       final.reconciled = true;
       final.job = r.enqueued;
-      if (out.agent === "queued" && !r.enqueued && r.skipped?.code === "cost_cap") Object.assign(final, { agent: "skipped", reason: r.skipped.reason, code: "cost_cap" });
+      //  ومنعُ المنصّة (§4.he التكملة ٢) كالحدّ إن ردّها يوماً — لا «يكتب الآن» بلا وظيفة (والتوقيعُ بيد إنسان يمرّ منه اليوم: `humanSign`).
+      if (out.agent === "queued" && !r.enqueued && r.skipped && NO_JOB_CODES.has(r.skipped.code)) Object.assign(final, { agent: "skipped", reason: r.skipped.reason, code: r.skipped.code });
     } catch (e) {
       console.error("[physio-drafts] reconcile on sign failed (falls back after commit):", e);
     }

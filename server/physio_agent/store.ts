@@ -14,7 +14,7 @@ import { EDIT_GATE_REASONS } from "@shared/physio_plan_edit_gates";
 import { examAgentGate } from "../physio_exam_reviews/store";
 import { fingerprintOf, loadExam, newestAgentExamId } from "./context";
 import { contentFingerprint } from "./fingerprint";
-import { costCapBlock } from "./cost";
+import { costCapBlock, providerBlock } from "./cost";
 import { agentEnabled } from "./model";
 import { physioOfferingBranchIds } from "../physio_plans/store";
 import { isExamV2 } from "@shared/physio_exam_v2";
@@ -261,6 +261,12 @@ async function enqueueInnerTx(tx: any, p: Parameters<typeof enqueueTx>[1]): Prom
   if (!auth) return skip("ai_approval_required", JOB_ERROR_TEXTS.ai_approval_required);
   //  §4.he (C5) — الحدُّ الشهريّ: بلغه الشهرُ ⟵ لا وظيفةَ جديدة إلّا بيد المسؤول (والتبنّي بلا نداءٍ للنموذج فلا كلفة).
   if (p.trigger !== "draft_adopted") { const cap = await costCapBlock(Boolean(p.actor.isAdmin), tx); if (cap) return skip(cap.code, cap.reason); }
+  //  §4.he التكملة ٢ — **حدُّ المنصّة أو الرصيدُ النافد قائم** ⟵ لا وظيفةَ تلقائية (لا حلقةَ إعاداتٍ تصطدم بالحدّ نفسِه)؛ والضغطةُ الصريحة تمرّ —
+  //  هي ما يتحقّق بعد رفع الحدّ، وجولتُها الناجحة ترفع المنع. والتبنّي بلا نداءٍ للنموذج.
+  //  مراجعةُ المرحلة — **والتوقيعُ بيد إنسان يمرّ** (`exam_signed` بفاعلٍ له حساب): تتمّةُ ضغطة Bionic AI في الاستمارة، وظيفةٌ واحدة لكلّ توقيع فلا حلقة،
+  //  والمسؤولُ عند التوقيع كما كان (§4.he) — ولا «يكتب الآن» بلا وظيفة. أمّا `exam_signed` من العامل (`SYSTEM_ACTOR`) فتلقائيّ.
+  const humanSign = p.trigger === "exam_signed" && p.actor.userId != null;
+  if (auto && p.trigger !== "draft_adopted" && !humanSign) { const pb = await providerBlock(tx); if (pb) return skip(pb.code, pb.reason); }
   if (awaiting) {
     if (p.discardPlanId && p.discardPlanId === awaiting.id) {
       await tx.execute(sql`DELETE FROM physio_plans WHERE id = ${awaiting.id}`);

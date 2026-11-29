@@ -28,7 +28,7 @@ import { isBroadcastWrite } from "./live/updates";
 import { contentFingerprint } from "./physio_agent/fingerprint";
 import { draftSubjectOf } from "./medical/physio_assessment_input";
 import { JOB_ERROR_TEXTS } from "@shared/physio_agent";
-import { AI_CAP_REACHED_TEXT, baghdadMonthOf } from "@shared/ai_pricing";
+import { AI_CAP_REACHED_TEXT, baghdadDayOf, baghdadMonthOf } from "@shared/ai_pricing";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -463,8 +463,9 @@ async function main() {
         await runAgentOnce({ skipReconcile: true });
         const j = (await jobsOf(pid))[0];
         await put(d.id, 1, form({ diagnosis: `${label} — تغيّر بعد الاقتراح` }));
-        //  الشهرُ بلغ الحدّ (الافتراضُ ١٨٠): ما أنفقته وظيفةُ المسوّدة في شهر بغداد الحاليّ.
-        await q(`UPDATE physio_agent_jobs SET cost_usd = 1000, cost_by_month = jsonb_build_object($2::text, 1000) WHERE id = $1`, [j.id, baghdadMonthOf(new Date())]);
+        //  الدورةُ بلغت الحدّ (الافتراضُ ١٨٠): ما أنفقته وظيفةُ المسوّدة اليومَ (يومُ بغداد — §4.he التكملة ٢: الحدُّ يقرأ `cost_by_day`).
+        await q(`UPDATE physio_agent_jobs SET cost_usd = 1000, cost_by_month = jsonb_build_object($2::text, 1000), cost_by_day = jsonb_build_object($3::text, 1000) WHERE id = $1`,
+          [j.id, baghdadMonthOf(new Date()), baghdadDayOf(new Date())]);
         return { pid, d: { id: d.id, version: 2 }, jobId: Number(j.id), payload: form({ diagnosis: `${label} — تغيّر بعد الاقتراح` }) };
       };
       const k = await capCase("حد بلا مسؤول");
@@ -473,7 +474,7 @@ async function main() {
       same("E.5ب **الشهرُ بلغ الحدّ ⟵ التوقيعُ يقول «لم يبدأ» بنصّه** (`skipped` · `cost_cap`) لا «يكتب الآن»، ولا وظيفةَ على المعاينة، وسطرُ التوقيع بالمآل نفسِه",
         [sK.status, sK.json?.agent, sK.json?.agentCode, sK.json?.agentReason, (await jobsOf(k.pid)).map((j) => j.trigger), signAudit?.agent],
         [200, "skipped", "cost_cap", AI_CAP_REACHED_TEXT, ["draft"], "skipped"]);
-      await q(`UPDATE physio_agent_jobs SET cost_usd = 0, cost_by_month = '{}'::jsonb WHERE id = $1`, [k.jobId]);
+      await q(`UPDATE physio_agent_jobs SET cost_usd = 0, cost_by_month = '{}'::jsonb, cost_by_day = '{}'::jsonb WHERE id = $1`, [k.jobId]);
       const a = await capCase("حد للمسؤول");
       const sA = await signFrom(a.pid, a.d, a.payload, S.admin);
       const aJobs = await jobsOf(a.pid);
@@ -482,8 +483,28 @@ async function main() {
       same("E.5ج **والمسؤولُ مُعفى** — «يكتب الآن» ووظيفتُه في الردّ نفسِه (لا بعده)، باسمه، **ولا يُسقطها المصالِحُ الدوريّ** وهو بلا علَمه",
         [sA.status, sA.json?.agent, aJobs.map((j) => [j.trigger, j.status]), Number(aJobs[1]?.requested_by), after],
         [200, "queued", [["draft", "succeeded"], ["exam_signed", "queued"]], ADMIN, [["draft", "succeeded", null], ["exam_signed", "queued", null]]]);
-      await q(`UPDATE physio_agent_jobs SET cost_usd = 0, cost_by_month = '{}'::jsonb WHERE id = $1`, [a.jobId]);
+      await q(`UPDATE physio_agent_jobs SET cost_usd = 0, cost_by_month = '{}'::jsonb, cost_by_day = '{}'::jsonb WHERE id = $1`, [a.jobId]);
       await park();
+      //  §4.he التكملة ٢ (مراجعةُ المرحلة) — **منعُ المنصّة قائم والتوقيعُ بيد إنسان**: تتمّةُ ضغطة الاستمارة — وظيفتُه في الردّ («يكتب الآن» حقّاً)
+      //  لغير المسؤول وللمسؤول كما كان، لا «يكتب الآن» بلا وظيفة.
+      const blockCase = async (label: string, s: string) => {
+        const pid = await patient(label);
+        const d = await openDraft(pid);
+        await call("POST", `/api/physio/exam-drafts/${d.id}/opus`, S.spec, { baseVersion: 1 });
+        resetModel(); writePlan();
+        await runAgentOnce({ skipReconcile: true });
+        await put(d.id, 1, form({ diagnosis: `${label} — تغيّر بعد الاقتراح` }));
+        await q(`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES ('physio_agent_provider_block', $1, now())
+          ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value`, [JSON.stringify({ code: "api_spend_limit", at: new Date().toISOString() })]);
+        const r = await signFrom(pid, { id: d.id, version: 2 }, form({ diagnosis: `${label} — تغيّر بعد الاقتراح` }), s);
+        const out = [r.status, r.json?.agent, (await jobsOf(pid)).map((j) => [j.trigger, j.status])];
+        await park();
+        return out;
+      };
+      same("E.5د **منعُ المنصّة لا يردّ التوقيع** — غيرُ المسؤول والمسؤولُ: «يكتب الآن» ووظيفتُه على المعاينة في الردّ نفسِه",
+        [await blockCase("منع منصة بلا مسؤول", S.spec), await blockCase("منع منصة للمسؤول", S.admin)],
+        [[200, "queued", [["draft", "succeeded"], ["exam_signed", "queued"]]], [200, "queued", [["draft", "succeeded"], ["exam_signed", "queued"]]]]);
+      await q(`DELETE FROM system_settings WHERE setting_key = 'physio_agent_provider_block'`);
     }
 
     //  رفض على المحتوى نفسِه ⟵ لا يُعاد.
