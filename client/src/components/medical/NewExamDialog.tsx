@@ -50,8 +50,12 @@ import {
   emptyInitialAssessment, parseInitialAssessment, readStoredAssessment, type Lang, type PhysioInitialAssessment,
 } from "@shared/physio_initial_assessment";
 import {
-  agentGateFor, emptyExamV3, examV2AgeConflict, examV2MissingLabel, isExamV2, parseExamV2, redFlagsOf, type AgentGate, type PhysioExamV2, type RedFlagReviewSummary,
+  agentGateFor, anyAssessmentGapsText, examV2AgeConflict, examV2MissingLabel, isExamV2, parseExamV2, pickV1, redFlagsOf, upgradeV1ToV3, V1_CARRIED_CORE_KEYS,
+  type AgentGate, type PhysioExamV2, type RedFlagReviewSummary,
 } from "@shared/physio_exam_v2";
+import { ExamV2Form } from "@/components/physio/ExamV2Form";
+import { BionicAiGate } from "@/components/physio/BionicAiGate";
+import { aiAllowed, requestAiAccess, withdrawAiAccess } from "@/lib/ai_access";
 import { arDigits } from "@shared/physio_exercises";
 import { RedFlagReviewBox } from "@/components/physio/RedFlagReviewBox";
 import { baghdadTodayYmd } from "@shared/visit_date";
@@ -378,6 +382,9 @@ export function NewExamDialog({
   const [baseOverride, setBaseOverride] = useState<{ version: number; assessment: unknown } | null>(null);
   //  وتبديلُ معاينةٍ من اختصاصٍ آخر إلى العلاج الطبيعي يُملأ من الملفّ كالجديدة.
   const v2Fresh = !isEdit || exam?.caseType !== "physiotherapy";
+  //  §4.hf — ما كُتب في ورقة السلامة قبل «إغلاق قسم Bionic AI» — يعود إن فُتح القسمُ ثانيةً في النافذة نفسِها.
+  const aiStashRef = useRef<PhysioExamV2 | null>(null);
+  const assessIsV2 = isExamV2(assessment);
   const today = baghdadTodayYmd();
 
   // ══ **مسوّدةُ المعاينة وBionic AI داخلها** (§4.he، ترحيل ٢٠٢) ══════════════════════════════════════════════════════════
@@ -428,8 +435,10 @@ export function NewExamDialog({
     setSheetMissing([]);
     setRequestedOverride(null);
     //  **وتنقيحٌ يبدّل معاينةَ اختصاصٍ آخر إلى العلاج الطبيعي معاينةٌ جديدة** — على الثانية بإلزامها كالخادم (مراجعةُ المرحلة الأولى).
-    setAssessment(exam && exam.caseType === "physiotherapy" ? (readStoredAssessment(exam.assessment) ?? emptyInitialAssessment()) : emptyExamV3());
-    //  §4.hd — **المعاينةُ الجديدة على الإصدار الثالث** (التشخيصُ الحرّ وورقةُ السلامة)؛ والتنقيحُ على إصدارها المخزَّن كما هو.
+    //  §4.hf — **المعاينةُ الجديدة بالاستمارة الأولى القديمة** (`BC-PT-01`، بلا إلزام — قرارُ المالك ٢٠٢٦-١١-٢٩)، وورقةُ السلامة في قسم Bionic AI
+    //  وحده حين يُفتح بزرّه؛ والتنقيحُ على إصدارها المخزَّن كما هو.
+    setAssessment(exam && exam.caseType === "physiotherapy" ? (readStoredAssessment(exam.assessment) ?? emptyInitialAssessment()) : emptyInitialAssessment());
+    aiStashRef.current = null;
     redFlagsBulkNoRef.current = false;
     setBaseOverride(null);
     setAssessMissing([]);
@@ -462,7 +471,8 @@ export function NewExamDialog({
   }, [open, sheetSource, sheetVals]);
   //  نواةُ الثانية تُملأ من الملفّ مرّةً واحدة لكلّ معاينةٍ جديدة — ولا تعود إن عدّلها الفاحص.
   useEffect(() => {
-    if (!open || !v2Fresh || !physioMode || v2PrefillDoneRef.current || (!isEdit && examsLoading)) return;
+    //  §4.hf — **لا تُملأ النواةُ إلّا حين يُفتح قسمُ Bionic AI** (الأولى بلا نواة).
+    if (!open || !v2Fresh || !physioMode || !assessIsV2 || v2PrefillDoneRef.current || (!isEdit && examsLoading)) return;
     if (!sheetSource && !patientRow) return;
     v2PrefillDoneRef.current = true;
     const { core, keys } = v2Prefill(sheetSource, patientRow?.injuries ?? null);
@@ -471,8 +481,8 @@ export function NewExamDialog({
     const filled = (v: unknown) => v !== null && v !== undefined && !(Array.isArray(v) && v.length === 0);
     setAssessment((a) => (isExamV2(a)
       ? { ...a, core: { ...a.core, ...Object.fromEntries(Object.entries(core).filter(([k]) => !filled(a.core[k]))) } } : a));
-    setV2Prefilled(keys);
-  }, [open, v2Fresh, isEdit, physioMode, sheetSource, patientRow, examsLoading]);
+    setV2Prefilled((p) => Array.from(new Set([...p, ...keys])));
+  }, [open, v2Fresh, isEdit, physioMode, sheetSource, patientRow, examsLoading, assessIsV2]);
   //  **«المطلوب» قائمةً** (§4.ct): الكاملُ وحده أو الأجزاءُ كلُّها — من عمودَي الحلقة.
   const awaitingPick = !isEdit && resolvedEpisode !== null ? awaiting.find((e) => e.id === resolvedEpisode) : undefined;
   const baseRequestedItems: string[] | null = isEdit
@@ -612,14 +622,17 @@ export function NewExamDialog({
     draftRef.current = { id: d.id, version: draftRef.current?.id === d.id ? Math.max(d.version, draftRef.current.version) : d.version };
     setForm({ chiefComplaint: pl.chiefComplaint ?? "", clinicalFindings: pl.clinicalFindings ?? "", diagnosis: pl.diagnosis ?? "", plan: pl.plan ?? "", notes: pl.notes ?? "" });
     if (pl.prescription && typeof pl.prescription === "object") setRx(pl.prescription as PrescriptionValue);
-    if (isExamV2(pl.assessment)) setAssessment(pl.assessment as PhysioInitialAssessment);
+    //  §4.hf — المسوّدةُ بالأولى (بلا Bionic AI) أو بالثالثة (فُتح قسمُه).
+    const plV2 = isExamV2(pl.assessment);
+    if (plV2) setAssessment(pl.assessment as PhysioInitialAssessment);
+    else if (pl.assessment && typeof pl.assessment === "object" && !Array.isArray(pl.assessment)) setAssessment(readStoredAssessment(pl.assessment) ?? emptyInitialAssessment());
     if (pl.sheet && typeof pl.sheet === "object") setSheetVals(pl.sheet as ExamSheetValues);
     if (pl.ui?.lang === "ar" || pl.ui?.lang === "en") setAssessLang(pl.ui.lang);
     if (pl.aiAnswerDrafts && typeof pl.aiAnswerDrafts === "object" && !Array.isArray(pl.aiAnswerDrafts)) {
       setAiAnswerDrafts(Object.fromEntries(Object.entries(pl.aiAnswerDrafts as Record<string, unknown>).filter(([, v]) => typeof v === "string")) as Record<string, string>);
     }
     //  الملفُّ لا يملأ فوق ما في المسوّدة.
-    v2PrefillDoneRef.current = true; dxPrefilledRef.current = true; setPrefilled(true);
+    v2PrefillDoneRef.current = plV2; dxPrefilledRef.current = true; setPrefilled(true);
     setResumedFrom(d);
   }, [draftOn, draftQ.data, draftQ.isFetching, draftReload]);
   //  بعد القراءة: ما حُفظ هو ما على الشاشة (فلا يُحفظ مرّةً بلا تعديل).
@@ -814,6 +827,59 @@ export function NewExamDialog({
   };
   const draftState = draftOn ? draftQ.data : undefined;
   const askedKeys = askedFieldsOf(draftState);
+
+  // ══ §4.hf — **زرُّ Bionic AI في آخر الاستمارة وقسمُه تحته** ═══════════════════════════════════════════════════════════
+  //  الاستمارةُ الأولى كما كانت، وفي آخرها «استعن بـ Bionic AI لكتابة الخطة العلاجية»: مَن يحقّ له يفتح القسمَ (فتصير المسوّدةُ الثالثة وتحمل الأولى كاملةً)،
+  //  وغيرُه يطلب اعتمادَ المسؤول لهذه المسوّدة. والقسمُ يُغلق قبل أيّ وظيفة وحده (بعدها لا تُوقَّع بالأولى — ٤٠٩ `draft_ai_changed`).
+  const aiOpen = physioMode && !isEdit && assessIsV2;
+  const aiGateShown = physioMode && !isEdit && draftOn && Boolean(draftState?.canEdit || !draftState?.draft);
+  const aiAccess = draftState?.aiAccess;
+  const aiCanClose = aiOpen && !draftState?.job;
+  //  §4.hf (المراجعة) — القسمُ يبقى مفتوحاً ولو استُعمل الاعتماد: وظيفتُه تكمل بأجوبته (`continues`) أو اقترحت فيُتبنّى بالتوقيع.
+  const aiKeepOpen = aiOpen && Boolean(draftState?.job && (aiAccess?.continues || draftState.job.status === "succeeded"));
+  //  إغلاقُ القسم يمحو ورقة السلامة من المسوّدة — يُسأل قبله؛ والتوقيعُ بلا Bionic AI وطلبُه معلَّقٌ أو معتمَد يُسقطه — يُسأل قبله.
+  const [aiCloseAsk, setAiCloseAsk] = useState(false);
+  const [aiLapseAsk, setAiLapseAsk] = useState(false);
+  const aiLapseOkRef = useRef(false);
+  const openAiSection = () => {
+    markTouched();
+    const stash = aiStashRef.current;
+    const { form: _f, version: _v, ...v1Fields } = pickV1(assessment) as unknown as Record<string, unknown>;
+    const next = (stash ? { ...stash, ...v1Fields } : upgradeV1ToV3(assessment)) as PhysioExamV2;
+    setAssessment(next as unknown as PhysioInitialAssessment);
+    //  ما ملأته الأولى في الورقة يُعلَّم «من الاستمارة» ليؤكّده الفاحص (لا يُكتب مرّتين فيتناقض).
+    if (!stash) {
+      const carried = V1_CARRIED_CORE_KEYS.filter((k) => next.core?.[k] !== null && next.core?.[k] !== undefined);
+      if (carried.length) setV2Prefilled((p) => Array.from(new Set([...p, ...carried])));
+    }
+    setAssessMissing([]);
+    setTimeout(() => document.querySelector('[role="dialog"] [data-testid="exam-ai-section"]')?.scrollIntoView({ block: "start", behavior: "smooth" }), 80);
+  };
+  const closeAiSection = () => {
+    if (!aiCanClose) return;
+    setAiCloseAsk(false);
+    markTouched();
+    aiStashRef.current = assessment as PhysioExamV2;
+    setAssessment(pickV1(assessment));
+    setAssessMissing([]);
+    redFlagsBulkNoRef.current = false;
+  };
+  const requestAi = async (note: string) => {
+    try {
+      const d = await flushDraft(true);
+      if (!d) throw Object.assign(new Error("تعذّر حفظ الاستمارة قبل طلب الاعتماد — حاول ثانيةً"), { code: null });
+      await requestAiAccess({ draftId: d.id }, note);
+      toast({ title: "أُرسل طلبُ الاعتماد إلى المسؤول", description: "تستطيع الخروج والعودة — حين يعتمده يُفتح قسمُ Bionic AI في هذه المعاينة." });
+    } catch (e: any) {
+      toast({ title: "Bionic AI", description: e?.message ?? "تعذّر الطلب", variant: "destructive" });
+    } finally { refreshDraft(); }
+  };
+  const withdrawAi = async (id: number) => {
+    try { await withdrawAiAccess(id); toast({ title: "سُحب الطلب" }); }
+    catch (e: any) { toast({ title: "Bionic AI", description: e?.message ?? "تعذّر السحب", variant: "destructive" }); }
+    finally { refreshDraft(); }
+  };
+  const aiGapsText = aiOpen ? anyAssessmentGapsText(assessment, form.diagnosis) : null;
 
   const save = useMutation({
     mutationFn: async () => {
@@ -1045,6 +1111,12 @@ export function NewExamDialog({
 
   //  **الاستمارةُ تُفحَص قبل الإرسال بقاعدة الخادم نفسِها** — فلا يُفرَّغ إلزاميٌّ ولا تُكتب قيمةٌ غير صالحة.
   const submit = () => {
+    //  §4.hf (المراجعة) — **طلبُ Bionic AI معلَّقٌ أو معتمَد والقسمُ مغلق**: التوقيعُ الآن بالأولى يُسقطه ولا يُستعان به بعده لهذه المعاينة — يُسأل أوّلاً.
+    if (physioMode && !isEdit && !aiOpen && !aiLapseOkRef.current && (aiAccess?.verdict === "pending" || aiAccess?.verdict === "approved")) {
+      setAiLapseAsk(true);
+      return;
+    }
+    aiLapseOkRef.current = false;
     if (onSheetForm && sheetVals && sheetSource) {
       const chk = prepareSheetEdit(sheetSource, sheetVals);
       if (chk.missing.length) {
@@ -1098,6 +1170,38 @@ export function NewExamDialog({
 
   return (
     <>
+    <AlertDialog open={aiLapseAsk} onOpenChange={(o) => { if (!o) setAiLapseAsk(false); }}>
+      <AlertDialogContent dir="rtl" data-testid="dialog-exam-ai-lapse">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{aiAccess?.verdict === "approved" ? "طلبُ Bionic AI معتمَد" : "طلبُ Bionic AI بانتظار الاعتماد"}</AlertDialogTitle>
+          <AlertDialogDescription>
+            التوقيعُ الآن بلا Bionic AI يُسقط الطلب، ولا يُستعان به بعده لهذه المعاينة.
+            {aiAccess?.verdict === "approved" ? " اضغط «استعن بـ Bionic AI لكتابة الخطة العلاجية» أوّلاً ليُفتح القسم." : " تستطيع الخروج والعودة حين يعتمده المسؤول."}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter className="gap-2">
+          <AlertDialogCancel data-testid="button-exam-ai-lapse-back">رجوع</AlertDialogCancel>
+          <AlertDialogAction className="bg-red-700 hover:bg-red-800" data-testid="button-exam-ai-lapse-sign"
+            onClick={() => { setAiLapseAsk(false); aiLapseOkRef.current = true; submit(); }}>
+            وقّع بلا Bionic AI
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    <AlertDialog open={aiCloseAsk} onOpenChange={(o) => { if (!o) setAiCloseAsk(false); }}>
+      <AlertDialogContent dir="rtl" data-testid="dialog-exam-ai-close">
+        <AlertDialogHeader>
+          <AlertDialogTitle>إغلاقُ قسم Bionic AI</AlertDialogTitle>
+          <AlertDialogDescription>
+            ستُمحى أجوبةُ ورقة السلامة والتشخيصُ المكتوب فيها من المسوّدة (ما كتبتَه في الاستمارة أعلاه يبقى). وتوقّع المعاينةَ بلا Bionic AI.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter className="gap-2">
+          <AlertDialogCancel data-testid="button-exam-ai-close-back">رجوع</AlertDialogCancel>
+          <AlertDialogAction data-testid="button-exam-ai-close-confirm" onClick={closeAiSection}>أغلق القسم</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
     <AlertDialog open={crossPrompt !== null} onOpenChange={(o) => { if (!o) setCrossPrompt(null); }}>
       <AlertDialogContent dir="rtl" data-testid="dialog-cross-retire">
         <AlertDialogHeader>
@@ -1119,7 +1223,8 @@ export function NewExamDialog({
       </AlertDialogContent>
     </AlertDialog>
     <Dialog open={open} onOpenChange={(o) => { if (!o && rfStep !== null) finishRfStep(); else if (!o) closeWithDraft(); else onOpenChange(o); }}>
-      <DialogContent className={`${onSheetForm ? "sm:max-w-4xl overflow-x-hidden" : "sm:max-w-[620px]"} max-h-[92vh] overflow-y-auto`} dir="rtl">
+      {/*  §4.hf — عمودُ الشبكة لا يتّسع لأعرض محتوى (جدولُ الوظائف في الأولى كان يمدّه ٢١ نقطة على الهاتف فينزاح المحتوى). */}
+      <DialogContent className={`${onSheetForm ? "sm:max-w-4xl overflow-x-hidden grid-cols-[minmax(0,1fr)]" : "sm:max-w-[620px]"} max-h-[92vh] overflow-y-auto`} dir="rtl">
         {rfStep !== null ? (
           //  ══ **«أرسل للاعتماد» داخل المعاينة** — المعاينةُ حُفظت، والإجراءُ العاجل لا ينتظر؛ هنا الملاحظةُ والإرسال ══
           <>
@@ -1154,7 +1259,7 @@ export function NewExamDialog({
             <p className="text-sm text-muted-foreground text-right">{patientName}</p>
           )}
           {/*  §4.he — حالُ Bionic AI في رأس الاستمارة (الطويلة): ضغطةٌ تنزل إلى بطاقته. */}
-          {draftOn && draftState?.job && (
+          {draftOn && aiOpen && draftState?.job && (
             <button type="button" className="self-start inline-flex items-center gap-1 rounded-full border border-violet-300 bg-violet-50 px-2.5 py-0.5 text-xs text-violet-900"
               onClick={() => document.querySelector('[role="dialog"] [data-testid="draft-ai-card"]')?.scrollIntoView({ block: "start", behavior: "smooth" })}
               data-testid="exam-ai-status-chip">
@@ -1326,6 +1431,7 @@ export function NewExamDialog({
                 prefilled={v2Prefilled}
                 onRedFlagsBulkNo={(stillAccurate = true) => { redFlagsBulkNoRef.current = stillAccurate; }}
                 asked={askedKeys}
+                aiSeparate={aiOpen}
               />
             )
             : physioMode && <p className="text-sm text-muted-foreground" data-testid="exam-sheet-loading">جارٍ تحميل الاستمارة…</p>)}
@@ -1354,26 +1460,58 @@ export function NewExamDialog({
           ))}
         </div>
 
-        {/* ══ §4.he — Bionic AI داخل الاستمارة: بالزرّ وحده (الاستمارةُ عاديةٌ بدونه) ══ */}
-        {draftOn && isExamV2(assessment) && (
-          <div className="mt-3" data-testid="exam-draft-ai">
-            <DraftAiCard state={draftState} assessment={assessment as PhysioExamV2} busy={aiBusy || save.isPending} mayStart={Boolean(draftState?.canEdit || !draftState?.draft)}
-              onStart={() => void startAi()} onContinue={(a) => void continueAi(a)} onCancel={(id) => void cancelAi(id)} onJumpTo={jumpToField}
-              answers={aiAnswerDrafts} onAnswersChange={setAiAnswerDrafts} />
+        {/* ══ §4.hf — آخرُ الاستمارة: زرُّ Bionic AI وحده (والاستمارةُ فوقه بهيئتها القديمة بلا شيءٍ منه) ══ */}
+        {aiGateShown && (
+          <div className="mt-3" data-testid="exam-ai-gate">
+            <BionicAiGate access={aiAccess} opened={aiOpen} keepOpen={aiKeepOpen} onOpen={openAiSection} onRequest={requestAi} onWithdraw={withdrawAi}
+              busy={aiBusy || save.isPending} testIdPrefix="exam-ai-gate"
+              hint="يفتح تحته ما يحتاجه Bionic AI ليقيّم الحالة ويكتب الخطة: التشخيص وورقة السلامة والعلامات الحمراء — إلزاميةٌ حين تستعين به وحده." />
           </div>
         )}
-        {draftOn && isExamV2(assessment) && (
-          <div className="mt-3 flex flex-col gap-1" data-testid="exam-sign-outcome">
-            <p className="m-0 rounded-md bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs text-slate-800">
+        {aiOpen && (
+          <section dir="rtl" className="mt-3 rounded-xl border-2 border-violet-300 bg-white p-2 md:p-3 flex flex-col gap-3 min-w-0" data-testid="exam-ai-section">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-bold text-violet-900">Bionic AI — التشخيص وورقة السلامة</span>
+              {aiCanClose && (
+                <Button type="button" size="sm" variant="ghost" className="h-8 text-xs text-slate-700" onClick={() => setAiCloseAsk(true)} disabled={aiBusy || save.isPending}
+                  data-testid="button-exam-ai-close">إغلاق القسم — أوقّع بلا Bionic AI</Button>
+              )}
+            </div>
+            <p className="m-0 text-xs text-slate-600">ما كتبتَه في الاستمارة أعلاه يبقى كما هو ويُقرأ معه. وخاناتُ هذا القسم إلزاميةٌ قبل «حفظ وتوقيع» ما دام مفتوحاً.</p>
+            {!aiAllowed(aiAccess) && !aiKeepOpen && aiAccess && (
+              <p className="m-0 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900" data-testid="exam-ai-no-access">
+                لم يعد لك استعمالُ Bionic AI بلا اعتماد — اطلبه من الزرّ أعلاه، أو أغلق القسمَ ووقّع بلاه.
+              </p>
+            )}
+            <div className="rounded-lg border border-slate-300 bg-slate-50 p-2 md:p-3 min-w-0">
+              <ExamV2Form value={assessment as PhysioExamV2} onChange={(v) => { setAssessment(v); setAssessMissing([]); }}
+                diagnosis={form.diagnosis}
+                onDiagnosis={(v) => { setForm((p) => ({ ...p, diagnosis: v })); setRx((r) => ({ ...r, diseaseType: v })); setSheetMissing((m) => m.filter((k) => k !== "diagnosis")); }}
+                missing={[...assessMissing, ...(sheetMissing.includes("diagnosis") ? ["diagnosis"] : [])]} today={today} prefilled={v2Prefilled} testIdPrefix="pt-v2"
+                onRedFlagsBulkNo={(stillAccurate = true) => { redFlagsBulkNoRef.current = stillAccurate; }}
+                diagnosisStarter={sheetVals?.presentingComplaint ?? null} asked={askedKeys} />
+            </div>
+            {aiGapsText && (
+              <p className="m-0 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800" data-testid="exam-ai-gaps">إلزاميّ قبل الحفظ — {aiGapsText}.</p>
+            )}
+            <div data-testid="exam-draft-ai">
+              <DraftAiCard state={draftState} assessment={assessment as PhysioExamV2} busy={aiBusy || save.isPending}
+                mayStart={Boolean(draftState?.canEdit || !draftState?.draft) && aiAllowed(aiAccess)}
+                onStart={() => void startAi()} onContinue={(a) => void continueAi(a)} onCancel={(id) => void cancelAi(id)} onJumpTo={jumpToField}
+                answers={aiAnswerDrafts} onAnswersChange={setAiAnswerDrafts} />
+            </div>
+            <p className="m-0 rounded-md bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs text-slate-800" data-testid="exam-sign-outcome">
               <b>«حفظ وتوقيع»:</b> {signOutcomeLine(draftState, redFlagsOf(assessment).length > 0)}
             </p>
-            <span className="text-[11px] text-slate-500" data-testid="exam-draft-save-state" data-kind={saveState.kind}>
-              {saveState.kind === "saving" ? "يحفظ المسوّدة…"
-                : saveState.kind === "saved" ? `حُفظت مسوّدةً تلقائياً ${formatTimeIraq(saveState.at!)} — تستطيع الخروج والعودة`
-                  : saveState.kind === "error" ? `لم تُحفظ المسوّدة: ${saveState.error}`
-                    : draftRef.current ? "محفوظةٌ مسوّدة — تستطيع الخروج والعودة" : "تُحفظ مسوّدةً تلقائياً حين تبدأ الكتابة"}
-            </span>
-          </div>
+          </section>
+        )}
+        {draftOn && physioMode && !isEdit && (
+          <span className="mt-2 block text-[11px] text-slate-500" data-testid="exam-draft-save-state" data-kind={saveState.kind}>
+            {saveState.kind === "saving" ? "يحفظ المسوّدة…"
+              : saveState.kind === "saved" ? `حُفظت مسوّدةً تلقائياً ${formatTimeIraq(saveState.at!)} — تستطيع الخروج والعودة`
+                : saveState.kind === "error" ? `لم تُحفظ المسوّدة: ${saveState.error}`
+                  : draftRef.current ? "محفوظةٌ مسوّدة — تستطيع الخروج والعودة" : "تُحفظ مسوّدةً تلقائياً حين تبدأ الكتابة"}
+          </span>
         )}
 
         <DialogFooter className="gap-2 mt-4">

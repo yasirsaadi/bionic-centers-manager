@@ -148,6 +148,9 @@ async function main() {
                   ($3, 'pc-spec', 'x', 'مصطفى', 'physio_specialist', $5, $6::jsonb, true, false),
                   ($4, 'pc-tech', 'x', 'علي', 'physio_technician', $5, $6::jsonb, true, false)`,
     [ADMIN, SUP, SPEC, TECH, B1, JSON.stringify([B1])]);
+  //  §4.hf — «اقترح خطّة» نداءٌ لـ Bionic AI: للمسؤول وحامل «استخدام Bionic AI بلا اعتماد» وحدهما. الحزمةُ تختبر الاقتراحَ لا الإذن، فأخصائيُّها
+  //  ومشرفُها يحملونه؛ وردُّ مَن لا يحمله في `test:physio-ai-access`.
+  await q(`UPDATE system_users SET can_use_bionic_ai = true WHERE id = ANY($1::int[])`, [[SUP, SPEC]]);
   await q(`UPDATE physio_protocols SET updated_by = $2, total_sessions = 30, sessions_per_week = 3, duration_weeks = 10 WHERE code = $1`, [LBP, SUP]);
   await q(`UPDATE physio_protocol_phases SET session_from = 1, session_to = 10 WHERE position = 1 AND protocol_id = $1`, [l0.id]);
   await q(MIGRATION_SQL);

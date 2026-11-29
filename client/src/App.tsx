@@ -161,6 +161,7 @@ function Router() {
     canViewPayments: boolean;
     canViewReports: boolean;
     canViewTodaySummary: boolean;
+    canUseBionicAi: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -212,6 +213,7 @@ function Router() {
       canViewPayments: Boolean(raw.isAdmin) || Boolean(raw.permissions?.canViewPayments),
       canViewReports: Boolean(raw.isAdmin) || Boolean(raw.permissions?.canViewReports),
       canViewTodaySummary: Boolean(raw.isAdmin) || Boolean(raw.permissions?.canViewTodaySummary),
+      canUseBionicAi: Boolean(raw.isAdmin) || Boolean(raw.permissions?.canUseBionicAi),
     };
     const prevPermSnapshot = prevPermSnapshotRef.current;
     //  لا مقارنةَ عند أوّل تحليلٍ ناجح (لا سابقةَ ذات معنى) — الإبطالُ
@@ -248,6 +250,11 @@ function Router() {
         || prevPermSnapshot.canViewPayments !== nextPermSnapshot.canViewPayments
         || prevPermSnapshot.isAdmin !== nextPermSnapshot.isAdmin) {
         queryClient.invalidateQueries({ queryKey: ["/api/reports/today-summary"] });
+      }
+      //  §4.hf — «استخدام Bionic AI بلا اعتماد» تبدّل ⟵ حكمُ الزرّ في المسوّدة وبطاقة المعاينة يُعاد جلبُه.
+      if (prevPermSnapshot.canUseBionicAi !== nextPermSnapshot.canUseBionicAi || prevPermSnapshot.isAdmin !== nextPermSnapshot.isAdmin) {
+        queryClient.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string"
+          && (/\/exam-draft$|\/opus-job$|^\/api\/physio\/ai-access/).test(q.queryKey[0] as string) });
       }
       if (reportsViewChanged) {
         queryClient.invalidateQueries({ queryKey: ["/api/reports/detailed"] });

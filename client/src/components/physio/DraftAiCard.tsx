@@ -100,7 +100,7 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
     return (
       <section dir="rtl" className="rounded-xl border border-violet-200 bg-violet-50/50 p-3 flex flex-col gap-2 min-w-0" data-testid="draft-ai-card" data-state="idle">
         <p className="m-0 text-xs text-violet-950">
-          <b>اختياري:</b> يقرأ Bionic AI ما كتبتَه (التشخيص وورقة السلامة والعلامات الحمراء)، ويسألك هنا عمّا يحتاجه، ثمّ يقترح خطّةً — تُرسَل للاعتماد بعد «حفظ وتوقيع».
+          يقرأ Bionic AI الاستمارةَ كلَّها وما كتبتَه أعلاه (التشخيص وورقة السلامة والعلامات الحمراء)، ويسألك هنا عمّا يحتاجه، ثمّ يقترح خطّةً — تُرسَل للاعتماد بعد «حفظ وتوقيع».
         </p>
         {startButton(AI_FORM_BUTTON_LABEL)}
       </section>

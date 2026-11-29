@@ -38,7 +38,9 @@ export interface OpusJobResponse { job: OpusJobView | null; planStatus: string |
   /** لماذا لا يُشغَّل الآن (يردّه الخادم ٤٠٩) — يُقال مكانَ الزرّ. */
   runBlocked?: { code: string; reason: string } | null;
   /** ملاحظةُ اعتماد العلامة الحمراء على هذه المعاينة — قيدٌ يقرؤه Opus أوّلاً. */
-  approvalNote?: string | null }
+  approvalNote?: string | null;
+  /** §4.hf — حكمُ السائل على Bionic AI لهذه المعاينة. */
+  aiAccess?: import("@/lib/ai_access").AiAccess }
 
 export interface OpusReview { verdict: "pass" | "revise"; summaryAr: string; issues: Issue[]; checked: string[]; round: number }
 export interface OpusAudit { verdict: "pass" | "concerns"; summaryAr: string; issues: Issue[]; round: number;

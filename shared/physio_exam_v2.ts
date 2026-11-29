@@ -17,7 +17,7 @@
 // هذا الملفُّ **المصدرُ الواحد**: الخادمُ يفحص به قبل أيّ كتابة، والشاشةُ تعرض به وتفحص قبل الإرسال، و«اقترح خطّة» يقرأ نصَّه الإنجليزي.
 import { otherGroupTextConflicts, TEXT_SAFETY_KEYS } from "./physio_exam_text_safety";
 import {
-  PT_FORM_CODE, PT_FORM_CODE_V2, PT_SENSATION, assessmentAsEnglishText, assessmentGaps, assessmentGapsText, assessmentSummaryAr,
+  PT_FORM_CODE, PT_FORM_CODE_V2, PT_FORM_VERSION, PT_SENSATION, assessmentAsEnglishText, assessmentGaps, assessmentGapsText, assessmentSummaryAr,
   emptyInitialAssessment, parseInitialAssessment, sensationNeedsRegions, optLabel, type Opt, type PhysioInitialAssessment,
 } from "./physio_initial_assessment";
 import { arDigits } from "./physio_exercises";
@@ -47,6 +47,8 @@ export interface PhysioExamV2 extends PhysioInitialAssessment {
   fieldSources?: Record<string, ExamFieldSource>;
   /** §4.hd (المراجعة) — **ما أكّده الفاحصُ من تنبيهات النصّ الحرّ** (`textSafetyHitsOf`): مفاتيحُ ورقة السلامة التي قال فيها «الورقةُ صحيحة رغم ما في النصّ». للثالثة وحدها. */
   textSafetyAck?: string[];
+  /** §4.hf — **كُتبت بالاستمارة الأولى ثمّ فُتح قسمُ Bionic AI فوقها**: أقسامُ الأولى كاملةٌ فيها («لا ينطبق» والألمُ وتاريخُ العملية) فتُعرض كلُّها. للثالثة وحدها. */
+  carriesV1?: boolean;
 }
 export interface ExamFieldSource { by: number | null; byName: string | null; jobId: number; round: number; version: number; at: string }
 
@@ -1159,6 +1161,48 @@ export function emptyExamV3(): PhysioExamV2 {
   return { ...emptyExamV2(), version: PT_FORM_VERSION_V3 };
 }
 
+/**
+ * **«استعن بـ Bionic AI»: الأولى تصير الثالثة** (§4.hf) — كلُّ ما كتبه الفاحصُ في الاستمارة الأولى يبقى (الأولى تغلب حيث تتداخل الأسماء)،
+ * وفوقها ورقةُ السلامة فارغةً يملؤها في قسم Bionic AI. والثانيةُ/الثالثةُ تُعاد كما هي.
+ */
+export function upgradeV1ToV3(a: unknown): PhysioExamV2 {
+  if (isExamV2(a)) return a;
+  const v1 = a && typeof a === "object" && !Array.isArray(a) ? (a as Record<string, any>) : {};
+  //  مراجعةُ المرحلة — **ما كتبه الفاحصُ في الأولى يملأ ما يقابله في ورقة السلامة** (ولا يُكتب مرّتين فيتناقض): تاريخُ العملية ⟵ «عملية: نعم» وتاريخُها،
+  //  وأسوأُ الألم ⟵ الأسوأُ في الأسبوع الماضي. ما يُملأ يؤكّده الفاحص (`V1_CARRIED_CORE_KEYS` تعلّمه الشاشةُ «من الاستمارة»)، والتناقضُ يردّه `parseExamV2`.
+  const core: Record<string, any> = { ...emptyExamV3().core };
+  const sd = typeof v1.surgeryDate === "string" ? v1.surgeryDate.slice(0, 10) : "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(sd)) { core.surgery = "yes"; core.surgeryDate = sd; }
+  if (Number.isInteger(v1.painWorst) && v1.painWorst >= 0 && v1.painWorst <= 10) core.painWorstWeek = v1.painWorst;
+  return { ...emptyExamV3(), ...v1, form: PT_FORM_CODE_V2, version: PT_FORM_VERSION_V3,
+    core, module: {}, redFlags: {}, carriesV1: true } as PhysioExamV2;
+}
+/** خاناتُ النواة التي تملؤها الأولى عند فتح قسم Bionic AI (`upgradeV1ToV3`). */
+export const V1_CARRIED_CORE_KEYS = ["surgery", "surgeryDate", "painWorstWeek"] as const;
+/** **تناقضُ الأولى وورقة السلامة** في الثالثة التي تحملها — تاريخُ العملية في الأولى و«لا عملية» أو تاريخٌ آخر في الورقة. */
+export function v1CarriedConflict(v1SurgeryDate: string | null | undefined, core: Record<string, any>): { field: string; error: string } | null {
+  const sd = typeof v1SurgeryDate === "string" ? v1SurgeryDate.slice(0, 10) : "";
+  if (!sd) return null;
+  if (core.surgery === "no") return { field: "core.surgery", error: "تاريخُ العملية مكتوبٌ في الاستمارة أعلاه — اختر «نعم» للعملية، أو امسح التاريخ هناك" };
+  if (core.surgery === "yes" && typeof core.surgeryDate === "string" && core.surgeryDate && core.surgeryDate !== sd) {
+    return { field: "core.surgeryDate", error: "تاريخُ العملية في ورقة السلامة يخالف ما في الاستمارة أعلاه — وحّدهما" };
+  }
+  return null;
+}
+/** أقسامُ التقييم الأوّليّ التي **لا** تُعرض لمعاينةٍ مخزَّنة (§4.hf): الأولى والثالثةُ التي تحمل الأولى كاملةً ⟵ لا شيء؛ والثانيةُ والثالثةُ القديمة ⟵ ما في النواة. */
+export function initialHideFor(a: unknown): ("na" | "onset" | "surgery" | "painScale" | "sensation")[] {
+  if (!isExamV2(a)) return [];
+  return a.carriesV1 === true ? [] : ["na", "onset", "surgery", "painScale", "sensation"];
+}
+/** **ما يُرسَل حين يُغلق قسمُ Bionic AI قبل أيّ وظيفة** — الأولى بخاناتها وحدها (بلا ورقة السلامة). */
+export function pickV1(a: unknown): PhysioInitialAssessment {
+  const src = a && typeof a === "object" && !Array.isArray(a) ? (a as Record<string, any>) : {};
+  const base = emptyInitialAssessment() as unknown as Record<string, any>;
+  const out: Record<string, any> = {};
+  for (const k of Object.keys(base)) out[k] = k in src ? src[k] : base[k];
+  return { ...out, form: PT_FORM_CODE, version: PT_FORM_VERSION } as unknown as PhysioInitialAssessment;
+}
+
 export type ExamV2Parse =
   | { ok: true; value: PhysioExamV2; missing: string[] }
   | { ok: false; error: string; missing: string[] };
@@ -1176,7 +1220,11 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
   const ruleset = examRuleset(r);
   const coreFields = coreFieldsFor(ruleset);
   //  أقسامُ الأولى المُعادة بقاعدتها نفسِها — والمخفيُّ منها هنا لا يُخزَّن (الألمُ والعمليةُ في النواة، و«لا ينطبق» لا مكانَ له في الإلزام).
-  const v1 = parseInitialAssessment({ ...r, form: PT_FORM_CODE, sectionANa: false, painBest: null, painWorst: null, surgeryDate: null }, { today: opts.today });
+  //  §4.hf — **والثالثةُ تحمل الأولى كاملةً**: صارت المعاينةُ تُكتب بالأولى ثمّ يُفتح قسمُ Bionic AI فوقها، فلا يُمحى ما كتبه الفاحصُ فيها
+  //  («لا ينطبق» والألمُ في أفضله وأسوئه وتاريخُ العملية). والثانيةُ كما كانت.
+  const keepV1 = ruleset === "v3";
+  const v1 = parseInitialAssessment(keepV1 ? { ...r, form: PT_FORM_CODE } : { ...r, form: PT_FORM_CODE, sectionANa: false, painBest: null, painWorst: null, surgeryDate: null },
+    { today: opts.today });
   if (!v1.ok) return { ok: false, error: v1.error, missing: v1.missing };
 
   const rawCore = r.core && typeof r.core === "object" && !Array.isArray(r.core) ? r.core : {};
@@ -1201,6 +1249,11 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
   if (typeof core.painNow === "number" && typeof core.painWorstWeek === "number" && core.painNow > core.painWorstWeek) {
     return bad("core.painNow", "الألمُ الآن لا يزيد على الأسوأ في الأسبوع الماضي");
   }
+  //  §4.hf (المراجعة) — الثالثةُ فوق الأولى: لا يتناقض ما كُتب في الاثنتين (البوّاباتُ الحتمية تقرأ الورقةَ وحدها).
+  if (keepV1 && r.carriesV1 === true) {
+    const clash = v1CarriedConflict(v1.value.surgeryDate, core);
+    if (clash) return bad(clash.field, clash.error);
+  }
   //  §4.hd (المراجعة) — **«غير ذلك» لا تصحّ والتشخيصُ يذكر حالةً من المكتبة**: تأكيدُها يُسقط موانعَ تلك الحالة كلَّها (الورك والكفّة والعرقوب والجلطة…).
   if (ruleset === "v3" && core.group === V3_OTHER_GROUP && opts.diagnosis !== undefined) {
     const named = otherGroupTextConflicts([typeof opts.diagnosis === "string" ? opts.diagnosis : null]);
@@ -1222,8 +1275,8 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
     ? Array.from(new Set((r.textSafetyAck as unknown[]).filter((k): k is string => typeof k === "string" && TEXT_SAFETY_KEYS.includes(k)))) : [];
   const value: PhysioExamV2 = {
     ...v1.value, form: PT_FORM_CODE_V2, version: ruleset === "v3" ? PT_FORM_VERSION_V3 : PT_FORM_VERSION_V2,
-    sectionANa: false, painBest: null, painWorst: null, surgeryDate: null,
-    core, module, redFlags, ...(ack.length ? { textSafetyAck: ack } : {}),
+    ...(keepV1 ? {} : { sectionANa: false, painBest: null, painWorst: null, surgeryDate: null }),
+    core, module, redFlags, ...(ack.length ? { textSafetyAck: ack } : {}), ...(keepV1 && r.carriesV1 === true ? { carriesV1: true } : {}),
   };
   return { ok: true, value, missing: examV2Missing(value, opts.diagnosis) };
 }

@@ -21,6 +21,8 @@ export interface DraftState {
   canEdit: boolean; canDiscard: boolean; canCancelJob: boolean;
   /** الحدُّ الشهريّ بلغ (لغير المسؤول) — الزرُّ معطَّلٌ بسببه. */
   costCap: { code: string; reason: string } | null;
+  /** §4.hf — حكمُ السائل على Bionic AI لهذه المسوّدة (مباشرةً، أو باعتماد، أو يطلبه، أو ينتظر، أو رُفض). */
+  aiAccess?: import("@/lib/ai_access").AiAccess;
 }
 export const draftKey = (patientId: number) => [`/api/physio/patients/${patientId}/exam-draft`];
 export const OPEN_DRAFTS_KEY = ["/api/physio/exam-drafts/open"];
@@ -36,7 +38,8 @@ export async function draftFetch<T = any>(url: string, method: "GET" | "POST" | 
 }
 
 /** نصُّ الزرّ داخل الاستمارة — بحرف المالك. */
-export const AI_FORM_BUTTON_LABEL = "استعن بـ Bionic AI للمعاينة والخطّة";
+/** §4.hf — زرُّ البدء داخل قسم Bionic AI (بعد فتحه بزرّ آخر الاستمارة). */
+export const AI_FORM_BUTTON_LABEL = "ابدأ: يقيّم Bionic AI الحالة ويكتب الخطة";
 export const AI_ASSISTED_LABEL = "بمساعدة Bionic AI";
 export const AI_NOT_USED_LABEL = "لم يستخدم المساعد الذكي";
 

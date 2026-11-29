@@ -41,6 +41,8 @@ interface UserPermissions {
   canBackdateVisits: boolean;
   /** «ملخص مرضى اليوم» (§4.gy) — مفتاحٌ يشعله المالكُ لموظّفٍ بعينه. */
   canViewTodaySummary: boolean;
+  /** «استخدام Bionic AI بلا اعتماد» (ترحيل ٢٠٤، §4.hf) — والمسؤولُ بسلطته. */
+  canUseBionicAi: boolean;
   canRequestReserveWithdrawal: boolean;
   canRequestRefund: boolean;
 }
@@ -73,6 +75,7 @@ const defaultAdminPermissions: UserPermissions = {
   canDryNeedle: false,
   canBackdateVisits: true,
   canViewTodaySummary: true,
+  canUseBionicAi: true,
   canRequestReserveWithdrawal: false,
   canRequestRefund: false,
 };
@@ -105,6 +108,7 @@ const defaultBranchPermissions: UserPermissions = {
   canDryNeedle: false,
   canBackdateVisits: false,
   canViewTodaySummary: false,
+  canUseBionicAi: false,
   canRequestReserveWithdrawal: false,
   canRequestRefund: false,
 };
@@ -141,6 +145,7 @@ export function usePermissions(): UserPermissions {
       canDryNeedle: false,
       canBackdateVisits: false,
       canViewTodaySummary: false,
+      canUseBionicAi: false,
       canRequestReserveWithdrawal: false,
       canRequestRefund: false,
     };
@@ -176,6 +181,7 @@ export function usePermissions(): UserPermissions {
       canDryNeedle: perms.canDryNeedle ?? false,
       canBackdateVisits: perms.canBackdateVisits ?? false,
       canViewTodaySummary: perms.canViewTodaySummary ?? false,
+      canUseBionicAi: perms.canUseBionicAi ?? false,
       canRequestReserveWithdrawal: perms.canRequestReserveWithdrawal ?? false,
       canRequestRefund: perms.canRequestRefund ?? false,
     };

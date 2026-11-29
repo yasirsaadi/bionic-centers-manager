@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ClipboardList } from "lucide-react";
 import { InitialAssessmentSheet } from "@/components/physio/InitialAssessmentSheet";
 import { assessmentPlanLabels, readStoredAssessment, type Lang, type PhysioInitialAssessment } from "@shared/physio_initial_assessment";
-import { anyAssessmentSummaryAr, assessmentPainWorst, isExamV2 } from "@shared/physio_exam_v2";
+import { anyAssessmentSummaryAr, assessmentPainWorst, initialHideFor, isExamV2 } from "@shared/physio_exam_v2";
 import { ExamV2Form } from "@/components/physio/ExamV2Form";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { formatDateIraq } from "@/lib/utils";
@@ -65,7 +65,7 @@ export function LatestAssessmentBox({ patientId, lang = "ar", compact = false }:
         <div className="pt-1 space-y-2" data-testid="latest-assessment-full">
           {isExamV2(latest.assessment) && <ExamV2Form value={latest.assessment} diagnosis={latest.diagnosis ?? ""} today={baghdadTodayYmd()} testIdPrefix="la-v2" />}
           <InitialAssessmentSheet value={latest.assessment} lang={lang} onset={latest.assessment.onsetAtSigning} testIdPrefix="la-pt"
-            hide={isExamV2(latest.assessment) ? ["na", "onset", "surgery", "painScale", "sensation"] : []} />
+            hide={initialHideFor(latest.assessment)} />
         </div>
       )}
     </div>

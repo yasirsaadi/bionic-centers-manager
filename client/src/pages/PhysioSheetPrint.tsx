@@ -330,7 +330,9 @@ function AssessmentPrint({ a, examiner, signedAt }: { a: PhysioInitialAssessment
   const onset = a.onsetAtSigning === "congenital" ? "Since birth" : a.onsetAtSigning === "unknown" ? "Unknown" : a.onsetAtSigning;
   return (
     <div className="pa" dir="ltr" data-testid="psp-assessment">
-      <div className="pa-title">{L("formTitle")} <span className="pa-sub">{isExamV2(a) ? assessmentFormLabel(a) : `${PT_FORM_CODE} · v${PT_FORM_VERSION}`} — {examiner}{signedAt ? ` — ${formatDateIraq(signedAt)} ${formatTimeIraq(signedAt)}` : ""}</span></div>
+      <div className="pa-title">{L("formTitle")} <span className="pa-sub">{isExamV2(a) ? assessmentFormLabel(a) : `${PT_FORM_CODE} · v${PT_FORM_VERSION}`} — {examiner}{signedAt ? ` — ${formatDateIraq(signedAt)} ${formatTimeIraq(signedAt)}` : ""}</span>
+        {/*  §4.hf — والأولى بلا Bionic AI تحمل وسمَها «لم يستخدم المساعد الذكي» (والثانيةُ/الثالثةُ وسمُها في صفحة ورقة السلامة). */}
+        {!isExamV2(a) && <AiAssistedBadge assessment={a} print className="ms-2 align-middle" testId="psp-ai-tag-v1" />}</div>
       <table className="pa-t"><tbody>
         <tr><th colSpan={2}>{L("sectionA")} <span className="pa-tick">{a.sectionANa ? "☑" : "☐"} {L("na")}</span></th></tr>
         <tr><td className="k">{L("investigations")}</td><td>{many(PT_INVESTIGATIONS, a.investigations)}</td></tr>

@@ -1,9 +1,8 @@
 // **التقييمُ الأوّليّ للعلاج الطبيعي في بابَي المعاينة** (§4.da، ثمّ §4.gz) — يُفحَص قبل أيّ كتابة كالاستمارة.
 //
-//   • التوقيعُ (POST): **كلُّ معاينة علاجٍ طبيعيّ جديدة على الاستمارة الثانية `BC-PT-02`، وإلزامية** (قرارُ المالك ٢٠٢٦-١١-٢٧، §4.gz —
-//     ينقض «لا خانةَ إلزامية» ٢٠٢٦-١٠-١٠ للجديد وحده). قيمةٌ غيرُ صالحة ⟵ ٤٠٠ `assessment_invalid` يسمّي الخانة؛ وإلزاميٌّ ناقص
-//     (أو استمارةٌ أولى، أو بلا استمارة — عميلٌ قديم) ⟵ ٤٠٠ `assessment_incomplete` بقائمة الناقص ومعها أسماؤه بالعربية.
-//     وغيرُ العلاج الطبيعي لا يُقرأ فيه تقييم.
+//   • التوقيعُ (POST): **§4.hf (قرارُ المالك ٢٠٢٦-١١-٢٩)** — بلا Bionic AI ⟵ الاستمارةُ الأولى `BC-PT-01` بلا إلزام كما كانت قبل ٢٠٢٦-١١-٢٧
+//     (§4.da)؛ ومع Bionic AI ⟵ الثالثةُ (`BC-PT-02` بـ`version: 3`) بإلزامها كاملاً (§4.gz · §4.hd): قيمةٌ غيرُ صالحة ⟵ ٤٠٠ `assessment_invalid`
+//     يسمّي الخانة؛ وإلزاميٌّ ناقص ⟵ ٤٠٠ `assessment_incomplete` بقائمة الناقص ومعها أسماؤه بالعربية. وغيرُ العلاج الطبيعي لا يُقرأ فيه تقييم.
 //   • التنقيح (PATCH): الغيابُ = «لم يُلمَس» فيبقى المخزَّن. **ومعاينةٌ قديمة (`BC-PT-01` أو بلا تقييم) تُنقَّح كما كانت** — بالأولى
 //     بلا إلزام، ومعاينةٌ بلا تقييم تبقى بلا تقييم ما دام فارغاً؛ ومَن أرسل الثانيةَ عليها رقّاها فتُفحَص بإلزامها. والمعاينةُ على الثانية
 //     تُنقَّح بالثانية كاملةً وحدها — لا تعود إلى الأولى. وتبديلُ اختصاصها عن العلاج الطبيعي يمحو التقييمَ من الصفّ الحيّ (يبقى في النسخة المؤرشفة).
@@ -11,7 +10,7 @@
 //     **والثانيةُ المخزَّنة حين لا يُرسَل تقييمٌ تُفحَص مع التشخيص الجديد** — التنقيحُ يكتب التشخيصَ كما وصل، فلا يُمحى إلزاميٌّ من بابٍ جانبيّ.
 import { assessmentHasContent, parseInitialAssessment } from "@shared/physio_initial_assessment";
 import {
-  emptyExamV3, examRuleset, examV2Missing, examV2MissingLabel, examV2MissingText, isExamV2, parseExamV2, PT_FORM_CODE_V2, PT_FORM_VERSION_V2,
+  examRuleset, examV2Missing, examV2MissingLabel, examV2MissingText, isExamV2, parseExamV2, PT_FORM_CODE_V2, PT_FORM_VERSION_V2,
   PT_FORM_VERSION_V3, type ExamFieldSource,
 } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
@@ -41,17 +40,17 @@ function parseV2(raw: unknown, diagnosis: unknown): AssessmentPrep {
   return { ok: true, value: r.value as unknown as Record<string, any> };
 }
 
-/** التوقيع: كلُّ معاينة علاجٍ طبيعيّ تحمل الثانيةَ كاملةً؛ و`null` لغير العلاج الطبيعي. */
+/**
+ * التوقيع — **§4.hf (قرارُ المالك ٢٠٢٦-١١-٢٩ «أ»)**: معاينةُ العلاج الطبيعي بلا Bionic AI تعود إلى الاستمارة الأولى `BC-PT-01` بلا خانةٍ إلزامية
+ * (الناقصُ تنبيهٌ في الشاشة كما في §4.da)، والغيابُ ⟵ بلا تقييم كما كان. **ومع Bionic AI** (قسمُه فُتح في الاستمارة) تصل الثالثةَ (أو الثانيةَ من صفحةٍ قديمة)
+ * فتُفحص كاملةً بإلزامها وبورقة سلامتها — لا يتغيّر فيها حرف. و`null` لغير العلاج الطبيعي.
+ */
 export function prepareAssessmentForCreate(caseType: unknown, body: any): AssessmentPrep {
   if (caseType !== "physiotherapy") return { ok: true, value: null };
   const raw = body?.assessment;
-  //  بلا استمارة أو بالأولى ⟵ يُفحَص كأنه الثانيةُ فارغة: الناقصُ كلُّه يُسمّى، فيعرف العميلُ القديم ما يُطلب.
-  //  §4.hd — والفارغُ يُفحص بالإصدار الثالث (التشخيصُ وورقةُ السلامة والعلاماتُ الأربعون)، والثانيةُ الكاملة تُقبل كما كانت (صفحةٌ قديمة مفتوحة).
-  if (!isExamV2(raw)) {
-    const r = parseV2(emptyExamV3(), body?.diagnosis);
-    return r.ok ? r : { ...r, error: `${r.error} — استمارةُ المعاينة الجديدة ${PT_FORM_CODE_V2} (أعد تحميل الصفحة إن كانت الشاشةُ قديمة)` };
-  }
-  return parseV2(raw, body?.diagnosis);
+  if (isExamV2(raw)) return parseV2(raw, body?.diagnosis);
+  if (raw === undefined || raw === null) return { ok: true, value: null };
+  return parseV1(raw);
 }
 
 /** ما ينقص الثانيةَ المخزَّنة مع التشخيص الذي سيُكتب — بصيغة ردّ التوقيع. */
@@ -104,7 +103,10 @@ export function prepareAssessmentForRevise(caseType: unknown, body: any, existin
   }
   //  معاينةٌ قديمة بلا تقييم واستمارةٌ فارغة ⟵ تبقى بلا تقييم؛ وإلّا تُفحَص بالأولى بلا إلزام، كما كانت.
   if (!existing && !assessmentHasContent(raw)) return { ok: true, value: undefined };
-  return parseV1(raw);
+  //  §4.hf — ووسمُ «لم يستخدم المساعد الذكي» على الأولى يبقى كما خُتم (لا يكتبه العميل).
+  const r = parseV1(raw);
+  const tag = examAiAssisted(existing);
+  return r.ok && r.value && tag !== null ? { ok: true, value: { ...r.value, aiAssisted: tag } } : r;
 }
 
 /**

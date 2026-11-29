@@ -4,7 +4,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { examAgentGate } from "../physio_exam_reviews/store";
-import { newestV2ExamId } from "./context";
+import { newestAgentExamId, newestPhysioExamId } from "./context";
 import {
   activeJobOfPatient, cancelActiveJobsTx, enqueueTx, lockPatientAgent, markStaleOpusPlansTx, signalJob, SYSTEM_ACTOR, type Actor, type JobRecord,
 } from "./store";
@@ -16,17 +16,25 @@ export function setWorkerNudge(fn: () => void): void { nudge = fn; }
 
 export async function reconcilePatientJobs(tx: any, patientId: number, actor: Actor, trigger: JobTrigger):
   Promise<{ enqueued: JobRecord | null; skipped?: { code: string; reason: string } }> {
-  const newest = await newestV2ExamId(tx, patientId);
+  const newest = await newestAgentExamId(tx, patientId);
   //  §4.hb — اقتراحُ «تعديل» منتظرٌ على معاينةٍ لم تعد الأحدث يقدُم الآن (لا عند محاولة حفظه) — فلا يبقى في شارة المعتمِد.
   const { markProposalsStaleTx } = await import("./versions");
   if (newest !== null) {
     await cancelActiveJobsTx(tx, { patientId, exceptExamId: newest, reason: "superseded_by_newer_exam", actor });
     await markStaleOpusPlansTx(tx, { patientId, exceptExamId: newest, reason: "superseded_by_newer_exam", actor });
     await markProposalsStaleTx(tx, { patientIds: [patientId], exceptExamId: newest, reason: "superseded_by_newer_exam", actor });
+  } else if ((await newestPhysioExamId(tx, patientId)) !== null) {
+    //  §4.hf — أحدثُ معاينةٍ حيّة وُقّعت بلا Bionic AI (الاستمارةُ الأولى): ما على ما قبلها يُلغى وخططُه المنتظرة واقتراحاتُه تقدُم.
+    //  مراجعةُ المرحلة — **وظائفُ المعاينات وحدها** (`examOnly`): ما يكتبه Bionic AI في الاستمارة المفتوحة لا يخصّ معاينةً موقّعة، فلا يُلغيه تصحيحُ حرفٍ فيها.
+    await cancelActiveJobsTx(tx, { patientId, reason: "superseded_by_newer_exam", actor, examOnly: true });
+    await markStaleOpusPlansTx(tx, { patientId, reason: "superseded_by_newer_exam", actor });
+    await markProposalsStaleTx(tx, { patientIds: [patientId], reason: "superseded_by_newer_exam", actor });
   } else {
-    await cancelActiveJobsTx(tx, { patientId, reason: "exam_cancelled", actor });
+    await cancelActiveJobsTx(tx, { patientId, reason: "exam_cancelled", actor, examOnly: true });
     await markProposalsStaleTx(tx, { patientIds: [patientId], reason: "exam_cancelled", actor });
   }
+  //  مراجعةُ المرحلة — طلبُ اعتمادٍ على معاينةٍ لم تعد ما يكتب عليه Bionic AI يسقط (لا يبقى في طابور المسؤول ولا يُعتمد بلا أثر).
+  await (await import("../physio_ai_access/store")).lapseStaleExamRequestsTx(tx, patientId, newest);
   const active = await activeJobOfPatient(tx, patientId);
   if (active && newest !== null && active.examId === newest) {
     const gate = await examAgentGate(newest, tx);
@@ -72,6 +80,8 @@ export async function onExamRevised(examId: number, patientId: number, actor: Ac
  *  ثمّ المصالحة — فقد تصير المعاينةُ السابقة أحدثَ. يعيد الوظيفةَ الجديدة إن وُضعت (يُنبَّه العاملُ بعد الالتزام). */
 export async function onExamCancelledTx(tx: any, examId: number, patientId: number, actor: Actor): Promise<JobRecord | null> {
   await lockPatientAgent(tx, patientId);
+  //  §4.hf — طلبُ استعمال Bionic AI المعلَّق على المعاينة (أو على مسوّدةٍ وُقّعت فيها) يسقط.
+  await (await import("../physio_ai_access/store")).lapsePendingAiAccessTx(tx, { examId }, "exam_cancelled");
   await cancelActiveJobsTx(tx, { patientId, examId, reason: "exam_cancelled", actor });
   await markStaleOpusPlansTx(tx, { patientId, examId, reason: "exam_cancelled", actor });
   await (await import("./versions")).markProposalsStaleTx(tx, { patientIds: [patientId], examId, reason: "exam_cancelled", actor });
@@ -85,6 +95,8 @@ export async function onPatientGoneTx(tx: any, patientId: number, reason: "patie
   await lockPatientAgent(tx, patientId);
   //  §4.he — ومسوّدةُ المعاينة المفتوحة تُغلق مع السلّة (الاستعادةُ لا تُحييها — يبدأ الفاحصُ من جديد). والدمجُ يغلق مسوّدةَ المصدر وحده (`mergePatients`).
   if (reason === "patient_deleted") await (await import("../physio_exam_drafts/store")).closeOpenDraftsTx(tx, patientId, "patient_deleted", actor);
+  //  §4.hf — وطلباتُ استعمال Bionic AI المعلَّقة للمريض تسقط (السلّةُ والدمج — للملفّين في الدمج).
+  await (await import("../physio_ai_access/store")).lapsePendingAiAccessTx(tx, { patientId }, reason);
   await cancelActiveJobsTx(tx, { patientId, reason, actor, hard: reason === "patient_merged", includeEval: true });
   await markStaleOpusPlansTx(tx, { patientId, reason, actor });
   //  §4.hb — واقتراحُ Opus المنتظر على خطّته المعتمَدة يقدُم (فالاستعادةُ من السلّة لا تُحييه).
@@ -107,8 +119,9 @@ export async function reconcilerScan(limit = 20): Promise<number> {
       JOIN patients p ON p.id = me.patient_id AND p.deleted_at IS NULL
      WHERE me.case_type = 'physiotherapy' AND me.assessment->>'form' = 'BC-PT-02' AND me.signed_at > now() - interval '7 days'
        AND NOT EXISTS (SELECT 1 FROM medical_exam_cancellations c WHERE c.exam_id = me.id)
+       --  §4.hf — ولا معاينةَ أحدث بأيّ استمارة (والأولى بلا Bionic AI منها).
        AND NOT EXISTS (SELECT 1 FROM medical_exams m2 WHERE m2.patient_id = me.patient_id AND m2.case_type = 'physiotherapy'
-                         AND m2.assessment->>'form' = 'BC-PT-02' AND m2.signed_at IS NOT NULL
+                         AND m2.signed_at IS NOT NULL
                          AND (m2.signed_at > me.signed_at OR (m2.signed_at = me.signed_at AND m2.id > me.id))
                          AND NOT EXISTS (SELECT 1 FROM medical_exam_cancellations c2 WHERE c2.exam_id = m2.id))
        AND NOT EXISTS (SELECT 1 FROM physio_plans ap WHERE ap.patient_id = me.patient_id AND ap.status = 'approved')

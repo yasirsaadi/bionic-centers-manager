@@ -27,7 +27,7 @@ import { writesPhysioExamByRole } from "@shared/user_roles";
 import {
   assessmentGaps, assessmentGapsText, assessmentHasContent, assessmentSummaryAr, emptyInitialAssessment, parseInitialAssessment, PT_FORM_CODE, PT_SENSATION,
 } from "@shared/physio_initial_assessment";
-import { PT_FORM_CODE_V2 } from "@shared/physio_exam_v2";
+import { emptyExamV3, PT_FORM_CODE_V2 } from "@shared/physio_exam_v2";
 import { v2FromV1 } from "./test_fixtures/physio_exam_v2";
 
 let failures = 0;
@@ -234,33 +234,38 @@ async function main() {
     same("أ.٤ والمعالجُ لا يوقّع", [asTher.status, await examCount(p1)], [403, 0]);
 
     console.log("\n── ب. التوقيع: التقييمُ يُفحَص قبل أيّ كتابة، ويُختَم مع المعاينة ──");
-    //  **الجديدةُ إلزامية** (قرارُ المالك ٢٠٢٦-١١-٢٧، §4.gz) — كانت ب.١ وب.٢ وب.٢ب تحفظ الأولى ناقصةً وفارغة (قرارُ ٢٠٢٦-١٠-١٠
-    //  «لا خانةَ إلزامية»)؛ وصار ذلك للمعاينة القديمة وحدها تُنقَّح (ج.٣ وج.٤). والإلزامُ نفسُه بتفصيله في `test:physio-exam-v2`.
+    //  **§4.hf — قرارُ المالك ٢٠٢٦-١١-٢٩ («أ»)**: التوقيعُ بلا Bionic AI يعود إلى الأولى بلا إلزام (قرارُ ٢٠٢٦-١٠-١٠ «لا خانةَ إلزامية») — فعادت ب.١ وب.٢ب
+    //  تحفظ الأولى ناقصةً وفارغة كما كانت قبل ٢٠٢٦-١١-٢٧؛ **والثالثةُ (قسمُ Bionic AI) إلزاميةٌ كما هي** (ب.٢ د). والإلزامُ بتفصيله في `test:physio-exam-v2`.
     const pNoPlan = await physioPatient("بلا خطة");
     const noPlan = await call("POST", `/api/medical/patients/${pNoPlan}/exams`, S.spec, examBody({ assessment: { ...GOOD(), plan: [] } }));
-    same("ب.١ **الاستمارةُ الأولى في معاينةٍ جديدة تُردّ** — ٤٠٠ `assessment_incomplete` ولا صفّ", [noPlan.status, noPlan.json?.code, await examCount(pNoPlan)],
-      [400, "assessment_incomplete", 0]);
+    same("ب.١ **الاستمارةُ الأولى في معاينةٍ جديدة تُحفظ ناقصةً** (بلا بند خطّة) — `BC-PT-01` و«لم يستخدم المساعد الذكي»", [noPlan.status, await examCount(pNoPlan),
+      (await q(`SELECT assessment FROM medical_exams WHERE patient_id = $1`, [pNoPlan])).rows[0]?.assessment?.form,
+      (await q(`SELECT assessment FROM medical_exams WHERE patient_id = $1`, [pNoPlan])).rows[0]?.assessment?.aiAssisted], [200, 1, "BC-PT-01", false]);
     const noPlanV2 = await call("POST", `/api/medical/patients/${pNoPlan}/exams`, S.spec, examBody({ assessment: { ...GOOD_V2(), plan: [] } }));
     same("ب.١ب **وبنودُ «خطة العلاج» تبقى اختيارية في الثانية** — يقترحها الوكيل لا الفاحص", [noPlanV2.status, await examCount(pNoPlan),
-      (await q(`SELECT assessment FROM medical_exams WHERE patient_id = $1`, [pNoPlan])).rows[0]?.assessment?.plan], [200, 1, []]);
+      (await q(`SELECT assessment FROM medical_exams WHERE id = $1`, [noPlanV2.json?.id ?? 0])).rows[0]?.assessment?.plan], [200, 2, []]);
     const pNoDx = await physioPatient("بلا تشخيص");
     const noDx = await call("POST", `/api/medical/patients/${pNoDx}/exams`, S.spec, examBody({ diagnosis: "  " }));
     same("ب.٢ **والتشخيصُ الفارغ يمنع الحفظ في الثانية** ويُسمّى", [noDx.status, noDx.json?.code, noDx.json?.missing, await examCount(pNoDx)],
       [400, "assessment_incomplete", ["diagnosis"], 0]);
     const pBare = await physioPatient("فارغة");
-    const bareSheet = await call("POST", `/api/medical/patients/${pBare}/exams`, S.spec, {
+    const bareV3 = await call("POST", `/api/medical/patients/${pBare}/exams`, S.spec, {
       idempotencyKey: randomUUID(), caseType: "physiotherapy", chiefComplaint: "", clinicalFindings: "", diagnosis: "", plan: "", notes: "",
-      prescription: {}, assessment: emptyInitialAssessment(),
+      prescription: {}, assessment: emptyExamV3(),
     });
-    same("ب.٢ب **والاستمارةُ بلا أيّ حقلٍ تُردّ في المعاينة الجديدة** بقائمة الناقص", [bareSheet.status, bareSheet.json?.code,
-      //  (§4.hd: تُفحص بالإصدار الثالث — التشخيصُ وورقةُ السلامة، والمعدنُ يُسأل فيه دائماً.)
-      Array.isArray(bareSheet.json?.missing) && bareSheet.json.missing.includes("diagnosis") && bareSheet.json.missing.includes("core.metalInField"), await examCount(pBare)],
+    same("ب.٢د **والثالثةُ (قسمُ Bionic AI) بلا أيّ حقلٍ تُردّ** بقائمة الناقص — التشخيصُ وورقةُ السلامة، والمعدنُ يُسأل فيه دائماً", [bareV3.status, bareV3.json?.code,
+      Array.isArray(bareV3.json?.missing) && bareV3.json.missing.includes("diagnosis") && bareV3.json.missing.includes("core.metalInField"), await examCount(pBare)],
       [400, "assessment_incomplete", true, 0]);
     const bareOld = await call("POST", `/api/medical/patients/${pBare}/exams`, S.spec, {
       idempotencyKey: randomUUID(), caseType: "physiotherapy", chiefComplaint: "", clinicalFindings: "", diagnosis: "", plan: "", notes: "", prescription: {},
     });
     same("ب.٢ج وبلا الاستمارة (عميلٌ قديم) تبقى المعاينةُ الفارغة مرفوضةً كما كانت", [bareOld.status, bareOld.json?.error, await examCount(pBare)],
       [400, "لا يمكن حفظ معاينة فارغة", 0]);
+    const bareSheet = await call("POST", `/api/medical/patients/${pBare}/exams`, S.spec, {
+      idempotencyKey: randomUUID(), caseType: "physiotherapy", chiefComplaint: "", clinicalFindings: "", diagnosis: "", plan: "", notes: "",
+      prescription: {}, assessment: emptyInitialAssessment(),
+    });
+    same("ب.٢ب **والأولى بلا أيّ حقلٍ تُحفظ** (بلا Bionic AI — قرارُ ٢٠٢٦-١٠-١٠ «يمكن أن يحفظها بدون أي حقل، مع تنبيه»)", [bareSheet.status, await examCount(pBare)], [200, 1]);
     const badGrade = await call("POST", `/api/medical/patients/${p1}/exams`, S.spec, examBody({ assessment: { ...GOOD_V2(), mmt: { ...GOOD().mmt, knee: { r: "6", l: "5" } } } }));
     same("ب.٣ ودرجةُ قوةٍ خارج ٠–٥ تُردّ — قسمُ الأولى المُعادُ بقاعدته", [badGrade.status, badGrade.json?.missing, await examCount(p1)], [400, ["mmt"], 0]);
     const emptied = await call("POST", `/api/medical/patients/${p1}/exams`, S.spec, examBody({ sheet: { presentingComplaint: "" } }));

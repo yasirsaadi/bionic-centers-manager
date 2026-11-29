@@ -123,6 +123,9 @@ async function main() {
                   ($3, 'cu-spec', 'x', 'مصطفى', 'physio_specialist', $5, $6::jsonb, true, false, false),
                   ($4, 'cu-tech', 'x', 'علي', 'physio_technician', $5, $6::jsonb, true, false, false)`,
     [ADMIN, SUP, SPEC, TECH, B1, JSON.stringify([B1])]);
+  //  §4.hf — «اقترح خطّة» نداءٌ لـ Bionic AI: للمسؤول وحامل «استخدام Bionic AI بلا اعتماد» وحدهما. الحزمةُ تختبر الاقتراحَ لا الإذن، فأخصائيُّها
+  //  ومشرفُها يحملونه؛ وردُّ مَن لا يحمله في `test:physio-ai-access`.
+  await q(`UPDATE system_users SET can_use_bionic_ai = true WHERE id = ANY($1::int[])`, [[SUP, SPEC]]);
   //  **وبروتوكولٌ عدّله إنسانٌ لا يمسّه الترحيل** (قاعدةُ `physio_content.ts`): ولو بقي استعمالٌ فيه فارغاً.
   await q(`UPDATE physio_protocols SET updated_by = $2 WHERE code = $1`, [LBP, SUP]);
   await q(`UPDATE physio_protocol_devices SET centre_use = NULL WHERE device_id = (SELECT id FROM devices WHERE code = 'laser')

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { V1_NO_AI_NOTICE } from "@/lib/ai_access";
 import { useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
@@ -37,7 +38,7 @@ import { RedFlagReviewBox } from "@/components/physio/RedFlagReviewBox";
 import { OpusPanel } from "@/components/physio/OpusPanel";
 import type { OpusJobSummary } from "@/lib/opus_agent";
 import {
-  anyAssessmentEnglishText, anyAssessmentGapsText, anyAssessmentSummaryAr, assessmentFormLabel, isExamV2, redFlagsOf,
+  anyAssessmentEnglishText, anyAssessmentGapsText, anyAssessmentSummaryAr, assessmentFormLabel, initialHideFor, isExamV2, redFlagsOf,
   type AgentGate, type RedFlagReviewSummary,
 } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
@@ -48,7 +49,7 @@ import { buildAmputationSite, deviceSpecsForSpecialty, type InjuryEntry } from "
 import { LIMB_SPEC_KEYS, limbSpecView } from "@shared/limb_specs";
 import { hasRole } from "@shared/user_roles";
 import { AiAssistedBadge } from "@/components/physio/AiAssistedBadge";
-import { draftFetch, draftJobStatusLabel, draftKey, type DraftState } from "@/lib/exam_draft";
+import { aiAssistedOf, draftFetch, draftJobStatusLabel, draftKey, type DraftState } from "@/lib/exam_draft";
 import { opusPost } from "@/lib/opus_agent";
 
 // Render the signed decision as label/value lines, using the very same field
@@ -733,6 +734,10 @@ ${addenda}
                       isAuthor={exam.doctorId != null && exam.doctorId === data?.userId} canApprove={Boolean(data?.canApproveRedFlags)} />
                   )}
                   {/*  **Bionic AI يكتب الخطّةَ من المعاينة** (§4.ha) — للمعاينة الإلزامية وحدها؛ والخادمُ يقول مَن يشغّل ومَن يرى. */}
+                  {/*  §4.hf (المراجعة) — معاينةٌ وُقّعت بالأولى بلا Bionic AI: سطرٌ يقول كيف يُستعان (لا زرَّ على بطاقتها — لا ورقةَ سلامة). */}
+                  {exam.caseType === "physiotherapy" && !isExamV2(exam.assessment) && aiAssistedOf(exam.assessment) === false && (
+                    <p className="mb-2 text-xs text-slate-600 rounded-md border border-slate-200 bg-slate-50 px-2 py-1" data-testid={`opus-v1-${exam.id}`}>{V1_NO_AI_NOTICE}</p>
+                  )}
                   {exam.caseType === "physiotherapy" && isExamV2(exam.assessment) && (
                     <OpusPanel examId={exam.id} patientId={patientId} gate={exam.agentGate ?? null} summary={exam.opusJob ?? null} assessment={exam.assessment} />
                   )}
@@ -850,7 +855,7 @@ ${addenda}
           {assessView && (
             <div className="border-2 border-slate-700 min-w-0">
               <InitialAssessmentSheet value={assessView.a} lang={assessLang} onset={assessView.a.onsetAtSigning} testIdPrefix="view-pt"
-                hide={isExamV2(assessView.a) ? ["na", "onset", "surgery", "painScale", "sensation"] : []} />
+                hide={initialHideFor(assessView.a)} />
             </div>
           )}
           <p className="text-[11px] text-slate-500" dir="ltr">{assessmentFormLabel(assessView?.a ?? null)}</p>

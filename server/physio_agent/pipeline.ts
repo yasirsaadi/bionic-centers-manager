@@ -1,6 +1,7 @@
 // **تشغيلُ وظيفةٍ واحدة** (§4.ha الفقرة ٣.٥): يقرأ ⟵ يكتب (ويبحث) ⟵ البوّابات ⟵ المراجعُ المستقلّ ⟵ (خارج المكتبة: المدقّقُ المستقلّ) ⟵ يحفظ.
 // الكاتبُ يُصلح جولتين بعد المراجع؛ وبعدها تبقى الملاحظاتُ «لم تُحلّ»: الحرجةُ تُفشل الوظيفة، والكبيرةُ يُقرّ بها المعتمِد، والصغيرةُ للعلم.
 // ونقاطُ استئناف: بعد قبول الكاتب (والمراجع)، وقبل المدقّق، وقبل الحفظ — فإعادةُ النشر لا تُعيد الكاتب إن تجاوزه.
+import { jobAuthBlocker } from "../physio_ai_access/auth";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import {
@@ -9,7 +10,7 @@ import {
 } from "@shared/physio_agent";
 import { applyPlanGates, EXAM_CONFIRM_CODES, type GateLogEntry, type GatedPlan } from "@shared/physio_agent_gates";
 import { examAgentGate } from "../physio_exam_reviews/store";
-import { buildAgentContext, buildGateContext, fingerprintOf, loadExam, newestV2ExamId, type AgentContext } from "./context";
+import { buildAgentContext, buildGateContext, fingerprintOf, loadExam, newestAgentExamId, type AgentContext } from "./context";
 import { runConversation, type RunCtx, type TerminalResult, type TraceEntry, type Usage } from "./conversation";
 import { AgentFatal, AgentStop, type AgentRole } from "./model";
 import { askFirstError, OOL_NEEDS_PASS_ERROR, oolPassNote, QUESTION_LIMIT_ERROR, QUESTIONS_DISABLED_ERROR } from "./prompts";
@@ -57,6 +58,8 @@ const emptyUsage = (): Usage => ({ in: 0, out: 0, cacheRead: 0, cacheWrite: 0, t
 
 /** **هل تُشغَّل؟** — البوّابةُ والبصمةُ وأنّها الأحدث والمريضُ حيّ، وللتلقائيّ: لا خطّةَ قائمة. صفرُ نداءٍ للنموذج إن لا. */
 export async function assertRunnable(job: JobRecord, ex: any = db): Promise<string | null> {
+  //  §4.hf (مراجعةُ المرحلة) — **الإذنُ يُعاد فحصُه عند التشغيل** (والإعادةُ بعد إخفاقٍ منه): أُطفئ المفتاحُ أو لم يعد مسؤولاً أو سقط الاعتماد ⟵ لا نداء.
+  { const revoked = await jobAuthBlocker(ex, job); if (revoked) return revoked; }
   if (job.draftId) return (await import("../physio_exam_drafts/store")).draftJobBlocker(ex, job);
   //  §4.he (C6) — التجربةُ على المعاينة كما هي الآن: موجودةٌ والمريضُ حيّ و**البوّابةُ مفتوحة** (العلامةُ الحمراء لا تُتجاوز لتجربة). لا بصمةَ ولا «الأحدث».
   if (job.kind === "eval") {
@@ -73,7 +76,7 @@ export async function assertRunnable(job: JobRecord, ex: any = db): Promise<stri
   const p = ((await ex.execute(sql`SELECT deleted_at FROM patients WHERE id = ${job.patientId}`)).rows ?? [])[0] as any;
   if (!p || p.deleted_at) return "patient_deleted";
   if (fingerprintOf(exam) !== job.examFingerprint) return "exam_changed";
-  if ((await newestV2ExamId(ex, job.patientId)) !== job.examId) return "superseded_by_newer_exam";
+  if ((await newestAgentExamId(ex, job.patientId)) !== job.examId) return "superseded_by_newer_exam";
   if (!(await examAgentGate(job.examId, ex)).allowed) return "gate_closed";
   if (AUTO_TRIGGERS.includes(job.trigger) && await hasActivePlan(ex, job.patientId)) return "has_active_plan";
   //  §4.hb — وظيفةُ «تعديل»: الإعادةُ على خطّةٍ ما زالت منتظرةً على وظيفة الأساس (والقِدَمُ بممنوعٍ الآن مسموح)، والطلبُ على نسخته الأساس.

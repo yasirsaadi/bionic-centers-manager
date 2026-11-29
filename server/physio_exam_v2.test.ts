@@ -17,8 +17,9 @@ import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { emptyInitialAssessment, readStoredAssessment, PT_FORM_CODE } from "@shared/physio_initial_assessment";
 import {
-  agentGateFor, emptyExamV2, examV2AgeConflict, examV2EnglishText, examV2Missing, forbiddenDevices, moduleFieldsOf, newestOtherExamReview, parseExamV2, PT_FORM_CODE_V2,
+  agentGateFor, emptyExamV2, emptyExamV3, examV2AgeConflict, examV2EnglishText, examV2Missing, forbiddenDevices, moduleFieldsOf, newestOtherExamReview, parseExamV2, PT_FORM_CODE_V2,
   redFlagQuestionsFor, redFlagsOf, V2_CORE_FIELDS, V2_MODULES, V2_RED_FLAGS, examV2Ctx, fieldApplies, type PhysioExamV2, type RedFlagReviewSummary,
+  initialHideFor, pickV1, upgradeV1ToV3,
 } from "@shared/physio_exam_v2";
 import { eligibleStaffEvents, REQUESTER_REPLY_EVENTS } from "@shared/staff_notifications";
 import { examAgentGate } from "./physio_exam_reviews/store";
@@ -481,13 +482,20 @@ async function main() {
   try {
     console.log("\n── ب. التوقيع: الجديدةُ إلزامية ──");
     const p1 = await physioPatient("علي");
-    const v1Sign = await call("POST", `/api/medical/patients/${p1}/exams`, S.spec, examBody({ assessment: { ...emptyInitialAssessment(), painBest: 2, painWorst: 6, sensation: "intact", plan: ["rom"] } }));
-    same("ب.١ **الاستمارةُ الأولى في توقيعٍ جديد ⟵ ٤٠٠ `assessment_incomplete` بقائمة الناقص** ولا صفّ",
-      //  (§4.hd: العميلُ القديم يُفحص بالإصدار الثالث — فيُسمّى المعدنُ الذي يُسأل فيه دائماً، لا مجموعةُ التشخيص الاختيارية.)
-      [v1Sign.status, v1Sign.json?.code, Array.isArray(v1Sign.json?.missing) && v1Sign.json.missing.includes("core.metalInField")
-        && !v1Sign.json.missing.includes("core.group"), await examCount(p1)], [400, "assessment_incomplete", true, 0]);
-    const noAssess = await call("POST", `/api/medical/patients/${p1}/exams`, S.spec, examBody({ assessment: undefined }));
-    same("ب.٢ وبلا استمارة (عميلٌ قديم) ⟵ ٤٠٠ كذلك", [noAssess.status, noAssess.json?.code, await examCount(p1)], [400, "assessment_incomplete", 0]);
+    //  §4.hf — **قرارُ المالك ٢٠٢٦-١١-٢٩ («أ»)**: التوقيعُ بلا Bionic AI يعود إلى الاستمارة الأولى بلا إلزام (§4.da) — فتُقبل الأولى ناقصةً، وبلا استمارة كما كان؛
+    //  والثالثةُ (قسمُ Bionic AI) إلزاميةٌ كما هي: فارغةً ⟵ ٤٠٠ يسمّي المعدنَ الذي يُسأل فيه دائماً، لا مجموعةَ التشخيص الاختيارية.
+    const p0 = await physioPatient("الأولى بلا مساعد");
+    const v1Sign = await call("POST", `/api/medical/patients/${p0}/exams`, S.spec, examBody({ assessment: { ...emptyInitialAssessment(), painBest: 2, painWorst: 6, sensation: "intact", plan: ["rom"] } }));
+    const v1Row = (await q(`SELECT assessment FROM medical_exams WHERE id = $1`, [v1Sign.json?.id ?? 0])).rows[0];
+    same("ب.١ **الاستمارةُ الأولى في توقيعٍ جديد ⟵ تُقبل بلا إلزام** (`BC-PT-01`، «لم يستخدم المساعد الذكي»، ما كتبه الفاحصُ محفوظ)",
+      [v1Sign.status, v1Row?.assessment?.form, v1Row?.assessment?.aiAssisted, v1Row?.assessment?.painWorst], [200, "BC-PT-01", false, 6]);
+    const noAssess = await call("POST", `/api/medical/patients/${p0}/exams`, S.spec, examBody({ assessment: undefined }));
+    same("ب.٢ وبلا استمارة (عميلٌ قديم) ⟵ تُقبل بلا تقييم كما كانت (§4.da)", [noAssess.status, (await q(`SELECT assessment FROM medical_exams WHERE id = $1`, [noAssess.json?.id ?? 0])).rows[0]?.assessment ?? null],
+      [200, null]);
+    const v3Empty = await call("POST", `/api/medical/patients/${p1}/exams`, S.spec, examBody({ assessment: { ...emptyExamV3() } }));
+    same("ب.٢ب **والثالثةُ (قسمُ Bionic AI) فارغةً ⟵ ٤٠٠ `assessment_incomplete`** يسمّي المعدن لا المجموعة، ولا صفّ",
+      [v3Empty.status, v3Empty.json?.code, Array.isArray(v3Empty.json?.missing) && v3Empty.json.missing.includes("core.metalInField")
+        && !v3Empty.json.missing.includes("core.group"), await examCount(p1)], [400, "assessment_incomplete", true, 0]);
     const partial = await call("POST", `/api/medical/patients/${p1}/exams`, S.spec, examBody({ assessment: completeExamV2({ core: { weightKg: null, sex: "female", ageYears: 30 } }) }));
     same("ب.٣ **والناقصُ يُسمّى بمفتاحه واسمه العربيّ**", [partial.status, partial.json?.code, partial.json?.missing, partial.json?.missingLabels],
       [400, "assessment_incomplete", ["core.pregnant", "core.breastfeeding", "core.weightKg"], ["حامل", "ترضع", "الوزن"]]);
@@ -800,6 +808,20 @@ async function main() {
     await call("POST", `/api/medical/patients/${pNew}/exams`, S.spec, examBody());
     const newer = await call("POST", `/api/medical/patients/${pNew}/exams`, S.spec, v3Body(minimalExamV3()));
     same("ث.١٤ **أحدثُ معاينةٍ للوكيل تشمل الثالثة** (الرمزُ نفسُه `BC-PT-02`)", await newestV2ExamId(db, pNew), Number(newer.json?.id));
+    // ── §4.hf — الثالثةُ المفتوحةُ فوق الأولى تحمل الأولى كاملةً، وتُعرض أقسامُها كلُّها (`carriesV1`)
+    {
+      const up = upgradeV1ToV3({ ...emptyInitialAssessment(), sectionANa: true, painBest: 3, painWorst: 7, surgeryDate: "2026-01-02" });
+      const pr = parseExamV2(up, { today: "2026-11-29" });
+      same("ح.١ الثالثةُ فوق الأولى تُبقي «لا ينطبق» والألمَ وتاريخَ العملية ووسمَ الحمل",
+        pr.ok ? [pr.value.sectionANa, pr.value.painBest, pr.value.painWorst, pr.value.surgeryDate, pr.value.carriesV1, initialHideFor(pr.value).length] : pr.error,
+        [true, 3, 7, "2026-01-02", true, 0]);
+      const legacy = parseExamV2({ ...emptyExamV3(), painBest: 3 }, { today: "2026-11-29" });
+      same("ح.٢ الثالثةُ القديمة بلا الوسم تُخفي ما في النواة كما كانت", legacy.ok ? [legacy.value.carriesV1 ?? null, initialHideFor(legacy.value).length] : legacy.error, [null, 5]);
+      const v2 = parseExamV2({ ...emptyExamV2(), carriesV1: true, painBest: 3 }, { today: "2026-11-29" });
+      same("ح.٣ الثانيةُ لا تحمل الوسم ولا الألمَ (كما كانت)", v2.ok ? [v2.value.carriesV1 ?? null, v2.value.painBest] : v2.error, [null, null]);
+      const back = pickV1(up);
+      same("ح.٤ «إغلاق القسم» يعيد الأولى بخاناتها وحدها", [back.form, (back as any).core, (back as any).carriesV1, back.painBest, initialHideFor(back).length], [PT_FORM_CODE, undefined, undefined, 3, 0]);
+    }
   } finally {
     httpServer.close();
     await cleanup();

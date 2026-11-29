@@ -8,7 +8,7 @@ import { useState, type ReactNode } from "react";
 import { IntakeSheetHeader, LockedCell, SheetBand, SheetPair, SheetRow, SheetTable } from "@/components/intake/IntakeSheetFrame";
 import { InitialAssessmentSheet } from "@/components/physio/InitialAssessmentSheet";
 import { ExamV2Form } from "@/components/physio/ExamV2Form";
-import { isExamV2 } from "@shared/physio_exam_v2";
+import { initialHideFor, isExamV2 } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { PHYSIO_SHEET_TITLE } from "@/components/medical/PhysioExamSheetForm";
 import { injuryDateDisplay } from "@shared/intake_sheet";
@@ -185,7 +185,7 @@ export function PhysioSheetView({ data, showAssessment = true }: { data: PhysioS
             <div className="mb-2"><ExamV2Form value={latestAssessed.assessment} diagnosis={latestAssessed.diagnosis ?? ""} today={baghdadTodayYmd()} testIdPrefix="psv-v2" /></div>
           )}
           <InitialAssessmentSheet value={latestAssessed.assessment} lang={lang} onset={latestAssessed.assessment.onsetAtSigning ?? onset} testIdPrefix="psv-pt"
-            hide={isExamV2(latestAssessed.assessment) ? ["na", "onset", "surgery", "painScale", "sensation"] : []} />
+            hide={initialHideFor(latestAssessed.assessment)} />
         </div>
       )}
     </div>
