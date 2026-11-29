@@ -16,13 +16,15 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useBranchSession } from "@/components/BranchGate";
 import { cn, formatDateIraq, formatTimeIraq } from "@/lib/utils";
-import { JOB_ERROR_TEXTS, JOB_STATUS_LABELS, isActiveJobStatus, type JobStatus } from "@shared/physio_agent";
+import { JOB_ERROR_TEXTS, JOB_STATUS_LABELS, isActiveJobStatus, jobOutcomeLabel, type JobStatus } from "@shared/physio_agent";
 import { V2_DEVICE_NAMES } from "@shared/physio_exam_v2";
 import { AI_COST_KEY, draftFetch, kTokens, shiftMonth, usd } from "@/lib/exam_draft";
 
 interface CostRow {
   jobId: number; at: string; kind: string; trigger: string; status: JobStatus; errorCode: string | null; patientCode: string | null;
   examId: number | null; draftId: number | null; baseJobId: number | null; usd: number; estimated: boolean;
+  /** ما انتهت إليه (`plan` · `new_finding` · `questions` · `declined` · `failed` · `cancelled`) — والجاريةُ `null`. */
+  outcome: string | null;
   tokens: { in: number; out: number; cacheRead: number; cacheWrite: number }; web: { searches: number; fetches: number }; turns: number;
 }
 interface CostReport { providerBlock?: { code: string; reason: string; since: string; until: string } | null; month: string; cycleDay: number; cycleStart: string; cycleEnd: string; currentCycle: string; capUsd: number; totalUsd: number; jobs: number; finishedPlans: number; avgPerPlanUsd: number | null; capReached: boolean; rows: CostRow[] }
@@ -217,8 +219,15 @@ export default function PhysioAiCost() {
                       <b dir="ltr">#{x.jobId}</b>
                       <span className="font-semibold">{KIND_AR[x.kind] ?? x.kind}</span>
                       <span className="text-xs text-slate-600">{TRIGGER_AR[x.trigger] ?? x.trigger}</span>
-                      <span className={cn("rounded-full px-2 py-0.5 text-[11px]", x.status === "succeeded" ? "bg-emerald-100 text-emerald-800" : x.status === "failed" ? "bg-red-100 text-red-800" : "bg-slate-100 text-slate-700")}>
-                        {JOB_STATUS_LABELS[x.status] ?? x.status}</span>
+                      {(() => {
+                        //  العنوانُ بما انتهت إليه الوظيفة لا بحالتها في الطابور — التجربةُ تنتهي «نجحت» ولو وجدت ما لم تسجّله المعاينة.
+                        const l = jobOutcomeLabel(x);
+                        return (
+                          <span className={cn("rounded-full px-2 py-0.5 text-[11px]", l.tone === "good" ? "bg-emerald-100 text-emerald-800" : l.tone === "bad" ? "bg-red-100 text-red-800"
+                            : l.tone === "warn" ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700")} data-testid={`ai-cost-outcome-${x.jobId}`} data-outcome={x.outcome ?? ""}>
+                            {l.text}</span>
+                        );
+                      })()}
                     </div>
                     <div className="text-xs text-slate-600 flex flex-wrap gap-x-3">
                       <span>{formatDateIraq(x.at)} {formatTimeIraq(x.at)}</span>

@@ -635,8 +635,11 @@ export function NewExamDialog({
     legacyLoadRef.current = legacyV2;
     if (legacyV2) { aiStashRef.current = pl.assessment as PhysioExamV2; setAssessment(pickV1(pl.assessment)); }
     else if (plV2) setAssessment(pl.assessment as PhysioInitialAssessment);
-    else if (pl.aiStash && isExamV2(pl.aiStash)) aiStashRef.current = pl.aiStash as PhysioExamV2;
-    else if (pl.assessment && typeof pl.assessment === "object" && !Array.isArray(pl.assessment)) setAssessment(readStoredAssessment(pl.assessment) ?? emptyInitialAssessment());
+    else {
+      //  مراجعةُ Codex على #787 — مسوّدةٌ بالأولى ومعها ورقةُ السلامة جانباً: **تُقرأ الاثنتان معاً** (كانت الأولى تُترك فتعود خاناتُها فارغة).
+      if (pl.aiStash && isExamV2(pl.aiStash)) aiStashRef.current = pl.aiStash as PhysioExamV2;
+      if (pl.assessment && typeof pl.assessment === "object" && !Array.isArray(pl.assessment)) setAssessment(readStoredAssessment(pl.assessment) ?? emptyInitialAssessment());
+    }
     if (pl.sheet && typeof pl.sheet === "object") setSheetVals(pl.sheet as ExamSheetValues);
     if (pl.ui?.lang === "ar" || pl.ui?.lang === "en") setAssessLang(pl.ui.lang);
     if (pl.aiAnswerDrafts && typeof pl.aiAnswerDrafts === "object" && !Array.isArray(pl.aiAnswerDrafts)) {

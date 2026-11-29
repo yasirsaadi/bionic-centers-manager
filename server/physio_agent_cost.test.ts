@@ -14,6 +14,7 @@ import express from "express";
 import { createServer } from "http";
 import { randomUUID } from "crypto";
 import Anthropic from "@anthropic-ai/sdk";
+import { sql } from "drizzle-orm";
 import { db, pool } from "./db";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
@@ -22,9 +23,10 @@ import { applyProductionChecks } from "./test_fixtures/production_checks";
 import { setAgentModelForTests, type AgentModelCall } from "./physio_agent/model";
 import { isCreditExhausted, isSpendLimitReached, isTransient, setRetryDelaysForTests } from "./physio_agent/conversation";
 import { runAgentOnce, setAgentTimingForTests } from "./physio_agent/worker";
-import { clearProviderBlock, costThresholdNotices, providerBlock, PROVIDER_BLOCK_KEY } from "./physio_agent/cost";
+import { clearProviderBlock, costThresholdNotices, providerBlock, providerBlockedJobSql, PROVIDER_BLOCK_KEY } from "./physio_agent/cost";
+import { reconcilerScan } from "./physio_agent/reconcile";
 import { enqueueTx, lockPatientAgent, SYSTEM_ACTOR } from "./physio_agent/store";
-import { JOB_ERROR_TEXTS } from "@shared/physio_agent";
+import { JOB_ERROR_TEXTS, JOB_TRIGGERS, providerBlockApplies } from "@shared/physio_agent";
 import { BUDGET_NOTE, OOL_NEEDS_PASS_ERROR } from "./physio_agent/prompts";
 import {
   AI_CAP_REACHED_TEXT, baghdadDayOf, baghdadMonthBounds, capLevelsReached, cycleBounds, cycleOf, legacyCostUsage, parseCycleDay, turnUsageFromApi, usageUsd,
@@ -410,6 +412,91 @@ async function main() {
       await park();
     }
 
+    {
+      //  §4.he التكملة ٣ (مراجعةُ Codex على #786) — **قاعدةٌ واحدة للوضع والأخذ**: `providerBlockApplies` وصيغتُها في SQL تتّفقان على كلّ مُطلِقٍ وفاعل.
+      const vals = JOB_TRIGGERS.flatMap((t) => [[t, null], [t, SPEC]] as [string, number | null][]);
+      const got = (await db.execute(sql`SELECT v.trigger, v.requested_by, ${providerBlockedJobSql("v")} AS b
+        FROM (VALUES ${sql.join(vals.map(([t, u]) => sql`(${t}::text, ${u}::int)`), sql`, `)}) AS v(trigger, requested_by)`)).rows.map((r: any) => Boolean(r.b));
+      same("C.15 **قاعدةُ المنع واحدة** — التلقائيُّ عدا التبنّي والتوقيعِ بيد إنسان، والضغطاتُ خارجه؛ وصيغةُ SQL (`claimOne`) تطابق دالّة `enqueueTx`",
+        [vals.filter(([t, u]) => providerBlockApplies(t, u)).map(([t, u]) => `${t}:${u ?? "-"}`), got],
+        [["exam_signed:-", "red_flag_approved:-", `red_flag_approved:${SPEC}`, "exam_revised:-", `exam_revised:${SPEC}`, "reconcile:-", `reconcile:${SPEC}`],
+          vals.map(([t, u]) => providerBlockApplies(t, u))]);
+    }
+    {
+      //  **وظيفةٌ تلقائية وُضعت قبل المنع لا يأخذها العاملُ ما دام قائماً** — تبقى في الطابور، والضغطةُ تُؤخذ قبلها، وبعد رفع المنع تُؤخذ.
+      await clearProviderBlock(db); await park();
+      const held = await autoTry(s1.examId, s1.pid) as any;
+      const t0 = new Date(Date.now() - 60_000);
+      await setBlock("api_spend_limit", t0);
+      resetModel(); queues.writer.push(finding());
+      await runAgentOnce({ skipReconcile: true });
+      const heldRow = async () => (await q(`SELECT status, runs FROM physio_agent_jobs WHERE id = $1`, [Number(held.job?.id)]))[0];
+      const h1 = await heldRow();
+      same("C.16 **منعُ المنصّة قائم ⟵ التلقائيُّ الموضوعُ قبله لا يُؤخذ** — يبقى في الطابور بلا نداءٍ للنموذج (فلا يصطدم بالحدّ ولا يمدّه)",
+        [Boolean(held.job), held.job?.trigger, h1?.status, Number(h1?.runs), calls.length, (await providerBlock(db))?.since], [true, "reconcile", "queued", 0, 0, t0.toISOString()]);
+      const pE = await patient("ضغطة والتلقائي محجوز");
+      await signAndAsk(pE);
+      resetModel(); queues.writer.push(() => { throw spend400(); });
+      await runAgentOnce({ skipReconcile: true });
+      const jE = (await jobsOf(pE))[0];
+      const since1 = (await providerBlock(db))?.since;
+      same("C.17 **والضغطةُ الصريحة تُؤخذ** والتلقائيُّ الأقدمُ محجوز — وإخفاقُها بعد المنع دليلٌ جديد فيبدأ العدُّ منه",
+        [jE.trigger, jE.status, jE.error_code, (await heldRow())?.status, Date.parse(String(since1)) > t0.getTime()], ["manual", "failed", "api_spend_limit", "queued", true]);
+      await clearProviderBlock(db);
+      resetModel(); queues.writer.push(finding());
+      await runAgentOnce({ skipReconcile: true });
+      const h2 = await heldRow();
+      same("C.18 **بعد رفع المنع يُؤخذ المحجوز** ويعمل", [h2?.status, Number(h2?.runs), calls.length >= 1], ["needs_exam_revision", 1, true]);
+      await park();
+    }
+    {
+      //  **ومنعٌ قائم لا يمدّه تشغيلٌ أُخذ قبله** (وظائفُ كانت تعمل حين اصطدمت الأولى بالحدّ حادثةٌ واحدة).
+      const pF = await patient("تشغيل قبل المنع");
+      await signAndAsk(pF);
+      let blockAt = "";
+      resetModel(); queues.writer.push(async () => {
+        const at = new Date(); blockAt = at.toISOString(); await setBlock("api_spend_limit", at);
+        await new Promise((r) => setTimeout(r, 30));
+        throw spend400();
+      });
+      await runAgentOnce({ skipReconcile: true });
+      same("C.19 **تشغيلٌ أُخذ قبل المنع لا يمدّه** (`locked_at` قبل `since`) — يبقى المنعُ بوقته الأوّل", [(await jobsOf(pF))[0].error_code, (await providerBlock(db))?.since, blockAt],
+        ["api_spend_limit", blockAt, blockAt]);
+      await clearProviderBlock(db); await park();
+    }
+    {
+      //  **ورفعُ المنع يُسقط ما تخطّاه المصالِحُ بسببه** (في المعاملة نفسِها)، **وسقوطُه بالوقت كذلك** — فلا تبقى المعاينةُ موقوفةً ستَّ ساعاتٍ أخرى.
+      const skipsOf = async (examId: number) => q(`SELECT reason FROM physio_agent_reconcile_skips WHERE exam_id = $1`, [examId]);
+      const queuedOf = async (pid: number) => (await jobsOf(pid)).filter((j) => j.status === "queued" && j.trigger === "reconcile").length;
+      //  مرشّحٌ للمصالِح: معاينةٌ طُلب لها Bionic AI ووظيفتُها ألغاها النظام (فليست «تشغيلاً» على بصمتها).
+      const freshCand = async (name: string) => {
+        const pid = await patient(name);
+        const { examId, jobId } = await signAndAsk(pid);
+        await q(`UPDATE physio_agent_jobs SET status = 'cancelled', cancel_reason = 'gate_closed', error_code = 'gate_closed', error = 'أُغلقت البوّابة', finished_at = now() WHERE id = $1`, [jobId]);
+        return { pid, examId };
+      };
+      await q(`DELETE FROM physio_agent_reconcile_skips`);
+      const g = await freshCand("مصالح بعد رفع المنع");
+      await setBlock("api_spend_limit", new Date());
+      await reconcilerScan(200);
+      const during = await skipsOf(g.examId);
+      const queuedDuring = await queuedOf(g.pid);
+      await clearProviderBlock(db);
+      const afterClear = await skipsOf(g.examId);
+      await reconcilerScan(200);
+      same("C.20 **المصالِحُ يتخطّى بالمنع ثمّ يعود بعد رفعه** — `clearProviderBlock` يمحو تخطّياتِ المنع (`api_spend_limit` · `api_credit`) فيُوضع التلقائيّ",
+        [during.map((r) => r.reason), queuedDuring, afterClear.length, await queuedOf(g.pid)], [["api_spend_limit"], 0, 0, 1]);
+      await park();
+      const h = await freshCand("مصالح بعد سقوط المنع");
+      await q(`INSERT INTO physio_agent_reconcile_skips (exam_id, reason, skipped_at) VALUES ($1, 'api_credit', now())
+        ON CONFLICT (exam_id) DO UPDATE SET reason = EXCLUDED.reason, skipped_at = EXCLUDED.skipped_at`, [h.examId]);
+      await setBlock("api_credit", new Date(Date.now() - 7 * 3600_000));
+      await reconcilerScan(200);
+      same("C.21 **وسقوطُ المنع بستّ ساعاته** يجعل تخطّيه لا يُحسب (بلا رفعٍ يمحوه)", [await providerBlock(db), await queuedOf(h.pid)], [null, 1]);
+      await clearProviderBlock(db); await park();
+      await q(`DELETE FROM physio_agent_reconcile_skips`);
+    }
+
     console.log("\n── د. الكلفةُ بعد كلّ جولة (C4) ──");
     const pD = await patient("كلفة كل جولة");
     await signAndAsk(pD);
@@ -539,6 +626,17 @@ async function main() {
     same("F.5 **سألت ⟵ تُسجَّل الأسئلةُ وتقف** (لا «ينتظر أجوبة» ولا تنبيهَ للفاحص)",
       [evQRow.status, evQRow.result?.eval?.outcome, evQRow.result?.eval?.questions?.length, (await q(`SELECT count(*)::int AS n FROM staff_notification_outbox WHERE id > $1`, [outQ]))[0].n],
       ["succeeded", "questions", 1, 0]);
+    {
+      //  **عنوانُ الصفّ في «تكلفة Bionic AI» بنتيجته لا بحالته** — التجربةُ تنتهي `succeeded` ولو وجدت ما لم تسجّله المعاينة (كانت «كتب الخطّة — بانتظار الاعتماد»).
+      const { jobOutcomeLabel } = await import("@shared/physio_agent");
+      const rep = (await call("GET", `/api/physio/ai-cost`, S.admin)).json;
+      const row = (id: unknown) => rep?.rows?.find((x: any) => Number(x.jobId) === Number(id));
+      const [rN, rP, rQ] = [row(ev.json?.job?.id), row(evF.json?.job?.id), row(evQ.json?.job?.id)];
+      same("F.5ب **صفُّ التجربة بنتيجتها**: ما لم تسجّله المعاينة · خطّة · أسئلة — لا «بانتظار الاعتماد»",
+        [rN?.status, rN?.outcome, jobOutcomeLabel(rN ?? {}).text, jobOutcomeLabel(rN ?? {}).tone, rP?.outcome, jobOutcomeLabel(rP ?? {}).text, rQ?.outcome, jobOutcomeLabel(rQ ?? {}).text,
+          /بانتظار الاعتماد/.test(jobOutcomeLabel(rN ?? {}).text), row(jA.id)?.outcome],
+        ["succeeded", "new_finding", "وجد Bionic AI ما لم تسجّله المعاينة", "warn", "plan", "كتب Bionic AI الخطّة", "questions", "سأل Bionic AI أسئلة", false, "new_finding"]);
+    }
     same("F.6 **والتجربةُ لا تظهر وظيفةً للمعاينة** (لوحُ الفاحص يقرأ الحقيقيّة)", (await call("GET", `/api/physio/exams/${f.examId}/opus-job`, S.spec)).json?.job?.id, f.jobId);
     {
       //  البوّابةُ لا تُتجاوز لتجربة: علامةٌ حمراء معلَّقة ⟵ ٤٠٩.
