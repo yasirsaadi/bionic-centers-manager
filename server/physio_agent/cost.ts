@@ -284,14 +284,12 @@ export async function costReport(month?: string, ex: any = db) {
   if (!b) return null;
   const list = (await cycleJobs(b, ex, sql`j.id, j.created_at, j.kind, j.trigger, j.status, j.error_code, j.exam_id, j.draft_id, j.base_job_id, j.cost_usd,
       j.cost_usage, j.cost_by_day, j.result, j.checkpoint,
-      (SELECT p.patient_code FROM patients p WHERE p.id = j.patient_id) AS patient_code,
-      EXISTS (SELECT 1 FROM physio_plans pl WHERE pl.agent_job_id = j.id) AS made_plan`)).sort((x, y) => Number(y.r.id) - Number(x.r.id));
-  let total = 0, plans = 0, plansUsd = 0;
+      (SELECT p.patient_code FROM patients p WHERE p.id = j.patient_id) AS patient_code`)).sort((x, y) => Number(y.r.id) - Number(x.r.id));
+  let total = 0;
+  const stats = await cyclePlanStats(b, ex);
   const out = list.map(({ r, monthUsd }) => {
     const c = jobCostOf(r);
     total += monthUsd;
-    const finishedPlan = Boolean(r.made_plan) || (r.status === "succeeded" && Boolean(r.result?.proposal?.accepted));
-    if (finishedPlan) { plans += 1; plansUsd += c.usd; }
     const t = totalUsage(c.usage);
     return { jobId: Number(r.id), at: r.created_at, kind: r.kind, trigger: r.trigger, status: r.status, errorCode: r.error_code ?? null,
       patientCode: r.patient_code ?? null, examId: r.exam_id == null ? null : Number(r.exam_id), draftId: r.draft_id == null ? null : Number(r.draft_id),
@@ -304,8 +302,65 @@ export async function costReport(month?: string, ex: any = db) {
   const cap = await monthlyCapUsd(ex);
   //  مراجعةُ المرحلة — **منعُ التلقائيّ ظاهرٌ هنا** (ولو كشفته «أعِد التجربة» بلا تنبيه): رمزُه ونصُّه ومتى يسقط.
   const blocked = await providerBlock(ex);
-  return { providerBlock: blocked, month, cycleDay: day, cycleStart: b.startDay, cycleEnd: b.endDay, currentCycle: current, capUsd: cap, totalUsd: Math.round(total * 10000) / 10000, jobs: out.length, finishedPlans: plans,
-    avgPerPlanUsd: plans ? Math.round((plansUsd / plans) * 10000) / 10000 : null, capReached: total >= cap, rows: out };
+  return { providerBlock: blocked, month, cycleDay: day, cycleStart: b.startDay, cycleEnd: b.endDay, currentCycle: current, capUsd: cap, totalUsd: Math.round(total * 10000) / 10000, jobs: out.length, finishedPlans: stats.plans,
+    avgPerPlanUsd: stats.plans ? Math.round((stats.usd / stats.plans) * 10000) / 10000 : null, capReached: total >= cap, rows: out };
+}
+
+/**
+ * **«خططٌ اكتملت» و«متوسّط الخطّة»** (§4.he التكملة ٥). **الخطّةُ ولادةُ خطّةٍ كتبها Bionic AI** — سطرُ `create_by_agent` في `audit_log` (لا يُحذف: فحذفُ الخطّة
+ * بعدُ لا يُنقص عددَ دورةٍ مضت، وخطّةٌ ثانيةٌ على المعاينة نفسِها خطّةٌ ثانية) — **تُعدّ مرّةً واحدة في دورة ولادتها**، **وكلفتُها كلُّ ما أُنفق لأجلها** بلا التجارب:
+ * وظيفةُ خطّتها (`plan_id` — «أعِده» والتعديلُ ولو على معاينةٍ أحدث) لها، وما سواها على معاينتها (والمسوّدةُ على المعاينة التي وُقّعت منها) لأوّل خطّةٍ وُلدت
+ * عليها بعد بدء الوظيفة (الأسئلةُ والمحاولاتُ الفاشلة والكتابة)، وما بعد آخر خطّةٍ لآخرها. كانت تُعدّ بالوظيفة: التجربةُ التي كتبت خطّةً خطّة،
+ * والمسوّدةُ وتبنّيها خطّتان، واقتراحُ مسوّدةٍ لم يصر خطّةً خطّة، و«أعِده» ينقل `agent_job_id` فتنتقل الخطّةُ معه. واقتراحُ الاستمارة لا يُعدّ حتى يصير خطّة.
+ */
+export type PlanBirth = { planId: number; examId: number; at: number };
+export function planStatsOf(births: PlanBirth[], inCycle: Set<number>, jobs: { id: number; kind: string; examId: number | null; draftExamId: number | null; planId: number | null; at: number; usd: number }[]): { plans: number; usd: number } {
+  const byPlan = new Map(births.map((b) => [b.planId, b]));
+  const byExam = new Map<number, PlanBirth[]>();
+  for (const b of births) byExam.set(b.examId, [...(byExam.get(b.examId) ?? []), b]);
+  for (const list of Array.from(byExam.values())) list.sort((a, b) => a.at - b.at || a.planId - b.planId);
+  const cost = new Map<number, number>();
+  const seen = new Set<number>();
+  for (const j of jobs) {
+    if (j.kind === "eval" || seen.has(j.id)) continue;
+    seen.add(j.id);
+    let to: PlanBirth | undefined = j.planId != null ? byPlan.get(j.planId) : undefined;
+    if (!to) {
+      const list = byExam.get((j.draftExamId ?? j.examId) as number);
+      if (list?.length) to = list.find((b) => b.at >= j.at) ?? list[list.length - 1];
+    }
+    if (to) cost.set(to.planId, (cost.get(to.planId) ?? 0) + j.usd);
+  }
+  let usd = 0;
+  for (const id of Array.from(inCycle)) usd += cost.get(id) ?? 0;
+  return { plans: inCycle.size, usd };
+}
+async function cyclePlanStats(b: { start: Date; end: Date }, ex: any): Promise<{ plans: number; usd: number }> {
+  //  `audit_log.created_at` بلا منطقة (UTC) — فالحدّان بلا منطقة (كما في التحيّة §4.gw)، واللحظةُ تُقرأ UTC.
+  const [s0, e0] = [b.start.toISOString().slice(0, 23), b.end.toISOString().slice(0, 23)];
+  const born = rows(await ex.execute(sql`SELECT DISTINCT (a.new_values::jsonb->>'examId')::int AS exam_id FROM audit_log a
+    WHERE a.entity_type = 'physio_plan' AND a.action = 'create_by_agent' AND a.created_at >= ${s0}::timestamp AND a.created_at < ${e0}::timestamp`))
+    .map((r) => Number(r.exam_id)).filter(Number.isFinite);
+  if (!born.length) return { plans: 0, usd: 0 };
+  const exIds = sql.join(born.map((e) => sql`${e}`), sql`, `);
+  const births: PlanBirth[] = rows(await ex.execute(sql`SELECT a.entity_id AS plan_id, (a.new_values::jsonb->>'examId')::int AS exam_id,
+      (a.created_at AT TIME ZONE 'UTC') AS at, (a.created_at >= ${s0}::timestamp AND a.created_at < ${e0}::timestamp) AS in_cycle
+    FROM audit_log a WHERE a.entity_type = 'physio_plan' AND a.action = 'create_by_agent' AND (a.new_values::jsonb->>'examId')::int IN (${exIds})`))
+    .map((r) => ({ planId: Number(r.plan_id), examId: Number(r.exam_id), at: new Date(r.at).getTime(), inCycle: Boolean(r.in_cycle) }));
+  const inCycle = new Set(births.filter((x: any) => x.inCycle).map((x) => x.planId));
+  const planIds = sql.join(births.map((x) => sql`${x.planId}`), sql`, `);
+  //  خطّةُ وظيفة «أعِده»/التعديل: `plan_id`، وإن حُذفت الخطّةُ (`ON DELETE SET NULL`) فمن سطر `enqueue_revise` في سجلّها (لا يُحذف) — فلا تتسرّب كلفتُها
+  //  ولا تذهب لخطّةٍ أخرى على معاينتها (مراجعةُ التكملة ٥).
+  const jobs = rows(await ex.execute(sql`SELECT x.* FROM (
+      SELECT j.id, j.kind, j.exam_id, j.created_at, j.cost_usd, j.cost_usage, j.result, j.checkpoint, d.signed_exam_id AS draft_exam_id,
+        COALESCE(j.plan_id, CASE WHEN j.kind = 'revise' THEN (SELECT (a.new_values::jsonb->>'planId')::int FROM audit_log a
+          WHERE a.entity_type = 'physio_agent_job' AND a.entity_id = j.id AND a.action = 'enqueue_revise' ORDER BY a.id LIMIT 1) END) AS plan_ref
+      FROM physio_agent_jobs j LEFT JOIN physio_exam_drafts d ON d.id = j.draft_id
+      WHERE j.kind <> 'eval') x
+    WHERE x.exam_id IN (${exIds}) OR x.draft_exam_id IN (${exIds}) OR x.plan_ref IN (${planIds})`));
+  return planStatsOf(births, inCycle, jobs.map((r) => ({ id: Number(r.id), kind: String(r.kind), examId: r.exam_id == null ? null : Number(r.exam_id),
+    draftExamId: r.draft_exam_id == null ? null : Number(r.draft_exam_id), planId: r.plan_ref == null ? null : Number(r.plan_ref),
+    at: new Date(r.created_at).getTime(), usd: jobCostOf(r).usd })));
 }
 export { zeroUsage };
 
@@ -321,7 +376,7 @@ export function outcomeSummaryOf(r: Record<string, any>): Record<string, any> {
   };
   const ev = res.eval?.outcome as string | undefined;
   const kind = ev ?? (r.status === "needs_exam_revision" ? "new_finding" : r.status === "needs_answers" ? "questions"
-    : r.status === "failed" && r.error_code === "agent_declined" ? "declined" : r.status === "succeeded" ? "plan" : r.status === "failed" ? "failed" : String(r.status));
+    : r.status === "failed" && (r.error_code === "agent_declined" || r.error_code === "revision_declined") ? "declined" : r.status === "succeeded" ? "plan" : r.status === "failed" ? "failed" : String(r.status));
   if (kind === "new_finding") return { outcome: kind, textAr: res.newFinding?.textAr ?? res.eval?.finding?.textAr ?? r.error ?? null };
   if (kind === "declined") return { outcome: kind, textAr: res.decline?.reasonAr ?? res.eval?.decline?.reasonAr ?? r.error ?? null };
   if (kind === "questions") return { outcome: kind, questions: (res.eval?.questions ?? r.questions ?? []).map((q: any) => q?.textAr ?? q?.text_ar ?? null) };
