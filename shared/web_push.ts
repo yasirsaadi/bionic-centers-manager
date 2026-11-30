@@ -42,11 +42,34 @@ export function pushBranchTitle(branchName: string | null | undefined): string |
   return /^(فرع|مركز)\s/.test(n) ? n : `فرع ${n}`;
 }
 
+/**
+ * **الفرعُ من نصّ الإشعار حين لا يحمله الصفّ** (مراجعةُ Codex على #807): أكثرُ التنبيهات — ومنها «كلُّ مبلغٍ يدخل» — تُكتب بلا `branch_id`
+ * عمداً (هو نطاقُ المستلمين: وضعُه يغيّر مَن يصله)، لكنّ نصَّها يحمل « — فرع X» من `ctx`. فيُؤخذ أطولُ اسمِ فرعٍ معروفٍ يطابق العلامة.
+ */
+export function branchNameFromText(text: string, knownBranchNames: readonly string[] | null | undefined): string | null {
+  let best: string | null = null;
+  for (const raw of knownBranchNames ?? []) {
+    const n = String(raw ?? "").trim();
+    if (!n) continue;
+    if (text.includes(` — فرع ${n}`) && (!best || n.length > best.length)) best = n;
+  }
+  return best;
+}
+
 /** حمولةُ الإشعار — قصيرةٌ (حدُّ خدمات الدفع ٤ كيلوبايت) ورابطٌ داخليّ وحده. */
-export function pushPayloadFor(item: { id: number; eventType: string; text: string; linkPath: string | null; branchName?: string | null }): PushPayload {
-  const branch = pushBranchTitle(item.branchName);
-  let body = item.text.replace(/\s+\n/g, "\n").trim();
-  if (branch) body = body.split(` — ${branch}`).join("").replace(/\s+\n/g, "\n").trim() || body;
+export function pushPayloadFor(item: {
+  id: number; eventType: string; text: string; linkPath: string | null;
+  branchName?: string | null; knownBranchNames?: readonly string[] | null;
+}): PushPayload {
+  const raw = item.text.replace(/\s+\n/g, "\n").trim();
+  const name = (typeof item.branchName === "string" && item.branchName.trim()) ? item.branchName.trim() : branchNameFromText(raw, item.knownBranchNames);
+  const branch = pushBranchTitle(name);
+  let body = raw;
+  if (branch && name) {
+    //  العلامتان كلتاهما: « — فرع X» كما يكتبها `ctx` (ومنها « — فرع مركز …» للمركز)، و« — <الرأس>» كما هو.
+    for (const m of [` — فرع ${name}`, ` — ${branch}`]) body = body.split(m).join("");
+    body = body.replace(/\s+\n/g, "\n").trim() || raw;
+  }
   return {
     id: item.id,
     title: branch ?? staffInboxLabel(item.eventType),

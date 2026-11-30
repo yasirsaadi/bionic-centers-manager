@@ -47,6 +47,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { InstallmentFields, emptyInstallmentDraft, draftToPayload, type InstallmentDraft } from "@/components/installments/InstallmentParts";
 import { z } from "zod";
 import { PHYSIO_TREATMENT_PRICES } from "@shared/pricing";
+import { useQuery } from "@tanstack/react-query";
+import { formatMoney } from "@shared/digits";
+import {
+  SETTLE_PHYSIO_TAG, SETTLE_MODE_LABEL, BUY_SESSIONS_LABEL, caseRemaining, settleAmountError,
+} from "@shared/payment_settle";
+
+/** بطاقةُ قسمٍ كما يردّها `/api/patients/:id/cases` — `remaining` لمن يرى الدفعات وحده. */
+interface CaseMoneyRow { id: number; caseType: string; cost?: number | null; paid?: number; remaining?: number }
+const CASE_NAME: Record<string, string> = { prosthetic: "أطراف صناعية", medical_support: "مساند طبية", physiotherapy: "علاج طبيعي" };
 
 interface PaymentModalProps {
   patientId: number;
@@ -140,7 +149,27 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
   // With أطراف/مساند always present, the treatment-type picker always shows and
   // a type is required on every payment (keeps every payment tagged).
   //  **إلّا حين تكون الحالةُ معروفة** — فتُوسَم بلا قائمة.
-  const showTreatmentSection = treatmentOptions.length > 0
+  //  ══ **«سداد من المتبقي»** (طلبُ المالك ٢٠٢٦-١١-٣٠، `shared/payment_settle.ts`) ══════════════════════════════════
+  //  النافذةُ تقول المتبقي على كلّ قسم أوّلاً، ولمريض العلاج الطبيعيّ الذي عليه دين: المبلغُ يكتبه الموظّف ويُطرح منه
+  //  بلا نوع جلسةٍ ولا عدد، ولا يتجاوز المتبقي (والخادمُ يعيد الفحص تحت القفل). و«شراء جلسات جديدة» يبقى كما كان.
+  const { data: caseRows = [] } = useQuery<CaseMoneyRow[]>({
+    queryKey: ["/api/patients/:id", patientId, "cases"],
+    enabled: open,
+    queryFn: async () => {
+      const res = await fetch(`/api/patients/${patientId}/cases`, { credentials: "include" });
+      if (!res.ok) return [];
+      return res.json();
+    },
+  });
+  const moneyRows = caseRows.filter((c) => typeof c.remaining === "number");
+  const physioCase = moneyRows.find((c) => c.caseType === "physiotherapy") ?? null;
+  const physioRemaining = physioCase ? caseRemaining(physioCase.cost, physioCase.paid) : 0;
+  const canSettle = resolvedCase === "physiotherapy" && physioCase != null && physioRemaining > 0;
+  //  الافتراضُ حين عليه دين: السداد (هذا ما يحدث عند الشبّاك غالباً). `null` = لم يختر الموظّف بعد.
+  const [payMode, setPayMode] = useState<"settle" | "buy" | null>(null);
+  const settleMode = canSettle && (payMode ?? "settle") === "settle";
+
+  const showTreatmentSection = !settleMode && treatmentOptions.length > 0
     && (showsTreatmentTypes(attribution) || resolvedCase === "physiotherapy");
   const [treatmentEntries, setTreatmentEntries] = useState<TreatmentEntry[]>([{ treatmentType: "", sessionCount: 0, cost: 0 }]);
   /** الجهاز الذي تخصّه الدفعة — فارغٌ حتى يختار الموظّف. */
@@ -239,7 +268,7 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
   //  دفعة أطرافه لمجرّد أنّ العلم المرَضيّ isPhysiotherapy=true على ملفّه —
   //  فتظهر الكتابةُ بصرياً بلا أن يظهر رقم (حادثة إنتاج). والقاعدةُ في
   //  `payment_attribution` وحدها كي تُختبَر ولا تتكرّر هنا.
-  const amountIsAutoPricedPhysio = isAutoPricedPhysiotherapyAmount(resolvedCase, hasManualType);
+  const amountIsAutoPricedPhysio = !settleMode && isAutoPricedPhysiotherapyAmount(resolvedCase, hasManualType);
 
   function onSubmit(values: z.infer<typeof formSchema>) {
     //  غموضٌ حقيقيّ بلا جواب: يُسأل ولا يُخمَّن.
@@ -297,6 +326,29 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
       return;
     }
 
+    const afterSuccess = () => {
+      setOpen(false);
+      form.reset();
+      setTreatmentEntries([{ treatmentType: "", sessionCount: 0, cost: 0 }]);
+      setManualCostOverride(false);
+      setDeviceTarget(""); setAskedCase(""); setPayMode(null);
+      if (installment.enabled) queryClient.invalidateQueries({ queryKey: ["/api/installments"] });
+      setInstallment(emptyInstallmentDraft());
+    };
+    if (settleMode && physioCase) {
+      const err = settleAmountError(values.amount, physioRemaining, (n) => formatMoney(n));
+      if (err) { toast({ title: err, variant: "destructive" }); return; }
+      mutate({
+        ...values,
+        date: submissionDate,
+        paymentTreatmentType: SETTLE_PHYSIO_TAG,
+        sessionCount: null,
+        settleCaseId: physioCase.id,
+        ...(installment.enabled ? { installmentPlan: draftToPayload(installment) } : {}),
+      } as any, { onSuccess: afterSuccess });
+      return;
+    }
+
     mutate({
       ...values,
       date: submissionDate,
@@ -305,17 +357,7 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
       ...deviceIdentity,
       treatmentEntries: sendEntries ? validEntries : undefined,
       ...(installment.enabled ? { installmentPlan: draftToPayload(installment) } : {}),
-    } as any, {
-      onSuccess: () => {
-        setOpen(false);
-        form.reset();
-        setTreatmentEntries([{ treatmentType: "", sessionCount: 0, cost: 0 }]);
-        setManualCostOverride(false);
-        setDeviceTarget(""); setAskedCase("");
-        if (installment.enabled) queryClient.invalidateQueries({ queryKey: ["/api/installments"] });
-        setInstallment(emptyInstallmentDraft());
-      },
-    });
+    } as any, { onSuccess: afterSuccess });
   }
 
   const handleOpenChange = (isOpen: boolean) => {
@@ -324,6 +366,7 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
       setTreatmentEntries([{ treatmentType: "", sessionCount: 0, cost: 0 }]);
       setManualCostOverride(false);
       setDeviceTarget("");
+      setPayMode(null);
       setInstallment(emptyInstallmentDraft());
       form.reset();
     }
@@ -332,6 +375,7 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
   const installmentCase: string | null = deviceService
     ?? (resolvedCase === "physiotherapy" || (showTreatmentSection && treatmentEntries.some((e) => e.treatmentType)) ? "physiotherapy" : null);
   const watchedAmount = Number(form.watch("amount")) || 0;
+  const settleError = settleMode && watchedAmount > 0 ? settleAmountError(watchedAmount, physioRemaining, (n) => formatMoney(n)) : null;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -366,6 +410,39 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
                 </FormItem>
               )}
             />
+
+            {/*  المتبقي على كلّ قسم — أوّلَ ما تُفتح النافذة (طلبُ المالك ٢٠٢٦-١١-٣٠). */}
+            {moneyRows.length > 0 && (
+              <div className="rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-sm space-y-1" data-testid="block-payment-remaining">
+                <div className="font-semibold text-amber-900">المتبقي على المريض</div>
+                {moneyRows.map((c) => (
+                  <div key={c.id} className="flex items-center justify-between gap-2" data-testid={`text-payment-remaining-${c.caseType}`}>
+                    <span>{CASE_NAME[c.caseType] ?? c.caseType}</span>
+                    <b className="font-mono" dir="ltr">{formatMoney(caseRemaining(c.cost, c.paid))}</b>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {canSettle && (
+              <div className="grid grid-cols-2 gap-2" role="radiogroup" data-testid="block-payment-mode">
+                {(["settle", "buy"] as const).map((m) => {
+                  const on = (m === "settle") === settleMode;
+                  return (
+                    <Button key={m} type="button" variant={on ? "default" : "outline"} role="radio" aria-checked={on}
+                      className="h-auto py-2 whitespace-normal leading-snug"
+                      onClick={() => {
+                        //  تبديلُ الطريقة يبدأ المبلغَ من الصفر — مبلغُ السداد لا يبقى في خانةِ شراءٍ لم يُختر نوعُه، ولا العكس.
+                        setPayMode(m); form.setValue("amount", "" as any); setManualCostOverride(false);
+                        setTreatmentEntries([{ treatmentType: "", sessionCount: 0, cost: 0 }]);
+                      }}
+                      data-testid={`button-payment-mode-${m}`}>
+                      {m === "settle" ? SETTLE_MODE_LABEL : BUY_SESSIONS_LABEL}
+                    </Button>
+                  );
+                })}
+              </div>
+            )}
 
             {/*  ══ **الحالةُ المعروفة تُقال ولا تُسأل** ═══════════════════════
                 مريضُ أطرافٍ يرى سطراً يقول «هذه الدفعة على حساب: أطراف
@@ -546,6 +623,11 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
                       }}
                     />
                   </FormControl>
+                  {settleMode && (
+                    <p className={`text-xs ${settleError ? "text-destructive font-medium" : "text-muted-foreground"}`} data-testid="text-settle-hint">
+                      {settleError ?? `يُطرح من المتبقي على العلاج الطبيعي — الحدّ الأعلى ${formatMoney(physioRemaining)}، ولا تُضاف جلسات.`}
+                    </p>
+                  )}
                   <FormMessage />
                 </FormItem>
               )}

@@ -63,7 +63,8 @@ import { registerPhysioDropoutRoutes } from "./reports/physio_dropouts";
 import { registerTodaySummaryRoutes } from "./reports/today_summary";
 import { registerPatientEditRulesRoutes, patientEditStateFor } from "./patients/edit_rules";
 import { registerNewExamRequestRoutes } from "./patients/new_exam_request";
-import { sameJsonMeaning, toEnglishDigits } from "@shared/digits";
+import { formatNumber, sameJsonMeaning, toEnglishDigits } from "@shared/digits";
+import { SETTLE_PHYSIO_TAG, caseRemaining, settleAmountError } from "@shared/payment_settle";
 import { applyEditLocks, dropDigitOnlyChanges, editLockMessage, lockedPatientFields } from "@shared/patient_edit_rules";
 import { parseSharedPhone } from "@shared/shared_phone";
 import { registerFollowupRoutes } from "./followup/routes";
@@ -4838,6 +4839,8 @@ export async function registerRoutes(
       unallocatedDeviceBalance,
       //  «هذا المريض أقساط» (§4.ea) — خطّةٌ تُفتح في معاملة الدفعة نفسِها، فلا تبقى دفعةٌ بلا خطّتها ولا خطّةٌ بلا دفعتها.
       installmentPlan: rawInstallmentPlan,
+      //  «سداد من المتبقي» (`shared/payment_settle.ts`) — قسمُ العلاج الطبيعيّ الذي يُطرح المبلغُ من دينه، بلا جلسات.
+      settleCaseId: rawSettleCaseId,
       ...bodyWithoutEntries
     } = req.body ?? {};
     const input = api.payments.create.input.parse(bodyWithoutEntries);
@@ -4908,6 +4911,75 @@ export async function registerRoutes(
     //  التسجيل حين يكون الموظّفُ في فرعٍ آخر أُتيح له الملفّ (ترحيل ٠٨٠).
     //  فدفعةُ ذي قار تُقيَّد في ذي قار، وحسابُ كربلاء لا يتغيّر بحرف.
     input.branchId = (await actingBranchFor(req, livePatient)) ?? livePatient.branchId;
+
+    //  ══ **«سداد من المتبقي» — مبلغٌ يكتبه الموظّف ويُطرح من دين القسم** (طلبُ المالك ٢٠٢٦-١١-٣٠) ══════════════════════
+    //  لا نوعَ جلسة ولا عدد ولا سعرٌ محسوب: الوسمُ «علاج طبيعي» والقسمُ هو المختار نفسُه، **والمبلغُ لا يتجاوز المتبقي** —
+    //  يُقرأ ويُقارَن تحت قفل صفّ المريض (القفلُ نفسُه الذي تأخذه الدفعاتُ والهدايا) فدفعتان متزامنتان لا تتجاوزانه معاً.
+    if (rawSettleCaseId !== undefined && rawSettleCaseId !== null && rawSettleCaseId !== "") {
+      const settleCaseId = Number(rawSettleCaseId);
+      if (!Number.isInteger(settleCaseId) || settleCaseId <= 0) return res.status(400).json({ message: "القسم غير صالح" });
+      if (Array.isArray(treatmentEntries) && treatmentEntries.length > 0) {
+        return res.status(400).json({ message: "السداد من المتبقي بلا جلسات — سجّل شراء الجلسات في دفعةٍ مستقلّة" });
+      }
+      if (req.body?.isFreeSessions === true) return res.status(400).json({ message: "السداد من المتبقي لا يكون مجّانياً" });
+      const settleCase = (await storage.getCasesByPatientId(input.patientId)).find((c: any) => c.id === settleCaseId);
+      if (!settleCase || (settleCase as any).caseType !== "physiotherapy") {
+        return res.status(400).json({ message: "لا يوجد قسم علاج طبيعي بهذا الرقم على ملفّ هذا المريض" });
+      }
+      const amount = Number((req.body as any)?.amount);
+      const sUserId = branchSession?.userId ?? null;
+      const sUserName = branchSession?.displayName ?? null;
+      let settleInstallment: { id: number; caseId: number; totalAmount: number } | null = null;
+      let payment: any;
+      try {
+        payment = await db.transaction(async (tx) => {
+          await storage.lockPatientPlanRowTx(tx, Number(input.patientId));
+          const r = await tx.execute(sql`
+            SELECT pc.cost,
+                   COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.case_id = pc.id), 0) AS paid
+              FROM patient_cases pc WHERE pc.id = ${settleCaseId} AND pc.patient_id = ${input.patientId}`);
+          const row = r.rows[0] as any;
+          const remaining = caseRemaining(row?.cost, row?.paid);
+          const err = settleAmountError(amount, remaining, formatNumber);
+          if (err) throw new InstallmentError(400, err);
+          const p = await storage.createPayment({
+            ...input,
+            amount,
+            paymentTreatmentType: SETTLE_PHYSIO_TAG,
+            sessionCount: null,
+            isFreeSessions: false,
+            caseId: settleCaseId,
+          } as any, tx);
+          if (installmentInput) {
+            settleInstallment = await createPlanFromPaymentsTx(tx, [p], installmentInput, { userId: sUserId, userName: sUserName });
+          }
+          return p;
+        });
+      } catch (err: any) {
+        if (err instanceof InstallmentError) return res.status(err.status).json({ message: err.message });
+        console.error("[payments] فشلٌ غيرُ متوقَّع في السداد من المتبقي:", err);
+        return res.status(500).json({ message: "تعذّر تسجيل الدفعة — لم يُحفَظ شيء. أعد المحاولة، وإن تكرّر فأبلغ المسؤول." });
+      }
+      try {
+        await createJournalForPayment(payment, sUserId);
+        await logAudit({
+          entityType: "payment", entityId: payment.id, action: "create", userId: sUserId, userName: sUserName,
+          branchId: payment.branchId, newValues: { ...payment, settleFromRemaining: true },
+          ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
+        });
+        if (settleInstallment) {
+          await logAudit({
+            entityType: "installment_plan", entityId: (settleInstallment as any).id, action: "create", userId: sUserId, userName: sUserName,
+            branchId: input.branchId, newValues: { ...(settleInstallment as any), ...installmentInput },
+            ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
+          });
+        }
+      } catch (err) {
+        console.error("[payments] السداد من المتبقي محفوظ وتعذّر قيدُه:", err);
+        return res.status(500).json({ message: "سُجِّلت الدفعة، لكن تعذّر إكمال قيدها المحاسبي. لا تُعِد التسجيل — أبلغ المسؤول." });
+      }
+      return res.status(201).json({ ...payment, installmentPlanId: (settleInstallment as any)?.id ?? null });
+    }
 
     // Check if patient has remaining balance before accepting payment (skip for free sessions)
     //  **والمجّانيُّ بالبنود يتخطّاه أيضاً**: حمولةٌ كلُّ بنودها مُهداة لا

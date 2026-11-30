@@ -146,12 +146,13 @@ export async function deliverInboxOnce(): Promise<number> {
          LIMIT ${BATCH}
          FOR UPDATE SKIP LOCKED`);
       //  أسماءُ الفروع لرأس إشعار الهاتف (المالك ٢٠٢٦-١١-٣٠) — مرّةً للدفعة.
-      const branchIds = Array.from(new Set((claimed.rows as any[]).map((r) => Number(r.branch_id)).filter((n) => Number.isFinite(n) && n > 0)));
+      //  **أسماءُ الفروع كلِّها** (جدولٌ صغير): رأسُ الإشعار من `branch_id` إن وُجد، وإلّا من « — فرع X» في نصّه (مراجعةُ Codex على #807).
       const branchNames = new Map<number, string>();
-      if (branchIds.length) {
-        const br = await tx.execute(sql`SELECT id, name FROM branches WHERE id = ANY(${sql.raw(`ARRAY[${branchIds.join(",")}]::int[]`)})`);
+      if (claimed.rows.length) {
+        const br = await tx.execute(sql`SELECT id, name FROM branches`);
         for (const b of br.rows as any[]) branchNames.set(Number(b.id), String(b.name));
       }
+      const knownBranchNames = Array.from(branchNames.values());
       for (const row of claimed.rows as any[]) {
         //  **صفٌّ يفشل لا يُسقط الدفعة** (مراجعةُ التحقّق): نقطةُ حفظٍ لكلّ صفّ — الفاشلُ يُرجَع وحده ويبقى بلا ختمٍ للدورة التالية.
         const added: number[] = [];
@@ -168,7 +169,7 @@ export async function deliverInboxOnce(): Promise<number> {
             if (ins.rows.length) {
               added.push(rc.userId);
               rowPushes.push({ userId: rc.userId, payload: pushPayloadFor({ id: Number((ins.rows[0] as any).id), eventType: row.event_type, text: row.text, linkPath: row.link_path ?? null,
-                branchName: row.branch_id ? branchNames.get(Number(row.branch_id)) ?? null : null }) });
+                branchName: row.branch_id ? branchNames.get(Number(row.branch_id)) ?? null : null, knownBranchNames }) });
             }
           }
           await tx.execute(sql`UPDATE staff_notification_outbox SET inbox_at = NOW() WHERE id = ${row.id}`);
