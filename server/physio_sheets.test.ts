@@ -338,9 +338,13 @@ async function main() {
     const awaitAt = fn.indexOf("await record()"), runAt = fn.indexOf("printer.run()");
     same("G.1 **زرُّ الطباعة يطلب تأكيدَ النسخة أوّلاً ثمّ يطبع** — والفشلُ يمنع الطباعة، والقديمةُ لا تُعرض ولا يُضغط زرُّها",
       [awaitAt >= 0 && runAt > awaitAt, /if \(!\(await record\(\)\)\) return;/.test(fn), /onClick=\{\(\) => \{ void printChecked\(\); \}\}/.test(page),
-        /printer\.run\(\); if \(printer\.pdfMode\) record\(\)/.test(page), /counts && !stale/.test(page), /disabled=\{printer\.disabled \|\| stale\}/.test(page),
+        /printer\.run\(\); if \(printer\.pdfMode\) record\(\)/.test(page), /counts && !stale/.test(page), /disabled=\{printer\.disabled \|\| stale( \|\| checkingNow)?\}/.test(page),
         /plan_version_changed/.test(page.slice(page.indexOf("const record ="), page.indexOf("const printChecked")))],
       [true, true, true, false, true, true, true]);
+    same("G.2 **ضغطتان أثناء التحقّق لا تطبعان مرّتين** — قفلٌ واحد حتى ينتهي التحقّقُ، والزرُّ معطَّلٌ في أثنائه",
+      [/if \(printer\.disabled \|\| stale \|\| checking\.current\) return;/.test(fn), /checking\.current = true;/.test(fn), /finally \{\s*checking\.current = false;/.test(fn),
+        /disabled=\{printer\.disabled \|\| stale \|\| checkingNow\}/.test(page)],
+      [true, true, true, true]);
   } finally {
     httpServer.close();
   }
