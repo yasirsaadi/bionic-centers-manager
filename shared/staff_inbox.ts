@@ -29,8 +29,10 @@ export function safeInboxLink(p: unknown): string | null {
   return s.slice(0, 500);
 }
 
+/** اسمُ النوع عنواناً قصيراً — ما قبل « — » (في «تنبيهات الموظفين» يتبعه شرحٌ للمسؤول لا يصلح عنواناً لإشعار). */
 export function staffInboxLabel(eventType: string): string {
-  return staffEventDef(eventType)?.label ?? "تنبيه";
+  const label = staffEventDef(eventType)?.label ?? "تنبيه";
+  return label.split(" — ")[0].trim() || label;
 }
 
 /** **أيُّ الإشعارات جديدٌ يستحقّ نافذةً وصوتاً؟** — ما لم يُقرأ ورقمُه فوق أعلى ما رآه هذا الجهاز. وأوّلُ تحميلٍ (`seenMax = null`) لا يُعلن شيئاً. */

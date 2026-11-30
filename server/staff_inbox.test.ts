@@ -202,6 +202,8 @@ async function main() {
       ["/patients/1", "//evil.com", "https://x.com", "javascript:alert(1)", "/\\evil", " /physio/plans?tab=due ", null].map(shared.safeInboxLink),
       ["/patients/1", null, null, null, null, "/physio/plans?tab=due", null]);
     const it = (id: number, read = false) => ({ id, eventType: "x", label: "x", text: "", linkPath: null, createdAt: "", readAt: read ? "t" : null });
+    same("ح١ب. العنوانُ ما قبل « — » من اسم النوع", [shared.staffInboxLabel("payment_received").includes(" — "), shared.staffInboxLabel("returned_from_doctor"), shared.staffInboxLabel("nope")],
+      [false, "مريض أعاده الطبيب", "تنبيه"]);
     same("ح٢. أوّلُ تحميلٍ لا يُعلن شيئاً", shared.freshInboxItems([it(9), it(8)], null).length, 0);
     same("ح٣. والجديدُ غيرُ المقروء فوق ما رآه وحده، مرتّباً", shared.freshInboxItems([it(9), it(8, true), it(7), it(5)], 6).map((i) => i.id), [7, 9]);
 
