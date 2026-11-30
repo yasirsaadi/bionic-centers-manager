@@ -62,11 +62,11 @@ const read = (rel: string) => readFileSync(join(import.meta.dirname, rel), "utf8
 const SPACING_PX = 4;
 
 console.log("\n── أ. قرارُ المهلة — دالّةٌ خالصة ──");
-same("أ.١ العاديُّ أربعُ ثوانٍ", toastDuration(undefined, undefined), TOAST_DURATION_MS);
+same("أ.١ العاديُّ دقيقةٌ (قرارُ المالك)", toastDuration(undefined, undefined), TOAST_DURATION_MS);
 same("أ.٢ و`default` الصريحة مثلُه", toastDuration("default", undefined), TOAST_DURATION_MS);
-same("أ.٣ **والخطأُ أطول** — يُقرأ ويُتصرَّف به", toastDuration("destructive", undefined), TOAST_ERROR_DURATION_MS);
-check(TOAST_ERROR_DURATION_MS > TOAST_DURATION_MS,
-  "أ.٤ ومهلةُ الخطأ أطولُ من العاديّ فعلاً");
+same("أ.٣ **والخطأُ بمهلته** — يُقرأ ويُتصرَّف به", toastDuration("destructive", undefined), TOAST_ERROR_DURATION_MS);
+check(TOAST_ERROR_DURATION_MS >= TOAST_DURATION_MS,
+  "أ.٤ ومهلةُ الخطأ لا تقصر عن العاديّ");
 same("أ.٥ **ومهلةٌ صريحة من موضع النداء تعلو**", toastDuration("default", 12000), 12000);
 same("أ.٦ وتعلو على الخطأ كذلك", toastDuration("destructive", 1500), 1500);
 
@@ -81,10 +81,10 @@ check(toastDuration("destructive", Number.NaN) === TOAST_ERROR_DURATION_MS,
   "ب.والفاسدُ على الخطأ يسقط إلى مهلة الخطأ لا العاديّ");
 
 console.log("\n── ج. الثوابتُ عاقلة، ولا `1000000` تعود ──");
-check(TOAST_DURATION_MS >= 3000 && TOAST_DURATION_MS <= 6000,
-  "ج.١ العاديُّ بين ٣ و٦ ثوانٍ", `${TOAST_DURATION_MS}`);
-check(TOAST_ERROR_DURATION_MS >= 5000 && TOAST_ERROR_DURATION_MS <= 12000,
-  "ج.٢ والخطأُ بين ٥ و١٢", `${TOAST_ERROR_DURATION_MS}`);
+check(TOAST_DURATION_MS === 60000,
+  "ج.١ العاديُّ دقيقةٌ كاملة — قرارُ المالك ٢٠٢٦-١١-٣٠", `${TOAST_DURATION_MS}`);
+check(TOAST_ERROR_DURATION_MS === 60000,
+  "ج.٢ والخطأُ دقيقةٌ كذلك", `${TOAST_ERROR_DURATION_MS}`);
 check(TOAST_REMOVE_DELAY_MS >= 200,
   "ج.٣ **ومهلةُ الإزالة أطولُ من حركة الخروج** (١٥٠ms) فلا تُقتطَع",
   `${TOAST_REMOVE_DELAY_MS}`);
@@ -141,8 +141,8 @@ check(/\bopacity-100\b/.test(close),
   "و.١ **ظاهرٌ على الهاتف** — كان `opacity-0` بلا hover يكشفه");
 check(!/(^|\s)opacity-0(\s|"|$)/.test(close),
   "و.٢ ولا `opacity-0` غيرَ مشروطة", close.slice(0, 300));
-check(/sm:opacity-0/.test(close) && /sm:group-hover:opacity-100/.test(close),
-  "و.٣ **وسطحُ المكتب كما كان** — يظهر بالـhover وحده");
+check(!/sm:opacity-0/.test(close) && !/group-hover:opacity/.test(close),
+  "و.٣ **وظاهرٌ على سطح المكتب أيضاً** — لا يختبئ حتى الـhover (قرارُ المالك)", close.slice(0, 300));
 const padMobile = Number(/(?:^|\s)p-(\d+)/.exec(close)?.[1] ?? 0);
 check(padMobile >= 3,
   "و.٤ **وهدفُ لمسٍ حقيقيّ** — ١٦px أيقونة + حشوة ⟶ ≥٤٠px (كان ٢٤px)",
