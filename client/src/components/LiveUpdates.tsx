@@ -3,8 +3,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useBranchSession } from "@/components/BranchGate";
-import { LIVE_UPDATE_EVENT, startLiveUpdates } from "@/lib/live_updates";
+import { LIVE_UPDATE_EVENT, isOpusStateKey, startLiveUpdates } from "@/lib/live_updates";
 import { GREETING_QUERY_ROOT, refreshesOnBroadcast } from "@shared/staff_greeting";
+
 
 /**
  * **التحديثُ الحيّ لكلّ مستخدم** (§4.cy): يفتح اتصالَ الصفحة الدائم ما دام المستخدمُ داخلاً، ويُظهر شريطَ «نسخةٌ أحدث» حين لا تُعاد
@@ -32,6 +33,8 @@ export function LiveUpdates() {
       onGreeting: () => { void queryClient.invalidateQueries({ queryKey: [GREETING_QUERY_ROOT] }); },
       onSidebarOrder: () => { void queryClient.invalidateQueries({ queryKey: ["/api/sidebar-order"] }); },
       onInbox: () => { void queryClient.invalidateQueries({ queryKey: ["/api/inbox"] }); },
+      //  حالُ Bionic AI داخل الاستمارة المفتوحة (المسوّدةُ ووظيفةُ المعاينة) — مفاتيحُ قراءةٍ وحدها، والنافذةُ لا تُغلق ولا يُمسّ ما يُكتب.
+      onOpus: () => { void queryClient.invalidateQueries({ predicate: (q) => isOpusStateKey(q.queryKey) }); },
       reload: () => window.location.reload(),
       onUpdateAvailable: (build) => {
         setNewBuild(build);

@@ -1564,7 +1564,12 @@ export function NewExamDialog({
               <DraftAiCard state={draftState} assessment={assessment as PhysioExamV2} busy={aiBusy || save.isPending}
                 mayStart={Boolean(draftState?.canEdit || !draftState?.draft) && aiAllowed(aiAccess)}
                 onStart={() => void startAi()} onContinue={(a) => void continueAi(a)} onCancel={(id) => void cancelAi(id)} onJumpTo={jumpToField}
-                answers={aiAnswerDrafts} onAnswersChange={setAiAnswerDrafts} />
+                answers={aiAnswerDrafts} onAnswersChange={setAiAnswerDrafts}
+                onToggleUnknown={(k) => setAssessment((cur) => {
+                  const a0 = cur as PhysioExamV2;
+                  const list = Array.isArray(a0.unknownFields) ? a0.unknownFields : [];
+                  return { ...a0, unknownFields: list.includes(k) ? list.filter((x) => x !== k) : [...list, k] } as PhysioInitialAssessment;
+                })} />
             </div>
             <p className="m-0 rounded-md bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs text-slate-800" data-testid="exam-sign-outcome">
               <b>«حفظ وتوقيع»:</b> {signOutcomeLine(draftState, redFlagsOf(assessment).length > 0)}

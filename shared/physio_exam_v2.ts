@@ -1629,6 +1629,37 @@ function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
   return DEVICE_ORDER.filter((d) => reasons.has(d)).map((d) => ({ deviceCode: d, reasonAr: reasons.get(d)!.join("؛ ") }));
 }
 
+// ══ احتياطاتٌ إلزامية من المعاينة (تقريرُ وكيل المتصفّح — قرارُ المالك ٢٠٢٦-١١-٣٠) ═══════════════════════════════════
+/** سطرُ احتياطٍ تكتبه البوّاباتُ في الخطّة حتماً — `deviceCode: null` ⟵ لكلّ خطّة، وإلّا حين يبقى ذلك الجهازُ فيها. */
+export interface ExamPrecaution { key: string; deviceCode: string | null; ar: string; en: string }
+const ULCER_STAGE_AR: Record<string, string> = { "1": "المرحلة 1", "2": "المرحلة 2", "3": "المرحلة 3", "4": "المرحلة 4" };
+/**
+ * **ما لا يمنع جهازاً لكنّه يُكتب في الخطّة**: جرحٌ «خارج المنطقة المعالَجة» بموضعه (بدل منع الجهاز على الجسم كلّه)، وروبوتُ المشي مع قرحةٍ أو جرح
+ * (سطرُ احتياطٍ لا منع — قرارُ المالك). للثالثة وحدها، ولا رقمَ سريريّاً يُخترع.
+ */
+export function examPrecautions(a: unknown): ExamPrecaution[] {
+  if (!isExamV2(a) || examRuleset(a) !== "v3") return [];
+  const core = a.core ?? {};
+  const mod = a.module ?? {};
+  const out: ExamPrecaution[] = [];
+  const site = typeof core.skinSite === "string" && core.skinSite.trim() ? core.skinSite.trim() : null;
+  const skin = Array.isArray(core.skin) ? (core.skin as string[]).filter((x) => x !== "none") : [];
+  if (skin.length && core.skinLocation === "outside") {
+    out.push({ key: "skin_outside", deviceCode: null,
+      ar: `جرحٌ أو جلدٌ متضرّر خارج المنطقة المعالَجة${site ? ` (${site})` : ""}: لا أقطابَ ولا حرارةَ ولا ضغطَ ولا موجاتٍ ولا إبرَ فوقه أو حوله — الأجهزةُ على المنطقة المعالَجة وحدها.`,
+      en: `Wound / damaged skin outside the treated area${site ? ` (${site})` : ""}: no electrodes, heat, compression, shockwaves or needles over or around it — devices on the treated area only.` });
+  }
+  const stage = typeof mod.pressureUlcer === "string" && mod.pressureUlcer !== "none" ? mod.pressureUlcer : null;
+  const woundForRobot = stage !== null || skin.includes("ulcer") || skin.includes("unhealed_wound");
+  if (woundForRobot) {
+    const what = stage ? `قرحةُ ضغط (${ULCER_STAGE_AR[stage] ?? stage})` : skin.includes("ulcer") ? "قرحة" : "جرحٌ لم يلتئم";
+    out.push({ key: "robot_wound", deviceCode: "robotik",
+      ar: `روبوتُ المشي مع ${what}${site ? ` في ${site}` : ""}: افحص الجلدَ قبل الجلسة وبعدها، ولا يمرّ حزامٌ أو مقعدٌ أو كُمٌّ فوقها أو حولها؛ وأوقف الجلسةَ وأبلغ إن ظهر احمرارٌ لا يزول بالضغط أو ألمٌ أو نزف.`,
+      en: `Robotic gait with ${stage ? `a pressure injury (stage ${stage})` : skin.includes("ulcer") ? "an ulcer" : "an unhealed wound"}${site ? ` at ${site}` : ""}: check the skin before and after each session; no harness, seat or cuff over or around it; stop and report non-blanching redness, pain or bleeding.` });
+  }
+  return out;
+}
+
 // ══ القراءة: الملخّصُ والنصُّ الإنجليزيّ ═══════════════════════════════════════════════════════════════════
 const valueText = (f: V2Field, v: V2Value, lang: "ar" | "en"): string => {
   if (isEmptyValue(v)) return "";

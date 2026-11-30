@@ -222,6 +222,7 @@
     "test:cost-ledger-parity": "tsx server/cost_ledger_parity.test.ts",
     "test:trash-badge": "tsx server/patient_trash_badge.test.ts",
     "test:worklist-count": "tsx server/medical_worklist_count.test.ts",
+    "test:live-opus": "tsx client/src/lib/live_opus.test.ts",
     "test:toast-tone": "tsx client/src/components/ui/toast_tone.test.ts",
     "test:toast-behavior": "tsx client/src/components/ui/toast_behavior.test.ts",
     "test:delivery-hold-tone": "tsx client/src/pages/notifications_hold_tone.test.ts",

@@ -13,7 +13,7 @@ import { sql } from "drizzle-orm";
 import { logAudit } from "../accounting/ledger";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
 import {
-  answerFollowUps, examRuleset, examV2Missing, examV2MissingLabel, forbiddenDevices, isExamV2, isNeverAskable, isNotRecordedReason, parseExamV2,
+  answerFollowUps, canBeUnknown, examRuleset, examV2Missing, examV2MissingLabel, forbiddenDevices, isExamV2, isNeverAskable, isNotRecordedReason, parseExamV2,
   type ExamFieldSource, type PhysioExamV2, type V2Value,
 } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
@@ -41,6 +41,8 @@ export async function writeAnswersToExamTx(tx: any, p: {
   jobId: number; round: number; mayWrite: boolean;
   /** خاناتُ الأسئلة المفتوحة (`examFields`) — وما عداها لا يُقبل إلّا ما يفرضه الجوابُ نفسُه. */
   askedKeys: readonly string[];
+  /** تقريرُ وكيل المتصفّح — ما قال فيه الفاحصُ «غير معروف / لم يُقَس»: يُضاف إلى `unknownFields` ولا تُكتب له قيمة. */
+  unknown?: readonly string[];
 }): Promise<WrittenAnswers> {
   if (!p.mayWrite) throw new ExamAnswerError(403, "يجيب عن خانة المعاينة كاتبُها أو أخصائيّو فرعها", "exam_field_answer_refused");
   const ex = rows(await tx.execute(sql`SELECT me.*, EXISTS (SELECT 1 FROM medical_exam_cancellations c WHERE c.exam_id = me.id) AS cancelled
@@ -61,6 +63,11 @@ export async function writeAnswersToExamTx(tx: any, p: {
     if ((part !== "core" && part !== "module" && part !== "redFlags") || !k) throw new ExamAnswerError(400, "خانةٌ غيرُ معروفة في المعاينة", "exam_field_unknown", { missing: [key] });
     if (part === "redFlags" && asked.has(key)) throw new ExamAnswerError(400, "هذه الخانةُ يكتبها الفاحصُ في المعاينة نفسِها", "exam_field_not_askable", { missing: [key] });
   }
+  const unknownNew = Array.from(new Set(p.unknown ?? [])).filter((k) => !(k in p.patch));
+  for (const key of unknownNew) {
+    if (!asked.has(key) || !canBeUnknown(key)) throw new ExamAnswerError(400, "«غير معروف» لا يجوز في هذه الخانة", "exam_field_not_requested", { missing: [key] });
+  }
+  const unknownFields = Array.from(new Set([...(Array.isArray(stored.unknownFields) ? stored.unknownFields : []), ...unknownNew]));
   const today = baghdadTodayYmd();
   const mergeOf = (subset: readonly string[]) => {
     const core = { ...(stored.core ?? {}) };
@@ -70,7 +77,7 @@ export async function writeAnswersToExamTx(tx: any, p: {
       const [part, k] = key.split(".");
       (part === "core" ? core : part === "module" ? module : redFlags)[k] = p.patch[key];
     }
-    return parseExamV2({ ...stored, core, module, redFlags }, { today, diagnosis: ex.diagnosis ?? "" });
+    return parseExamV2({ ...stored, core, module, redFlags, unknownFields }, { today, diagnosis: ex.diagnosis ?? "" });
   };
   let allowed = new Set(Array.from(asked).filter((k) => k in p.patch));
   for (let i = 0; i < 6; i++) {
@@ -141,7 +148,7 @@ export async function writeAnswersToExamTx(tx: any, p: {
   }));
   await logAudit({ entityType: "medical_exam", entityId: p.examId, action: "update", userId: p.actor.userId, userName: editorName,
     branchId: ex.branch_id == null ? null : Number(ex.branch_id), oldValues: { fields: oldValues, version: Number(ex.version) },
-    newValues: { fields: newValues, version: revised.version, source: "agent_question", jobId: p.jobId, round: p.round },
+    newValues: { fields: newValues, ...(unknownNew.length ? { unknown: unknownNew } : {}), version: revised.version, source: "agent_question", jobId: p.jobId, round: p.round },
     notes: `أُضيفت أجوبةٌ لـ Bionic AI إلى المعاينة #${p.examId} — الجولة ${p.round} — بواسطة ${editorName} (النسخة ${revised.version})`,
     ipAddress: p.actor.ip ?? null, userAgent: p.actor.userAgent ?? null, tx });
   return { examVersion: revised.version, keys, oldValues, newValues };

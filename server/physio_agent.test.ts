@@ -20,11 +20,12 @@ import { storage } from "./storage";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
 import { setExamAnswerInvariantHookForTests } from "./physio_agent/exam_answers";
 import { applyProductionChecks, productionChecksDrift } from "./test_fixtures/production_checks";
-import { applyPlanGates, buildLibraryPlan, rescalePhaseRanges, type GateContext, type GateProtocol } from "@shared/physio_agent_gates";
+import { applyPlanGates, buildLibraryPlan, protocolNumberRange, rescalePhaseRanges, type GateContext, type GateProtocol } from "@shared/physio_agent_gates";
 import {
   ASK_QUESTIONS_SCHEMA, OPUS_AWAITING_LABEL, opusPlanStub, parseDecline, parseNewFinding, parseQuestions, parseReview, parseSubmittedPlan, planAccessFor,
   protocolSessionCeiling, STRICT_TOOLS, SUBMIT_PLAN_SCHEMA, SUBMIT_REVIEW_SCHEMA, normalizeSourceUrl, validateAnswers,
 } from "@shared/physio_agent";
+import { EXAM_UNKNOWN_VALUE } from "@shared/physio_exam_v2";
 import { findAuthoredLeaks, findQueryLeaks, patientIdentifierSet, redactAuthoredText } from "@shared/physio_agent_privacy";
 import { BTL_MODELS, NO_MODEL_DEVICE_CODES } from "@shared/btl_devices";
 import { setAgentModelForTests, type AgentModelCall, authoredTextOf } from "./physio_agent/model";
@@ -186,6 +187,26 @@ async function main() {
     const r2 = gate(lib({ devices: [dev("electro", { fallback: [{ key: "frequency_hz", value: 100, unit: "Hz", source: "protocol" }] })] }));
     return [sw?.btl?.fallback.map((f) => f.key), sw?.btl?.flags, codes(r).includes("param_unsourced"), codes(r2).includes("param_unsourced"), r2.plan.devices[0].btl?.fallback.length]; })(),
     [["pressure_bar", "frequency_hz"], ["param_differs_from_protocol:frequency_hz"], true, true, 0]);
+  //  تقريرُ وكيل المتصفّح (٢٠٢٦-١١-٣٠) — **لا رقمَ يُنتزع من نصٍّ مختلط**: «أعلى ضغطٍ… ولا يزيد عن 0.35 في الفوكس» ليس «0.35 بار».
+  same("G.btl-txt **قيمةُ البروتوكول رقماً أو مدى وحده** — والنصُّ بالكلمات لا يُقرأ رقماً",
+    [protocolNumberRange("2.5"), protocolNumberRange("0.20–0.35"), protocolNumberRange("≈0.1"), protocolNumberRange("٣"), protocolNumberRange("اعلى ضغط يتحمله المريض في الراديال و لا يزيد عن 0.35 في الفوكس"),
+      protocolNumberRange("اعلى تردد"), protocolNumberRange("4, one week apart")],
+    [{ lo: 2.5, hi: 2.5 }, { lo: 0.2, hi: 0.35 }, { lo: 0.1, hi: 0.1 }, { lo: 3, hi: 3 }, null, null, null]);
+  same("G.btl-txt٢ **ضغطٌ «من البروتوكول» ونصُّه كلمات ⟵ يُحذف بلا مصدر**، والمدى يقبل ما بداخله",
+    (() => {
+      const words = proto({ devices: proto().devices.map((d) => d.deviceCode === "shockwaves" ? { ...d, params: { mode: "راديال", pressureBar: "اعلى ضغط يتحمله المريض و لا يزيد عن 0.35 في الفوكس", frequencyHz: "6–8", impulses: "2000" } } : d) });
+      const r = gate(lib({ devices: [dev("electro"), dev("shockwaves", { btl_model_id: "rswt-elite", fallback: [{ key: "pressure_bar", value: 3, unit: "bar", source: "protocol" }, { key: "frequency_hz", value: 7, unit: "Hz", source: "protocol" }] })] }), { protocol: words });
+      const sw = r.plan.devices.find((d) => d.deviceCode === "shockwaves");
+      return [sw?.btl?.fallback.map((f) => f.key), codes(r).includes("param_unsourced"), sw?.btl?.flags];
+    })(), [["frequency_hz"], true, []]);
+  //  تقريرُ وكيل المتصفّح — **الاحتياطاتُ الإلزامية من المعاينة** تُكتب في الخطّة حتماً، والخاصّةُ بجهازٍ حين يبقى.
+  same("G.15 **احتياطُ المعاينة يُكتب في الخطّة** — العامُّ دائماً، وخاصُّ الروبوت حين يبقى الروبوت وحده، ولا يتكرّر",
+    (() => {
+      const pre = [{ key: "skin_outside", deviceCode: null, ar: "جرحٌ خارج المنطقة (العجز)", en: "Wound outside (sacrum)" },
+        { key: "robot_wound", deviceCode: "robotik", ar: "روبوتُ المشي مع قرحة", en: "Robot with ulcer" }];
+      const r = gate(lib({ precautions_ar: "احتياط\nجرحٌ خارج المنطقة (العجز)" }), { examPrecautions: pre });
+      return [r.plan.precautionsAr, r.plan.precautionsEn, codes(r).filter((c) => c === "exam_precaution_added").length];
+    })(), ["احتياط\nجرحٌ خارج المنطقة (العجز)", "Wound outside (sacrum)", 1]);
   same("G.ev درجةُ الدليل من البروتوكول ومعاملاتُه محفوظة", (() => { const r = gate(lib({ devices: [dev("electro", { evidence: "not_recommended" })] }));
     return [r.plan.devices[0].evidence, codes(r).includes("evidence_from_protocol"), /^P-electro/.test(r.plan.devices[0].parameters ?? "")]; })(), ["recommended", true, true]);
   same("G.10 **العددُ فوق السقف (التمديدُ المكتوب) يُقصّ**، والأسبوعُ والدقائقُ فوق البروتوكول تُقصّ", (() => {
@@ -917,6 +938,27 @@ async function main() {
       [direct.status, j11all[0].status, j11all[0].cancel_reason, j11all.length, Number(j11all[1].question_rounds), oldAns.status, oldAns.json?.code,
         ear["core.diabetes"]?.stillInExam, ear["core.fasting"]?.stillInExam],
       [200, "cancelled", "exam_changed", 2, 0, 409, "no_open_questions", false, true]);
+    // ── تقريرُ وكيل المتصفّح (قرارُ المالك ٢٠٢٦-١١-٣٠) — **«غير معروف / لم يُقَس» على معاينةٍ موقَّعة**: تُكتب في `unknownFields` لا قيمةً، ولا تُسأل ثانيةً.
+    await park();
+    const pU = await patient("غير معروف بعد التوقيع");
+    const eU = await sign(pU, { diagnosis: DX, assessment: minimalExamV3() });
+    await waitJobs(pU, 1);
+    resetModel();
+    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "d", text_ar: "هل عنده سكّري، وهل يصوم الآن؟", why_en: "", affects: "exam_field", exam_fields: ["core.diabetes", "core.fasting"] }] })]));
+    await runAgentOnce({ skipReconcile: true });
+    const jU = (await jobsOf(pU))[0];
+    const ansU = await call("POST", `/api/physio/opus-jobs/${jU.id}/answers`, S.spec, { answers: [{ id: "d", fields: { "core.diabetes": EXAM_UNKNOWN_VALUE, "core.fasting": "no" } }] });
+    const exU = (await q(`SELECT assessment FROM medical_exams WHERE id = $1`, [eU]))[0].assessment;
+    resetModel();
+    queues.writer.push(msg([tu("decline_plan", { reason_ar: "x", reason_en: "x", recommended_action_ar: "x" })]));
+    await runAgentOnce({ skipReconcile: true });
+    const ctxU = JSON.parse((writerCalls()[0]?.body.messages[0] as any).content[0].text);
+    same("س.٢٠ **«غير معروف» بعد التوقيع يُكتب في المعاينة نقصاً لا قيمة**، والكاتبُ يراه ولا يُطلب منه ثانيةً",
+      [ansU.status, exU.unknownFields, exU.core?.diabetes ?? null, exU.core?.fasting, ctxU.exam.unknownFields, ctxU.exam.cautionInputsMissing.includes("core.diabetes")],
+      [202, ["core.diabetes"], null, "no", ["core.diabetes"], false]);
+    //  انتهى السيناريو — المريضُ إلى السلّة فلا يصير مرشّحاً للمصالِح في ما بعده (N.6 بحدٍّ واحد).
+    await park();
+    await softDeletePatient({ patientId: pU, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
     // ── §4.hd (المراجعة) — **علاماتُ المجموعة التي يؤكّدها الجوابُ تُجاب معه**، و«نعم» فيها تغلق البوّابة.
     await park();
     const p12 = await patient("علاماتُ المجموعة بالجواب");

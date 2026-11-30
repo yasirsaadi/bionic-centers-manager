@@ -18,6 +18,7 @@ import { pool } from "./db";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
+import { examUnknownSet } from "@shared/physio_exam_v2";
 import { applyProductionChecks } from "./test_fixtures/production_checks";
 import { setAgentModelForTests, type AgentModelCall } from "./physio_agent/model";
 import { isCreditExhausted, setRetryDelaysForTests } from "./physio_agent/conversation";
@@ -601,6 +602,27 @@ async function main() {
     same("F.3 **وُقّعت والأسئلةُ مفتوحة ⟵ تُلغى (`draft_signed`) ويكتب على المعاينة**", [sQ2.status, sQ2.json?.agent, (await jobsOf(pQ2)).map((j) => [j.trigger, j.status, j.error_code])],
       [200, "queued", [["draft", "cancelled", "draft_signed"], ["exam_signed", "queued", null]]]);
     await park();
+
+    //  تقريرُ وكيل المتصفّح (قرارُ المالك ٢٠٢٦-١١-٣٠) — **«غير معروف / لم يُقَس» في الاستمارة جوابٌ تامّ**: لا رقمَ يُخترع، والجولةُ تسجّله، والخانةُ تبقى فارغة.
+    {
+      const pU = await patient("غير معروف");
+      const aU = { ...v3, core: { ...v3.core, group: "foot_ankle" }, module: { condition: "achilles", priorRupture: "no" } };
+      const dU = await openDraft(pU, form({ diagnosis: DX, assessment: aU }));
+      await call("POST", `/api/physio/exam-drafts/${dU.id}/opus`, S.spec, { baseVersion: 1 });
+      resetModel();
+      queues.writer.push(msg([tu("ask_questions", { questions: [
+        { id: "t", text_ar: "ما نوعُ اعتلال الوتر؟", why_en: "gate", affects: "exam_field", exam_fields: ["module.tendonType"] }] })]));
+      await runAgentOnce({ skipReconcile: true });
+      const blank = await call("POST", `/api/physio/exam-drafts/${dU.id}/opus/continue`, S.spec, { baseVersion: 1, answers: [] });
+      await put(dU.id, 1, form({ diagnosis: DX, assessment: { ...aU, unknownFields: ["module.tendonType", "core.group"] } }));
+      const contU = await call("POST", `/api/physio/exam-drafts/${dU.id}/opus/continue`, S.spec, { baseVersion: 2, answers: [] });
+      const jU = (await jobsOf(pU))[0];
+      const saved = (await call("GET", `/api/physio/patients/${pU}/exam-draft`, S.spec)).json?.draft?.payload?.assessment;
+      same("F.4 **«غير معروف» في الاستمارة يُكمل السؤال** — بلا قيمة، والجولةُ تسجّله، والمجموعةُ لا تُقبل «غير معروف»",
+        [blank.json?.code, contU.status, jU.status, jU.qa?.[0]?.answers?.[0]?.unknown, [...examUnknownSet(saved)], saved?.module?.tendonType ?? null],
+        ["answer_incomplete_fields", 202, "queued", ["module.tendonType"], ["module.tendonType"], null]);
+      await park();
+    }
 
     console.log("\n── ز. ما يُغلق المسوّدة ──");
     const pS = await patient("توقيع بلا مسوّدة");

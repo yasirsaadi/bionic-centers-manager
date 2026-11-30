@@ -54,6 +54,8 @@ export interface GateContext {
   at?: string;
   /** §4.hd — **معاينةُ الإصدار الثالث** (المخزَّنة): تأكيدُ المجموعة ومدخلاتُ البوّابات والحذر بوّاباتٌ مانعة. وغائبٌ للثانية. */
   examConfirm?: ExamConfirmInput | null;
+  /** **احتياطاتٌ إلزامية من المعاينة** (`examPrecautions`) — تُكتب في الخطّة حتماً (لكلّ خطّة، أو حين يبقى جهازُها فيها). */
+  examPrecautions?: readonly { key: string; deviceCode: string | null; ar: string; en: string }[];
 }
 
 /** §4.hd — **معاينةُ الإصدار الثالث للبوّابات**: المخزَّنةُ، ونصوصُها الحرّة وأجوبةُ أسئلة Bionic AI النصّية (لتنبيهات النصّ ضدّ ورقة السلامة). */
@@ -101,6 +103,7 @@ export type GateKind = "blocking" | "removed" | "clamped" | "info" | "warning";
 export interface GateLogEntry { code: string; kind: GateKind; target: string | null; reasonAr: string; before?: unknown; after?: unknown; at?: string }
 
 export const GATE_REASONS: Record<string, string> = {
+  exam_precaution_added: "احتياطٌ إلزاميّ من المعاينة كُتب في الخطّة",
   gate_closed: "بوّابةُ الوكيل مغلقة",
   unknown_device: "جهازٌ غيرُ موجود في التطبيق",
   duplicate_device: "جهازٌ مكرّر",
@@ -295,11 +298,19 @@ export function btlLineText(b: BtlLine | null, lang: "ar" | "en"): string | null
 export const BTL_TO_PROTOCOL_KEY: Record<string, string> = {
   pressure_bar: "pressureBar", energy_flux_mj_mm2: "energyMj", frequency_hz: "frequencyHz", shocks: "impulses",
 };
-const numOf = (s: string | undefined): number | null => {
+/**
+ * **القيمةُ المكتوبة في البروتوكول رقماً أو مدى** («0.20–0.35» · «≈0.1» · «4») — **ولا رقمَ يُنتزع من نصٍّ مختلط** (تقريرُ وكيل المتصفّح ٢٠٢٦-١١-٣٠):
+ * «أعلى ضغطٍ يتحمّله المريض… ولا يزيد عن 0.35 في الفوكس» في خانة الضغط كان يُقرأ «0.35 بار» — والـ0.35 حدُّ طاقة. النصُّ بالكلمات يبقى للمعالج يقرؤه،
+ * والقيمةُ الاحتياطية بلا مصدرٍ مفتوح تُحذف.
+ */
+export function protocolNumberRange(s: string | undefined): { lo: number; hi: number } | null {
   if (typeof s !== "string") return null;
-  const m = s.replace(/٫/g, ".").replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c)).match(/-?\d+(\.\d+)?/);
-  return m ? Number(m[0]) : null;
-};
+  const t = toEnglishDigits(s).replace(/٫/g, ".").trim();
+  const m = t.match(/^[≈~]?\s*(\d+(?:\.\d+)?)(?:\s*[–—-]\s*(\d+(?:\.\d+)?))?$/);
+  if (!m) return null;
+  const a = Number(m[1]); const b = m[2] !== undefined ? Number(m[2]) : a;
+  return Number.isFinite(a) && Number.isFinite(b) ? { lo: Math.min(a, b), hi: Math.max(a, b) } : null;
+}
 
 function gateBtl(d: { deviceCode: string; btlModelId: string | null; program: string | null; fallback: SubmittedPlan["devices"][number]["fallback"] },
   protocolLine: GateProtocolDevice | null, ctx: GateContext, add: (e: Omit<GateLogEntry, "at">) => void): { btl: BtlLine | null; drop: boolean } {
@@ -343,10 +354,11 @@ function gateBtl(d: { deviceCode: string; btlModelId: string | null; program: st
     //  G9b — المصدر: «protocol» حين كتب البروتوكولُ القيمةَ نفسَها، أو رابطٌ فُتح؛ وإلّا تُحذف.
     if (f.source === "protocol") {
       const pk = BTL_TO_PROTOCOL_KEY[f.key];
-      const written = protocolLine && pk ? numOf(protocolLine.params[pk]) : null;
-      if (written === null) { add({ code: "param_unsourced", kind: "removed", target: t, reasonAr: `${GATE_REASONS.param_unsourced} — البروتوكولُ لم يكتبها`, before: f }); continue; }
-      if (written !== f.value) {
-        add({ code: "param_differs_from_protocol", kind: "warning", target: t, reasonAr: `${GATE_REASONS.param_differs_from_protocol} (${arDigits(written)})`, before: f, after: written });
+      const written = protocolLine && pk ? protocolNumberRange(protocolLine.params[pk]) : null;
+      if (written === null) { add({ code: "param_unsourced", kind: "removed", target: t, reasonAr: `${GATE_REASONS.param_unsourced} — البروتوكولُ لم يكتبها رقماً`, before: f }); continue; }
+      if (f.value < written.lo || f.value > written.hi) {
+        const shown = written.lo === written.hi ? arDigits(written.lo) : `${arDigits(written.lo)}–${arDigits(written.hi)}`;
+        add({ code: "param_differs_from_protocol", kind: "warning", target: t, reasonAr: `${GATE_REASONS.param_differs_from_protocol} (${shown})`, before: f, after: written.lo });
         flags.push(`param_differs_from_protocol:${f.key}`);
       }
     } else if (!f.source || !ctx.fetchedUrls.has(normalizeSourceUrl(f.source))) {
@@ -607,6 +619,15 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
   //  G14 — خطّةٌ بلا جهازٍ ولا تمرين.
   const exerciseCount = plan.phases.reduce((n, p) => n + p.exercises.length, 0);
   if (!plan.devices.length && !exerciseCount) add({ code: "empty_plan", kind: "blocking", target: null, reasonAr: GATE_REASONS.empty_plan });
+  //  G15 — **الاحتياطاتُ الإلزامية من المعاينة** (تقريرُ وكيل المتصفّح، قرارُ المالك ٢٠٢٦-١١-٣٠): تُكتب في الخطّة حتماً ولا يملك الكاتبُ حذفَها،
+  //  والخاصّةُ بجهازٍ حين يبقى فيها. ولا تتكرّر إن كتبها الكاتبُ نفسُه.
+  const kept = new Set(plan.devices.map((d) => d.deviceCode));
+  for (const pr0 of ctx.examPrecautions ?? []) {
+    if (pr0.deviceCode && !kept.has(pr0.deviceCode)) continue;
+    if (!(plan.precautionsAr ?? "").includes(pr0.ar)) plan.precautionsAr = [plan.precautionsAr, pr0.ar].filter(Boolean).join("\n");
+    if (!(plan.precautionsEn ?? "").includes(pr0.en)) plan.precautionsEn = [plan.precautionsEn, pr0.en].filter(Boolean).join("\n");
+    add({ code: "exam_precaution_added", kind: "info", target: pr0.deviceCode ? `device:${pr0.deviceCode}` : null, reasonAr: GATE_REASONS.exam_precaution_added });
+  }
   return done();
 }
 

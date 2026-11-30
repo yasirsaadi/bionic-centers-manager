@@ -14,7 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import { cn, formatDateIraq, formatTimeIraq } from "@/lib/utils";
 import { JOB_ERROR_TEXTS, JOB_STATUS_LABELS, MAX_QUESTION_ROUNDS, OPUS_AWAITING_LABEL, isActiveJobStatus } from "@shared/physio_agent";
 import {
-  V3_GROUPS, answerFollowUps, conditionOf, examV2MissingLabel, isExamV2, moduleOf, parseExamV2, V2_MODULES, V2_RED_FLAGS, RED_FLAG_URGENCY_AR,
+  V3_GROUPS, EXAM_UNKNOWN_VALUE, answerFollowUps, canBeUnknown, conditionOf, examV2MissingLabel, isExamV2, moduleOf, parseExamV2, V2_MODULES, V2_RED_FLAGS, RED_FLAG_URGENCY_AR,
   type AgentGate, type PhysioExamV2, type V2Field, type V2Value,
 } from "@shared/physio_exam_v2";
 import { FieldBox, FieldInput, segBtn, RedFlagQuestion } from "@/components/physio/ExamFields";
@@ -119,7 +119,7 @@ export function OpusPanel({ examId, patientId, gate, summary, assessment }: {
       base.push(...x.examFields!);
       const mine: string[] = [];
       for (let i = 0; i < 6; i++) {
-        const use = Object.fromEntries(Object.entries(fieldVals).filter(([k]) => base.includes(k) || seen.has(k) && !asked.has(k)));
+        const use = Object.fromEntries(Object.entries(fieldVals).filter(([k, v]) => v !== EXAM_UNKNOWN_VALUE && (base.includes(k) || seen.has(k) && !asked.has(k))));
         const keys = Object.keys(use).filter((k) => !emptyV(use[k]));
         const next = answerFollowUps(stored, mergedOf(stored, use), keys).filter((k) => !seen.has(k));
         if (!next.length) break;
@@ -469,10 +469,18 @@ function AnswerField({ k, group, vals, setVal, missing }: {
   }
   if (!f) return <p className="m-0 text-xs text-slate-500">{examV2MissingLabel(k, group)}</p>;
   const id = k.replace(".", "-");
+  //  تقريرُ وكيل المتصفّح (قرارُ المالك ٢٠٢٦-١١-٣٠) — «غير معروف / لم يُقَس» بدل رقمٍ مخترَع، لخانةٍ يجوز فيها.
+  const unk = vals[k] === EXAM_UNKNOWN_VALUE;
   return (
     <FieldBox label={f.ar} required missing={missing.includes(k)} testId={`opus-field-${id}`}>
-      {chipsFor(f) ? <Chips f={f} value={vals[k] ?? null} onChange={(v) => setVal(k, v)} testId={`opus-field-${id}-in`} />
+      {unk ? <p className="m-0 text-xs text-amber-900">غير معروف / لم يُقَس — يُعامَل بأسوأ قيمه ويُذكر نقصاً في الخطّة.</p>
+        : chipsFor(f) ? <Chips f={f} value={vals[k] ?? null} onChange={(v) => setVal(k, v)} testId={`opus-field-${id}-in`} />
         : <FieldInput f={f} value={vals[k] ?? null} onChange={(v) => setVal(k, v)} testId={`opus-field-${id}-in`} />}
+      {canBeUnknown(k) && (
+        <button type="button" aria-pressed={unk} onClick={() => setVal(k, unk ? null : EXAM_UNKNOWN_VALUE)}
+          className={cn("self-start rounded-md border px-1.5 py-0.5 text-[11px] mt-1", unk ? "border-amber-500 bg-amber-100 text-amber-900" : "border-slate-300 bg-white text-slate-700")}
+          data-testid={`opus-field-${id}-unknown`}>{unk ? "تراجع" : "غير معروف / لم يُقَس"}</button>
+      )}
     </FieldBox>
   );
 }

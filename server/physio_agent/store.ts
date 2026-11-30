@@ -535,7 +535,7 @@ export async function answerQuestions(jobId: number, raw: unknown, actor: Actor,
     //  §4.hd — **الأجوبةُ عن خانات المعاينة تُكتب فيها** نسخةً جديدة في هذه المعاملة، وبصمةُ الوظيفة تتبعها فتكمل الوظيفةُ التي سألت.
     let written: Awaited<ReturnType<typeof writeAnswersToExamTx>> | null = null;
     let fp: string | null = null;
-    if (v.examPatch) {
+    if (v.examPatch || v.examUnknown.length) {
       const cp = j.checkpoint ?? {};
       //  الاستئنافُ بعد الأسئلة يبدأ من الكاتب (`questionCheckpoint`) — فلا خطّةَ مقبولة تُبنى على المعاينة قبل الجواب.
       if (cp.accepted || cp.acceptedGated || cp.stage || (Array.isArray(cp.drafts) && cp.drafts.length)) {
@@ -547,7 +547,7 @@ export async function answerQuestions(jobId: number, raw: unknown, actor: Actor,
       const mayWrite = actor.userId != null && (Number(examRow?.doctor_id) === actor.userId
         || (await physioWritersOfBranch(tx, examBranch)).includes(actor.userId));
       try {
-        written = await writeAnswersToExamTx(tx, { examId: j.examId, patch: v.examPatch, actor, jobId, round: roundNo, mayWrite,
+        written = await writeAnswersToExamTx(tx, { examId: j.examId, patch: v.examPatch ?? {}, unknown: v.examUnknown, actor, jobId, round: roundNo, mayWrite,
           askedKeys: j.questions.flatMap((q) => q.examFields ?? []) });
       } catch (e) {
         if (e instanceof ExamAnswerError) throw new AgentJobError(e.status, e.message, e.code, e.extra);
