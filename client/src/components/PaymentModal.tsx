@@ -47,6 +47,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { InstallmentFields, emptyInstallmentDraft, draftToPayload, type InstallmentDraft } from "@/components/installments/InstallmentParts";
 import { z } from "zod";
 import { PHYSIO_TREATMENT_PRICES } from "@shared/pricing";
+import { NewServiceModal } from "@/components/NewServiceModal";
 import { useQuery } from "@tanstack/react-query";
 import { formatMoney } from "@shared/digits";
 import {
@@ -60,6 +61,8 @@ const CASE_NAME: Record<string, string> = { prosthetic: "أطراف صناعية
 interface PaymentModalProps {
   patientId: number;
   branchId: number;
+  /** إجماليُّ كلفة المريض — لنافذة «إضافة خدمة جديدة» التي يفتحها «شراء جلسات جديدة». */
+  currentTotalCost?: number;
   isPhysiotherapy?: boolean;
   // When the patient also carries these case types, offer them in the
   // treatment-type dropdown so a returning patient paying a prosthetics /
@@ -115,7 +118,7 @@ const NON_SESSION_TYPES = new Set<string>(["استشارة طبية", AMPUTEE_TY
 //  **جدولُ الأسعار مصدرٌ واحد** (`@shared/pricing`) — نسخةٌ محلّية هنا كانت تُنسى حين يُضاف نوع (§4.ft).
 const TREATMENT_PRICES: Record<string, number> = PHYSIO_TREATMENT_PRICES;
 
-export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, isMedicalSupport }: PaymentModalProps) {
+export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhysiotherapy, isAmputee, isMedicalSupport }: PaymentModalProps) {
   const [open, setOpen] = useState(false);
 
   // Physio types (from i18n) plus أطراف/مساند when the patient carries those
@@ -166,10 +169,16 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
   const physioRemaining = physioCase ? caseRemaining(physioCase.cost, physioCase.paid) : 0;
   const canSettle = resolvedCase === "physiotherapy" && physioCase != null && physioRemaining > 0;
   //  الافتراضُ حين عليه دين: السداد (هذا ما يحدث عند الشبّاك غالباً). `null` = لم يختر الموظّف بعد.
-  const [payMode, setPayMode] = useState<"settle" | "buy" | null>(null);
-  const settleMode = canSettle && (payMode ?? "settle") === "settle";
+  //  عليه دين ⟵ السداد؛ والشراءُ بابُه «إضافة خدمة جديدة» (أدناه).
+  const settleMode = canSettle;
+  //  ══ **«شراء جلسات جديدة» بابُه «إضافة خدمة جديدة»** (قرارُ المالك ٢٠٢٦-١١-٣٠) ══════════════════════════════════════════
+  //  الشراءُ يرفع كلفةَ القسم بسعر الجلسات ثمّ يُدفع؛ و«تسجيل دفعة» يسدّد ما بقي وحده — فمريضٌ دفع كلَّ ما عليه كان يختار جلسةً هنا
+  //  فيردّه الخادم («لا مبلغ متبقٍّ»). فلمريض العلاج الطبيعيّ (قسمُه معروفٌ بمتبقّيه) لا قائمةَ جلسات في هذه النافذة: زرُّ الشراء يفتح
+  //  «إضافة خدمة جديدة» على «جلسات علاج إضافية»، والهديّةُ هناك («مجاني»). ومَن لا يملك «إضافة مرضى» يُقال له ذلك.
+  const physioBuyRedirect = resolvedCase === "physiotherapy" && physioCase != null;
+  const [serviceOpen, setServiceOpen] = useState(false);
 
-  const showTreatmentSection = !settleMode && treatmentOptions.length > 0
+  const showTreatmentSection = !settleMode && !physioBuyRedirect && treatmentOptions.length > 0
     && (showsTreatmentTypes(attribution) || resolvedCase === "physiotherapy");
   const [treatmentEntries, setTreatmentEntries] = useState<TreatmentEntry[]>([{ treatmentType: "", sessionCount: 0, cost: 0 }]);
   /** الجهاز الذي تخصّه الدفعة — فارغٌ حتى يختار الموظّف. */
@@ -203,6 +212,9 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
   const isAdmin = branchSession?.isAdmin || false;
   //  الجلسةُ المجّانية بمفتاح «اعتماد الخصم» لا بالدور (قرارُ المالك ٢٠٢٦-٠٩-٣٠) — كالخادم.
   const canEnterZeroSessions = isAdmin || (branchSession as any)?.permissions?.canApproveDiscount === true;
+  //  «إضافة خدمة جديدة» بصلاحية «إضافة مرضى» — بوّابةُ الخادم نفسُها (`/api/patients/:id/new-service`).
+  const mayAddService = isAdmin || (branchSession as any)?.permissions?.canAddPatients === true;
+  const openBuySessions = () => { setOpen(false); setServiceOpen(true); };
   
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
@@ -343,7 +355,7 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
       form.reset();
       setTreatmentEntries([{ treatmentType: "", sessionCount: 0, cost: 0 }]);
       setManualCostOverride(false);
-      setDeviceTarget(""); setAskedCase(""); setPayMode(null);
+      setDeviceTarget(""); setAskedCase("");
       if (installment.enabled) queryClient.invalidateQueries({ queryKey: ["/api/installments"] });
       setInstallment(emptyInstallmentDraft());
     };
@@ -378,7 +390,6 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
       setTreatmentEntries([{ treatmentType: "", sessionCount: 0, cost: 0 }]);
       setManualCostOverride(false);
       setDeviceTarget("");
-      setPayMode(null);
       setInstallment(emptyInstallmentDraft());
       form.reset();
     }
@@ -390,6 +401,7 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
   const settleError = settleMode && watchedAmount > 0 ? settleAmountError(watchedAmount, physioRemaining, (n) => formatMoney(n)) : null;
 
   return (
+    <>
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button className="gap-2 bg-primary hover:bg-primary/90 text-white shadow-lg shadow-primary/20">
@@ -436,26 +448,6 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
               </div>
             )}
 
-            {canSettle && (
-              <div className="grid grid-cols-2 gap-2" role="radiogroup" data-testid="block-payment-mode">
-                {(["settle", "buy"] as const).map((m) => {
-                  const on = (m === "settle") === settleMode;
-                  return (
-                    <Button key={m} type="button" variant={on ? "default" : "outline"} role="radio" aria-checked={on}
-                      className="h-auto py-2 whitespace-normal leading-snug"
-                      onClick={() => {
-                        //  تبديلُ الطريقة يبدأ المبلغَ من الصفر — مبلغُ السداد لا يبقى في خانةِ شراءٍ لم يُختر نوعُه، ولا العكس.
-                        setPayMode(m); form.setValue("amount", "" as any); setManualCostOverride(false);
-                        setTreatmentEntries([{ treatmentType: "", sessionCount: 0, cost: 0 }]);
-                      }}
-                      data-testid={`button-payment-mode-${m}`}>
-                      {m === "settle" ? SETTLE_MODE_LABEL : BUY_SESSIONS_LABEL}
-                    </Button>
-                  );
-                })}
-              </div>
-            )}
-
             {/*  ══ **الحالةُ المعروفة تُقال ولا تُسأل** ═══════════════════════
                 مريضُ أطرافٍ يرى سطراً يقول «هذه الدفعة على حساب: أطراف
                 صناعية» بدل قائمةٍ يختار منها ما يعرفه النظام أصلاً. */}
@@ -483,6 +475,31 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
                     ))}
                   </SelectContent>
                 </Select>
+              </div>
+            )}
+
+            {physioBuyRedirect && (
+              <div className="space-y-2" data-testid="block-payment-mode">
+                {canSettle ? (
+                  <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+                    <b>{SETTLE_MODE_LABEL}</b>
+                    <span className="text-muted-foreground"> — المبلغ يُطرح من المتبقي على العلاج الطبيعي.</span>
+                  </div>
+                ) : (
+                  <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" data-testid="text-payment-no-remaining">
+                    لا مبلغ متبقٍّ على العلاج الطبيعي — لشراء جلسات جديدة استعمل الزرّ أدناه.
+                  </div>
+                )}
+                <Button type="button" variant="outline" className="w-full h-auto py-2 whitespace-normal leading-snug gap-2"
+                  disabled={!mayAddService} onClick={openBuySessions} data-testid="button-payment-mode-buy">
+                  <Plus className="w-4 h-4" />
+                  {BUY_SESSIONS_LABEL} — من «إضافة خدمة جديدة»
+                </Button>
+                {!mayAddService && (
+                  <p className="text-xs text-muted-foreground" data-testid="text-buy-needs-permission">
+                    شراء الجلسات يحتاج صلاحية «إضافة مرضى» — اطلبه من الاستعلامات أو المسؤول.
+                  </p>
+                )}
               </div>
             )}
 
@@ -617,6 +634,7 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
               </div>
             )}
 
+            {!(physioBuyRedirect && !canSettle) && (<>
             <FormField
               control={form.control}
               name="amount"
@@ -675,9 +693,15 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
                 t.modals.savePayment
               )}
             </Button>
+            </>)}
           </form>
         </Form>
       </DialogContent>
     </Dialog>
+    {serviceOpen && (
+      <NewServiceModal patientId={patientId} branchId={branchId} currentTotalCost={currentTotalCost}
+        open onOpenChange={(o) => { if (!o) setServiceOpen(false); }} initialServiceType="additional_therapy" hideTrigger />
+    )}
+    </>
   );
 }
