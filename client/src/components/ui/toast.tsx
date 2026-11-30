@@ -105,9 +105,10 @@ const ToastClose = React.forwardRef<
       //  اللمس (مُقيسٌ: باقٍ بعد ١٥ ثانية)، فبقاؤه بلا مخرجٍ كان فخّاً.
       //
       //  و`p-3` على الهاتف لهدفِ لمسٍ ٤٠px (١٦px أيقونة + ٢٤px حشوة) بدل
-      //  ٢٤px المقيسة. **وسطحُ المكتب كما كان بحرفه**: `sm:` تعيد
-      //  الشفافيةَ الصفرية وكشفَ الـhover والحشوةَ الصغيرة.
-      "absolute right-1 top-1 rounded-md p-3 text-foreground/50 opacity-100 transition-opacity hover:text-foreground focus:opacity-100 focus:outline-none focus:ring-2 sm:right-2 sm:top-2 sm:p-1 sm:opacity-0 sm:group-hover:opacity-100 group-[.destructive]:text-red-300 group-[.destructive]:hover:text-red-50 group-[.destructive]:focus:ring-red-400 group-[.destructive]:focus:ring-offset-red-600",
+      //  ٢٤px المقيسة، وعلى سطح المكتب الحشوةُ الصغيرة.
+      //  **وظاهرٌ على سطح المكتب أيضاً** (قرارُ المالك ٢٠٢٦-١١-٣٠): الإشعارُ يبقى
+      //  دقيقة، فعلامةُ ✕ تُرى دائماً لا بالـhover وحده.
+      "absolute right-1 top-1 rounded-md p-3 text-foreground/50 opacity-100 transition-opacity hover:text-foreground focus:opacity-100 focus:outline-none focus:ring-2 sm:right-2 sm:top-2 sm:p-1 group-[.destructive]:text-red-300 group-[.destructive]:hover:text-red-50 group-[.destructive]:focus:ring-red-400 group-[.destructive]:focus:ring-offset-red-600",
       className
     )}
     toast-close=""
