@@ -181,6 +181,18 @@ async function main() {
     same("د٢. **رأسُ الإشعار «فرع كربلاء» وتحته ما حدث** — والمركزُ باسمه، وبلا فرعٍ اسمُ النوع",
       [kb.title, kb.body, ctr.title, nob.title], ["فرع كربلاء", "💰 دفعة 2,750,000 د.ع من سليمة — الأطراف الصناعية", "مركز بغداد للعلاج الطبيعي", shared.pushPayloadFor({ id: 4, eventType: "payment_received", text: "x", linkPath: null }).title]);
 
+    //  مراجعةُ Codex على #807: الدفعةُ بلا `branch_id` (نطاقُ المستلمين) — الرأسُ من « — فرع X» في النصّ، والمركزُ بلا «فرع» مكرَّرٍ تحته.
+    const KNOWN = ["بغداد", "كربلاء", "مركز بغداد للعلاج الطبيعي"];
+    const fromText = shared.pushPayloadFor({ id: 5, eventType: "payment_received", text: "💰 دفعة 50,000 د.ع من فوزية — علاج طبيعي — فرع كربلاء", linkPath: null, knownBranchNames: KNOWN });
+    const ctrText = shared.pushPayloadFor({ id: 6, eventType: "exam_request", text: "🩺 طلب معاينة لمريم — فرع مركز بغداد للعلاج الطبيعي\nالسبب: ألم", linkPath: null, branchName: "مركز بغداد للعلاج الطبيعي" });
+    const ctrFromText = shared.pushPayloadFor({ id: 7, eventType: "payment_received", text: "💰 دفعة من علي — فرع مركز بغداد للعلاج الطبيعي", linkPath: null, knownBranchNames: KNOWN });
+    const none = shared.pushPayloadFor({ id: 8, eventType: "payment_received", text: "💰 دفعة من علي — فرع النجف", linkPath: null, knownBranchNames: KNOWN });
+    same("د٣. **دفعةٌ بلا فرعٍ على صفّها: الرأسُ «فرع كربلاء» من نصّها وتحته ما حدث**", [fromText.title, fromText.body], ["فرع كربلاء", "💰 دفعة 50,000 د.ع من فوزية — علاج طبيعي"]);
+    same("د٤. **والمركزُ: الرأسُ اسمُه وتحته بلا « — فرع مركز …» المكرَّر** — من الصفّ ومن النصّ، والأطولُ يسبق «بغداد»",
+      [ctrText.title, ctrText.body, ctrFromText.title, ctrFromText.body],
+      ["مركز بغداد للعلاج الطبيعي", "🩺 طلب معاينة لمريم\nالسبب: ألم", "مركز بغداد للعلاج الطبيعي", "💰 دفعة من علي"]);
+    same("د٥. **وفرعٌ غيرُ معروف لا يُخترع**: الرأسُ اسمُ النوع والنصُّ كما هو", [none.title === shared.pushPayloadFor({ id: 4, eventType: "payment_received", text: "x", linkPath: null }).title, none.body], [true, "💰 دفعة من علي — فرع النجف"]);
+
     // ══ هـ. حذفُ الحساب ═══════════════════════════════════════════════════════════════════
     console.log("\n── هـ. حذفُ الحساب ──");
     await http("POST", "/api/push/subscribe", sess(GONE), sub("https://fcm.googleapis.com/fcm/send/gone-user"));
