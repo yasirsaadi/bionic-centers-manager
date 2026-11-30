@@ -32,12 +32,24 @@ export function parsePushSubscription(body: any): PushSubscriptionInput | { erro
 
 export interface PushPayload { id: number; title: string; body: string; url: string }
 
+/**
+ * **رأسُ الإشعار اسمُ الفرع** (المالك ٢٠٢٦-١١-٣٠: «رأسُ الإشعار لا يعجبني — فلا معنى لـ"كلّ مبلغ يدخل أيّ فرع"، والأصحّ فرعُ كربلاء وتحتها ما حدث»):
+ * «فرع كربلاء» (والمركزُ باسمه كما هو)، وتحته النصُّ بلا « — فرع كربلاء» المكرَّر. **وبلا فرعٍ** (الملخّصاتُ) يبقى اسمُ النوع.
+ */
+export function pushBranchTitle(branchName: string | null | undefined): string | null {
+  const n = typeof branchName === "string" ? branchName.trim() : "";
+  if (!n) return null;
+  return /^(فرع|مركز)\s/.test(n) ? n : `فرع ${n}`;
+}
+
 /** حمولةُ الإشعار — قصيرةٌ (حدُّ خدمات الدفع ٤ كيلوبايت) ورابطٌ داخليّ وحده. */
-export function pushPayloadFor(item: { id: number; eventType: string; text: string; linkPath: string | null }): PushPayload {
-  const body = item.text.replace(/\s+\n/g, "\n").trim();
+export function pushPayloadFor(item: { id: number; eventType: string; text: string; linkPath: string | null; branchName?: string | null }): PushPayload {
+  const branch = pushBranchTitle(item.branchName);
+  let body = item.text.replace(/\s+\n/g, "\n").trim();
+  if (branch) body = body.split(` — ${branch}`).join("").replace(/\s+\n/g, "\n").trim() || body;
   return {
     id: item.id,
-    title: staffInboxLabel(item.eventType),
+    title: branch ?? staffInboxLabel(item.eventType),
     body: body.length > 300 ? `${body.slice(0, 297)}…` : body,
     url: safeInboxLink(item.linkPath) ?? "/",
   };

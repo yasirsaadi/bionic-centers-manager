@@ -142,13 +142,14 @@ async function main() {
     for (const e of ["https://fcm.googleapis.com/fcm/send/r1-phone", "https://web.push.apple.com/r1-ipad"]) await http("POST", "/api/push/subscribe", sess(RECV1), sub(e));
     await http("POST", "/api/push/subscribe", sess(MGR), sub("https://fcm.googleapis.com/fcm/send/mgr-phone"));
     calls.length = 0;
-    await enqueueStaffEvent(null, { event: "returned_from_doctor", branchId: 1, excludeUserId: MGR, text: "مريضٌ أعاده الطبيب — هاتف", linkPath: "/patients/9" });
+    const BR1 = (await q(`SELECT name FROM branches WHERE id = 1`))[0].name;
+    await enqueueStaffEvent(null, { event: "returned_from_doctor", branchId: 1, excludeUserId: MGR, text: `مريضٌ أعاده الطبيب — فرع ${BR1}`, linkPath: "/patients/9" });
     await deliverInboxOnce();
     same("ج١. يصل الإرسالُ أجهزةَ المستلِم كلَّها (بلا بوت تلغرام)", [await pushesSettledForTest(), calls.map((c) => c.endpoint).sort()],
       [2, ["https://fcm.googleapis.com/fcm/send/r1-phone", "https://web.push.apple.com/r1-ipad"]]);
     const inboxId = (await q(`SELECT id FROM staff_inbox WHERE user_id=$1 ORDER BY id DESC LIMIT 1`, [RECV1]))[0].id;
-    same("ج٢. بحمولةٍ قصيرة: رقمُ الإشعار وعنوانُه ونصُّه ورابطُه", calls[0].payload,
-      { id: inboxId, title: "مريض أعاده الطبيب", body: "مريضٌ أعاده الطبيب — هاتف", url: "/patients/9" });
+    same("ج٢. بحمولةٍ قصيرة: رقمُ الإشعار، **ورأسُه اسمُ الفرع** (المالك ٢٠٢٦-١١-٣٠) وتحته ما جرى بلا الفرع المكرَّر، ورابطُه", calls[0].payload,
+      { id: inboxId, title: `فرع ${BR1}`, body: "مريضٌ أعاده الطبيب", url: "/patients/9" });
     same("ج٣. ولا شيءَ للفاعل المستثنى ولا لمن لا جهازَ له", calls.some((c) => c.endpoint.includes("mgr")), false);
     same("ج٤. والنجاحُ يُختم على الجهاز", (await devices(RECV1)).map((d) => d.ok), [true, true]);
     await http("POST", "/api/push/subscribe", sess(RECV1), sub("https://fcm.googleapis.com/fcm/send/r1-gone"));
@@ -174,6 +175,11 @@ async function main() {
     console.log("\n── د. الحمولة ──");
     const long = shared.pushPayloadFor({ id: 1, eventType: "payment_received", text: "ب".repeat(500), linkPath: "//evil.com" });
     same("د١. النصُّ يُقصّ إلى ٣٠٠، والعنوانُ قصير، والرابطُ الخارجيّ ⟵ «/»", [long.body.length, long.body.endsWith("…"), long.title.includes(" — "), long.url], [298, true, false, "/"]);
+    const kb = shared.pushPayloadFor({ id: 2, eventType: "payment_received", text: "💰 دفعة 2,750,000 د.ع من سليمة — الأطراف الصناعية — فرع كربلاء", linkPath: "/p/1", branchName: "كربلاء" });
+    const ctr = shared.pushPayloadFor({ id: 3, eventType: "payment_received", text: "دفعة — مركز بغداد للعلاج الطبيعي", linkPath: null, branchName: "مركز بغداد للعلاج الطبيعي" });
+    const nob = shared.pushPayloadFor({ id: 4, eventType: "payment_received", text: "ملخّص", linkPath: null, branchName: null });
+    same("د٢. **رأسُ الإشعار «فرع كربلاء» وتحته ما حدث** — والمركزُ باسمه، وبلا فرعٍ اسمُ النوع",
+      [kb.title, kb.body, ctr.title, nob.title], ["فرع كربلاء", "💰 دفعة 2,750,000 د.ع من سليمة — الأطراف الصناعية", "مركز بغداد للعلاج الطبيعي", shared.pushPayloadFor({ id: 4, eventType: "payment_received", text: "x", linkPath: null }).title]);
 
     // ══ هـ. حذفُ الحساب ═══════════════════════════════════════════════════════════════════
     console.log("\n── هـ. حذفُ الحساب ──");
