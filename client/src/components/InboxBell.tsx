@@ -22,15 +22,26 @@ function useInbox() {
   return useQuery<StaffInboxPage>({ queryKey: INBOX_KEY, staleTime: 15_000 });
 }
 
-function useMarkRead() {
+function useMarkRead(onDone?: (id: number | "all") => void) {
   const qc = useQueryClient();
   return async (id: number | "all") => {
     try {
       await apiRequest("POST", id === "all" ? "/api/inbox/read-all" : `/api/inbox/${id}/read`);
-    } finally {
+      onDone?.(id);
+    } catch { /* يبقى غيرَ مقروء ويُعاد الجلب */ } finally {
       void qc.invalidateQueries({ queryKey: INBOX_KEY });
     }
   };
+}
+
+/** **مرّةً لكلّ إشعارٍ على الجهاز** — أكثرُ من نافذةٍ مفتوحة لا تُصدر الصوتَ كلٌّ منها (مراجعةُ التحقّق). بلا تخزينٍ متاح: يُعلن. */
+function claimAnnouncement(id: number): boolean {
+  try {
+    const k = `inbox-announced:${id}`;
+    if (window.localStorage.getItem(k)) return false;
+    window.localStorage.setItem(k, "1");
+    return true;
+  } catch { return true; }
 }
 
 const when = (iso: string) => formatDateTime(iso, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Baghdad" });
@@ -42,9 +53,17 @@ export function InboxBell({ className }: { className?: string }) {
   const [olderMore, setOlderMore] = useState<boolean | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [, navigate] = useLocation();
-  const markRead = useMarkRead();
+  //  ما حُمّل بـ«عرض الأقدم» يتبع «قرأتُه» و«قراءة الكلّ» في مكانه.
+  const markRead = useMarkRead((id) => {
+    const at = new Date().toISOString();
+    setOlder((prev) => prev.map((o) => (id === "all" || o.id === id) && !o.readAt ? { ...o, readAt: at } : o));
+  });
   const unread = data?.unread ?? 0;
-  const items = [...(data?.items ?? []), ...older.filter((o) => !(data?.items ?? []).some((i) => i.id === o.id))];
+  //  اتّحادٌ بالرقم مرتّباً — إشعارٌ يصل والأقدمُ محمَّل لا يُسقط عنصراً من الحافّة بين الصفحتين.
+  const byId = new Map<number, StaffInboxItem>();
+  for (const o of older) byId.set(o.id, o);
+  for (const i of data?.items ?? []) byId.set(i.id, i);
+  const items = Array.from(byId.values()).sort((a, b) => b.id - a.id);
   const hasMore = olderMore ?? data?.hasMore ?? false;
 
   useEffect(() => { if (!open) { setOlder([]); setOlderMore(null); } }, [open]);
@@ -140,9 +159,11 @@ export function InboxBell({ className }: { className?: string }) {
 export function InboxWatcher() {
   const { data } = useInbox();
   const seenMax = useRef<number | null>(null);
-  const { toast } = useToast();
+  const { toast, toasts } = useToast();
   const [, navigate] = useLocation();
   const markRead = useMarkRead();
+  const toastsRef = useRef(toasts);
+  toastsRef.current = toasts;
 
   useEffect(() => armInboxChime(), []);
 
@@ -153,7 +174,10 @@ export function InboxWatcher() {
     seenMax.current = Math.max(seenMax.current ?? 0, top);
     if (!fresh.length) return;
     const last = fresh[fresh.length - 1];
+    if (!claimAnnouncement(last.id)) return;
     playInboxChime();
+    //  **ولا يمحو رسالةَ خطأٍ ظاهرة** (`TOAST_LIMIT = 1` — مراجعةُ التحقّق): خطأُ عمله أولى بالشاشة، والصوتُ والرقمُ يكفيان.
+    if (toastsRef.current.some((t) => t.open !== false && t.variant === "destructive")) return;
     toast({
       title: fresh.length > 1 ? `${formatNumber(fresh.length)} إشعاراتٍ جديدة` : last.label,
       description: <span className="whitespace-pre-line line-clamp-4" data-testid="inbox-toast-text">{last.text}</span>,

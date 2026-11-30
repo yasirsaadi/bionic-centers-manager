@@ -96,7 +96,7 @@ async function main() {
   await registerRoutes(httpServer, app);
   httpServer.listen(PORT);
   await new Promise<void>((r) => httpServer.once("listening", r));
-  const { deliverInboxOnce, dispatchStaffOnce, resolveInboxRecipients } = await import("./staff_telegram/dispatcher");
+  const { deliverInboxOnce, dispatchStaffOnce, resolveInboxRecipients, runStaffDeliveryOnce } = await import("./staff_telegram/dispatcher");
   const { enqueueStaffEvent } = await import("./staff_telegram/outbox");
   const { buildEveningSummaries } = await import("./staff_telegram/digests");
   const { purgeExpiredInbox } = await import("./staff_inbox/store");
@@ -124,12 +124,36 @@ async function main() {
     await dispatchStaffOnce();
     same("أ٦. **وتلغرامُ كما كان**: للمربوط وحده", sent.map((x) => x.chatId), ["7771"]);
 
+    await enqueueStaffEvent(null, { event: "returned_from_doctor", branchId: 1, text: "القناتان في دورةٍ واحدة", linkPath: null });
+    sent.length = 0;
+    await runStaffDeliveryOnce();
+    same("أ٧. **دورةٌ واحدة تسلّم القناتين على التوالي** — الصندوقُ ثمّ تلغرام، فلا تتخطّى إحداهما صفّاً حجزته الأخرى",
+      [(await inboxOf(RECV1)).some((r) => r.text === "القناتان في دورةٍ واحدة"), sent.map((x) => x.text).includes("القناتان في دورةٍ واحدة"),
+       (await q(`SELECT status, inbox_at IS NOT NULL AS ib FROM staff_notification_outbox WHERE text='القناتان في دورةٍ واحدة'`)).map((r) => [r.status, r.ib])],
+      [true, true, [["sent", true]]]);
+    await q(`DELETE FROM staff_inbox WHERE text='القناتان في دورةٍ واحدة'`);
+    await q(`DELETE FROM staff_notification_outbox WHERE text='القناتان في دورةٍ واحدة'`);
+
     // ══ ب. مرّةً واحدة ══════════════════════════════════════════════════════════════════════
     console.log("\n── ب. مرّةً واحدة ──");
     same("ب١. دورةٌ ثانية لا تجد شيئاً", await deliverInboxOnce(), 0);
     await q(`UPDATE staff_notification_outbox SET inbox_at = NULL`);
     await deliverInboxOnce();
     same("ب٢. **وإعادةُ التسليم نفسِه لا تكرّر الصفّ** (`uq_staff_inbox_outbox_user`)", (await inboxOf(RECV1)).length, 1);
+
+    await q(`CREATE OR REPLACE FUNCTION test_inbox_fail() RETURNS trigger AS $$ BEGIN IF NEW.text = 'صفٌّ يفشل' THEN RAISE EXCEPTION 'boom'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+    await q(`CREATE TRIGGER trg_test_inbox_fail BEFORE INSERT ON staff_inbox FOR EACH ROW EXECUTE FUNCTION test_inbox_fail()`);
+    await enqueueStaffEvent(null, { event: "returned_from_doctor", branchId: 1, text: "صفٌّ يفشل", linkPath: null });
+    await enqueueStaffEvent(null, { event: "returned_from_doctor", branchId: 1, text: "صفٌّ سليم بعده", linkPath: null });
+    await deliverInboxOnce();
+    same("ب٣. **صفٌّ يفشل لا يُسقط الدفعة**: السليمُ بعده يُسلَّم، والفاشلُ يبقى بلا ختمٍ للدورة التالية",
+      [(await inboxOf(RECV1)).some((r) => r.text === "صفٌّ سليم بعده"),
+       (await q(`SELECT text, inbox_at IS NULL AS waiting FROM staff_notification_outbox WHERE text IN ('صفٌّ يفشل','صفٌّ سليم بعده') ORDER BY id`)).map((r) => [r.text, r.waiting])],
+      [true, [["صفٌّ يفشل", true], ["صفٌّ سليم بعده", false]]]);
+    await q(`DROP TRIGGER trg_test_inbox_fail ON staff_inbox`);
+    await q(`DROP FUNCTION test_inbox_fail()`);
+    await q(`DELETE FROM staff_notification_outbox WHERE text IN ('صفٌّ يفشل','صفٌّ سليم بعده')`);
+    await q(`DELETE FROM staff_inbox WHERE text = 'صفٌّ سليم بعده'`);
 
     // ══ ج. بلا بوت ══════════════════════════════════════════════════════════════════════════
     console.log("\n── ج. بلا بوتٍ مضبوط ──");

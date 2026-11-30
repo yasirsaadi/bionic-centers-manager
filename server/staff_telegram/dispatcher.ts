@@ -139,17 +139,27 @@ export async function deliverInboxOnce(): Promise<number> {
          LIMIT ${BATCH}
          FOR UPDATE SKIP LOCKED`);
       for (const row of claimed.rows as any[]) {
-        const recipients = await resolveInboxRecipients(row as OutboxRow);
-        for (const rc of recipients) {
-          const ins = await tx.execute(sql`
-            INSERT INTO staff_inbox (user_id, outbox_id, event_type, text, link_path, created_at)
-            VALUES (${rc.userId}, ${row.id}, ${row.event_type}, ${row.text}, ${row.link_path ?? null}, ${row.created_at ?? sql`now()`})
-            ON CONFLICT (outbox_id, user_id) WHERE outbox_id IS NOT NULL DO NOTHING
-            RETURNING id`);
-          if (ins.rows.length) notify.add(rc.userId);
+        //  **صفٌّ يفشل لا يُسقط الدفعة** (مراجعةُ التحقّق): نقطةُ حفظٍ لكلّ صفّ — الفاشلُ يُرجَع وحده ويبقى بلا ختمٍ للدورة التالية.
+        const added: number[] = [];
+        await tx.execute(sql`SAVEPOINT inbox_row`);
+        try {
+          const recipients = await resolveInboxRecipients(row as OutboxRow);
+          for (const rc of recipients) {
+            const ins = await tx.execute(sql`
+              INSERT INTO staff_inbox (user_id, outbox_id, event_type, text, link_path, created_at)
+              VALUES (${rc.userId}, ${row.id}, ${row.event_type}, ${row.text}, ${row.link_path ?? null}, ${row.created_at ?? sql`now()`})
+              ON CONFLICT (outbox_id, user_id) WHERE outbox_id IS NOT NULL DO NOTHING
+              RETURNING id`);
+            if (ins.rows.length) added.push(rc.userId);
+          }
+          await tx.execute(sql`UPDATE staff_notification_outbox SET inbox_at = NOW() WHERE id = ${row.id}`);
+          await tx.execute(sql`RELEASE SAVEPOINT inbox_row`);
+          for (const u of added) notify.add(u);
+          handled++;
+        } catch (err) {
+          await tx.execute(sql`ROLLBACK TO SAVEPOINT inbox_row`);
+          console.error(`[staff-inbox] row ${row.id} (${row.event_type}) failed: ${err instanceof Error ? err.message : "unknown"}`);
         }
-        await tx.execute(sql`UPDATE staff_notification_outbox SET inbox_at = NOW() WHERE id = ${row.id}`);
-        handled++;
       }
     });
   } catch {
@@ -162,15 +172,18 @@ export async function deliverInboxOnce(): Promise<number> {
 
 let timer: NodeJS.Timeout | null = null;
 let running = false;
-let inboxRunning = false;
+/**
+ * **القناتان على التوالي لا معاً** (مراجعةُ التحقّق): كلتاهما تحجز صفوفَ الصادر `FOR UPDATE SKIP LOCKED`، فمعاً كانت إحداهما تتخطّى صفّاً
+ * حجزته الأخرى وتنتظر دورةَ الدقيقة — والصندوقُ أبطأ ما يكون حين تلغرامُ بطيء. فالصندوقُ أوّلاً (قاعدةٌ وحدها، معاملةٌ قصيرة) ثمّ تلغرام.
+ */
+export async function runStaffDeliveryOnce(): Promise<void> {
+  await deliverInboxOnce();
+  if (staffBotConfig()) await dispatchStaffOnce();
+}
 function runGuarded(): void {
-  if (!inboxRunning) {
-    inboxRunning = true;
-    void deliverInboxOnce().finally(() => { inboxRunning = false; });
-  }
-  if (running || !staffBotConfig()) return;
+  if (running) return;
   running = true;
-  void dispatchStaffOnce().finally(() => { running = false; });
+  void runStaffDeliveryOnce().finally(() => { running = false; });
 }
 
 /** الدورةُ والكبسة — **تعمل بلا بوت** للصناديق داخل التطبيق، وتلغرامُ يُرسَل حين يُضبط البوت وحده. */

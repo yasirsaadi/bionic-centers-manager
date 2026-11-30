@@ -32,7 +32,8 @@ export function playInboxChime(): void {
   const a = audio();
   if (!a) return;
   try {
-    if (a.state === "suspended") void a.resume();
+    //  `suspended` وفي سفاري `interrupted` بعد العودة إلى التطبيق — كلُّ ما ليس «يعمل» يُستأنف.
+    if (a.state !== "running") void a.resume();
     const t0 = a.currentTime + 0.02;
     [880, 1318.5].forEach((f, i) => {
       const o = a.createOscillator();
