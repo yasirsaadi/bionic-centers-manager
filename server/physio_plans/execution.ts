@@ -415,7 +415,9 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
     const n = await (await import("./sheets")).partNoticeTx(tx, Number(plan.id), part, p.actor.userId, opusVersion);
     if (n) {
       throw new PlanError(409, partVersionUnackedText(PART_LABELS[part], arDigitsOf(n.toVersion)), PART_VERSION_UNACKED,
-        { part, fromVersion: n.fromVersion, toVersion: n.toVersion });
+        //  **واللافتةُ نفسُها في الردّ** بيوم الجلسة — فالبديلُ ليومٍ مضى (لا يحمل الجزءَ اليوم فلا لافتةَ له في الخطّة) يقرأ «ما تغيّر في جزئك»
+        //  ويقرّ بيوم الجلسة من النافذة نفسِها، ولا يبقى محجوباً بلا مخرج.
+        { part, fromVersion: n.fromVersion, toVersion: n.toVersion, notice: n, date: sessionDate });
     }
   }
   //  **جلسةُ اليوم مفتوحة** بجزءٍ ناقص ⟵ تُكمَل لا تُفتح ثانية (وجلستان متزامنتان تتسلسلان على قفل الخطّة).

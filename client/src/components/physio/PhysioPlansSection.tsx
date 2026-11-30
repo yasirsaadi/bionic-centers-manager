@@ -25,6 +25,8 @@ interface PlanRow { titleEn?: string | null;
   decidedByName: string | null; protocolStatus: string | null; protocolId: number | null; deviceCount: number; assignees: string[];
   reviewStatus?: "awaiting" | "reviewed" | null;
   canExecute?: boolean;
+  /** §4.hj — طُبعت منها ورقةٌ تشير إلى نسختها ⟵ لا تُحذف (تُوقَف) فلا زرَّ «حذف». */
+  sheetPrinted?: boolean;
   /** §4.ha — خطّةُ Opus: `stub` سطرٌ بلا تفصيلٍ لغير المعتمِد حتى تُعتمد. */
   origin?: "manual" | "suggest" | "opus" | null; stub?: boolean;
   /** §4.hc — خطّةُ Bionic AI معتمَدةٌ بجزءٍ بلا مُسنَد (للمعتمِد). */
@@ -135,7 +137,7 @@ export function PhysioPlansSection({ patientId }: { patientId: number }) {
               </div>
             )}
             {/*  تغييرُ نوع الخطّة وحذفُها من الملفّ — لكاتبها: الأخصائيّ والمشرف العام والمسؤول (§4.eh)، والخادمُ يحرسهما. */}
-            {q.data?.canDelete && (p.origin !== "opus" || q.data.canApprove) && (
+            {q.data?.canDelete && (p.origin !== "opus" || (q.data.canApprove && !p.sheetPrinted)) && (
               <div className="flex flex-col justify-center gap-1">
                 {/*  §4.hb — خطّةُ Bionic AI لا يتغيّر نوعُها (تُعدَّل بنسخٍ مرقّمة)، وحذفُها للمعتمِد وحده. */}
                 {!isPlanClosed(p.status) && p.origin !== "opus" && (

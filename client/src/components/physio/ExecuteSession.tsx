@@ -19,7 +19,7 @@ import { isScheduled, scheduleOffNote, scheduleState } from "@shared/physio_devi
 import { EXERCISE_DEVICE_CODE, phaseForSession, sessionAdjuncts } from "@shared/physio_plans";
 import { PART_LABELS, partOfDeviceCode, type PlanPart } from "@shared/physio_plan_assignment";
 import { dayAr, timeAr, useAssignmentRefresh, type AssignmentView } from "@/components/physio/OpusAssignment";
-import { PartVersionNotices } from "@/components/physio/PartVersionNotice";
+import { PartVersionNotices, type PartNoticeView } from "@/components/physio/PartVersionNotice";
 import { arDigits, doseLine, mergeDose, sessionRangeLabel } from "@shared/physio_exercises";
 
 interface PlanDevice {
@@ -56,6 +56,10 @@ const errCode = (e: any): string | null => {
   const raw = String(e?.message ?? "").replace(/^\d+:\s*/, "");
   try { return JSON.parse(raw)?.code ?? null; } catch { return null; }
 };
+const errBody = (e: any): any => {
+  const raw = String(e?.message ?? "").replace(/^\d+:\s*/, "");
+  try { return JSON.parse(raw); } catch { return null; }
+};
 
 export function ExecuteSessionDialog({ planId, onClose }: { planId: number | null; onClose: () => void }) {
   const qc = useQueryClient();
@@ -74,6 +78,8 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   const [lines, setLines] = useState<Line[]>([]);
   const [note, setNote] = useState("");
   const [date, setDate] = useState(baghdadTodayYmd());
+  //  §4.hj — لافتةٌ جاءت في ردّ ٤٠٩ بيوم الجلسة (بديلٌ يسجّل جلسةً سابقة ولا يحمل الجزءَ اليوم): تُعرض هنا ويُقرّ بها بيوم الجلسة.
+  const [dayNotices, setDayNotices] = useState<{ date: string; notice: PartNoticeView }[]>([]);
   //  §4.dr — **تمارينُ المرحلة**: مرحلةُ رقم هذه الجلسة بنطاقات الخطّة (ويختار المعالجُ غيرَها)، وكلُّها «نُفّذ» افتراضاً — وما لم يُنفَّذ يقول لماذا.
   const [phasePos, setPhasePos] = useState<number | null>(null);
   //  اختارها المعالجُ من القائمة؟ — وإلّا فهي افتراضُ رقم الجلسة: تُعاد كلّما تغيّر عددُ الجلسات، ويعيد الخادمُ حسابَها تحت قفل الخطّة.
@@ -181,6 +187,8 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
       qc.invalidateQueries({ queryKey: [`/api/physio/plans/${planId}`] });
       //  §4.hc — زميلٌ فتح جلسةَ اليوم بجزئه قبلي ⟵ تعود الشاشةُ «إكمال جلسة اليوم» على الزيارة نفسِها.
       if (errCode(e) === "part_version_unacknowledged") {
+        const b = errBody(e);
+        if (b?.notice && b?.date) setDayNotices((xs) => [...xs.filter((x) => x.notice.part !== b.notice.part), { date: String(b.date), notice: b.notice }]);
         toast({ title: "نسخةٌ أحدث لم تقرّ بها", description: errText(e) });
         return;
       }
@@ -212,7 +220,9 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   const noPart = Boolean(asg) && chosen.length === 0;
   //  §4.hj — **قرارُ المالك ٩**: جزءٌ أحمله تغيّر في نسخةٍ لم أقرّ بها ⟵ لا يُحفظ حتى «قرأتُها» (والخادمُ يردّه ٤٠٩ `part_version_unacknowledged`).
   const notices = (asg?.versionNotices ?? []).filter((n) => recordable.includes(n.part));
-  const unackedChosen = notices.filter((n) => chosen.includes(n.part)).map((n) => n.part);
+  //  لافتاتُ يوم الجلسة (من ردّ ٤٠٩) — لجزءٍ لا لافتةَ له هنا، ولليوم المختار نفسِه.
+  const dayOnly = dayNotices.filter((x) => x.date === date && !notices.some((n) => n.part === x.notice.part));
+  const unackedChosen = [...notices, ...dayOnly.map((x) => x.notice)].filter((n) => chosen.includes(n.part)).map((n) => n.part);
   return (
     <Dialog open={planId !== null} onOpenChange={(v) => { if (!v) onClose(); }}>
       <DialogContent dir="rtl" className="max-w-lg max-h-[92vh] overflow-y-auto">
@@ -231,6 +241,10 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
             )}
             {notices.length > 0 && !waitingReadOnly && (
               <PartVersionNotices planId={q.data.id} notices={notices} compact canPrint={asg?.sheets ?? {}} onAcked={() => refreshAssignment(q.data!.id)} />
+            )}
+            {dayOnly.length > 0 && !waitingReadOnly && (
+              <PartVersionNotices planId={q.data.id} notices={dayOnly.map((x) => x.notice)} compact date={date}
+                onAcked={(part) => { if (part) setDayNotices((xs) => xs.filter((x) => x.notice.part !== part)); refreshAssignment(q.data!.id); }} />
             )}
             {openSession && (
               <div className="rounded-md border border-sky-300 bg-sky-50 p-2 text-xs text-sky-950" data-testid="exec-attach">

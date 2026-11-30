@@ -127,28 +127,30 @@ export default function PhysioPlanSheetPrint() {
         )}
       </div>
     );
-    const phaseBlock = (p: PlanSnapshot["phases"][number], withSteps: boolean) => (
-      <div className="ps-block ps-phase" data-testid={`ps-phase-${p.position}`}>
-        <div className="ps-h">المرحلة {arText(p.position)}: {p.nameAr}{p.sessionFrom && p.sessionTo ? <span className="ps-muted"> — الجلسات {arText(p.sessionFrom)}–{arText(p.sessionTo)}</span> : null}</div>
-        {p.goals && <div className="ps-small"><b>الأهداف: </b>{p.goals}</div>}
-        {p.exercises.length === 0 ? <div className="ps-muted">لا تمارين.</div> : (
-          <table className="ps-table">
-            <thead><tr><th>التمرين</th><th className="ps-dose">الجرعة</th>{withSteps && <th>توقّف إذا</th>}{withSteps && <th className="ps-cb">✓</th>}</tr></thead>
-            <tbody>
-              {p.exercises.map((x) => (
-                <tr key={x.exerciseId} data-testid={`ps-ex-${p.position}-${x.exerciseId}`}>
-                  <td><b>{x.nameAr}</b>{withSteps && x.card?.steps ? <div className="ps-small">{lines(x.card.steps).slice(0, 4).join(" · ")}</div> : null}{x.note ? <div className="ps-small">{x.note}</div> : null}</td>
-                  <td className="ps-dose">{doseOf(x)}</td>
-                  {withSteps && <td className="ps-small ps-red">{x.card?.stopIf ?? "—"}</td>}
-                  {withSteps && <td className="ps-cb"><span className="ps-box" /></td>}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {p.progressCriteria && <div className="ps-small"><b>معاييرُ الانتقال: </b>{p.progressCriteria}</div>}
-      </div>
-    );
+    //  **مرحلةً مرحلة، وكلُّ تمرينٍ صفٌّ مستقلّ** — في ورقة التمارين (بخطواته و«توقّف إذا» ومربّعه) وفي نسخة الملفّ (اسمُه وجرعتُه):
+    //  فمرحلةٌ أطولُ من صفحة (الرباطُ الصليبيّ بأربعٍ وثمانين جلسة) تنقسم بين الصفحات ولا تُقَصّ ولا تُخلّ بترقيمها.
+    const pushPhaseRows = (p: PlanSnapshot["phases"][number], full: boolean) => {
+      const grid = full ? "ps-exgrid" : "ps-exgrid ps-exgrid2";
+      out.push({ key: `ph-${p.position}`, node: (
+        <div className="ps-phead" data-testid={`ps-phase-${p.position}`}>
+          <div className="ps-h">المرحلة {arText(p.position)}: {p.nameAr}{p.sessionFrom && p.sessionTo ? <span className="ps-muted"> — الجلسات {arText(p.sessionFrom)}–{arText(p.sessionTo)}</span> : null}</div>
+          {p.goals && <div className="ps-small"><b>الأهداف: </b>{p.goals}</div>}
+          {p.exercises.length > 0 && (full
+            ? <div className={`${grid} ps-exhead`}><span>التمرين</span><span>الجرعة</span><span>توقّف إذا</span><span>✓</span></div>
+            : <div className={`${grid} ps-exhead`}><span>التمرين</span><span>الجرعة</span></div>)}
+          {p.exercises.length === 0 && <div className="ps-muted">لا تمارين.</div>}
+        </div>
+      ) });
+      for (const x of p.exercises) out.push({ key: `ex-${p.position}-${x.exerciseId}`, node: (
+        <div className={grid} data-testid={`ps-ex-${p.position}-${x.exerciseId}`}>
+          <span><b>{x.nameAr}</b>{full && x.card?.steps ? <span className="ps-small ps-blk">{lines(x.card.steps).slice(0, 4).join(" · ")}</span> : null}{x.note ? <span className="ps-small ps-blk">{x.note}</span> : null}</span>
+          <span>{doseOf(x)}</span>
+          {full && <span className="ps-small ps-red">{x.card?.stopIf ?? "—"}</span>}
+          {full && <span className="ps-cb"><span className="ps-box" /></span>}
+        </div>
+      ) });
+      if (p.progressCriteria) out.push({ key: `pc-${p.position}`, node: <div className="ps-small ps-pc"><b>معاييرُ الانتقال من المرحلة {arText(p.position)}: </b>{p.progressCriteria}</div> });
+    };
     if (sheet === "devices") {
       if (stopBox) out.push({ key: "stop", node: stopBox });
       out.push({ key: "dose", node: dose });
@@ -159,26 +161,7 @@ export default function PhysioPlanSheetPrint() {
     } else if (sheet === "exercises") {
       if (stopBox) out.push({ key: "stop", node: stopBox });
       out.push({ key: "dose", node: dose });
-      //  مرحلةً مرحلة، وكلُّ تمرينٍ صفٌّ مستقلّ — فلا تُترك صفحةٌ فارغة لأنّ مرحلةً طويلة لا تتّسع فيها.
-      for (const p of s.phases) {
-        out.push({ key: `ph-${p.position}`, node: (
-          <div className="ps-phead" data-testid={`ps-phase-${p.position}`}>
-            <div className="ps-h">المرحلة {arText(p.position)}: {p.nameAr}{p.sessionFrom && p.sessionTo ? <span className="ps-muted"> — الجلسات {arText(p.sessionFrom)}–{arText(p.sessionTo)}</span> : null}</div>
-            {p.goals && <div className="ps-small"><b>الأهداف: </b>{p.goals}</div>}
-            {p.exercises.length > 0 && <div className="ps-exgrid ps-exhead"><span>التمرين</span><span>الجرعة</span><span>توقّف إذا</span><span>✓</span></div>}
-            {p.exercises.length === 0 && <div className="ps-muted">لا تمارين.</div>}
-          </div>
-        ) });
-        for (const x of p.exercises) out.push({ key: `ex-${p.position}-${x.exerciseId}`, node: (
-          <div className="ps-exgrid" data-testid={`ps-ex-${p.position}-${x.exerciseId}`}>
-            <span><b>{x.nameAr}</b>{x.card?.steps ? <span className="ps-small ps-blk">{lines(x.card.steps).slice(0, 4).join(" · ")}</span> : null}{x.note ? <span className="ps-small ps-blk">{x.note}</span> : null}</span>
-            <span>{doseOf(x)}</span>
-            <span className="ps-small ps-red">{x.card?.stopIf ?? "—"}</span>
-            <span className="ps-cb"><span className="ps-box" /></span>
-          </div>
-        ) });
-        if (p.progressCriteria) out.push({ key: `pc-${p.position}`, node: <div className="ps-small ps-pc"><b>معاييرُ الانتقال من المرحلة {arText(p.position)}: </b>{p.progressCriteria}</div> });
-      }
+      for (const p of s.phases) pushPhaseRows(p, true);
       if (s.texts.homeProgramAr) out.push({ key: "home", node: <div className="ps-block"><div className="ps-h">البرنامج المنزليّ</div><div className="ps-pre">{s.texts.homeProgramAr}</div></div> });
       const t = ticks(s.totalSessions, "الجلسات — علّم مربّع كلّ جلسة نُفّذت فيها التمارين");
       if (t) out.push({ key: "ticks", node: t });
@@ -188,7 +171,7 @@ export default function PhysioPlanSheetPrint() {
         if (!imgs.length) continue;
         out.push({ key: `img-${p.position}-${x.exerciseId}`, node: (
           <div className="ps-imgrow" data-testid={`ps-img-${x.exerciseId}`}>
-            <div className="ps-imgname"><b>{x.nameAr}</b><span className="ps-muted"> — المرحلة {arText(p.position)} · {doseOf(x)}</span></div>
+            <div className="ps-imgname"><b>{x.nameAr}</b><span className="ps-muted"> — المرحلة {arText(p.position)}{doseOf(x) !== "—" ? ` · ${doseOf(x)}` : ""}</span></div>
             <div className="ps-imgs">{imgs.map((i: any, k: number) => <img key={k} src={i.url} alt={i.captionAr || x.nameAr} className="ps-img" />)}</div>
           </div>
         ) });
@@ -228,7 +211,7 @@ export default function PhysioPlanSheetPrint() {
         </div>
       ) });
       out.push({ key: "devices", node: deviceTable(true) });
-      for (const p of s.phases) out.push({ key: `ph-${p.position}`, node: phaseBlock(p, false) });
+      for (const p of s.phases) pushPhaseRows(p, false);
       const texts: [string, string | null][] = [["الأهداف", s.texts.goalsAr], ["الاحتياطات", s.texts.precautionsAr], ["قواعد التوقّف", s.texts.stopRulesAr], ["البرنامج المنزليّ", s.texts.homeProgramAr]];
       for (const [label, t] of texts) if (t) out.push({ key: `t-${label}`, node: <div className="ps-block"><div className="ps-h">{label}</div><div className="ps-pre">{t}</div></div> });
       if (s.sources.length) out.push({ key: "src", node: (
@@ -414,6 +397,7 @@ const PS_CSS = `
 .ps-nw { white-space:nowrap; width:1%; }
 .ps-phead { border-bottom:2px solid var(--ps-accent); padding-top:1.5mm; display:flex; flex-direction:column; gap:1mm; }
 .ps-exgrid { display:grid; grid-template-columns:1fr 36mm 46mm 7mm; gap:2mm; border:1px solid #cbd5e1; border-radius:4px; padding:1.2mm 1.8mm; font-size:10.5px; overflow-wrap:anywhere; }
+.ps-exgrid2 { grid-template-columns:1fr 46mm; }
 .ps-exhead { border:0; background:var(--ps-tint); font-weight:700; }
 .ps-blk { display:block; }
 .ps-pc { padding:0 1mm; }

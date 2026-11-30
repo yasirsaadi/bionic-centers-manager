@@ -33,20 +33,37 @@ export async function versionRowTx(ex: any, planId: number, version: number): Pr
     createdByName: r.created_by_name ?? null, createdAt: iso(r.created_at) } : null;
 }
 
-/** **أساسُ اللافتة** لهذا الحامل على هذا الجزء. */
+/**
+ * **أساسُ اللافتة** لهذا الحامل على هذا الجزء — أعلى ما رآه:
+ *  • آخرُ إقرارٍ له بالجزء؛
+ *  • بذرةُ إسناده (نسخةُ إسناده أو نسختُه يومَ أُسند، ونسختُه يومَ فتح الخطّة)؛
+ *  • **بذرةُ البديل — لما يغطّيه بدلُه وحده**: بديلٌ معتمَد عن **المُسنَد الحاليّ لهذا الجزء** بنطاقٍ يشمل الخطّةَ والجزء؛ فبدلٌ عن زميلٍ
+ *    لا يرفع أساسَ الحامل على أجزائه هو ولا على خططٍ أخرى (وما لا يغطّيه البدلُ اليوم لا يجعله حاملاً أصلاً — `partHoldersOf`)؛
+ *  • أعلى نسخةٍ سجّل عليها الجزءَ في جلسةٍ قائمة — نفّذ عليها فقد رآها (ومنها ما نُفّذ قبل هذه المرحلة، فلا يُردّ مرّةً بعد النشر)؛
+ *  • **وحاملٌ بمصدرٍ معروف لا تُعرف نسختُه** (إسنادٌ أو بدلٌ قبل النسخة ١) ⟵ النسخة ١، لا «بلا أساس» يُسقط اللافتةَ والقيدَ معاً.
+ */
 export async function baselineTx(ex: any, planId: number, part: PlanPart, userId: number): Promise<number | null> {
   const ack = rows(await ex.execute(sql`SELECT max(version)::int AS v FROM physio_plan_part_acks WHERE plan_id = ${planId} AND part = ${part} AND user_id = ${userId}`))[0];
   const seeds: (number | null)[] = [ack?.v ?? null];
+  let known = false;
   const a = rows(await ex.execute(sql`SELECT assigned_version, assigned_at, seen_at FROM physio_plan_part_assignments WHERE plan_id = ${planId} AND part = ${part} AND user_id = ${userId}`))[0];
   if (a) {
+    known = true;
     seeds.push(a.assigned_version ?? await versionAtTx(ex, planId, a.assigned_at));
     if (a.seen_at) seeds.push(await versionAtTx(ex, planId, a.seen_at));
   }
-  //  البديلُ المعتمَد يحمل الجزءَ من يوم اعتماده — بنسخة ذلك اليوم.
-  for (const s of rows(await ex.execute(sql`SELECT decided_at FROM physio_plan_substitutions WHERE substitute_id = ${userId} AND status = 'approved'
-      AND (plan_id = ${planId} OR plan_id IS NULL) AND (part = ${part} OR part IS NULL)`))) {
+  //  البديلُ المعتمَد يحمل الجزءَ من يوم اعتماده — بنسخة ذلك اليوم، **لبدلٍ عن مُسنَد هذا الجزء نفسِه**.
+  for (const s of rows(await ex.execute(sql`SELECT s.decided_at FROM physio_plan_substitutions s
+      JOIN physio_plan_part_assignments pa ON pa.plan_id = ${planId} AND pa.part = ${part} AND pa.user_id = s.assignee_id
+     WHERE s.substitute_id = ${userId} AND s.status = 'approved' AND (s.part = ${part} OR s.part IS NULL)
+       AND (s.plan_id = ${planId} OR s.plan_id IS NULL)`))) {
+    known = true;
     seeds.push(await versionAtTx(ex, planId, s.decided_at));
   }
+  const ran = rows(await ex.execute(sql`SELECT max(sp.plan_version)::int AS v FROM physio_plan_session_parts sp JOIN physio_plan_sessions ss ON ss.id = sp.session_id
+     WHERE ss.plan_id = ${planId} AND ss.cancelled_at IS NULL AND sp.part = ${part} AND sp.recorded_by = ${userId}`))[0];
+  seeds.push(ran?.v ?? null);
+  if (known) seeds.push(1);
   return bannerBaseline(seeds);
 }
 
@@ -99,7 +116,11 @@ export async function ackStatus(plan: { id: number; opus_version?: number | null
 
 /** **«قرأتُها»** — حاملُ الجزء يقرّ بالنسخة النافذة. الخطّةُ مقفلة، والنسخةُ المرسَلة هي النافذة (وإلّا ٤٠٩)، وحاملُ الجزء اليوم وحده. */
 export interface Meta { ip?: string | null; userAgent?: string | null }
-export async function acknowledgePart(planId: number, part: PlanPart, version: number, actor: Actor, how: "read" | "printed" = "read", ex?: any, meta: Meta = {}) {
+/**
+ * `date` — **يومُ الجلسة التي يسجّلها** (من «تنفيذ جلسة» لجلسةٍ سابقة): البديلُ ليومٍ مضى يحمل الجزءَ يومَها لا اليوم، فيقرّ به ليسجّلها
+ * (القيدُ يحكم بحاملي يوم الجلسة — فالإقرارُ يُقبل بالقاعدة نفسِها). يومٌ لا يسبق اليوم؛ وحاملُ اليوم يقرّ بلا يوم.
+ */
+export async function acknowledgePart(planId: number, part: PlanPart, version: number, actor: Actor, how: "read" | "printed" = "read", ex?: any, meta: Meta = {}, date?: string | null) {
   const run = async (tx: any) => {
     const plan = rows(await tx.execute(sql`SELECT id, origin, status, branch_id, opus_version FROM physio_plans WHERE id = ${planId} FOR UPDATE`))[0];
     if (!plan) throw new PlanError(404, "الخطّة غير موجودة");
@@ -107,7 +128,9 @@ export async function acknowledgePart(planId: number, part: PlanPart, version: n
     if (Number(plan.opus_version) !== version) {
       throw new PlanError(409, `عُدّلت الخطّة إلى النسخة ${digitText(Number(plan.opus_version))} — أعد التحميل`, "plan_version_changed", { currentVersion: Number(plan.opus_version) });
     }
-    if (!actor.userId || !(await partHoldersOf(tx, planId))[part].includes(actor.userId)) {
+    const holdsToday = actor.userId != null && (await partHoldersOf(tx, planId))[part].includes(actor.userId);
+    const holdsThatDay = !holdsToday && actor.userId != null && date != null && (await partHoldersOf(tx, planId, date))[part].includes(actor.userId);
+    if (!holdsToday && !holdsThatDay) {
       throw new PlanError(403, `يقرّ بجزء «${PART_LABELS[part]}» حاملُه اليوم — مُسنَدُه أو بديلُه المعتمَد`, "not_part_holder");
     }
     const v = await versionRowTx(tx, planId, version);
@@ -127,8 +150,9 @@ export async function acknowledgePart(planId: number, part: PlanPart, version: n
 
 /** **مَن يقرأ الورقة**: (ب) و(ج) حاملو جزئها والمعتمِد؛ (أ) نسخةُ الملفّ للمعتمِد ومَن يوقف الخطّةَ أو يخرّجها (الأخصائيُّ في فرعها). */
 export async function sheetAccess(planId: number, sheet: PlanSheet, viewer: { userId: number | null; approver: boolean; canClose: boolean }) {
-  if (viewer.approver) return { ok: true as const, holder: false };
   const part = sheetPart(sheet);
+  //  المعتمِدُ يفتح الأوراقَ كلَّها — **وإن كان حاملَ الجزء أيضاً فطباعتُه ورقتَه إقرارٌ** كغيره (لافتتُه تنطفئ بها).
+  if (viewer.approver) return { ok: true as const, holder: Boolean(part && viewer.userId && (await partHoldersOf(db, planId))[part].includes(viewer.userId)) };
   if (!part) return viewer.canClose ? { ok: true as const, holder: false } : { ok: false as const };
   const holders = await partHoldersOf(db, planId);
   return viewer.userId && holders[part].includes(viewer.userId) ? { ok: true as const, holder: true } : { ok: false as const };
@@ -165,6 +189,13 @@ export async function lastPrints(planId: number) {
   return rows(await db.execute(sql`SELECT DISTINCT ON (sheet) sheet, version, snapshot_hash, printed_by_name, printed_at FROM physio_plan_sheet_prints
       WHERE plan_id = ${planId} ORDER BY sheet, printed_at DESC, id DESC`)).map((r) => ({ sheet: r.sheet as PlanSheet, version: Number(r.version),
     snapshotHash: String(r.snapshot_hash), printedByName: r.printed_by_name ?? null, printedAt: iso(r.printed_at) }));
+}
+
+/** خططٌ طُبعت منها ورقة — زرُّ «حذف» لا يظهر لها (الخادمُ يردّه ٤٠٩ `plan_sheet_printed`). */
+export async function printedPlanIds(ids: number[]): Promise<Set<number>> {
+  if (!ids.length) return new Set();
+  return new Set(rows(await db.execute(sql`SELECT DISTINCT plan_id FROM physio_plan_sheet_prints WHERE plan_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`))
+    .map((r) => Number(r.plan_id)));
 }
 
 export async function hasPrintedSheetTx(ex: any, planId: number): Promise<boolean> {

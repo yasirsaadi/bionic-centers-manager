@@ -28,14 +28,15 @@ export const sheetHref = (planId: number, sheet: PlanSheet) => `/physio-plan-she
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("ar-IQ-u-nu-latn", { day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Baghdad" }) : "");
 
 /** **اللافتة** — لكلّ جزءٍ تغيّر منذ رآه حاملُه. `compact` في «تنفيذ جلسة»: الفرقُ مطويٌّ ويُفتح. */
-export function PartVersionNotices({ planId, notices, onAcked, compact = false, canPrint = {} }: {
-  planId: number; notices: PartNoticeView[]; onAcked: () => void; compact?: boolean; canPrint?: Partial<Record<PlanSheet, boolean>>;
+/** `date` — يومُ جلسةٍ سابقة يسجّلها بديلٌ ليومها (اللافتةُ من ردّ ٤٠٩): الإقرارُ بيومها، وبلا «اطبع» (الورقةُ لحاملي اليوم). */
+export function PartVersionNotices({ planId, notices, onAcked, compact = false, canPrint = {}, date }: {
+  planId: number; notices: PartNoticeView[]; onAcked: (part?: PlanPart) => void; compact?: boolean; canPrint?: Partial<Record<PlanSheet, boolean>>; date?: string;
 }) {
   const { toast } = useToast();
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const m = useMutation({
-    mutationFn: async (n: PartNoticeView) => (await apiRequest("POST", `/api/physio/plans/${planId}/part-ack`, { part: n.part, version: n.toVersion })).json(),
-    onSuccess: (_r, n) => { toast({ title: `أقررتَ بالنسخة ${arText(n.toVersion)}`, description: `تسجّل جزءَ «${PART_LABELS[n.part]}» عليها الآن` }); onAcked(); },
+    mutationFn: async (n: PartNoticeView) => (await apiRequest("POST", `/api/physio/plans/${planId}/part-ack`, { part: n.part, version: n.toVersion, ...(date ? { date } : {}) })).json(),
+    onSuccess: (_r, n) => { toast({ title: `أقررتَ بالنسخة ${arText(n.toVersion)}`, description: `تسجّل جزءَ «${PART_LABELS[n.part]}» عليها الآن` }); onAcked(n.part); },
     onError: (e) => { onAcked(); toast({ title: "تعذّر الإقرار", description: errText(e), variant: "destructive" }); },
   });
   if (!notices.length) return null;

@@ -49,6 +49,7 @@ import { patientBotEnabled } from "../patient_telegram/config";
 import * as homeSheet from "./home_sheet";
 import * as assignment from "./assignment";
 import { registerPhysioAssignmentRoutes } from "./assignment_routes";
+import * as sheetsMod from "./sheets";
 import { canClosePlan, closeOpusForbidden, isPlanPart, type PlanPart } from "@shared/physio_plan_assignment";
 import { AI_BRAND } from "@shared/ai_brand";
 import { aiDirect, aiUseAuthTx, SUGGEST_DIRECT_ONLY_TEXT } from "../physio_ai_access/store";
@@ -181,11 +182,13 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       const awaitingSet = new Set<number>();
       const opusExec = await opusExecMap(s, scope, listed, awaitingSet);
       const unassigned = canApproveProtocols(s) ? awaitingSet : new Set<number>();
+      //  §4.hj — خطّةٌ طُبعت منها ورقة لا تُحذف (٤٠٩ `plan_sheet_printed`) ⟵ فلا يظهر زرُّ «حذف» لها.
+      const printed = await sheetsMod.printedPlanIds(listed.filter((p) => p.origin === "opus").map((p) => p.id));
       const rows = listed.flatMap((p): any[] => {
         const access = planAccessFor(s, p);
         if (access === "none") return [];
         if (access === "stub") return [opusPlanStub({ id: p.id, patientId, status: p.status, createdAt: p.createdAt })];
-        if (p.origin === "opus") return [{ ...p, canExecute: opusExec.get(p.id) ?? false, awaitingAssignment: unassigned.has(p.id) }];
+        if (p.origin === "opus") return [{ ...p, canExecute: opusExec.get(p.id) ?? false, awaitingAssignment: unassigned.has(p.id), sheetPrinted: printed.has(p.id) }];
         return [{ ...p, canExecute: p.status === "approved" && canExecutePlans(s) && (scope === null || scope.includes(p.branchId)) }];
       });
       //  «اقترح خطّة» (§4.co) — لكاتبي الخطط، ومعه ما سيقرؤه المساعدُ من المعاينة كي يرى الأخصائيُّ مصدرَه قبل الضغط.
@@ -290,7 +293,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       const isOpusLive = l.row.origin === "opus" && !isOpusAwaiting(l.row);
       const canExecute = l.row.origin === "opus" ? (await opusExecMap(l.s, scope, [l.row])).get(l.row.id) ?? false
         : canExecutePlans(l.s) && (scope === null || scope.includes(l.row.branchId));
-      res.json({ ...plan, canWrite: canWritePlans(l.s), canApprove: canApprovePlans(l.s), canDelete: canDeletePlans(l.s),
+      const sheetPrinted = l.row.origin === "opus" && (await sheetsMod.printedPlanIds([l.row.id])).has(l.row.id);
+      res.json({ ...plan, canWrite: canWritePlans(l.s), canApprove: canApprovePlans(l.s), canDelete: canDeletePlans(l.s) && !sheetPrinted, sheetPrinted,
         canExecute, canCancelSessions: canCancelSessions(l.s),
         //  §4.hc — قرارُ المالك D: الإيقافُ والتخرّجُ لخطّة Bionic AI للأخصائيّ والمسؤول والمشرف العام وحدهم (وغيرُها بقاعدتها).
         canClose: canClosePlan(l.s, l.row, scope) && !isPlanClosed(l.row.status),

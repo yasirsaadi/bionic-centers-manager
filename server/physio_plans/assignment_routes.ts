@@ -10,7 +10,7 @@
 //   POST /api/physio/substitutes/seen             — رأى القرار: { ids }
 //   GET  /api/physio/substitutes?view=pending|decided — طابورُ المعتمِد
 //   §4.hj — المرحلةُ الخامسة:
-//   POST /api/physio/plans/:id/part-ack           — «قرأتُها» (حاملُ الجزء اليوم): { part, version }
+//   POST /api/physio/plans/:id/part-ack           — «قرأتُها» (حاملُ الجزء اليوم، أو يومَ الجلسة السابقة): { part, version, date? }
 //   GET  /api/physio/plans/:id/sheets/:sheet      — ورقةُ file|devices|exercises من النسخة النافذة (المعتمِد · حاملو الجزء · الأخصائيُّ لنسخة الملفّ)
 //   POST /api/physio/plans/:id/sheets/:sheet/printed — سجلُّ الطباعة: { version } (وطباعةُ حامل الجزء ورقتَه إقرار)
 import type { Express } from "express";
@@ -20,6 +20,7 @@ import { AI_BRAND } from "@shared/ai_brand";
 import { canAssignOpusPlans, isPlanPart, type PlanPart } from "@shared/physio_plan_assignment";
 import * as assignment from "./assignment";
 import * as sheets from "./sheets";
+import { withImageUrls } from "../physio_protocols/exercises_store";
 import { isPlanSheet, sheetPart } from "@shared/physio_plan_sheets";
 import { canClosePlan } from "@shared/physio_plan_assignment";
 import { sql } from "drizzle-orm";
@@ -179,6 +180,12 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
     }
     return true;
   };
+  /** **صورُ البطاقات بروابطها** — اللقطةُ تحفظ رمزَ الصورة وحده (`key`)؛ والورقةُ تعرض الصورةَ فتُضاف روابطُها هنا كما في المكتبة (`withImageUrls`). */
+  const withSheetImages = (snap: any) => !snap || !Array.isArray(snap.phases) ? snap : {
+    ...snap,
+    phases: snap.phases.map((p: any) => ({ ...p, exercises: (Array.isArray(p?.exercises) ? p.exercises : []).map((x: any) =>
+      x?.card ? { ...x, card: { ...x.card, images: withImageUrls(x.card.images) } } : x) })),
+  };
   const versionOf = (v: unknown): number | null => { const n = Number(v); return Number.isInteger(n) && n >= 1 ? n : null; };
 
   app.post("/api/physio/plans/:id/part-ack", isAuthenticated, async (req: any, res) => {
@@ -188,7 +195,15 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
       if (!isPlanPart(req.body?.part)) return res.status(400).json({ error: "الجزء: الأجهزة أو التمارين", code: "part_invalid" });
       const version = versionOf(req.body?.version);
       if (!version) return res.status(400).json({ error: "رقمُ النسخة غير صالح", code: "version_invalid" });
-      const r = await sheets.acknowledgePart(l.row.id, req.body.part, version, d.actor(l.s), "read", undefined, meta(req));
+      //  يومُ الجلسة لبديلٍ يسجّل جلسةً سابقة (من «تنفيذ جلسة») — يومٌ حقيقيّ يسبق اليوم، وإلّا ٤٠٠.
+      const rawDate = req.body?.date;
+      let date: string | null = null;
+      if (rawDate != null && rawDate !== "") {
+        const ok = typeof rawDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) && new Date(`${rawDate}T00:00:00Z`).toISOString().slice(0, 10) === rawDate;
+        if (!ok || rawDate > assignment.baghdadToday()) return res.status(400).json({ error: "يومُ الجلسة بصيغة سنة-شهر-يوم ولا يتجاوز اليوم", code: "date_invalid" });
+        date = rawDate;
+      }
+      const r = await sheets.acknowledgePart(l.row.id, req.body.part, version, d.actor(l.s), "read", undefined, meta(req), date);
       res.json({ ok: true, ...r });
     } catch (e) { d.fail(res, e); }
   });
@@ -227,7 +242,7 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
         exam: ex ? { id: Number(ex.id), doctorName: ex.doctor_name ?? null, chiefComplaint: ex.chief_complaint ?? null, diagnosis: ex.diagnosis ?? null,
           signedAt: ex.signed_at ? new Date(ex.signed_at).toISOString() : null } : null,
         sheet, part, version: v.version, versionId: v.id, snapshotHash: v.snapshotHash, how: v.how, reason: v.reason, versionAt: v.createdAt, versionBy: v.createdByName,
-        snapshot: v.snapshot,
+        snapshot: withSheetImages(v.snapshot),
         plan: { id: l.row.id, titleAr: l.row.titleAr, status: l.row.status, branchName: pt?.branch ?? null, patient: { id: l.row.patientId, name: pt?.name ?? null, code: pt?.patient_code ?? null } },
         parts: view.parts.map((p: any) => ({ part: p.part, assignee: p.assignee ? { id: p.assignee.id, name: p.assignee.name } : null, assignedByName: p.assignedByName,
           assignedAt: p.assignedAt, assignedVersion: p.assignedVersion })),
