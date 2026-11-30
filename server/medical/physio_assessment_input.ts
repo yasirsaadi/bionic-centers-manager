@@ -11,7 +11,7 @@
 import { assessmentHasContent, parseInitialAssessment } from "@shared/physio_initial_assessment";
 import {
   examRuleset, examV2Missing, examV2MissingLabel, examV2MissingText, isExamV2, parseExamV2, PT_FORM_CODE_V2, PT_FORM_VERSION_V2,
-  PT_FORM_VERSION_V3, type ExamFieldSource,
+  PT_FORM_VERSION_V3, withCurrentSheetRev, type ExamFieldSource,
 } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { sameJsonMeaning } from "@shared/digits";
@@ -49,7 +49,8 @@ function parseV2(raw: unknown, diagnosis: unknown): AssessmentPrep {
 export function prepareAssessmentForCreate(caseType: unknown, body: any): AssessmentPrep {
   if (caseType !== "physiotherapy") return { ok: true, value: null };
   const raw = body?.assessment;
-  if (isExamV2(raw)) return parseV2(raw, body?.diagnosis);
+  //  إصدارُ ورقة السلامة الحاليّ يختمه الخادم (`withCurrentSheetRev`): كلُّ توقيعٍ جديد بخاناتها الإلزامية كلِّها.
+  if (isExamV2(raw)) return parseV2(withCurrentSheetRev(raw), body?.diagnosis);
   if (raw === undefined || raw === null) return { ok: true, value: null };
   return parseV1(raw);
 }
@@ -84,7 +85,8 @@ export function prepareAssessmentForRevise(caseType: unknown, body: any, existin
       const v = examRuleset(existing) === "v3" ? PT_FORM_VERSION_V3 : PT_FORM_VERSION_V2;
       return { ok: false, code: "assessment_invalid", missing: ["assessment"], error: `هذه المعاينة على نسخة الاستمارة ${v} — تُنقَّح بها` };
     }
-    const r = parseV2(raw, body?.diagnosis);
+    //  والتنقيحُ من الاستمارة يرفعها إلى الإصدار الحاليّ — الفاحصُ يرى الخاناتِ الجديدة فيملؤها (والقديمةُ بلا تنقيحٍ تبقى كاملة).
+    const r = parseV2(withCurrentSheetRev(raw), body?.diagnosis);
     if (!r.ok) return r;
     //  §4.hd (المراجعة) — **«نعم» مسجَّلةٌ لا تسقط بالغياب**: في الثالثة علاماتُ غير مجموعتها اختيارية، فتنقيحٌ يُغفل «نعم» مخزَّنةً بلا «لا» صريحة ⟵ ٤٠٠.
     if (isExamV2(existing) && examRuleset(existing) === "v3") {
@@ -145,7 +147,7 @@ export function examTextColumns(body: any): { chiefComplaint: string | null; cli
   };
 }
 /** مفاتيحُ يكتبها الخادمُ وحده على تقييم المعاينة — لا تُقبل من العميل ولا تدخل بصمةَ المحتوى السريريّ. */
-export const SERVER_ONLY_ASSESSMENT_KEYS = ["onsetAtSigning", "fieldSources", "aiAssisted"] as const;
+export const SERVER_ONLY_ASSESSMENT_KEYS = ["onsetAtSigning", "fieldSources", "aiAssisted", "sheetRev"] as const;
 /**
  * **وسمُ Bionic AI على المعاينة** (`assessment.aiAssisted` — تحديثُ المالك ٢٠٢٦-١١-٢٩): يكتبه الخادمُ وحده عند التوقيع — `true` «بمساعدة Bionic AI» حين
  * طُلب Bionic AI في الاستمارة (وظيفةٌ ما على مسوّدتها)، و`false` «لم يستخدم المساعد الذكي» لمعاينة الإصدار الثالث بلاه؛ والغيابُ (`null`) = قديمة.

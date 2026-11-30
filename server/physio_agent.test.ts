@@ -15,6 +15,7 @@ import { createServer } from "http";
 import { randomUUID } from "crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { db, pool } from "./db";
+import { fingerprintOf, loadExam } from "./physio_agent/context";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
@@ -25,7 +26,8 @@ import {
   ASK_QUESTIONS_SCHEMA, OPUS_AWAITING_LABEL, opusPlanStub, parseDecline, parseNewFinding, parseQuestions, parseReview, parseSubmittedPlan, planAccessFor,
   protocolSessionCeiling, STRICT_TOOLS, SUBMIT_PLAN_SCHEMA, SUBMIT_REVIEW_SCHEMA, normalizeSourceUrl, validateAnswers,
 } from "@shared/physio_agent";
-import { EXAM_UNKNOWN_VALUE } from "@shared/physio_exam_v2";
+import { EXAM_UNKNOWN_VALUE, forbiddenDevices, isNotRecordedReason } from "@shared/physio_exam_v2";
+import { baghdadTodayYmd } from "@shared/visit_date";
 import { findAuthoredLeaks, findQueryLeaks, patientIdentifierSet, redactAuthoredText } from "@shared/physio_agent_privacy";
 import { BTL_MODELS, NO_MODEL_DEVICE_CODES } from "@shared/btl_devices";
 import { setAgentModelForTests, type AgentModelCall, authoredTextOf } from "./physio_agent/model";
@@ -959,6 +961,36 @@ async function main() {
     //  انتهى السيناريو — المريضُ إلى السلّة فلا يصير مرشّحاً للمصالِح في ما بعده (N.6 بحدٍّ واحد).
     await park();
     await softDeletePatient({ patientId: pU, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
+    // ── مراجعةُ الفرع — **معاينةٌ ثالثةٌ وُقّعت قبل خانات الجلطة والجرح** تقبل الأجوبة، و«غير معروف» يجوز للخانة التي فرضها الجوابُ نفسُه.
+    await park();
+    const pL = await patient("معاينةٌ قبل خانات الجلطة");
+    const eL = await sign(pL, { diagnosis: DX, assessment: minimalExamV3() });
+    await waitJobs(pL, 1);
+    {
+      //  المعاينةُ مختومة (المحفّز) — تُعاد كما كانت قبل الخانات الجديدة بتجاوز المحفّز في الاختبار وحده.
+      const c = await pool.connect();
+      try { await c.query("BEGIN"); await c.query("SET LOCAL session_replication_role = replica");
+        await c.query(`UPDATE medical_exams SET assessment = (assessment - 'sheetRev') #- '{core,vteHistory}' WHERE id = $1`, [eL]); await c.query("COMMIT"); }
+      finally { c.release(); }
+      //  وبصمةُ الوظيفة تتبعها (كأنّها وُقّعت هكذا) — وإلّا أُلغيت الوظيفةُ لتغيّر المعاينة.
+      const exRowL = await loadExam(db, eL);
+      await q(`UPDATE physio_agent_jobs SET exam_fingerprint = $2 WHERE patient_id = $1 AND status IN ('queued','needs_answers')`, [pL, fingerprintOf(exRowL!)]);
+    }
+    resetModel();
+    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "g", text_ar: "ما مجموعةُ التشخيص؟", why_en: "", affects: "exam_field", exam_fields: ["core.group"] }] })]));
+    await runAgentOnce({ skipReconcile: true });
+    const jL = (await jobsOf(pL))[0];
+    const ansL = await call("POST", `/api/physio/opus-jobs/${jL.id}/answers`, S.spec, { answers: [{ id: "g",
+      fields: { "core.group": "lymphedema", "module.limb": "leg", "module.heartFailure": "none", "module.abi": EXAM_UNKNOWN_VALUE } }] });
+    const exL = (await q(`SELECT assessment FROM medical_exams WHERE id = $1`, [eL]))[0].assessment;
+    const badL = await call("POST", `/api/physio/opus-jobs/${jL.id}/answers`, S.spec, { answers: [{ id: "g", fields: { "core.group": "lymphedema", "core.diabetes": EXAM_UNKNOWN_VALUE } }] });
+    same("س.٢١ **الموقَّعةُ قبل خانة الجلطة تقبل الجواب** (لا ٤٠٩)، **و«غير معروف» لمؤشّر الكاحل الذي فرضه «الوذمة» يُكتب نقصاً**، والضغطُ ممنوعٌ «لم يُسجَّل بعد»",
+      [ansL.status, exL.core?.group, exL.module?.abi ?? null, exL.unknownFields, exL.core?.vteHistory ?? null,
+        forbiddenDevices(exL, { today: baghdadTodayYmd() }).some((d) => d.deviceCode === "compression" && isNotRecordedReason(d.reasonAr))],
+      [202, "lymphedema", null, ["module.abi"], null, true]);
+    same("س.٢١ب **وغيرُ المسؤول عنه ولا المفروض يُردّ** (جولةٌ أُجيبت ⟵ لا أسئلةَ مفتوحة)", badL.status, 409);
+    await park();
+    await softDeletePatient({ patientId: pL, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
     // ── §4.hd (المراجعة) — **علاماتُ المجموعة التي يؤكّدها الجوابُ تُجاب معه**، و«نعم» فيها تغلق البوّابة.
     await park();
     const p12 = await patient("علاماتُ المجموعة بالجواب");

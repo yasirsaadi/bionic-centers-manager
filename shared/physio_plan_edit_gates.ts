@@ -7,7 +7,7 @@
 // وما يمنع في كلّ حال: البوّابةُ مغلقة أو لا معاينةَ حيّة، والعددُ دون ما نُفّذ، والجرعةُ غيرُ صالحة، والخطّةُ الفارغة، والمراحلُ خارجَ بنية البروتوكول.
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr } from "./btl_devices";
-import { BTL_TO_PROTOCOL_KEY, examConfirmIssues, GATE_REASONS, rescalePhaseRanges, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
+import { BTL_TO_PROTOCOL_KEY, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_agent";
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText } from "./physio_agent_gates";
@@ -33,6 +33,8 @@ export interface EditGateContext {
   baseVersion?: number | null;
   /** §4.hd (المراجعة) — **معاينةُ الإصدار الثالث** (أحدثُ معاينةٍ حيّة): ما يلزم الخطّةَ منها يمنع التعديلَ كما يمنع الكتابةَ الأولى (`examConfirmIssues`). وغائبٌ للثانية. */
   examConfirm?: ExamConfirmInput | null;
+  /** مراجعةُ الفرع — **الاحتياطاتُ الإلزامية من أحدث معاينة** (`examPrecautions`): تُكتب في كلّ نسخةٍ كما في الكتابة الأولى (G15). */
+  examPrecautions?: readonly { key: string; deviceCode: string | null; ar: string; en: string }[];
 }
 
 export interface EditGateResult {
@@ -59,16 +61,14 @@ export const EDIT_GATE_REASONS: Record<string, string> = {
   bound_changed_since: "تغيّر حدٌّ منذ النسخة",
   unavailable_kept: "غيرُ متوفّرٍ في الفرع الآن — بقي كما في النسخة السابقة",
   source_new_unfetched: "مصدرٌ جديد لم يفتحه Bionic AI في هذه الوظيفة",
+  exam_precaution_missing: "احتياطٌ إلزاميّ من المعاينة ليس في الاحتياطات — أضفه",
   param_source_invalid: "مصدرُ القيمة: «protocol» بقيمة البروتوكول نفسِها، أو «approver»، أو رابطٌ موروث بالقيمة نفسِها",
 };
 export const reasonOf = (code: string): string => EDIT_GATE_REASONS[code] ?? GATE_REASONS[code] ?? code;
 
 const clampInt = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-const numOf = (s: string | undefined): number | null => {
-  if (typeof s !== "string") return null;
-  const m = s.replace(/٫/g, ".").replace(/[\u0660-\u066C\u06F0-\u06F9]/g, (c) => toEnglishDigits(c)).match(/-?\d+(\.\d+)?/);
-  return m ? Number(m[0]) : null;
-};
+//  مراجعةُ الفرع — **قاعدةُ بوّابات الوكيل نفسُها** (`protocolNumberRange`): رقمٌ صرفٌ أو مدى وحده، لا رقمٌ يُنتزع من نصٍّ مختلط («٨ للحادّ أو ١٢ للمزمن»).
+const rangeText = (r: { lo: number; hi: number }) => (r.lo === r.hi ? arDigits(r.lo) : `${arDigits(r.lo)}–${arDigits(r.hi)}`);
 
 /** **البوّاباتُ على نسخة** — `base` النسخةُ النافذة (أو `null` عند الاعتماد). */
 export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, policy: EditGatePolicy, base: PlanSnapshot | null): EditGateResult {
@@ -275,20 +275,21 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
       if (f.value < p.min || f.value > p.max) { fix("param_out_of_range", "removed", t, `${GATE_REASONS.param_out_of_range} (${arDigits(p.min)}–${arDigits(p.max)} ${unitAr(p.unit)})`, f, null, u); return false; }
       //  EG9b — المصدر.
       const pk = BTL_TO_PROTOCOL_KEY[f.key];
-      const written = line && pk ? numOf(line.params[pk]) : null;
+      const written = line && pk ? protocolNumberRange(line.params[pk]) : null;
+      const inRange = written !== null && f.value >= written.lo && f.value <= written.hi;
       if (policy === "direct_edit") {
-        //  القيمةُ كما في النسخة النافذة بمصدرها تبقى؛ والجديدةُ أو المعدَّلة: «protocol» بقيمته، أو «approver».
+        //  القيمةُ كما في النسخة النافذة بمصدرها تبقى؛ والجديدةُ أو المعدَّلة: «protocol» بقيمته (أو داخل مداه)، أو «approver».
         if (u) return true;
         if (f.source === "protocol") {
-          if (written === null || written !== f.value) { fix("param_unsourced", "removed", t, `${reasonOf("param_source_invalid")}${written !== null ? ` (${arDigits(written)})` : ""}`, f, null, u); return false; }
+          if (!inRange) { fix("param_unsourced", "removed", t, `${reasonOf("param_source_invalid")}${written !== null ? ` (${rangeText(written)})` : ""}`, f, null, u); return false; }
         } else if (f.source !== "approver" && !u) { fix("param_unsourced", "removed", t, reasonOf("param_source_invalid"), f, null, u); return false; }
       } else {
         if (sameAsBase) { f.source = bv!.source; return true; }
         if (f.source === "protocol") {
-          if (written === null) { fix("param_unsourced", "removed", t, `${GATE_REASONS.param_unsourced} — البروتوكولُ لم يكتبها`, f, null, u); return false; }
-          if (written !== f.value) {
-            if (policy === "approval") { warn("param_differs_from_protocol", t, `${GATE_REASONS.param_differs_from_protocol} (${arDigits(written)})`); flags.push(`param_differs_from_protocol:${f.key}`); }
-            else { fix("param_unsourced", "removed", t, `${GATE_REASONS.param_differs_from_protocol} (${arDigits(written)})`, f, null, u); return false; }
+          if (written === null) { fix("param_unsourced", "removed", t, `${GATE_REASONS.param_unsourced} — البروتوكولُ لم يكتبها رقماً`, f, null, u); return false; }
+          if (!inRange) {
+            if (policy === "approval") { warn("param_differs_from_protocol", t, `${GATE_REASONS.param_differs_from_protocol} (${rangeText(written)})`); flags.push(`param_differs_from_protocol:${f.key}`); }
+            else { fix("param_unsourced", "removed", t, `${GATE_REASONS.param_differs_from_protocol} (${rangeText(written)})`, f, null, u); return false; }
           }
         } else if (!f.source || !ctx.fetchedUrls.has(normalizeSourceUrl(f.source))) { fix("param_unsourced", "removed", t, GATE_REASONS.param_unsourced, f, null, u); return false; }
       }
@@ -338,6 +339,23 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   const exerciseCount = fixed.phases.reduce((n, p) => n + p.exercises.length, 0);
   if (!fixed.devices.length && !exerciseCount) always("empty_plan", null);
   if (library && pr && !fixed.devices.some((d) => d.use === "core")) info("no_core_device", "devices");
+
+  //  مراجعةُ الفرع — **الاحتياطاتُ الإلزامية في كلّ نسخة** (كـG15 في الكتابة الأولى): العامّةُ دائماً، والخاصّةُ بجهازٍ ما دام فيها.
+  //  التعديلُ المباشر لا يُمسّ (المعتمِدُ يكتب) — يُنبَّه بما ينقص؛ وما سواه يُكتب فيه.
+  {
+    const keptNow = new Set(fixed.devices.map((d) => d.deviceCode));
+    for (const pr0 of ctx.examPrecautions ?? []) {
+      if (pr0.deviceCode && !keptNow.has(pr0.deviceCode)) continue;
+      const hasAr = (fixed.texts.precautionsAr ?? "").includes(pr0.ar);
+      const hasEn = (fixed.texts.precautionsEn ?? "").includes(pr0.en);
+      if (hasAr && hasEn) continue;
+      const target = pr0.deviceCode ? `device:${pr0.deviceCode}` : "texts";
+      if (policy === "direct_edit") { warn("exam_precaution_missing", target, `${reasonOf("exam_precaution_missing")}: ${pr0.ar}`); continue; }
+      if (!hasAr) fixed.texts.precautionsAr = [fixed.texts.precautionsAr, pr0.ar].filter(Boolean).join("\n");
+      if (!hasEn) fixed.texts.precautionsEn = [fixed.texts.precautionsEn, pr0.en].filter(Boolean).join("\n");
+      info("exam_precaution_added", target, GATE_REASONS.exam_precaution_added);
+    }
+  }
 
   // ── الخاتمة بحسب السياسة ──
   const since = ctx.baseVersion ? ` ${arDigits(ctx.baseVersion)}` : "";

@@ -20,7 +20,7 @@ export function examFingerprint(e: ExamLike): string {
 }
 
 /** مفاتيحُ الخادم على التقييم — خارجَ «المحتوى السريريّ» (نسخةٌ من `SERVER_ONLY_ASSESSMENT_KEYS`؛ لا تستورد هذه الوحدةُ طبقةَ المعاينة). */
-const SERVER_ONLY = ["onsetAtSigning", "fieldSources", "aiAssisted"];
+const SERVER_ONLY = ["onsetAtSigning", "fieldSources", "aiAssisted", "sheetRev"];
 /**
  * **بصمةُ المحتوى السريريّ** (§4.he) — للمقارنة بين لقطة المسوّدة التي عمل عليها Bionic AI والمعاينة التي وُقّعت منها:
  * التقييمُ بلا مفاتيح الخادم (تاريخُ البداية المختوم يومَ التوقيع، ومَن أجاب، ووسمُ Bionic AI)، وكلُّه بعد رحلة JSON

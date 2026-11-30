@@ -53,7 +53,14 @@ export interface PhysioExamV2 extends PhysioInitialAssessment {
   /** **ما قال فيه الفاحصُ «غير معروف / لم يُقَس»** جواباً لسؤال Bionic AI (تقريرُ وكيل المتصفّح — قرارُ المالك ٢٠٢٦-١١-٣٠): الخانةُ تبقى فارغة فتُعامَل بأسوأ قيمها
    *  في الموانع، ولا تُطلب ثانيةً قبل الخطّة، ويذكرها Bionic AI نقصاً في خطّته. للثالثة وحدها، وتسقط حين تُملأ الخانة (`canBeUnknown`). */
   unknownFields?: string[];
+  /** **إصدارُ ورقة السلامة** (مراجعةُ الفرع ٢٠٢٦-١١-٣٠): `2` — فيها «أين الجرح» و«موضعُه» و«جلطةٌ وريدية سابقة» إلزاميةً. يختمه الخادمُ عند التوقيع والتنقيح من الاستمارة؛
+   *  والغيابُ (معاينةٌ ثالثةٌ وُقّعت قبلها) لا يجعلها ناقصةً — وموانعُ المجهول تبقى (الضغطُ ممنوعٌ «لم يُسجَّل بعد» حتى تُكتب الجلطة). للثالثة وحدها. */
+  sheetRev?: number;
 }
+/** إصدارُ ورقة السلامة الحاليّ — وخاناتُه الجديدة إلزاميةٌ فيه وحده. */
+export const V3_SHEET_REV = 2;
+const SHEET_REV2_KEYS: ReadonlySet<string> = new Set(["skinLocation", "skinSite", "vteHistory"]);
+const sheetRevOf = (a: unknown): number => (a && typeof a === "object" && (a as any).sheetRev === V3_SHEET_REV ? V3_SHEET_REV : 1);
 export interface ExamFieldSource { by: number | null; byName: string | null; jobId: number; round: number; version: number; at: string }
 
 /** **قواعدُ أيّ إصدار** — `version: 3` ⟵ v3، وغيرُه (والمخزَّنُ بلا إصدار) ⟵ v2. **ولا يقرأ `version` غيرُ هذه الدالّة في هذا الملفّ.** */
@@ -76,6 +83,8 @@ export interface V2Ctx {
   ageYears: number | null;
   sex: string | null;
   ruleset: ExamRuleset;
+  /** إصدارُ ورقة السلامة (`sheetRev`) — ١ للقديمة. */
+  sheetRev: number;
 }
 
 export interface V2Field {
@@ -978,9 +987,13 @@ const fieldAt = (key: string, group: unknown): V2Field | null => {
 };
 /** **مدخلاتُ البوّابات الفارغة** لنطاق المعاينة المؤكَّد (الثالثةُ وحدها) — والخانةُ التي لا تنطبق (مؤشّرُ الكاحل لذراع) ليست ناقصة. */
 export function examGateInputsMissing(a: unknown): string[] {
+  return gateInputsEmpty(a, false);
+}
+/** مدخلاتُ البوّابات الفارغة — و`withUnknown` يضمّ ما أُجيب «غير معروف» (يبقى فارغاً ويُعامَل بأسوأ قيمه، فيُسمّى في سبب المنع). */
+function gateInputsEmpty(a: unknown, withUnknown: boolean): string[] {
   if (!isExamV2(a) || examRuleset(a) === "v2" || !examGroupConfirmed(a)) return [];
   const c = examV2Ctx(a);
-  const unknown = examUnknownSet(a);
+  const unknown = withUnknown ? new Set<string>() : examUnknownSet(a);
   const out: string[] = [];
   for (const gi of GATE_INPUTS) {
     if (!scopeMatches(gi.scope, c.group, c.condition) || out.includes(gi.key) || unknown.has(gi.key)) continue;
@@ -1051,8 +1064,10 @@ export function examAskableFields(a: unknown): AskableField[] {
   if (!isExamV2(a) || examRuleset(a) === "v2") return [];
   const c = examV2Ctx(a);
   const out: AskableField[] = [];
+  //  مراجعةُ الفرع — **ما أُجيب «غير معروف / لم يُقَس» لا يُسأل ثانيةً** (يذكره Bionic AI نقصاً في خطّته، ويغيّره الفاحصُ من «تعديل المعاينة»).
+  const unknown = examUnknownSet(a);
   const push = (key: string, f: V2Field) => {
-    if (out.some((x) => x.key === key)) return;
+    if (out.some((x) => x.key === key) || unknown.has(key)) return;
     out.push({ key, en: f.en, ar: f.ar, kind: f.kind, options: f.options ? f.options.map((x) => ({ code: x.code, en: x.en })) : null,
       ...(f.min !== undefined ? { min: f.min } : {}), ...(f.max !== undefined ? { max: f.max } : {}) });
   };
@@ -1156,14 +1171,14 @@ export function isRealCalendarDate(s: string): boolean {
 }
 
 //  `ruleset` إلزاميٌّ بلا قيمةٍ افتراضية — فيجد `tsc` كلَّ مُستدعٍ (§4.hd).
-const ctxOf = (core: V2Values, module: V2Values, ruleset: ExamRuleset): V2Ctx => {
+const ctxOf = (core: V2Values, module: V2Values, ruleset: ExamRuleset, sheetRev = 1): V2Ctx => {
   const group = typeof core.group === "string" ? core.group : null;
   return {
     core, module, group,
     condition: typeof module.condition === "string" ? module.condition : null,
     ageYears: typeof core.ageYears === "number" ? core.ageYears : null,
     sex: typeof core.sex === "string" ? core.sex : null,
-    ruleset,
+    ruleset, sheetRev,
   };
 };
 const applies = (f: V2Field, c: V2Ctx) => !f.when || f.when(c);
@@ -1171,10 +1186,16 @@ const applies = (f: V2Field, c: V2Ctx) => !f.when || f.when(c);
 const isRequired = (f: V2Field, c: V2Ctx) => {
   const base = typeof f.required === "function" ? f.required(c) : f.required === true;
   if (c.ruleset === "v2") return base;
+  if (SHEET_REV2_KEYS.has(f.key) && c.sheetRev < V3_SHEET_REV) return false;
   return base && V3_REQUIRED_CORE.has(f.key) && V2_CORE_FIELDS.some((x) => x.key === f.key);
 };
 /** للشاشة: سياقُ الشروط، وهل الخانةُ ظاهرةٌ وإلزامية — بالقاعدة نفسِها التي يفحص بها الخادم. */
-export const examV2Ctx = (a: Pick<PhysioExamV2, "core" | "module"> & { version?: unknown }): V2Ctx => ctxOf(a.core ?? {}, a.module ?? {}, examRuleset(a));
+export const examV2Ctx = (a: Pick<PhysioExamV2, "core" | "module"> & { version?: unknown; sheetRev?: unknown }): V2Ctx =>
+  ctxOf(a.core ?? {}, a.module ?? {}, examRuleset(a), sheetRevOf(a));
+/** الثالثةُ بإصدار ورقة السلامة الحاليّ — للتوقيع والتنقيح من الاستمارة (الخادمُ يختمه، والشاشةُ تُظهر الإلزامَ نفسَه). */
+export function withCurrentSheetRev<T>(a: T): T {
+  return isExamV2(a) && examRuleset(a) === "v3" ? ({ ...(a as any), sheetRev: V3_SHEET_REV } as T) : a;
+}
 export const fieldApplies = applies;
 export const fieldRequired = (f: V2Field, c: V2Ctx) => applies(f, c) && isRequired(f, c);
 const isEmptyValue = (v: V2Value | undefined) => v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0);
@@ -1200,7 +1221,7 @@ export function emptyExamV2(): PhysioExamV2 {
 }
 /** **معاينةٌ جديدة بالإصدار الثالث** (§4.hd) — التشخيصُ الحرّ وورقةُ السلامة والعلاماتُ الأربعون. */
 export function emptyExamV3(): PhysioExamV2 {
-  return { ...emptyExamV2(), version: PT_FORM_VERSION_V3 };
+  return { ...emptyExamV2(), version: PT_FORM_VERSION_V3, sheetRev: V3_SHEET_REV };
 }
 
 /**
@@ -1260,6 +1281,7 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
   const r = raw as Record<string, any>;
   if (r.form !== PT_FORM_CODE_V2) return bad("assessment", `استمارة المعاينة ليست ${PT_FORM_CODE_V2}`);
   const ruleset = examRuleset(r);
+  const rev = ruleset === "v3" ? sheetRevOf(r) : 1;
   const coreFields = coreFieldsFor(ruleset);
   //  أقسامُ الأولى المُعادة بقاعدتها نفسِها — والمخفيُّ منها هنا لا يُخزَّن (الألمُ والعمليةُ في النواة، و«لا ينطبق» لا مكانَ له في الإلزام).
   //  §4.hf — **والثالثةُ تحمل الأولى كاملةً**: صارت المعاينةُ تُكتب بالأولى ثمّ يُفتح قسمُ Bionic AI فوقها، فلا يُمحى ما كتبه الفاحصُ فيها
@@ -1285,8 +1307,8 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
   }
   //  ما لا ينطبق يُمحى — مرّتان لتتّسق الشروطُ المتسلسلة (العمليةُ ⟵ نوعُها ⟵ «بالتحديد»، والحالةُ ⟵ المعدن).
   for (let pass = 0; pass < 3; pass++) {
-    for (const f of coreFields) if (!applies(f, ctxOf(core, module, ruleset))) core[f.key] = f.kind === "multi" ? [] : null;
-    for (const f of moduleFieldsOf(core.group)) if (!applies(f, ctxOf(core, module, ruleset))) module[f.key] = f.kind === "multi" ? [] : null;
+    for (const f of coreFields) if (!applies(f, ctxOf(core, module, ruleset, rev))) core[f.key] = f.kind === "multi" ? [] : null;
+    for (const f of moduleFieldsOf(core.group)) if (!applies(f, ctxOf(core, module, ruleset, rev))) module[f.key] = f.kind === "multi" ? [] : null;
   }
   if (typeof core.painNow === "number" && typeof core.painWorstWeek === "number" && core.painNow > core.painWorstWeek) {
     return bad("core.painNow", "الألمُ الآن لا يزيد على الأسوأ في الأسبوع الماضي");
@@ -1302,7 +1324,7 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
     if (named.length) return bad("core.group", `التشخيصُ يذكر «${named.join("»، «")}» — اختر مجموعتَها بدل «غير ذلك»`);
   }
 
-  const c = ctxOf(core, module, ruleset);
+  const c = ctxOf(core, module, ruleset, rev);
   const rawFlags = r.redFlags && typeof r.redFlags === "object" && !Array.isArray(r.redFlags) ? r.redFlags : {};
   const redFlags: Record<string, RedFlagAnswer> = {};
   for (const q of ruleset === "v3" ? V2_RED_FLAGS : redFlagQuestionsFor(c.group, c.condition)) {
@@ -1319,6 +1341,7 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
     ...v1.value, form: PT_FORM_CODE_V2, version: ruleset === "v3" ? PT_FORM_VERSION_V3 : PT_FORM_VERSION_V2,
     ...(keepV1 ? {} : { sectionANa: false, painBest: null, painWorst: null, surgeryDate: null }),
     core, module, redFlags, ...(ack.length ? { textSafetyAck: ack } : {}), ...(keepV1 && r.carriesV1 === true ? { carriesV1: true } : {}),
+    ...(rev === V3_SHEET_REV ? { sheetRev: V3_SHEET_REV } : {}),
   };
   //  «غير معروف» — للثالثة وحدها، ومفاتيحُ تجوز، وما بقي فارغاً (الخانةُ التي مُلئت تُسقطه).
   if (ruleset === "v3" && Array.isArray(r.unknownFields)) {
@@ -1433,6 +1456,8 @@ export function forbiddenDevices(a: unknown, opts: { today: string }): Forbidden
 export const UNKNOWN_ONSET_REASON = "بدايةُ الأعراض غير معروفة — تُعامَل حادّةً وفي أيّامها الأولى؛ اكتب تاريخاً تقريبياً في المعاينة لتقصر القائمة";
 /** بادئةُ سببِ ما يُمنع لأنّه لم يُسجَّل بعد — تعرفه الشاشةُ فتقول «أكمل المجموعةَ وخاناتها لتقصر القائمة». */
 export const NOT_RECORDED_PREFIX = "لم يُسجَّل بعد: ";
+/** ما يُكتب بجانب خانةٍ أُجيب عنها «غير معروف» في سبب المنع. */
+export const UNKNOWN_GATE_NOTE = "غير معروف / لم يُقَس — يُعامَل بأسوأ قيمه";
 export const isNotRecordedReason = (reasonAr: string): boolean => reasonAr.startsWith(NOT_RECORDED_PREFIX);
 
 /** إكمالاتُ المجهول: لكلّ مجموعةٍ وحالةٍ ممكنة نسخةٌ تُكتب فيها مدخلاتُ بوّابتها الفارغة بأسوأ قيمها. */
@@ -1478,8 +1503,11 @@ function worstCaseExtra(a: PhysioExamV2, opts: { today: string }, realBanned: Re
   }
   //  المجموعةُ مؤكَّدة: لكلّ جهازٍ أسماءُ المدخلات التي تمنعه بأسوأ قيمها.
   const c = examV2Ctx(a);
-  for (const key of examGateInputsMissing(a)) {
-    const label = fieldAt(key, c.group)?.ar ?? key;
+  //  **وما أُجيب «غير معروف» يُسمّى بسببه** (مراجعةُ الفرع): يبقى فارغاً فيُعامَل بأسوأ قيمه، وكان يسقط من التسمية فيأخذ سببَ الورك الخاطئ.
+  const unknown = examUnknownSet(a);
+  for (const key of gateInputsEmpty(a, true)) {
+    const label0 = fieldAt(key, c.group)?.ar ?? key;
+    const label = unknown.has(key) ? `${label0} (${UNKNOWN_GATE_NOTE})` : label0;
     for (const x of worstCompletions(a, opts.today, key)) for (const d of rulesOf(x, opts)) {
       if (!union.has(d.deviceCode)) continue;
       const prev = out.get(d.deviceCode);
@@ -1487,7 +1515,11 @@ function worstCaseExtra(a: PhysioExamV2, opts: { today: string }, realBanned: Re
     }
   }
   //  ما بقي سببُه تاريخُ العملية (ما بعد استبدال الورك بلا تاريخٍ مسجَّل) — لا يُسأل بجواب: يصحّحه الفاحصُ في المعاينة.
-  union.forEach((d) => { if (!out.has(d)) out.set(d, "ما بعد استبدال الورك بلا تاريخ عمليةٍ مسجَّل — صحّح العمليةَ وتاريخَها في المعاينة"); });
+  const thaNoDate = c.condition === "tha" && isEmptyValue(a.core?.surgeryDate);
+  union.forEach((d) => {
+    if (out.has(d)) return;
+    out.set(d, thaNoDate ? "ما بعد استبدال الورك بلا تاريخ عمليةٍ مسجَّل — صحّح العمليةَ وتاريخَها في المعاينة" : `${NOT_RECORDED_PREFIX}مدخلاتُ سلامةٍ في المعاينة`);
+  });
   return out;
 }
 

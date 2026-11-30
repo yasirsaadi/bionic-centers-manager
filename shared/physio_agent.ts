@@ -315,7 +315,8 @@ export function validateAnswers(questions: readonly AgentQuestion[], raw: unknow
       //  «الحالة» لا تُطلب لمجموعةٍ بلا حالات (الهشاشة · الوذمة · «غير ذلك»).
       const groupHasNoConditions = typeof f["core.group"] === "string" && !(moduleOf(f["core.group"])?.conditions?.length);
       //  تقريرُ وكيل المتصفّح (قرارُ المالك ٢٠٢٦-١١-٣٠) — **«غير معروف / لم يُقَس»** جوابٌ تامّ لخانةٍ يجوز فيها (`canBeUnknown`): لا تُكتب، وتُعامَل بأسوأ قيمها.
-      const unk = q.examFields.filter((k) => f[k] === EXAM_UNKNOWN_VALUE && canBeUnknown(k));
+      //  مراجعةُ الفرع — **وما يفرضه الجوابُ على نفسه** (مؤشّرُ الكاحل بعد «الوذمة») يجوز فيه «غير معروف» كذلك؛ والخادمُ يحكم أنّه مفروضٌ حقاً.
+      const unk = Object.keys(f).filter((k) => f[k] === EXAM_UNKNOWN_VALUE && canBeUnknown(k));
       const missing = q.examFields.filter((k) => !unk.includes(k) && (emptyAnswerValue(f[k]) || f[k] === EXAM_UNKNOWN_VALUE) && !(k === "module.condition" && groupHasNoConditions));
       if (missing.length) return { ok: false, code: "answer_fields_missing", error: "أكمل خاناتِ المعاينة في السؤال", missing };
       const fields: Record<string, V2Value> = {};

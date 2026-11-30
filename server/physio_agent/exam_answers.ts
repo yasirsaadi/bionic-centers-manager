@@ -65,9 +65,12 @@ export async function writeAnswersToExamTx(tx: any, p: {
   }
   const unknownNew = Array.from(new Set(p.unknown ?? [])).filter((k) => !(k in p.patch));
   for (const key of unknownNew) {
-    if (!asked.has(key) || !canBeUnknown(key)) throw new ExamAnswerError(400, "«غير معروف» لا يجوز في هذه الخانة", "exam_field_not_requested", { missing: [key] });
+    if (!canBeUnknown(key)) throw new ExamAnswerError(400, "«غير معروف» لا يجوز في هذه الخانة", "exam_field_not_requested", { missing: [key] });
   }
-  const unknownFields = Array.from(new Set([...(Array.isArray(stored.unknownFields) ? stored.unknownFields : []), ...unknownNew]));
+  //  مراجعةُ الفرع — «غير معروف» لخانةٍ سُئل عنها، **أو فرضها الجوابُ نفسُه** (يُحكم أدناه بالدمج التجريبيّ بلا مجهولها).
+  const unknownAsked = unknownNew.filter((k) => asked.has(k));
+  const storedUnknown = Array.isArray(stored.unknownFields) ? stored.unknownFields : [];
+  let unknownFields = Array.from(new Set([...storedUnknown, ...unknownAsked]));
   const today = baghdadTodayYmd();
   const mergeOf = (subset: readonly string[]) => {
     const core = { ...(stored.core ?? {}) };
@@ -87,6 +90,12 @@ export async function writeAnswersToExamTx(tx: any, p: {
     if (next.size === allowed.size) break;
     allowed = next;
   }
+  const unknownExtra = unknownNew.filter((k) => !asked.has(k) && !allowed.has(k));
+  if (unknownExtra.length) {
+    throw new ExamAnswerError(400, "«غير معروف» لخانةٍ لم يسأل عنها Bionic AI ولا يفرضها الجواب", "exam_field_not_requested",
+      { missing: unknownExtra, missingLabels: unknownExtra.map((k) => examV2MissingLabel(k, stored.core?.group)) });
+  }
+  unknownFields = Array.from(new Set([...storedUnknown, ...unknownNew]));
   const oldValues: Record<string, V2Value | null> = {};
   for (const key of keys) {
     const [part, k] = key.split(".");

@@ -51,7 +51,7 @@ import {
   emptyInitialAssessment, parseInitialAssessment, readStoredAssessment, type Lang, type PhysioInitialAssessment,
 } from "@shared/physio_initial_assessment";
 import {
-  agentGateFor, anyAssessmentGapsText, examV2AgeConflict, examV2MissingLabel, isExamV2, parseExamV2, pickV1, redFlagsOf, upgradeV1ToV3, V1_CARRIED_CORE_KEYS,
+  agentGateFor, anyAssessmentGapsText, examV2AgeConflict, examV2MissingLabel, isExamV2, parseExamV2, pickV1, redFlagsOf, upgradeV1ToV3, V1_CARRIED_CORE_KEYS, withCurrentSheetRev,
   type AgentGate, type PhysioExamV2, type RedFlagReviewSummary,
 } from "@shared/physio_exam_v2";
 import { ExamV2Form } from "@/components/physio/ExamV2Form";
@@ -439,7 +439,8 @@ export function NewExamDialog({
     //  **وتنقيحٌ يبدّل معاينةَ اختصاصٍ آخر إلى العلاج الطبيعي معاينةٌ جديدة** — على الثانية بإلزامها كالخادم (مراجعةُ المرحلة الأولى).
     //  §4.hf — **المعاينةُ الجديدة بالاستمارة الأولى القديمة** (`BC-PT-01`، بلا إلزام — قرارُ المالك ٢٠٢٦-١١-٢٩)، وورقةُ السلامة في قسم Bionic AI
     //  وحده حين يُفتح بزرّه؛ والتنقيحُ على إصدارها المخزَّن كما هو.
-    setAssessment(exam && exam.caseType === "physiotherapy" ? (readStoredAssessment(exam.assessment) ?? emptyInitialAssessment()) : emptyInitialAssessment());
+    //  والثالثةُ بإصدار ورقة السلامة الحاليّ (`withCurrentSheetRev`): التنقيحُ يُظهر خاناتِها الجديدة إلزاميةً كما يختمها الخادم.
+    setAssessment(exam && exam.caseType === "physiotherapy" ? (withCurrentSheetRev(readStoredAssessment(exam.assessment)) ?? emptyInitialAssessment()) : emptyInitialAssessment());
     aiStashRef.current = null;
     redFlagsBulkNoRef.current = false;
     setBaseOverride(null);
@@ -634,7 +635,7 @@ export function NewExamDialog({
     //  والمحفوظُ يتبع ما يُرى: تُحفظ الأولى ومعها ورقةُ السلامة جانباً (`aiStash`) — فلا يضيع ما كُتب فيها، ولا تُوقَّع معاينةٌ ومسوّدتُها بغير محتواها.
     legacyLoadRef.current = legacyV2;
     if (legacyV2) { aiStashRef.current = pl.assessment as PhysioExamV2; setAssessment(pickV1(pl.assessment)); }
-    else if (plV2) setAssessment(pl.assessment as PhysioInitialAssessment);
+    else if (plV2) setAssessment(withCurrentSheetRev(pl.assessment) as PhysioInitialAssessment);
     else {
       //  مراجعةُ Codex على #787 — مسوّدةٌ بالأولى ومعها ورقةُ السلامة جانباً: **تُقرأ الاثنتان معاً** (كانت الأولى تُترك فتعود خاناتُها فارغة).
       if (pl.aiStash && isExamV2(pl.aiStash)) aiStashRef.current = pl.aiStash as PhysioExamV2;
@@ -864,7 +865,7 @@ export function NewExamDialog({
     markTouched();
     const stash = aiStashRef.current;
     const { form: _f, version: _v, ...v1Fields } = pickV1(assessment) as unknown as Record<string, unknown>;
-    const next = (stash ? { ...stash, ...v1Fields } : upgradeV1ToV3(assessment)) as PhysioExamV2;
+    const next = withCurrentSheetRev((stash ? { ...stash, ...v1Fields } : upgradeV1ToV3(assessment)) as PhysioExamV2);
     setAssessment(next as unknown as PhysioInitialAssessment);
     //  ما ملأته الأولى في الورقة يُعلَّم «من الاستمارة» ليؤكّده الفاحص (لا يُكتب مرّتين فيتناقض).
     if (!stash) {
