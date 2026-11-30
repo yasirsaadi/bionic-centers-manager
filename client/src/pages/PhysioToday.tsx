@@ -27,6 +27,8 @@ interface TodayRow {
   planId: number; titleAr: string; titleEn?: string | null; branchId: number; branchName: string | null; patientId: number; patientName: string; patientCode: string | null;
   assignedToMe: boolean; assignees: string[]; doneToday: boolean; lastSession: string | null; sessionCount: number;
   origin?: string | null; readOnly?: boolean;
+  /** §4.hi — يدويةٌ بجانب خطّة Bionic AI معتمَدة بلا سماح: تظهر ولا تُنفَّذ. */
+  parallelBlocked?: boolean;
   /** §4.hc — خطّةُ Bionic AI وحدها. */
   parts?: TodayPart[]; myParts?: PlanPart[]; awaitingAssignment?: boolean; awaitingMyPart?: boolean; openSessionId?: number | null; unseen?: boolean;
   substituteFor?: { part: PlanPart | null; assigneeName: string | null; dateTo: string }[];
@@ -108,13 +110,18 @@ export default function PhysioToday() {
             {" "}لا تنفّذ من الورقة القديمة — افتح الخطّة واقرأ ما تغيّر.
           </div>
         )}
+        {r.parallelBlocked && (
+          <div className="text-[11px] text-amber-900 mt-0.5" data-testid={`today-parallel-blocked-${r.planId}`}>
+            لا تُنفَّذ — للمريض خطّةُ {AI_BRAND} معتمَدة؛ يسمح بهذه المسؤولُ أو المشرفُ العام من صفحتها
+          </div>
+        )}
         {(r.substituteFor ?? []).map((x, i) => (
           <div key={i} className="text-[11px] text-violet-800 mt-0.5" data-testid={`today-substitute-for-${r.planId}`}>
             بديلٌ عن {x.assigneeName ?? "—"} في {x.part ? PART_LABELS[x.part] : "الأجزاء المُسنَدة كلِّها"} — حتى {dayAr(x.dateTo)}
           </div>
         ))}
       </Link>
-      {!r.readOnly && (
+      {!r.readOnly && !r.parallelBlocked && (
         <Button size="sm" variant={r.awaitingMyPart ? "default" : r.doneToday ? "outline" : "default"}
           className={cn("gap-1 shrink-0", r.awaitingMyPart && "bg-sky-700 hover:bg-sky-800")} onClick={() => setExecuting(r.planId)}
           data-testid={`button-today-execute-${r.planId}`}>

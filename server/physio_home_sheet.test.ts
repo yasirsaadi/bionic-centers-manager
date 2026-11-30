@@ -180,7 +180,7 @@ async function main() {
     const gDoc = (await call("GET", `/api/physio/plans/${plan}`, S.doc)).json;
     same("أ.١ **قراءةُ الخطّة تقول حالَ الورقة**: المسوّدةُ لا تُطبع، والمعتمَدةُ تُطبع والبوتُ مُعدّ ولا حسابَ مربوط، والمنفّذُ يرسل والطبيبُ المستشيرُ لا",
       [draft.homeSheet?.allowed, g.homeSheet, gDoc.homeSheet?.canSend],
-      [false, { allowed: true, botEnabled: true, telegramRecipients: 0, canSend: true }, false]);
+      [false, { allowed: true, botEnabled: true, telegramRecipients: 0, canPrint: true, canSend: true, blockedReason: null }, false]);
 
     const phase = (pos: number) => g.phases.find((p: any) => p.position === pos);
     const homeIds1 = homeSheetDefaultExercises(phase(1).exercises);

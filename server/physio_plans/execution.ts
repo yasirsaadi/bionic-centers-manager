@@ -20,11 +20,12 @@ import { resolvePurchasedSessions } from "@shared/pricing";
 import { storage } from "../storage";
 import { isScheduled, scheduleOffNote, scheduleState } from "@shared/physio_device_settings";
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
-import { PlanError, scheduledDoneDates, type Actor } from "./store";
+import { assertNotParallelTx, PlanError, scheduledDoneDates, type Actor } from "./store";
 import { AI_BRAND } from "@shared/ai_brand";
 import { checkVisitDate } from "@shared/visit_date";
 import { partOfDeviceCode, PART_LABELS, PLAN_PARTS, type PlanPart } from "@shared/physio_plan_assignment";
 import { partsOfPlanTx, verdictsFor } from "./assignment";
+import { DEVICE_FORBIDDEN_NOW_CODE, deviceForbiddenNowText, forbiddenDoneItems } from "@shared/physio_plan_guards";
 
 /** **جلساتُ اليوم** — الخططُ المعتمَدة في الفروع المعطاة، المسنَدةُ إلى السائل أوّلاً، وهل سُجّلت جلستُها اليوم وآخرُ جلسة. */
 export async function todayList(p: { branchIds: number[] | null; userId: number | null; today: string; approver?: boolean }) {
@@ -40,6 +41,9 @@ export async function todayList(p: { branchIds: number[] | null; userId: number 
     lastSession: sql<string | null>`(SELECT max(s.session_date)::text FROM physio_plan_sessions s WHERE s.plan_id = "physio_plans"."id" AND s.cancelled_at IS NULL)`,
     sessionCount: sql<number>`(SELECT count(*)::int FROM physio_plan_sessions s WHERE s.plan_id = "physio_plans"."id" AND s.cancelled_at IS NULL)`,
     origin: physioPlans.origin, opusParts: physioPlans.opusParts, opusVersion: physioPlans.opusVersion,
+    //  §4.hi — يدويةٌ بجانب خطّة Bionic AI معتمَدة بلا سماح: تظهر ولا تُنفَّذ (`parallelBlockOf` بالقاعدة نفسِها).
+    parallelBlocked: sql<boolean>`("physio_plans"."origin" <> 'opus' AND "physio_plans"."parallel_permit_at" IS NULL AND EXISTS (SELECT 1 FROM physio_plans o
+      WHERE o.patient_id = "physio_plans"."patient_id" AND o.origin = 'opus' AND o.status = 'approved' AND o.id <> "physio_plans"."id"))`,
   }).from(physioPlans)
     .innerJoin(patients, eq(patients.id, physioPlans.patientId))
     .leftJoin(branches, eq(branches.id, physioPlans.branchId))
@@ -192,6 +196,8 @@ export async function executeSession(p: {
     //  §4.hc — **خطّةُ Bionic AI تُنفَّذ بأجزائها** (قرارُ المالك ٧)؛ واليدويةُ و«اقترح خطّة» كما كانت حرفاً.
     if (plan.origin === "opus") return executeOpusPartsTx(tx, plan, p, opusVersion!);
     if (p.parts || p.sessionId) throw new PlanError(400, `الأجزاءُ لخطّة ${AI_BRAND} وحدها`, "parts_not_opus");
+    //  §4.hi — **خطّةٌ يدويةٌ بجانب خطّة Bionic AI نافذة** لا تُنفَّذ بلا سماحٍ مكتوب (تحت قفل الخطّة).
+    await assertNotParallelTx(tx, plan);
     const planLines = await tx.select({ deviceId: physioPlanDevices.deviceId, minutes: physioPlanDevices.minutes, code: devices.code,
       centreUse: physioPlanDevices.centreUse, displayOrder: physioPlanDevices.displayOrder,
       everyDays: physioPlanDevices.everyDays, times: physioPlanDevices.times })
@@ -455,6 +461,14 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
   const err = executionItemsError({ planDeviceIds: myLines.map((l: any) => Number(l.deviceId)), items: p.items, needleDeviceId: needle ? Number(needle.deviceId) : null,
     canDryNeedle: p.canDryNeedle, offTurnDeviceIds, requireOneDone: false });
   if (err) throw new PlanError(400, err);
+  //  §4.hi (OQ-1 — قرارُ المالك «اعمل بتوصيتك»): **جهازٌ تمنعه معاينةٌ أحدث لا يُعلَّم «نُفّذ»** حتى يعدّل المعتمِدُ الخطّة — بالقاعدة نفسِها التي
+  //  ترسم الشريطَ الأحمر (`forbiddenNowOf`) وتحت قفل الخطّة. «لم يُنفَّذ» بسببه مقبول، وبقيّةُ البنود تُسجَّل.
+  const banned = await (await import("../physio_agent/versions")).forbiddenNowOf(rowsOf(await tx.execute(sql`SELECT * FROM physio_plans WHERE id = ${plan.id}`))[0], tx);
+  const bad = forbiddenDoneItems(p.items, (id) => myLines.find((l: any) => Number(l.deviceId) === id)?.code, banned);
+  if (bad.length) {
+    const list = banned.filter((f) => bad.some((i) => myLines.find((l: any) => Number(l.deviceId) === i.deviceId)?.code === f.deviceCode));
+    throw new PlanError(409, deviceForbiddenNowText(list), DEVICE_FORBIDDEN_NOW_CODE, { devices: list.map((f) => ({ deviceCode: f.deviceCode, nameAr: f.nameAr, reasonAr: f.reasonAr })) });
+  }
   const isOffTurn = (i: ExecutionItemInput) => !i.done && offTurn.has(i.deviceId);
 
   const recordsExercises = requested.includes("exercises");
