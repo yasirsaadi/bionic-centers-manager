@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/toast"
 
 export function Toaster() {
-  const { toasts } = useToast()
+  const { toasts, dismiss } = useToast()
 
   return (
     <ToastProvider>
@@ -28,7 +28,13 @@ export function Toaster() {
               )}
             </div>
             {action}
-            <ToastClose />
+            {/*  **✕ يغلق باللمس الحقيقيّ** (المالك ٢٠٢٦-١١-٣٠: «على هاتف أندرويد الاكس لا تغلقه»): لمسةُ الإصبع تهتزّ قليلاً فيعدّها Radix
+                 بدايةَ سحبٍ ويبتلع النقرة — فيُغلَق عند رفع الإصبع مباشرةً، والضغطةُ لا تصل جسمَ الإشعار (لا سحبَ يبدأ من ✕). */}
+            <ToastClose
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerUp={(e) => { if (e.pointerType !== "mouse") { e.preventDefault(); dismiss(id) } }}
+              data-testid="button-toast-close"
+            />
           </Toast>
         )
       })}

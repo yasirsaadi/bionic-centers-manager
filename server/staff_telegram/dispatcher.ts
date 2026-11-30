@@ -145,6 +145,13 @@ export async function deliverInboxOnce(): Promise<number> {
          ORDER BY id
          LIMIT ${BATCH}
          FOR UPDATE SKIP LOCKED`);
+      //  أسماءُ الفروع لرأس إشعار الهاتف (المالك ٢٠٢٦-١١-٣٠) — مرّةً للدفعة.
+      const branchIds = Array.from(new Set((claimed.rows as any[]).map((r) => Number(r.branch_id)).filter((n) => Number.isFinite(n) && n > 0)));
+      const branchNames = new Map<number, string>();
+      if (branchIds.length) {
+        const br = await tx.execute(sql`SELECT id, name FROM branches WHERE id = ANY(${sql.raw(`ARRAY[${branchIds.join(",")}]::int[]`)})`);
+        for (const b of br.rows as any[]) branchNames.set(Number(b.id), String(b.name));
+      }
       for (const row of claimed.rows as any[]) {
         //  **صفٌّ يفشل لا يُسقط الدفعة** (مراجعةُ التحقّق): نقطةُ حفظٍ لكلّ صفّ — الفاشلُ يُرجَع وحده ويبقى بلا ختمٍ للدورة التالية.
         const added: number[] = [];
@@ -160,7 +167,8 @@ export async function deliverInboxOnce(): Promise<number> {
               RETURNING id`);
             if (ins.rows.length) {
               added.push(rc.userId);
-              rowPushes.push({ userId: rc.userId, payload: pushPayloadFor({ id: Number((ins.rows[0] as any).id), eventType: row.event_type, text: row.text, linkPath: row.link_path ?? null }) });
+              rowPushes.push({ userId: rc.userId, payload: pushPayloadFor({ id: Number((ins.rows[0] as any).id), eventType: row.event_type, text: row.text, linkPath: row.link_path ?? null,
+                branchName: row.branch_id ? branchNames.get(Number(row.branch_id)) ?? null : null }) });
             }
           }
           await tx.execute(sql`UPDATE staff_notification_outbox SET inbox_at = NOW() WHERE id = ${row.id}`);
