@@ -33,7 +33,7 @@ export function v2FromV1(v1: Record<string, any>, core: V2Values = {}): PhysioEx
 export function minimalExamV3(over: { core?: V2Values; module?: V2Values; redFlags?: Record<string, "yes" | "no">; top?: Partial<PhysioExamV2> } = {}): PhysioExamV2 {
   const core: V2Values = {
     sex: "male", ageYears: 46, onsetKind: "date", onsetDate: "2025-01-01", surgery: "no", irritability: "moderate", canReportHeat: "yes", implants: ["none"],
-    metalInField: "no", anticoagulant: ["none"], cancer: "no", skin: ["none"], steroidInjection: "no", boneHealth: ["none"], epilepsy: "none",
+    metalInField: "no", anticoagulant: ["none"], cancer: "no", skin: ["none"], steroidInjection: "no", boneHealth: ["none"], epilepsy: "none", vteHistory: "none",
     ...(over.core ?? {}),
   };
   return { ...emptyExamV3(), sensation: "intact", ...(over.top ?? {}), core, module: { ...(over.module ?? {}) },

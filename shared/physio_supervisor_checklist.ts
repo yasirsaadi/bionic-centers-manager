@@ -58,7 +58,10 @@ export function liveChecks(p: LiveInput): LiveCheck[] {
         en: `${b.nameEn ?? b.nameAr} settings from the centre's device before approval: ${b.missing.map((m) => m.en).join(", ")} — under 'Edit' in the device fields.` });
     }
   } else {
-    out.push({ key: "settings", state: "done", ar: "لا جهازَ مستعمَلاً ناقصَ الإعدادات.", en: "No device in use is missing its settings." });
+    //  تقريرُ وكيل المتصفّح (٢٠٢٦-١١-٣٠): الفحصُ لخانات الموجات الصادمة المطلوبة وحدها (`DEVICE_REQUIRED_SETTINGS`) ولوجودها لا لأرقامها —
+    //  فالسطرُ يقول ذلك صراحةً ولا يوحي بأنّ كلَّ جهازٍ فُحص.
+    out.push({ key: "settings", state: "done", ar: "خاناتُ الموجات الصادمة المطلوبة قبل الاعتماد مكتوبة (ولا يُفحص غيرُها هنا).",
+      en: "The shockwave fields required before approval are filled in (no other device is checked here)." });
   }
   //  البطاقةُ مرّةً واحدة ولو تكرّرت في أكثر من مرحلة — مفتاحُ الخريطة رقمُها.
   const cards = new Map<string, { status: string; missing: number }>();

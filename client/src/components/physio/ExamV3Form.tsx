@@ -30,7 +30,7 @@ const coreField = (k: string) => CORE.find((f) => f.key === k)!;
 const SAFETY_CARDS: { id: string; title: string; keys: string[] }[] = [
   { id: "patient", title: "المريض والحالة", keys: ["sex", "ageYears", "onsetKind", "onsetDate", "surgery", "surgeryDate", "irritability", "sensation", "canReportHeat"] },
   { id: "devices", title: "الأجهزة المزروعة والمعدن والأدوية", keys: ["implants", "implantsOther", "metalInField", "metalTypes", "pregnant", "anticoagulant", "steroidInjection", "steroidInjectionDate"] },
-  { id: "body", title: "الجلد والعظم والأمراض", keys: ["skin", "cancer", "cancerInField", "boneHealth", "epilepsy"] },
+  { id: "body", title: "الجلد والعظم والأمراض", keys: ["skin", "skinLocation", "skinSite", "cancer", "cancerInField", "boneHealth", "epilepsy", "vteHistory", "vteDate"] },
 ];
 /** **ما يحتاجه Bionic AI قبل الخطّة** (مدخلاتُ الحذر — `examCautionInputsMissing`) — أوّلُ «التفاصيل الاختيارية»؛ وما تركه الفاحصُ يسأل عنه. */
 const CAUTION_KEYS = ["diabetes", "neuropathy", "glucoseMgdl", "fasting", "surgeonInstructions", "correctedAgeMonths", "botox", "botoxDate", "fallsLastYear",

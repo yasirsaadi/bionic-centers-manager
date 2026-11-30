@@ -6,7 +6,7 @@ import { digitText } from "./digits";
 import { arabicPluralCategory, type CountForms } from "./staff_greeting";
 import { canApproveProtocols, type ProtocolSessionLike, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
 import { canReadPlans, planVisibleTo } from "./physio_plans";
-import { conditionOf, examV2MissingLabel, isNeverAskable, moduleOf, V2_MODULES, type V2Value } from "./physio_exam_v2";
+import { canBeUnknown, conditionOf, EXAM_UNKNOWN_VALUE, examV2MissingLabel, isNeverAskable, moduleOf, V2_MODULES, type V2Value } from "./physio_exam_v2";
 
 export const OPUS_MODEL_ID = "claude-opus-5-5";
 
@@ -236,7 +236,8 @@ export type QuestionAffects = (typeof QUESTION_AFFECTS)[number];
 /** §4.hd — **سؤالٌ عن خانات المعاينة** (`examFields`: `core.x` · `module.x`) يُجاب في لوح الأسئلة ويُكتب في المعاينة نسخةً جديدة؛
  *  و`suggestions` اقتراحُ Bionic AI للمجموعة أو الحالة وحدهما — لا يُختار مسبقاً. وسؤالٌ عن خانةٍ بلا `examFields` (قديم) يُعدَّل به من المعاينة. */
 export interface AgentQuestion { id: string; textAr: string; whyEn: string; affects: QuestionAffects; examFields?: string[]; suggestions?: { field: string; value: string }[] }
-export interface QaAnswer { id: string; questionAr: string; affects: QuestionAffects; answer: string; fields?: Record<string, V2Value>; examVersion?: number }
+export interface QaAnswer { id: string; questionAr: string; affects: QuestionAffects; answer: string; fields?: Record<string, V2Value>; examVersion?: number;
+  /** ما قال فيه الفاحصُ «غير معروف / لم يُقَس» (تقريرُ وكيل المتصفّح). */ unknown?: string[] }
 export interface QaRound { round: number; at: string; byName: string | null; answers: QaAnswer[]; examVersion?: number }
 
 const str = (v: unknown, max: number): string => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -295,7 +296,7 @@ export function parseQuestions(input: unknown, opts: { askable?: ReadonlySet<str
 /** أجوبةُ جولة — كلُّ سؤالٍ مفتوحٍ له جوابٌ نصّيّ ١–٢٠٠٠، **وسؤالُ خانة المعاينة لا يُجاب نصّاً** (تُعدَّل المعاينة). */
 const emptyAnswerValue = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
 export function validateAnswers(questions: readonly AgentQuestion[], raw: unknown):
-  { ok: true; answers: QaAnswer[]; examPatch: Record<string, V2Value> | null }
+  { ok: true; answers: QaAnswer[]; examPatch: Record<string, V2Value> | null; examUnknown: string[] }
   | { ok: false; code: "answer_needs_exam_revision" | "answers_incomplete" | "answer_fields_missing"; error: string; missing?: string[] } {
   const given = new Map<string, string>();
   const givenFields = new Map<string, Record<string, unknown>>();
@@ -305,6 +306,7 @@ export function validateAnswers(questions: readonly AgentQuestion[], raw: unknow
   }
   const out: QaAnswer[] = [];
   const patch: Record<string, V2Value> = {};
+  const unknown: string[] = [];
   for (const q of questions) {
     const ans = given.get(q.id) ?? "";
     //  §4.hd — سؤالُ خانةٍ مسمّاة يُجاب هنا بقيمتها، والنصُّ اختياريّ.
@@ -312,16 +314,21 @@ export function validateAnswers(questions: readonly AgentQuestion[], raw: unknow
       const f = givenFields.get(q.id) ?? {};
       //  «الحالة» لا تُطلب لمجموعةٍ بلا حالات (الهشاشة · الوذمة · «غير ذلك»).
       const groupHasNoConditions = typeof f["core.group"] === "string" && !(moduleOf(f["core.group"])?.conditions?.length);
-      const missing = q.examFields.filter((k) => emptyAnswerValue(f[k]) && !(k === "module.condition" && groupHasNoConditions));
+      //  تقريرُ وكيل المتصفّح (قرارُ المالك ٢٠٢٦-١١-٣٠) — **«غير معروف / لم يُقَس»** جوابٌ تامّ لخانةٍ يجوز فيها (`canBeUnknown`): لا تُكتب، وتُعامَل بأسوأ قيمها.
+      //  مراجعةُ الفرع — **وما يفرضه الجوابُ على نفسه** (مؤشّرُ الكاحل بعد «الوذمة») يجوز فيه «غير معروف» كذلك؛ والخادمُ يحكم أنّه مفروضٌ حقاً.
+      const unk = Object.keys(f).filter((k) => f[k] === EXAM_UNKNOWN_VALUE && canBeUnknown(k));
+      const missing = q.examFields.filter((k) => !unk.includes(k) && (emptyAnswerValue(f[k]) || f[k] === EXAM_UNKNOWN_VALUE) && !(k === "module.condition" && groupHasNoConditions));
       if (missing.length) return { ok: false, code: "answer_fields_missing", error: "أكمل خاناتِ المعاينة في السؤال", missing };
       const fields: Record<string, V2Value> = {};
       //  والخاناتُ التي يفرضها الجوابُ على نفسه (المجموعةُ ⟵ حالتُها ⟵ مدخلاتُ بوّابتها) تأتي معه — والخادمُ يحكم أيّها يجوز (`writeAnswersToExamTx`).
       //  §4.hd (المراجعة) — وعلاماتُ المجموعة التي أكّدها الجوابُ (`redFlags.x`: «نعم» أو «لا») تأتي معه كذلك. والخادمُ يردّ كلَّ مفتاحٍ لم يُطلب ولم يفرضه الجواب
       //  (`exam_field_not_requested`) — فلا يُكتب ما لم يُسأل عنه.
       const keys = Array.from(new Set([...q.examFields, ...Object.keys(f).filter((k) => /^(core|module|redFlags)\.[A-Za-z0-9_]{1,60}$/.test(k) && !emptyAnswerValue(f[k]))])).slice(0, 60);
+      for (const k of unk) if (!unknown.includes(k)) unknown.push(k);
       for (const k of keys) {
         const v = f[k];
-        if (emptyAnswerValue(v)) continue;
+        if (emptyAnswerValue(v) || unk.includes(k)) continue;
+        if (v === EXAM_UNKNOWN_VALUE) return { ok: false, code: "answer_fields_missing", error: "«غير معروف» لا يجوز في هذه الخانة", missing: [k] };
         if (k.startsWith("redFlags.") && v !== "yes" && v !== "no") return { ok: false, code: "answer_fields_missing", error: "جوابُ العلامة الحمراء «نعم» أو «لا»", missing: [k] };
         if (!(typeof v === "string" || typeof v === "number" || (Array.isArray(v) && v.every((x) => typeof x === "string")))) {
           return { ok: false, code: "answer_fields_missing", error: "قيمةٌ غيرُ صالحة في خانة المعاينة", missing: [k] };
@@ -329,7 +336,7 @@ export function validateAnswers(questions: readonly AgentQuestion[], raw: unknow
         if (k in patch && JSON.stringify(patch[k]) !== JSON.stringify(v)) return { ok: false, code: "answer_fields_missing", error: "خانةٌ واحدة بجوابين مختلفين", missing: [k] };
         fields[k] = v as V2Value; patch[k] = v as V2Value;
       }
-      out.push({ id: q.id, questionAr: q.textAr, affects: q.affects, answer: ans, fields });
+      out.push({ id: q.id, questionAr: q.textAr, affects: q.affects, answer: ans, fields, ...(unk.length ? { unknown: unk } : {}) });
       continue;
     }
     if (q.affects === "exam_field") {
@@ -339,7 +346,7 @@ export function validateAnswers(questions: readonly AgentQuestion[], raw: unknow
     if (!ans) return { ok: false, code: "answers_incomplete", error: "أجب عن كلّ الأسئلة" };
     out.push({ id: q.id, questionAr: q.textAr, affects: q.affects, answer: ans });
   }
-  return { ok: true, answers: out, examPatch: Object.keys(patch).length ? patch : null };
+  return { ok: true, answers: out, examPatch: Object.keys(patch).length ? patch : null, examUnknown: unknown };
 }
 
 // ══ الخطّةُ المقدَّمة ══════════════════════════════════════════════════════════════════════════════════

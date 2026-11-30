@@ -17,7 +17,7 @@ import { MAX_QUESTION_ROUNDS, protocolSessionCeiling, WEB_FETCH_BUDGET, WEB_SEAR
 import { AGE_GROUPS, PROTOCOL_CATEGORIES, centreUseOf } from "@shared/physio_protocols";
 import { BODY_REGIONS, EXERCISE_KINDS } from "@shared/physio_exercises";
 import { planLineFromProtocol } from "@shared/physio_plan_diff";
-import { V2_DEVICE_NAMES } from "@shared/physio_exam_v2";
+import { V2_DEVICE_NAMES, examPrecautions, examUnknownSet } from "@shared/physio_exam_v2";
 import { examFingerprint } from "./fingerprint";
 import { textSafetyHitsOf } from "@shared/physio_exam_text_safety";
 
@@ -339,6 +339,9 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
       ...(v3 ? {
         ruleset: "v3", groupConfirmed: examGroupConfirmed(a), gateInputsMissing: examGateInputsMissing(a), cautionInputsMissing: examCautionInputsMissing(a),
         askableFields, textSafetyHits: textSafetyHits(a, examSafetyTexts(exam, job.qa)),
+        //  «غير معروف / لم يُقَس» — قالها الفاحص: لا تُسأل ثانيةً، وتُعامَل بأسوأ قيمها، وتُذكر نقصاً في الخطّة (`assumptions`).
+        unknownFields: Array.from(examUnknownSet(a)),
+        mandatoryPrecautions: examPrecautions(a).map((x) => ({ deviceCode: x.deviceCode, en: x.en })),
       } : {}),
     },
     constraints: {
@@ -387,5 +390,6 @@ export async function buildGateContext(ex: any, p: { patientId: number; examId: 
     libraryIds: new Set((await libraryIndex(ex)).map((l) => l.id)), ids, final: p.final, at: p.at,
     examConfirm: exam && isExamV2(readStoredAssessment(exam.assessment)) && examRuleset(readStoredAssessment(exam.assessment)) === "v3"
       ? { exam: readStoredAssessment(exam.assessment), texts: examSafetyTexts(exam, p.qa ?? []) } : null,
+    examPrecautions: exam ? examPrecautions(readStoredAssessment(exam.assessment)) : [],
   };
 }

@@ -251,6 +251,20 @@ async function main() {
     const s1 = edited((e) => { e.texts.precautionsAr = "x"; }); const s2 = edited((e) => { e.devices[0].fallback[0].value = 80; });
     const a = applyEditGates(s1, ectx(), "opus_amend", baseSnap()); const b = applyEditGates(s2, ectx(), "opus_amend", baseSnap());
     return [a.snapshot.devices[0].btl?.fallback.length, b.snapshot.devices[0].btl?.fallback.length, b.log.some((x) => x.code === "param_unsourced" && x.kind === "removed")]; })(), [1, 0, true]);
+  same("P.7j **مراجعةُ الفرع — رقمُ البروتوكول صرفٌ أو مدى** (`protocolNumberRange`): المدى يقبل ما داخله، والنصُّ المختلط لا يُنتزع منه رقم", (() => {
+    const withParam = (frequencyHz: string) => proto({ devices: proto().devices.map((d) => (d.deviceCode === "electro" ? { ...d, params: { frequencyHz } } : d)) });
+    const asProto = (value: number) => edited((e) => { e.devices[0].fallback[0].value = value; e.devices[0].fallback[0].source = "protocol"; });
+    const kept = (r: ReturnType<typeof dgate>) => r.blocking.some((b) => b.code === "param_unsourced");
+    return [kept(dgate(asProto(100), { protocol: withParam("80–120") })), kept(dgate(asProto(130), { protocol: withParam("80–120") })),
+      kept(dgate(asProto(100), { protocol: withParam("100 للمزمن أو 50 للحادّ") })), kept(dgate(asProto(100), { protocol: withParam("100") }))]; })(),
+    [false, true, true, false]);
+  same("P.7k **مراجعةُ الفرع — الاحتياطاتُ الإلزامية في كلّ نسخة**: تُكتب في تعديل Bionic AI، ويُنبَّه بها التعديلُ المباشر، وخاصّةُ جهازٍ غائبٍ لا تُكتب", (() => {
+    const pr = [{ key: "skin_outside", deviceCode: null, ar: "جرحٌ خارج المنطقة — العجز", en: "Wound outside — sacrum" },
+      { key: "robot_wound", deviceCode: "robotik", ar: "الروبوت مع القرحة", en: "Robot with ulcer" }];
+    const am = applyEditGates(edited((e) => { e.texts.homeProgramAr = "x"; }), ectx({ examPrecautions: pr }), "opus_amend", baseSnap());
+    const dr = dgate(edited((e) => { e.texts.homeProgramAr = "x"; }), { examPrecautions: pr });
+    return [am.snapshot.texts.precautionsAr, am.snapshot.texts.precautionsEn, dr.warnings.map((w) => w.code), dr.blocking.length, dr.snapshot.texts.precautionsAr]; })(),
+    ["احتياط\nجرحٌ خارج المنطقة — العجز", "Wound outside — sacrum", ["exam_precaution_missing"], 0, "احتياط"]);
   same("P.7g **EG16**: بطاقةٌ خارجَ مرحلة البروتوكول بلا سبب ⟵ مانع، وبسببٍ ⟵ تنبيه", (() => {
     const no = dgate(edited((e) => { e.phases[0].exercises.push({ exerciseId: 3, sets: 1, reps: 5, holdSeconds: null, restSeconds: null, doseNote: null }); }));
     const yes = dgate(edited((e) => { e.phases[0].exercises.push({ exerciseId: 3, sets: 1, reps: 5, holdSeconds: null, restSeconds: null, doseNote: null });

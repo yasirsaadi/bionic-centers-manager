@@ -25,7 +25,7 @@ import { ProtocolPhasesSection, type Phase } from "@/components/physio/ProtocolP
 import { SupervisorChecklistButton } from "@/components/physio/SupervisorChecklist";
 import { isDetailedProtocol, type ChecklistItem } from "@shared/physio_supervisor_checklist";
 import { DEVICE_PARAM_FIELDS, DEVICE_PARAM_LABELS, deviceParamsLine } from "@shared/physio_exercises";
-import { missingDeviceSettings, requiredSettingKeys, scheduleLabel, type SettingsBlocker } from "@shared/physio_device_settings";
+import { isScheduled, missingDeviceSettings, requiredSettingKeys, scheduleLabel, type SettingsBlocker } from "@shared/physio_device_settings";
 import type { MeasureDef } from "@shared/physio_assessments";
 import { useBranchSession } from "@/components/BranchGate";
 import { useDebouncedSearch } from "@/hooks/use-debounced-search";
@@ -460,7 +460,10 @@ export function PhysioProtocolDetail() {
                               title={(lang === "en" ? CENTRE_USE_HINTS_EN : CENTRE_USE_HINTS)[d.centreUse]}>
                               {(lang === "en" ? CENTRE_USE_LABELS_EN : CENTRE_USE_LABELS)[d.centreUse]}
                             </span>
-                            <div className="text-[10px] text-muted-foreground mt-0.5">{(lang === "en" ? CENTRE_USE_HINTS_EN : CENTRE_USE_HINTS)[d.centreUse]}</div>
+                            {/*  تقريرُ وكيل المتصفّح — الأساسيُّ بموعدٍ دوريّ ليس «في كلّ جلسة»: يُقال موعدُه. */}
+                            <div className="text-[10px] text-muted-foreground mt-0.5">{d.centreUse !== "not_used" && isScheduled(d)
+                              ? (lang === "en" ? `On its schedule (${scheduleLabel(d, "en")})` : `بموعده الدوريّ (${scheduleLabel(d, "ar")})`)
+                              : (lang === "en" ? CENTRE_USE_HINTS_EN : CENTRE_USE_HINTS)[d.centreUse]}</div>
                           </div>
                         )}
                         <span className={`inline-block rounded border px-2 py-0.5 text-[11px] ${EVIDENCE_TONE[d.evidence]}`} data-testid={`protocol-device-evidence-${d.code}`}>{L.evidence[d.evidence]}</span>
@@ -471,7 +474,8 @@ export function PhysioProtocolDetail() {
                         )}
                         <span dir={params.fallback ? (lang === "en" ? "rtl" : "ltr") : undefined}>{params.text ?? (d.code && deviceParamsLine(d.code, d.params, lang) ? "" : "—")}</span>
                         {note.text && <div className="text-xs text-muted-foreground mt-1" dir={note.fallback ? (lang === "en" ? "rtl" : "ltr") : undefined}>{note.text}</div>}
-                        {scheduleLabel(d, lang) && (
+                        {/*  تقريرُ وكيل المتصفّح — «لا يُستخدم» لا موعدَ له يُعرض (الأسبوعيُّ المحفوظ يبقى جاهزاً إن فعّله سليم — §4.dn). */}
+                        {d.centreUse !== "not_used" && scheduleLabel(d, lang) && (
                           <div className="text-xs font-medium text-sky-800 mt-1" data-testid={`protocol-device-schedule-${d.code}`}>
                             {lang === "en" ? "Scheduled: " : "موعدٌ دوريّ: "}{scheduleLabel(d, lang)}</div>
                         )}

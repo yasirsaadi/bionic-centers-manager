@@ -140,6 +140,9 @@ export interface LiveDeps {
   onSidebarOrder?: () => void;
   /** وصل إشعارٌ لصاحب الصفحة أو قرأه من جهازٍ آخر (ترحيل ٢١١) — يُجلب صندوقُه وحده. */
   onInbox?: () => void;
+  /** تقريرُ وكيل المتصفّح (٢٠٢٦-١١-٣٠) — **إشارةُ Bionic AI لصاحبها تُحدّث حالَه حتى والاستمارةُ مفتوحة**: التحديثُ العامّ يؤجَّل ما دامت نافذةٌ
+   *  مفتوحة (`isBusyDom`)، فكانت أسئلتُه وخطّتُه لا تظهر حتى يخرج الفاحصُ ويعود. هذا يعيد جلبَ حال المسوّدة والوظيفة وحدهما (لا يمسّ ما يُكتب). */
+  onOpus?: () => void;
   storage?: { getItem(k: string): string | null; setItem(k: string, v: string): void } | null;
   tabId?: string;
   appBuild?: string;
@@ -238,7 +241,7 @@ export function startLiveUpdates(d: LiveDeps): () => void {
     es.addEventListener("sidebar-order", () => { try { d.onSidebarOrder?.(); } catch { /* زينةٌ لا شرط */ } });
     es.addEventListener("inbox", () => { try { d.onInbox?.(); } catch { /* زينةٌ لا شرط */ } });
     //  **وكيلُ Opus** (§4.ha): مرحلةٌ جديدة أو سؤالٌ أو خطّةٌ جاهزة لصاحب المعاينة ومَن طلبها — يُحدَّث ما يعرضه (ولو كان المصدرُ صداه).
-    es.addEventListener("opus", () => requestRefresh());
+    es.addEventListener("opus", () => { try { d.onOpus?.(); } catch { /* */ } requestRefresh(); });
     //  §4.hc — أُسند إليك جزءٌ أو سُحب، أو تغيّر طلبُ بديلٍ يخصّك ⟵ تُعاد «جلسات اليوم» وصفحةُ الخطّة والشارات.
     es.addEventListener("physio_assignment", () => requestRefresh());
     es.addEventListener("physio_substitution", () => requestRefresh());
@@ -278,3 +281,10 @@ export function startLiveUpdates(d: LiveDeps): () => void {
     typed.clear();
   };
 }
+
+/** مفاتيحُ حال Bionic AI: مسوّدةُ المعاينة (`/api/physio/patients/:id/exam-draft`) ووظيفةُ المعاينة (`/api/physio/exams/:id/opus-job`). */
+export function isOpusStateKey(key: readonly unknown[]): boolean {
+  const k = typeof key[0] === "string" ? key[0] : "";
+  return /^\/api\/physio\/patients\/\d+\/exam-draft$/.test(k) || /^\/api\/physio\/exams\/\d+\/opus-job$/.test(k);
+}
+

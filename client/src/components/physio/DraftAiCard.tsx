@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { JOB_ERROR_TEXTS, MAX_QUESTION_ROUNDS, isActiveJobStatus } from "@shared/physio_agent";
-import { V2_DEVICE_NAMES, examV2MissingLabel, moduleOf, type PhysioExamV2, type V2Value } from "@shared/physio_exam_v2";
+import { V2_DEVICE_NAMES, canBeUnknown, examUnknownSet, examV2MissingLabel, moduleOf, type PhysioExamV2, type V2Value } from "@shared/physio_exam_v2";
 import { StageList, errorText } from "@/components/physio/OpusPanel";
 import { ar } from "@/lib/opus_agent";
 import { AI_FORM_BUTTON_LABEL, draftJobStatusLabel, type DraftState } from "@/lib/exam_draft";
@@ -39,7 +39,10 @@ function filledIn(a: PhysioExamV2 | null, key: string): boolean {
   return !emptyV(valueIn(a, key));
 }
 
-export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCancel, onJumpTo, mayStart, answers, onAnswersChange }: {
+/** نصُّ «غير معروف» لسؤالٍ مكتوب — جوابٌ تامّ، ويُذكر نقصاً في الخطّة. */
+export const UNKNOWN_TEXT_ANSWER = "غير معروف / لم يُقَس";
+
+export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCancel, onJumpTo, mayStart, answers, onAnswersChange, onToggleUnknown }: {
   state: DraftState | undefined;
   /** الاستمارةُ كما هي الآن (لا المحفوظة) — لتقول أيُّ خاناتِ الأسئلة أُجيبت. */
   assessment: PhysioExamV2 | null;
@@ -56,6 +59,8 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
    *  المفتاح `<الوظيفة>:<الجولة>:<السؤال>` (`draftAnswerKey`). وبلاهما حالٌ محلّية كما كانت. */
   answers?: Record<string, string>;
   onAnswersChange?: (next: Record<string, string>) => void;
+  /** تقريرُ وكيل المتصفّح (قرارُ المالك ٢٠٢٦-١١-٣٠) — **«غير معروف / لم يُقَس»** لخانةٍ سأل عنها: تُعلَّم في الاستمارة (`unknownFields`) فلا يُخترع رقم. */
+  onToggleUnknown?: (key: string) => void;
 }) {
   const [localText, setLocalText] = useState<Record<string, string>>({});
   const job = state?.job ?? null;
@@ -78,10 +83,11 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
   const group = (assessment?.core?.group as string | undefined) ?? null;
   const cap = state?.costCap ?? null;
   const disabledReason = !state?.enabled ? "Bionic AI غيرُ مفعّل على هذا الخادم بعد — املأ الاستمارة وأرسلها كما كانت." : cap ? cap.reason : null;
+  const unknownKeys = useMemo(() => examUnknownSet(assessment), [assessment]);
   const typedMissing = useMemo(() => {
     if (!job || job.status !== "needs_answers") return [] as string[];
-    return Array.from(new Set(job.questions.flatMap((q) => q.examFields ?? []))).filter((k) => !filledIn(assessment, k));
-  }, [job, assessment]);
+    return Array.from(new Set(job.questions.flatMap((q) => q.examFields ?? []))).filter((k) => !filledIn(assessment, k) && !unknownKeys.has(k));
+  }, [job, assessment, unknownKeys]);
   const textLeft = job?.status === "needs_answers" ? job.questions.filter((q) => !(q.examFields?.length) && !(text[q.id] ?? "").trim()).length : 0;
 
   const startButton = (label: string) => mayStart ? (
@@ -141,20 +147,39 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
                   <div className="flex flex-wrap gap-1.5">
                     {fields.map((k) => {
                       const ok = filledIn(assessment, k);
+                      const unk = !ok && unknownKeys.has(k);
+                      const tid = k.replace(".", "-");
                       return (
-                        <button key={k} type="button" onClick={() => onJumpTo(k)}
-                          className={cn("inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs",
-                            ok ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-violet-400 bg-violet-100 text-violet-900")}
-                          data-testid={`draft-ai-field-${k.replace(".", "-")}`} data-filled={ok ? "1" : "0"}>
-                          {ok ? <CheckCircle2 className="w-3.5 h-3.5" /> : <span aria-hidden>↙</span>}
-                          {examV2MissingLabel(k, group)}{ok ? "" : " — أجبها في الاستمارة"}
-                        </button>
+                        <span key={k} className="inline-flex flex-wrap items-center gap-1">
+                          <button type="button" onClick={() => onJumpTo(k)}
+                            className={cn("inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs",
+                              ok ? "border-emerald-300 bg-emerald-50 text-emerald-800" : unk ? "border-amber-400 bg-amber-50 text-amber-900" : "border-violet-400 bg-violet-100 text-violet-900")}
+                            data-testid={`draft-ai-field-${tid}`} data-filled={ok ? "1" : unk ? "unknown" : "0"}>
+                            {ok ? <CheckCircle2 className="w-3.5 h-3.5" /> : <span aria-hidden>{unk ? "؟" : "↙"}</span>}
+                            {examV2MissingLabel(k, group)}{ok ? "" : unk ? " — غير معروف" : " — أجبها في الاستمارة"}
+                          </button>
+                          {!ok && onToggleUnknown && canBeUnknown(k) && (
+                            <button type="button" aria-pressed={unk} onClick={() => onToggleUnknown(k)}
+                              className={cn("rounded-md border px-1.5 py-0.5 text-[11px]", unk ? "border-amber-500 bg-amber-100 text-amber-900" : "border-slate-300 bg-white text-slate-700")}
+                              data-testid={`draft-ai-unknown-${tid}`}>
+                              {unk ? "تراجع" : "غير معروف / لم يُقَس"}
+                            </button>
+                          )}
+                        </span>
                       );
                     })}
                   </div>
                 ) : (
-                  <Textarea rows={2} value={text[q.id] ?? ""} onChange={(e) => setText((t) => ({ ...t, [q.id]: e.target.value }))}
-                    placeholder="الجواب" data-testid={`draft-ai-answer-${q.id}`} />
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <Textarea rows={2} value={text[q.id] ?? ""} onChange={(e) => setText((t) => ({ ...t, [q.id]: e.target.value }))}
+                      placeholder="الجواب" data-testid={`draft-ai-answer-${q.id}`} />
+                    {!(text[q.id] ?? "").trim() && (
+                      <button type="button" className="self-start rounded-md border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] text-slate-700"
+                        onClick={() => setText((t) => ({ ...t, [q.id]: UNKNOWN_TEXT_ANSWER }))} data-testid={`draft-ai-answer-unknown-${q.id}`}>
+                        غير معروف / لم يُقَس
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             );
@@ -170,6 +195,7 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
               </span>
             )}
           </div>
+          <p className="m-0 text-[11px] text-slate-600">ما لا تعرفه أو لم تقِسه اضغط فيه «غير معروف / لم يُقَس» — لا تخترع رقماً: يُعامَل بأسوأ قيمه ويُذكر نقصاً في الخطّة.</p>
           <p className="m-0 text-[11px] text-slate-600">ما سأل عنه من خاناتٍ معلَّمٌ بالبنفسجيّ في الاستمارة — الجولة {ar(job.questionRounds + 1)} من {ar(MAX_QUESTION_ROUNDS)}.</p>
         </div>
       )}

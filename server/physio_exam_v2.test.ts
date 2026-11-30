@@ -19,8 +19,9 @@ import { emptyInitialAssessment, readStoredAssessment, PT_FORM_CODE } from "@sha
 import {
   agentGateFor, emptyExamV2, emptyExamV3, examV2AgeConflict, examV2EnglishText, examV2Missing, forbiddenDevices, moduleFieldsOf, newestOtherExamReview, parseExamV2, PT_FORM_CODE_V2,
   redFlagQuestionsFor, redFlagsOf, V2_CORE_FIELDS, V2_MODULES, V2_RED_FLAGS, examV2Ctx, fieldApplies, type PhysioExamV2, type RedFlagReviewSummary,
-  initialHideFor, pickV1, upgradeV1ToV3,
+  initialHideFor, pickV1, upgradeV1ToV3, canBeUnknown, examUnknownSet, examPrecautions, EXAM_UNKNOWN_VALUE,
 } from "@shared/physio_exam_v2";
+import { validateAnswers } from "@shared/physio_agent";
 import { eligibleStaffEvents, REQUESTER_REPLY_EVENTS } from "@shared/staff_notifications";
 import { examAgentGate } from "./physio_exam_reviews/store";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
@@ -35,6 +36,7 @@ import { newestV2ExamId } from "./physio_agent/context";
 import { suggestPlan } from "./physio_plans/suggest";
 import { setExamPatchRaceHookForTests } from "./medical/routes";
 import { reviseExam } from "./medical/store";
+import { prepareAssessmentForCreate, prepareAssessmentForRevise } from "./medical/physio_assessment_input";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -153,6 +155,86 @@ async function main() {
   same("م.٧ الوترُ الارتكازيّ ⟵ لا موجات، وحقنةٌ قبل أسبوعين ⟵ لا موجات، وقبل شهرين تُسمح",
     [fd(achilles("insertional")), fd(achilles("midportion", "2026-11-13")), fd(achilles("midportion", "2026-09-27"))], [["shockwaves"], ["shockwaves"], []]);
   same("م.٨ **دون ١٨ سنة** ⟵ الموجاتُ والأمواجُ والليزر (صفائحُ النموّ)", fd(completeExamV2({ core: { ageYears: 15 } })), ["laser", "ultrasound", "shockwaves"]);
+  //  ══ تقريرُ وكيل المتصفّح (قراراتُ المالك ٢٠٢٦-١١-٣٠) ══
+  {
+    const v3 = (core: Record<string, any> = {}, module: Record<string, any> = {}) => {
+      const p = parseExamV2(minimalExamV3({ core, module }), { today: TODAY, diagnosis: "ألم" });
+      if (!p.ok) throw new Error(p.error);
+      return p.value;
+    };
+    same("م.٩ب **جرحٌ خارجَ المنطقة المعالَجة لا يمنع الجهاز** — داخلُها أو بلا جوابٍ يمنع كما كان، والثانيةُ القديمة كما كانت",
+      [["electro", "hot_pack", "compression"].filter((d) => fd(minimalExamV3({ core: { group: "lumbar", side: "right", skin: ["ulcer"], skinLocation: "outside", skinSite: "العجز" }, module: { condition: "nonspecific" } })).includes(d)), fd(v3({ skin: ["ulcer"], skinLocation: "in_area", skinSite: "الساق" })).includes("electro"),
+        fd(minimalExamV3({ core: { skin: ["ulcer"] } })).includes("electro"), fd(completeExamV2({ core: { skin: ["ulcer"] } })).includes("electro")],
+      [[], true, true, true]);
+    same("م.٩ج **«أين الجرح» و«موضعه» إلزاميّان مع الجرح في الثالثة** — ولا يُطلبان بلا جرح",
+      [examV2Missing(v3({ skin: ["ulcer"] }), "ألم").filter((k) => k.startsWith("core.skin")), examV2Missing(v3(), "ألم").filter((k) => k.startsWith("core.skin"))],
+      [["core.skinLocation", "core.skinSite"], []]);
+    //  مجموعةٌ مؤكَّدة بلا ضغطٍ في أسوأ قيمها (أسفلُ الظهر) — فالضغطُ يُمنع بالجلطة وحدها.
+    const cmp = (core: Record<string, any>) => fd(minimalExamV3({ core: { group: "lumbar", side: "right", ...core }, module: { condition: "nonspecific" } })).includes("compression");
+    same("م.٢٨ **الجلطةُ الوريدية السابقة تمنع الضغط** — حتى يحدّد سليم المدّة: كلُّ جلطةٍ والمجهولُ وبلا جواب؛ و«لا يوجد» لا يمنع",
+      [cmp({ vteHistory: "dvt", vteDate: "2026-09-30" }), cmp({ vteHistory: "pe", vteDate: "2020-01-01" }), cmp({ vteHistory: "unknown" }), cmp({ vteHistory: null }), cmp({ vteHistory: "none" }),
+        examV2Missing(v3({ vteHistory: null }), "ألم").includes("core.vteHistory")],
+      [true, true, true, true, false, true]);
+    same("م.٢٨ب والثانيةُ القديمة لا تُسأل عن الجلطة ولا تمنع بها", [fd(completeExamV2()), examV2Missing(completeExamV2(), "ألم").includes("core.vteHistory")], [[], false]);
+    const pre = examPrecautions(v3({ skin: ["ulcer"], skinLocation: "outside", skinSite: "العجز" }));
+    const sci = examPrecautions(v3({ group: "neuro_adult", skin: ["none"] }, { condition: "sci", pressureUlcer: "2" }));
+    same("م.ح **احتياطاتُ الخطّة الإلزامية**: الجرحُ خارج المنطقة بموضعه، والروبوتُ مع القرحة (سطرٌ لا منع)",
+      [pre.map((x) => [x.key, x.deviceCode]), pre[0].ar.includes("العجز"), sci.map((x) => [x.key, x.deviceCode]), fd(v3({ group: "neuro_adult" }, { condition: "sci", pressureUlcer: "4" })).includes("robotik"),
+        examPrecautions(completeExamV2({ core: { skin: ["ulcer"] } }))],
+      [[["skin_outside", null], ["robot_wound", "robotik"]], true, [["robot_wound", "robotik"]], false, []]);
+    //  «غير معروف / لم يُقَس»
+    const ach = (unknownFields: string[], module: Record<string, any> = {}) => {
+      const p = parseExamV2({ ...minimalExamV3({ core: { group: "foot_ankle" }, module: { condition: "achilles", ...module } }), unknownFields }, { today: TODAY, diagnosis: "ألم" });
+      if (!p.ok) throw new Error(p.error);
+      return p.value;
+    };
+    same("غ.١ **«غير معروف» يجوز لخانات Bionic AI وحدها** — لا المجموعةُ ولا حالتُها ولا ورقةُ السلامة ولا العلامات",
+      [canBeUnknown("module.tendonType"), canBeUnknown("core.diabetes"), canBeUnknown("core.group"), canBeUnknown("module.condition"), canBeUnknown("core.skin"), canBeUnknown("redFlags.dvt_pe"), canBeUnknown("core.vteHistory")],
+      [true, true, false, false, false, false, false]);
+    const u = ach(["module.tendonType", "core.group", "core.diabetes"]);
+    same("غ.٢ **يُحفظ ما يجوز ويُسقط ما لا يجوز**، ولا يُطلب ثانيةً قبل الخطّة — **والموانعُ بأسوأ القيم كما هي**",
+      [u.unknownFields, examGateInputsMissing(u).includes("module.tendonType"), examCautionInputsMissing(u).includes("core.diabetes"), fd(u).includes("shockwaves"),
+        examGateInputsMissing(ach([])).includes("module.tendonType")],
+      [["module.tendonType", "core.diabetes"], false, false, true, true]);
+    same("غ.٣ **والخانةُ التي مُلئت تُسقط «غير معروف»**", [ach(["module.tendonType"], { tendonType: "midportion" }).unknownFields, [...examUnknownSet(ach(["module.tendonType"], { tendonType: "midportion" }))]], [undefined, []]);
+    const qs = [{ id: "a", textAr: "نوعُ الوتر؟", whyEn: "x", affects: "exam_field" as const, examFields: ["module.tendonType"] },
+      { id: "b", textAr: "المجموعة؟", whyEn: "x", affects: "exam_field" as const, examFields: ["core.group"] }];
+    const okA = validateAnswers([qs[0]], [{ id: "a", fields: { "module.tendonType": EXAM_UNKNOWN_VALUE } }]);
+    const badB = validateAnswers([qs[1]], [{ id: "b", fields: { "core.group": EXAM_UNKNOWN_VALUE } }]);
+    same("غ.٤ **«غير معروف» جوابٌ تامّ** — لا يُكتب قيمةً ويُسجَّل في الجولة، ولا يجوز للمجموعة",
+      [okA.ok, okA.ok && okA.examPatch, okA.ok && okA.examUnknown, okA.ok && okA.answers[0].unknown, badB.ok, !badB.ok && badB.code],
+      [true, null, ["module.tendonType"], ["module.tendonType"], false, "answer_fields_missing"]);
+    //  مراجعةُ الفرع — سببُ المنع لخانةٍ «غير معروف»، ولا تُسأل ثانيةً، والمفروضُ بالجواب يجوز فيه «غير معروف».
+    const lym = (unknownFields: string[]) => {
+      const p = parseExamV2({ ...minimalExamV3({ core: { group: "lymphedema", side: "right" }, module: {} }), unknownFields }, { today: TODAY, diagnosis: "وذمة" });
+      if (!p.ok) throw new Error(p.error);
+      return p.value;
+    };
+    const lymU = lym(["module.limb", "module.abi", "module.heartFailure"]);
+    const cmpWhy = forbiddenDevices(lymU, { today: TODAY }).find((d) => d.deviceCode === "compression")?.reasonAr ?? "";
+    same("غ.٥ **الخانةُ «غير معروف» تمنع بأسوأ قيمها وتُسمّى بسببها** — لا سببَ الورك الخاطئ",
+      [Boolean(cmpWhy), isNotRecordedReason(cmpWhy), cmpWhy.includes("غير معروف"), cmpWhy.includes("الورك"), cmpWhy.includes("قصورُ القلب")],
+      [true, true, true, false, true]);
+    same("غ.٦ **ولا يُسأل عنها ثانيةً** (`examAskableFields`)", examAskableFields(lymU).map((f) => f.key).filter((k) => ["module.limb", "module.abi", "module.heartFailure"].includes(k)), []);
+    const okF = validateAnswers([{ id: "g", textAr: "المجموعة؟", whyEn: "x", affects: "exam_field" as const, examFields: ["core.group"] }],
+      [{ id: "g", fields: { "core.group": "lymphedema", "module.abi": EXAM_UNKNOWN_VALUE, "module.limb": "leg" } }]);
+    same("غ.٧ **والمفروضُ بالجواب (مؤشّرُ الكاحل) يجوز فيه «غير معروف»**", [okF.ok, okF.ok && okF.examUnknown, okF.ok && okF.examPatch], [true, ["module.abi"], { "core.group": "lymphedema", "module.limb": "leg" }]);
+    //  مراجعةُ الفرع — **المعاينةُ الثالثة الموقَّعة قبل خانات الجلطة والجرح** (بلا `sheetRev`) ليست ناقصة، والضغطُ ممنوعٌ «لم يُسجَّل بعد».
+    const legacy = (() => { const e = minimalExamV3({ core: { group: "lumbar", side: "right", vteHistory: null, skin: ["ulcer"] }, module: { condition: "nonspecific" } }); delete (e as any).sheetRev; return e; })();
+    const legacyParsed = parseExamV2(legacy, { today: TODAY, diagnosis: "ألم" });
+    const nowParsed = parseExamV2({ ...legacy, sheetRev: 2 }, { today: TODAY, diagnosis: "ألم" });
+    same("ق.١ **الموقَّعةُ قبل الخانات الجديدة كاملة** (البوّابةُ تفتح) — **والموانعُ بأسوأها** (الضغطُ والجهازُ على الجلد)؛ وبالإصدار الحاليّ ناقصة",
+      [legacyParsed.ok && legacyParsed.missing, legacyParsed.ok && (legacyParsed.value as any).sheetRev, agentGateFor({ assessment: legacy, diagnosis: "ألم", cancelled: false, review: null }).allowed,
+        fd(legacy).includes("compression"), fd(legacy).includes("electro"), nowParsed.ok && nowParsed.missing],
+      [[], undefined, true, true, true, ["core.skinLocation", "core.skinSite", "core.vteHistory"]]);
+    const signNew = prepareAssessmentForCreate("physiotherapy", { assessment: legacy, diagnosis: "ألم" });
+    const reviseKeep = prepareAssessmentForRevise("physiotherapy", { diagnosis: "ألم" }, legacy);
+    const reviseForm = prepareAssessmentForRevise("physiotherapy", { assessment: legacy, diagnosis: "ألم" }, legacy);
+    same("ق.٢ **الخادمُ يختم الإصدارَ الحاليّ في التوقيع وفي التنقيح من الاستمارة** (فتلزم الخاناتُ الجديدة)، والتنقيحُ بلا استمارةٍ يُبقيها كاملة",
+      [!signNew.ok && signNew.missing, reviseKeep.ok, !reviseForm.ok && reviseForm.missing,
+        (prepareAssessmentForCreate("physiotherapy", { assessment: { ...minimalExamV3({ core: { group: "lumbar", side: "right" }, module: { condition: "nonspecific" } }), sheetRev: undefined }, diagnosis: "ألم" }) as any).value?.sheetRev],
+      [["core.skinLocation", "core.skinSite", "core.vteHistory"], true, ["core.skinLocation", "core.skinSite", "core.vteHistory"], 2]);
+  }
   same("م.٩ الصرعُ غيرُ المضبوط ⟵ التحفيز، والمضبوطُ لا", [fd(completeExamV2({ core: { epilepsy: "uncontrolled" } })), fd(completeExamV2({ core: { epilepsy: "controlled" } }))], [["electro"], []]);
   const ms = completeExamV2({ core: { group: "neuro_adult" }, module: { condition: "ms", edss: 4.5, heatSensitive: "yes" } });
   same("م.١٠ التصلّبُ اللويحيّ مع الحرارة ⟵ أجهزةُ الحرارة", fd(ms), ["tecar", "ultrasound", "hot_pack", "wax", "infrared"]);

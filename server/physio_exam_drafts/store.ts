@@ -25,7 +25,7 @@ import { loadExam, subjectFromSnapshot } from "../physio_agent/context";
 import { draftAgentGate } from "../physio_exam_reviews/store";
 import { draftSubjectOf } from "../medical/physio_assessment_input";
 import { physioOfferingBranchIds } from "../physio_plans/store";
-import { examV2MissingLabel, isExamV2 } from "@shared/physio_exam_v2";
+import { EXAM_UNKNOWN_VALUE, examUnknownSet, examV2MissingLabel, isExamV2 } from "@shared/physio_exam_v2";
 import { lapsePendingAiAccessTx, type AiResume, type AiTarget, type AiUseResult } from "../physio_ai_access/store";
 import { stampAuthTx, type AiAuth } from "../physio_ai_access/auth";
 
@@ -336,8 +336,10 @@ export async function continueDraftJob(draftId: number, body: { baseVersion?: un
     const subject = draftSubjectOf(d.payload);
     const a = (subject.assessment ?? {}) as Record<string, any>;
     const valueOf = (key: string) => { const [part, k] = key.split("."); return part === "core" ? a.core?.[k] : part === "module" ? a.module?.[k] : a.redFlags?.[k]; };
+    //  تقريرُ وكيل المتصفّح — ما علّمه الفاحصُ في الاستمارة «غير معروف / لم يُقَس» (`unknownFields`) جوابٌ تامّ لخانته.
+    const unk = examUnknownSet(subject.assessment);
     const raw = j.questions.map((q) => ({ id: q.id, answer: text.get(q.id) ?? "",
-      ...(q.examFields?.length ? { fields: Object.fromEntries([...q.examFields, "core.group"].map((k) => [k, valueOf(k) ?? null])) } : {}) }));
+      ...(q.examFields?.length ? { fields: Object.fromEntries([...q.examFields, "core.group"].map((k) => [k, unk.has(k) ? EXAM_UNKNOWN_VALUE : valueOf(k) ?? null])) } : {}) }));
     const v = validateAnswers(j.questions, raw);
     if (!v.ok) {
       const group = a.core?.group;
