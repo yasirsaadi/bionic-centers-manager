@@ -265,23 +265,39 @@ export default function PhysioPlanSheetPrint() {
   const printer = usePrintAction({ ready: Boolean(counts) && rows.length > 0, collect, fileName: `${data?.plan.patient.code ?? planId}-${sheet}-v${data?.version ?? ""}.pdf` });
 
   //  ══ **سجلُّ الطباعة** — مرّةً لكلّ نسخة في هذه الصفحة: من الزرّ، ومن طباعة المتصفّح نفسِه (Ctrl+P). ══
+  //  **الزرُّ لا يطبع قبل أن يؤكّد الخادمُ أنّ النسخة المعروضة ما زالت النافذة** (مراجعةُ Codex على #798): الطلبُ أوّلاً ثمّ الطباعةُ أو الملفّ،
+  //  فإن عُدّلت الخطّة بعد فتح الصفحة رُدّ الطلبُ (`plan_version_changed`) ولم تخرج ورقةٌ قديمة، وصارت الصفحةُ «قديمة» حتى تُجلب النسخةُ الجديدة.
   const recorded = useRef<number | null>(null);
-  const record = () => {
-    if (!data || recorded.current === data.version) return;
-    recorded.current = data.version;
-    apiRequest("POST", `/api/physio/plans/${planId}/sheets/${sheet}/printed`, { version: data.version }).then(async (r) => {
+  const viaButton = useRef(false);
+  const [staleVersion, setStaleVersion] = useState<number | null>(null);
+  const stale = data != null && staleVersion === data.version;
+  const record = (): Promise<boolean> => {
+    if (!data) return Promise.resolve(false);
+    const version = data.version;
+    recorded.current = version;
+    return apiRequest("POST", `/api/physio/plans/${planId}/sheets/${sheet}/printed`, { version }).then(async (r) => {
       const body = await r.json().catch(() => ({}));
-      if (body?.acknowledged) toast({ title: `سُجّل أنّك طبعت النسخة ${arText(data.version)}`, description: "وأُطفئت لافتةُ النسخة الأحدث لجزئك" });
+      if (body?.acknowledged) toast({ title: `سُجّل أنّك طبعت النسخة ${arText(version)}`, description: "وأُطفئت لافتةُ النسخة الأحدث لجزئك" });
       qc.invalidateQueries({ queryKey: [`/api/physio/plans/${planId}`] });
       qc.invalidateQueries({ queryKey: ["/api/physio/today"] });
+      return true;
     }).catch((e) => {
       recorded.current = null;
+      if (/plan_version_changed/.test(String(e?.message ?? e))) setStaleVersion(version);
       toast({ title: "لم تُسجَّل الطباعة", description: errText(e), variant: "destructive" });
       qc.invalidateQueries({ queryKey: [`/api/physio/plans/${planId}/sheets/${sheet}`] });
+      return false;
     });
   };
+  const printChecked = async () => {
+    if (printer.disabled || stale) return;
+    if (!(await record())) return;
+    viaButton.current = true;
+    try { printer.run(); } finally { setTimeout(() => { viaButton.current = false; }, 1000); }
+  };
   useEffect(() => {
-    const onBefore = () => record();
+    //  طباعةُ المتصفّح نفسِه لا تُوقَف قبل أن تبدأ — تُسجَّل، فإن ظهر أنّ النسخة قدُمت صارت الصفحةُ «قديمة» ولا تُطبع أوراقُها بعدها (`ps-stale`).
+    const onBefore = () => { if (!viaButton.current && recorded.current !== data?.version) void record(); };
     window.addEventListener("beforeprint", onBefore);
     return () => window.removeEventListener("beforeprint", onBefore);
   });
@@ -325,7 +341,7 @@ export default function PhysioPlanSheetPrint() {
       <div className="no-print sticky top-0 z-10 bg-white border-b px-3 pb-2" style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.5rem)" }} data-testid="ps-toolbar">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" variant="outline" className="h-9 gap-1" onClick={goBack} data-testid="button-ps-back"><ArrowRight className="w-4 h-4" /> رجوع</Button>
-          <Button size="sm" className="h-9 gap-1" onClick={() => { printer.run(); if (printer.pdfMode) record(); }} disabled={printer.disabled} data-testid="button-ps-print">
+          <Button size="sm" className="h-9 gap-1" onClick={() => { void printChecked(); }} disabled={printer.disabled || stale} data-testid="button-ps-print">
             {printer.preparing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} {printer.label}
           </Button>
         </div>
@@ -338,7 +354,12 @@ export default function PhysioPlanSheetPrint() {
           <section className="ps-page">{firstBlock}{contBlock}<div className="ps-list">{rows.map((r) => <div key={r.key} className="ps-row">{r.node}</div>)}</div>{foot(0, 1)}</section>
         </div>
       )}
-      {data && counts && (
+      {stale && (
+        <p className="text-center text-sm text-red-700 py-6 px-3" data-testid="ps-stale">
+          عُدّلت الخطّة بعد فتح هذه الصفحة — النسخة {arText(data!.version)} لم تعد النافذة، فلا تُطبع. تُجلب النسخة الجديدة الآن.
+        </p>
+      )}
+      {data && counts && !stale && (
         <div className="ps-pages" data-print-zoom style={{ zoom }} data-testid="ps-pages">
           {counts.map((n, i) => {
             const slice = rows.slice(start, start + n);

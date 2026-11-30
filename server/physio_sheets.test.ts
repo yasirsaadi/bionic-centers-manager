@@ -10,6 +10,7 @@ process.env.SESSION_SECRET ||= "physio-sheets-test-secret";
 delete process.env.ANTHROPIC_API_KEY;
 
 import express from "express";
+import { readFileSync } from "fs";
 import { createServer } from "http";
 import { sql } from "drizzle-orm";
 import { pool, db } from "./db";
@@ -331,6 +332,15 @@ async function main() {
     catch (e: any) { bad = String(e?.constraint ?? e?.message); }
     same("E.3 **الترحيلُ يُعاد بلا أثر** وقيدُ «كيف» مكتوبٌ فيه", [bad, Number((await q(`SELECT count(*) FROM pg_constraint WHERE conname LIKE 'ck_ppack_%' OR conname LIKE 'ck_ppsh_%'`))[0].count)],
       ["ck_ppack_how", 5]);
+    //  ══ مراجعةُ Codex على #798: الصفحةُ لا تطبع قبل أن يؤكّد الخادمُ النسخة ══
+    const page = readFileSync(new URL("../client/src/pages/PhysioPlanSheetPrint.tsx", import.meta.url), "utf8");
+    const fn = page.slice(page.indexOf("const printChecked"), page.indexOf("useEffect(", page.indexOf("const printChecked")));
+    const awaitAt = fn.indexOf("await record()"), runAt = fn.indexOf("printer.run()");
+    same("G.1 **زرُّ الطباعة يطلب تأكيدَ النسخة أوّلاً ثمّ يطبع** — والفشلُ يمنع الطباعة، والقديمةُ لا تُعرض ولا يُضغط زرُّها",
+      [awaitAt >= 0 && runAt > awaitAt, /if \(!\(await record\(\)\)\) return;/.test(fn), /onClick=\{\(\) => \{ void printChecked\(\); \}\}/.test(page),
+        /printer\.run\(\); if \(printer\.pdfMode\) record\(\)/.test(page), /counts && !stale/.test(page), /disabled=\{printer\.disabled \|\| stale\}/.test(page),
+        /plan_version_changed/.test(page.slice(page.indexOf("const record ="), page.indexOf("const printChecked")))],
+      [true, true, true, false, true, true, true]);
   } finally {
     httpServer.close();
   }
