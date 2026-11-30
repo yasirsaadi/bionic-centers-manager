@@ -3067,7 +3067,27 @@ export const staffNotificationOutbox = pgTable("staff_notification_outbox", {
   attempts: integer("attempts").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   sentAt: timestamp("sent_at", { withTimezone: true }),
-}, (t) => [index("idx_staff_outbox_pending").on(t.id).where(sql`status = 'pending'`)]);
+  //  ترحيل ٢١١ — متى سُلِّم للصناديق داخل التطبيق (مستقلٌّ عن تلغرام).
+  inboxAt: timestamp("inbox_at", { withTimezone: true }),
+}, (t) => [index("idx_staff_outbox_pending").on(t.id).where(sql`status = 'pending'`),
+  index("idx_staff_outbox_inbox_pending").on(t.id).where(sql`inbox_at IS NULL`)]);
+
+// **الإشعاراتُ داخل التطبيق** (ترحيل ٢١١) — صفٌّ لكلّ (تنبيه، موظّف)، والمحوُ بعد تسعين يوماً.
+export const staffInbox = pgTable("staff_inbox", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => systemUsers.id, { onDelete: "cascade" }),
+  outboxId: integer("outbox_id").references(() => staffNotificationOutbox.id, { onDelete: "set null" }),
+  eventType: text("event_type").notNull(),
+  text: text("text").notNull(),
+  linkPath: text("link_path"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  readAt: timestamp("read_at", { withTimezone: true }),
+}, (t) => [
+  uniqueIndex("uq_staff_inbox_outbox_user").on(t.outboxId, t.userId).where(sql`outbox_id IS NOT NULL`),
+  index("idx_staff_inbox_user").on(t.userId, t.id),
+  index("idx_staff_inbox_unread").on(t.userId).where(sql`read_at IS NULL`),
+  index("idx_staff_inbox_created").on(t.createdAt),
+]);
 
 
 // ════════════════════════════════════════════════════════════════════════════
