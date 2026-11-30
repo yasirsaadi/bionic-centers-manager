@@ -124,6 +124,11 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker
       .register("/sw.js")
       .then((registration) => {
+        //  ترحيل ٢١٢ — الملفُّ الجديد ينتظر (لا `skipWaiting` عند التثبيت) ويتفعّل حين تكون هذه النافذةُ وحدها.
+        const activateIfAlone = (w: ServiceWorker | null) => { try { w?.postMessage({ type: "SKIP_WAITING_IF_ALONE" }); } catch { /* */ } };
+        activateIfAlone(registration.waiting);
+        //  وبعد ثلاث ثوانٍ مرّةً ثانية: بعد إعادة التحميل قد تُعدّ الصفحةُ القديمة نافذةً لحظةَ الطلب الأوّل.
+        setTimeout(() => activateIfAlone(registration.waiting), 3000);
         // When a new SW finishes installing while the page is open,
         // fire a custom event the React tree can react to.
         registration.addEventListener("updatefound", () => {
@@ -132,6 +137,7 @@ if ("serviceWorker" in navigator) {
           newWorker.addEventListener("statechange", () => {
             if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
               window.dispatchEvent(new CustomEvent("pwa-update-ready"));
+              activateIfAlone(newWorker);
             }
           });
         });
@@ -140,14 +146,8 @@ if ("serviceWorker" in navigator) {
         /* swallow — failing to register the SW shouldn't break the app */
       });
 
-    // After the new SW activates (either via skipWaiting or naturally),
-    // reload once so all clients pick up the new asset URLs together.
-    let refreshing = false;
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (refreshing) return;
-      refreshing = true;
-      window.location.reload();
-    });
+    //  ترحيل ٢١٢ — **لا إعادةَ تحميلٍ عند تبدّل ملفّ الخلفية**: كانت تُسقط ما يُكتب في كلّ نافذةٍ مفتوحة. الملفُّ للتخزين والإشعارات وحدهما
+    //  (الصفحةُ من الشبكة أوّلاً والأصولُ بأسماءٍ مختومة)، والنسخةُ الجديدة من التطبيق تصل بآليّتها الآمنة (§4.cy — `live_updates.ts`).
   });
 }
 

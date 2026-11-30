@@ -1,0 +1,44 @@
+// **إشعاراتُ الهاتف والتطبيق مغلق** (Web Push — ترحيل ٢١٢، §4.hl): قواعدُ خالصة يقرؤها الخادمُ والواجهة.
+import { staffInboxLabel, safeInboxLink } from "./staff_inbox";
+
+/**
+ * **خدماتُ الدفع المعروفة وحدها** — الخادمُ يرسل إلى العنوان الذي يأتي به المتصفّح، فعنوانٌ غيرُها يُردّ (لا يُستعمل الخادمُ ليطلب عنواناً داخلياً
+ * أو خارجياً يختاره المستخدم). غوغل (كروم وأندرويد وإيدج الجديد على كروميوم) · آبل (سفاري وآيفون/آيباد) · موزيلا · ويندوز.
+ */
+const PUSH_HOST_SUFFIXES = ["fcm.googleapis.com", "push.apple.com", "push.services.mozilla.com", "notify.windows.com"];
+
+export function isAllowedPushEndpoint(endpoint: unknown): boolean {
+  if (typeof endpoint !== "string" || endpoint.length > 1000) return false;
+  let u: URL;
+  try { u = new URL(endpoint); } catch { return false; }
+  if (u.protocol !== "https:" || u.username || u.password || (u.port && u.port !== "443")) return false;
+  const host = u.hostname.toLowerCase();
+  return PUSH_HOST_SUFFIXES.some((s) => host === s || host.endsWith(`.${s}`));
+}
+
+const B64URL = /^[A-Za-z0-9_-]+={0,2}$/;
+export interface PushSubscriptionInput { endpoint: string; keys: { p256dh: string; auth: string } }
+
+/** ما يرسله المتصفّح (`PushSubscription.toJSON()`) — يُقبل أو يُردّ بسبب. */
+export function parsePushSubscription(body: any): PushSubscriptionInput | { error: string } {
+  const endpoint = body?.endpoint;
+  const p256dh = body?.keys?.p256dh;
+  const auth = body?.keys?.auth;
+  if (!isAllowedPushEndpoint(endpoint)) return { error: "عنوان خدمة الإشعارات غير مقبول" };
+  if (typeof p256dh !== "string" || !B64URL.test(p256dh) || p256dh.length < 40 || p256dh.length > 200) return { error: "مفتاح الجهاز غير صالح" };
+  if (typeof auth !== "string" || !B64URL.test(auth) || auth.length < 8 || auth.length > 100) return { error: "مفتاح الجهاز غير صالح" };
+  return { endpoint, keys: { p256dh, auth } };
+}
+
+export interface PushPayload { id: number; title: string; body: string; url: string }
+
+/** حمولةُ الإشعار — قصيرةٌ (حدُّ خدمات الدفع ٤ كيلوبايت) ورابطٌ داخليّ وحده. */
+export function pushPayloadFor(item: { id: number; eventType: string; text: string; linkPath: string | null }): PushPayload {
+  const body = item.text.replace(/\s+\n/g, "\n").trim();
+  return {
+    id: item.id,
+    title: staffInboxLabel(item.eventType),
+    body: body.length > 300 ? `${body.slice(0, 297)}…` : body,
+    url: safeInboxLink(item.linkPath) ?? "/",
+  };
+}

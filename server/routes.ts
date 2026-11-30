@@ -26,6 +26,7 @@ import { registerPatientCommunicationRoutes } from "./patient_contacts/routes";
 import { registerPatientTelegramWebhook } from "./patient_telegram/webhook";
 import { registerStaffTelegramRoutes } from "./staff_telegram/routes";
 import { registerStaffInboxRoutes } from "./staff_inbox/routes";
+import { registerWebPushRoutes } from "./web_push/routes";
 import { registerStaffGreetingRoutes } from "./staff_greeting/routes";
 import { registerSidebarOrderRoutes } from "./sidebar_order/routes";
 import { registerWeatherRoutes } from "./weather/routes";
@@ -9428,6 +9429,8 @@ export async function registerRoutes(
   registerStaffTelegramRoutes(app, isAuthenticated);
   //  ترحيل ٢١١ — الإشعاراتُ داخل التطبيق لصاحب الصندوق وحده.
   registerStaffInboxRoutes(app, isAuthenticated);
+  //  ترحيل ٢١٢ — إشعاراتُ الهاتف والتطبيق مغلق (Web Push).
+  registerWebPushRoutes(app, isAuthenticated);
   //  تحيّةُ الموظّف اليومية (§4.dp) — مرّةً كلَّ يوم، والعباراتُ للمسؤول.
   registerStaffGreetingRoutes(app, isAuthenticated);
   //  ترتيبُ الشريط الجانبيّ لكلّ حساب (§4.ed) — صاحبُه وحده يرتّب قائمتَه.

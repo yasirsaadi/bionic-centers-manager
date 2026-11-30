@@ -1,0 +1,231 @@
+// **إشعاراتُ الهاتف والتطبيق مغلق** (Web Push — ترحيل ٢١٢، §4.hl) — حيّاً على Postgres وعلى النقاط والمُسلِّم الحقيقيّين، وخدمةُ الدفع مُعترَضة.
+// قاعدة محلّية: `npm run test:web-push`.
+//
+// (أ) عنوانُ خدمة الدفع: المعروفةُ وحدها (لا يُستعمل الخادمُ ليطلب عنواناً يختاره المستخدم) ومفتاحا الجهاز.
+// (ب) النقاط: المفتاحُ العامّ ثابتٌ ومحفوظ · التفعيلُ لصاحب الجلسة · الجهازُ ينتقل لمن فعّله بعده · الإيقافُ لجهازه وحده.
+// (ج) الإرسال بعد تسليم الصندوق: لكلّ أجهزة المستلِم بحمولةٍ قصيرة، ولا شيءَ لغيره · ٤١٠ يمحو · الفشلُ يُعدّ · النجاحُ يُختم.
+// (د) الحمولة: القصُّ والرابطُ الداخليّ. (هـ) حذفُ الحساب يأخذ أجهزتَه. (و) التفعيلُ لا يحرّك شاشاتِ الجميع.
+import express from "express";
+import { createServer } from "http";
+import { pool } from "./db";
+
+const DBURL = process.env.DATABASE_URL || "";
+if (!/test|localhost|127\.0\.0\.1/.test(DBURL)) {
+  console.error("Refusing to run: point DATABASE_URL at a LOCAL TEST database.");
+  process.exit(1);
+}
+for (const k of ["STAFF_TELEGRAM_BOT_TOKEN", "STAFF_TELEGRAM_BOT_USERNAME", "STAFF_TELEGRAM_WEBHOOK_SECRET"]) delete process.env[k];
+
+let failures = 0;
+function same(msg: string, got: unknown, expected: unknown) {
+  const ok = JSON.stringify(got) === JSON.stringify(expected);
+  if (!ok) failures++;
+  console.log(`${ok ? "✅" : "❌ FAIL"}  ${msg}${ok ? "" : `\n      expected: ${JSON.stringify(expected)}\n      got:      ${JSON.stringify(got)}`}`);
+}
+const PORT = 6973;
+const BASE = `http://127.0.0.1:${PORT}`;
+const RECV1 = 9781, RECV2 = 9782, MGR = 9783, GONE = 9784;
+const USERS = [RECV1, RECV2, MGR, GONE];
+const sess = (userId: number) => ({ userId, role: "reception", isAdmin: false, branchId: 1, accessibleBranches: [1], displayName: `موظّف ${userId}`, permissions: { canViewPatients: true } });
+const q = async <T = any>(t: string, p: any[] = []) => (await pool.query(t, p)).rows as T[];
+async function http(method: string, path: string, session: any, body?: any) {
+  const res = await fetch(BASE + path, {
+    method, headers: { "content-type": "application/json",
+      ...(session ? { "x-test-session-b64": Buffer.from(JSON.stringify(session), "utf8").toString("base64") } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let json: any = null; try { json = await res.json(); } catch { /* empty */ }
+  return { status: res.status, body: json };
+}
+const P256 = "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM";
+const AUTH = "tBHItJI5svbpez7KI4CCXg";
+const sub = (endpoint: string) => ({ endpoint, keys: { p256dh: P256, auth: AUTH } });
+const devices = async (u: number) => (await q(`SELECT endpoint, failures, last_success_at IS NOT NULL AS ok FROM staff_push_subscriptions WHERE user_id=$1 ORDER BY endpoint`, [u]));
+
+async function cleanup() {
+  await q(`DELETE FROM staff_push_subscriptions WHERE user_id = ANY($1)`, [USERS]);
+  await q(`DELETE FROM staff_inbox WHERE user_id = ANY($1)`, [USERS]);
+  await q(`DELETE FROM staff_notification_outbox`);
+  await q(`DELETE FROM staff_notification_prefs WHERE user_id = ANY($1)`, [USERS]);
+}
+
+async function main() {
+  await q(`INSERT INTO branches (id,name) VALUES (1,'بغداد') ON CONFLICT DO NOTHING`);
+  for (const [id, role] of [[RECV1, "reception"], [RECV2, "reception"], [MGR, "branch_manager"], [GONE, "reception"]] as any[]) {
+    await q(`INSERT INTO system_users (id, username, password_hash, display_name, role, branch_id, branch_ids, is_active, can_view_patients)
+             VALUES ($1,$2,'x',$3,$4,1,'[1]'::jsonb,true,true)
+             ON CONFLICT (id) DO UPDATE SET role=EXCLUDED.role, branch_id=1, branch_ids='[1]'::jsonb, is_active=true`,
+      [id, `wp_u${id}`, `موظّف ${id}`, role]);
+  }
+  await cleanup();
+  await q(`DELETE FROM system_settings WHERE setting_key='web_push_vapid'`);
+
+  const { registerRoutes } = await import("./routes");
+  const app = express();
+  app.use(express.json());
+  app.use((req: any, _res, next) => {
+    const raw = req.headers["x-test-session-b64"];
+    req.session = raw ? { branchSession: JSON.parse(Buffer.from(String(raw), "base64").toString("utf8")) } : {};
+    next();
+  });
+  const realUse = app.use.bind(app);
+  (app as any).use = (...args: any[]) => {
+    if (args.length === 1 && typeof args[0] === "function" && args[0].name === "session") return app;
+    return realUse(...(args as [any]));
+  };
+  const httpServer = createServer(app);
+  await registerRoutes(httpServer, app);
+  httpServer.listen(PORT);
+  await new Promise<void>((r) => httpServer.once("listening", r));
+  const shared = await import("@shared/web_push");
+  const push = await import("./web_push/push");
+  const { deliverInboxOnce, pushesSettledForTest } = await import("./staff_telegram/dispatcher");
+  const { enqueueStaffEvent } = await import("./staff_telegram/outbox");
+  const { isBroadcastWrite } = await import("./live/updates");
+
+  const calls: { endpoint: string; payload: any }[] = [];
+  push.setPushSenderForTest(async (t, payload) => {
+    calls.push({ endpoint: t.endpoint, payload: JSON.parse(payload) });
+    if (t.endpoint.includes("gone")) throw Object.assign(new Error("gone"), { statusCode: 410 });
+    if (t.endpoint.includes("flaky")) throw Object.assign(new Error("server"), { statusCode: 500 });
+    return { statusCode: 201 };
+  });
+
+  try {
+    // ══ أ. العنوان ══════════════════════════════════════════════════════════════════════════
+    console.log("\n── أ. عنوانُ خدمة الدفع ومفتاحا الجهاز ──");
+    same("أ١. المعروفةُ وحدها: غوغل وآبل وموزيلا وويندوز",
+      ["https://fcm.googleapis.com/fcm/send/abc", "https://web.push.apple.com/QGx", "https://updates.push.services.mozilla.com/wpush/v2/x",
+       "https://wns2-par02p.notify.windows.com/w/?token=1"].map(shared.isAllowedPushEndpoint), [true, true, true, true]);
+    same("أ٢. ولا غيرُها: http · نطاقٌ يشبهها · داخليّ · منفذ · بيانات دخول · ليس نصّاً",
+      ["http://fcm.googleapis.com/x", "https://fcm.googleapis.com.evil.com/x", "https://evilfcm.googleapis.com.attacker.io/", "https://127.0.0.1/x",
+       "https://localhost/x", "https://fcm.googleapis.com:8443/x", "https://u:p@fcm.googleapis.com/x", 42, null].map(shared.isAllowedPushEndpoint),
+      [false, false, false, false, false, false, false, false, false]);
+    same("أ٣. ومفتاحا الجهاز يُفحصان", [
+      "error" in (shared.parsePushSubscription(sub("https://fcm.googleapis.com/fcm/send/a")) as any),
+      "error" in (shared.parsePushSubscription({ endpoint: "https://fcm.googleapis.com/fcm/send/a", keys: { p256dh: "short", auth: AUTH } }) as any),
+      "error" in (shared.parsePushSubscription({ endpoint: "https://fcm.googleapis.com/fcm/send/a", keys: { p256dh: P256, auth: "bad auth!" } }) as any),
+    ], [false, true, true]);
+
+    // ══ ب. النقاط ══════════════════════════════════════════════════════════════════════════
+    console.log("\n── ب. النقاط لصاحب الجلسة ──");
+    const k1 = await http("GET", "/api/push/public-key", sess(RECV1));
+    const k2 = await http("GET", "/api/push/public-key", sess(RECV2));
+    const stored = await q(`SELECT setting_value FROM system_settings WHERE setting_key='web_push_vapid'`);
+    same("ب١. المفتاحُ العامّ واحدٌ ومحفوظ في القاعدة (يولّده الخادمُ مرّة)",
+      [k1.status, typeof k1.body.publicKey === "string" && k1.body.publicKey.length > 40, k1.body.publicKey === k2.body.publicKey,
+       stored.length, JSON.parse(stored[0].setting_value).publicKey === k1.body.publicKey], [200, true, true, 1, true]);
+    same("ب٢. **والخاصُّ لا يخرج في الردّ**", JSON.stringify(k1.body).includes(JSON.parse(stored[0].setting_value).privateKey), false);
+    same("ب٣. بلا جلسة ⟵ لا يصل", (await http("POST", "/api/push/subscribe", null, sub("https://fcm.googleapis.com/fcm/send/x"))).status >= 400, true);
+    same("ب٤. عنوانٌ غيرُ خدمة دفع ⟵ ٤٠٠ ولا صفّ",
+      [(await http("POST", "/api/push/subscribe", sess(RECV1), sub("https://attacker.example/x"))).status, (await devices(RECV1)).length], [400, 0]);
+    const EP = "https://fcm.googleapis.com/fcm/send/dev-a";
+    same("ب٥. التفعيلُ يحفظ جهازَه", [(await http("POST", "/api/push/subscribe", sess(RECV1), sub(EP))).status, (await devices(RECV1)).map((d) => d.endpoint)], [200, [EP]]);
+    await http("POST", "/api/push/subscribe", sess(RECV1), sub(EP));
+    same("ب٦. وتكرارُه لا يكرّر الصفّ", (await devices(RECV1)).length, 1);
+    await http("POST", "/api/push/subscribe", sess(RECV2), sub(EP));
+    same("ب٧. **الجهازُ نفسُه بحسابٍ آخر ينتقل إليه**", [(await devices(RECV1)).length, (await devices(RECV2)).map((d) => d.endpoint)], [0, [EP]]);
+    const steal = await http("POST", "/api/push/unsubscribe", sess(RECV1), { endpoint: EP });
+    same("ب٨. **ولا يفكّ أحدٌ جهازَ غيره**", [steal.body.removed, (await devices(RECV2)).length], [false, 1]);
+    const off = await http("POST", "/api/push/unsubscribe", sess(RECV2), { endpoint: EP });
+    same("ب٩. وصاحبُه يفكّه", [off.body.removed, (await devices(RECV2)).length], [true, 0]);
+
+    for (let i = 0; i < 12; i++) await http("POST", "/api/push/subscribe", sess(MGR), sub(`https://fcm.googleapis.com/fcm/send/cap-${String(i).padStart(2, "0")}`));
+    const capped = (await devices(MGR)).map((d) => d.endpoint);
+    same("ب١٠. **عشرةُ أجهزةٍ على الأكثر لكلّ حساب** — الأحدثُ تبقى", [capped.length, capped.includes("https://fcm.googleapis.com/fcm/send/cap-00"), capped.includes("https://fcm.googleapis.com/fcm/send/cap-11")],
+      [10, false, true]);
+    await q(`DELETE FROM staff_push_subscriptions WHERE user_id=$1`, [MGR]);
+
+    // ══ ج. الإرسال ═════════════════════════════════════════════════════════════════════════
+    console.log("\n── ج. الإرسال بعد تسليم الصندوق ──");
+    for (const u of [RECV1, RECV2, MGR]) await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1,'returned_from_doctor') ON CONFLICT DO NOTHING`, [u]);
+    for (const e of ["https://fcm.googleapis.com/fcm/send/r1-phone", "https://web.push.apple.com/r1-ipad"]) await http("POST", "/api/push/subscribe", sess(RECV1), sub(e));
+    await http("POST", "/api/push/subscribe", sess(MGR), sub("https://fcm.googleapis.com/fcm/send/mgr-phone"));
+    calls.length = 0;
+    await enqueueStaffEvent(null, { event: "returned_from_doctor", branchId: 1, excludeUserId: MGR, text: "مريضٌ أعاده الطبيب — هاتف", linkPath: "/patients/9" });
+    await deliverInboxOnce();
+    same("ج١. يصل الإرسالُ أجهزةَ المستلِم كلَّها (بلا بوت تلغرام)", [await pushesSettledForTest(), calls.map((c) => c.endpoint).sort()],
+      [2, ["https://fcm.googleapis.com/fcm/send/r1-phone", "https://web.push.apple.com/r1-ipad"]]);
+    const inboxId = (await q(`SELECT id FROM staff_inbox WHERE user_id=$1 ORDER BY id DESC LIMIT 1`, [RECV1]))[0].id;
+    same("ج٢. بحمولةٍ قصيرة: رقمُ الإشعار وعنوانُه ونصُّه ورابطُه", calls[0].payload,
+      { id: inboxId, title: "مريض أعاده الطبيب", body: "مريضٌ أعاده الطبيب — هاتف", url: "/patients/9" });
+    same("ج٣. ولا شيءَ للفاعل المستثنى ولا لمن لا جهازَ له", calls.some((c) => c.endpoint.includes("mgr")), false);
+    same("ج٤. والنجاحُ يُختم على الجهاز", (await devices(RECV1)).map((d) => d.ok), [true, true]);
+    await http("POST", "/api/push/subscribe", sess(RECV1), sub("https://fcm.googleapis.com/fcm/send/r1-gone"));
+    await http("POST", "/api/push/subscribe", sess(RECV1), sub("https://fcm.googleapis.com/fcm/send/r1-flaky"));
+    calls.length = 0;
+    await enqueueStaffEvent(null, { event: "returned_from_doctor", branchId: 1, text: "الثاني", linkPath: null });
+    await deliverInboxOnce();
+    await pushesSettledForTest();
+    const ds = await devices(RECV1);
+    same("ج٥. **ما تقول خدمةُ الدفع إنّه انتهى (٤١٠) يُمحى**، والفشلُ الآخر يُعدّ ويبقى",
+      [ds.some((d) => d.endpoint.includes("gone")), ds.find((d) => d.endpoint.includes("flaky"))?.failures, calls.length], [false, 1, 5]); //  أربعةُ أجهزةٍ له وهاتفُ المدير (غيرُ مستثنىً هذه المرّة)
+    await q(`UPDATE staff_push_subscriptions SET failures = 19 WHERE endpoint LIKE '%flaky%'`);
+    await enqueueStaffEvent(null, { event: "returned_from_doctor", branchId: 1, text: "الثالث", linkPath: null });
+    await deliverInboxOnce();
+    await pushesSettledForTest();
+    same("ج٦. وبعد عشرين فشلاً متتالياً يُمحى", (await devices(RECV1)).some((d) => d.endpoint.includes("flaky")), false);
+    push.setPushSenderForTest(async () => { throw new Error("network down"); });
+    await enqueueStaffEvent(null, { event: "returned_from_doctor", branchId: 1, text: "الشبكة", linkPath: null });
+    same("ج٧. **فشلُ خدمة الدفع لا يُسقط تسليمَ الصندوق**", [await deliverInboxOnce(), (await q(`SELECT count(*)::int n FROM staff_inbox WHERE user_id=$1 AND text='الشبكة'`, [RECV1]))[0].n], [1, 1]);
+    await pushesSettledForTest();
+
+    // ══ د. الحمولة ═════════════════════════════════════════════════════════════════════════
+    console.log("\n── د. الحمولة ──");
+    const long = shared.pushPayloadFor({ id: 1, eventType: "payment_received", text: "ب".repeat(500), linkPath: "//evil.com" });
+    same("د١. النصُّ يُقصّ إلى ٣٠٠، والعنوانُ قصير، والرابطُ الخارجيّ ⟵ «/»", [long.body.length, long.body.endsWith("…"), long.title.includes(" — "), long.url], [298, true, false, "/"]);
+
+    // ══ هـ. حذفُ الحساب ═══════════════════════════════════════════════════════════════════
+    console.log("\n── هـ. حذفُ الحساب ──");
+    await http("POST", "/api/push/subscribe", sess(GONE), sub("https://fcm.googleapis.com/fcm/send/gone-user"));
+    await q(`DELETE FROM system_users WHERE id=$1`, [GONE]);
+    same("هـ١. حذفُ الحساب يأخذ أجهزتَه بلا خطأ", (await q(`SELECT count(*)::int n FROM staff_push_subscriptions WHERE endpoint LIKE '%gone-user%'`))[0].n, 0);
+
+    // ══ ز. التشفيرُ والتوقيعُ الحقيقيّان ═══════════════════════════════════════════════════
+    //  خدمةُ دفعٍ محلّية تستقبل ما يرسله `web-push` الحقيقيّ (لا المُعترَض): الحمولةُ مشفّرةٌ للجهاز (aes128gcm) فلا تُقرأ في الطريق،
+    //  والتوقيعُ VAPID بمفتاح الخادم المحفوظ — ويفكّ الجهازُ (هنا: مفتاحُه الخاصّ في الاختبار) النصَّ كما أُرسل.
+    console.log("\n── ز. التشفيرُ والتوقيعُ الحقيقيّان ──");
+    const crypto = await import("crypto");
+    //  مكتبةُ التشفير التي يستعملها `web-push` نفسُه — بلا أنواع، فتُحمَّل بـ`require`.
+    const ece: { decrypt(b: Buffer, o: any): Buffer } = (await import("module")).createRequire(import.meta.url)("http_ece");
+    const dev = crypto.createECDH("prime256v1"); dev.generateKeys();
+    const authSecret = crypto.randomBytes(16);
+    const got: { headers: any; body: Buffer }[] = [];
+    //  `web-push` يرسل بـ HTTPS دائماً — شهادةٌ مؤقّتة للخدمة المحلّية، وقبولُها في هذا الاختبار وحده.
+    const { execSync } = await import("child_process");
+    const os = await import("os"); const path = await import("path"); const fs = await import("fs");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wp-"));
+    execSync(`openssl req -x509 -newkey rsa:2048 -nodes -keyout ${dir}/k.pem -out ${dir}/c.pem -days 1 -subj /CN=127.0.0.1 2>/dev/null`);
+    const { createServer: mk } = await import("https");
+    const prevTls = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+    const fake = mk({ key: fs.readFileSync(`${dir}/k.pem`), cert: fs.readFileSync(`${dir}/c.pem`) }, (rq, rs) => { const ch: Buffer[] = []; rq.on("data", (c) => ch.push(c)); rq.on("end", () => { got.push({ headers: rq.headers, body: Buffer.concat(ch) }); rs.statusCode = 201; rs.end(); }); });
+    await new Promise<void>((r) => fake.listen(6974, r));
+    push.setPushSenderForTest(null);
+    const vapid = await push.getVapidKeys();
+    const realOut = await (push as any).sendPushes.call(null, []);
+    await q(`INSERT INTO staff_push_subscriptions (user_id, endpoint, p256dh, auth) VALUES ($1,$2,$3,$4)`,
+      [RECV2, "https://127.0.0.1:6974/push/dev", dev.getPublicKey().toString("base64url"), authSecret.toString("base64url")]);
+    const sentOk = await push.sendPushes([{ userId: RECV2, payload: { id: 5, title: "عنوان", body: "نصٌّ سرّيّ للجهاز وحده", url: "/x" } }]);
+    fake.close();
+    if (prevTls === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED; else process.env.NODE_TLS_REJECT_UNAUTHORIZED = prevTls;
+    fs.rmSync(dir, { recursive: true, force: true });
+    const req0 = got[0];
+    const plain = req0 ? ece.decrypt(req0.body, { version: "aes128gcm", privateKey: dev, authSecret: authSecret.toString("base64url") }).toString("utf8") : "";
+    same("ز١. خدمةُ الدفع تستلم: مشفّرٌ (aes128gcm) وموقَّعٌ بمفتاح الخادم العامّ، والنصُّ لا يظهر في الطريق",
+      [sentOk, realOut, req0?.headers["content-encoding"], String(req0?.headers["authorization"] ?? "").includes(`k=${vapid.publicKey}`),
+       req0 ? req0.body.includes(Buffer.from("سرّيّ", "utf8")) : null], [1, 0, "aes128gcm", true, false]);
+    same("ز٢. **والجهازُ يفكّه كما أُرسل**", JSON.parse(plain || "{}"), { id: 5, title: "عنوان", body: "نصٌّ سرّيّ للجهاز وحده", url: "/x" });
+
+    // ══ و. الإشارة ═════════════════════════════════════════════════════════════════════════
+    same("و١. التفعيلُ والإيقافُ لا يحرّكان شاشاتِ الجميع", [isBroadcastWrite("POST", "/api/push/subscribe"), isBroadcastWrite("POST", "/api/push/unsubscribe")], [false, false]);
+  } finally {
+    push.setPushSenderForTest(null);
+    await cleanup();
+    await q(`DELETE FROM system_users WHERE id = ANY($1)`, [USERS]);
+    httpServer.close();
+  }
+  console.log(`\n${failures === 0 ? "✅ كل فحوص إشعارات الهاتف نجحت" : `❌ ${failures} فشل`}`);
+  process.exit(failures === 0 ? 0 : 1);
+}
+main().catch((err) => { console.error(err); process.exit(1); });

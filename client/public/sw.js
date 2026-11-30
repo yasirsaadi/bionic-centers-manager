@@ -27,7 +27,7 @@
  *   it activates, instead of waiting for every tab to close.
  */
 
-const CACHE_VERSION = "v3-2026-04-30";
+const CACHE_VERSION = "v4-2026-11-30";
 const CACHE_NAME = `bionic-center-${CACHE_VERSION}`;
 const OFFLINE_URL = "/offline.html";
 
@@ -46,7 +46,9 @@ self.addEventListener("install", (event) => {
     caches
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(PRECACHE_URLS))
-      .then(() => self.skipWaiting())
+      //  **لا `skipWaiting` هنا** (مراجعةُ ترحيل ٢١٢): كان كلُّ تبديلٍ لهذا الملفّ يفعّل الجديدَ فوراً، فيصل `controllerchange` كلَّ نافذةٍ مفتوحة
+      //  ويعيد تحميلَها النصُّ القديم في `main.tsx` بلا سؤال — فيضيع ما يُكتب. الجديدُ ينتظر: يتفعّل حين تكون نافذتُه وحدها
+      //  (`SKIP_WAITING_IF_ALONE`) أو عند الفتح التالي.
   );
 });
 
@@ -166,4 +168,67 @@ self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") {
     self.skipWaiting();
   }
+  //  ترحيل ٢١٢ — يتفعّل الجديدُ وحده **إن لم تكن نافذةٌ غيرُ التي طلبت** (لا تُعاد صفحةٌ يكتب فيها أحد).
+  if (event.data && event.data.type === "SKIP_WAITING_IF_ALONE") {
+    event.waitUntil((async () => {
+      const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      if (wins.length <= 1) await self.skipWaiting();
+    })());
+  }
+});
+
+// ══ إشعاراتُ الهاتف والتطبيق مغلق (Web Push — ترحيل ٢١٢، §4.hl) ══════════════════════════════
+// الخادمُ يرسل حمولةً قصيرة مشفّرة: { id, title, body, url }. يُعرض إشعارُ النظام دائماً (آبل تُلغي الاشتراك
+// إن وصل دفعٌ بلا إشعار)، **وبلا صوت إن كانت نافذةُ التطبيق ظاهرة** — فهناك نافذةُ التطبيق وصوتُه.
+self.addEventListener("push", (event) => {
+  let d = {};
+  try { d = event.data ? event.data.json() : {}; } catch { d = { body: event.data ? event.data.text() : "" }; }
+  const title = (d && d.title) || "إشعار جديد";
+  event.waitUntil((async () => {
+    let visible = false;
+    try {
+      const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      visible = wins.some((c) => c.visibilityState === "visible");
+    } catch { /* */ }
+    await self.registration.showNotification(title, {
+      body: (d && d.body) || "",
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      dir: "rtl",
+      lang: "ar",
+      tag: d && d.id ? `inbox-${d.id}` : undefined,
+      data: { url: (d && d.url) || "/" },
+      silent: visible,
+    });
+  })());
+});
+
+// الضغطُ على الإشعار يفتح التطبيق على صفحته — نافذةٌ مفتوحة تُركَّز وتنتقل، وإلّا تُفتح جديدة. والرابطُ من الأصل نفسِه وحده.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const raw = (event.notification.data && event.notification.data.url) || "/";
+  let target;
+  try { target = new URL(raw, self.location.origin); } catch { target = new URL("/", self.location.origin); }
+  if (target.origin !== self.location.origin) target = new URL("/", self.location.origin);
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const path = target.pathname + target.search + target.hash;
+    for (const c of wins) {
+      if (new URL(c.url).origin !== self.location.origin) continue;
+      try { await c.focus(); } catch { /* */ }
+      //  النافذةُ المفتوحة تنتقل داخلها (لا يضيع ما فيها) وتردّ؛ وصفحةٌ لا تسمع (الطباعة، الدخول) تُنقل بالعنوان.
+      const acked = await new Promise((resolve) => {
+        try {
+          const ch = new MessageChannel();
+          const t = setTimeout(() => resolve(false), 1500);
+          ch.port1.onmessage = () => { clearTimeout(t); resolve(true); };
+          c.postMessage({ type: "OPEN_URL", url: path }, [ch.port2]);
+        } catch { resolve(false); }
+      });
+      if (acked) return;
+      try { if (c.navigate) { await c.navigate(target.href); return; } } catch { /* */ }
+      break;
+    }
+    await self.clients.openWindow(target.href);
+  })());
 });

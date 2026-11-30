@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { User } from "@shared/models/auth";
+import { forgetPushOnLogout } from "@/lib/web_push";
 
 async function fetchUser(): Promise<User | null> {
   const response = await fetch("/api/auth/user", {
@@ -18,6 +19,8 @@ async function fetchUser(): Promise<User | null> {
 }
 
 async function logout(): Promise<void> {
+  //  ترحيل ٢١٢ — يُفكّ هذا الجهازُ عن الحساب قبل الخروج (لا تصل إشعاراتُه لمن يدخل بعده)؛ بمهلةٍ قصيرة لا تؤخّر الخروج.
+  await forgetPushOnLogout();
   window.location.href = "/api/logout";
 }
 
