@@ -132,12 +132,22 @@ export function PWAInstallPrompt() {
     }
   };
 
-  const refreshNow = () => {
-    if (navigator.serviceWorker.controller) {
-      navigator.serviceWorker.controller.postMessage({ type: "SKIP_WAITING" });
-    } else {
-      window.location.reload();
-    }
+  //  «تحديث» طلبٌ صريح من صاحب النافذة (مراجعةُ Codex على #804): الأمرُ للملفّ المنتظِر (`registration.waiting`) لا للنشط
+  //  القديم، ثمّ تُعاد هذه النافذةُ وحدها حين يتسلّم الجديد — والنوافذُ الأخرى لا تُمَسّ (لا إعادةَ تحميلٍ عند تبدّل الملفّ، §4.hl).
+  const refreshNow = async () => {
+    let done = false;
+    const reloadOnce = () => { if (done) return; done = true; window.location.reload(); };
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      const waiting = reg?.waiting;
+      if (waiting) {
+        navigator.serviceWorker.addEventListener("controllerchange", reloadOnce, { once: true });
+        waiting.postMessage({ type: "SKIP_WAITING" });
+        setTimeout(reloadOnce, 4000);
+        return;
+      }
+    } catch { /* المتصفّحُ بلا ملفّ خلفية — إعادةُ تحميلٍ عادية */ }
+    reloadOnce();
   };
 
   return (
