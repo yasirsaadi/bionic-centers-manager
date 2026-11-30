@@ -41,7 +41,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { PlusCircle, Loader2, Calendar, Plus, X } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useBranchSession } from "@/components/BranchGate";
 import { useQueryClient } from "@tanstack/react-query";
 import { InstallmentFields, emptyInstallmentDraft, draftToPayload, type InstallmentDraft } from "@/components/installments/InstallmentParts";
@@ -216,6 +216,18 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
       date: getTodayDate(),
     },
   });
+
+  //  مراجعةُ Codex على #808 — **تبدّلُ القسم أو الطريقة يبدأ المبلغَ والبنودَ من الصفر**: مريضٌ له جهازٌ وعلاجٌ طبيعيّ، كُتب مبلغُ الجهاز ثمّ اختير
+  //  «علاج طبيعي» فدخلت النافذةُ السدادَ افتراضاً — فكان مبلغُ الجهاز يُحفظ سداداً بلا جلسات. فكلُّ تبدّلٍ في (القسم، الطريقة) يمسحهما.
+  const modeKey = `${resolvedCase ?? ""}|${settleMode ? "settle" : "other"}`;
+  const lastModeKey = useRef(modeKey);
+  useEffect(() => {
+    if (lastModeKey.current === modeKey) return;
+    lastModeKey.current = modeKey;
+    form.setValue("amount", "" as any);
+    setManualCostOverride(false);
+    setTreatmentEntries([{ treatmentType: "", sessionCount: 0, cost: 0 }]);
+  }, [modeKey]);
 
   useEffect(() => {
     if (!showTreatmentSection) return;
