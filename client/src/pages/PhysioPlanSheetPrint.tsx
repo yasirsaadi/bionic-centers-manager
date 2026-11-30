@@ -289,11 +289,21 @@ export default function PhysioPlanSheetPrint() {
       return false;
     });
   };
+  //  ضغطةٌ ثانية أثناء التحقّق لا تفتح طلباً ثانياً ولا طباعةً ثانية (مراجعةُ Codex على #799) — الزرُّ معطَّلٌ حتى ينتهي التحقّقُ وتبدأ الطباعة.
+  const checking = useRef(false);
+  const [checkingNow, setCheckingNow] = useState(false);
   const printChecked = async () => {
-    if (printer.disabled || stale) return;
-    if (!(await record())) return;
-    viaButton.current = true;
-    try { printer.run(); } finally { setTimeout(() => { viaButton.current = false; }, 1000); }
+    if (printer.disabled || stale || checking.current) return;
+    checking.current = true;
+    setCheckingNow(true);
+    try {
+      if (!(await record())) return;
+      viaButton.current = true;
+      try { printer.run(); } finally { setTimeout(() => { viaButton.current = false; }, 1000); }
+    } finally {
+      checking.current = false;
+      setCheckingNow(false);
+    }
   };
   useEffect(() => {
     //  طباعةُ المتصفّح نفسِه لا تُوقَف قبل أن تبدأ — تُسجَّل، فإن ظهر أنّ النسخة قدُمت صارت الصفحةُ «قديمة» ولا تُطبع أوراقُها بعدها (`ps-stale`).
@@ -341,8 +351,8 @@ export default function PhysioPlanSheetPrint() {
       <div className="no-print sticky top-0 z-10 bg-white border-b px-3 pb-2" style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.5rem)" }} data-testid="ps-toolbar">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" variant="outline" className="h-9 gap-1" onClick={goBack} data-testid="button-ps-back"><ArrowRight className="w-4 h-4" /> رجوع</Button>
-          <Button size="sm" className="h-9 gap-1" onClick={() => { void printChecked(); }} disabled={printer.disabled || stale} data-testid="button-ps-print">
-            {printer.preparing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} {printer.label}
+          <Button size="sm" className="h-9 gap-1" onClick={() => { void printChecked(); }} disabled={printer.disabled || stale || checkingNow} data-testid="button-ps-print">
+            {printer.preparing || checkingNow ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} {printer.label}
           </Button>
         </div>
         {data?.holder && <p className="text-[11px] text-muted-foreground m-0 mt-1">طباعتُك هذه الورقة تُسجَّل إقراراً بالنسخة {arText(data.version)} لجزئك.</p>}
