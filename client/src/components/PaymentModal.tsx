@@ -505,6 +505,9 @@ export function PaymentModal({ patientId, branchId, isPhysiotherapy, isAmputee, 
                             // type tag is still computed at submit from the entries.
                             // Physio types resume auto-pricing (override = false).
                             setManualCostOverride(MANUAL_AMOUNT_TYPES.has(val));
+                            //  مراجعةُ Codex على #811 — **نوعٌ بمبلغٍ يدويّ يبدأ بخانةٍ فارغة**: مبلغُ العلاج الطبيعيّ المحسوب (أو مبلغُ قسمٍ آخر)
+                            //  كان يبقى حين يُختار «أطراف صناعية» أو «مساند طبية» فيُحفظ على قسمٍ ليس قسمَه. والأنواعُ المسعّرة تُحسب من جديد.
+                            if (MANUAL_AMOUNT_TYPES.has(val)) form.setValue("amount", "" as any);
                           }}
                         >
                           <SelectTrigger data-testid={`select-payment-treatment-type-${index}`}>
