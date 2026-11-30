@@ -12,6 +12,8 @@ import { appUrl } from "./config";
 import { sendStaffMessage } from "./client";
 import { setStaffDispatchNudge } from "./outbox";
 import { notifyUser } from "../live/updates";
+import { sendPushes } from "../web_push/push";
+import { pushPayloadFor, type PushPayload } from "@shared/web_push";
 
 export const STAFF_DISPATCH_INTERVAL_MS = 60_000;
 const BATCH = 50;
@@ -126,9 +128,14 @@ export async function dispatchStaffOnce(): Promise<number> {
  * (`ON CONFLICT DO NOTHING` — فالإعادةُ لا تكرّر)، وتختم الصفَّ، ثمّ **بعد الالتزام** تُشير لصفحات كلّ مستلِم (`inbox`) فيظهر الجرسُ خلال ثوانٍ.
  * **ولا تحتاج البوت** — تعمل ولو لم يُضبط تلغرام. لا ترمي. تُرجع عدد صفوف الصادر المعالَجة.
  */
+let lastPushBatch: Promise<number> | null = null;
+/** للاختبار: انتظارُ آخر دفعة إشعارات هاتف. */
+export async function pushesSettledForTest(): Promise<number> { const p = lastPushBatch; lastPushBatch = null; return p ? await p : 0; }
+
 export async function deliverInboxOnce(): Promise<number> {
   let handled = 0;
   const notify = new Set<number>();
+  const pushes: { userId: number; payload: PushPayload }[] = [];
   try {
     await db.transaction(async (tx) => {
       const claimed = await tx.execute(sql`
@@ -141,6 +148,7 @@ export async function deliverInboxOnce(): Promise<number> {
       for (const row of claimed.rows as any[]) {
         //  **صفٌّ يفشل لا يُسقط الدفعة** (مراجعةُ التحقّق): نقطةُ حفظٍ لكلّ صفّ — الفاشلُ يُرجَع وحده ويبقى بلا ختمٍ للدورة التالية.
         const added: number[] = [];
+        const rowPushes: { userId: number; payload: PushPayload }[] = [];
         await tx.execute(sql`SAVEPOINT inbox_row`);
         try {
           const recipients = await resolveInboxRecipients(row as OutboxRow);
@@ -150,11 +158,15 @@ export async function deliverInboxOnce(): Promise<number> {
               VALUES (${rc.userId}, ${row.id}, ${row.event_type}, ${row.text}, ${row.link_path ?? null}, ${row.created_at ?? sql`now()`})
               ON CONFLICT (outbox_id, user_id) WHERE outbox_id IS NOT NULL DO NOTHING
               RETURNING id`);
-            if (ins.rows.length) added.push(rc.userId);
+            if (ins.rows.length) {
+              added.push(rc.userId);
+              rowPushes.push({ userId: rc.userId, payload: pushPayloadFor({ id: Number((ins.rows[0] as any).id), eventType: row.event_type, text: row.text, linkPath: row.link_path ?? null }) });
+            }
           }
           await tx.execute(sql`UPDATE staff_notification_outbox SET inbox_at = NOW() WHERE id = ${row.id}`);
           await tx.execute(sql`RELEASE SAVEPOINT inbox_row`);
           for (const u of added) notify.add(u);
+          pushes.push(...rowPushes);
           handled++;
         } catch (err) {
           await tx.execute(sql`ROLLBACK TO SAVEPOINT inbox_row`);
@@ -167,6 +179,8 @@ export async function deliverInboxOnce(): Promise<number> {
     return 0;
   }
   for (const uid of Array.from(notify)) notifyUser(uid, "inbox");
+  //  ترحيل ٢١٢ — إشعارُ الهاتف بعد الالتزام، **لا يُنتظر** (خدمةُ الدفع بطيئةٌ أحياناً) فلا يؤخّر تلغرامَ ولا الدورةَ التالية.
+  if (pushes.length) lastPushBatch = sendPushes(pushes);
   return handled;
 }
 

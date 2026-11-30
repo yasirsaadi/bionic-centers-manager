@@ -3072,6 +3072,20 @@ export const staffNotificationOutbox = pgTable("staff_notification_outbox", {
 }, (t) => [index("idx_staff_outbox_pending").on(t.id).where(sql`status = 'pending'`),
   index("idx_staff_outbox_inbox_pending").on(t.id).where(sql`inbox_at IS NULL`)]);
 
+// **إشعاراتُ الهاتف والتطبيق مغلق** (ترحيل ٢١٢ — Web Push) — جهازٌ لكلّ صفّ.
+export const staffPushSubscriptions = pgTable("staff_push_subscriptions", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => systemUsers.id, { onDelete: "cascade" }),
+  endpoint: text("endpoint").notNull(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  userAgent: text("user_agent"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+  failures: integer("failures").notNull().default(0),
+}, (t) => [uniqueIndex("uq_staff_push_endpoint").on(t.endpoint), index("idx_staff_push_user").on(t.userId)]);
+
 // **الإشعاراتُ داخل التطبيق** (ترحيل ٢١١) — صفٌّ لكلّ (تنبيه، موظّف)، والمحوُ بعد تسعين يوماً.
 export const staffInbox = pgTable("staff_inbox", {
   id: serial("id").primaryKey(),

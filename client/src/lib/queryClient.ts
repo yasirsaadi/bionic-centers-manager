@@ -233,6 +233,8 @@ const LIVE_REFRESH_EXEMPT = [
   /^\/api\/physio\/exam-drafts\/\d+$/,
   //  ترحيل ٢١١ — تعليمُ الإشعار مقروءاً: صندوقُ صاحبه وحده، والجرسُ يتبدّل من الحفظ نفسِه.
   /^\/api\/inbox\/(\d+\/read|read-all)$/,
+  //  ترحيل ٢١٢ — تفعيلُ إشعارات الهاتف وإيقافُها على جهازه.
+  /^\/api\/push\/(subscribe|unsubscribe)$/,
 ];
 
 /**

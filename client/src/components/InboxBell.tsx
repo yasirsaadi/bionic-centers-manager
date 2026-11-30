@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Bell, CheckCheck, ExternalLink } from "lucide-react";
+import { Bell, BellRing, CheckCheck, ExternalLink } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { ToastAction } from "@/components/ui/toast";
@@ -13,6 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import { armInboxChime, playInboxChime } from "@/lib/inbox_chime";
+import { disablePush, enablePush, pushState, syncPushOnLoad, type PushState } from "@/lib/web_push";
 import { formatDateTime, formatNumber } from "@shared/digits";
 import { freshInboxItems, type StaffInboxItem, type StaffInboxPage } from "@shared/staff_inbox";
 
@@ -45,6 +46,56 @@ function claimAnnouncement(id: number): boolean {
 }
 
 const when = (iso: string) => formatDateTime(iso, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Baghdad" });
+
+/**
+ * **إشعاراتُ الهاتف على هذا الجهاز** (ترحيل ٢١٢، §4.hl) — سطرٌ أعلى القائمة: «فعّلها» بضغطة (شرطُ المتصفّح)، أو «مفعّلة» و«إيقاف»،
+ * أو ما يمنعها بكلامٍ يفهمه الموظّف (الآيفون من الشاشة الرئيسية · الإذنُ مرفوض · المتصفّحُ لا يدعمها).
+ */
+function PushStrip() {
+  const [st, setSt] = useState<PushState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const refresh = () => { void pushState().then(setSt).catch(() => setSt(null)); };
+  useEffect(refresh, []);
+  if (!st) return null;
+  const box = "px-3 py-2 border-b text-xs flex items-center gap-2 bg-slate-50";
+  if (st.support === "ios-home-screen") {
+    return <div className={box} data-testid="push-ios-hint"><BellRing className="w-4 h-4 shrink-0 text-muted-foreground" />
+      لتصلك الإشعاراتُ والتطبيقُ مغلق: افتح التطبيق من أيقونته على الشاشة الرئيسية ثمّ فعّلها من هنا.</div>;
+  }
+  if (st.support === "unsupported") {
+    return <div className={box} data-testid="push-unsupported"><BellRing className="w-4 h-4 shrink-0 text-muted-foreground" />
+      هذا المتصفّح لا يدعم الإشعاراتِ والتطبيقُ مغلق.</div>;
+  }
+  if (st.permission === "denied") {
+    return <div className={box} data-testid="push-denied"><BellRing className="w-4 h-4 shrink-0 text-amber-600" />
+      رُفض إذنُ الإشعارات على هذا الجهاز — اسمح به من إعدادات المتصفّح أو الهاتف ثمّ عُد إلى هنا.</div>;
+  }
+  if (st.subscribed) {
+    return (
+      <div className={box} data-testid="push-on">
+        <BellRing className="w-4 h-4 shrink-0 text-emerald-600" />
+        <span className="flex-1">إشعاراتُ الهاتف مفعّلةٌ على هذا الجهاز — تصلك والتطبيقُ مغلق.</span>
+        <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={busy} data-testid="button-push-off"
+          onClick={async () => { setBusy(true); await disablePush(); setBusy(false); refresh(); }}>إيقاف</Button>
+      </div>
+    );
+  }
+  return (
+    <div className={cn(box, "flex-wrap")} data-testid="push-off">
+      <BellRing className="w-4 h-4 shrink-0 text-sky-700" />
+      <span className="flex-1 min-w-[160px]">{msg ?? "فعّل إشعاراتِ الهاتف لتصلك والتطبيقُ مغلق."}</span>
+      <Button size="sm" className="h-7 text-xs" disabled={busy} data-testid="button-push-on"
+        onClick={async () => {
+          setBusy(true); setMsg(null);
+          const r = await enablePush();
+          setBusy(false);
+          if (!r.ok) setMsg(r.reason === "denied" ? "لم يُسمح بالإشعارات — اسمح بها من إعدادات المتصفّح." : "تعذّر التفعيل — حاول ثانيةً.");
+          refresh();
+        }}>{busy ? "جارٍ التفعيل…" : "فعّل على هذا الجهاز"}</Button>
+    </div>
+  );
+}
 
 export function InboxBell({ className }: { className?: string }) {
   const { data } = useInbox();
@@ -106,6 +157,7 @@ export function InboxBell({ className }: { className?: string }) {
             <CheckCheck className="w-3.5 h-3.5" /> قراءة الكلّ
           </Button>
         </div>
+        {open && <PushStrip />}
         <div className="overflow-y-auto overscroll-contain flex-1">
           {!items.length && (
             <p className="text-sm text-muted-foreground text-center py-8 px-4" data-testid="inbox-empty">
@@ -166,6 +218,17 @@ export function InboxWatcher() {
   toastsRef.current = toasts;
 
   useEffect(() => armInboxChime(), []);
+  //  ترحيل ٢١٢ — جهازٌ مفعَّلٌ يُربط بصاحب الجلسة الحاليّة، والضغطُ على إشعار الهاتف والتطبيقُ مفتوح ينقل إلى صفحته.
+  useEffect(() => {
+    void syncPushOnLoad();
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    const onMsg = (e: MessageEvent) => {
+      const url = e.data?.type === "OPEN_URL" ? String(e.data.url ?? "") : "";
+      if (url.startsWith("/") && !url.startsWith("//")) navigate(url);
+    };
+    navigator.serviceWorker.addEventListener("message", onMsg);
+    return () => navigator.serviceWorker.removeEventListener("message", onMsg);
+  }, []);
 
   useEffect(() => {
     if (!data) return;

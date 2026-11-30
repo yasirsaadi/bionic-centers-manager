@@ -27,7 +27,7 @@
  *   it activates, instead of waiting for every tab to close.
  */
 
-const CACHE_VERSION = "v3-2026-04-30";
+const CACHE_VERSION = "v4-2026-11-30";
 const CACHE_NAME = `bionic-center-${CACHE_VERSION}`;
 const OFFLINE_URL = "/offline.html";
 
@@ -166,4 +166,49 @@ self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") {
     self.skipWaiting();
   }
+});
+
+// ══ إشعاراتُ الهاتف والتطبيق مغلق (Web Push — ترحيل ٢١٢، §4.hl) ══════════════════════════════
+// الخادمُ يرسل حمولةً قصيرة مشفّرة: { id, title, body, url }. يُعرض إشعارُ النظام دائماً (آبل تُلغي الاشتراك
+// إن وصل دفعٌ بلا إشعار)، **وبلا صوت إن كانت نافذةُ التطبيق ظاهرة** — فهناك نافذةُ التطبيق وصوتُه.
+self.addEventListener("push", (event) => {
+  let d = {};
+  try { d = event.data ? event.data.json() : {}; } catch { d = { body: event.data ? event.data.text() : "" }; }
+  const title = (d && d.title) || "إشعار جديد";
+  event.waitUntil((async () => {
+    let visible = false;
+    try {
+      const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      visible = wins.some((c) => c.visibilityState === "visible");
+    } catch { /* */ }
+    await self.registration.showNotification(title, {
+      body: (d && d.body) || "",
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      dir: "rtl",
+      lang: "ar",
+      tag: d && d.id ? `inbox-${d.id}` : undefined,
+      data: { url: (d && d.url) || "/" },
+      silent: visible,
+    });
+  })());
+});
+
+// الضغطُ على الإشعار يفتح التطبيق على صفحته — نافذةٌ مفتوحة تُركَّز وتنتقل، وإلّا تُفتح جديدة. والرابطُ من الأصل نفسِه وحده.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const raw = (event.notification.data && event.notification.data.url) || "/";
+  let target;
+  try { target = new URL(raw, self.location.origin); } catch { target = new URL("/", self.location.origin); }
+  if (target.origin !== self.location.origin) target = new URL("/", self.location.origin);
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const c of wins) {
+      if (new URL(c.url).origin !== self.location.origin) continue;
+      try { await c.focus(); } catch { /* */ }
+      c.postMessage({ type: "OPEN_URL", url: target.pathname + target.search + target.hash });
+      return;
+    }
+    await self.clients.openWindow(target.href);
+  })());
 });
