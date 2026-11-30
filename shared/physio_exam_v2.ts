@@ -50,11 +50,17 @@ export interface PhysioExamV2 extends PhysioInitialAssessment {
   textSafetyAck?: string[];
   /** §4.hf — **كُتبت بالاستمارة الأولى ثمّ فُتح قسمُ Bionic AI فوقها**: أقسامُ الأولى كاملةٌ فيها («لا ينطبق» والألمُ وتاريخُ العملية) فتُعرض كلُّها. للثالثة وحدها. */
   carriesV1?: boolean;
+  /** **ما قال فيه الفاحصُ «غير معروف / لم يُقَس»** جواباً لسؤال Bionic AI (تقريرُ وكيل المتصفّح — قرارُ المالك ٢٠٢٦-١١-٣٠): الخانةُ تبقى فارغة فتُعامَل بأسوأ قيمها
+   *  في الموانع، ولا تُطلب ثانيةً قبل الخطّة، ويذكرها Bionic AI نقصاً في خطّته. للثالثة وحدها، وتسقط حين تُملأ الخانة (`canBeUnknown`). */
+  unknownFields?: string[];
 }
 export interface ExamFieldSource { by: number | null; byName: string | null; jobId: number; round: number; version: number; at: string }
 
 /** **قواعدُ أيّ إصدار** — `version: 3` ⟵ v3، وغيرُه (والمخزَّنُ بلا إصدار) ⟵ v2. **ولا يقرأ `version` غيرُ هذه الدالّة في هذا الملفّ.** */
 export const examRuleset = (a: unknown): ExamRuleset => (a && typeof a === "object" && (a as any).version === PT_FORM_VERSION_V3 ? "v3" : "v2");
+
+/** قيمةُ «غير معروف / لم يُقَس» في جواب سؤال Bionic AI — لا تُكتب في الخانة أبداً، بل في `unknownFields`. */
+export const EXAM_UNKNOWN_VALUE = "__unknown__";
 
 export const isExamV2 = (a: unknown): a is PhysioExamV2 =>
   Boolean(a && typeof a === "object" && (a as any).form === PT_FORM_CODE_V2);
@@ -571,6 +577,24 @@ export const V2_SKIN: readonly Opt[] = [
   o("none", "None", "سليم"), o("unhealed_wound", "Unhealed wound", "جرحٌ لم يلتئم"), o("portals", "Arthroscopy portals", "منافذُ تنظير"),
   o("ulcer", "Ulcer", "قرحة"), o("dermatitis", "Dermatitis / inflamed skin", "التهابٌ جلديّ"), o("burn", "Burn", "حرق"),
 ];
+/** **أين الجرحُ أو الجلدُ المتضرّر** (تقريرُ وكيل المتصفّح، قرارُ المالك ٢٠٢٦-١١-٣٠): كان أيُّ جرحٍ يمنع الأقطابَ والحرارةَ والضغطَ على الجسم كلِّه —
+ *  فقرحةُ العجز تمنع تحفيزَ الساقين في إصابة الحبل الشوكيّ. «خارجها فقط» ⟵ لا منعَ للجهاز، وسطرُ احتياطٍ إلزاميّ في الخطّة يسمّي الموضع. */
+export const V2_SKIN_LOCATION: readonly Opt[] = [
+  o("in_area", "Inside the area the devices will treat", "داخل المنطقة التي تُعالَج بالأجهزة"),
+  o("outside", "Outside the treated area only", "خارجها فقط (مثل قرحة العجز والعلاجُ على الساقين)"),
+];
+/** **جلطةٌ وريدية سابقة** — كان السؤالُ «اشتباهُ خثرة الآن» وحده، فجلطةٌ معروفة قبل شهرين لا تمنع الضغط. */
+export const V2_VTE: readonly Opt[] = [
+  o("none", "None", "لا يوجد"), o("dvt", "Deep vein thrombosis", "خثارٌ وريديّ عميق"), o("pe", "Pulmonary embolism", "انصمامٌ رئويّ"),
+  o("unknown", "Unknown", "غير معروف"),
+];
+/**
+ * **مدّةُ «الجلطة الحديثة» التي تمنع أجهزة الضغط — قرارُ سليم بمصدرٍ مكتوب** (قرارُ المالك ٢٠٢٦-١١-٣٠). وحتى يقرّر: `null` ⟵ **كلُّ جلطةٍ سابقة تمنع الضغط**
+ * (والمجهولُ تاريخُها أو وجودُها كذلك) — لا رقمَ يُخترع.
+ */
+export const VTE_RECENT_DAYS: number | null = null;
+const hasSkinDamage = (core: V2Values) => Array.isArray(core.skin) && (core.skin as string[]).some((x) => x !== "none");
+
 export const V2_BONE: readonly Opt[] = [
   o("none", "None", "لا شيء"), o("osteoporosis", "Confirmed osteoporosis", "هشاشةٌ مؤكّدة"),
   o("fragility_fracture", "Previous fragility fracture", "كسرُ هشاشةٍ سابق"),
@@ -656,6 +680,13 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   yn("cancerInField", "الورمُ في منطقة العلاج", "Tumour in the treatment area", { ...REQ, when: (c) => c.core.cancer === "past" || c.core.cancer === "current" }),
   tx("cancerSite", "موضعُ الورم", "Tumour site", { when: (c) => c.core.cancer === "past" || c.core.cancer === "current" }),
   { key: "skin", ar: "الجلدُ في منطقة العلاج", en: "Skin in the treatment area", kind: "multi", options: V2_SKIN, exclusive: "none", required: true },
+  //  تقريرُ وكيل المتصفّح (٢٠٢٦-١١-٣٠) — للثالثة وحدها (الثانيةُ القديمة كما كانت: الجرحُ يمنع على الجسم كلّه).
+  ch("skinLocation", "أين الجرحُ أو الجلدُ المتضرّر", "Where the wound / damaged skin is", V2_SKIN_LOCATION,
+    { ...REQ, when: (c) => c.ruleset === "v3" && hasSkinDamage(c.core) }),
+  tx("skinSite", "موضعُه بالتحديد", "Exact site", { ...REQ, when: (c) => c.ruleset === "v3" && hasSkinDamage(c.core) }),
+  ch("vteHistory", "جلطةٌ وريدية سابقة (خثارٌ عميق أو انصمامٌ رئويّ)", "Previous venous thromboembolism (DVT / PE)", V2_VTE,
+    { ...REQ, when: (c) => c.ruleset === "v3" }),
+  dt("vteDate", "تاريخُ آخر جلطةٍ وريدية", "Date of the last VTE", { when: (c) => c.ruleset === "v3" && (c.core.vteHistory === "dvt" || c.core.vteHistory === "pe") }),
   yn("steroidInjection", "حقنةُ كورتيزون في المنطقة", "Corticosteroid injection in the area",
     { ...REQ, when: (c) => c.ruleset === "v3" || (c.group !== null && (STEROID_GROUPS.includes(c.group) || c.condition === "jia")) }),
   dt("steroidInjectionDate", "تاريخُ آخر حقنة", "Last injection date", { ...REQ, when: (c) => c.core.steroidInjection === "yes" }),
@@ -879,7 +910,7 @@ function redFlagsAnsweredOfExam(a: PhysioExamV2): RedFlagDef[] {
 export const V3_REQUIRED_CORE: ReadonlySet<string> = new Set([
   "sex", "ageYears", "onsetKind", "onsetDate", "surgery", "surgeryDate", "irritability", "canReportHeat", "implants", "implantsOther",
   "metalInField", "metalTypes", "pregnant", "anticoagulant", "cancer", "cancerInField", "skin", "steroidInjection", "steroidInjectionDate",
-  "boneHealth", "epilepsy",
+  "boneHealth", "epilepsy", "skinLocation", "skinSite", "vteHistory",
 ]);
 /** «غير ذلك» — للإصدار الثالث وحده: يؤكّد أنّ الحالةَ خارجَ المجموعات (مسارُ «خارج المكتبة»). */
 export const V3_OTHER_GROUP = "other";
@@ -949,9 +980,10 @@ const fieldAt = (key: string, group: unknown): V2Field | null => {
 export function examGateInputsMissing(a: unknown): string[] {
   if (!isExamV2(a) || examRuleset(a) === "v2" || !examGroupConfirmed(a)) return [];
   const c = examV2Ctx(a);
+  const unknown = examUnknownSet(a);
   const out: string[] = [];
   for (const gi of GATE_INPUTS) {
-    if (!scopeMatches(gi.scope, c.group, c.condition) || out.includes(gi.key)) continue;
+    if (!scopeMatches(gi.scope, c.group, c.condition) || out.includes(gi.key) || unknown.has(gi.key)) continue;
     const f = fieldAt(gi.key, c.group);
     if (f && !applies(f, c)) continue;
     if (isEmptyValue(valueAt(a, gi.key))) out.push(gi.key);
@@ -972,7 +1004,9 @@ export function examCautionInputsMissing(a: unknown, plan?: { deviceCodes?: read
   if (plan?.deviceCodes?.includes("needle")) need.push("core.immunosuppressed");
   //  §4.hd (المراجعة) — وخطّةُ «خارج المكتبة» لا يُعرف أنّها ليست شديدة: تلزمها مدخلاتُ الشدّة كلّها.
   if ((plan?.protocolCode && HIGH_INTENSITY_PROTOCOLS.includes(plan.protocolCode)) || plan?.outOfLibrary) need.push("core.betaBlocker", "core.atrialFibrillation", "core.weightKg");
+  const unknown = examUnknownSet(a);
   return need.filter((key) => {
+    if (unknown.has(key)) return false;
     const f = fieldAt(key, c.group);
     return Boolean(f) && applies(f!, c) && isEmptyValue(valueAt(a, key));
   });
@@ -1039,6 +1073,17 @@ export function examAskableFields(a: unknown): AskableField[] {
   return out;
 }
 /** مفاتيحُ لا يُسأل عنها أبداً بجواب — ورقةُ السلامة والجنسُ والعمرُ والعلاماتُ الحمراء. */
+/**
+ * **ما يجوز أن يُجاب عنه «غير معروف / لم يُقَس»** — خانةٌ مسمّاة في المعاينة يسأل عنها Bionic AI، **لا المجموعةُ ولا حالتُها** (بهما يُختار البروتوكول)
+ * **ولا العلاماتُ الحمراء ولا ورقةُ السلامة** (تُكتب في المعاينة نفسِها).
+ */
+export const canBeUnknown = (key: string): boolean =>
+  /^(core|module)\.[A-Za-z0-9_]{1,60}$/.test(key) && key !== "core.group" && key !== "module.condition" && !isNeverAskable(key);
+/** مجموعةُ «غير معروف» في المعاينة — ما بقي فارغاً منها وحده. */
+export function examUnknownSet(a: unknown): Set<string> {
+  if (!isExamV2(a) || examRuleset(a) !== "v3" || !Array.isArray(a.unknownFields)) return new Set();
+  return new Set(a.unknownFields.filter((k) => typeof k === "string" && canBeUnknown(k) && isEmptyValue(valueAt(a, k))));
+}
 export const isNeverAskable = (key: string): boolean => {
   if (key.startsWith("redFlags.") || key === "sensation" || key === "sensationRegions" || key === "diagnosis") return true;
   const [part, k] = key.split(".");
@@ -1275,6 +1320,12 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
     ...(keepV1 ? {} : { sectionANa: false, painBest: null, painWorst: null, surgeryDate: null }),
     core, module, redFlags, ...(ack.length ? { textSafetyAck: ack } : {}), ...(keepV1 && r.carriesV1 === true ? { carriesV1: true } : {}),
   };
+  //  «غير معروف» — للثالثة وحدها، ومفاتيحُ تجوز، وما بقي فارغاً (الخانةُ التي مُلئت تُسقطه).
+  if (ruleset === "v3" && Array.isArray(r.unknownFields)) {
+    const unk = Array.from(new Set((r.unknownFields as unknown[]).filter((k): k is string => typeof k === "string" && canBeUnknown(k)
+      && isEmptyValue(valueAt(value, k)) && Boolean(fieldAt(k, core.group))))).slice(0, 60);
+    if (unk.length) value.unknownFields = unk;
+  }
   return { ok: true, value, missing: examV2Missing(value, opts.diagnosis) };
 }
 
@@ -1493,7 +1544,9 @@ function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
   }
   //  م.٩ الجلد — كلُّ بروتوكولٍ فيه جهاز، و١٣٦ · ١٣٨ · ١٥٩ · ١٤٠ · ١٥٨: الأقطابُ والحرارةُ والموجاتُ والإبرُ والضغطُ فوق الجرح؛
   //  والليزرُ فوق الجلد الملتهب.
-  if (Array.isArray(core.skin) && core.skin.some((x) => x !== "none")) {
+  //  تقريرُ وكيل المتصفّح (قرارُ المالك ٢٠٢٦-١١-٣٠): **«خارجها فقط» لا يمنع الجهاز** — سطرُ احتياطٍ إلزاميّ في الخطّة بالموضع (`examPrecautions`)؛
+  //  وداخلُها أو المجهولُ (والثانيةُ القديمة) يمنع كما كان.
+  if (hasSkinDamage(core) && core.skinLocation !== "outside") {
     block(["electro", "hot_pack", "infrared", "wax", "shockwaves", "needle", "compression"], "جرحٌ أو جلدٌ متضرّر في منطقة العلاج");
     if (has("skin", "dermatitis")) block(["laser"], "التهابٌ جلديّ في منطقة العلاج");
   }
@@ -1561,6 +1614,17 @@ function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
   }
   //  م.٢٧ الصرعُ غيرُ المضبوط — ١٤٩ و١٥٧ («uncontrolled epilepsy as a caution with stimulation») و١٧٦: التحفيزُ بإذن الطبيب.
   if (core.epilepsy === "uncontrolled") block(["electro"], "صرعٌ غيرُ مضبوط — التحفيزُ بإذن الطبيب");
+  //  م.٢٨ الجلطةُ الوريدية السابقة — تقريرُ وكيل المتصفّح (قرارُ المالك ٢٠٢٦-١١-٣٠): لا ضغطَ بعد جلطةٍ حديثة. **ومدّةُ «الحديثة» لسليم** (`VTE_RECENT_DAYS`)،
+  //  وحتى يقرّر: كلُّ جلطةٍ سابقة، والمجهولُ وجودُها أو تاريخُها. وفي الثالثة بلا جواب (معاينةٌ قبل السؤال) ⟵ «لم يُسجَّل بعد».
+  if (c.ruleset === "v3") {
+    if (isEmptyValue(core.vteHistory)) block(["compression"], `${NOT_RECORDED_PREFIX}جلطةٌ وريدية سابقة`);
+    else if (core.vteHistory === "unknown") block(["compression"], "جلطةٌ وريدية سابقة غيرُ معروفة — تُعامَل كجلطةٍ حديثة");
+    else if (core.vteHistory === "dvt" || core.vteHistory === "pe") {
+      const d = daysSince(core.vteDate, opts.today);
+      if (VTE_RECENT_DAYS === null) block(["compression"], "جلطةٌ وريدية سابقة — يُمنع الضغطُ حتى يحدّد سليم مدّةَ «الحديثة»");
+      else if (d === null || d < VTE_RECENT_DAYS) block(["compression"], d === null ? "جلطةٌ وريدية سابقة بلا تاريخ" : `جلطةٌ وريدية قبل ${arDigits(d)} يوماً`);
+    }
+  }
 
   return DEVICE_ORDER.filter((d) => reasons.has(d)).map((d) => ({ deviceCode: d, reasonAr: reasons.get(d)!.join("؛ ") }));
 }
