@@ -298,6 +298,7 @@
     "test:physio-exam-draft": "tsx server/physio_exam_draft.test.ts",
     "test:physio-ai-access": "tsx server/physio_ai_access.test.ts",
     "test:physio-assignment": "tsx server/physio_assignment.test.ts",
+    "test:physio-sheets": "tsx server/physio_sheets.test.ts",
     "test:physio-sheet-view": "tsx server/physio_sheet_view.test.ts",
     "test:physio-center-split": "tsx server/physio_center_split.test.ts",
     "test:physio-split-script": "tsx server/physio_split_script.test.ts",

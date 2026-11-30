@@ -708,7 +708,21 @@ export async function assignmentView(plan: Record<string, any>, viewer: { userId
       break;
     }
   }
-  return { required, parts, awaiting: missingAssignments(v).length > 0, missingParts: missingAssignments(v), openSession,
+  //  §4.hj — **الأوراقُ ولافتةُ «نسخةٌ أحدث»** (المرحلةُ الخامسة): ما يفتحه السائلُ من الأوراق الثلاث، ولافتاتُه لكلّ جزءٍ يحمله اليوم،
+  //  و«مَن أقرّ» للمعتمِد وحده، وآخرُ ما طُبع من كلّ ورقة.
+  const sheetsMod = await import("./sheets");
+  const holders = await partHoldersOf(db, Number(plan.id), today);
+  const closeHere = canClosePlan(viewer.session, { origin: "opus", branchId: Number(plan.branch_id ?? plan.branchId) }, viewer.scope ?? null);
+  const sheets = {
+    file: viewer.approver || closeHere,
+    devices: required.includes("devices") && (viewer.approver || (viewer.userId != null && holders.devices.includes(viewer.userId))),
+    exercises: required.includes("exercises") && (viewer.approver || (viewer.userId != null && holders.exercises.includes(viewer.userId))),
+  };
+  const versionNotices = await sheetsMod.viewerNotices(plan as any, viewer.userId, today);
+  const acks = viewer.approver ? await sheetsMod.ackStatus(plan as any, today) : null;
+  const prints = await sheetsMod.lastPrints(Number(plan.id));
+  return { required, parts, awaiting: missingAssignments(v).length > 0, missingParts: missingAssignments(v), openSession, sheets, versionNotices, acks, prints,
+    currentVersion: plan.opus_version ?? plan.opusVersion ?? null,
     canAssign: viewer.approver && plan.status === "approved", canClose: canClosePlan(viewer.session, { origin: "opus", branchId: Number(plan.branch_id ?? plan.branchId) }, viewer.scope ?? null) && plan.status === "approved",
     planHasNeedle, verdicts, myUnseen, canRequestSubstitute, substitutions };
 }

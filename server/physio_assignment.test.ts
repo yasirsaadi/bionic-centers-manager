@@ -426,11 +426,18 @@ async function main() {
     const lbl = (await versions.deviceLabels(db)).get("tecar")!;
     const newV = await writeV(PVER, (s) => { s.devices.push({ ...s.devices[0], deviceCode: "tecar", nameAr: lbl.nameAr, nameEn: lbl.nameEn, btl: null }); s.phases[1].exercises = []; });
     const e17a = await run(PVER, S[T3], { parts: ["exercises"], sessionId: eo.json?.id, items: items({ exercise: { done: true } }), exercises: exs([EX[0], EX[1]]), planVersion: vv });
+    //  §4.hj — النسخةُ ٢ غيّرت تمارينَ المرحلة الثانية فزينب (أُسندت على ١) تقرّ بها أوّلاً (قرارُ المالك ٩).
+    const e17u = await run(PVER, S[T3], { parts: ["exercises"], sessionId: eo.json?.id, items: items({ exercise: { done: true } }), exercises: exs([EX[0], EX[1]]), planVersion: newV });
+    await call("POST", `/api/physio/plans/${PVER}/part-ack`, S[T3], { part: "exercises", version: newV });
     const e17b = await run(PVER, S[T3], { parts: ["exercises"], sessionId: eo.json?.id, items: items({ exercise: { done: true } }), exercises: exs([EX[0], EX[1]]), planVersion: newV });
-    same("E.17 **نسخةٌ جديدة بين الجزأين**: الإكمالُ بالقديمة ⟵ ٤٠٩، وبالجديدة يُختم جزؤه بها والجلسةُ بنسخة فاتحها",
-      [newV, e17a.json?.code, e17b.status, (await q(`SELECT plan_version FROM physio_plan_session_parts WHERE session_id = $1 AND part = 'exercises'`, [eo.json?.id]))[0]?.plan_version,
-        (await q(`SELECT plan_version FROM physio_plan_sessions WHERE id = $1`, [eo.json?.id]))[0]?.plan_version], [2, "plan_version_changed", 200, 2, vv]);
+    same("E.17 **نسخةٌ جديدة بين الجزأين**: الإكمالُ بالقديمة ⟵ ٤٠٩، وقبل الإقرار بالجديدة ⟵ ٤٠٩ (§4.hj)، وبعده يُختم جزؤه بها والجلسةُ بنسخة فاتحها",
+      [newV, e17a.json?.code, e17u.json?.code, e17b.status, (await q(`SELECT plan_version FROM physio_plan_session_parts WHERE session_id = $1 AND part = 'exercises'`, [eo.json?.id]))[0]?.plan_version,
+        (await q(`SELECT plan_version FROM physio_plan_sessions WHERE id = $1`, [eo.json?.id]))[0]?.plan_version], [2, "plan_version_changed", "part_version_unacknowledged", 200, 2, vv]);
     //  النسخةُ ٣ تزيل جزءَ التمارين كلَّه بعد أن فُتحت جلسةٌ بالأجهزة.
+    //  §4.hj — والنسخةُ ٢ أضافت التيكار: حسن (أجهزتُها منذ ١) يقرّ بها قبل أن يسجّلها.
+    same("E.18ب **حاملُ الأجهزة لا يسجّلها على نسخةٍ غيّرتها حتى يقرّ** (§4.hj)",
+      (await run(PVER, S[T2], { parts: ["devices"], items: items({ electro: { done: true }, tecar: { done: true } }), planVersion: newV })).json?.code, "part_version_unacknowledged");
+    await call("POST", `/api/physio/plans/${PVER}/part-ack`, S[T2], { part: "devices", version: newV });
     const eo3 = await run(PVER, S[T2], { parts: ["devices"], items: items({ electro: { done: true }, tecar: { done: true } }), planVersion: newV });
     const sub19 = (await call("POST", `/api/physio/substitutes`, S[T3], { substituteId: T4, reason: "دورة", planId: PVER, part: "exercises", dateFrom: dayOff(6), dateTo: dayOff(6) })).json?.substitution;
     ob = await lastOutbox();

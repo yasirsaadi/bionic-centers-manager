@@ -3721,3 +3721,32 @@ export const physioPlanSessionParts = pgTable("physio_plan_session_parts", {
   pk: primaryKey({ columns: [t.sessionId, t.part] }),
   byRecorder: index("idx_ppsp_recorder").on(t.recordedBy, t.recordedAt),
 }));
+
+/** **سجلُّ الأوراق المطبوعة لخطّة Bionic AI** (ترحيل ٢١٠، §4.hj) — كلُّ ورقةٍ بنسختها وبصمتها ومَن طبعها. */
+export const physioPlanSheetPrints = pgTable("physio_plan_sheet_prints", {
+  id: serial("id").primaryKey(),
+  planId: integer("plan_id").notNull().references(() => physioPlans.id, { onDelete: "cascade" }),
+  versionId: integer("version_id").notNull().references(() => physioPlanVersions.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  snapshotHash: text("snapshot_hash").notNull(),
+  sheet: text("sheet").notNull(),
+  printedBy: integer("printed_by").references(() => systemUsers.id),
+  printedByName: text("printed_by_name"),
+  printedAt: timestamp("printed_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  byPlan: index("idx_ppsh_plan").on(t.planId, t.printedAt),
+}));
+
+/** **إقرارُ حامل الجزء بنسخة** (ترحيل ٢١٠، §4.hj) — «قرأتُها» أو طبع ورقةَ جزئه منها. */
+export const physioPlanPartAcks = pgTable("physio_plan_part_acks", {
+  planId: integer("plan_id").notNull().references(() => physioPlans.id, { onDelete: "cascade" }),
+  part: text("part").notNull(),
+  userId: integer("user_id").notNull().references(() => systemUsers.id),
+  version: integer("version").notNull(),
+  versionId: integer("version_id").notNull().references(() => physioPlanVersions.id, { onDelete: "cascade" }),
+  how: text("how").notNull(),
+  acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.planId, t.part, t.userId, t.version] }),
+  byUser: index("idx_ppack_user").on(t.userId),
+}));

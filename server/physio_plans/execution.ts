@@ -3,6 +3,7 @@
 // «إنهاء الجلسة» في معاملةٍ واحدة بقفل الخطّة: جلسةٌ وبنودُها، وزيارةُ جلسة العلاج الطبيعي (تُخصم من المدفوعة)، وعدّاداتُ الأجهزة
 // إن كان الفرعُ قد بلغ يومَ القفل، وتنبيهُ «ملاحظة للأخصائيّ». والإلغاءُ (للمسؤول والمشرف) يعكسها كلَّها: الزيارةُ تُحذف حذفاً ناعماً
 // والعدّادُ ينقص — والجلسةُ تبقى تاريخاً بسببها.
+import { PART_VERSION_UNACKED, partVersionUnackedText } from "@shared/physio_plan_sheets";
 import { digitText } from "@shared/digits";
 import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "../db";
@@ -66,6 +67,23 @@ async function decorateOpusToday<T extends { planId: number; branchId: number; o
   const todays = rowsOf(await db.execute(sql`SELECT s.id, s.plan_id, s.parts_required, sp.part, sp.recorded_by_name, sp.recorded_at FROM physio_plan_sessions s
       LEFT JOIN physio_plan_session_parts sp ON sp.session_id = s.id
      WHERE s.plan_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)}) AND s.cancelled_at IS NULL AND s.session_date = ${v.today}::date ORDER BY sp.recorded_at`));
+  //  §4.hj — **«لديك نسخةٌ أحدث من المطبوعة»** على صفّ اليوم: أجزائي (مُسنَداً أو بديلاً) التي غيّرتها نسخةٌ بعد آخر ما رأيتُه.
+  const newer = new Map<number, { part: PlanPart; fromVersion: number; toVersion: number }[]>();
+  if (v.userId) {
+    const sheets = await import("./sheets");
+    for (const r of opus) {
+      const x = ver.get(r.planId)!;
+      const list2: { part: PlanPart; fromVersion: number; toVersion: number }[] = [];
+      for (const part of x.plan.parts) {
+        const a = x.assignments.get(part); const vv = x.verdicts[part];
+        const holds = (a?.eligible && a.userId === v.userId) || (vv?.ok && vv.via === "substitute");
+        if (!holds) continue;
+        const n = await sheets.partNoticeTx(db, r.planId, part, v.userId, (r as any).opusVersion ?? null);
+        if (n) list2.push({ part, fromVersion: n.fromVersion, toVersion: n.toVersion });
+      }
+      if (list2.length) newer.set(r.planId, list2);
+    }
+  }
   return list.map((r) => {
     if (r.origin !== "opus") return { ...r, readOnly: false };
     const x = ver.get(r.planId)!;
@@ -90,7 +108,7 @@ async function decorateOpusToday<T extends { planId: number; branchId: number; o
       awaitingMyPart: Boolean(openSession && openSession.missing.some((m) => myParts.includes(m))), openSessionId: openSession?.id ?? null,
       readOnly: !v.approver && myParts.length === 0,
       unseen: x.plan.parts.some((part) => { const a = x.assignments.get(part); return a && a.userId === v.userId && !a.seenAt; }),
-      substituteFor };
+      substituteFor, newerVersion: newer.get(r.planId) ?? [] };
   });
 }
 
@@ -394,6 +412,19 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
   for (const part of requested) {
     const x = v.verdicts[part]!;
     if (!x.ok) throw new PlanError(403, x.reasonAr, x.code);
+  }
+  //  §4.hj — **قرارُ المالك ٩**: حاملُ الجزء (المُسنَدُ أو بديلُه) لا يسجّله على نسخةٍ غيّرت جزءَه منذ رآه حتى يقرأ «ما تغيّر في جزئك» ويضغط «قرأتُها»
+  //  (أو يطبع ورقةَ جزئه منها). والمعتمِدُ كاتبُ النسخ مستثنى. تحت قفل الخطّة — فنسخةٌ تُكتب أثناء الحفظ تُردّ قبلها بـ`plan_version_changed`.
+  for (const part of requested) {
+    const x = v.verdicts[part]!;
+    if (!x.ok || x.via === "approver" || !p.actor.userId) continue;
+    const n = await (await import("./sheets")).partNoticeTx(tx, Number(plan.id), part, p.actor.userId, opusVersion);
+    if (n) {
+      throw new PlanError(409, partVersionUnackedText(PART_LABELS[part], arDigitsOf(n.toVersion)), PART_VERSION_UNACKED,
+        //  **واللافتةُ نفسُها في الردّ** بيوم الجلسة — فالبديلُ ليومٍ مضى (لا يحمل الجزءَ اليوم فلا لافتةَ له في الخطّة) يقرأ «ما تغيّر في جزئك»
+        //  ويقرّ بيوم الجلسة من النافذة نفسِها، ولا يبقى محجوباً بلا مخرج.
+        { part, fromVersion: n.fromVersion, toVersion: n.toVersion, notice: n, date: sessionDate });
+    }
   }
   //  **جلسةُ اليوم مفتوحة** بجزءٍ ناقص ⟵ تُكمَل لا تُفتح ثانية (وجلستان متزامنتان تتسلسلان على قفل الخطّة).
   if (!session) {

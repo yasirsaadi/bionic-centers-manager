@@ -406,7 +406,10 @@ async function notifyVersionedTx(tx: any, plan: Record<string, any>, version: nu
   const targets = Array.from(new Set([examiner, plan.created_by, ...assignees, ...holders, ...approvers].filter((x): x is number => x != null).map(Number)));
   const who = await patientLine(tx, plan);
   await enqueueStaffEvent(tx, { event: "physio_opus_plan_versioned", targetUserIds: targets, excludeUserId: actor.userId,
-    text: `📝 عُدّلت خطّة العلاج الطبيعي: ${versionLabel(version)} (${VERSION_HOW_LABELS[how]}) — ${summary} — ${actor.name ?? ""}: ${who}`, linkPath: `/physio/plans/${plan.id}` });
+    text: `📝 عُدّلت خطّة العلاج الطبيعي: ${versionLabel(version)} (${VERSION_HOW_LABELS[how]}) — ${summary} — ${actor.name ?? ""}: ${who}`
+      //  §4.hj — قرارُ المالك ٩: حاملو الأجزاء لا ينفّذون من ورقةٍ مطبوعة قديمة.
+      + (holders.length ? `\n🖨️ لمَن يحمل جزءاً منها: لا تنفّذ من الورقة المطبوعة القديمة — افتح الخطّة واقرأ «ما تغيّر في جزئك» واطبع ${versionLabel(version)}` : ""),
+    linkPath: `/physio/plans/${plan.id}` });
   const added: string[] = Array.isArray(plan.__addedParts) ? plan.__addedParts : [];
   if (added.length) {
     await enqueueStaffEvent(tx, { event: "physio_opus_plan_versioned", targetUserIds: approvers, excludeUserId: actor.userId,

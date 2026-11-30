@@ -23,6 +23,8 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import { arText } from "@/lib/opus_agent";
+import type { PlanSheet } from "@shared/physio_plan_sheets";
+import { AckStatusList, PlanSheetsRow, type HolderAckView, type PartNoticeView, type SheetPrintView } from "@/components/physio/PartVersionNotice";
 
 // ══ الأشكال ═════════════════════════════════════════════════════════════════════════════════════
 export type PartVerdictView = { ok: true; via: "approver" | "assignee" | "substitute" } | { ok: false; code: string; reasonAr: string };
@@ -44,6 +46,9 @@ export interface AssignmentView {
   verdicts: Partial<Record<PlanPart, PartVerdictView>>;
   myUnseen: PlanPart[]; canRequestSubstitute: PlanPart[];
   substitutions: SubstitutionView[];
+  /** §4.hj — الأوراقُ التي يفتحها السائل، ولافتاتُه، و«مَن أقرّ» (للمعتمِد)، وآخرُ ما طُبع، والنسخةُ النافذة. */
+  sheets?: Partial<Record<PlanSheet, boolean>>; versionNotices?: PartNoticeView[]; acks?: Partial<Record<PlanPart, HolderAckView[]>> | null;
+  prints?: SheetPrintView[]; currentVersion?: number | null;
 }
 
 export const PHYSIO_ROLE_AR: Record<string, string> = { physio_specialist: "أخصائي", therapist: "معالج", physio_technician: "تقني", physio_trainer: "مدرب" };
@@ -219,6 +224,8 @@ export function OpusAssignmentCard({ planId, assignment, viewerId, closed, onAss
           );
         })}
       </div>
+      {a.acks && <AckStatusList acks={a.acks} currentVersion={a.currentVersion ?? null} />}
+      {a.sheets && <PlanSheetsRow planId={planId} sheets={a.sheets} prints={a.prints ?? []} currentVersion={a.currentVersion ?? null} />}
       {a.substitutions.length > 0 && (
         <div className="space-y-1.5 print:hidden" data-testid="assignment-substitutions">
           <div className="text-xs font-semibold">البدلاء</div>
