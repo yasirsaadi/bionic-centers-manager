@@ -224,7 +224,9 @@ export function InboxWatcher() {
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
     const onMsg = (e: MessageEvent) => {
       const url = e.data?.type === "OPEN_URL" ? String(e.data.url ?? "") : "";
-      if (url.startsWith("/") && !url.startsWith("//")) navigate(url);
+      if (!url.startsWith("/") || url.startsWith("//")) return;
+      navigate(url);
+      try { e.ports?.[0]?.postMessage("ok"); } catch { /* */ }
     };
     navigator.serviceWorker.addEventListener("message", onMsg);
     return () => navigator.serviceWorker.removeEventListener("message", onMsg);

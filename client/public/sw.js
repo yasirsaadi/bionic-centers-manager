@@ -46,7 +46,9 @@ self.addEventListener("install", (event) => {
     caches
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(PRECACHE_URLS))
-      .then(() => self.skipWaiting())
+      //  **لا `skipWaiting` هنا** (مراجعةُ ترحيل ٢١٢): كان كلُّ تبديلٍ لهذا الملفّ يفعّل الجديدَ فوراً، فيصل `controllerchange` كلَّ نافذةٍ مفتوحة
+      //  ويعيد تحميلَها النصُّ القديم في `main.tsx` بلا سؤال — فيضيع ما يُكتب. الجديدُ ينتظر: يتفعّل حين تكون نافذتُه وحدها
+      //  (`SKIP_WAITING_IF_ALONE`) أو عند الفتح التالي.
   );
 });
 
@@ -166,6 +168,13 @@ self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") {
     self.skipWaiting();
   }
+  //  ترحيل ٢١٢ — يتفعّل الجديدُ وحده **إن لم تكن نافذةٌ غيرُ التي طلبت** (لا تُعاد صفحةٌ يكتب فيها أحد).
+  if (event.data && event.data.type === "SKIP_WAITING_IF_ALONE") {
+    event.waitUntil((async () => {
+      const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      if (wins.length <= 1) await self.skipWaiting();
+    })());
+  }
 });
 
 // ══ إشعاراتُ الهاتف والتطبيق مغلق (Web Push — ترحيل ٢١٢، §4.hl) ══════════════════════════════
@@ -203,11 +212,22 @@ self.addEventListener("notificationclick", (event) => {
   if (target.origin !== self.location.origin) target = new URL("/", self.location.origin);
   event.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const path = target.pathname + target.search + target.hash;
     for (const c of wins) {
       if (new URL(c.url).origin !== self.location.origin) continue;
       try { await c.focus(); } catch { /* */ }
-      c.postMessage({ type: "OPEN_URL", url: target.pathname + target.search + target.hash });
-      return;
+      //  النافذةُ المفتوحة تنتقل داخلها (لا يضيع ما فيها) وتردّ؛ وصفحةٌ لا تسمع (الطباعة، الدخول) تُنقل بالعنوان.
+      const acked = await new Promise((resolve) => {
+        try {
+          const ch = new MessageChannel();
+          const t = setTimeout(() => resolve(false), 1500);
+          ch.port1.onmessage = () => { clearTimeout(t); resolve(true); };
+          c.postMessage({ type: "OPEN_URL", url: path }, [ch.port2]);
+        } catch { resolve(false); }
+      });
+      if (acked) return;
+      try { if (c.navigate) { await c.navigate(target.href); return; } } catch { /* */ }
+      break;
     }
     await self.clients.openWindow(target.href);
   })());

@@ -14,6 +14,7 @@ const SETTING_KEY = "web_push_vapid";
 const SEND_TIMEOUT_MS = 10_000;
 const CONCURRENCY = 6;
 const MAX_FAILURES = 20;
+export const MAX_DEVICES_PER_USER = 10;
 
 interface Vapid { publicKey: string; privateKey: string }
 let cached: Vapid | null = null;
@@ -122,6 +123,10 @@ export async function saveSubscription(userId: number, s: { endpoint: string; ke
     VALUES (${userId}, ${s.endpoint}, ${s.keys.p256dh}, ${s.keys.auth}, ${userAgent ? userAgent.slice(0, 300) : null})
     ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth,
       user_agent = EXCLUDED.user_agent, updated_at = now(), failures = 0`);
+  //  حدٌّ لكلّ حساب (مراجعةُ ترحيل ٢١٢): الأحدثُ عشرةٌ وحدها، فلا يتضاعف كلُّ تنبيهٍ بعدد ما زُرع.
+  await db.execute(sql`
+    DELETE FROM staff_push_subscriptions WHERE user_id = ${userId} AND id NOT IN (
+      SELECT id FROM staff_push_subscriptions WHERE user_id = ${userId} ORDER BY updated_at DESC, id DESC LIMIT ${MAX_DEVICES_PER_USER})`);
 }
 
 /** يفكّ جهازَه وحده — عنوانٌ لحسابٍ آخر لا يُمسّ. */

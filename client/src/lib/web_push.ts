@@ -44,6 +44,31 @@ function keyBytes(b64: string): Uint8Array {
   return out;
 }
 
+function sameKey(a: ArrayBuffer | null | undefined, b: Uint8Array): boolean {
+  if (!a) return false;
+  const x = new Uint8Array(a);
+  return x.length === b.length && x.every((v, i) => v === b[i]);
+}
+
+/** اشتراكُ الجهاز بمفتاح الخادم الحاليّ — **وبمفتاحٍ آخر قديم يُلغى ويُجدَّد** (مراجعةُ ترحيل ٢١٢: كان يبقى مربوطاً بمفتاحٍ لا يعمل). */
+async function currentSubscription(reg: ServiceWorkerRegistration, appKey: Uint8Array): Promise<PushSubscription> {
+  const old = await reg.pushManager.getSubscription();
+  if (old && sameKey(old.options?.applicationServerKey, appKey)) return old;
+  if (old) {
+    await post("/api/push/unsubscribe", { endpoint: old.endpoint }).catch(() => undefined);
+    await old.unsubscribe().catch(() => undefined);
+  }
+  return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey });
+}
+
+async function serverKey(): Promise<Uint8Array | null> {
+  try {
+    const kr = await fetch("/api/push/public-key", { credentials: "include" });
+    if (!kr.ok) return null;
+    return keyBytes(String((await kr.json()).publicKey));
+  } catch { return null; }
+}
+
 async function post(path: string, body: unknown, keepalive = false): Promise<Response> {
   return fetch(path, { method: "POST", credentials: "include", keepalive, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
@@ -56,18 +81,9 @@ export async function enablePush(): Promise<{ ok: true } | { ok: false; reason: 
   try {
     const reg = await registration();
     if (!reg) return { ok: false, reason: "failed" };
-    const kr = await fetch("/api/push/public-key", { credentials: "include" });
-    if (!kr.ok) return { ok: false, reason: "failed" };
-    const { publicKey } = await kr.json();
-    const appKey = keyBytes(String(publicKey));
-    let sub = await reg.pushManager.getSubscription();
-    try {
-      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey });
-    } catch {
-      //  اشتراكٌ قديم بمفتاحٍ آخر — يُلغى ويُعاد.
-      if (sub) await sub.unsubscribe().catch(() => undefined);
-      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey });
-    }
+    const appKey = await serverKey();
+    if (!appKey) return { ok: false, reason: "failed" };
+    const sub = await currentSubscription(reg, appKey);
     const r = await post("/api/push/subscribe", sub.toJSON());
     return r.ok ? { ok: true } : { ok: false, reason: "failed" };
   } catch { return { ok: false, reason: "failed" }; }
@@ -85,16 +101,27 @@ export async function disablePush(): Promise<void> {
 export async function syncPushOnLoad(): Promise<void> {
   if (pushSupport() !== "ok" || Notification.permission !== "granted") return;
   const reg = await registration();
-  const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
-  if (sub) await post("/api/push/subscribe", sub.toJSON()).catch(() => undefined);
+  if (!reg || !(await reg.pushManager.getSubscription().catch(() => null))) return;
+  const appKey = await serverKey();
+  if (!appKey) return;
+  try {
+    const sub = await currentSubscription(reg, appKey);
+    await post("/api/push/subscribe", sub.toJSON());
+  } catch { /* يُعاد في الفتح التالي */ }
 }
 
-/** قبل الخروج: يُفكّ الجهازُ عن الحساب في الخادم (إذنُ المتصفّح يبقى، والدخولُ التالي يربطه بصاحبه). */
+/**
+ * قبل الخروج: يُفكّ الجهازُ عن الحساب في الخادم **وتُنتظر الإجابة** (مراجعةُ ترحيل ٢١٢: كان الخروجُ يسبقها فيُردّ الفكُّ بلا جلسة)؛
+ * وإن لم يُفكّ لأيّ سبب يُلغى الاشتراكُ في المتصفّح نفسِه — فتردّ خدمةُ الدفع ٤١٠ ويمحو الخادمُ الصفّ — فلا تصل إشعاراتُه جهازاً تركه.
+ */
 export async function forgetPushOnLogout(): Promise<void> {
   try {
     if (pushSupport() !== "ok") return;
-    const reg = await Promise.race([navigator.serviceWorker.getRegistration(), new Promise<undefined>((r) => setTimeout(() => r(undefined), 1500))]);
+    const reg = await Promise.race([navigator.serviceWorker.getRegistration(), new Promise<undefined>((r) => setTimeout(() => r(undefined), 2000))]);
     const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
-    if (sub) await Promise.race([post("/api/push/unsubscribe", { endpoint: sub.endpoint }, true), new Promise((r) => setTimeout(r, 1500))]);
-  } catch { /* الخروجُ لا ينتظر */ }
+    if (!sub) return;
+    const r = await Promise.race([post("/api/push/unsubscribe", { endpoint: sub.endpoint }).then((x) => x.ok).catch(() => false),
+      new Promise<boolean>((res) => setTimeout(() => res(false), 5000))]);
+    if (!r) await sub.unsubscribe().catch(() => undefined);
+  } catch { /* الخروجُ لا ينتظر أكثر */ }
 }

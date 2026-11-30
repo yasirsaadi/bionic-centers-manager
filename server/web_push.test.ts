@@ -130,6 +130,12 @@ async function main() {
     const off = await http("POST", "/api/push/unsubscribe", sess(RECV2), { endpoint: EP });
     same("ب٩. وصاحبُه يفكّه", [off.body.removed, (await devices(RECV2)).length], [true, 0]);
 
+    for (let i = 0; i < 12; i++) await http("POST", "/api/push/subscribe", sess(MGR), sub(`https://fcm.googleapis.com/fcm/send/cap-${String(i).padStart(2, "0")}`));
+    const capped = (await devices(MGR)).map((d) => d.endpoint);
+    same("ب١٠. **عشرةُ أجهزةٍ على الأكثر لكلّ حساب** — الأحدثُ تبقى", [capped.length, capped.includes("https://fcm.googleapis.com/fcm/send/cap-00"), capped.includes("https://fcm.googleapis.com/fcm/send/cap-11")],
+      [10, false, true]);
+    await q(`DELETE FROM staff_push_subscriptions WHERE user_id=$1`, [MGR]);
+
     // ══ ج. الإرسال ═════════════════════════════════════════════════════════════════════════
     console.log("\n── ج. الإرسال بعد تسليم الصندوق ──");
     for (const u of [RECV1, RECV2, MGR]) await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1,'returned_from_doctor') ON CONFLICT DO NOTHING`, [u]);
