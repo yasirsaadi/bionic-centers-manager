@@ -1267,8 +1267,15 @@ async function main() {
       check(/refetchInterval:\s*5 \* 60_000/.test(badgeBlock),
         "ذ٤٠. **وبنفس فاصل التحديث الدوريّ (٥ دقائق) المستعمَل لبقيّة شارات الطوابير**", badgeBlock);
       //  والرقمُ واحدٌ للنوعين (§4.ce التكملة): عدّادُ الدفعات وعدّادُ المصاريف وسطور الدفتر معاً، والثاني للمسؤول وحده كالأوّل.
-      const sumBlock = sidebarSrc.slice(sidebarSrc.indexOf("paymentCorrectionsData"),
+      //  **وشارةُ «اعتمادات العلاج الطبيعي»** (§4.gz) تقع بين العدّادات والمجموع وهي شارةٌ مستقلّة للمشرف لا تدخل الرقم — تُقصّ من المقطع
+      //  ويُفحص المجموعُ وحده بسطره (لا تخفيفاً: كلُّ عدّادٍ يُجمع ما زال للمسؤول وحده).
+      const sumStart = sidebarSrc.indexOf("paymentCorrectionsData");
+      const sumLine = sidebarSrc.slice(sidebarSrc.indexOf("const paymentCorrectionsCount"),
         sidebarSrc.indexOf("\n", sidebarSrc.indexOf("const paymentCorrectionsCount")));
+      const redFlagAt = sidebarSrc.indexOf("redFlagCountData", sumStart);
+      const sumEnd = sidebarSrc.indexOf("const paymentCorrectionsCount");
+      const sumBlock = sidebarSrc.slice(sumStart, redFlagAt > 0 && redFlagAt < sumEnd
+        ? sidebarSrc.lastIndexOf("const {", redFlagAt) : sumEnd) + sumLine;
       check(/\/api\/money-corrections\/pending-count/.test(sumBlock) && /paymentCorrectionsCount = \(paymentCorrectionsData\?\.count \?\? 0\) \+ \(moneyCorrectionsData\?\.count \?\? 0\)/.test(sumBlock)
         //  **وكلُّ عدّادٍ يُجمع في الرقم للمسؤول وحده** — مهما زاد عددُها (طلبُ السحب §4.fy، والاسترجاعُ والتسليمُ §4.fz).
         && (sumBlock.match(/useQuery</g) ?? []).length >= 2
@@ -1674,6 +1681,64 @@ async function main() {
       } finally {
         await q(`DELETE FROM accounting_periods WHERE id=$1`, [perW]);
       }
+    }
+
+    // ══ قسم ع — «سداد من المتبقي» (طلبُ المالك ٢٠٢٦-١١-٣٠، واقعةُ فوزية فياض جوبان) ═══════════════════════════
+    //  مريضُ علاجٍ طبيعيّ عليه ٥٠ ألفاً: الموظّفُ يكتب أيَّ مبلغٍ حتى المتبقي بلا جلسات، والأكثرُ يُردّ بلا كتابة.
+    {
+      const revenueOf = async (payId: number) => (await q<{ code: string; status: string }>(
+        `SELECT a.account_code AS code, e.status FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id
+           JOIN chart_of_accounts a ON a.id = l.account_id
+          WHERE e.source_type='payment' AND e.source_id=$1 AND l.credit > 0 ORDER BY e.id`, [payId])).map((r) => `${r.code}:${r.status}`);
+      const pS = await mkPatient("ع سداد المتبقي", 1, 300000);
+      await q(`UPDATE patients SET is_physiotherapy = true WHERE id=$1`, [pS]);
+      const [cS] = await q<{ id: number }>(
+        `INSERT INTO patient_cases (patient_id, case_type, cost) VALUES ($1,'physiotherapy',300000) RETURNING id`, [pS]);
+      await mkPaymentRaw({ patientId: pS, branchId: 1, amount: 250000, paymentTreatmentType: "روبوت", sessionCount: 4, caseId: cS.id });
+      const settle = (amount: any, extra: any = {}) =>
+        http("POST", "/api/payments", S.recvOk, { patientId: pS, branchId: 1, amount, settleCaseId: cS.id, ...extra });
+
+      const over = await settle(60000);
+      same("ع١. **أكثرُ من المتبقي (٦٠ ألفاً على ٥٠) يُردّ ٤٠٠ ولا صفَّ يُكتب**", [over.status, await paymentCount(pS)], [400, 1]);
+      check(String(over.body?.message ?? "").includes("أكبر من المتبقي"), "ع١ب. والسببُ يقول المتبقي", JSON.stringify(over.body));
+
+      const ok = await settle(20000);
+      check(ok.status === 201, "ع٢. **٢٠ ألفاً تُقبل** بلا نوع جلسة ولا عدد", JSON.stringify(ok.body));
+      const row = ok.body?.id ? await getPayment(ok.body.id) : null;
+      same("ع٢ب. وصفُّها على قسم العلاج الطبيعيّ بوسم «علاج طبيعي» وبلا جلسات",
+        [row?.case_id, row?.payment_treatment_type, row?.session_count, row?.amount], [cS.id, "علاج طبيعي", null, 20000]);
+      same("ع٢ج. **وقيدُها على إيراد العلاج الطبيعيّ (4100)**", ok.body?.id ? await revenueOf(ok.body.id) : null, ["4100:posted"]);
+
+      const over2 = await settle(30001);
+      same("ع٣. **والمتبقي صار ٣٠ ألفاً: ٣٠٬٠٠١ يُردّ**", [over2.status, await paymentCount(pS)], [400, 2]);
+      const exact = await settle(30000);
+      same("ع٣ب. **والمتبقي كاملاً يُقبل**", exact.status, 201);
+      const zero = await settle(1000);
+      same("ع٣ج. **ولا سدادَ بعد أن صار المتبقي صفراً**", [zero.status, await paymentCount(pS)], [400, 3]);
+
+      const pT = await mkPatient("ع قسم ليس له", 1, 300000);
+      const [cT] = await q<{ id: number }>(
+        `INSERT INTO patient_cases (patient_id, case_type, cost) VALUES ($1,'physiotherapy',300000) RETURNING id`, [pT]);
+      const foreign = await http("POST", "/api/payments", S.recvOk, { patientId: pS, branchId: 1, amount: 1000, settleCaseId: cT.id });
+      same("ع٤. **قسمُ مريضٍ آخر يُردّ**", [foreign.status, await paymentCount(pS)], [400, 3]);
+      const [cP] = await q<{ id: number }>(
+        `INSERT INTO patient_cases (patient_id, case_type, cost) VALUES ($1,'prosthetic',900000) RETURNING id`, [pT]);
+      const pros = await http("POST", "/api/payments", S.recvOk, { patientId: pT, branchId: 1, amount: 1000, settleCaseId: cP.id });
+      same("ع٥. **والسدادُ هذا لقسم العلاج الطبيعيّ وحده** (قسمُ الأطراف بمساره)", [pros.status, await paymentCount(pT)], [400, 0]);
+      const withEntries = await http("POST", "/api/payments", S.recvOk, {
+        patientId: pT, branchId: 1, amount: 1000, settleCaseId: cT.id,
+        treatmentEntries: [{ treatmentType: "روبوت", sessionCount: 1, cost: 75000 }] });
+      same("ع٦. **ولا جلساتَ مع السداد**", [withEntries.status, await paymentCount(pT)], [400, 0]);
+      const denied = await http("POST", "/api/payments", S.recvDenied, { patientId: pT, branchId: 1, amount: 1000, settleCaseId: cT.id });
+      same("ع٧. **وبوّابةُ «إضافة دفعات» قبله**", [denied.status, await paymentCount(pT)], [403, 0]);
+      const b2 = await http("POST", "/api/payments", S.recvB2, { patientId: pT, branchId: 2, amount: 1000, settleCaseId: cT.id });
+      same("ع٨. **ونطاقُ الفرع قبله**", [b2.status, await paymentCount(pT)], [403, 0]);
+      //  تزامن: دفعتان كلٌّ منهما ٢٠٠ ألف على متبقٍّ ٣٠٠ — واحدةٌ فقط تمرّ.
+      const race = await Promise.all([
+        http("POST", "/api/payments", S.recvOk, { patientId: pT, branchId: 1, amount: 200000, settleCaseId: cT.id }),
+        http("POST", "/api/payments", S.recvOk, { patientId: pT, branchId: 1, amount: 200000, settleCaseId: cT.id }),
+      ]);
+      same("ع٩. **دفعتان متزامنتان لا تتجاوزان المتبقي معاً** (القفلُ)", [race.map((r) => r.status).sort(), await paymentCount(pT)], [[201, 400], 1]);
     }
 
     console.log(`\n${failures === 0 ? "✅ كل فحوص صلاحية الدفعات ونطاق الفرع نجحت"

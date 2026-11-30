@@ -597,7 +597,7 @@ async function main() {
         [[M_EDIT, M_DEL, M_NOVIEW, M_ADMIN, M_NONE, M_HAS]])).map((r) => r.user_id);
       same("ط٤. **وتنبيهُ «قرارُ طلبه» يُفعَّل لمن أُشعل له** — كإشعاله من النافذة", prefs, [M_EDIT, M_DEL, M_NOVIEW]);
       const runner = src("server/migrations/runner.ts");
-      check(/import \* as migration208 from "\.\/208_payment_switch_unified"/.test(runner) && /migration207, migration208\]/.test(runner),
+      check(/import \* as migration208 from "\.\/208_payment_switch_unified"/.test(runner) && /migration207, migration208[,\]]/.test(runner),
         "ط٥. **والترحيلُ مسجَّلٌ في المشغّل** — استيراداً وفي المصفوفة معاً");
       //  الجلسةُ تتبع من الطلب التالي: مديرٌ بالقديم وحده قبل الترحيل يطلب الآن (الصفُّ يُقرأ في كلّ طلب).
       const mE = { userId: M_EDIT, role: "branch_manager", isAdmin: false, branchId: B1, accessibleBranches: [B1], displayName: `pcr_m${M_EDIT}`, permissions: {} };
