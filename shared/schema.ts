@@ -3313,6 +3313,12 @@ export const physioPlans = pgTable("physio_plans", {
   opusVersion: integer("opus_version"),
   //  ترحيل ٢٠١ (§4.hc) — أجزاءُ النسخة النافذة المطلوبة (`devices` · `exercises`) — تُكتب مع كلّ نسخة.
   opusParts: text("opus_parts").array(),
+  //  ترحيل ٢٠٩ (§4.hi) — **السماحُ بخطّةٍ يدويةٍ موازية** لخطّة Bionic AI نافذة: مَن ومتى ولماذا، ورقمُ خطّة Bionic AI يومها.
+  parallelPermitAt: timestamp("parallel_permit_at", { withTimezone: true }),
+  parallelPermitBy: integer("parallel_permit_by").references(() => systemUsers.id),
+  parallelPermitByName: text("parallel_permit_by_name"),
+  parallelPermitReason: text("parallel_permit_reason"),
+  parallelPermitOpusPlanId: integer("parallel_permit_opus_plan_id"),
   createdBy: integer("created_by").references(() => systemUsers.id),
   createdByName: text("created_by_name"),
   updatedBy: integer("updated_by").references(() => systemUsers.id),

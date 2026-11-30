@@ -39,6 +39,7 @@ import { DiffBadge, DiffFields, PlanDiffBox, RemovedList, type ProtocolDiffView 
 import { PlanMeasuresSection } from "@/components/physio/ProtocolMeasures";
 import { PlanSettingsReminder, type PlanSettingsGapsView } from "@/components/physio/PlanSettingsReminder";
 import { diffAt } from "@shared/physio_plan_diff";
+import { parallelReasonError } from "@shared/physio_plan_guards";
 import type { MeasureDef } from "@shared/physio_assessments";
 import { localizedText, type ProtocolLang } from "@shared/physio_protocols";
 import { isScheduled, scheduleLabel } from "@shared/physio_device_settings";
@@ -85,7 +86,9 @@ interface Plan {
   /** §4.ha — مَن كتبها: يدويّاً أم «اقترح خطّة» أم Opus. */
   origin?: "manual" | "suggest" | "opus" | null;
   /** §4.ds — ورقةُ تمارين البيت: من خطّةٍ بدأت، وإرسالُها عبر تلغرام لفريق العلاج في فرعها لمريضٍ مربوط. */
-  homeSheet?: { allowed: boolean; botEnabled: boolean; telegramRecipients: number; canSend: boolean };
+  homeSheet?: { allowed: boolean; botEnabled: boolean; telegramRecipients: number; canSend: boolean; canPrint?: boolean; blockedReason?: string | null };
+  /** §4.hi (الثغرةُ ١) — خطّةٌ يدوية والمريضُ له خطّةُ Bionic AI معتمَدة: تقف بلا سماحٍ مكتوب، أو سماحُها ومَن كتبه. */
+  parallelOpus?: ParallelOpusView | null;
   /** §4.hb — خطّةُ Opus بعد الاعتماد: النسخةُ النافذة، ومَن يعدّلها، والطلبُ الجاري، والممنوعُ الآن. */
   opusVersion?: number | null; versionCount?: number; versionsVirtual?: boolean; executionVersion?: number | null;
   canOpusEdit?: boolean; editLocked?: "opus_versioned" | null;
@@ -95,6 +98,11 @@ interface Plan {
   newerExamSinceVersion?: boolean;
   /** §4.hc — خطّةُ Bionic AI المعتمَدة: إسنادُ كلّ جزء والبدلاءُ ومَن يسجّل الآن؛ ومَن يوقفها أو يخرّجها (قرارُ المالك D). */
   assignment?: AssignmentView | null; canClose?: boolean;
+}
+
+export interface ParallelOpusView {
+  opusPlanId: number | null; opusTitleAr: string | null; blocked: boolean; blockedText: string | null; canPermit: boolean;
+  permit: { at: string; byName: string | null; reason: string | null; opusPlanId: number | null; byMigration: boolean } | null;
 }
 
 /** **ورقةُ تمارين البيت** (§4.ds) — على الحاسوب في تبويبٍ جديد، وعلى الهاتف والتطبيق المثبَّت في مكانها (كـ`openPhysioSheetPrint`). */
@@ -169,6 +177,9 @@ export default function PhysioPlanPage() {
       && q.data.canWrite && !isPlanClosed(q.data.status)) setEditing(true);
   }, [q.data?.id, location]);
   const [ask, setAsk] = useState<null | "return" | "stop">(null);
+  //  §4.hi — «اسمح بخطّةٍ يدويةٍ موازية» بسببٍ مكتوب (المعتمِدُ وحده).
+  const [permitOpen, setPermitOpen] = useState(false);
+  const [permitReason, setPermitReason] = useState("");
   const [assignOpen, setAssignOpen] = useState(false);
   //  §4.hc — «إسناد» الأجزاء (المعتمِد) و«اطلب بديلاً».
   const [partsOpen, setPartsOpen] = useState(false);
@@ -211,8 +222,9 @@ export default function PhysioPlanPage() {
         : "";
       toast(p.path === "activate"
         ? { title: "بدأت الخطّة", description: `نزلت في ملفّ المريض وتُنفَّذ الآن، ونُبّه المشرفُ ليطّلع عليها.${askRemind}` }
+        : p.path === "parallel-permit" ? { title: "سُمح بالخطّة الموازية", description: "السببُ مكتوبٌ على الخطّة وفي سجلّ التدقيق، ونُبّه كاتبُها." }
         : { title: "تم" });
-      setAsk(null); refresh();
+      setAsk(null); setPermitOpen(false); setPermitReason(""); refresh();
     },
     onError: (e) => toast({ title: "خطأ", description: errText(e), variant: "destructive" }),
   });
@@ -247,6 +259,9 @@ export default function PhysioPlanPage() {
   const canDelete = plan.canDelete && (!isOpus || plan.canApprove);
   const opusCanEdit = Boolean(plan.canOpusEdit && plan.opusVersion);
   const amendRunning = plan.opusRevision?.scope === "amend";
+  //  §4.hi — يدويةٌ تقف بجانب خطّة Bionic AI نافذة: «بدء العلاج» و«اعتماد» معطّلان حتى يُسمح بها (والخادمُ يردّهما ٤٠٩).
+  const parallelBlocked = Boolean(plan.parallelOpus?.blocked);
+  const homeSheetLocked = plan.homeSheet?.allowed && (plan.phases?.length ?? 0) > 0 && plan.homeSheet.canPrint === false;
 
   return (
     <div className="max-w-4xl mx-auto space-y-3 print:p-0" dir={lang === "en" ? "ltr" : "rtl"}>
@@ -262,7 +277,7 @@ export default function PhysioPlanPage() {
           <Button variant="outline" size="sm" className="gap-1" onClick={printProgress} data-testid="button-print-progress">
             <Printer className="w-4 h-4" /> {lang === "en" ? "Progress report" : "تقرير التقدّم"}
           </Button>
-          {plan.homeSheet?.allowed && (plan.phases?.length ?? 0) > 0 && (
+          {plan.homeSheet?.allowed && (plan.phases?.length ?? 0) > 0 && plan.homeSheet.canPrint !== false && (
             <Button variant="outline" size="sm" className="gap-1" onClick={() => openHomeSheet(plan.id, navigate)} data-testid="button-home-sheet">
               <Home className="w-4 h-4" /> {lang === "en" ? "Home exercise sheet" : "ورقة تمارين البيت"}
             </Button>
@@ -270,6 +285,11 @@ export default function PhysioPlanPage() {
         </div>
       </div>
 
+      {homeSheetLocked && (
+        <p className="text-[11px] text-muted-foreground print:hidden" dir="rtl" data-testid="plan-home-sheet-locked">
+          <Home className="w-3.5 h-3.5 inline-block me-1 align-[-2px]" />{plan.homeSheet!.blockedReason}
+        </p>
+      )}
       <Card><CardContent className="p-4 space-y-2 print:p-0">
         <div className="flex items-center gap-2 flex-wrap">
           <ClipboardList className="w-5 h-5 text-green-700 print:hidden" />
@@ -328,10 +348,11 @@ export default function PhysioPlanPage() {
       {isOpus && (plan.forbiddenNow?.length ?? 0) > 0 && (
         <div className="rounded-md border-2 border-red-400 bg-red-50 p-2 text-sm text-red-950 flex flex-wrap items-center gap-2 print:hidden" dir="rtl" data-testid="plan-forbidden-now">
           <ShieldAlert className="w-4 h-4 shrink-0" />
-          <span className="min-w-0 flex-1">معاينةٌ أحدث تمنع جهازاً في هذه الخطّة: {plan.forbiddenNow!.map((f) => `${f.nameAr} — ${f.reasonAr}`).join("؛ ")}. على المعتمِد تعديلُ الخطّة.</span>
+          <span className="min-w-0 flex-1">معاينةٌ أحدث تمنع جهازاً في هذه الخطّة: {plan.forbiddenNow!.map((f) => `${f.nameAr} — ${f.reasonAr}`).join("؛ ")}. على المعتمِد تعديلُ الخطّة — وحتى ذلك لا يُعلَّم في الجلسة «نُفّذ».</span>
           {opusCanEdit && !opusEditing && <Button size="sm" variant="outline" className="border-red-300 text-red-800" onClick={() => setOpusEditing(true)} data-testid="button-forbidden-now-edit">تعديل الخطّة</Button>}
         </div>
       )}
+      {plan.parallelOpus && <ParallelOpusBanner view={plan.parallelOpus} status={plan.status} onPermit={() => setPermitOpen(true)} />}
       {isOpus && plan.newerExamSinceVersion && (
         <p className="text-xs text-sky-900 rounded-md bg-sky-50 border border-sky-200 px-2 py-1 print:hidden" dir="rtl" data-testid="plan-newer-exam">
           وُقّعت للمريض معاينةٌ أحدث من التي بُنيت عليها النسخة السارية — {opusCanEdit ? "راجِعها، وعدّل الخطّة أو اطلب من Bionic AI تعديلاً إن غيّرت شيئاً." : "يراجعها المعتمِد."}
@@ -365,7 +386,7 @@ export default function PhysioPlanPage() {
           )}
           {/*  §4.do — يبدؤها كاتبُها بنفسه على أيّ بروتوكول؛ والمشرفُ يُنبَّه ويراجعها بعدها. («إرسال للاعتماد» تقاعد من الشاشة.) */}
           {selfStart && (
-            <Button size="sm" className="gap-1 bg-emerald-600 hover:bg-emerald-700" disabled={act.isPending}
+            <Button size="sm" className="gap-1 bg-emerald-600 hover:bg-emerald-700" disabled={act.isPending || parallelBlocked}
               onClick={() => act.mutate({ path: "activate" })} data-testid="button-activate-plan">
               <CheckCircle2 className="w-4 h-4" /> بدء العلاج
             </Button>
@@ -377,7 +398,7 @@ export default function PhysioPlanPage() {
             </Button>
           )}
           {plan.canApprove && canApproveFrom(plan.status) && (
-            <Button size="sm" className="gap-1 bg-emerald-600 hover:bg-emerald-700" disabled={act.isPending}
+            <Button size="sm" className="gap-1 bg-emerald-600 hover:bg-emerald-700" disabled={act.isPending || parallelBlocked}
               onClick={() => act.mutate({ path: "approve" })} data-testid="button-approve-plan">
               <CheckCircle2 className="w-4 h-4" /> اعتماد
             </Button>
@@ -543,6 +564,23 @@ export default function PhysioPlanPage() {
       <DeletePlanDialog plan={deleteOpen ? plan : null} onClose={() => setDeleteOpen(false)} patientId={plan.patientId}
         onDeleted={() => navigate(`/patients/${plan.patientId}`)} />
       <ExecuteSessionDialog planId={execOpen ? plan.id : null} onClose={() => setExecOpen(false)} />
+      <Dialog open={permitOpen} onOpenChange={(v) => { if (!v) { setPermitOpen(false); setPermitReason(""); } }}>
+        <DialogContent dir="rtl" className="max-w-md">
+          <DialogHeader><DialogTitle>اسمح بخطّةٍ يدويةٍ موازية</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground m-0">
+            لهذا المريض خطّةُ {AI_BRAND} معتمَدة{plan.parallelOpus?.opusTitleAr ? ` («${plan.parallelOpus.opusTitleAr}»)` : ""}. بالسماح تبدأ هذه الخطّةُ وتُنفَّذ بجانبها،
+            ويبقى السببُ مكتوباً عليها يراه كلُّ مَن يفتحها، وفي سجلّ التدقيق، ويُنبَّه كاتبُها.
+          </p>
+          <Textarea rows={3} value={permitReason} onChange={(e) => setPermitReason(e.target.value)} className="bg-white"
+            placeholder={`مثال: المريضُ يأخذ جلساتِ الكتف هنا والركبةَ بخطّة ${AI_BRAND} — حالتان مختلفتان`} data-testid="input-parallel-reason" />
+          {parallelReasonError(permitReason) && permitReason.trim().length > 0 && <p className="text-[11px] text-red-700 m-0">{parallelReasonError(permitReason)}</p>}
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => { setPermitOpen(false); setPermitReason(""); }}>إلغاء</Button>
+            <Button disabled={act.isPending || Boolean(parallelReasonError(permitReason))} data-testid="button-parallel-permit-confirm"
+              onClick={() => act.mutate({ path: "parallel-permit", body: { reason: permitReason.trim() } })}>اسمح بها</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {opusCanEdit && <RequestOpusAmendDialog planId={plan.id} patientId={plan.patientId} baseVersion={plan.opusVersion!} open={amendOpen} onClose={() => setAmendOpen(false)}
         hasPendingProposal={Boolean(plan.pendingProposal)} />}
       {plan.assignment && plan.assignment.canAssign && (
@@ -881,5 +919,40 @@ function AdjunctChecklist({ options, lines, setLines, lang }: {
         </p>
       )}
     </div>
+  );
+}
+
+/**
+ * §4.hi (الثغرةُ ١) — **خطّةٌ يدوية والمريضُ له خطّةُ Bionic AI معتمَدة**: تقف («بدء العلاج» و«اعتماد» والتنفيذ) حتى تُوقَف تلك أو يسمح بها المعتمِدُ
+ * بسببٍ مكتوب — فإن سُمح بها قال الشريطُ مَن ولماذا ومتى (والسماحُ باسم الترحيل لخطّةٍ كانت تُنفَّذ يومَ القاعدة).
+ */
+export function ParallelOpusBanner({ view, status, onPermit }: { view: ParallelOpusView; status: string; onPermit?: () => void }) {
+  if (view.blocked) {
+    return (
+      <div className="rounded-md border-2 border-amber-400 bg-amber-50 p-2 text-sm text-amber-950 space-y-1.5 print:hidden" dir="rtl" data-testid="plan-parallel-blocked">
+        <div className="flex items-start gap-2">
+          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+          <span className="min-w-0 flex-1">{view.blockedText}.</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {view.opusPlanId && (
+            <Link href={`/physio/plans/${view.opusPlanId}`} className="text-xs text-amber-900 underline underline-offset-2" data-testid="link-parallel-opus">افتح خطّة {AI_BRAND}</Link>
+          )}
+          {view.canPermit && onPermit
+            ? <Button size="sm" variant="outline" className="border-amber-400 text-amber-900" onClick={onPermit} data-testid="button-parallel-permit">اسمح بخطّةٍ موازية</Button>
+            : <span className="text-[11px] text-amber-900" data-testid="text-parallel-who">
+                {/* «والمسوّدةُ…» لما لم يبدأ وحده — المعتمَدةُ الواقفةُ ليست مسوّدة. */}
+                يسمح بها المسؤولُ أو المشرفُ العام{status === "approved" ? " — وحتى ذلك لا تُنفَّذ جلساتُها." : " — والمسوّدةُ تُكتب وتُعدَّل كما هي."}
+              </span>}
+        </div>
+      </div>
+    );
+  }
+  if (!view.permit) return null;
+  const at = new Date(view.permit.at).toLocaleDateString("ar-IQ-u-nu-latn", { year: "numeric", month: "short", day: "numeric" });
+  return (
+    <p className="text-xs rounded-md border border-slate-300 bg-slate-50 px-2 py-1 text-slate-800 print:hidden" dir="rtl" data-testid="plan-parallel-permit">
+      موازيةٌ لخطّة {AI_BRAND}{view.opusPlanId ? "" : " (لم تعد نافذة)"} — سُمح بها: {view.permit.reason ?? "—"} · {view.permit.byName ?? "—"} · {at}
+    </p>
   );
 }

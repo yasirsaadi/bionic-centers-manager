@@ -20,6 +20,7 @@ import { EXERCISE_DEVICE_CODE, phaseForSession, sessionAdjuncts } from "@shared/
 import { PART_LABELS, partOfDeviceCode, type PlanPart } from "@shared/physio_plan_assignment";
 import { dayAr, timeAr, type AssignmentView } from "@/components/physio/OpusAssignment";
 import { arDigits, doseLine, mergeDose, sessionRangeLabel } from "@shared/physio_exercises";
+import { DEVICE_FORBIDDEN_FIX_TEXT, deviceForbiddenNote } from "@shared/physio_plan_guards";
 
 interface PlanDevice {
   deviceId: number; minutes: number | null; code?: string; nameAr?: string; parameters?: string | null; centreUse?: "core" | "adjunct";
@@ -38,6 +39,8 @@ interface PlanLite {
   origin?: string | null; opusVersion?: number | null; executionVersion?: number | null;
   /** §4.hc — خطّةُ Bionic AI: مَن يسجّل كلَّ جزء، وجلسةُ اليوم المفتوحة بجزءٍ ناقص. */
   assignment?: AssignmentView | null;
+  /** §4.hi (OQ-1) — أجهزةٌ في خطّة Bionic AI تمنعها معاينةٌ أحدث: لا تُعلَّم «نُفّذ» حتى تُعدَّل الخطّة (والخادمُ يردّها ٤٠٩ `device_forbidden_now`). */
+  forbiddenNow?: { deviceCode: string; nameAr: string; reasonAr: string }[];
 }
 interface PlanPhase {
   position: number; nameAr: string; sessionFrom?: number | null; sessionTo?: number | null;
@@ -93,6 +96,8 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   const [chosen, setChosen] = useState<PlanPart[]>([]);
   useEffect(() => { setChosen(recordable); }, [q.data?.id, planId, reloadKey, recordableKey, openSession?.id ?? 0]);
   const partOfLine = (d: PlanDevice): PlanPart => partOfDeviceCode(d.code);
+  //  §4.hi (OQ-1) — الجهازُ الممنوعُ الآن: مقفلٌ على «لم يُنفَّذ» وسببُه مملوءٌ من المعاينة (يُعدَّل).
+  const forbiddenOf = (d: PlanDevice) => (q.data?.origin === "opus" ? q.data.forbiddenNow ?? [] : []).find((f) => f.deviceCode === d.code) ?? null;
   const lineActive = (d: PlanDevice) => !asg || chosen.includes(partOfLine(d));
   const recordsExercises = !asg || chosen.includes("exercises");
   const holderOf = (part: PlanPart) => asg?.parts.find((x) => x.part === part)?.assignee ?? null;
@@ -129,13 +134,14 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
       const offTurn = isScheduled(d)
         ? !scheduleState(d, (q.data!.scheduleHistory?.[d.deviceId] ?? []).filter((x) => x <= today), today).due
         : d.centreUse === "adjunct" && d.deviceId !== turn;
-      return { deviceId: d.deviceId, done: !offTurn && (d.code !== DRY_NEEDLING_DEVICE_CODE || canNeedle),
-        minutes: d.minutes == null ? "" : String(d.minutes), note: "" };
+      const banned = forbiddenOf(d);
+      return { deviceId: d.deviceId, done: !banned && !offTurn && (d.code !== DRY_NEEDLING_DEVICE_CODE || canNeedle),
+        minutes: d.minutes == null ? "" : String(d.minutes), note: banned ? deviceForbiddenNote(banned.reasonAr) : "" };
     }));
     setNote(""); setDate(openSessionDate(q.data) ?? baghdadTodayYmd()); setOtherDay(false);
     setPhaseManual(false);
     setShownVersion(q.data.origin === "opus" ? q.data.executionVersion ?? null : null);
-  }, [q.data?.id, planId, reloadKey, openSession?.id ?? 0]);
+  }, [q.data?.id, planId, reloadKey, openSession?.id ?? 0, (q.data?.forbiddenNow ?? []).map((f) => f.deviceCode).join(",")]);
   //  **مرحلةُ رقم هذه الجلسة** — تُعاد حين يتحدّث عددُ الجلسات (خطّةٌ مخزَّنة ثمّ أحدث، أو جلسةٌ سجّلها زميل) ما لم يخترها المعالج.
   const sessionsSoFar = sessionsBeforeThis;
   const phasesKey = (q.data?.phases ?? []).map((p) => `${p.position}:${p.sessionFrom ?? ""}-${p.sessionTo ?? ""}:${p.exercises.map((x) => x.exerciseId).join(".")}`).join("|");
@@ -263,6 +269,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
               const l = lines[i];
               if (!l) return null;
               const needleLocked = d.code === DRY_NEEDLING_DEVICE_CODE && !canNeedle;
+              const banned = forbiddenOf(d);
               //  §4.hc — بندٌ من جزءٍ لا أسجّله: ظاهرٌ باهتٌ بمَن يسجّله، ولا يُرسَل.
               if (asg && !lineActive(d)) {
                 return (
@@ -273,11 +280,16 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
                 );
               }
               return (
-                <div key={d.deviceId} className={`rounded-md border p-2 space-y-2 ${l.done ? "bg-emerald-50/50 border-emerald-200" : "bg-white"}`} data-testid={`exec-line-${d.deviceId}`}>
+                <div key={d.deviceId} className={`rounded-md border p-2 space-y-2 ${banned ? "bg-red-50/70 border-red-300" : l.done ? "bg-emerald-50/50 border-emerald-200" : "bg-white"}`} data-testid={`exec-line-${d.deviceId}`}>
                   <label className="flex items-center gap-2 text-sm font-medium">
-                    <Checkbox checked={l.done} disabled={needleLocked} onCheckedChange={(v) => set(i, { done: v === true })} data-testid={`exec-done-${d.deviceId}`} />
+                    <Checkbox checked={l.done} disabled={needleLocked || Boolean(banned)} onCheckedChange={(v) => set(i, { done: v === true })} data-testid={`exec-done-${d.deviceId}`} />
                     {d.nameAr} <span className="text-xs text-muted-foreground">({d.minutes ?? "—"} د في الخطّة)</span>
                   </label>
+                  {banned && (
+                    <p className="text-[11px] text-red-800 m-0" data-testid={`exec-forbidden-${d.deviceId}`}>
+                      ممنوعٌ الآن — {banned.reasonAr}. لا يُعلَّم «نُفّذ»: {DEVICE_FORBIDDEN_FIX_TEXT}.
+                    </p>
+                  )}
                   {isScheduled(d) && (() => {
                     const st = stateOf(d);
                     return (
@@ -349,6 +361,10 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
               <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 bg-white"
                 placeholder="مثال: يشكو ألماً في الركبة اليسرى" data-testid="exec-note-specialist" />
             </div>
+            {/*  §4.hi — كلُّ ما أسجّله ممنوعٌ الآن: لا جلسةَ تُفتح بلا بندٍ منفّذ — يُقال لماذا الزرُّ معطَّل. */}
+            {noneDone && q.data.devices.some((d) => lineActive(d) && forbiddenOf(d)) && !(recordsExercises && phases.length > 0) && (
+              <p className="text-[11px] text-red-800 m-0" data-testid="exec-all-forbidden">لا بندَ تسجّله اليوم: ما أُسند إليك ممنوعٌ الآن حتى تُعدَّل الخطّة — لا تُفتح جلسةٌ بلا بندٍ منفّذ.</p>
+            )}
             {openSession ? (
               <p className="text-sm" data-testid="exec-date-fixed"><span className="font-medium">تاريخ الجلسة:</span> {dayAr(openSession.date)} — تُكمَل الجلسةُ بتاريخها.</p>
             ) : (

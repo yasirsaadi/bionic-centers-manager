@@ -33,7 +33,7 @@ interface HomePlan {
   patient: { id: number; name: string; code: string | null } | null;
   phases?: Phase[];
   rotation?: { sessionsSoFar: number };
-  homeSheet?: { allowed: boolean; botEnabled: boolean; telegramRecipients: number; canSend: boolean };
+  homeSheet?: { allowed: boolean; botEnabled: boolean; telegramRecipients: number; canSend: boolean; canPrint?: boolean; blockedReason?: string | null };
 }
 
 const errText = (raw: string): string => {
@@ -68,7 +68,9 @@ export default function PhysioHomeSheetPrint() {
     setPhasePos(homeSheetDefaultPhase(phases, data.rotation?.sessionsSoFar ?? 0));
   }, [data, phases, phasePos]);
   //  **الورقةُ من خطّةٍ بدأ علاجُها** (ملاحظةُ المراجعة على #623): الرابطُ المفتوح مباشرةً على مسوّدةٍ لا يُظهر ورقةً تُطبع — كالخادم في الإرسال.
-  const allowed = data?.homeSheet?.allowed === true;
+  //  §4.hi (الثغرةُ ٣) — **ولخطّة Bionic AI لحامل جزء «التمارين» والمعتمِد وحدهم** (`canPrint` من الخادم): غيرُهم لا يرى ورقةً تُطبع ولا تُرسَل.
+  const locked = data?.homeSheet?.allowed === true && data.homeSheet.canPrint === false;
+  const allowed = data?.homeSheet?.allowed === true && !locked;
   const phase: Phase | null = allowed ? phases.find((p) => p.position === phasePos) ?? null : null;
   useEffect(() => { if (phase) setPicked(homeSheetDefaultExercises(phase.exercises)); }, [phase?.id]);
   const lines: PhaseExercise[] = useMemo(
@@ -234,7 +236,7 @@ export default function PhysioHomeSheetPrint() {
       <div className="no-print sticky top-0 z-10 bg-white border-b px-3 pb-2 space-y-2" style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.5rem)" }} data-testid="hs-toolbar">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" variant="outline" className="h-9 gap-1" onClick={goBack} data-testid="button-hs-back"><ArrowRight className="w-4 h-4" /> رجوع</Button>
-          <div className="flex flex-wrap items-center gap-2">
+          {!locked && <div className="flex flex-wrap items-center gap-2">
             {phases.length > 1 && (
               <select className="h-9 rounded-md border px-2 text-sm bg-white" value={phasePos ?? ""} onChange={(ev) => setPhasePos(Number(ev.target.value))} data-testid="hs-phase-select">
                 {phases.map((p) => (
@@ -256,7 +258,7 @@ export default function PhysioHomeSheetPrint() {
                 {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} إرسال عبر تلغرام
               </Button>
             )}
-          </div>
+          </div>}
         </div>
         {sendBlocker && <p className="text-xs text-amber-800" data-testid="hs-send-blocker">{sendBlocker}</p>}
         {pickerOpen && phase && (
@@ -278,7 +280,8 @@ export default function PhysioHomeSheetPrint() {
 
       {isLoading && <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>}
       {!isLoading && (error || !data) && <p className="text-center text-sm text-red-700 py-20" data-testid="hs-missing">تعذّر تحميل الخطّة</p>}
-      {data && !allowed && <p className="text-center text-sm text-amber-800 py-20" data-testid="hs-not-started">{HOME_SHEET_NOT_STARTED}</p>}
+      {data && locked && <p className="text-center text-sm text-amber-800 py-20 px-4" data-testid="hs-locked">{data.homeSheet?.blockedReason}</p>}
+      {data && !allowed && !locked && <p className="text-center text-sm text-amber-800 py-20" data-testid="hs-not-started">{HOME_SHEET_NOT_STARTED}</p>}
       {data && allowed && phases.length === 0 && <p className="text-center text-sm text-muted-foreground py-20" data-testid="hs-no-phases">لا مراحلَ ولا تمارينَ في هذه الخطّة بعد</p>}
       {data && phase && picked && lines.length === 0 && (
         <p className="text-center text-sm text-muted-foreground py-20" data-testid="hs-none-picked">اختر تمريناً واحداً على الأقلّ من «التمارين»</p>
