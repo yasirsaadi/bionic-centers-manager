@@ -138,6 +138,8 @@ export interface LiveDeps {
   onGreeting?: () => void;
   /** ترتيبُ الشريط الجانبيّ حُفظ من جهازٍ آخر لصاحب الصفحة (§4.ed) — يُجلب ترتيبُه وحده، لا الشاشةُ كلُّها. */
   onSidebarOrder?: () => void;
+  /** وصل إشعارٌ لصاحب الصفحة أو قرأه من جهازٍ آخر (ترحيل ٢١١) — يُجلب صندوقُه وحده. */
+  onInbox?: () => void;
   storage?: { getItem(k: string): string | null; setItem(k: string, v: string): void } | null;
   tabId?: string;
   appBuild?: string;
@@ -234,6 +236,7 @@ export function startLiveUpdates(d: LiveDeps): () => void {
     es.addEventListener("changed", onChanged);
     es.addEventListener("greeting", () => { try { d.onGreeting?.(); } catch { /* زينةٌ لا شرط */ } });
     es.addEventListener("sidebar-order", () => { try { d.onSidebarOrder?.(); } catch { /* زينةٌ لا شرط */ } });
+    es.addEventListener("inbox", () => { try { d.onInbox?.(); } catch { /* زينةٌ لا شرط */ } });
     //  **وكيلُ Opus** (§4.ha): مرحلةٌ جديدة أو سؤالٌ أو خطّةٌ جاهزة لصاحب المعاينة ومَن طلبها — يُحدَّث ما يعرضه (ولو كان المصدرُ صداه).
     es.addEventListener("opus", () => requestRefresh());
     //  §4.hc — أُسند إليك جزءٌ أو سُحب، أو تغيّر طلبُ بديلٍ يخصّك ⟵ تُعاد «جلسات اليوم» وصفحةُ الخطّة والشارات.

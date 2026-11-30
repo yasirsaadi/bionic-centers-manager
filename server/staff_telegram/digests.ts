@@ -13,17 +13,15 @@ import { computeActiveReminders } from "../followups/service";
 import { enqueueStaffEvent } from "./outbox";
 import { dueList } from "../physio_plans/assessments";
 import { baghdadTodayYmd } from "@shared/visit_date";
-import { staffBotConfig } from "./config";
 
 interface Holder { userId: number; isAdmin: boolean; branches: number[] }
 
-/** مَن اختاره المسؤولُ لهذا النوع، نشطٌ ومربوط. */
+/** مَن اختاره المسؤولُ لهذا النوع، نشطٌ — **ربطَ تلغرام أم لا** (ترحيل ٢١١: الملخّصُ يصل صندوقَه داخل التطبيق، وتلغرامُ لمن ربط وحده). */
 async function holdersOf(event: string): Promise<Holder[]> {
   const r = await db.execute(sql`
     SELECT u.id, u.role, u.extra_roles, u.branch_id, u.branch_ids, u.can_write_medical_exam, u.can_work_as_expert, u.can_supervise_physio
       FROM staff_notification_prefs p
       JOIN system_users u ON u.id = p.user_id
-      JOIN staff_telegram_links l ON l.user_id = u.id
      WHERE p.event_type = ${event} AND COALESCE(u.is_active, true) = true`);
   return (r.rows as any[]).filter((u) => eligibleStaffEvents({
     role: String(u.role), extraRoles: u.extra_roles, canWriteMedicalExam: u.can_write_medical_exam, canWorkAsExpert: u.can_work_as_expert, canSupervisePhysio: u.can_supervise_physio,
@@ -184,7 +182,8 @@ async function claimToday(key: string): Promise<boolean> {
 
 async function runOnce(key: string, fn: () => Promise<number>): Promise<void> {
   try {
-    if (!staffBotConfig() || !(await claimToday(key))) return;
+    //  بلا شرط البوت (ترحيل ٢١١): الملخّصُ يصل الصندوقَ داخل التطبيق ولو لم يُضبط تلغرام.
+    if (!(await claimToday(key))) return;
     const n = await fn();
     console.log(`[staff-telegram] ${key}: ${n} message(s) queued`);
   } catch {

@@ -25,6 +25,7 @@ import { nudgeDispatcher } from "./patient_notifications/dispatcher";
 import { registerPatientCommunicationRoutes } from "./patient_contacts/routes";
 import { registerPatientTelegramWebhook } from "./patient_telegram/webhook";
 import { registerStaffTelegramRoutes } from "./staff_telegram/routes";
+import { registerStaffInboxRoutes } from "./staff_inbox/routes";
 import { registerStaffGreetingRoutes } from "./staff_greeting/routes";
 import { registerSidebarOrderRoutes } from "./sidebar_order/routes";
 import { registerWeatherRoutes } from "./weather/routes";
@@ -9425,6 +9426,8 @@ export async function registerRoutes(
   registerPatientTelegramWebhook(app);
   //  تنبيهاتُ الموظّفين — بوتٌ ثالثٌ منفصل (§4.by): ربطٌ بتذكرةٍ يصدرها المسؤول، ولوحةُ «مَن يستلم ماذا» له وحده.
   registerStaffTelegramRoutes(app, isAuthenticated);
+  //  ترحيل ٢١١ — الإشعاراتُ داخل التطبيق لصاحب الصندوق وحده.
+  registerStaffInboxRoutes(app, isAuthenticated);
   //  تحيّةُ الموظّف اليومية (§4.dp) — مرّةً كلَّ يوم، والعباراتُ للمسؤول.
   registerStaffGreetingRoutes(app, isAuthenticated);
   //  ترتيبُ الشريط الجانبيّ لكلّ حساب (§4.ed) — صاحبُه وحده يرتّب قائمتَه.

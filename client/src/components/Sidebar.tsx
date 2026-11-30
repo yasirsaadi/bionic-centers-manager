@@ -40,6 +40,7 @@ import { canApproveProtocols, canReadProtocols } from "@shared/physio_protocols"
 import { canOperateNoExam } from "@shared/pending_charge";
 import { sidebarToneOf } from "@/components/sidebar_tones";
 import { SidebarClockWeather, TopBarClockWeather } from "@/components/ClockWeather";
+import { InboxBell, InboxWatcher } from "@/components/InboxBell";
 
 
 interface BranchSettings {
@@ -603,6 +604,8 @@ export function Sidebar() {
                 : <p key={i} className="text-xs md:text-sm font-bold text-slate-700">{line}</p>
             ))}
           </div>
+          {/*  ترحيل ٢١١ — جرسُ الإشعارات على الحاسوب (وعلى الهاتف في الشريط العلويّ). */}
+          <InboxBell className="hidden md:inline-flex mr-auto" />
           {/* Close button for mobile */}
           <Button 
             variant="ghost" 
@@ -814,8 +817,11 @@ export function Sidebar() {
               <TopBarClockWeather />
             </div>
           </div>
-          {/*  الفرعُ النشط ظاهرٌ في شريط الهاتف أيضاً — ويُبدَّل منه (§4.ay). */}
-          <BranchSwitcher compact />
+          {/*  الفرعُ النشط ظاهرٌ في شريط الهاتف أيضاً — ويُبدَّل منه (§4.ay)، وبجانبه جرسُ الإشعارات (ترحيل ٢١١). */}
+          <div className="flex items-center gap-1">
+            <InboxBell />
+            <BranchSwitcher compact />
+          </div>
         </div>
       </div>
 
@@ -853,6 +859,8 @@ export function Sidebar() {
       {/* Mounted once, outside both sidebars: `sidebarContent` is rendered
           twice (mobile + desktop) and a dialog must not be. */}
       <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
+      {/*  ترحيل ٢١١ — نافذةُ الإشعار الجديد وصوتُه، مرّةً لا لكلّ جرس. */}
+      <InboxWatcher />
     </>
   );
 }

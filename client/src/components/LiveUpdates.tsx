@@ -31,6 +31,7 @@ export function LiveUpdates() {
       refresh: () => { void queryClient.invalidateQueries({ predicate: (q) => refreshesOnBroadcast(q.queryKey, q.state.status) }); },
       onGreeting: () => { void queryClient.invalidateQueries({ queryKey: [GREETING_QUERY_ROOT] }); },
       onSidebarOrder: () => { void queryClient.invalidateQueries({ queryKey: ["/api/sidebar-order"] }); },
+      onInbox: () => { void queryClient.invalidateQueries({ queryKey: ["/api/inbox"] }); },
       reload: () => window.location.reload(),
       onUpdateAvailable: (build) => {
         setNewBuild(build);

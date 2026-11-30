@@ -11,12 +11,15 @@ import { staffBotConfig } from "./config";
 import { appUrl } from "./config";
 import { sendStaffMessage } from "./client";
 import { setStaffDispatchNudge } from "./outbox";
+import { notifyUser } from "../live/updates";
 
 export const STAFF_DISPATCH_INTERVAL_MS = 60_000;
 const BATCH = 50;
 const MAX_ATTEMPTS = 5;
 
 export interface Recipient { userId: number; chatId: string }
+/** مستلِمٌ بلا شرط الربط — للصندوق داخل التطبيق (ترحيل ٢١١). */
+export interface InboxRecipient { userId: number }
 
 interface OutboxRow {
   id: number; event_type: string; branch_id: number | null; target_user_ids: number[] | null;
@@ -26,16 +29,31 @@ interface OutboxRow {
 /** المستلِمون لصفٍّ واحد — دالّةٌ منفصلة يقيسها الاختبار. */
 export async function resolveStaffRecipients(row: Pick<OutboxRow,
   "event_type" | "branch_id" | "target_user_ids" | "exclude_user_id" | "specialty">): Promise<Recipient[]> {
+  return (await resolveStaffAudience(row)).filter((r): r is Recipient => r.chatId !== null);
+}
+
+/**
+ * **مستلِمو الصندوق داخل التطبيق** (ترحيل ٢١١ — قرارُ المالك ٢٠٢٦-١١-٣٠): **القاعدةُ نفسُها** — اختيارُ المسؤول والدورُ والفرعُ والاختصاص
+ * والفاعلُ لا يُنبَّه بما فعله — **بلا شرط ربط الحساب بتلغرام**.
+ */
+export async function resolveInboxRecipients(row: Pick<OutboxRow,
+  "event_type" | "branch_id" | "target_user_ids" | "exclude_user_id" | "specialty">): Promise<InboxRecipient[]> {
+  return (await resolveStaffAudience(row)).map((r) => ({ userId: r.userId }));
+}
+
+/** الجمهورُ الواحد للقناتين — `chatId` حين ربط حسابَه بتلغرام وإلّا `null`. */
+async function resolveStaffAudience(row: Pick<OutboxRow,
+  "event_type" | "branch_id" | "target_user_ids" | "exclude_user_id" | "specialty">): Promise<{ userId: number; chatId: string | null }[]> {
   const def = staffEventDef(row.event_type);
   if (!def) return [];
   const r = await db.execute(sql`
     SELECT u.id, u.role, u.extra_roles, u.branch_id, u.branch_ids, u.can_write_medical_exam, u.can_work_as_expert, u.can_supervise_physio, u.medical_specialties, l.chat_id
       FROM staff_notification_prefs p
       JOIN system_users u ON u.id = p.user_id
-      JOIN staff_telegram_links l ON l.user_id = u.id
+      LEFT JOIN staff_telegram_links l ON l.user_id = u.id
      WHERE p.event_type = ${row.event_type}
        AND COALESCE(u.is_active, true) = true`);
-  const out: Recipient[] = [];
+  const out: { userId: number; chatId: string | null }[] = [];
   for (const u of r.rows as any[]) {
     const id = Number(u.id);
     //  **ودورُه يحقّ له النوعَ اليوم** — اختيارٌ قديمٌ قبل تغيّر الدور لا يُرسَل.
@@ -56,7 +74,7 @@ export async function resolveStaffRecipients(row: Pick<OutboxRow,
       const specs = Array.isArray(u.medical_specialties) ? u.medical_specialties.map(String) : [];
       if (!specs.includes(row.specialty)) continue;
     }
-    out.push({ userId: id, chatId: String(u.chat_id) });
+    out.push({ userId: id, chatId: u.chat_id == null ? null : String(u.chat_id) });
   }
   return out;
 }
@@ -103,17 +121,75 @@ export async function dispatchStaffOnce(): Promise<number> {
   return handled;
 }
 
+/**
+ * **التسليمُ للصناديق داخل التطبيق** (ترحيل ٢١١) — دورةٌ واحدة: تحجز ما لم يُسلَّم (`inbox_at IS NULL`) حجزاً ذرّيّاً، وتكتب صفّاً لكلّ مستلِم
+ * (`ON CONFLICT DO NOTHING` — فالإعادةُ لا تكرّر)، وتختم الصفَّ، ثمّ **بعد الالتزام** تُشير لصفحات كلّ مستلِم (`inbox`) فيظهر الجرسُ خلال ثوانٍ.
+ * **ولا تحتاج البوت** — تعمل ولو لم يُضبط تلغرام. لا ترمي. تُرجع عدد صفوف الصادر المعالَجة.
+ */
+export async function deliverInboxOnce(): Promise<number> {
+  let handled = 0;
+  const notify = new Set<number>();
+  try {
+    await db.transaction(async (tx) => {
+      const claimed = await tx.execute(sql`
+        SELECT id, event_type, branch_id, target_user_ids, exclude_user_id, specialty, text, link_path, created_at
+          FROM staff_notification_outbox
+         WHERE inbox_at IS NULL
+         ORDER BY id
+         LIMIT ${BATCH}
+         FOR UPDATE SKIP LOCKED`);
+      for (const row of claimed.rows as any[]) {
+        //  **صفٌّ يفشل لا يُسقط الدفعة** (مراجعةُ التحقّق): نقطةُ حفظٍ لكلّ صفّ — الفاشلُ يُرجَع وحده ويبقى بلا ختمٍ للدورة التالية.
+        const added: number[] = [];
+        await tx.execute(sql`SAVEPOINT inbox_row`);
+        try {
+          const recipients = await resolveInboxRecipients(row as OutboxRow);
+          for (const rc of recipients) {
+            const ins = await tx.execute(sql`
+              INSERT INTO staff_inbox (user_id, outbox_id, event_type, text, link_path, created_at)
+              VALUES (${rc.userId}, ${row.id}, ${row.event_type}, ${row.text}, ${row.link_path ?? null}, ${row.created_at ?? sql`now()`})
+              ON CONFLICT (outbox_id, user_id) WHERE outbox_id IS NOT NULL DO NOTHING
+              RETURNING id`);
+            if (ins.rows.length) added.push(rc.userId);
+          }
+          await tx.execute(sql`UPDATE staff_notification_outbox SET inbox_at = NOW() WHERE id = ${row.id}`);
+          await tx.execute(sql`RELEASE SAVEPOINT inbox_row`);
+          for (const u of added) notify.add(u);
+          handled++;
+        } catch (err) {
+          await tx.execute(sql`ROLLBACK TO SAVEPOINT inbox_row`);
+          console.error(`[staff-inbox] row ${row.id} (${row.event_type}) failed: ${err instanceof Error ? err.message : "unknown"}`);
+        }
+      }
+    });
+  } catch {
+    console.error("[staff-inbox] delivery cycle failed");
+    return 0;
+  }
+  for (const uid of Array.from(notify)) notifyUser(uid, "inbox");
+  return handled;
+}
+
 let timer: NodeJS.Timeout | null = null;
 let running = false;
+/**
+ * **القناتان على التوالي لا معاً** (مراجعةُ التحقّق): كلتاهما تحجز صفوفَ الصادر `FOR UPDATE SKIP LOCKED`، فمعاً كانت إحداهما تتخطّى صفّاً
+ * حجزته الأخرى وتنتظر دورةَ الدقيقة — والصندوقُ أبطأ ما يكون حين تلغرامُ بطيء. فالصندوقُ أوّلاً (قاعدةٌ وحدها، معاملةٌ قصيرة) ثمّ تلغرام.
+ */
+export async function runStaffDeliveryOnce(): Promise<void> {
+  await deliverInboxOnce();
+  if (staffBotConfig()) await dispatchStaffOnce();
+}
 function runGuarded(): void {
   if (running) return;
   running = true;
-  void dispatchStaffOnce().finally(() => { running = false; });
+  void runStaffDeliveryOnce().finally(() => { running = false; });
 }
 
+/** الدورةُ والكبسة — **تعمل بلا بوت** للصناديق داخل التطبيق، وتلغرامُ يُرسَل حين يُضبط البوت وحده. */
 export function startStaffDispatcher(): void {
   setStaffDispatchNudge(runGuarded);
-  if (timer || !staffBotConfig()) return;
+  if (timer) return;
   timer = setInterval(runGuarded, STAFF_DISPATCH_INTERVAL_MS);
   timer.unref?.();
 }
