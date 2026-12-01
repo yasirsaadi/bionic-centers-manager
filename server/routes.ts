@@ -2725,7 +2725,10 @@ export async function registerRoutes(
         return { ...clinical, visitCount: caseVisits.length };
       }
       if (!canViewPayments) {
-        return { ...c, visitCount: caseVisits.length };
+        //  مراجعةُ Codex على #816 — **علامةٌ بلا مبلغ** (`hasBalance`) لمن يسجّل الدفعات ولا يرى المدفوعات: نافذةُ الدفعة تسأل بها عن قسم الجهاز الذي عليه دين
+        //  (`owesOn`) — بلا `paid` ولا `remaining`.
+        const owed = (c.cost || 0) - payments.filter((p: any) => paymentCountsOnCase(p, c.id)).reduce((s: number, p: any) => s + (p.amount || 0), 0);
+        return { ...c, visitCount: caseVisits.length, hasBalance: owed > 0 };
       }
       //  **قاعدةُ البطاقة** (`paymentCountsOnCase` — §4.hh): ما يشير إليه `case_id` وحده؛ و«بلا قسم» خارجَ كلّ بطاقة يقوله `unattributedPaid`.
       const casePayments = payments.filter((p: any) => paymentCountsOnCase(p, c.id));

@@ -28,6 +28,7 @@ import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
 import {
   answerFollowUps, coreFieldsFor, examAskableFields, examCautionInputsMissing, examGateInputsMissing, examGroupConfirmed, examMustAskBeforePlan,
   examV2SummaryAr, GATE_INPUTS, HIGH_INTENSITY_PROTOCOLS, isNotRecordedReason, redFlagQuestionsOfExam, UNKNOWN_ONSET_REASON, V3_REQUIRED_CORE, type V2Value,
+  onsetTextConflict, textStatesOnset,
 } from "@shared/physio_exam_v2";
 import { otherGroupTextConflicts, textSafetyHitsOf } from "@shared/physio_exam_text_safety";
 import { readFileSync } from "fs";
@@ -189,6 +190,27 @@ async function main() {
         (() => { const p = parseExamV2(v3({ vteHistory: "dvt", vteClearance: "no", vteClearanceDate: "2026-11-01" }), { today: TODAY, diagnosis: "ألم" }); return p.ok ? p.value.core.vteClearanceDate : "x"; })(),
         (() => { const p = parseExamV2(v3({ vteHistory: "none", vteClearance: "yes" }), { today: TODAY, diagnosis: "ألم" }); return p.ok ? p.value.core.vteClearance : "x"; })()],
       [true, false, false, false, true, null, null]);
+    //  تقريرُ وكيل المتصفّح الأخير (قرارُ المالك ٢٠٢٦-١٢-٠١): «هل نقصُ الإحساس داخل منطقة العلاج؟».
+    const sensV = (sensation: string, core: Record<string, any> = {}, rev = 4) => {
+      const p = parseExamV2({ ...minimalExamV3({ core: { group: "lumbar", side: "right", ...core }, module: { condition: "nonspecific" } }), sensation, sensationRegions: sensation === "intact" ? null : "L5 الساق اليمنى", sheetRev: rev },
+        { today: TODAY, diagnosis: "ألم" });
+      if (!p.ok) throw new Error(p.error);
+      return p.value;
+    };
+    const heat = (a: any) => ["hot_pack", "tecar", "ultrasound", "shockwaves"].filter((d) => fd(a).includes(d));
+    same("ح.١ **نقصُ الإحساس «خارج منطقة العلاج» لا يمنع الحرارة** — و«داخلها» وبلا جواب يمنعان، والمعدومُ داخلَها يمنع التحفيز",
+      [heat(sensV("impaired", { sensationInArea: "no" })), heat(sensV("impaired", { sensationInArea: "yes" })).length, heat(sensV("impaired")).length,
+        fd(sensV("absent", { sensationInArea: "yes" })).includes("electro"), fd(sensV("absent", { sensationInArea: "no" })).includes("electro")],
+      [[], 4, 4, true, false]);
+    same("ح.٢ **السؤالُ إلزاميٌّ مع الإحساس الناقص في الإصدار ٤ وحده** — ولا يُطلب مع السليم ولا في الإصدار ٣، ويُمحى مع السليم، ولا يسأل عنه Bionic AI",
+      [sensV("impaired").sheetRev, examV2Missing(sensV("impaired"), "ألم").includes("core.sensationInArea"), examV2Missing(sensV("intact"), "ألم").includes("core.sensationInArea"),
+        examV2Missing(sensV("impaired", {}, 3), "ألم").includes("core.sensationInArea"), sensV("intact", { sensationInArea: "no" }).core.sensationInArea ?? null,
+        isNeverAskable("core.sensationInArea")],
+      [4, true, false, false, null, true]);
+    const sensPre = examPrecautions(sensV("impaired", { sensationInArea: "no" }));
+    same("ح.٣ **وسطرُ احتياطٍ بموضعه** لكلّ خطّة — ولا سطرَ داخلَ المنطقة",
+      [sensPre.map((x) => [x.key, x.deviceCode]), sensPre[0]?.ar.includes("L5 الساق اليمنى"), examPrecautions(sensV("impaired", { sensationInArea: "yes" })).length],
+      [[["sensation_outside", null]], true, 0]);
     const vtePre = examPrecautions(v3({ vteHistory: "pe", vteClearance: "yes", vteClearanceDate: "2026-11-01" }));
     same("م.٢٨د **وبالإذن سطرُ احتياطٍ على الضغط** بالإذن وتاريخه وعلاماتِ التوقّف — ولا سطرَ بلا إذن",
       [vtePre.map((x) => [x.key, x.deviceCode]), vtePre[0]?.ar.includes("2026-11-01"), vtePre[0]?.ar.includes("انصمامٌ رئويّ"), vtePre[0]?.en.includes("written clearance"),
@@ -261,7 +283,7 @@ async function main() {
     same("ق.٢ **الخادمُ يختم الإصدارَ الحاليّ في التوقيع وفي التنقيح من الاستمارة** (فتلزم الخاناتُ الجديدة)، والتنقيحُ بلا استمارةٍ يُبقيها كاملة",
       [!signNew.ok && signNew.missing, reviseKeep.ok, !reviseForm.ok && reviseForm.missing,
         (prepareAssessmentForCreate("physiotherapy", { assessment: { ...minimalExamV3({ core: { group: "lumbar", side: "right" }, module: { condition: "nonspecific" } }), sheetRev: undefined }, diagnosis: "ألم" }) as any).value?.sheetRev],
-      [["core.skinLocation", "core.skinSite", "core.vteHistory"], true, ["core.skinLocation", "core.skinSite", "core.vteHistory"], 3]);
+      [["core.skinLocation", "core.skinSite", "core.vteHistory"], true, ["core.skinLocation", "core.skinSite", "core.vteHistory"], 4]);
   }
   same("م.٩ الصرعُ غيرُ المضبوط ⟵ التحفيز، والمضبوطُ لا", [fd(completeExamV2({ core: { epilepsy: "uncontrolled" } })), fd(completeExamV2({ core: { epilepsy: "controlled" } }))], [["electro"], []]);
   const ms = completeExamV2({ core: { group: "neuro_adult" }, module: { condition: "ms", edss: 4.5, heatSensitive: "yes" } });
@@ -417,6 +439,36 @@ async function main() {
     [examCautionInputsMissing(minimalExamV3({ core: { diabetes: "no", fasting: "no" } }), { deviceCodes: ["needle"] }),
       examCautionInputsMissing(minimalExamV3({ core: { diabetes: "no", fasting: "no" } }), { protocolCode: "stroke-chronic-adult" })],
     [["core.immunosuppressed"], ["core.betaBlocker", "core.atrialFibrillation", "core.weightKg"]]);
+  // ── قرارُ المالك ٢٠٢٦-١٢-٠١ — «بدايةُ الأعراض» غير معروف والتشخيصُ يذكر مدّة ⟵ يسأل عنها Bionic AI (`onsetTextConflict`)
+  {
+    const unk = minimalExamV3({ core: { onsetKind: "unknown", onsetDate: null, diabetes: "no", fasting: "no" } });
+    const pos = ["ألم أسفل الظهر منذ ٦ أشهر", "ألم منذ شهرين", "يعاني من 3 سنوات", "قبل اسبوعين بدأ الألم", "لمدة ثلاث سنوات", "منذ الولادة",
+      "low back pain for 6 months", "since 2 weeks", "pain started 6 months ago", "2-year history"];
+    const neg = ["عمره 40 سنة", "ألم 6/10", "3 جلسات أسبوعياً", "مريض عمره ٦٠ عاماً", "45 years old", "pain 6 out of 10", "منذ العملية", "", null];
+    same("ع.١ **النصُّ يذكر مدّة** بالعربية والإنكليزية وبالأرقام العربية — كلُّها", pos.filter((t) => !textStatesOnset(t)), []);
+    same("ع.٢ **ولا يُحسب رقمٌ بلا وحدة ولا العمرُ ولا الشدّة**", neg.filter((t) => textStatesOnset(t)), []);
+    same("ع.٣ **التناقضُ**: «غير معروف» والنصُّ يذكر مدّة ⟵ نعم؛ وبتاريخ ⟵ لا؛ وبلا مدّةٍ في النصّ ⟵ لا؛ والثانيةُ ⟵ لا",
+      [onsetTextConflict(unk, ["ألم منذ ٦ أشهر"]), onsetTextConflict(unk, [null, "low back pain for 6 months"]),
+        onsetTextConflict(minimalExamV3({ core: { diabetes: "no", fasting: "no" } }), ["ألم منذ ٦ أشهر"]), onsetTextConflict(unk, ["ألم أسفل الظهر"]),
+        onsetTextConflict(completeExamV2({ core: { onsetKind: "unknown", onsetDate: null } }), ["ألم منذ ٦ أشهر"])], [true, true, false, false, false]);
+    const confirmed: PhysioExamV2 = { ...unk, fieldSources: { "core.onsetKind": { by: 1, byName: "x", jobId: 1, round: 1, version: 2, at: "2026-12-01T00:00:00Z" } } };
+    same("ع.٤ **وما أكّده الفاحصُ بجواب** (`fieldSources[\"core.onsetKind\"]`) لا يُسأل ثانيةً", onsetTextConflict(confirmed, ["ألم منذ ٦ أشهر"]), false);
+    same("ع.٥ **ما يُسأل قبل الخطّة**: بداية الأعراض مع التناقض وحده — وبلا نصوصٍ كما كانت",
+      [examMustAskBeforePlan(unk, ["ألم منذ ٦ أشهر"]).includes("core.onsetKind"), examMustAskBeforePlan(unk, ["ألم أسفل الظهر"]).includes("core.onsetKind"),
+        examMustAskBeforePlan(unk).includes("core.onsetKind"), JSON.stringify(examMustAskBeforePlan(unk)) === JSON.stringify(examMustAskBeforePlan(unk, ["ألم أسفل الظهر"])),
+        examMustAskBeforePlan(confirmed, ["ألم منذ ٦ أشهر"]).includes("core.onsetKind")], [true, false, false, true, false]);
+    const askK = (a: unknown, t?: string[]) => examAskableFields(a, t).map((f) => f.key);
+    const onsetF = examAskableFields(unk, ["ألم منذ ٦ أشهر"]).find((f) => f.key === "core.onsetKind");
+    same("ع.٦ **ما يجوز السؤالُ عنه**: بداية الأعراض وتاريخُها مع التناقض وحده (بخياراتها)، وبلا نصوصٍ كما كانت، وبقيّةُ ورقة السلامة لا",
+      [askK(unk, ["ألم منذ ٦ أشهر"]).filter((k) => k.startsWith("core.onset")), askK(unk, ["ألم أسفل الظهر"]).filter((k) => k.startsWith("core.onset")),
+        JSON.stringify(askK(unk)) === JSON.stringify(askK(unk, ["ألم أسفل الظهر"])), onsetF?.options?.map((o) => o.code) ?? null,
+        askK(unk, ["ألم منذ ٦ أشهر"]).some((k) => k === "core.sex" || k === "core.metalInField" || k === "core.vteHistory"), isNeverAskable("core.onsetKind")],
+      [["core.onsetKind", "core.onsetDate"], [], true, ["date", "congenital", "unknown"], false, true]);
+    same("ع.٧ **«بتاريخ» جواباً يفرض تاريخَه في الجواب نفسِه**، و«منذ الولادة» لا",
+      [answerFollowUps(unk, minimalExamV3({ core: { onsetKind: "date", onsetDate: null, diabetes: "no", fasting: "no" } }), ["core.onsetKind"]).includes("core.onsetDate"),
+        answerFollowUps(unk, minimalExamV3({ core: { onsetKind: "congenital", onsetDate: null, diabetes: "no", fasting: "no" } }), ["core.onsetKind"]).includes("core.onsetDate")],
+      [true, false]);
+  }
   same("ث.١٩ وكلُّ بروتوكولٍ في قائمة الشدّة العالية موجودٌ في المجموعات",
     HIGH_INTENSITY_PROTOCOLS.filter((c) => !V2_MODULES.some((m) => m.protocols.includes(c))), []);
   same("ث.٢٠ «غير ذلك» تؤكّد المجموعةَ في الثالثة وحدها، والمجموعةُ بلا حالةٍ غيرُ مؤكَّدة",

@@ -6,7 +6,7 @@ import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
 import {
-  anyAssessmentEnglishText, conditionOf, examAskableFields, examCautionInputsMissing, examGateInputsMissing, examGroupConfirmed, examMustAskBeforePlan,
+  anyAssessmentEnglishText, conditionOf, examAskableFields, onsetTextConflict, examCautionInputsMissing, examGateInputsMissing, examGroupConfirmed, examMustAskBeforePlan,
   examRuleset, examV2Acuity, forbiddenDevices, isExamV2, moduleOf, type PhysioExamV2,
 } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
@@ -251,6 +251,11 @@ export function textSafetyHits(a: unknown, texts: (string | null | undefined)[])
   return textSafetyHitsOf(a, texts).map((h) => ({ key: h.key, term: h.term, acknowledged: h.acknowledged }));
 }
 /** النصوصُ التي تُفحص: المعاينةُ وأجوبةُ الأسئلة النصّية. */
+/** نصوصُ المعاينة التي يُقرأ منها وقتُ البداية (`onsetTextConflict`): التشخيصُ والشكوى الرئيسية. */
+export const examOnsetTexts = (exam: Pick<ExamRow, "diagnosis" | "chiefComplaint">): (string | null)[] => [exam.diagnosis, exam.chiefComplaint];
+/** هل أجاب الفاحصُ عن «بداية الأعراض» في جولةٍ من هذه الوظيفة؟ — فلا تُسأل ثانيةً (الجوابُ «غير معروف» تأكيد). */
+export const onsetAnsweredInQa = (qa: readonly QaRound[]): boolean =>
+  qa.some((r) => (r.answers ?? []).some((x) => Boolean(x.fields) && Object.prototype.hasOwnProperty.call(x.fields, "core.onsetKind")));
 export const examSafetyTexts = (exam: Pick<ExamRow, "diagnosis" | "chiefComplaint" | "clinicalFindings" | "notes">, qa: readonly QaRound[] = []): (string | null)[] =>
   [exam.diagnosis, exam.chiefComplaint, exam.clinicalFindings, exam.notes, ...qa.flatMap((r) => (r.answers ?? []).map((x) => x.answer ?? null))];
 
@@ -320,8 +325,11 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
   const history = await patientHistory(ex, job.patientId, exam.id, ids, today);
   const examText = redactAuthoredText(anyAssessmentEnglishText(a, { today }) ?? "", ids);
   const v3 = isExamV2(a) && examRuleset(a) === "v3";
-  const askableFields = v3 ? examAskableFields(a) : [];
-  const mustAsk = v3 && !revision ? examMustAskBeforePlan(a) : [];
+  //  قرارُ المالك ٢٠٢٦-١٢-٠١ — «بدايةُ الأعراض» غير معروف والتشخيصُ أو الشكوى يذكر مدّة ⟵ يسأل عنها Bionic AI (`onsetTextConflict`)،
+  //  ما لم يُجِب عنها الفاحصُ في جولةٍ من هذه الوظيفة (المسوّدةُ لا `fieldSources` فيها: «غير معروف» تُبقيه الاستمارةُ تأكيداً يُنهي السؤال).
+  const onsetTexts = onsetAnsweredInQa(job.qa) ? null : examOnsetTexts(exam);
+  const askableFields = v3 ? examAskableFields(a, onsetTexts ?? undefined) : [];
+  const mustAsk = v3 && !revision ? examMustAskBeforePlan(a, onsetTexts ?? undefined) : [];
   const earlier = !revision && v3 && !onDraft ? await earlierAnswersOfExam(ex, exam.id, job.id ?? null, a, ids) : [];
   const payload: Record<string, unknown> = {
     task: revision ? REVISION_TASK_LINE : onDraft
@@ -339,6 +347,8 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
       ...(v3 ? {
         ruleset: "v3", groupConfirmed: examGroupConfirmed(a), gateInputsMissing: examGateInputsMissing(a), cautionInputsMissing: examCautionInputsMissing(a),
         askableFields, textSafetyHits: textSafetyHits(a, examSafetyTexts(exam, job.qa)),
+        //  «بدايةُ الأعراض» غير معروف والنصُّ يذكر مدّة — يُسأل عنها (`core.onsetKind` · `core.onsetDate`)، ولا يُكتب للفاحص شيءٌ في الخطّة.
+        ...(onsetTexts && onsetTextConflict(a, onsetTexts) ? { onsetTextConflict: true } : {}),
         //  «غير معروف / لم يُقَس» — قالها الفاحص: لا تُسأل ثانيةً، وتُعامَل بأسوأ قيمها، وتُذكر نقصاً في الخطّة (`assumptions`).
         unknownFields: Array.from(examUnknownSet(a)),
         mandatoryPrecautions: examPrecautions(a).map((x) => ({ deviceCode: x.deviceCode, en: x.en })),

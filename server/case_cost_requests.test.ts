@@ -416,6 +416,9 @@ async function main() {
       [nv.status, nv.body?.request ?? null, await reqCount(cD), await caseCost(cD)], [403, null, 0, 310000]);
     const cardNv = await card(pidD, cD, S.recvNv);
     same("ز٣ب. وبطاقتُه بلا مدفوعٍ ولا متبقٍّ كما كانت", [cardNv?.cost, "paid" in (cardNv ?? {}), "remaining" in (cardNv ?? {})], [310000, false, false]);
+    //  مراجعةُ Codex على #816 — علامةُ الدين بلا مبلغ لمن لا يرى المدفوعات (نافذةُ الدفعة تسأل بها عن قسم الجهاز).
+    const paidD = Number((await q(`SELECT COALESCE(sum(amount), 0) AS s FROM payments WHERE case_id = $1`, [cD]))[0].s);
+    same("ز٣ج. **وعليها `hasBalance` وحدها** (دينٌ أم لا) — بقاعدة البطاقة", [cardNv?.hasBalance, typeof cardNv?.hasBalance], [310000 - paidD > 0, "boolean"]);
 
     const pidSrc = await mkPatient("ز دمج مصدر", 100000);
     const cSrc = await mkCase(pidSrc, 100000);

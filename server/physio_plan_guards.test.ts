@@ -174,6 +174,25 @@ async function main() {
       [r5b.status, r5b.json?.code ?? null, it5b.map((r) => [r.code, r.done, r.day])], [200, null, [["electro", true, yesterday], ["laser", true, yesterday]]]);
     const r5c = await run(OA, S[T1], { parts: ["devices"], items: items({ electro: { done: true }, laser: { done: true } }), planVersion: await execV(OA), date: today });
     same("F.5c **وفي يوم التوقيع نفسِه** يبقى ٤٠٩ `device_forbidden_now` (الحدُّ شاملٌ ليوم المعاينة)", [r5c.status, r5c.json?.code], [409, DEVICE_FORBIDDEN_NOW_CODE]);
+    {
+      //  مراجعةُ Codex على #816 — **المعاينةُ النافذة يومَ الجلسة**: المانعةُ صارت قبل ثلاثة أيّام، ووُقّعت اليوم معاينةٌ أحدث بلا مانع —
+      //  فجلسةٌ قبل يومين (بين المعاينتين) تُحكم بالأقدم المانعة: ٤٠٩؛ لا «بلا معاينة» لأنّها قبل الأحدث.
+      const c = await pool.connect();
+      try { await c.query("BEGIN"); await c.query("SET LOCAL session_replication_role = replica");
+        await c.query(`UPDATE medical_exams SET signed_at = now() - interval '3 days' WHERE id = $1`, [examA]); await c.query("COMMIT"); }
+      catch (e) { await c.query("ROLLBACK"); throw e; } finally { c.release(); }
+      const examB = Number((await q(`INSERT INTO medical_exams (patient_id, case_id, case_type, branch_id, doctor_id, doctor_name, diagnosis, prescription, assessment, signed_at)
+          SELECT $1, pc.id, 'physiotherapy', $2, $3, 'مصطفى', 'ألم أسفل الظهر', '{}'::jsonb, $4::jsonb, now() FROM patient_cases pc
+           WHERE pc.patient_id = $1 AND pc.case_type = 'physiotherapy' RETURNING id`, [PA, B1, SPEC, JSON.stringify(completeExamV2({ core: { implants: ["none"] } }))]))[0].id);
+      const twoAgo = new Date(Date.parse(`${today}T00:00:00Z`) - 2 * 86400000).toISOString().slice(0, 10);
+      const r5d = await run(OA, S[T1], { parts: ["devices"], items: items({ electro: { done: true }, laser: { done: true } }), planVersion: await execV(OA), date: twoAgo });
+      const rToday = await run(OA, S[T1], { parts: ["devices"], items: items({ electro: { done: true }, laser: { done: true } }), planVersion: await execV(OA), date: today });
+      same("F.5d **جلسةٌ بين معاينةٍ أقدم مانعة وأحدثَ بلا مانع ⟵ ٤٠٩** (الأقدمُ نافذةٌ يومَها)، واليومُ تحت الأحدث يمرّ",
+        [r5d.status, r5d.json?.code, rToday.status], [409, DEVICE_FORBIDDEN_NOW_CODE, 200]);
+      if (rToday.json?.id) await q(`UPDATE physio_plan_sessions SET cancelled_at = now() WHERE id = $1`, [rToday.json.id]);
+      await q(`INSERT INTO medical_exam_cancellations (exam_id, patient_id, branch_id, cancelled_by, cancelled_by_name, reason) VALUES ($1, $2, $3, $4, 'سليم', 'اختبار')`,
+        [examB, PA, B1, SUP]);
+    }
     await q(`INSERT INTO medical_exam_cancellations (exam_id, patient_id, branch_id, cancelled_by, cancelled_by_name, reason) VALUES ($1, $2, $3, $4, 'سليم', 'وُقّعت خطأً')`,
       [examA, PA, B1, SUP]);
     const r6 = await run(OA, S[T1], { parts: ["devices"], items: items({ electro: { done: true }, laser: { done: true } }), planVersion: await execV(OA), date: today });

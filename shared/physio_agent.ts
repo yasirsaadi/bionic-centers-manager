@@ -273,7 +273,8 @@ export function parseQuestions(input: unknown, opts: { askable?: ReadonlySet<str
     const question: AgentQuestion = { id, textAr, whyEn: str(q.why_en, 300), affects: affects as QuestionAffects };
     if (affects === "exam_field" && examFields.length) {
       for (const k of examFields) {
-        if (isNeverAskable(k)) errors.push(`Question ${id}: ${k} is never asked — safety-sheet items, sex, age and red flags are recorded by the examiner; a contradiction goes to report_new_finding.`);
+        //  قرارُ المالك ٢٠٢٦-١٢-٠١ — خانةُ ورقة السلامة تُسأل حين وضعها السياقُ في `askable` وحده (تناقضُ «بداية الأعراض» والنصّ — `onsetTextConflict`).
+        if (isNeverAskable(k) && !opts.askable?.has(k)) errors.push(`Question ${id}: ${k} is never asked — safety-sheet items, sex, age and red flags are recorded by the examiner; a contradiction goes to report_new_finding.`);
         else if (!opts.askable || !opts.askable.has(k)) errors.push(`Question ${id}: ${k} is not in exam.askableFields (unknown, or already recorded in the exam).`);
       }
       question.examFields = examFields;
@@ -535,7 +536,37 @@ export function parseSubmittedPlan(input: unknown, amend: AmendLock | null = nul
     assumptions: arr(o.assumptions).map((a) => str(a, D)).filter(Boolean).slice(0, 30),
     sources,
   };
+  //  قرارُ المالك ٢٠٢٦-١٢-٠١ — **لا نصَّ في الخطّة يخاطب الفاحص**: الخطّةُ تُعتمد وتُطبع للمعالجين، وسطرُ «يُرجى من الفاحص … قبل التوقيع» يبقى فيها.
+  //  يُردّ إلى الكاتب (لا يُحذف صامتاً): يسأل بدله أو يكتبه افتراضاً محايداً.
+  for (const hit of examinerAddressedTexts(value)) {
+    errors.push(`${hit.path} addresses the examiner ("${hit.text.slice(0, 120)}"). Plan texts are approved and printed for the therapists: never ask the examiner for anything or mention signing. `
+      + "If an exam fact is missing or contradicts the free text, ask it with ask_questions (affects = \"exam_field\"); otherwise state it as a neutral fact in assumptions (\"UNKNOWN: …\").");
+  }
   return errors.length ? { ok: false, errors } : { ok: true, value };
+}
+
+/** تطبيعُ النصّ لفحص المخاطبة: بلا تشكيل، والألفاتُ ألفٌ واحدة، والحروفُ الصغيرة. */
+const addrNorm = (s: string) => s.replace(/[\u0640\u064B-\u065F\u0670]/g, "").replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").toLowerCase();
+/** «الفاحص» كلمةً (وبحروف الجرّ قبلها) — ومعها طلبٌ أو التوقيع. */
+export const EXAMINER_AR = new RegExp("(?<![\\p{L}])(?:و|ف)?(?:ل|لل|ب|من\\s+)?(?:ال)?فاحص(?:ه)?(?![\\p{L}])", "u");
+export const EXAMINER_REQUEST_AR = new RegExp("قبل\\s+التوقيع|(?<![\\p{L}])(?:يرجي|الرجاء|رجاء|نرجو|ادخل|ادخال|يجب\\s+علي|ينبغي\\s+علي|علي\\s+(?:ال)?فاحص|(?:ا|ي|ن)طلب\\s+من|يستكمل|استكمل|يصحح|صحح)(?![\\p{L}])", "u");
+export const EXAMINER_EN = /\bexaminers?\b/i;
+export const EXAMINER_REQUEST_EN = /\bbefore\s+sign|\bplease\b|\bkindly\b|\b(?:must|should|needs?\s+to|is\s+asked\s+to|to)\s+(?:enter|record|add|provide|correct|confirm|complete|fill|update|document)\b|\benter\b/i;
+/** نصٌّ يخاطب الفاحصَ أو يطلب منه شيئاً قبل التوقيع. */
+export function addressesExaminer(text: string): boolean {
+  const t = addrNorm(text);
+  return (EXAMINER_AR.test(t) && EXAMINER_REQUEST_AR.test(t)) || (EXAMINER_EN.test(t) && EXAMINER_REQUEST_EN.test(t));
+}
+/** **نصوصُ الخطّة التي تخاطب الفاحص** — كلُّ نصٍّ فيها (بلا المصادر)، بمساره. */
+export function examinerAddressedTexts(plan: SubmittedPlan): { path: string; text: string }[] {
+  const out: { path: string; text: string }[] = [];
+  const walk = (v: unknown, path: string) => {
+    if (typeof v === "string") { if (addressesExaminer(v)) out.push({ path, text: v }); return; }
+    if (Array.isArray(v)) { v.forEach((x, i) => walk(x, `${path}[${i}]`)); return; }
+    if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!(path === "plan" && k === "sources")) walk(x, `${path}.${k}`);
+  };
+  walk(plan, "plan");
+  return out;
 }
 
 // ══ المراجعة والتدقيق والرفض والاكتشاف ══════════════════════════════════════════════════════════════════

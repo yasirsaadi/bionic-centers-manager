@@ -28,7 +28,7 @@ const coreField = (k: string) => CORE.find((f) => f.key === k)!;
 
 /** **ورقةُ السلامة** بمعناها — ثلاثُ مجموعاتٍ صغيرة، وكلُّ مفتاحٍ فيها من `V3_REQUIRED_CORE` (والإحساسُ من الأولى). */
 const SAFETY_CARDS: { id: string; title: string; keys: string[] }[] = [
-  { id: "patient", title: "المريض والحالة", keys: ["sex", "ageYears", "onsetKind", "onsetDate", "surgery", "surgeryDate", "irritability", "sensation", "canReportHeat"] },
+  { id: "patient", title: "المريض والحالة", keys: ["sex", "ageYears", "onsetKind", "onsetDate", "surgery", "surgeryDate", "irritability", "sensation", "sensationInArea", "canReportHeat"] },
   { id: "devices", title: "الأجهزة المزروعة والمعدن والأدوية", keys: ["implants", "implantsOther", "metalInField", "metalTypes", "pregnant", "anticoagulant", "steroidInjection", "steroidInjectionDate"] },
   { id: "body", title: "الجلد والعظم والأمراض", keys: ["skin", "skinLocation", "skinSite", "cancer", "cancerInField", "boneHealth", "epilepsy", "vteHistory", "vteDate", "vteClearance", "vteClearanceDate"] },
 ];
