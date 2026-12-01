@@ -139,6 +139,33 @@ export function executionItemsError(p: {
   return null;
 }
 
+// ══ «يومُ الموجات الصادمة لا يُعطى أيُّ جهازٍ حراريّ» (قرارُ سليم ٢٠٢٦-١٢-٠١، الخيارُ أ — §4.hr) ═══════════════════════════════
+//
+// الجهازُ الحراريّ: التيكار والكمادات الحارة والشمع والأشعة تحت الحمراء — قائمةُ «لا يستطيع أن يقول حارّ» نفسُها في المعاينة.
+// والأمواجُ فوق الصوتية ليست منها (تُعطى نبضيّةً بلا حرارة). فإذا عُلّمت الموجاتُ «نُفّذ» في الجلسة — أو نُفّذت للمريض في جلسةٍ أخرى من اليوم نفسِه —
+// **تُلغى علامةُ الأجهزة الحرارية تلقائياً ولا تُعلَّم**، وتُحفظ «ليس دورَها» بلا سبب (كالمساعد الذي ليس دورَه) — فلا تدخل «لم يُنفَّذ» ولا الانحرافات.
+
+export const SHOCKWAVE_DEVICE_CODE = "shockwaves";
+export const HEAT_DEVICE_CODES: readonly string[] = ["tecar", "hot_pack", "wax", "infrared"];
+export const SHOCKWAVE_DAY_HEAT_NOTE = "يومُ الموجات الصادمة — لا جهازَ حراريّ";
+export const HEAT_ON_SHOCKWAVE_DAY = "heat_on_shockwave_day";
+export const HEAT_ON_SHOCKWAVE_DAY_ERROR = "يومُ الموجات الصادمة لا يُعطى فيه أيُّ جهازٍ حراريّ (تيكار · كمادات حارة · شمع · أشعة تحت حمراء) — أزِل علامةَ «نُفّذ» عنه";
+export const isHeatDevice = (code: string | null | undefined): boolean => HEAT_DEVICE_CODES.includes(String(code ?? ""));
+
+/**
+ * **البنودُ الحرارية المحجوبة في هذه الجلسة** ⟵ معرّفاتُ أجهزتها، أو `[]` حين لا موجاتٍ صادمةَ نُفّذت اليوم.
+ * `shockwaveEarlierToday`: نُفّذت الموجاتُ للمريض في جلسةٍ أخرى (غير ملغاة) بتاريخ هذه الجلسة.
+ */
+export function heatOffOnShockwaveDay(
+  lines: readonly { deviceId: number | string; code: string | null }[],
+  items: readonly { deviceId: number; done: boolean }[],
+  shockwaveEarlierToday = false,
+): number[] {
+  const codeOf = (id: number) => lines.find((l) => Number(l.deviceId) === Number(id))?.code;
+  const today = shockwaveEarlierToday || items.some((i) => i.done && codeOf(i.deviceId) === SHOCKWAVE_DEVICE_CODE);
+  return today ? lines.filter((l) => isHeatDevice(l.code)).map((l) => Number(l.deviceId)) : [];
+}
+
 // ══ تعليمُ كلّ تمرينٍ في الجلسة (ترحيل ١٣٤ — «الطلب الثاني»، §4.dr) ═══════════════════════════════════════════════════════
 //
 // قرارُ المالك (§4.cx): «ضع شيئاً عالمياً وستاندرد» — تمارينُ مرحلة الخطّة الحالية في «إنهاء الجلسة»، **كلُّها «نُفّذ» افتراضاً، ويُلغى ما لم يُنفَّذ بسبب**.

@@ -781,6 +781,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
         canDryNeedle: l.s.permissions?.canDryNeedle === true, visitCustomDate: sessionDate === today ? null : sessionDate,
         exercises, phasePosition, phaseManual: req.body?.phaseManual === true,
         parts, sessionId, mayBackdate: mayBackdateVisits(l.s), explicitDate: typeof req.body?.date === "string" ? req.body.date : null,
+        confirmSameDay: req.body?.confirmSameDay === true,
       });
       const attached = "attached" in r && r.attached === true;
       if (attached) {
@@ -797,6 +798,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       const partsDone = "parts" in r ? (r as any).parts as PlanPart[] : null;
       await audit(req, l.s, { entityId: l.row.id, action: "execute", branchId: l.row.branchId,
         newValues: { sessionId: r.session.id, sessionDate: r.session.sessionDate, visitId: r.visit.id, countsWritten: r.writeCounts, items, noteToSpecialist: note,
+          ...(req.body?.confirmSameDay === true && !attached ? { confirmedSameDay: true } : {}),
           ...(exercises ? { phasePosition: r.session.phasePosition, phaseManual: req.body?.phaseManual === true, exercises } : {}),
           ...(partsDone ? { parts: partsDone, attached } : {}) } });
       res.json({ ...r.session, visitId: r.visit.id, ...(partsDone ? { parts: partsDone, attached } : {}) });

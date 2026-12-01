@@ -21,7 +21,8 @@ import { LINES, REFS, sql as MIGRATION_SQL } from "./migrations/131_physio_shock
 import {
   addDaysYmd, missingDeviceSettings, normalizeSchedule, scheduleOffNote, scheduleState,
 } from "@shared/physio_device_settings";
-import { sessionAdjuncts } from "@shared/physio_plans";
+import { heatOffOnShockwaveDay, HEAT_ON_SHOCKWAVE_DAY, SHOCKWAVE_DAY_HEAT_NOTE, sessionAdjuncts } from "@shared/physio_plans";
+import { KNEE_PARAMS, MARK_AR, RADIAL_PRESSURE, sql as MIGRATION_214 } from "./migrations/214_physio_shockwave_centre_settings";
 import { baghdadTodayYmd } from "@shared/visit_date";
 
 let failures = 0;
@@ -93,6 +94,15 @@ async function main() {
     sessionAdjuncts([{ deviceId: 1, centreUse: "core", displayOrder: 0 }, { deviceId: 2, centreUse: "adjunct", displayOrder: 1, everyDays: 7 },
       { deviceId: 3, centreUse: "adjunct", displayOrder: 2 }, { deviceId: 4, centreUse: "adjunct", displayOrder: 3 }], 0),
     { turnDeviceId: 3, offTurnDeviceIds: [4] });
+
+  //  §4.hr — قرارُ سليم: يومَ الموجات الصادمة لا جهازَ حراريّ.
+  const HL = [{ deviceId: 1, code: "shockwaves" }, { deviceId: 2, code: "tecar" }, { deviceId: 3, code: "hot_pack" }, { deviceId: 4, code: "ultrasound" },
+    { deviceId: 5, code: "electro" }, { deviceId: 6, code: "wax" }, { deviceId: 7, code: "infrared" }];
+  same("ق.٨ **يومَ الموجات الصادمة تُحجب الأجهزةُ الحرارية الأربعة** (تيكار · كمادات حارة · شمع · أشعة تحت حمراء) — لا الأمواجُ فوق الصوتية ولا الكهربائيّ؛ "
+    + "وبلا موجاتٍ لا شيء، وموجاتٌ في جلسةٍ أخرى اليومَ تحجبها",
+    [heatOffOnShockwaveDay(HL, [{ deviceId: 1, done: true }, { deviceId: 2, done: true }]), heatOffOnShockwaveDay(HL, [{ deviceId: 1, done: false }, { deviceId: 2, done: true }]),
+      heatOffOnShockwaveDay(HL, [{ deviceId: 2, done: true }], true), heatOffOnShockwaveDay([{ deviceId: 4, code: "ultrasound" }], [{ deviceId: 4, done: true }], true)],
+    [[2, 3, 6, 7], [], [2, 3, 6, 7], []]);
 
   // ══ أ. الترحيل على القاعدة ══
   console.log("\n── أ. ترحيل ١٣١ ──");
@@ -266,7 +276,8 @@ async function main() {
     const itemOf = async (sid: number, code: string) => (Number.isInteger(sid) ? (await q(`SELECT i.done, i.off_turn, i.note FROM physio_plan_session_items i
         JOIN devices d ON d.id = i.device_id WHERE i.session_id = $1 AND d.code = $2`, [sid, code])).rows[0] : undefined);
     const sid = (r: any) => Number(r.json?.session?.id ?? r.json?.id);
-    const e1 = await run(D, ["exercise", "shockwaves", "tecar"]);
+    //  §4.hr — يومَ الموجات الصادمة لا تيكار (قرارُ سليم): التيكارُ يُترك بلا سبب في أيّامها.
+    const e1 = await run(D, ["exercise", "shockwaves"]);
     const e2 = await run(addDaysYmd(D, 1), ["exercise", "tecar"]);
     const i2 = await itemOf(sid(e2), "shockwaves");
     same("ب.١٢ **اليومُ التالي: لم يحن موعدُها** — تُترك بلا سبب، وتُكتب «لم يحن» بتاريخ التالي",
@@ -276,15 +287,73 @@ async function main() {
       [g2?.rotation?.turnDeviceId, g2?.scheduleHistory?.[dev.shockwaves]], [dev.tecar, [D]]);
     const e3 = await run(addDaysYmd(D, 7), ["exercise", "tecar"]);
     same("ب.١٤ **وبعد سبعة أيّام حان** — تركُها بلا سبب يُردّ كأيّ بندٍ مطلوب", [e3.status, /سبب/.test(e3.json?.error ?? "")], [400, true]);
-    const e4 = await run(addDaysYmd(D, 7), ["exercise", "shockwaves", "tecar"]);
-    const e5 = await run(addDaysYmd(D, 14), ["exercise", "shockwaves", "tecar"]);
-    const e6 = await run(addDaysYmd(D, 21), ["exercise", "shockwaves", "tecar"]);
+    console.log("\n── ج. يومُ الموجات الصادمة بلا جهازٍ حراريّ (§4.hr) ──");
+    const h1 = await run(addDaysYmd(D, 7), ["exercise", "shockwaves", "tecar"]);
+    same("ج.١ **التيكارُ مع الموجات الصادمة في الجلسة نفسِها يُردّ** — برمزه ورسالةٍ تسمّي الأجهزةَ الحرارية، ولا جلسةَ تُكتب",
+      [h1.status, h1.json?.code, /حراريّ/.test(h1.json?.error ?? "") && /تيكار/.test(h1.json?.error ?? ""),
+        Number((await q(`SELECT count(*)::int AS n FROM physio_plan_sessions WHERE plan_id = $1 AND session_date = $2`, [plan, addDaysYmd(D, 7)])).rows[0].n)],
+      [400, HEAT_ON_SHOCKWAVE_DAY, true, 0]);
+    const e4 = await run(addDaysYmd(D, 7), ["exercise", "shockwaves"]);
+    const i4 = await itemOf(sid(e4), "tecar");
+    const v4 = (await q(`SELECT notes FROM visits WHERE id = $1`, [Number(e4.json?.visitId) || 0])).rows[0];
+    same("ج.٢ **والتيكارُ بلا علامةٍ ولا سبب يمرّ** — يُحفظ «ليس دورَه» بملاحظة يوم الموجات، ولا تقول الزيارةُ «لم يُنفَّذ»",
+      [e4.status, i4?.done, i4?.off_turn, i4?.note, /لم يُنفَّذ/.test(v4?.notes ?? "")], [200, false, true, SHOCKWAVE_DAY_HEAT_NOTE, false]);
+    const h3 = await run(addDaysYmd(D, 7), ["exercise", "tecar"]);
+    const h4 = await run(addDaysYmd(D, 7), ["exercise"]);
+    const i4b = await itemOf(sid(h4), "tecar");
+    const g4 = (await call("GET", `/api/physio/plans/${plan}`, S.admin)).json;
+    same("ج.٣ **وجلسةٌ ثانية في اليوم نفسِه بعد الموجات** — التيكارُ فيها يُردّ أيضاً، وبلا علامةٍ يمرّ بملاحظته؛ وأيّامُ الموجات في الخطّة لشاشة التنفيذ",
+      [h3.status, h3.json?.code, h4.status, i4b?.off_turn, i4b?.note, (g4?.shockwaveDays ?? []).includes(addDaysYmd(D, 7))],
+      [400, HEAT_ON_SHOCKWAVE_DAY, 200, true, SHOCKWAVE_DAY_HEAT_NOTE, true]);
+    const e5 = await run(addDaysYmd(D, 14), ["exercise", "shockwaves"]);
+    const e6 = await run(addDaysYmd(D, 21), ["exercise", "shockwaves"]);
     const e7 = await run(addDaysYmd(D, 28), ["exercise", "tecar"]);
     const i7 = await itemOf(sid(e7), "shockwaves");
     same("ب.١٥ **وحين يكتمل عددُها (٤) لا تُطلب** — تُترك بلا سبب، وتُكتب «اكتمل عددُه»",
       [e4.status, e5.status, e6.status, e7.status, i7?.off_turn, i7?.note], [200, 200, 200, 200, true, "موعدٌ دوريّ — اكتمل عددُه (4)"]);
     const visit = (await q(`SELECT notes FROM visits WHERE patient_id = $1 AND deleted_at IS NULL ORDER BY id DESC LIMIT 1`, [pt])).rows[0];
     check(!/لم يُنفَّذ/.test(visit?.notes ?? ""), "ب.١٦ **وزيارةُ الجلسة لا تقول «لم يُنفَّذ» عن موعدٍ لم يحن أو اكتمل**", visit?.notes);
+
+    // ══ د. ترحيل ٢١٤ — إعداداتُ المشرف للموجات الصادمة (§4.hr) ══
+    console.log("\n── د. ترحيل ٢١٤ ──");
+    const sortKeys = (o: any) => Object.fromEntries(Object.entries(o ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+    const kneeLine = async () => (await q(`SELECT pd.params, pd.every_days, pd.times, pd.parameters, pd.note FROM physio_protocol_devices pd
+        JOIN devices d ON d.id = pd.device_id WHERE pd.protocol_id = $1 AND d.code = 'shockwaves'`, [kneeId])).rows[0];
+    const audits214 = async () => (await q(`SELECT entity_id, old_values FROM audit_log WHERE user_name = 'ترحيل ٢١٤' ORDER BY id`)).rows;
+    //  كما على الإنتاج: سليم كتب نصَّه وإعداداتِه بيده، والركبةُ معتمَدة (ب.٧)؛ والشعاعيُّ في التهاب الفقار بضغطٍ رقميّ، والمركّزُ في التكلّسيّ.
+    await q(`UPDATE physio_protocol_devices pd SET parameters = 'نصُّ سليم' FROM devices d WHERE pd.device_id = d.id AND d.code = 'shockwaves' AND pd.protocol_id = $1`, [kneeId]);
+    await q(`UPDATE physio_protocol_devices pd SET params = params || '{"pressureBar":"2.5"}'::jsonb FROM devices d, physio_protocols p
+              WHERE pd.device_id = d.id AND pd.protocol_id = p.id AND d.code = 'shockwaves' AND p.code = 'axial-spa-adult'`);
+    const calc0 = (await q(`SELECT pd.params FROM physio_protocol_devices pd JOIN devices d ON d.id = pd.device_id JOIN physio_protocols p ON p.id = pd.protocol_id
+        WHERE d.code = 'shockwaves' AND p.code = 'calcific-shoulder-adult'`)).rows[0]?.params;
+    const before = (await audits214()).length;
+    const k0line = await kneeLine();
+    await q(MIGRATION_214);
+    const k1line = await kneeLine();
+    const kp = (await call("GET", `/api/physio/protocols/${kneeId}`, S.sup)).json;
+    same("د.١ **الركبةُ بإعدادات المشرف كلِّها**: شعاعيّ أو مركّز، أعلى ما يتحمّله المريض، 0.35، أعلى تردّد، 2500، الشعاعيّ 10 والمركّز 6 — كلَّ 5 أيّامٍ على الأقلّ و10 مرّات",
+      [sortKeys(k1line?.params), k1line?.every_days, k1line?.times], [sortKeys({ ...k0line?.params, ...KNEE_PARAMS }), 5, 10]);
+    same("د.٢ **وتبقى معتمَدةً بلا مانع** — والنصُّ الذي كتبه سليم باقٍ تحت فقرة المشرف، والملاحظةُ تقول 5–10 أيّام",
+      [kp?.status, kp?.settingsBlockers, (k1line?.parameters ?? "").startsWith(MARK_AR), (k1line?.parameters ?? "").endsWith("نصُّ سليم"), /5–10 أيّام/.test(k1line?.note ?? "")],
+      ["approved", [], true, true, true]);
+    const a214 = (await audits214()).slice(before);
+    const axial = (await q(`SELECT pd.params FROM physio_protocol_devices pd JOIN devices d ON d.id = pd.device_id JOIN physio_protocols p ON p.id = pd.protocol_id
+        WHERE d.code = 'shockwaves' AND p.code = 'axial-spa-adult'`)).rows[0]?.params;
+    const calc1 = (await q(`SELECT pd.params FROM physio_protocol_devices pd JOIN devices d ON d.id = pd.device_id JOIN physio_protocols p ON p.id = pd.protocol_id
+        WHERE d.code = 'shockwaves' AND p.code = 'calcific-shoulder-adult'`)).rows[0]?.params;
+    same("د.٣ **والشعاعيُّ في كلّ بروتوكول بأعلى ما يتحمّله المريض** (التهابُ الفقار كان 2.5 بار)، **والمركّزُ لا يُمسّ** — وسطرُ تدقيقٍ لكلّ تغيير بالقديم كاملاً",
+      [axial?.pressureBar, axial?.mode, JSON.stringify(calc1) === JSON.stringify(calc0), a214.length, a214.some((r) => Number(r.entity_id) === kneeId && /نصُّ سليم/.test(r.old_values ?? ""))],
+      [RADIAL_PRESSURE, "Radial", true, 2, true]);
+    await q(MIGRATION_214);
+    same("د.٤ **والإعادةُ لا تغيّر شيئاً ولا تكتب سطرَ تدقيقٍ ثانياً** — ولا تكرّر فقرةَ المشرف",
+      [(await audits214()).length - before, ((await kneeLine())?.parameters ?? "").split(MARK_AR).length - 1], [2, 1]);
+    //  وسطرٌ تغيّرت إعداداتُه بعد الترحيل (نبضاتٌ أقلّ) يعود بإعادته — والفقرةُ لا تتكرّر فوق نصٍّ فيه الفقرة.
+    await q(`UPDATE physio_protocol_devices pd SET params = params || '{"impulses":"1500"}'::jsonb FROM devices d
+              WHERE pd.device_id = d.id AND d.code = 'shockwaves' AND pd.protocol_id = $1`, [kneeId]);
+    await q(MIGRATION_214);
+    const k5 = await kneeLine();
+    same("د.٥ **وإعداداتٌ غُيّرت بعده تعود بإعادته** بسطر تدقيق، **والفقرةُ مرّةً واحدة**",
+      [k5?.params?.impulses, (await audits214()).length - before, (k5?.parameters ?? "").split(MARK_AR).length - 1], ["2500", 3, 1]);
   } finally {
     await cleanup();
     httpServer.close();

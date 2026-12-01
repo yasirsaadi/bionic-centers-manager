@@ -52,7 +52,7 @@ export const BTL_MODELS: readonly BtlModel[] = [
     ],
     crossRules: [{ id: "rswt_pressure_frequency", whenKey: "pressure_bar", whenAbove: 5.0, limitKey: "frequency_hz", max: 10,
       textEn: "At 5.1–6.0 bar the maximum frequency is 10 Hz", textAr: "فوق 5 بار (5.1–6) لا يتجاوز التردّدُ 10 هرتز", source: RSWT }],
-    noteEn: "Start at a lower intensity and increase after patient tolerance (manual).",
+    noteEn: "Centre rule (supervisor, 2026-12-01): pressure is always the highest the patient tolerates, in every protocol — raise it to tolerance (the manual: start lower and increase after tolerance); do not write a pressure number.",
   },
   {
     id: "fswt", deviceCode: "shockwaves", variant: "focused", nameEn: "BTL-6000 FSWT — focused (electromagnetic)", nameAr: "موجات صادمة مركّزة BTL-6000 FSWT",

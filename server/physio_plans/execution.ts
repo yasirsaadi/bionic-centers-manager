@@ -13,6 +13,7 @@ import {
 } from "@shared/schema";
 import {
   countsFromExecution, EXERCISE_DEVICE_CODE, exerciseDeviceError, exerciseItemsError, executionItemsError, phaseForSession, PHASE_MOVED, sessionAdjuncts, sessionTreatmentType,
+  HEAT_ON_SHOCKWAVE_DAY, HEAT_ON_SHOCKWAVE_DAY_ERROR, heatOffOnShockwaveDay, isHeatDevice, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE,
   type ExecutionItemInput, type ExerciseItemInput,
 } from "@shared/physio_plans";
 import { ADJUNCT_OFF_TURN_NOTE, DRY_NEEDLING_DEVICE_CODE } from "@shared/physio_protocols";
@@ -22,7 +23,9 @@ import { isScheduled, scheduleOffNote, scheduleState } from "@shared/physio_devi
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
 import { assertNotParallelTx, PlanError, scheduledDoneDates, type Actor } from "./store";
 import { AI_BRAND } from "@shared/ai_brand";
-import { checkVisitDate } from "@shared/visit_date";
+import { baghdadTodayYmd, checkVisitDate } from "@shared/visit_date";
+import { SAME_DAY_SAME_TYPE, sameDaySameTypeText } from "@shared/same_day_session";
+import { findSameDaySession } from "../visits/same_day";
 import { partOfDeviceCode, PART_LABELS, PLAN_PARTS, type PlanPart } from "@shared/physio_plan_assignment";
 import { partsOfPlanTx, verdictsFor } from "./assignment";
 import { DEVICE_FORBIDDEN_NOW_CODE, deviceForbiddenNowText, forbiddenDoneItems } from "@shared/physio_plan_guards";
@@ -159,6 +162,31 @@ export async function hasApprovedPlan(patientId: number): Promise<boolean> {
 /** **«إنهاء الجلسة»** — كلُّ شيءٍ في معاملةٍ واحدة. */
 const arDigitsOf = (n: number) => digitText(n);
 
+/**
+ * §4.hr — قرارُ سليم (الخيار أ): **يومَ الموجات الصادمة لا يُعطى أيُّ جهازٍ حراريّ**. الموجاتُ معلَّمةٌ «نُفّذ» في هذه البنود، أو نُفّذت للمريض في جلسةٍ
+ * أخرى غير ملغاة بتاريخ هذه الجلسة ⟵ الحراريُّ المعلَّم يُردّ (٤٠٠ `heat_on_shockwave_day`)، وغيرُ المعلَّم يُحفظ «ليس دورَه» بملاحظته بلا سببٍ يُطلب.
+ */
+async function heatOffTx(tx: any, lines: readonly { deviceId: number | string; code: string | null }[], items: readonly ExecutionItemInput[],
+  patientId: number, day: string, excludeSessionId: number | null, offNotes: Map<number, string>): Promise<void> {
+  if (!lines.some((l) => isHeatDevice(l.code))) return;
+  const earlier = rowsOf(await tx.execute(sql`SELECT 1 FROM physio_plan_session_items i
+      JOIN physio_plan_sessions s ON s.id = i.session_id JOIN devices d ON d.id = i.device_id
+     WHERE s.patient_id = ${patientId} AND s.session_date = ${day}::date AND s.cancelled_at IS NULL AND i.done
+       AND d.code = ${SHOCKWAVE_DEVICE_CODE} AND s.id <> ${excludeSessionId ?? 0} LIMIT 1`)).length > 0;
+  const heatOff = heatOffOnShockwaveDay(lines, items, earlier);
+  if (items.some((i) => i.done && heatOff.includes(i.deviceId))) throw new PlanError(400, HEAT_ON_SHOCKWAVE_DAY_ERROR, HEAT_ON_SHOCKWAVE_DAY);
+  for (const id of heatOff) if (!offNotes.has(id)) offNotes.set(id, SHOCKWAVE_DAY_HEAT_NOTE);
+}
+
+/** §4.hr — جلسةٌ من النوع نفسِه للمريض في يومها ولم يؤكّد المعالج ⟵ ٤٠٩ بالجلسة الموجودة، ولا يُكتب شيء (داخل المعاملة). */
+async function assertSameDayConfirmedTx(tx: any, patientId: number, treatmentType: string | null, day: string, confirmed: boolean | undefined) {
+  if (confirmed === true) return;
+  const existing = await findSameDaySession(tx, { patientId, treatmentType, day });
+  if (existing) {
+    throw new PlanError(409, sameDaySameTypeText(existing.treatmentType, day, baghdadTodayYmd()), SAME_DAY_SAME_TYPE, { existing, day });
+  }
+}
+
 export async function executeSession(p: {
   planId: number; items: ExecutionItemInput[]; noteToSpecialist: string | null; sessionDate: string; shift: "morning" | "evening";
   actor: Actor; canDryNeedle: boolean; visitCustomDate: string | null;
@@ -173,6 +201,8 @@ export async function executeSession(p: {
   planVersion?: number | null;
   /** §4.hc — خطّةُ Bionic AI وحدها: الأجزاءُ التي يسجّلها السائلُ الآن، والجلسةُ التي يُكملها (جزءُ زميله سُجّل)، وتاريخُ الجسم كما أُرسل. */
   parts?: PlanPart[] | null; sessionId?: number | null; mayBackdate?: boolean; explicitDate?: string | null;
+  /** §4.hr — أكّد المعالجُ جلسةً ثانيةً من النوع نفسِه للمريض في يومها (وإلّا ٤٠٩ `same_day_same_type`). */
+  confirmSameDay?: boolean;
 }) {
   return db.transaction(async (tx) => {
     //  §4.hb D9 — خطّةُ Opus اعتُمدت قبل نظام النسخ (`opus_version` فارغ): نسخُها المحسوبة تُكتب الآن قبل أن تُختم الجلسة — فلا تُختم بالنسخة ١ وهي
@@ -216,6 +246,8 @@ export async function executeSession(p: {
       const st = scheduleState(l, history[Number(l.deviceId)] ?? [], p.sessionDate);
       if (!st.due) offNotes.set(Number(l.deviceId), scheduleOffNote(st));
     }
+    //  §4.hr — **يومُ الموجات الصادمة بلا جهازٍ حراريّ** (قرارُ سليم): يُردّ ما عُلّم منها، وتُحفظ «ليس دورَها» بلا سبب.
+    await heatOffTx(tx, planLines, p.items, plan.patientId, p.sessionDate, null, offNotes);
     const offTurnDeviceIds = [...adjunctOff, ...Array.from(offNotes.keys())];
     const offTurn = new Set(offTurnDeviceIds);
     const err = executionItemsError({
@@ -277,9 +309,11 @@ export async function executeSession(p: {
       caseCost: physioCase ? Number(physioCase.cost ?? 0) : Number(buyer?.totalCost ?? 0),
       paymentSessions: buyerPays,
     }).byType;
+    const treatmentType = sessionTreatmentType(doneCodes, bought);
+    await assertSameDayConfirmedTx(tx, plan.patientId, treatmentType, p.sessionDate, p.confirmSameDay);
     const visit = await storage.createVisit({
       patientId: plan.patientId, branchId: plan.branchId, caseId: physioCase?.id ?? null,
-      treatmentType: sessionTreatmentType(doneCodes, bought),
+      treatmentType,
       details: `جلسة من الخطة: ${plan.titleAr}`,
       notes: [doneText ? `نُفّذ: ${doneText}` : "", skipped ? `لم يُنفَّذ: ${skipped}` : "",
         skippedExercises ? `لم يُنفَّذ من التمارين: ${skippedExercises}` : ""].filter(Boolean).join(" — ") || null,
@@ -455,6 +489,8 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
     const st = scheduleState(l, history[Number(l.deviceId)] ?? [], sessionDate);
     if (!st.due) offNotes.set(Number(l.deviceId), scheduleOffNote(st));
   }
+  //  §4.hr — **يومُ الموجات الصادمة بلا جهازٍ حراريّ**: الموجاتُ والأجهزةُ الحرارية كلُّها في جزء «الأجهزة»، فيُفحص بنودُ هذا التسجيل.
+  await heatOffTx(tx, myLines, p.items, plan.patientId, sessionDate, session ? Number(session.id) : null, offNotes);
   const offTurnDeviceIds = [...adjunctOff, ...Array.from(offNotes.keys())];
   const offTurn = new Set(offTurnDeviceIds);
   //  **بنودُ الأجزاء المسجَّلة بأعيانها** — لا جهازَ من جزء زميله ولا ناقص.
@@ -516,6 +552,8 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
     const exNames: VisitExercise[] = exercises.map((x) => ({ nameAr: phaseLinks.find((l) => Number(l.exerciseId) === x.exerciseId)?.nameAr ?? `#${x.exerciseId}`, done: x.done,
       note: x.note, order: phaseLinks.findIndex((l) => Number(l.exerciseId) === x.exerciseId) }));
     const f = visitFieldsOf(visitItems, exNames, bought);
+    //  §4.hr — الجلسةُ تُفتح هنا وحدها (الإكمالُ بـ`sessionId` على الزيارة نفسِها لا يُنبَّه عليه).
+    await assertSameDayConfirmedTx(tx, plan.patientId, f.treatmentType, sessionDate, p.confirmSameDay);
     visit = await storage.createVisit({
       patientId: plan.patientId, branchId: plan.branchId, caseId, treatmentType: f.treatmentType, details: `جلسة من الخطة: ${plan.titleAr}`, notes: f.notes,
       shift: p.shift, createdBy: p.actor.userId, customDate: p.visitCustomDate,

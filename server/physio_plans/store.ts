@@ -142,6 +142,15 @@ export async function scheduledDoneDates(ex: any, planId: number, deviceIds: num
   return out;
 }
 
+/** §4.hr — أيّامُ تنفيذ الموجات الصادمة للمريض (جلساتٌ غير ملغاة، آخرُ تسعين يوماً) — لشاشة التنفيذ تحجب بها الحراريَّ في يومٍ منها. */
+export async function shockwaveDaysOf(patientId: number): Promise<string[]> {
+  const rows = (((await db.execute(sql`SELECT DISTINCT s.session_date::text AS d FROM physio_plan_session_items i
+      JOIN physio_plan_sessions s ON s.id = i.session_id JOIN devices dv ON dv.id = i.device_id
+     WHERE s.patient_id = ${patientId} AND s.cancelled_at IS NULL AND i.done AND dv.code = 'shockwaves'
+       AND s.session_date >= (now() AT TIME ZONE 'Asia/Baghdad')::date - 90`)) as any).rows ?? []) as { d: string }[];
+  return rows.map((r) => String(r.d).slice(0, 10)).sort();
+}
+
 /** الخطّةُ كاملة: أجهزتُها بأسمائها وتوفّرِها في فرع الخطّة، ومنفّذوها، وبروتوكولُها وحالتُه، والمريضُ والفرع. */
 export async function getPlan(id: number) {
   const plan = await getPlanRow(id);
@@ -175,6 +184,8 @@ export async function getPlan(id: number) {
     rotation: { sessionsSoFar: Number(sessionsSoFar), turnDeviceId: rotation.turnDeviceId },
     //  §4.dn — **أيّامُ تنفيذ كلّ بندٍ دوريّ** في جلسات الخطّة غير الملغاة: منها تحسب شاشةُ التنفيذ هل حان موعدُه بتاريخ الجلسة (`scheduleState`).
     scheduleHistory: await scheduledDoneDates(db, id, lines.filter((l) => isScheduled(l)).map((l) => Number(l.deviceId))),
+    //  §4.hr — **أيّامُ الموجات الصادمة للمريض** (في أيّ خطّة، جلساتٌ غير ملغاة، آخرُ تسعين يوماً): يومٌ منها لا تُعلَّم فيه الأجهزةُ الحرارية.
+    shockwaveDays: await shockwaveDaysOf(plan.patientId),
     assignees,
     //  ترحيل ١٢٣ (§4.dd) — نسخةُ المريض من مراحل البروتوكول وتمارينها، والأجهزةُ المساعدة التي يقترحها بروتوكولُها (يختار منها الأخصائيّ).
     phases: await getPlanPhases(id),

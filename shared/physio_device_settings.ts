@@ -155,3 +155,10 @@ export function settingLabel(code: string | null | undefined, key: string, lang:
   const l = (DEVICE_PARAM_LABELS as Record<string, { ar: string; en: string }>)[key];
   return l ? (lang === "en" ? l.en : l.ar) : key;
 }
+
+/**
+ * §4.hr — **قاعدةُ المركز في الموجات الصادمة** (قرارُ المشرف ٢٠٢٦-١٢-٠١): الشعاعيّ بأعلى شدّةٍ يتحمّلها المريض في كلّ البروتوكولات، والتردّدُ أعلى ما يسمح به
+ * الجهاز عند تلك الشدّة؛ وبين الجلستين ٥–١٠ أيّام بحسب زوال أعراض السابقة؛ ويومَها لا جهازَ حراريّ. تظهر على كلّ سطر موجاتٍ صادمة عند التنفيذ.
+ */
+export const SHOCKWAVE_CENTRE_RULE_AR = "الشعاعيّ بأعلى شدّةٍ يتحمّلها المريض، والتردّدُ أعلى ما يسمح به الجهاز عند تلك الشدّة. وبين الجلستين 5–10 أيّام بحسب زوال ألم الجلسة السابقة وحرارتها وتورّمها. ولا جهازَ حراريّ في يومها.";
+export const SHOCKWAVE_CENTRE_RULE_EN = "Centre rule (supervisor, 2026-12-01): radial shockwave pressure is always the highest the patient tolerates, in every protocol, at the highest frequency the device allows at that pressure; 5–10 days between sessions depending on how the previous session's pain, heat and swelling settled; no heat device on a shockwave day.";

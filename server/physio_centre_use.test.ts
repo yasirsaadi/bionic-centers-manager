@@ -230,7 +230,8 @@ async function main() {
     const planDevs: any[] = g.devices;
     const items = (doneIds: number[], notes: Record<number, string> = {}) => planDevs.map((d) => ({
       deviceId: d.deviceId, done: doneIds.includes(d.deviceId), minutes: doneIds.includes(d.deviceId) ? d.minutes : null, note: notes[d.deviceId] ?? null }));
-    const exec = (body: any) => call("POST", `/api/physio/plans/${plan}/sessions`, S.tech, { ...body, date: undefined });
+    //  §4.hr — the suite records several same-type sessions per day; the same-day warning is tested in physio-execution/visit-date-rule
+    const exec = (body: any) => call("POST", `/api/physio/plans/${plan}/sessions`, S.tech, { ...body, date: undefined, confirmSameDay: true });
     const s1 = await exec({ items: items([dev.exercise, dev.tecar]) });
     const it1 = (await q(`SELECT d.code, i.done, i.off_turn, i.note FROM physio_plan_session_items i JOIN devices d ON d.id = i.device_id
         WHERE i.session_id = $1`, [s1.json?.session?.id ?? s1.json?.id])).rows;
