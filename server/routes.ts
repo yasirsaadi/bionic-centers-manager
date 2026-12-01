@@ -123,8 +123,8 @@ import {
 } from "./new_service/store";
 import { newServiceDiscountRef } from "@shared/discount";
 import { baghdadTodayYmd, checkVisitDate, mayBackdateVisits } from "@shared/visit_date";
-import { SAME_DAY_SAME_TYPE, sameDaySameTypeText } from "@shared/same_day_session";
-import { findSameDaySession } from "./visits/same_day";
+import { isSameDaySessionType, SAME_DAY_SAME_TYPE, sameDaySameTypeText } from "@shared/same_day_session";
+import { findSameDaySession, lockSameDayTx } from "./visits/same_day";
 import {
   checkRequiredPatientData, checkAmputationSite, isAdministrativeOnlyPatch,
 } from "@shared/patient_required";
@@ -4604,15 +4604,25 @@ export async function registerRoutes(
 
     //  §4.hr — **جلسةٌ ثانية من النوع نفسِه للمريض في يومها** (قرارُ سليم): تنبيهٌ يؤكّده الموظّف لا منع — ٤٠٩ حتى `confirmSameDay`.
     //  ويومُها يومُ الزيارة (تاريخُها المختار وإلّا اليوم)، وزيارةُ التدريب أو الجهاز ليست جلسة.
-    if (!isTraining && (input as any).deviceEpisodeId == null && confirmSameDay !== true) {
+    //  والفحصُ والكتابةُ تحت قفل المريض في معاملةٍ واحدة (مراجعةُ Codex على #824) — فطلبان متزامنان لا يمرّان معاً بلا سؤال.
+    let visit: Awaited<ReturnType<typeof storage.createVisit>>;
+    if (!isTraining && (input as any).deviceEpisodeId == null && isSameDaySessionType((input as any).treatmentType)) {
       const day = (input as any).customDate || baghdadTodayYmd();
-      const existing = await findSameDaySession(db, { patientId: input.patientId, treatmentType: (input as any).treatmentType, day });
-      if (existing) {
-        return res.status(409).json({ message: sameDaySameTypeText(existing.treatmentType, day, baghdadTodayYmd()), code: SAME_DAY_SAME_TYPE, existing, day });
+      const r = await db.transaction(async (tx) => {
+        await lockSameDayTx(tx, input.patientId);
+        if (confirmSameDay !== true) {
+          const existing = await findSameDaySession(tx, { patientId: input.patientId, treatmentType: (input as any).treatmentType, day });
+          if (existing) return { existing, visit: null };
+        }
+        return { existing: null, visit: await storage.createVisit(input, tx) };
+      });
+      if (r.existing) {
+        return res.status(409).json({ message: sameDaySameTypeText(r.existing.treatmentType, day, baghdadTodayYmd()), code: SAME_DAY_SAME_TYPE, existing: r.existing, day });
       }
+      visit = r.visit!;
+    } else {
+      visit = await storage.createVisit(input);
     }
-
-    const visit = await storage.createVisit(input);
 
     // ── توجيهُ زيارةِ الجهاز إلى الطبيب (ترحيل ٠٥٥) ────────────────────
     //  زيارةُ أطرافٍ أو مساندَ — تعديلاً كانت أو متابعةً — قرارٌ سريريٌّ
