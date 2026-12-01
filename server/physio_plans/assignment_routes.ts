@@ -187,6 +187,22 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
       x?.card ? { ...x, card: { ...x.card, images: withImageUrls(x.card.images) } } : x) })),
   };
   const versionOf = (v: unknown): number | null => { const n = Number(v); return Number.isInteger(n) && n >= 1 ? n : null; };
+  /** **جرعةُ البطاقة الافتراضية** (طلبُ المالك ٢٠٢٦-١٢-٠١ «بسّط ورقة المعالج المنفّذ»): اللقطةُ تحفظ جرعةَ المرحلة وحدها، وأكثرُها فارغ فكانت الورقةُ
+   *  تكتب «—». فتُضاف جرعةُ البطاقة من المكتبة للعرض وحده (`cardDose`) — وجرعةُ المرحلة تغلبها كما في ورقة البيت (`mergeDose`). لا تمسّ اللقطةَ ولا بصمتَها. */
+  const cardDoses = async (snap: any): Promise<Map<number, Record<string, unknown>>> => {
+    const ids = Array.from(new Set((Array.isArray(snap?.phases) ? snap.phases : []).flatMap((p: any) => (Array.isArray(p?.exercises) ? p.exercises : [])
+      .map((x: any) => Number(x?.exerciseId)).filter((n: number) => Number.isInteger(n) && n > 0)))) as number[];
+    if (!ids.length) return new Map();
+    const r = ((await db.execute(sql`SELECT id, sets, reps, hold_seconds, rest_seconds, per_side, dose_note FROM physio_exercises
+        WHERE id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`)) as any).rows ?? [];
+    return new Map(r.map((x: any) => [Number(x.id), { sets: x.sets ?? null, reps: x.reps ?? null, holdSeconds: x.hold_seconds ?? null,
+      restSeconds: x.rest_seconds ?? null, perSide: x.per_side === true, doseNote: x.dose_note ?? null }]));
+  };
+  const withCardDoses = (snap: any, doses: Map<number, Record<string, unknown>>) => !snap || !Array.isArray(snap.phases) ? snap : {
+    ...snap,
+    phases: snap.phases.map((p: any) => ({ ...p, exercises: (Array.isArray(p?.exercises) ? p.exercises : []).map((x: any) =>
+      ({ ...x, cardDose: doses.get(Number(x?.exerciseId)) ?? null })) })),
+  };
 
   app.post("/api/physio/plans/:id/part-ack", isAuthenticated, async (req: any, res) => {
     try {
@@ -242,7 +258,7 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
         exam: ex ? { id: Number(ex.id), doctorName: ex.doctor_name ?? null, chiefComplaint: ex.chief_complaint ?? null, diagnosis: ex.diagnosis ?? null,
           signedAt: ex.signed_at ? new Date(ex.signed_at).toISOString() : null } : null,
         sheet, part, version: v.version, versionId: v.id, snapshotHash: v.snapshotHash, how: v.how, reason: v.reason, versionAt: v.createdAt, versionBy: v.createdByName,
-        snapshot: withSheetImages(v.snapshot),
+        snapshot: withCardDoses(withSheetImages(v.snapshot), sheet === "file" ? new Map() : await cardDoses(v.snapshot)),
         plan: { id: l.row.id, titleAr: l.row.titleAr, status: l.row.status, branchName: pt?.branch ?? null, patient: { id: l.row.patientId, name: pt?.name ?? null, code: pt?.patient_code ?? null } },
         parts: view.parts.map((p: any) => ({ part: p.part, assignee: p.assignee ? { id: p.assignee.id, name: p.assignee.name } : null, assignedByName: p.assignedByName,
           assignedAt: p.assignedAt, assignedVersion: p.assignedVersion })),

@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { cn, formatDateIraq, formatTimeIraq } from "@/lib/utils";
 import { btlModelById, btlModelsFor, unitAr } from "@shared/btl_devices";
 import { arCount, COUNT_FORMS } from "@shared/physio_agent";
+import { EVIDENCE_LABELS } from "@shared/physio_protocols";
 import { FIELD_LABELS, forbiddenLine, type Change, type PlanDiff, type PlanSnapshot } from "@shared/physio_plan_versions";
 import { ar, arText, opusGet, versionKey, versionsKey, type VersionDetail, type VersionsResponse } from "@/lib/opus_agent";
 import { doseText, Fact } from "@/components/physio/OpusProposalView";
@@ -44,7 +45,8 @@ const BY: Record<Change["by"], { t: string; c: string }> = {
   writer: { t: "Bionic AI", c: "bg-violet-50 text-violet-800 border-violet-200" },
   approver: { t: "المعتمِد", c: "bg-sky-50 text-sky-800 border-sky-200" },
 };
-const USE_AR: Record<string, string> = { core: "أساسيّ", adjunct: "مساعد" };
+//  رموزُ الاستعمال ودرجةُ الدليل بالعربية — «not_recommended» كان يظهر خاماً في فرق التعديل.
+const USE_AR: Record<string, string> = { core: "أساسيّ", adjunct: "مساعد", ...EVIDENCE_LABELS };
 
 function fallbackText(target: string, v: [string, number, string][]): string {
   const code = target.split(":")[1] ?? "";

@@ -13,6 +13,8 @@ const ToastViewport = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ToastPrimitives.Viewport
     ref={ref}
+    //  علامةٌ تقرؤها النوافذ (`dialog.tsx`): لمسُ الإشعار ليس «خارج النافذة» فلا يغلقها.
+    data-app-toast-viewport=""
     className={cn(
       //  ══ **أسفلَ الشاشة في الهاتف، لا فوق رأسها** (٢٠٢٦-٠٩-٢١) ═══════
       //  كان `top-0` على الهاتف، ورأسُ الهاتف (`Sidebar.tsx`) ثابتٌ في

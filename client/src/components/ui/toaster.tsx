@@ -9,6 +9,21 @@ import {
   ToastViewport,
 } from "@/components/ui/toast"
 
+/**
+ * **النقرةُ الشبحية بعد ✕ باللمس** (تقرير وكيل المتصفّح ٢٠٢٦-١٢-٠١): الإشعارُ يُزال عند رفع الإصبع، والمتصفّحُ يطلق بعدها نقرةَ اللمس
+ * على ما صار تحت الإصبع — فإن كان زرَّ «خروج — تُحفظ مسوّدةً» في نافذة المعاينة أُغلقت النافذة. فنبتلع النقرةَ الواحدة التالية في الموضع نفسِه.
+ */
+function swallowGhostClick(x: number, y: number) {
+  if (typeof window === "undefined") return
+  const near = (e: MouseEvent) => Math.abs(e.clientX - x) < 40 && Math.abs(e.clientY - y) < 40
+  const kill = (e: MouseEvent) => { if (!near(e)) return; e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); if (e.type === "click") done() }
+  const done = () => { window.removeEventListener("click", kill, true); window.removeEventListener("mousedown", kill, true); window.removeEventListener("mouseup", kill, true) }
+  window.addEventListener("click", kill, true)
+  window.addEventListener("mousedown", kill, true)
+  window.addEventListener("mouseup", kill, true)
+  window.setTimeout(done, 600)
+}
+
 export function Toaster() {
   const { toasts, dismiss } = useToast()
 
@@ -32,7 +47,7 @@ export function Toaster() {
                  بدايةَ سحبٍ ويبتلع النقرة — فيُغلَق عند رفع الإصبع مباشرةً، والضغطةُ لا تصل جسمَ الإشعار (لا سحبَ يبدأ من ✕). */}
             <ToastClose
               onPointerDown={(e) => e.stopPropagation()}
-              onPointerUp={(e) => { if (e.pointerType !== "mouse") { e.preventDefault(); dismiss(id) } }}
+              onPointerUp={(e) => { if (e.pointerType !== "mouse") { e.preventDefault(); swallowGhostClick(e.clientX, e.clientY); dismiss(id) } }}
               data-testid="button-toast-close"
             />
           </Toast>

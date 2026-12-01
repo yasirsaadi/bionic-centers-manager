@@ -36,14 +36,14 @@ export function PhysioSheetBox({ patientId }: { patientId: number }) {
   const latest = data.exams[0] ?? null;
 
   return (
-    <div className="rounded-xl border border-primary/25 bg-primary/[0.03] p-2.5 space-y-1.5" data-testid="physio-sheet-box">
+    <div className="min-w-0 max-w-full rounded-xl border border-primary/25 bg-primary/[0.03] p-2.5 space-y-1.5" data-testid="physio-sheet-box">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-semibold text-primary">استمارة العلاج الطبيعي</p>
         <Button type="button" size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={() => setOpen(true)} data-testid="button-view-physio-sheet">
           <FileText className="w-3.5 h-3.5" /> عرض الاستمارة
         </Button>
       </div>
-      <div className="grid gap-1 text-xs">
+      <div className="grid min-w-0 grid-cols-1 gap-1 text-xs whitespace-normal break-words [overflow-wrap:anywhere]">
         <div className="min-w-0" data-testid="physio-box-complaint">
           <span className="text-muted-foreground">سبب المراجعة: </span>
           <span className={data.patient.presentingComplaint ? "font-medium" : "text-slate-400"} dir="auto">{data.patient.presentingComplaint ?? "—"}</span>

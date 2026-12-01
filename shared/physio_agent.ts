@@ -33,11 +33,13 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
 export const JOB_OUTCOME_LABELS: Record<string, string> = {
   plan: "كتب Bionic AI الخطّة", new_finding: "وجد Bionic AI ما لم تسجّله المعاينة", questions: "سأل Bionic AI أسئلة",
   declined: "رفض Bionic AI أن يكتب", failed: "لم يكتب Bionic AI الخطّة", cancelled: "أُلغيت",
+  //  صفحةُ الكلفة: ما لم تولد منه خطّة — اقتراحُ الاستمارة قبل التوقيع، وتعديلُ خطّةٍ قائمة.
+  proposal: "اقترح Bionic AI خطّةً في الاستمارة", revised: "عدّل Bionic AI الخطّة",
 };
 export type JobOutcomeTone = "good" | "warn" | "bad" | "neutral";
 export function jobOutcomeLabel(x: { status: JobStatus | string; outcome?: string | null }): { text: string; tone: JobOutcomeTone } {
   if (isActiveJobStatus(x.status) || !x.outcome) return { text: JOB_STATUS_LABELS[x.status as JobStatus] ?? String(x.status), tone: "neutral" };
-  const tone: JobOutcomeTone = x.outcome === "plan" ? "good" : x.outcome === "failed" ? "bad" : x.outcome === "cancelled" ? "neutral" : "warn";
+  const tone: JobOutcomeTone = x.outcome === "plan" || x.outcome === "revised" ? "good" : x.outcome === "proposal" ? "neutral" : x.outcome === "failed" ? "bad" : x.outcome === "cancelled" ? "neutral" : "warn";
   return { text: JOB_OUTCOME_LABELS[x.outcome] ?? JOB_STATUS_LABELS[x.status as JobStatus] ?? String(x.status), tone };
 }
 export const JOB_STAGES = ["reading", "research", "writing", "review", "audit", "gates", "questions", "saving"] as const;
@@ -155,6 +157,8 @@ export const JOB_ERROR_TEXTS: Record<string, string> = {
   patient_merged: "دُمج ملفُّ المريض",
   has_active_plan: "للمريض خطّةٌ قائمة معتمَدة",
   agent_declined: "يرى Bionic AI ألّا تُكتب خطّةٌ الآن",
+  //  رمزُ `needs_exam_revision` — كان يظهر بالإنكليزية في صفحة الكلفة.
+  new_finding: "وجد Bionic AI ما لم تسجّله المعاينة",
   unresolved_critical: "بقيت ملاحظةٌ حرجة لم تُحلّ",
   empty_plan: "لم تبقَ في الخطّة أجهزةٌ ولا تمارين بعد البوّابات",
   gates_blocking: "لم تمرّ الخطّةُ من البوّابات الحتمية",

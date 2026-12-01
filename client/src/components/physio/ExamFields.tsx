@@ -6,6 +6,7 @@ import { examV2ValueText, isMedicalChoiceField, type V2Field, type V2Value } fro
 import { MedicalTerm } from "@/components/MedicalTerm";
 import { DISEASE_CORE_FIELD_KEYS, redFlagEnglish } from "@shared/medical_terms_en";
 import { cn } from "@/lib/utils";
+import { baghdadTodayYmd } from "@shared/visit_date";
 
 export const segBtn = (on: boolean, tone: "accent" | "bad" | "ok" = "accent") => cn(
   "rounded-md border px-2.5 py-1 text-sm leading-6 transition-colors",
@@ -106,8 +107,11 @@ export function FieldInput({ f, value, onChange, testId }: { f: V2Field; value: 
     );
   }
   if (f.kind === "date") {
+    //  **السنةُ أربعُ خانات** (تقرير وكيل المتصفّح ٢٠٢٦-١٢-٠١ — «dd/11/252026»): خانةُ التاريخ الأصلية تقبل في السنة حتى ستّة أرقام ما لم يُحدَّد
+    //  `max`، فأرقامٌ تُكتب وهي في غير خانة اليوم تتراكم سنةً. فالحدّان يقصران السنةَ على أربعٍ، وما ليس تاريخاً تامّاً بسنةٍ رباعية لا يُرسَل.
     return <input type="date" className={cn(inputCls, "max-w-[12rem]")} dir="ltr" value={typeof value === "string" ? value : ""}
-      onChange={(e) => onChange(e.target.value || null)} data-testid={testId} />;
+      min="1900-01-01" max={f.noFuture ? baghdadTodayYmd() : "9999-12-31"}
+      onChange={(e) => { const v = e.target.value; onChange(/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null); }} data-testid={testId} />;
   }
   if (f.kind === "int" || f.kind === "num") {
     return (

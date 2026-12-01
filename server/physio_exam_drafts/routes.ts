@@ -56,6 +56,17 @@ export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any
       const p = ((await db.execute(sql`SELECT code, title_ar FROM physio_protocols WHERE id = ${Number(proposal.protocolId)}`)) as any).rows?.[0];
       if (p) Object.assign(proposal, { protocolCode: p.code ?? null, protocolTitleAr: p.title_ar ?? null });
     }
+    //  أسماءُ الأجهزة من جدول `devices` كصفحة الخطّة (`deviceNames`) — «exercise» وغيرُه كانت تظهر رموزاً في الملخّص.
+    if (proposal) {
+      const codes = Array.from(new Set([...proposal.devices.map((d: any) => d.deviceCode), ...proposal.removed.map((r: any) => r.target)]
+        .filter((c): c is string => typeof c === "string" && c.length > 0)));
+      const names: Record<string, string> = {};
+      if (codes.length) {
+        const rs = ((await db.execute(sql`SELECT code, name_ar FROM devices WHERE code IN (${sql.join(codes.map((c) => sql`${c}`), sql`, `)})`)) as any).rows ?? [];
+        for (const r of rs) names[String(r.code)] = String(r.name_ar);
+      }
+      proposal.deviceNames = names;
+    }
     return {
       draft: d ? drafts.draftView(d) : null,
       job: job ? jobView(job, null, { approver }) : null,

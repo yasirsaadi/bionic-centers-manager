@@ -287,6 +287,19 @@ export async function costReport(month?: string, ex: any = db) {
       (SELECT p.patient_code FROM patients p WHERE p.id = j.patient_id) AS patient_code`)).sort((x, y) => Number(y.r.id) - Number(x.r.id));
   let total = 0;
   const stats = await cyclePlanStats(b, ex);
+  //  **ما انتهت إليه الوظيفة بالخطّة**: «خطّة» لوظيفةٍ وُلدت منها خطّةٌ فعلاً (سطرُ `create_by_agent` بـ`jobId`) — فاقتراحُ الاستمارة الذي لم يصر خطّةً
+  //  «اقتراح»، و«أعِده»/التعديل «تعديل» — فلا تبدو ثلاثةُ صفوفٍ «كتب الخطّة» وعدّادُ «خططٌ اكتملت» (ولادات الخطط) واحد.
+  const ids = list.map(({ r }) => Number(r.id)).filter(Number.isFinite);
+  const bornOf = new Set<number>(ids.length ? rows(await ex.execute(sql`SELECT DISTINCT (a.new_values::jsonb->>'jobId')::int AS job_id FROM audit_log a
+      WHERE a.entity_type = 'physio_plan' AND a.action = 'create_by_agent' AND (a.new_values::jsonb->>'jobId')::int IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`))
+    .map((x) => Number(x.job_id)) : []);
+  const rowOutcome = (r: Record<string, any>): string | null => {
+    if (isActiveJobStatus(r.status)) return null;
+    const o = String(outcomeSummaryOf(r).outcome);
+    if (o !== "plan" || r.kind === "eval" || bornOf.has(Number(r.id))) return o;
+    if (r.kind === "revise") return "revised";
+    return r.draft_id != null ? "proposal" : o;
+  };
   const out = list.map(({ r, monthUsd }) => {
     const c = jobCostOf(r);
     total += monthUsd;
@@ -297,7 +310,7 @@ export async function costReport(month?: string, ex: any = db) {
       tokens: { in: t.in, out: t.out, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite5m + t.cacheWrite1h }, web: { searches: t.webSearches, fetches: t.webFetches },
       turns: t.turns, byRole: c.usage,
       //  ما انتهت إليه (لا حالتُها في الطابور: التجربةُ تنتهي `succeeded` أيّاً كانت نتيجتُها) — والجاريةُ `null`.
-      outcome: isActiveJobStatus(r.status) ? null : String(outcomeSummaryOf(r).outcome) };
+      outcome: rowOutcome(r) };
   });
   const cap = await monthlyCapUsd(ex);
   //  مراجعةُ المرحلة — **منعُ التلقائيّ ظاهرٌ هنا** (ولو كشفته «أعِد التجربة» بلا تنبيه): رمزُه ونصُّه ومتى يسقط.

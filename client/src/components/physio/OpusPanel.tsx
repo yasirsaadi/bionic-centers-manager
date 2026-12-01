@@ -14,7 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import { cn, formatDateIraq, formatTimeIraq } from "@/lib/utils";
 import { JOB_ERROR_TEXTS, JOB_STATUS_LABELS, MAX_QUESTION_ROUNDS, OPUS_AWAITING_LABEL, isActiveJobStatus } from "@shared/physio_agent";
 import {
-  V3_GROUPS, EXAM_UNKNOWN_VALUE, answerFollowUps, canBeUnknown, conditionOf, examV2MissingLabel, isExamV2, moduleOf, parseExamV2, V2_MODULES, V2_RED_FLAGS, RED_FLAG_URGENCY_AR,
+  V3_GROUPS, EXAM_UNKNOWN_VALUE, answerFollowUps, canBeUnknown, conditionOf, isExamV2, moduleOf, parseExamV2, V2_MODULES, V2_RED_FLAGS, RED_FLAG_URGENCY_AR,
   type AgentGate, type PhysioExamV2, type V2Field, type V2Value,
 } from "@shared/physio_exam_v2";
 import { FieldBox, FieldInput, segBtn, RedFlagQuestion } from "@/components/physio/ExamFields";
@@ -23,6 +23,7 @@ import { ar, opusGet, opusJobKey, opusPost, stageStates, type OpusJobResponse, t
 import { BionicAiGate } from "@/components/physio/BionicAiGate";
 import { V1_NO_AI_NOTICE } from "@/lib/ai_access";
 import { aiAllowed, aiMayContinue, requestAiAccess, withdrawAiAccess } from "@/lib/ai_access";
+import { examFieldLabel } from "@/lib/exam_field_label";
 
 export const RUN_LABEL = "اكتب الخطّة بـ Bionic AI";
 export const RERUN_LABEL = "أعد";
@@ -272,7 +273,7 @@ export function OpusPanel({ examId, patientId, gate, summary, assessment }: {
             const textLeft = job.questions.filter((x) => !isTyped(x) && !(answers[x.id] ?? "").trim()).length;
             const ready = needed.length === 0 && textLeft === 0;
             const flagsLeft = needed.filter((k) => k.startsWith("redFlags.")).length;
-            const namesLeft = needed.filter((k) => !k.startsWith("redFlags.")).map((k) => examV2MissingLabel(k, groupNow));
+            const namesLeft = needed.filter((k) => !k.startsWith("redFlags.")).map((k) => examFieldLabel(k, groupNow));
             return (
               <>
                 {alreadyAnswered && (
@@ -449,7 +450,7 @@ function whyOf(vals: Record<string, V2Value>, group: string | null): string {
 /** قيمةُ خانةٍ مكتوبةً بالعربية — لسجلّ الأسئلة. */
 function fieldText(k: string, v: V2Value, group: string | null): string {
   const f = examFieldOf(k, k === "module.condition" ? group : group);
-  const label = examV2MissingLabel(k, group);
+  const label = examFieldLabel(k, group);
   if (!f) return `${label}: ${Array.isArray(v) ? v.join("، ") : String(v)}`;
   const opts = f.options ?? [];
   const t = Array.isArray(v) ? v.map((c) => opts.find((o) => o.code === c)?.ar ?? c).join("، ")
@@ -467,7 +468,7 @@ function AnswerField({ k, group, vals, setVal, missing }: {
     f = { key: "condition", ar: "الحالةُ داخل المجموعة", en: "Condition", kind: "choice",
       options: V2_MODULES.flatMap((m) => m.conditions ?? []).map((c) => ({ code: c.code, en: c.en, ar: c.ar })) };
   }
-  if (!f) return <p className="m-0 text-xs text-slate-500">{examV2MissingLabel(k, group)}</p>;
+  if (!f) return <p className="m-0 text-xs text-slate-500">{examFieldLabel(k, group)}</p>;
   const id = k.replace(".", "-");
   //  تقريرُ وكيل المتصفّح (قرارُ المالك ٢٠٢٦-١١-٣٠) — «غير معروف / لم يُقَس» بدل رقمٍ مخترَع، لخانةٍ يجوز فيها.
   const unk = vals[k] === EXAM_UNKNOWN_VALUE;
