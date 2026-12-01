@@ -178,7 +178,7 @@ function OpusProposalCard({ r }: { r: OpusProposalRow & { stale?: boolean } }) {
 
 /** §4.hf — **طلبُ استعمال Bionic AI** لمعاينةٍ بعينها: للمسؤول العام وحده — «اعتماد» يفتح القسمَ لتلك المسوّدة أو المعاينة وحدها، و«رفض» بملاحظةٍ اختيارية تصل الطالب. */
 type AiAccessRow = AiAccessRequestView & { mine?: boolean; patientId: number; patientName: string | null; patientCode: string | null; branchName: string | null };
-function AiAccessCard({ r, decided, isAdmin }: { r: AiAccessRow; decided: boolean; isAdmin: boolean }) {
+function AiAccessCard({ r, decided }: { r: AiAccessRow; decided: boolean }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [note, setNote] = useState("");
@@ -210,8 +210,6 @@ function AiAccessCard({ r, decided, isAdmin }: { r: AiAccessRow; decided: boolea
       {decided ? (
         <div className="text-xs text-slate-700">قرار {r.decidedByName ?? "—"} {when(r.decidedAt)}{r.decisionNote ? ` — «${r.decisionNote}»` : ""}
           {r.lapseReason ? ` — ${AI_LAPSE_TEXTS[r.lapseReason] ?? ""}` : ""}</div>
-      ) : r.mine && !isAdmin ? (
-        <div className="text-xs text-amber-900 bg-amber-50 rounded px-2 py-1" data-testid={`ai-access-mine-${r.id}`}>طلبُك أنت — يعتمده المسؤولُ العام.</div>
       ) : (
         <>
           <Textarea rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="ملاحظة (اختيارية) — تصل الطالب" className="text-sm"
@@ -314,14 +312,14 @@ function PhysioApprovalsInner() {
           <p className="text-xs text-muted-foreground">
             أخصائيّون ضغطوا «استعن بـ {AI_BRAND} لكتابة الخطة العلاجية» وليس لهم «استخدام {AI_BRAND} بلا اعتماد». الاعتمادُ يفتح القسمَ لتلك المعاينة وحدها
             (لا إذناً دائماً)، والرفضُ تصل ملاحظتُه الطالب. والحدُّ الشهريّ لتكلفة {AI_BRAND} باقٍ مع كلّ اعتماد.
-            {isAdmin ? " ولمن تثق به أشعِل المفتاحَ في نافذة المستخدم فلا يحتاج طلباً." : " وطلبُك أنت يعتمده المسؤولُ العام."}
+            {isAdmin ? " ولمن تثق به أشعِل المفتاحَ في نافذة المستخدم فلا يحتاج طلباً." : ""}
           </p>
           <Seg value={aiView} onChange={setAiView} prefix="ai-access-view" options={{ pending: "بانتظار القرار", decided: "المحسومة" }}
             counts={{ pending: counts.data?.aiAccess ?? 0 }} />
           {aq.isLoading ? <Card className="p-4 text-sm text-muted-foreground">جارٍ التحميل…</Card>
             : aq.isError ? <Card className="p-4 text-sm text-red-700">تعذّر التحميل.</Card>
               : arows.length === 0 ? <Card className="p-4 text-sm text-muted-foreground" data-testid="ai-access-empty">{aiView === "pending" ? `لا طلبَ لاستعمال ${AI_BRAND} ينتظر القرار.` : "لا قرارات بعد."}</Card>
-                : <div className="space-y-2">{arows.map((r) => <AiAccessCard key={r.id} r={r} decided={aiView === "decided"} isAdmin={isAdmin} />)}</div>}
+                : <div className="space-y-2">{arows.map((r) => <AiAccessCard key={r.id} r={r} decided={aiView === "decided"} />)}</div>}
         </>
       ) : kind === "substitutes" ? (
         <>
