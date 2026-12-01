@@ -320,7 +320,10 @@ export function parsePhasesBody(input: unknown): PhaseInput[] | string {
   return out;
 }
 
-/** سطورُ نصٍّ (خطوات، أخطاء) ⟵ بنود — بلا الفارغ وبلا ترقيمٍ مكتوبٍ باليد في أوّلها. */
+/** علامةُ بندٍ مكتوبةٌ في أوّل السطر (• - * · – ▪ ◦، أو رقمٌ يتبعه «.» أو «)» أو «-» ثمّ فراغ) — والرقمُ العشريّ «1.5» ليس علامة. */
+export const LEADING_BULLET = /^\s*(?:[-•*·–▪◦]+|[0-9٠-٩]+\s*[.)\-–](?=\s))\s*/;
+/** سطورُ نصٍّ (خطوات، أخطاء، قواعدُ التوقّف) ⟵ بنود — بلا الفارغ وبلا علامةٍ مكتوبةٍ باليد في أوّلها،
+ *  فالعارضُ الذي يضع علامتَه لا يُظهر «• •» (تقريرُ وكيل المتصفّح — أوراقُ خطّة Bionic AI). */
 export function textLines(v: string | null | undefined): string[] {
-  return String(v ?? "").split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-•*]|\d+[.)-]|[٠-٩]+[.)-])\s*/, "").trim()).filter(Boolean);
+  return String(v ?? "").split(/\r?\n/).map((l) => l.replace(LEADING_BULLET, "").trim()).filter(Boolean);
 }

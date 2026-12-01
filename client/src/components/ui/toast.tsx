@@ -30,7 +30,11 @@ const ToastViewport = React.forwardRef<
       //
       //  **وسطحُ المكتب كما كان**: `sm:bottom-0 sm:right-0` — والزرُّ العائم
       //  في اليسار، فلا تلاقيَ بينهما أصلاً.
-      "fixed inset-x-0 bottom-[5.5rem] z-[100] flex max-h-screen w-full flex-col-reverse gap-2 p-4 sm:inset-x-auto sm:bottom-0 sm:right-0 sm:top-auto sm:flex-col sm:max-w-[420px]",
+      //
+      //  **وتقريرُ وكيل المتصفّح (المسار الإداريّ)**: كان الإشعارُ (يبقى دقيقةً — §4.af) فوق تذييل الشريط الجانبيّ
+      //  فيحجب «تسجيل الخروج» — فمن `md` يبدأ بعد عرض الشريط (`md:right-72` = `w-72`)، والعارضُ نفسُه
+      //  `pointer-events-none` (الإشعارُ `pointer-events-auto`) فحشوتُه لا تلتقط ضغطةً.
+      "pointer-events-none fixed inset-x-0 bottom-[5.5rem] z-[100] flex max-h-screen w-full flex-col-reverse gap-2 p-4 sm:inset-x-auto sm:bottom-0 sm:right-0 sm:top-auto sm:flex-col sm:max-w-[420px] md:right-72",
       className
     )}
     {...props}

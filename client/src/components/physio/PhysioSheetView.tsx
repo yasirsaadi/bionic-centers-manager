@@ -17,7 +17,7 @@ import { PHYSIO_SHEET_NOTES_LABEL } from "@shared/exam_sheet";
 import { sheetVisitPaidLine } from "@shared/intake_sheet_view";
 import { PT_FORM_CODE, PT_FORM_VERSION, type Lang } from "@shared/physio_initial_assessment";
 import {
-  physioMoneyLine, physioPlanLine, physioProgressLine, physioTreatmentsLine, type PhysioSheetResponse,
+  physioMoneyLine, physioPlanLine, physioProgressLine, physioRemainingDisplay, physioTreatmentsLine, type PhysioSheetResponse,
 } from "@shared/physio_sheet_view";
 import { formatDateIraq, formatTimeIraq } from "@/lib/utils";
 import { cn } from "@/lib/utils";
@@ -132,7 +132,7 @@ export function PhysioSheetView({ data, showAssessment = true }: { data: PhysioS
                   {data.sessions.map((s) => (
                     <tr key={s.type} data-testid={`psv-session-${s.type}`}>
                       <td className="px-1.5">{s.type}</td><td className="text-center">{s.bought}</td><td className="text-center">{s.done}</td>
-                      <td className={cn("text-center font-semibold", s.remaining <= 0 ? "text-red-700" : "text-emerald-700")}>{s.remaining}</td>
+                      <td className={cn("text-center font-semibold", s.remaining <= 0 ? "text-red-700" : "text-emerald-700")}>{physioRemainingDisplay(s).text}</td>
                     </tr>
                   ))}
                 </tbody>

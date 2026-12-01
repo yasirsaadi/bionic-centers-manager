@@ -20,6 +20,7 @@ import { forbiddenLine, type PlanSnapshot, type SnapDevice, type SnapExercise } 
 import { isPlanSheet, SHEET_TITLES, type PlanSheet } from "@shared/physio_plan_sheets";
 import { PART_LABELS, type PlanPart } from "@shared/physio_plan_assignment";
 import { phaseForSession } from "@shared/physio_plans";
+import { textLines } from "@shared/physio_exercises";
 import { btlModelById, unitAr } from "@shared/btl_devices";
 import { protocolTitleBoth } from "@shared/medical_terms_en";
 import { arText } from "@/lib/opus_agent";
@@ -66,7 +67,8 @@ const btlOf = (d: SnapDevice): string | null => {
   const vals = d.btl.fallback.map((f) => `${f.labelAr ?? f.key}: ${arText(f.value)} ${unitAr(f.unit)}`).join("، ");
   return [model, d.btl.program ? `البرنامج ${d.btl.program}` : null, vals || null].filter(Boolean).join(" · ");
 };
-const lines = (s: string | null | undefined) => String(s ?? "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
+//  تقريرُ وكيل المتصفّح — العلامةُ المكتوبة في أوّل السطر تُنزع قبل أن تضع الورقةُ علامتَها («• •»).
+const lines = textLines;
 
 export default function PhysioPlanSheetPrint() {
   const { toast } = useToast();

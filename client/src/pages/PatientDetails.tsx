@@ -30,7 +30,7 @@ import { formatDateIraq, formatDateTimeIraq, formatTimeIraq, toEnglishDigits } f
 import { invalidatePatientData } from "@/lib/queryClient";
 import { resolvePurchasedSessions } from "@shared/pricing";
 import { pickPhysioSessions, perVisitSessionMode } from "./physio_sessions_source";
-import { physioSessionRows } from "@shared/physio_sheet_view";
+import { isNonSessionVisit, physioNoPurchaseNotice, physioRemainingDisplay, physioSessionRows } from "@shared/physio_sheet_view";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, useLocation, Link } from "wouter";
 import { sharedPhoneLabel } from "@shared/shared_phone";
@@ -1292,6 +1292,10 @@ export default function PatientDetails() {
             const purchased = resolveSessionsFor(physioCaseCost, legacyPaymentSessions);
             const sessionsByType = purchased.byType;
             const totalSessions = purchased.total;
+            //  تقريرُ وكيل المتصفّح — «لم تُسجَّل جلسات» كانت تظهر وفي الملفّ جلسةٌ منفَّذة: العددُ المشترى هو الشرط، والنصُّ يذكر المنفَّذ.
+            const physioCaseId = patientCasesList.find((c) => c.caseType === "physiotherapy")?.id ?? null;
+            const executedPhysio = (allVisits ?? []).filter((v: any) => physioCaseId != null && v.caseId === physioCaseId && !isNonSessionVisit(v)).length;
+            const noPurchaseNotice = physioNoPurchaseNotice(totalSessions, executedPhysio);
             // The card now shows even at zero: a physiotherapy patient with no
             // recorded sessions is exactly the case that needs fixing, and
             // hiding the card hid the problem (and its remedy) from view.
@@ -1311,10 +1315,9 @@ export default function PatientDetails() {
                     </Button>
                   )}
                 </h3>
-                {totalSessions === 0 && (
-                  <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-4">
-                    لم تُسجَّل جلسات لهذا المريض بعد. اضغط «تعديل» وأدخل عدد الجلسات المتفق عليها —
-                    لا تتأثر الكلفة ولا المدفوعات.
+                {noPurchaseNotice && (
+                  <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-4" data-testid="physio-no-purchase-notice">
+                    {noPurchaseNotice}
                   </p>
                 )}
                 <div className="space-y-4">
@@ -1484,12 +1487,15 @@ export default function PatientDetails() {
                 if (sessionRows.length > 0) {
                   return (
                     <div className="flex flex-wrap gap-3 mb-4" data-testid="sessions-summary">
-                      {sessionRows.map(({ type, bought: paid, done: used, remaining: rem }) => {
+                      {sessionRows.map((row) => {
+                        const { type, bought: paid, done: used, remaining: rem } = row;
+                        //  تقريرُ وكيل المتصفّح — لا رقمَ سالب: «تجاوز المشترى بـ N»، و«مشتراة» لا «مدفوعة» (المشترى يشمل الهديّةَ وسعرَ الخطّة).
+                        const shown = physioRemainingDisplay(row);
                         return (
                           <div key={type} className={`flex items-center gap-2 px-3 py-2 rounded-md border ${rem <= 0 ? "border-red-200 bg-red-50" : "border-emerald-200 bg-emerald-50"}`} data-testid={`summary-${type}`}>
                             <span className="text-sm font-medium text-slate-700">{translateTreatmentType(type)}:</span>
-                            <span className={`font-bold text-sm ${rem <= 0 ? "text-red-600" : "text-emerald-600"}`}>{rem}</span>
-                            <span className="text-xs text-slate-400">({paid} {t.patientDetails.paidSessions} - {used} {t.patientDetails.usedSessions})</span>
+                            <span className={`font-bold text-sm ${rem <= 0 ? "text-red-600" : "text-emerald-600"}`}>{shown.text}</span>
+                            <span className="text-xs text-slate-400">({paid} مشتراة - {used} {t.patientDetails.usedSessions})</span>
                           </div>
                         );
                       })}

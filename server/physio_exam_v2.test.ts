@@ -421,6 +421,16 @@ async function main() {
   same("ث.١١ **النصُّ الإنجليزيّ يقول «NOT RECORDED»** لكلّ ما يُسأل، و«المجموعةُ غيرُ مؤكَّدة»، والسطرُ العربيّ يبدأ بالتشخيص",
     [/Diagnosis group: NOT CONFIRMED/.test(t3), /Diabetes: NOT RECORDED/.test(t3), /Fasting now \(Ramadan or other\): NOT RECORDED/.test(t3), /v3 \(free-text diagnosis/.test(t3),
       examV2SummaryAr(minimalExamV3(), { diagnosis: "ألمٌ في الكعب" }).startsWith("ألمٌ في الكعب")], [true, true, true, true, true]);
+  //  تقريرُ وكيل المتصفّح — «الجهةُ المصابة» سألها Bionic AI للركبة وهي مطويّةٌ في «تفاصيل اختيارية»: تُعرض بجانب المجموعة لكلّ مجموعة طرف،
+  //  والقفزُ إلى خانةٍ في قسمٍ مطويّ يفتحه. والقاعدةُ المشتركة كما هي (الجهةُ تُسأل للركبة لأنّها تنطبق).
+  {
+    const v3src = readFileSync(new URL("../client/src/components/physio/ExamV3Form.tsx", import.meta.url), "utf8");
+    const dlg = readFileSync(new URL("../client/src/components/medical/NewExamDialog.tsx", import.meta.url), "utf8");
+    const knee = minimalExamV3({ core: { group: "hip_knee", side: null, diabetes: "no", fasting: "no" } });
+    same("ث.٢٠ب **الجهةُ بجانب المجموعة** لكلّ مجموعةٍ غير «غير ذلك» (`sideBesideGroup`)، والقفزُ يفتح المطويّ، وهي تُسأل للركبة",
+      [/sideBesideGroup = Boolean\(ctx\.group && ctx\.group !== V3_OTHER_GROUP\)/.test(v3src), /\{sideBesideGroup && /.test(v3src),
+        /el\.closest\("details"\)/.test(dlg), examAskableFields(knee).some((f) => f.key === "core.side")], [true, true, true, true]);
+  }
   const src = readFileSync(new URL("../shared/physio_exam_v2.ts", import.meta.url), "utf8");
   same("ث.١٣ **لا يقرأ `.version` في الاستمارة غيرُ `examRuleset`**", (src.match(/\.version\b/g) ?? []).length, 1);
   same("ث.١٥ **ما يُسأل قبل الخطّة**: المجموعةُ وحالتُها والسكّريُّ والصيام — ثمّ بعد تأكيد العرقوب مدخلاتُه",

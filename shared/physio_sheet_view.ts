@@ -142,6 +142,25 @@ export function physioSessionRows(
     .map((t) => ({ type: t, bought: purchasedByType[t] ?? 0, done: done[t] ?? 0, remaining: (purchasedByType[t] ?? 0) - (done[t] ?? 0) }));
 }
 
+/**
+ * **الباقي كما يُعرض** (تقريرُ وكيل المتصفّح — «-1 (0 مدفوعة - 1 مستخدمة)» يربك): الحسابُ نفسُه لا يتغيّر (`remaining` سالبٌ لمن نُفّذ له
+ * أكثرُ ممّا اشترى، وتقرؤه تقاريرُ أخرى) — العرضُ وحده يقول «تجاوز المشترى بـ N».
+ */
+export function physioRemainingDisplay(r: PhysioSessionRow): { value: number; over: number; text: string } {
+  const over = Math.max(0, r.done - r.bought);
+  return over > 0 ? { value: 0, over, text: `تجاوز المشترى بـ ${over} ${over === 1 ? "جلسة" : over === 2 ? "جلستين" : "جلسات"}` } : { value: r.remaining, over: 0, text: String(r.remaining) };
+}
+/**
+ * **تنبيهُ «لم يُحدَّد عددُ الجلسات»** في بطاقة الجلسات — كان يقول «لم تُسجَّل جلسات» ولو نُفّذت جلسات: المصدرُ يبقى المشترى (الخطّةُ أو الدفعات)،
+ * والنصُّ يذكر المنفَّذ إن وُجد. `null` حين حُدّد العدد.
+ */
+export function physioNoPurchaseNotice(bought: number, executed: number): string | null {
+  if (bought > 0) return null;
+  return executed > 0
+    ? `نُفّذت ${executed} ${executed === 1 ? "جلسة" : executed === 2 ? "جلستان" : "جلسات"} ولم يُحدَّد عددُ الجلسات المشتراة بعد. اضغط «تعديل» وأدخل عدد الجلسات المتفق عليها — لا تتأثر الكلفة ولا المدفوعات.`
+    : "لم يُحدَّد عددُ الجلسات المشتراة لهذا المريض بعد. اضغط «تعديل» وأدخل عدد الجلسات المتفق عليها — لا تتأثر الكلفة ولا المدفوعات.";
+}
+
 const n = (v: number) => v.toLocaleString("en-US");
 
 /** «تمارين تأهيلية (١٢ جلسة) · تيكار (٦ جلسات)». */

@@ -78,6 +78,10 @@ async function main() {
     [deviceParamsLine("ultrasound", { intensityWcm2: "1.0", frequencyMhz: "1 MHz" }, "ar"), deviceParamsLine("hot_pack", { durationMin: "15–20" }, "en")],
     ["التردّد: 1 MHz · الشدّة: 1.0 W/cm²", "Duration: 15–20 min"]);
   same("ق.٦ سطورُ الخطوات بلا ترقيمٍ يدويّ ولا فراغ", textLines("1. أوّل\n\n٢) ثانٍ\n- ثالث\n"), ["أوّل", "ثانٍ", "ثالث"]);
+  //  تقريرُ وكيل المتصفّح — قواعدُ التوقّف في أوراق خطّة Bionic AI ظهرت «• •»: كلُّ علامةٍ مكتوبة تُنزع، والرقمُ العشريّ والشرطةُ داخل السطر لا.
+  same("ق.٦ب **كلُّ علامةٍ مكتوبة في أوّل السطر تُنزع** (• · * – ٢-) **ولا يُمسّ رقمٌ عشريّ ولا شرطةٌ داخل السطر**",
+    textLines("• يزيد الألم\n- دوخة\n* خدر\n· ضيق نفس\n– حرارة\n٢- نزف\n3) قيء\n1.5 كغم على الأكثر\nألمٌ - شديد"),
+    ["يزيد الألم", "دوخة", "خدر", "ضيق نفس", "حرارة", "نزف", "قيء", "1.5 كغم على الأكثر", "ألمٌ - شديد"]);
   const good = { code: "x-ex", nameAr: "تمرين", nameEn: "Ex", kind: "strength", region: "hip", steps: "خطوة" };
   same("ق.٧ البطاقة: الخطواتُ إلزامية، والنوعُ والمنطقةُ من القائمة، والجرعةُ في حدودها",
     [typeof parseExerciseBody(good), parseExerciseBody({ ...good, steps: "" }), parseExerciseBody({ ...good, kind: "yoga" }), parseExerciseBody({ ...good, sets: 11 })],

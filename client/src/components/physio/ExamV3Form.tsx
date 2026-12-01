@@ -198,8 +198,13 @@ export function ExamV3Form({
   );
 
   //  ══ ما يُعرض في كلّ بطاقة ══
+  //  تقريرُ وكيل المتصفّح — **«الجهةُ المصابة» بجانب المجموعة لكلّ مجموعة طرف** (كانت للظهر والرقبة وحدهما فتنطوي للركبة في «تفاصيل اختيارية»
+  //  فيسأل عنها Bionic AI ولا تُرى). الخانةُ نفسُها والقاعدةُ المشتركة كما هي.
+  //  (خارجَ مربّع «تحتاجها الموانع» حين لا تكون مدخلَ بوّابة — لا يُقال عنها ما ليس فيها.)
   const gateKeys = gateInputKeysFor(ctx);
-  const shownKeys = new Set<string>([...SAFETY_CARDS.flatMap((c) => c.keys.map((k) => `core.${k}`)), "core.group", "module.condition", ...gateKeys]);
+  const sideBesideGroup = Boolean(ctx.group && ctx.group !== V3_OTHER_GROUP) && !gateKeys.includes("core.side");
+  const shownKeys = new Set<string>([...SAFETY_CARDS.flatMap((c) => c.keys.map((k) => `core.${k}`)), "core.group", "module.condition", ...gateKeys,
+    ...(sideBesideGroup ? ["core.side"] : [])]);
   const cautionRows = CAUTION_KEYS.map((k) => `core.${k}`).filter((k) => !shownKeys.has(k));
   cautionRows.forEach((k) => shownKeys.add(k));
   const moduleRows = moduleFieldsOf(ctx.group).filter((f) => f.key !== "condition" && !shownKeys.has(`module.${f.key}`));
@@ -355,6 +360,7 @@ export function ExamV3Form({
               <FieldInput f={condField} value={value.module?.condition ?? null} onChange={edit ? (x) => setModule("condition", x) : undefined} testId={tid("module-condition-in")} />
             </FieldBox>
           )}
+          {sideBesideGroup && (() => { const f = examFieldOf("core.side", ctx.group); return f ? <div data-testid={tid("side-beside-group")}>{fieldRow("core.side", f)}</div> : null; })()}
           {gateKeys.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-dashed border-teal-600 p-2" data-testid={tid("gate-inputs")}>
               {edit && <p className="sm:col-span-2 m-0 text-xs text-teal-800">تحتاجها موانعُ هذه الحالة — ما تتركه يُمنع بسببه جهازُه حتى يُسجَّل.</p>}
