@@ -18,7 +18,7 @@ export function registerPhysioExamReviewRoutes(app: Express, isAuthenticated: an
   const sess = (req: any) => getSession(req) ?? ({} as any);
   const actorOf = (req: any): store.ReviewActor => {
     const s = sess(req);
-    return { userId: s.userId ?? null, name: s.displayName ?? null, isApprover: canApproveProtocols(s), ip: req.ip ?? null, userAgent: req.get?.("user-agent") ?? null };
+    return { userId: s.userId ?? null, name: s.displayName ?? null, isApprover: canApproveProtocols(s), isAdmin: Boolean(s.isAdmin), ip: req.ip ?? null, userAgent: req.get?.("user-agent") ?? null };
   };
   const idOf = (v: unknown) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : null; };
   const fail = (res: any, e: unknown) => {

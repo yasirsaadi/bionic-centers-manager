@@ -36,7 +36,7 @@ export async function versionRowTx(ex: any, planId: number, version: number): Pr
 /**
  * **أساسُ اللافتة** لهذا الحامل على هذا الجزء — أعلى ما رآه:
  *  • آخرُ إقرارٍ له بالجزء؛
- *  • بذرةُ إسناده (نسخةُ إسناده أو نسختُه يومَ أُسند، ونسختُه يومَ فتح الخطّة)؛
+ *  • بذرةُ إسناده (نسخةُ إسناده أو نسختُه يومَ أُسند، ونسختُه يومَ فتح الخطّة — **إن لم يكن نفّذ أو أقرّ قبلها**)؛
  *  • **بذرةُ البديل — لما يغطّيه بدلُه وحده**: بديلٌ معتمَد عن **المُسنَد الحاليّ لهذا الجزء** بنطاقٍ يشمل الخطّةَ والجزء؛ فبدلٌ عن زميلٍ
  *    لا يرفع أساسَ الحامل على أجزائه هو ولا على خططٍ أخرى (وما لا يغطّيه البدلُ اليوم لا يجعله حاملاً أصلاً — `partHoldersOf`)؛
  *  • أعلى نسخةٍ سجّل عليها الجزءَ في جلسةٍ قائمة — نفّذ عليها فقد رآها (ومنها ما نُفّذ قبل هذه المرحلة، فلا يُردّ مرّةً بعد النشر)؛
@@ -47,10 +47,14 @@ export async function baselineTx(ex: any, planId: number, part: PlanPart, userId
   const seeds: (number | null)[] = [ack?.v ?? null];
   let known = false;
   const a = rows(await ex.execute(sql`SELECT assigned_version, assigned_at, seen_at FROM physio_plan_part_assignments WHERE plan_id = ${planId} AND part = ${part} AND user_id = ${userId}`))[0];
+  const ran = rows(await ex.execute(sql`SELECT max(sp.plan_version)::int AS v FROM physio_plan_session_parts sp JOIN physio_plan_sessions ss ON ss.id = sp.session_id
+     WHERE ss.plan_id = ${planId} AND ss.cancelled_at IS NULL AND sp.part = ${part} AND sp.recorded_by = ${userId}`))[0];
   if (a) {
     known = true;
     seeds.push(a.assigned_version ?? await versionAtTx(ex, planId, a.assigned_at));
-    if (a.seen_at) seeds.push(await versionAtTx(ex, planId, a.seen_at));
+    //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **فتحُ الخطّة أوّلَ مرّة يرفع الأساسَ لمن لم يعمل على جزئه بعد وحده**: مُسنَدٌ نفّذ أو أقرّ على نسخةٍ قديمة ثمّ فتح
+    //  الخطّةَ أوّلَ مرّةٍ بعد تعديلها (كما تقول له رسالتُه) كان فتحُه يُسقط اللافتةَ والقيدَ معاً ولم يرَ ما تغيّر.
+    if (a.seen_at && ack?.v == null && ran?.v == null) seeds.push(await versionAtTx(ex, planId, a.seen_at));
   }
   //  البديلُ المعتمَد يحمل الجزءَ من يوم اعتماده — بنسخة ذلك اليوم، **لبدلٍ عن مُسنَد هذا الجزء نفسِه**.
   for (const s of rows(await ex.execute(sql`SELECT s.decided_at FROM physio_plan_substitutions s
@@ -60,8 +64,6 @@ export async function baselineTx(ex: any, planId: number, part: PlanPart, userId
     known = true;
     seeds.push(await versionAtTx(ex, planId, s.decided_at));
   }
-  const ran = rows(await ex.execute(sql`SELECT max(sp.plan_version)::int AS v FROM physio_plan_session_parts sp JOIN physio_plan_sessions ss ON ss.id = sp.session_id
-     WHERE ss.plan_id = ${planId} AND ss.cancelled_at IS NULL AND sp.part = ${part} AND sp.recorded_by = ${userId}`))[0];
   seeds.push(ran?.v ?? null);
   if (known) seeds.push(1);
   return bannerBaseline(seeds);

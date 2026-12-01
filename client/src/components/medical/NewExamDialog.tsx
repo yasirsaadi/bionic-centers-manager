@@ -865,7 +865,7 @@ export function NewExamDialog({
     markTouched();
     const stash = aiStashRef.current;
     const { form: _f, version: _v, ...v1Fields } = pickV1(assessment) as unknown as Record<string, unknown>;
-    const next = withCurrentSheetRev((stash ? { ...stash, ...v1Fields } : upgradeV1ToV3(assessment)) as PhysioExamV2);
+    const next = withCurrentSheetRev((stash ? { ...stash, ...v1Fields, carriesV1: true } : upgradeV1ToV3(assessment)) as PhysioExamV2);
     setAssessment(next as unknown as PhysioInitialAssessment);
     //  ما ملأته الأولى في الورقة يُعلَّم «من الاستمارة» ليؤكّده الفاحص (لا يُكتب مرّتين فيتناقض).
     if (!stash) {

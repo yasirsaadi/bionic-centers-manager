@@ -41,7 +41,7 @@ interface PlanLite {
   /** §4.hc — خطّةُ Bionic AI: مَن يسجّل كلَّ جزء، وجلسةُ اليوم المفتوحة بجزءٍ ناقص. */
   assignment?: AssignmentView | null;
   /** §4.hi (OQ-1) — أجهزةٌ في خطّة Bionic AI تمنعها معاينةٌ أحدث: لا تُعلَّم «نُفّذ» حتى تُعدَّل الخطّة (والخادمُ يردّها ٤٠٩ `device_forbidden_now`). */
-  forbiddenNow?: { deviceCode: string; nameAr: string; reasonAr: string }[];
+  forbiddenNow?: { deviceCode: string; nameAr: string; reasonAr: string; examDay?: string | null }[];
 }
 interface PlanPhase {
   position: number; nameAr: string; sessionFrom?: number | null; sessionTo?: number | null;
@@ -105,7 +105,9 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   useEffect(() => { setChosen(recordable); }, [q.data?.id, planId, reloadKey, recordableKey, openSession?.id ?? 0]);
   const partOfLine = (d: PlanDevice): PlanPart => partOfDeviceCode(d.code);
   //  §4.hi (OQ-1) — الجهازُ الممنوعُ الآن: مقفلٌ على «لم يُنفَّذ» وسببُه مملوءٌ من المعاينة (يُعدَّل).
-  const forbiddenOf = (d: PlanDevice) => (q.data?.origin === "opus" ? q.data.forbiddenNow ?? [] : []).find((f) => f.deviceCode === d.code) ?? null;
+  //  جلسةٌ بتاريخٍ قبل يوم المعاينة المانعة لا يمنعها (الفحصُ الشامل ٢٠٢٦-١٢-٠١ — والخادمُ بالقاعدة نفسِها).
+  const forbiddenOf = (d: PlanDevice) => (q.data?.origin === "opus" ? q.data.forbiddenNow ?? [] : [])
+    .find((f) => f.deviceCode === d.code && !(f.examDay && date < f.examDay)) ?? null;
   const lineActive = (d: PlanDevice) => !asg || chosen.includes(partOfLine(d));
   const recordsExercises = !asg || chosen.includes("exercises");
   const holderOf = (part: PlanPart) => asg?.parts.find((x) => x.part === part)?.assignee ?? null;

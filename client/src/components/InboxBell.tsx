@@ -13,6 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import { armInboxChime, playInboxChime } from "@/lib/inbox_chime";
+import { claimAnnouncement } from "@/lib/inbox_announce";
 import { disablePush, enablePush, pushState, syncPushOnLoad, type PushState } from "@/lib/web_push";
 import { formatDateTime, formatNumber } from "@shared/digits";
 import { freshInboxItems, type StaffInboxItem, type StaffInboxPage } from "@shared/staff_inbox";
@@ -33,16 +34,6 @@ function useMarkRead(onDone?: (id: number | "all") => void) {
       void qc.invalidateQueries({ queryKey: INBOX_KEY });
     }
   };
-}
-
-/** **مرّةً لكلّ إشعارٍ على الجهاز** — أكثرُ من نافذةٍ مفتوحة لا تُصدر الصوتَ كلٌّ منها (مراجعةُ التحقّق). بلا تخزينٍ متاح: يُعلن. */
-function claimAnnouncement(id: number): boolean {
-  try {
-    const k = `inbox-announced:${id}`;
-    if (window.localStorage.getItem(k)) return false;
-    window.localStorage.setItem(k, "1");
-    return true;
-  } catch { return true; }
 }
 
 const when = (iso: string) => formatDateTime(iso, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Baghdad" });
@@ -232,12 +223,23 @@ export function InboxWatcher() {
     return () => navigator.serviceWorker.removeEventListener("message", onMsg);
   }, []);
 
+  //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **التبويبُ المخفيّ لا يأخذ الإعلان**: كان أسرعُ التبويبات جلباً يأخذه ولو كان خلفياً فلا يرى الموظّفُ نافذةً
+  //  في التبويب الذي أمامه. فالمخفيُّ يُبقي الجديدَ معلَّقاً، ويُعلنه حين يظهر إن لم يُعلَن في غيره.
+  const pending = useRef<StaffInboxItem[]>([]);
+  const [visibleTick, setVisibleTick] = useState(0);
+  useEffect(() => {
+    const onVis = () => { if (document.visibilityState === "visible" && pending.current.length) setVisibleTick((n) => n + 1); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
   useEffect(() => {
     if (!data) return;
     const top = data.items.reduce((m, i) => Math.max(m, i.id), 0);
-    const fresh = freshInboxItems(data.items, seenMax.current);
+    const fresh = [...pending.current, ...freshInboxItems(data.items, seenMax.current)];
     seenMax.current = Math.max(seenMax.current ?? 0, top);
     if (!fresh.length) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") { pending.current = fresh; return; }
+    pending.current = [];
     const last = fresh[fresh.length - 1];
     if (!claimAnnouncement(last.id)) return;
     playInboxChime();
@@ -252,7 +254,7 @@ export function InboxWatcher() {
         </ToastAction>
       ) : undefined,
     });
-  }, [data]);
+  }, [data, visibleTick]);
 
   return null;
 }
