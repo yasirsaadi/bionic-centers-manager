@@ -3094,6 +3094,8 @@ export const staffInbox = pgTable("staff_inbox", {
   eventType: text("event_type").notNull(),
   text: text("text").notNull(),
   linkPath: text("link_path"),
+  // ترحيل ٢١٥ — اسمُ الفرع يوم التسليم (`''` بلا فرع، و`NULL` لم يُحسم فيُشتقّ).
+  branchName: text("branch_name"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   readAt: timestamp("read_at", { withTimezone: true }),
 }, (t) => [

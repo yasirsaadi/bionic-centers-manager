@@ -9,7 +9,11 @@ const inWindow = sql`created_at > now() - make_interval(days => ${STAFF_INBOX_RE
 
 function toItem(r: any, knownBranchNames: readonly string[]): StaffInboxItem {
   const text = String(r.text ?? "");
-  const shown = inboxDisplay({ eventType: String(r.event_type), text, knownBranchNames });
+  //  **المحفوظُ يوم التسليم يحكم** (ترحيل ٢١٥): `''` = لا فرع، ولا اشتقاقَ من جدول الفروع الحاليّ. و`NULL` (صفٌّ قبل الترحيل لم يُعبَّأ) يُشتقّ كما كان.
+  const stored = r.branch_name == null ? null : String(r.branch_name);
+  const shown = stored == null
+    ? inboxDisplay({ eventType: String(r.event_type), text, knownBranchNames })
+    : inboxDisplay({ eventType: String(r.event_type), text, branchName: stored || null, knownBranchNames: [] });
   return {
     id: Number(r.id), eventType: String(r.event_type), label: staffInboxLabel(String(r.event_type)), text, title: shown.title, body: shown.body,
     linkPath: safeInboxLink(r.link_path),
@@ -26,13 +30,13 @@ export async function unreadCount(userId: number): Promise<number> {
 export async function listInbox(userId: number, before: number | null, limit = STAFF_INBOX_PAGE): Promise<StaffInboxPage> {
   const lim = Math.max(1, Math.min(100, Math.trunc(limit) || STAFF_INBOX_PAGE));
   const r = await db.execute(sql`
-    SELECT id, event_type, text, link_path, created_at, read_at
+    SELECT id, event_type, text, link_path, branch_name, created_at, read_at
       FROM staff_inbox
      WHERE user_id = ${userId} AND ${inWindow} ${before ? sql`AND id < ${before}` : sql``}
      ORDER BY id DESC
      LIMIT ${lim + 1}`);
   const rows = r.rows as any[];
-  const names = rows.length ? ((await db.execute(sql`SELECT name FROM branches`)).rows as any[]).map((b) => String(b.name)) : [];
+  const names = rows.some((row) => row.branch_name == null) ? ((await db.execute(sql`SELECT name FROM branches`)).rows as any[]).map((b) => String(b.name)) : [];
   return { items: rows.slice(0, lim).map((row) => toItem(row, names)), unread: await unreadCount(userId), hasMore: rows.length > lim };
 }
 
