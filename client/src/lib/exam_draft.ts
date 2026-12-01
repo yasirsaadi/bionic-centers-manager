@@ -14,6 +14,8 @@ export interface DraftProposal {
   phases: { nameAr: string | null; sessionFrom: number | null; sessionTo: number | null }[];
   devices: { deviceCode: string | null; use: string | null }[];
   removed: { target: string | null; reasonAr: string | null; by: string | null }[];
+  /** أسماءُ الأجهزة بالعربية من جدول `devices` (الخادم). */
+  deviceNames?: Record<string, string>;
   fingerprint: string | null; at: string | null;
 }
 export interface DraftState {

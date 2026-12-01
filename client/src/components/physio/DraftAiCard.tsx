@@ -9,10 +9,15 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { JOB_ERROR_TEXTS, MAX_QUESTION_ROUNDS, isActiveJobStatus } from "@shared/physio_agent";
-import { V2_DEVICE_NAMES, canBeUnknown, examUnknownSet, examV2MissingLabel, moduleOf, type PhysioExamV2, type V2Value } from "@shared/physio_exam_v2";
+import { V2_DEVICE_NAMES, canBeUnknown, examUnknownSet, moduleOf, type PhysioExamV2, type V2Value } from "@shared/physio_exam_v2";
 import { StageList, errorText } from "@/components/physio/OpusPanel";
 import { ar } from "@/lib/opus_agent";
-import { AI_FORM_BUTTON_LABEL, draftJobStatusLabel, type DraftState } from "@/lib/exam_draft";
+import { AI_FORM_BUTTON_LABEL, draftJobStatusLabel, type DraftProposal, type DraftState } from "@/lib/exam_draft";
+import { examFieldLabel } from "@/lib/exam_field_label";
+
+/** اسمُ الجهاز في ملخّص الاقتراح — من جدول الأجهزة (الخادم) ثمّ أسماءِ المعاينة، ولا رمزَ خاماً إلّا لجهازٍ مجهول. */
+const proposalDeviceName = (p: DraftProposal, code: string | null): string =>
+  (code ? p.deviceNames?.[code] ?? V2_DEVICE_NAMES[code] ?? code : "—");
 
 const emptyV = (v: V2Value | undefined) => v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0);
 /** قيمةُ الخانة بمفتاحها الكامل في الاستمارة الحيّة. */
@@ -156,7 +161,7 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
                               ok ? "border-emerald-300 bg-emerald-50 text-emerald-800" : unk ? "border-amber-400 bg-amber-50 text-amber-900" : "border-violet-400 bg-violet-100 text-violet-900")}
                             data-testid={`draft-ai-field-${tid}`} data-filled={ok ? "1" : unk ? "unknown" : "0"}>
                             {ok ? <CheckCircle2 className="w-3.5 h-3.5" /> : <span aria-hidden>{unk ? "؟" : "↙"}</span>}
-                            {examV2MissingLabel(k, group)}{ok ? "" : unk ? " — غير معروف" : " — أجبها في الاستمارة"}
+                            {examFieldLabel(k, group)}{ok ? "" : unk ? " — غير معروف" : " — أجبها في الاستمارة"}
                           </button>
                           {!ok && onToggleUnknown && canBeUnknown(k) && (
                             <button type="button" aria-pressed={unk} onClick={() => onToggleUnknown(k)}
@@ -190,7 +195,7 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
               data-testid="button-draft-ai-continue">أكمل — أرسل لـ Bionic AI</Button>
             {(typedMissing.length > 0 || textLeft > 0) && (
               <span className="text-[11px] text-slate-700 min-w-0" data-testid="draft-ai-left">
-                بقي: {[...typedMissing.slice(0, 4).map((k) => examV2MissingLabel(k, group)), ...(typedMissing.length > 4 ? ["…"] : []),
+                بقي: {[...typedMissing.slice(0, 4).map((k) => examFieldLabel(k, group)), ...(typedMissing.length > 4 ? ["…"] : []),
                   ...(textLeft ? [`${ar(textLeft)} ${textLeft === 1 ? "جوابٌ مكتوب" : "أجوبةٌ مكتوبة"}`] : [])].join("، ")}
               </span>
             )}
@@ -218,10 +223,10 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
           )}
           {state.proposal.devices.length > 0 && (
             <div className="text-xs" data-testid="draft-ai-proposal-devices"><span className="text-slate-600">الأجهزة: </span>
-              {state.proposal.devices.map((d) => `${V2_DEVICE_NAMES[d.deviceCode ?? ""] ?? d.deviceCode}${d.use === "adjunct" ? " (مساعد)" : ""}`).join("، ")}</div>
+              {state.proposal.devices.map((d) => `${proposalDeviceName(state.proposal!, d.deviceCode)}${d.use === "adjunct" ? " (مساعد)" : ""}`).join("، ")}</div>
           )}
           {state.proposal.removed.length > 0 && (
-            <div className="text-xs text-amber-900" data-testid="draft-ai-proposal-removed"><b>حذفته البوّابات:</b> {state.proposal.removed.map((r) => r.reasonAr ?? r.target).filter(Boolean).join("؛ ")}</div>
+            <div className="text-xs text-amber-900" data-testid="draft-ai-proposal-removed"><b>حذفته البوّابات:</b> {state.proposal.removed.map((r) => (r.target ? `${proposalDeviceName(state.proposal!, r.target)} — ${r.reasonAr ?? ""}`.replace(/ — $/, "") : r.reasonAr)).filter(Boolean).join("؛ ")}</div>
           )}
           <p className="m-0 text-[11px] text-slate-600">للقراءة — لا تُحفظ الخطّة قبل «حفظ وتوقيع»، ثمّ يراجعها المعتمِد (سليم أو المالك) قبل أن تبدأ.</p>
         </div>

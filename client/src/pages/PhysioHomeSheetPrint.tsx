@@ -33,6 +33,8 @@ interface HomePlan {
   patient: { id: number; name: string; code: string | null } | null;
   phases?: Phase[];
   rotation?: { sessionsSoFar: number };
+  /** رقمُ النسخة النافذة لخطّة Bionic AI — يُطبع في رأس الورقة (تقريرُ وكيل المتصفّح ٢٠٢٦-١٢-٠١، البند ٤). */
+  opusVersion?: number | null;
   homeSheet?: { allowed: boolean; botEnabled: boolean; telegramRecipients: number; canSend: boolean; canPrint?: boolean; blockedReason?: string | null };
 }
 
@@ -61,7 +63,8 @@ export default function PhysioHomeSheetPrint() {
   //  ══ المرحلةُ وتمارينُها في الورقة — الافتراضُ مرحلةُ آخر جلسة وما يصلح للبيت، والمعالجُ يغيّرهما. ══
   const [phasePos, setPhasePos] = useState<number | null>(null);
   const [picked, setPicked] = useState<number[] | null>(null);
-  const [withEducation, setWithEducation] = useState(true);
+  //  طلبُ المالك ٢٠٢٦-١٢-٠١ «بسّط الورقة ليقرأها المريضُ ويطبّقها»: الإرشاداتُ الطويلة لا تُطبع افتراضاً (والمعالجُ يضيفها من «التمارين»).
+  const [withEducation, setWithEducation] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   useEffect(() => {
     if (!data || phasePos !== null || phases.length === 0) return;
@@ -179,6 +182,10 @@ export default function PhysioHomeSheetPrint() {
         <span>الاسم: <b>{data.patient?.name ?? "—"}</b></span>
         <span>رقم الملف: <b dir="ltr">{data.patient?.code ?? "—"}</b></span>
         <span>التاريخ: <bdi dir="ltr">{today}</bdi></span>
+        {data.opusVersion ? <span data-testid="hs-version">النسخة <b>{arDigits(data.opusVersion)}</b></span> : null}
+      </div>
+      <div className="hs-how" data-testid="hs-how">
+        <b>كيف تستعمل هذه الورقة:</b> نفّذ كلَّ تمرينٍ بالعدد المكتوب في المربّع الأخضر، وعلّم ✓ تحت اليوم الذي نفّذته فيه، وأوقف التمرينَ وأخبرنا إذا حدث ما في السطر الأحمر.
       </div>
       <div className="hs-phase" data-testid="hs-phase">
         المرحلة {arDigits(phase.position)}: <b>{phase.nameAr}</b>{range && <span className="hs-muted"> — {range}</span>}
@@ -191,26 +198,27 @@ export default function PhysioHomeSheetPrint() {
   const contBlock = data && (
     <div className="hs-cont"><span>{TITLE} (تتمّة) — <b>{data.patient?.name ?? ""}</b></span><span>رقم الملف: <b dir="ltr">{data.patient?.code ?? "—"}</b></span></div>
   );
+  //  **بطاقةُ التمرين المبسّطة** (طلبُ المالك ٢٠٢٦-١٢-٠١): الاسمُ كبيراً والصورةُ كبيرة، والعددُ في مربّعٍ أخضر بارز، وخطواتٌ مرقّمة بخطٍّ أكبر
+  //  تبدأ بوضعية البداية، و«توقّف إذا» بالأحمر، وصفُّ أيّام الأسبوع يعلّمه المريض — بلا «انتبه» ولا «الأدوات» (تفاصيلُ المعالج لا المريض).
   const card = (l: PhaseExercise, no: number) => {
     const e = l.exercise as any;
     const dose = doseLine(mergeDose(e, l), Boolean(e.perSide), "ar");
     const imgs = (e.images ?? []).filter((i: any) => i.url).slice(0, 2);
-    const steps = stepLines(e.steps);
-    const cues = stepLines(e.cues);
+    const steps = [...(e.startPosition ? [`ابدأ هكذا: ${String(e.startPosition).trim()}`] : []), ...stepLines(e.steps)];
     return (
       <article key={l.exerciseId} className="hs-ex" data-testid={`hs-ex-${l.exerciseId}`}>
         <div className="hs-ex-text">
           <div className="hs-ex-name"><span className="hs-no">{arDigits(no)}</span> {e.nameAr}</div>
           {dose && <div className="hs-dose" data-testid={`hs-dose-${l.exerciseId}`}>{dose}</div>}
           {l.note && <div className="hs-note">{l.note}</div>}
-          {e.startPosition && <div><span className="hs-k">وضعية البداية: </span>{e.startPosition}</div>}
           {steps.length > 0 && (
             //  ترقيمٌ مكتوبٌ لا علاماتُ قائمة: المصوِّرُ (ملفُّ تلغرام) يضع علامةَ القائمة في الطرف الأيسر مع الاتجاه من اليمين.
-            <div className="hs-steps">{steps.map((s, i) => <div key={i} className="hs-step"><span className="hs-step-no">{arDigits(i + 1)}.</span><span>{s}</span></div>)}</div>
+            <div className="hs-steps">{steps.map((st, i) => <div key={i} className="hs-step"><span className="hs-step-no">{arDigits(i + 1)}.</span><span>{st}</span></div>)}</div>
           )}
-          {cues.length > 0 && <div className="hs-cues"><span className="hs-k">انتبه: </span>{cues.join(" · ")}</div>}
-          {e.equipment && <div><span className="hs-k">الأدوات: </span>{e.equipment}</div>}
-          {e.stopIf && <div className="hs-stop" data-testid={`hs-stop-${l.exerciseId}`}><span className="hs-k">توقّف إذا: </span>{e.stopIf}</div>}
+          {e.stopIf && <div className="hs-stop" data-testid={`hs-stop-${l.exerciseId}`}><span className="hs-k">⚠ توقّف إذا: </span>{e.stopIf}</div>}
+          <div className="hs-week" data-testid={`hs-week-${l.exerciseId}`}>
+            {WEEK_DAYS.map((d) => <span key={d} className="hs-day"><span className="hs-box" />{d}</span>)}
+          </div>
         </div>
         {imgs.length > 0 && (
           <div className={imgs.length > 1 ? "hs-ex-imgs two" : "hs-ex-imgs"}>
@@ -313,12 +321,15 @@ export default function PhysioHomeSheetPrint() {
   );
 }
 
+/** أيّامُ الأسبوع من السبت — يعلّم المريضُ تحت كلٍّ منها ما نفّذه. */
+const WEEK_DAYS = ["سبت", "أحد", "اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة"];
+
 const HS_CSS = `
 @page { size: A4 portrait; margin: 9mm; }
 .hs-root { color:#1f2937; }
 .hs-pages { padding:12px 0 40px; }
 .hs-page { width:210mm; height:297mm; box-sizing:border-box; padding:9mm; margin:0 auto 12px; background:#fff;
-  box-shadow:0 1px 6px rgba(31,42,46,.18); display:flex; flex-direction:column; gap:${GAP_MM}mm; overflow:hidden; font-size:12px; line-height:1.45; }
+  box-shadow:0 1px 6px rgba(31,42,46,.18); display:flex; flex-direction:column; gap:${GAP_MM}mm; overflow:hidden; font-size:13px; line-height:1.5; }
 .hs-measure { position:absolute; left:-10000px; top:0; visibility:hidden; pointer-events:none; }
 .hs-measure .hs-page { height:auto; overflow:visible; }
 .hs-first { display:flex; flex-direction:column; gap:2mm; }
@@ -328,28 +339,31 @@ const HS_CSS = `
 .hs-logo { height:18mm; width:18mm; object-fit:contain; }
 .hs-title { grid-column:1 / -1; text-align:center; color:#047857; font-weight:700; font-size:19px; }
 .hs-info { display:flex; justify-content:space-between; gap:4mm; flex-wrap:wrap; font-size:12.5px; border-bottom:2px solid #1e3a8a; padding-bottom:1.5mm; }
-.hs-phase { font-size:13px; color:#1e3a8a; }
+.hs-phase { font-size:14px; color:#1e3a8a; }
 .hs-muted { color:#64748b; font-size:11.5px; }
 .hs-edu { border:1px solid #93c5fd; background:#eff6ff; border-radius:8px; padding:2mm 3mm; font-size:11.5px; }
 .hs-edu-t { font-weight:700; color:#1d4ed8; margin-bottom:0.5mm; }
 .hs-pre { white-space:pre-wrap; }
 .hs-cont { display:flex; justify-content:space-between; gap:4mm; font-size:12px; color:#334155; border-bottom:2px solid #1e3a8a; padding-bottom:1.5mm; }
 .hs-list { display:flex; flex-direction:column; gap:${GAP_MM}mm; }
-.hs-ex { display:grid; grid-template-columns:1fr 52mm; gap:3mm; border:1.5px solid #334155; border-radius:8px; padding:2.5mm 3mm; break-inside:avoid; }
-.hs-ex-text { display:flex; flex-direction:column; gap:1mm; min-width:0; overflow-wrap:anywhere; }
-.hs-ex-name { font-weight:700; font-size:14px; color:#0f172a; }
-.hs-no { display:inline-block; min-width:6mm; text-align:center; border-radius:999px; background:#047857; color:#fff; font-size:12px; padding:0 1.5mm; margin-left:1mm; }
-.hs-dose { font-weight:700; color:#047857; font-size:12.5px; }
-.hs-note { color:#334155; font-style:italic; }
-.hs-k { font-weight:700; color:#334155; }
-.hs-steps { display:flex; flex-direction:column; gap:0.3mm; }
-.hs-step { display:flex; gap:1.5mm; align-items:baseline; }
-.hs-step-no { flex:none; min-width:4mm; font-weight:700; color:#047857; }
-.hs-cues { color:#475569; font-size:11px; }
-.hs-stop { color:#b91c1c; font-size:11.5px; }
-.hs-ex-imgs { display:flex; flex-direction:column; gap:1.5mm; align-self:start; }
-.hs-img { width:52mm; max-height:42mm; object-fit:contain; border:1px solid #cbd5e1; border-radius:4px; background:#fff; }
-.hs-ex-imgs.two .hs-img { max-height:34mm; }
+.hs-how { border:1.5px solid #047857; background:#ecfdf5; border-radius:8px; padding:2mm 3mm; font-size:12.5px; color:#064e3b; }
+.hs-ex { display:grid; grid-template-columns:1fr 54mm; gap:3.5mm; border:1.5px solid #334155; border-radius:10px; padding:3mm 3.5mm; break-inside:avoid; }
+.hs-ex-text { display:flex; flex-direction:column; gap:1.6mm; min-width:0; overflow-wrap:anywhere; }
+.hs-ex-name { font-weight:800; font-size:17px; color:#0f172a; line-height:1.35; }
+.hs-no { display:inline-block; min-width:7mm; text-align:center; border-radius:999px; background:#047857; color:#fff; font-size:14px; padding:0 1.5mm; margin-left:1.5mm; }
+.hs-dose { align-self:flex-start; font-weight:800; color:#065f46; font-size:15px; background:#d1fae5; border:1.5px solid #10b981; border-radius:8px; padding:1mm 3mm; }
+.hs-note { color:#334155; font-style:italic; font-size:13px; }
+.hs-k { font-weight:800; }
+.hs-steps { display:flex; flex-direction:column; gap:0.5mm; font-size:13px; line-height:1.45; }
+.hs-step { display:flex; gap:1.8mm; align-items:baseline; }
+.hs-step-no { flex:none; min-width:4.5mm; font-weight:800; color:#047857; }
+.hs-stop { color:#b91c1c; font-size:13px; border:1px solid #fecaca; background:#fef2f2; border-radius:6px; padding:1mm 2mm; }
+.hs-week { display:flex; flex-wrap:wrap; gap:2.5mm; font-size:10.5px; color:#475569; margin-top:0.5mm; }
+.hs-day { display:inline-flex; flex-direction:column; align-items:center; gap:0.5mm; }
+.hs-box { width:6mm; height:6mm; border:1.5px solid #475569; border-radius:3px; background:#fff; }
+.hs-ex-imgs { display:flex; flex-direction:column; gap:2mm; align-self:start; }
+.hs-img { width:54mm; max-height:46mm; object-fit:contain; border:1px solid #cbd5e1; border-radius:6px; background:#fff; }
+.hs-ex-imgs.two .hs-img { max-height:32mm; }
 .hs-grow { flex:1; }
 .hs-foot { display:flex; justify-content:space-between; gap:3mm; font-size:10.5px; color:#64748b; border-top:1px solid #cbd5e1; padding-top:1.5mm; }
 @media print {

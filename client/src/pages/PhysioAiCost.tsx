@@ -180,7 +180,7 @@ export default function PhysioAiCost() {
             <Card className="p-3"><div className="text-xs text-slate-600">الوظائف</div><div className="text-2xl font-bold">{r.jobs}</div></Card>
             <Card className="p-3"><div className="text-xs text-slate-600">خططٌ اكتملت</div><div className="text-2xl font-bold">{r.finishedPlans}</div></Card>
             <Card className="p-3"><div className="text-xs text-slate-600">متوسّط الخطّة</div><div className="text-2xl font-bold" dir="ltr">{usd(r.avgPerPlanUsd)}</div></Card>
-            <p className="m-0 col-span-full text-[11px] text-slate-600" data-testid="ai-cost-plan-note">«خططٌ اكتملت»: خططٌ كتبها Bionic AI في هذه الدورة، كلٌّ مرّةً واحدة (ولو حُذفت بعدُ). و«متوسّط الخطّة»: كلُّ ما أُنفق لأجلها (الاستمارةُ والأسئلةُ والمحاولاتُ و«أعِده» والتعديل) — بلا التجارب.</p>
+            <p className="m-0 col-span-full text-[11px] text-slate-600" data-testid="ai-cost-plan-note">«خططٌ اكتملت»: خططٌ كتبها Bionic AI في هذه الدورة، كلٌّ مرّةً واحدة (ولو حُذفت بعدُ) — واقتراحُ الاستمارة لا يُعدّ حتى يُوقَّع فيصير خطّة، واقتراحُ الاستمارة وتبنّيه خطّةٌ واحدة، وتعديلُ خطّةٍ قائمة («أعِده» والتعديل) ليس خطّةً جديدة. و«متوسّط الخطّة»: كلُّ ما أُنفق لأجلها (الاستمارةُ والأسئلةُ والمحاولاتُ و«أعِده» والتعديل) — بلا التجارب.</p>
           </div>
           {r.providerBlock && (
             <p role="alert" className="m-0 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900" data-testid="ai-cost-provider-block">
@@ -233,7 +233,7 @@ export default function PhysioAiCost() {
                     <div className="text-xs text-slate-600 flex flex-wrap gap-x-3">
                       <span>{formatDateIraq(x.at)} {formatTimeIraq(x.at)}</span>
                       {x.patientCode && <span>الملف <b dir="ltr">{x.patientCode}</b></span>}
-                      {x.errorCode && <span className="text-red-800">{JOB_ERROR_TEXTS[x.errorCode] ?? x.errorCode}</span>}
+                      {x.errorCode && x.errorCode !== x.outcome && <span className="text-red-800">{JOB_ERROR_TEXTS[x.errorCode] ?? x.errorCode}</span>}
                     </div>
                   </div>
                   <div className="md:w-56 shrink-0"><CostLine x={x} /></div>

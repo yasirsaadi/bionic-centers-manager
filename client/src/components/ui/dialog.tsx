@@ -29,6 +29,12 @@ const DialogOverlay = React.forwardRef<
 ))
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 
+/** الحدثُ وقع داخل منطقة الإشعارات (`data-app-toast-viewport` في `toast.tsx`)؟ */
+function isToastTarget(e: { target: EventTarget | null }): boolean {
+  const t = e.target
+  return typeof Element !== "undefined" && t instanceof Element && !!t.closest("[data-app-toast-viewport]")
+}
+
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
@@ -37,7 +43,7 @@ const DialogContent = React.forwardRef<
     /** لا زرّ «X» — حين تحمل النافذةُ زرَّ رجوعٍ أو إغلاقٍ ظاهراً خاصّاً بها. */
     hideClose?: boolean
   }
->(({ className, children, mobileFullScreen, hideClose, ...props }, ref) => (
+>(({ className, children, mobileFullScreen, hideClose, onPointerDownOutside, onInteractOutside, onFocusOutside, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
@@ -45,6 +51,10 @@ const DialogContent = React.forwardRef<
       //  **على الهاتف لا تدخل النافذةُ تحت جزيرته ولا شريطِ الإشارة** (ملاحظةُ المالك ٢٠٢٦-١٠-٠٨) — القاعدةُ في `index.css`.
       data-app-dialog=""
       data-mobile-full={mobileFullScreen ? "" : undefined}
+      //  **لمسُ الإشعار (✕ أو جسمُه) لا يغلق النافذة** (تقرير وكيل المتصفّح ٢٠٢٦-١٢-٠١ — أُغلقت نافذةُ المعاينة وحُفظت مسوّدتُها).
+      onPointerDownOutside={(e) => { if (isToastTarget(e)) e.preventDefault(); onPointerDownOutside?.(e) }}
+      onInteractOutside={(e) => { if (isToastTarget(e)) e.preventDefault(); onInteractOutside?.(e) }}
+      onFocusOutside={(e) => { if (isToastTarget(e)) e.preventDefault(); onFocusOutside?.(e) }}
       className={cn(
         // max-h + overflow so a tall dialog never pushes its footer (حفظ/تم)
         // off-screen: the whole dialog caps at 90% of the viewport height and

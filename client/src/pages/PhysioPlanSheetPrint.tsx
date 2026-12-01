@@ -47,8 +47,14 @@ const errText = (e: any): string => {
   const raw = String(e?.message ?? "").replace(/^\d+:\s*/, "");
   try { return JSON.parse(raw)?.error ?? raw; } catch { return raw; }
 };
-const doseOf = (x: SnapExercise): string => {
-  const bits = [x.sets && x.reps ? `${arText(x.sets)} × ${arText(x.reps)}` : x.sets ? `${arText(x.sets)} مجموعات` : x.reps ? `${arText(x.reps)} تكرار` : null,
+//  جرعةُ المرحلة ثمّ جرعةُ البطاقة من المكتبة (`cardDose` — طلبُ المالك ٢٠٢٦-١٢-٠١): كانت الورقةُ تكتب «—» لأكثر التمارين.
+type SheetExercise = SnapExercise & { cardDose?: { sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null; perSide?: boolean; doseNote: string | null } | null };
+const doseOf = (raw: SheetExercise): string => {
+  const c = raw.cardDose ?? null;
+  const x = { sets: raw.sets ?? c?.sets ?? null, reps: raw.reps ?? c?.reps ?? null, holdSeconds: raw.holdSeconds ?? c?.holdSeconds ?? null,
+    restSeconds: raw.restSeconds ?? c?.restSeconds ?? null, doseNote: raw.doseNote ?? c?.doseNote ?? null };
+  const side = c?.perSide ? " لكلّ جانب" : "";
+  const bits = [x.sets && x.reps ? `${arText(x.sets)} × ${arText(x.reps)}${side}` : x.sets ? `${arText(x.sets)} مجموعات` : x.reps ? `${arText(x.reps)} تكرار${side}` : null,
     x.holdSeconds ? `ثبات ${arText(x.holdSeconds)} ث` : null, x.restSeconds ? `راحة ${arText(x.restSeconds)} ث` : null, x.doseNote];
   return bits.filter(Boolean).join(" · ") || "—";
 };
@@ -74,6 +80,26 @@ export default function PhysioPlanSheetPrint() {
     enabled: planId > 0, retry: false,
   });
   const s = data?.snapshot;
+  //  ══ ورقةُ التمارين: **المرحلةُ الحاليّة وحدها** افتراضاً (طلبُ المالك ٢٠٢٦-١٢-٠١ «بسّطها ليقرأها المنفّذ ويطبّقها») — بعدد الجلسات المنفَّذة،
+  //  والمنفّذُ يختار مرحلةً أخرى أو «كلّ المراحل». ══
+  const planQ = useQuery<{ rotation?: { sessionsSoFar: number } }>({
+    queryKey: [`/api/physio/plans/${planId}`],
+    queryFn: async () => (await apiRequest("GET", `/api/physio/plans/${planId}`)).json(),
+    enabled: planId > 0 && sheet === "exercises", retry: false,
+  });
+  const [phaseSel, setPhaseSel] = useState<"current" | "all" | number>("current");
+  const currentPhasePos = useMemo(() => {
+    if (!s) return null;
+    const next = (planQ.data?.rotation?.sessionsSoFar ?? 0) + 1;
+    const hit = s.phases.find((p) => p.sessionFrom != null && p.sessionTo != null && p.sessionFrom <= next && next <= p.sessionTo);
+    return hit?.position ?? s.startingPhase ?? s.phases[0]?.position ?? null;
+  }, [s, planQ.data]);
+  const shownPhases = useMemo(() => {
+    if (!s) return [];
+    if (phaseSel === "all") return s.phases;
+    const pos = phaseSel === "current" ? currentPhasePos : phaseSel;
+    return s.phases.filter((p) => p.position === pos);
+  }, [s, phaseSel, currentPhasePos]);
   const goBack = () => {
     if (window.opener && !window.opener.closed) { window.close(); return; }
     if (window.history.length > 1) { window.history.back(); return; }
@@ -136,12 +162,27 @@ export default function PhysioPlanSheetPrint() {
           <div className="ps-h">المرحلة {arText(p.position)}: {p.nameAr}{p.sessionFrom && p.sessionTo ? <span className="ps-muted"> — الجلسات {arText(p.sessionFrom)}–{arText(p.sessionTo)}</span> : null}</div>
           {p.goals && <div className="ps-small"><b>الأهداف: </b>{p.goals}</div>}
           {p.exercises.length > 0 && (full
-            ? <div className={`${grid} ps-exhead`}><span>التمرين</span><span>الجرعة</span><span>توقّف إذا</span><span>✓</span></div>
+            ? <div className="ps-exrow ps-exhead"><span /><span>التمرين</span><span>الجرعة</span><span>توقّف إذا</span><span>✓</span></div>
             : <div className={`${grid} ps-exhead`}><span>التمرين</span><span>الجرعة</span></div>)}
           {p.exercises.length === 0 && <div className="ps-muted">لا تمارين.</div>}
         </div>
       ) });
-      for (const x of p.exercises) out.push({ key: `ex-${p.position}-${x.exerciseId}`, node: (
+      for (const x of p.exercises) out.push({ key: `ex-${p.position}-${x.exerciseId}`, node: full ? (() => {
+        //  **صفٌّ واحد مقروء**: صورةٌ صغيرة، والاسمُ وسطران من الخطوات، والجرعةُ بارزة، و«توقّف إذا»، ومربّعُ التنفيذ.
+        const img = ((x.card?.images ?? []) as any[]).find((i) => i?.url);
+        const steps = lines(x.card?.steps).slice(0, 2);
+        return (
+          <div className="ps-exrow" data-testid={`ps-ex-${p.position}-${x.exerciseId}`}>
+            <span className="ps-thumb">{img ? <img src={img.url} alt={x.nameAr} /> : null}</span>
+            <span className="ps-exmain"><b className="ps-exname">{x.nameAr}</b>
+              {steps.length > 0 && <span className="ps-small ps-blk">{steps.join(" · ")}</span>}
+              {x.note ? <span className="ps-small ps-blk ps-note">{x.note}</span> : null}</span>
+            <span className="ps-exdose">{doseOf(x)}</span>
+            <span className="ps-small ps-red">{x.card?.stopIf ?? "—"}</span>
+            <span className="ps-cb"><span className="ps-box" /></span>
+          </div>
+        );
+      })() : (
         <div className={grid} data-testid={`ps-ex-${p.position}-${x.exerciseId}`}>
           <span><b>{x.nameAr}</b>{full && x.card?.steps ? <span className="ps-small ps-blk">{lines(x.card.steps).slice(0, 4).join(" · ")}</span> : null}{x.note ? <span className="ps-small ps-blk">{x.note}</span> : null}</span>
           <span>{doseOf(x)}</span>
@@ -161,21 +202,10 @@ export default function PhysioPlanSheetPrint() {
     } else if (sheet === "exercises") {
       if (stopBox) out.push({ key: "stop", node: stopBox });
       out.push({ key: "dose", node: dose });
-      for (const p of s.phases) pushPhaseRows(p, true);
-      if (s.texts.homeProgramAr) out.push({ key: "home", node: <div className="ps-block"><div className="ps-h">البرنامج المنزليّ</div><div className="ps-pre">{s.texts.homeProgramAr}</div></div> });
+      //  المرحلةُ المختارة وحدها (الحاليّةُ افتراضاً)، وصورةُ كلّ تمرينٍ في صفّه — لا صفحاتِ صورٍ منفصلة ولا البرنامجَ المنزليّ (له ورقتُه).
+      for (const p of shownPhases) pushPhaseRows(p, true);
       const t = ticks(s.totalSessions, "الجلسات — علّم مربّع كلّ جلسة نُفّذت فيها التمارين");
       if (t) out.push({ key: "ticks", node: t });
-      //  الصورُ في الصفحات التالية — تمرينٌ لكلّ صفّ.
-      for (const p of s.phases) for (const x of p.exercises) {
-        const imgs = ((x.card?.images ?? []) as any[]).filter((i) => i?.url).slice(0, 2);
-        if (!imgs.length) continue;
-        out.push({ key: `img-${p.position}-${x.exerciseId}`, node: (
-          <div className="ps-imgrow" data-testid={`ps-img-${x.exerciseId}`}>
-            <div className="ps-imgname"><b>{x.nameAr}</b><span className="ps-muted"> — المرحلة {arText(p.position)}{doseOf(x) !== "—" ? ` · ${doseOf(x)}` : ""}</span></div>
-            <div className="ps-imgs">{imgs.map((i: any, k: number) => <img key={k} src={i.url} alt={i.captionAr || x.nameAr} className="ps-img" />)}</div>
-          </div>
-        ) });
-      }
     } else {
       if (data.exam) out.push({ key: "exam", node: (
         <div className="ps-block" data-testid="ps-exam">
@@ -225,12 +255,12 @@ export default function PhysioPlanSheetPrint() {
       ) });
     }
     return out;
-  }, [data, s, sheet]);
+  }, [data, s, sheet, shownPhases]);
 
   //  ══ القياسُ ثمّ التقطيع — كورقة تمارين البيت. ══
   const [counts, setCounts] = useState<number[] | null>(null);
   const measureRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { setCounts(null); }, [data]);
+  useEffect(() => { setCounts(null); }, [data, shownPhases]);
   useLayoutEffect(() => {
     if (counts || !data || !rows.length || !measureRef.current) return;
     let cancelled = false;
@@ -378,6 +408,14 @@ export default function PhysioPlanSheetPrint() {
       <div className="no-print sticky top-0 z-10 bg-white border-b px-3 pb-2" style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.5rem)" }} data-testid="ps-toolbar">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" variant="outline" className="h-9 gap-1" onClick={goBack} data-testid="button-ps-back"><ArrowRight className="w-4 h-4" /> رجوع</Button>
+          {sheet === "exercises" && s && s.phases.length > 1 && (
+            <select className="h-9 rounded-md border px-2 text-sm bg-white" value={String(phaseSel)} data-testid="ps-phase-select"
+              onChange={(ev) => { const v = ev.target.value; setPhaseSel(v === "current" || v === "all" ? v : Number(v)); }}>
+              <option value="current">المرحلة الحاليّة{currentPhasePos ? ` (${arText(currentPhasePos)})` : ""}</option>
+              {s.phases.map((p) => <option key={p.position} value={p.position}>المرحلة {arText(p.position)} — {p.nameAr}</option>)}
+              <option value="all">كلّ المراحل</option>
+            </select>
+          )}
           <Button size="sm" className="h-9 gap-1" onClick={() => { void printChecked(); }} disabled={printer.disabled || stale || checkingNow} data-testid="button-ps-print">
             {printer.preparing || checkingNow ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} {printer.label}
           </Button>
@@ -456,6 +494,15 @@ const PS_CSS = `
 .ps-phead { border-bottom:2px solid var(--ps-accent); padding-top:1.5mm; display:flex; flex-direction:column; gap:1mm; }
 .ps-exgrid { display:grid; grid-template-columns:1fr 36mm 46mm 7mm; gap:2mm; border:1px solid #cbd5e1; border-radius:4px; padding:1.2mm 1.8mm; font-size:10.5px; overflow-wrap:anywhere; }
 .ps-exgrid2 { grid-template-columns:1fr 46mm; }
+.ps-exrow { display:grid; grid-template-columns:20mm 1fr 30mm 40mm 8mm; gap:2.5mm; align-items:center; border:1px solid #cbd5e1; border-radius:6px; padding:1.5mm 2mm; font-size:11.5px; overflow-wrap:anywhere; }
+.ps-exrow.ps-exhead { padding:1mm 2mm; }
+.ps-thumb { width:20mm; height:16mm; display:flex; align-items:center; justify-content:center; }
+.ps-thumb img { max-width:20mm; max-height:16mm; object-fit:contain; border-radius:3px; }
+.ps-exmain { min-width:0; }
+.ps-exname { font-size:13px; }
+.ps-exdose { font-weight:800; color:#065f46; font-size:12px; }
+.ps-note { font-style:italic; }
+.ps-exrow .ps-box { width:5.5mm; height:5.5mm; }
 .ps-exhead { border:0; background:var(--ps-tint); font-weight:700; }
 .ps-blk { display:block; }
 .ps-pc { padding:0 1mm; }
