@@ -193,15 +193,22 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
     const ids = Array.from(new Set((Array.isArray(snap?.phases) ? snap.phases : []).flatMap((p: any) => (Array.isArray(p?.exercises) ? p.exercises : [])
       .map((x: any) => Number(x?.exerciseId)).filter((n: number) => Number.isInteger(n) && n > 0)))) as number[];
     if (!ids.length) return new Map();
-    const r = ((await db.execute(sql`SELECT id, sets, reps, hold_seconds, rest_seconds, per_side, dose_note FROM physio_exercises
+    const r = ((await db.execute(sql`SELECT id, sets, reps, hold_seconds, rest_seconds, per_side, dose_note, updated_at FROM physio_exercises
         WHERE id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`)) as any).rows ?? [];
     return new Map(r.map((x: any) => [Number(x.id), { sets: x.sets ?? null, reps: x.reps ?? null, holdSeconds: x.hold_seconds ?? null,
-      restSeconds: x.rest_seconds ?? null, perSide: x.per_side === true, doseNote: x.dose_note ?? null }]));
+      restSeconds: x.rest_seconds ?? null, perSide: x.per_side === true, doseNote: x.dose_note ?? null,
+      updatedAt: x.updated_at ? new Date(x.updated_at).toISOString() : null }]));
   };
   const withCardDoses = (snap: any, doses: Map<number, Record<string, unknown>>) => !snap || !Array.isArray(snap.phases) ? snap : {
     ...snap,
-    phases: snap.phases.map((p: any) => ({ ...p, exercises: (Array.isArray(p?.exercises) ? p.exercises : []).map((x: any) =>
-      ({ ...x, cardDose: doses.get(Number(x?.exerciseId)) ?? null })) })),
+    //  مراجعةُ Codex على #817 — **جرعةُ النسخة لا جرعةُ المكتبة الآن**: المجمَّدةُ في اللقطة (`card.dose`) أوّلاً؛ والنسخةُ الأقدم بلاها تأخذ جرعةَ المكتبة
+    //  **ما دامت البطاقةُ لم تُعدَّل بعد النسخة** (`updatedAt` نفسُه) — فهي جرعتُها يومَها؛ وإلّا «—» كما كانت.
+    phases: snap.phases.map((p: any) => ({ ...p, exercises: (Array.isArray(p?.exercises) ? p.exercises : []).map((x: any) => {
+      const live = doses.get(Number(x?.exerciseId)) as any;
+      const same = live && x?.card?.updatedAt && live.updatedAt === x.card.updatedAt;
+      const { updatedAt: _u, ...liveDose } = live ?? {};
+      return { ...x, cardDose: x?.card?.dose ?? (same ? liveDose : null) };
+    }) })),
   };
 
   app.post("/api/physio/plans/:id/part-ack", isAuthenticated, async (req: any, res) => {
@@ -259,6 +266,8 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
           signedAt: ex.signed_at ? new Date(ex.signed_at).toISOString() : null } : null,
         sheet, part, version: v.version, versionId: v.id, snapshotHash: v.snapshotHash, how: v.how, reason: v.reason, versionAt: v.createdAt, versionBy: v.createdByName,
         snapshot: withCardDoses(withSheetImages(v.snapshot), sheet === "file" ? new Map() : await cardDoses(v.snapshot)),
+        //  مراجعةُ Codex على #817 — عددُ الجلسات المنفَّذة مع الورقة نفسِها: «المرحلةُ الحاليّة» تُحسب منه بقاعدة التنفيذ (`phaseForSession`) ولا تنتظر طلباً آخر.
+        sessionsSoFar: Number(((await db.execute(sql`SELECT count(*)::int AS n FROM physio_plan_sessions WHERE plan_id = ${l.row.id} AND cancelled_at IS NULL`)) as any).rows?.[0]?.n ?? 0),
         plan: { id: l.row.id, titleAr: l.row.titleAr, status: l.row.status, branchName: pt?.branch ?? null, patient: { id: l.row.patientId, name: pt?.name ?? null, code: pt?.patient_code ?? null } },
         parts: view.parts.map((p: any) => ({ part: p.part, assignee: p.assignee ? { id: p.assignee.id, name: p.assignee.name } : null, assignedByName: p.assignedByName,
           assignedAt: p.assignedAt, assignedVersion: p.assignedVersion })),

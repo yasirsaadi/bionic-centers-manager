@@ -17,7 +17,9 @@ import { normalizeDose, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_prot
 
 export const SNAPSHOT_SCHEMA = 1;
 
-export interface SnapCard { steps: string | null; stepsEn: string | null; stopIf: string | null; stopIfEn: string | null; images: unknown[]; updatedAt: string | null }
+export interface SnapCard { steps: string | null; stepsEn: string | null; stopIf: string | null; stopIfEn: string | null; images: unknown[]; updatedAt: string | null;
+  /** جرعةُ البطاقة الافتراضية يومَ النسخة (مراجعةُ Codex على #817) — تُطبع حين تخلو جرعةُ المرحلة، ولا تتبع تعديلَ المكتبة بعدها. غائبةٌ في النسخ الأقدم. */
+  dose?: { sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null; perSide: boolean; doseNote: string | null } }
 export interface SnapDevice {
   deviceCode: string; nameAr: string; nameEn: string;
   use: "core" | "adjunct"; minutes: number | null; everyDays: number | null; times: number | null;

@@ -152,6 +152,19 @@ async function main() {
     same("A.3 **نسخةُ الملفّ بلوح الإسناد**: مُسنَدا الجزأين، و«مَن أقرّ» للمعتمِد", [f1.status, f1.json?.parts?.map((p: any) => [p.part, p.assignee?.name, p.assignedVersion]),
       f1.json?.acks?.devices?.map((a: any) => [a.name, a.needsAck])], [200, [["devices", "علي", 1], ["exercises", "زينب", 1]], [["علي", false]]]);
     same("A.4 **لا لافتةَ لمن أُسند إليه على النسخة النافذة**", [t1v?.assignment?.versionNotices, (await plan(P1, S[T3]))?.assignment?.versionNotices], [[], []]);
+    {
+      //  مراجعةُ Codex على #817 — **جرعةُ ورقة التمارين من النسخة**: تعديلُ بطاقة المكتبة بعد النسخة لا يغيّر الجرعةَ المطبوعة،
+      //  وعددُ الجلسات المنفَّذة يصل مع الورقة («المرحلةُ الحاليّة» بقاعدة التنفيذ).
+      const ex1 = await sheet(P1, S[SUP], "exercises");
+      const first = ex1.json?.snapshot?.phases?.[0]?.exercises?.[0];
+      const exId = Number(first?.exerciseId);
+      const before = JSON.stringify(first?.cardDose ?? null);
+      await q(`UPDATE physio_exercises SET sets = COALESCE(sets, 0) + 7, updated_at = now() + interval '1 second' WHERE id = $1`, [exId]);
+      const after = JSON.stringify((await sheet(P1, S[SUP], "exercises")).json?.snapshot?.phases?.[0]?.exercises?.[0]?.cardDose ?? null);
+      await q(`UPDATE physio_exercises SET sets = sets - 7 WHERE id = $1`, [exId]);
+      same("A.5 **الجرعةُ الاحتياطيةُ من النسخة لا من المكتبة الآن**، و`sessionsSoFar` في ردّ الورقة",
+        [ex1.status, before === after, typeof ex1.json?.sessionsSoFar], [200, true, "number"]);
+    }
 
     console.log("\n── ب. النسخةُ الأحدث وإقرارُها ──");
     let ob = await lastOutbox();
