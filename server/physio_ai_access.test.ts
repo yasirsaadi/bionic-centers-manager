@@ -266,16 +266,16 @@ async function main() {
       [ok.status, ok.json?.request?.status, ok.json?.request?.decidedByName, again.status, again.json?.code, decOut.map((o) => o.target_user_ids), /اعتمد المشرفُ العام/.test(auditA?.notes ?? "")],
       [200, "approved", `مستخدم ${SAL}`, 409, "ai_access_not_pending", [[SPEC]], true]);
     {
-      //  المشرفُ لا يقرّر طلبَه هو — في القاعدة بلا «استخدام Bionic AI بلا اعتماد» (F.2)، فيطلب كغيره ويعتمده المسؤول.
+      //  المشرفُ يعتمد طلبَه هو أيضاً (قرارُ المالك ٢٠٢٦-١٢-٠١ «سليم مثلي») — في القاعدة بلا «استخدام Bionic AI بلا اعتماد» (F.2) فيطلب ثمّ يعتمد.
       const pS = await patient("طلب المشرف");
       const dS = await openDraft(pS);
       const rS = await requestFor({ draftId: dS.id }, S.sal);
       const rSId = Number(rS.json?.request?.id);
       const mineRow = (await call("GET", `/api/physio/ai-access/requests`, S.sal)).json?.rows?.find((r: any) => r.id === rSId);
       const self = await decide(rSId, "approve", S.sal);
-      const byAdmin = await decide(rSId, "approve");
-      same("A.4ب **المشرفُ لا يعتمد طلبَه هو** — ٤٠٣ `ai_access_self_decide` وقائمتُه تقول «طلبُك»، **والمسؤولُ يعتمده**",
-        [rS.status, mineRow?.mine, self.status, self.json?.code, byAdmin.status, byAdmin.json?.request?.status], [201, true, 403, "ai_access_self_decide", 200, "approved"]);
+      const after = await call("GET", `/api/physio/ai-access?draftId=${dS.id}`, S.sal);
+      same("A.4ب **المشرفُ يعتمد طلبَه هو** (لا ينتظر المسؤول) ⟵ «معتمَد» ويُفتح له Bionic AI لهذه المسوّدة",
+        [rS.status, mineRow?.mine, self.status, self.json?.request?.status, after.json?.verdict], [201, true, 200, "approved", "approved"]);
     }
     {
       //  ترحيلُ ٢١٣ — يفعّل التنبيهَ لمن يعتمد اليوم من المشرفين العامّين، ويتكرّر بلا أثر.

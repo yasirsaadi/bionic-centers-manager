@@ -6,7 +6,7 @@
 //  • **والخادمُ يحكم في كلّ بابٍ يضع وظيفةً لـ Bionic AI أو يستأنفها** (`aiUseDenialTx` في معاملة الوضع بعد قفل المريض، والهدفُ من الصفّ المقفول
 //    لا من جسم الطلب) — ومَن لا يحقّ له ⟵ ٤٠٣ `ai_approval_required` بنصٍّ عربيّ. وإخفاءُ الزرّ في الشاشة ليس أماناً.
 //  • القرارُ للمسؤول العام **وللمشرف العام** (`approver` — `canApproveProtocols`، قرارُ المالك ٢٠٢٦-١٢-٠١ بجواب سليم «سليم يعتمد أيضاً»)،
-//    ولا يقرّر أحدٌ طلبَه هو إلّا المسؤول. والحدُّ الشهريّ لتكلفة Bionic AI باقٍ كما هو. والمعلَّقُ يسقط (`lapsed`) حين يموت هدفُه: تجاهلُ المسوّدة، أو توقيعُها بلا
+//    ويعتمد المشرفُ طلبَه هو أيضاً (قرارُ المالك ٢٠٢٦-١٢-٠١: «سليم مثلي لا يحتاج أن أعتمد له»). والحدُّ الشهريّ لتكلفة Bionic AI باقٍ كما هو. والمعلَّقُ يسقط (`lapsed`) حين يموت هدفُه: تجاهلُ المسوّدة، أو توقيعُها بلا
 //    Bionic AI، أو السلّة، أو الدمج، أو إلغاءُ المعاينة (`lapsePendingAiAccessTx`).
 //  ترتيبُ الأقفال: القفلُ الاستشاريّ للمريض (`lockPatientAgent`) ⟵ صفُّ المسوّدة ⟵ صفُّ الطلب.
 import { sql } from "drizzle-orm";
@@ -277,10 +277,6 @@ export async function decideRequest(id: number, body: { decision?: unknown; note
     await lockPatientAgent(tx, Number(pre.patient_id));
     const cur = requestOf(rows(await tx.execute(sql`SELECT * FROM physio_ai_access_requests WHERE id = ${id} FOR UPDATE`))[0]);
     if (cur.status !== "pending") throw new AiAccessError(409, "الطلبُ ليس معلَّقاً", "ai_access_not_pending", { status: cur.status });
-    //  لا يقرّر المشرفُ طلبَه هو — يقرّره المسؤولُ (أو يُشعل له المسؤولُ «استخدام Bionic AI بلا اعتماد»).
-    if (!actor.isAdmin && actor.userId != null && cur.requestedBy === actor.userId) {
-      throw new AiAccessError(403, "لا تعتمد طلبَك أنت — يعتمده المسؤولُ العام", "ai_access_self_decide");
-    }
     const dead = await targetDeadReason(tx, cur);
     if (dead) {
       await tx.execute(sql`UPDATE physio_ai_access_requests SET status = 'lapsed', lapse_reason = ${dead} WHERE id = ${id}`);
@@ -355,7 +351,7 @@ export async function listRequests(view: "pending" | "decided", viewerId: number
      ORDER BY ${view === "pending" ? sql`r.requested_at ASC, r.id ASC` : sql`r.decided_at DESC NULLS LAST, r.id DESC`} LIMIT 200`));
   return list.map((r) => ({ ...requestView(requestOf(r)), patientId: Number(r.patient_id), patientName: r.patient_name ?? null,
     patientCode: r.patient_code ?? null, branchId: r.branch_id == null ? null : Number(r.branch_id), branchName: r.branch_name ?? null,
-    //  طلبُ السائل نفسِه — المشرفُ لا يقرّره (`ai_access_self_decide`)، فتُخفى أزرارُه.
+    //  طلبُ السائل نفسِه — للعرض وحده (المشرفُ يعتمده كغيره).
     mine: viewerId != null && Number(r.requested_by) === viewerId }));
 }
 export async function pendingRequestCount(): Promise<number> {

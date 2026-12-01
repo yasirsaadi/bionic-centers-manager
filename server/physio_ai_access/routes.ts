@@ -3,7 +3,7 @@
 //   GET  /api/physio/ai-access?draftId=|examId=          — حكمُ السائل على هذا الهدف (`direct` · `approved` · `pending` · `rejected` · `needs_approval`) وطلبُه
 //   POST /api/physio/ai-access/requests {draftId|examId, note?} — «اطلب الاعتماد» ⟵ ٢٠١
 //   POST /api/physio/ai-access/requests/:id/withdraw     — «سحب الطلب» (طالبُه أو المسؤول)
-//   POST /api/physio/ai-access/requests/:id/decide {decision, note?} — قرارُ **المسؤول العام أو المشرف العام** (لا طلبَه هو)
+//   POST /api/physio/ai-access/requests/:id/decide {decision, note?} — قرارُ **المسؤول العام أو المشرف العام** (وطلبُه هو أيضاً)
 //   GET  /api/physio/ai-access/requests?view=pending|decided — قائمةُ «اعتمادات العلاج الطبيعي» (للمسؤول والمشرف العام)
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
