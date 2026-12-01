@@ -159,9 +159,17 @@ async function main() {
       const first = ex1.json?.snapshot?.phases?.[0]?.exercises?.[0];
       const exId = Number(first?.exerciseId);
       const before = JSON.stringify(first?.cardDose ?? null);
-      await q(`UPDATE physio_exercises SET sets = COALESCE(sets, 0) + 7, updated_at = now() + interval '1 second' WHERE id = $1`, [exId]);
-      const after = JSON.stringify((await sheet(P1, S[SUP], "exercises")).json?.snapshot?.phases?.[0]?.exercises?.[0]?.cardDose ?? null);
-      await q(`UPDATE physio_exercises SET sets = sets - 7 WHERE id = $1`, [exId]);
+      //  مراجعةُ Codex على #819 — القيمتان الأصليّتان تُحفظان وتُعادان كما كانتا (ولو كانت `sets` فارغة) في `finally`.
+      const orig = (await q(`SELECT sets, updated_at FROM physio_exercises WHERE id = $1`, [exId]))[0];
+      let after: string;
+      try {
+        await q(`UPDATE physio_exercises SET sets = COALESCE(sets, 0) + 7, updated_at = now() + interval '1 second' WHERE id = $1`, [exId]);
+        after = JSON.stringify((await sheet(P1, S[SUP], "exercises")).json?.snapshot?.phases?.[0]?.exercises?.[0]?.cardDose ?? null);
+      } finally {
+        await q(`UPDATE physio_exercises SET sets = $2, updated_at = $3 WHERE id = $1`, [exId, orig?.sets ?? null, orig?.updated_at ?? null]);
+      }
+      const restored = (await q(`SELECT sets, updated_at FROM physio_exercises WHERE id = $1`, [exId]))[0];
+      same("A.5ب **الصفُّ يعود كما كان** (`sets` و`updated_at`)", [restored?.sets ?? null, String(restored?.updated_at ?? null)], [orig?.sets ?? null, String(orig?.updated_at ?? null)]);
       same("A.5 **الجرعةُ الاحتياطيةُ من النسخة لا من المكتبة الآن**، و`sessionsSoFar` في ردّ الورقة",
         [ex1.status, before === after, typeof ex1.json?.sessionsSoFar], [200, true, "number"]);
     }
