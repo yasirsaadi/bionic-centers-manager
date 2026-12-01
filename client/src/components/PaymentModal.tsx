@@ -55,7 +55,7 @@ import {
 } from "@shared/payment_settle";
 
 /** بطاقةُ قسمٍ كما يردّها `/api/patients/:id/cases` — `remaining` لمن يرى الدفعات وحده. */
-interface CaseMoneyRow { id: number; caseType: string; cost?: number | null; paid?: number; remaining?: number }
+interface CaseMoneyRow { id: number; caseType: string; cost?: number | null; paid?: number; remaining?: number; hasBalance?: boolean }
 const CASE_NAME: Record<string, string> = { prosthetic: "أطراف صناعية", medical_support: "مساند طبية", physiotherapy: "علاج طبيعي" };
 
 interface PaymentModalProps {
@@ -151,7 +151,9 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
   });
   //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **قسمُ جهازٍ قائمٌ عليه دين يُسأل عنه ولو لم يحمل الملفُّ علَمَه**: مريضُ علاجٍ طبيعيّ وحده (علمُه وحده) له قسمُ أطرافٍ
   //  أو مساند من أمر تصنيعٍ أو دفعةٍ موسومة — كانت النافذةُ تحصره في العلاج الطبيعيّ (السداد أو «إضافة خدمة») فلا يُسدَّد دينُ جهازه منها.
-  const owesOn = (t: string) => caseRows.some((c) => c.caseType === t && typeof c.remaining === "number" && caseRemaining(c.cost, c.paid) > 0);
+  //  ومَن لا يرى المدفوعات يصله `hasBalance` وحده (مراجعةُ Codex على #816).
+  const owesOn = (t: string) => caseRows.some((c) => c.caseType === t
+    && ((typeof c.remaining === "number" && caseRemaining(c.cost, c.paid) > 0) || c.hasBalance === true));
   const attribution = paymentAttribution({ isPhysiotherapy,
     isAmputee: isAmputee || owesOn("prosthetic"), isMedicalSupport: isMedicalSupport || owesOn("medical_support") });
   //  حين يُسأل السؤالُ الحقيقي، جوابُ الموظّف يُحفَظ هنا.

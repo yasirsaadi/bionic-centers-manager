@@ -82,6 +82,13 @@ ask the examiner to confirm it (you may add suggestions, for core.group and modu
 (≤ 5 questions; several keys may share one question). CONTRADICTION RULE: if the free text (or an entry in exam.textSafetyHits) contradicts a
 recorded safety answer, do NOT ask and do NOT ignore it — call report_new_finding (the examiner revises the examination). report_new_finding is
 for contradictions only; anything merely not recorded is asked. A textSafetyHits entry that is only a negation ("no pacemaker") needs nothing.
+ONSET CONTRADICTION (the single exception to the contradiction rule): when exam.onsetTextConflict is true, the safety sheet records the symptom
+onset as "unknown" while the diagnosis or chief complaint states a duration ("منذ ٦ أشهر", "for 2 years"). Ask it in your question round with
+affects = "exam_field" and exam_fields = ["core.onsetKind", "core.onsetDate"] (quote the duration the text states); the answer is written into the
+examination. Do not plan around the contradiction and do not report it.
+NEVER WRITE TO THE EXAMINER: every plan text (precautions, rationale, notes, assumptions…) is approved and printed for the therapists. Never
+address the examiner, never ask anyone to enter, correct or confirm something "before signing". A missing or contradictory exam fact is asked
+with ask_questions; otherwise state it as a neutral fact in assumptions ("UNKNOWN: …").
 When the plan uses needles or a high-intensity protocol, ask for the caution inputs the server names before submitting.
 UNKNOWN ANSWERS: keys in exam.unknownFields were answered "unknown / not measured" by the examiner. Never ask them again and never assume a
 value: the code already treats them at their worst value for contraindications. List each one in assumptions as "UNKNOWN: <field> — <how the plan
@@ -141,6 +148,8 @@ export const MULTI_TERMINAL_ERROR = "Call your finishing tool (submit_plan / ask
 export const QUESTION_LIMIT_ERROR = "Question limit reached (3 rounds). Write the plan now, stating any assumptions.";
 /** §4.hd — `submit_plan` قبل أن يُسأل ما يلزم (الإصدارُ الثالث). */
 export const askFirstError = (keys: readonly string[]): string =>
-  `Ask first: the examination does not record ${keys.join(", ")}. Call ask_questions with affects = "exam_field" and exam_fields = these keys (from exam.askableFields) — never assume them.`;
+  `Ask first: the examination does not record ${keys.join(", ")}. Call ask_questions with affects = "exam_field" and exam_fields = these keys (from exam.askableFields) — never assume them.`
+  //  قرارُ المالك ٢٠٢٦-١٢-٠١ — «بدايةُ الأعراض» مسجَّلةٌ «غير معروف» والنصُّ يذكر مدّة: يُسأل عنها وتاريخِها معاً.
+  + (keys.includes("core.onsetKind") ? " core.onsetKind is recorded as unknown while the free text states a duration (exam.onsetTextConflict): ask core.onsetKind and core.onsetDate together." : "");
 /** §4.hb — في «التعديل» لا أسئلة: مرّةً خطأٌ بهذا النصّ، والثانيةُ تُنهي الوظيفة (`questions_in_revision`). */
 export const QUESTIONS_DISABLED_ERROR = "Questions are unavailable in a revision task. Revise the plan from the REVISION block, the examination and revision.previousPlan / revision.currentVersion, stating assumptions; if the note cannot be satisfied safely, call decline_plan.";

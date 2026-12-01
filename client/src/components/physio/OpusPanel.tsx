@@ -53,7 +53,8 @@ function mergedOf(stored: PhysioExamV2, vals: Record<string, V2Value>): PhysioEx
   const core = { ...stored.core }; const module = { ...stored.module }; const redFlags = { ...stored.redFlags } as Record<string, any>;
   for (const [k, v] of Object.entries(vals)) {
     if (emptyV(v)) continue;
-    if (k.startsWith("core.") && emptyV(core[k.slice(5)])) core[k.slice(5)] = v;
+    //  قرارُ المالك ٢٠٢٦-١٢-٠١ — جوابُ «بداية الأعراض» يكتب فوق «غير معروف» وحده (قاعدةُ الخادم) فيُطلب تاريخُها معه.
+    if (k.startsWith("core.") && (emptyV(core[k.slice(5)]) || (k === "core.onsetKind" && core.onsetKind === "unknown"))) core[k.slice(5)] = v;
     if (k.startsWith("module.") && emptyV(module[k.slice(7)])) module[k.slice(7)] = v;
     if (k.startsWith("redFlags.") && !redFlags[k.slice(9)]) redFlags[k.slice(9)] = v;
   }

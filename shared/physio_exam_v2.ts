@@ -1042,8 +1042,71 @@ export function examCautionInputsMissing(a: unknown, plan?: { deviceCodes?: read
     return Boolean(f) && applies(f!, c) && isEmptyValue(valueAt(a, key));
   });
 }
-/** **ما يجب أن يُسأل قبل `submit_plan`** (بلا خطّة): تأكيدُ المجموعة وحالتِها، ومدخلاتُ البوّابات، ومدخلاتُ الحذر. */
-export function examMustAskBeforePlan(a: unknown): string[] {
+// ══ تناقضُ بداية الأعراض والنصّ الحرّ (قرارُ المالك ٢٠٢٦-١٢-٠١) ═══════════════════════════════════════════
+//  تجربةُ وكيل المتصفّح: «بدايةُ الأعراض» في ورقة السلامة «غير معروف» (منقولةٌ من ملفّ المريض) والتشخيصُ يقول «منذ ٦ أشهر» —
+//  فعاملت البوّاباتُ الحالةَ حادّةً (المجهولُ أسوأُ قيمه) ومنعت الشدَّ والإبر، وكتب Bionic AI في احتياطات الخطّة المعتمدة سطراً للفاحص.
+//  **وقرارُ المالك: يسأل عنها Bionic AI في جولة الأسئلة** — الاستثناءُ الوحيد من «ورقةُ السلامة لا تُسأل» (`isNeverAskable`)، ولهذا التناقض وحده.
+/** حروفُ التشكيل والتطويل — تُنزع قبل المطابقة. */
+const ONSET_DIACRITICS = /[ـً-ٰٟ]/g;
+/** تطبيعُ النصّ قبل المطابقة: الأرقامُ الإنكليزية (`toEnglishDigits`)، وبلا تشكيل، والألفاتُ ألفٌ واحدة، و«ى» ⟵ «ي»، و«ة» ⟵ «ه»، والحروفُ الصغيرة. */
+export function normalizeOnsetText(s: string): string {
+  return toEnglishDigits(s).replace(ONSET_DIACRITICS, "").replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").toLowerCase();
+}
+/** وحداتُ المدّة بالعربية بعد التطبيع — مفردٌ ومثنّىً وجمع. */
+export const ONSET_AR_UNITS = ["يوم", "يوما", "ايام", "يومين", "اسبوع", "اسبوعا", "اسابيع", "اسبوعين", "شهر", "شهرا", "اشهر", "شهور", "شهرين",
+  "سنه", "سنوات", "سنين", "سنتين", "عام", "عاما", "اعوام", "عامين"] as const;
+/** المثنّى وحده عددٌ ووحدة («منذ شهرين»). */
+const ONSET_AR_DUAL = ["يومين", "اسبوعين", "شهرين", "سنتين", "عامين"] as const;
+/** الأعدادُ بالكلمات بعد التطبيع. */
+const ONSET_AR_NUM_WORDS = ["واحد", "واحده", "اثنين", "اثنان", "ثلاث", "ثلاثه", "اربع", "اربعه", "خمس", "خمسه", "ست", "سته", "سبع", "سبعه",
+  "ثمان", "ثماني", "ثمانيه", "تسع", "تسعه", "عشر", "عشره", "بضع", "بضعه", "عده", "نصف", "نص"] as const;
+const alt = (xs: readonly string[]) => [...xs].sort((a, b) => b.length - a.length).join("|");
+const AR_NUM = `(?:\\d+(?:[.,]\\d+)?|${alt(ONSET_AR_NUM_WORDS)})`;
+const AR_UNIT = `(?:${alt(ONSET_AR_UNITS)})`;
+const AR_APPROX = `(?:(?:حوالي|حوالى|تقريبا|نحو|اكثر\\s+من|اقل\\s+من|قرابه)\\s+)?`;
+const AR_START = "(?<![\\p{L}\\p{N}])(?:و|ف)?";
+const AR_END = "(?![\\p{L}])";
+const EN_NUM = "(?:\\d+(?:\\.\\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|few|several|(?:a\\s+)?couple\\s+of)";
+const EN_UNIT = "(?:days?|weeks?|wks?|months?|mos?|mths?|years?|yrs?)";
+const EN_APPROX = "(?:(?:about|around|approximately|approx\\.?|nearly|almost|over|more\\s+than|less\\s+than|the\\s+(?:past|last))\\s+)?";
+/**
+ * **ما يدلّ على مدّةٍ أو وقتِ بداية في النصّ الحرّ** — بعد `normalizeOnsetText`. حرفُ جرٍّ أو ظرفٌ قبل المدّة لزاماً
+ * («منذ» · «قبل» · «لمدّة» · «من» مع عدد أو مثنّى؛ و"for" · "since" · "over" · "past" · "… ago")، فلا يُحسب رقمٌ بلا وحدة ولا العمرُ («٤٠ سنة»).
+ */
+export const ONSET_TEXT_PATTERNS: readonly RegExp[] = [
+  //  «منذ ٦ أشهر» · «منذ سنة» · «منذ الشهر الماضي» · «قبل اسبوعين» · «لمدة ثلاث سنوات»
+  new RegExp(`${AR_START}(?:منذ|قبل|لمده|مده|طيله)\\s+${AR_APPROX}(?:${AR_NUM}\\s*)?(?:ال)?${AR_UNIT}${AR_END}`, "u"),
+  //  «من ٦ أشهر» · «من شهرين» — «من» شائعة، فلا تُقبل إلّا مع عددٍ أو مثنّى.
+  new RegExp(`${AR_START}من\\s+${AR_APPROX}(?:${AR_NUM}\\s*${AR_UNIT}|${alt(ONSET_AR_DUAL)})${AR_END}`, "u"),
+  //  «منذ الولادة» · «منذ الطفولة» · «منذ ٢٠٢٤»
+  new RegExp(`${AR_START}منذ\\s+(?:الولاده|الطفوله|الصغر|\\d{4})(?![\\p{L}\\p{N}])`, "u"),
+  //  "for 6 months" · "since 2 weeks" · "over the past year" · "for a couple of years"
+  new RegExp(`\\b(?:for|since|over|past|last|during)\\s+${EN_APPROX}${EN_NUM}\\s*-?\\s*${EN_UNIT}\\b`, "u"),
+  //  "6 months ago" · "2-year history" · "3 weeks duration"
+  new RegExp(`\\b${EN_NUM}\\s*-?\\s*${EN_UNIT}\\s+(?:ago|history|duration|of\\s+(?:pain|symptoms|history))\\b`, "u"),
+  //  "since birth" · "since last month" · "since 2024"
+  new RegExp(`\\bsince\\s+(?:birth|childhood|last\\s+${EN_UNIT}|\\d{4})\\b`, "u"),
+];
+/** هل في النصّ مدّةٌ أو وقتُ بداية؟ */
+export function textStatesOnset(text: string | null | undefined): boolean {
+  if (typeof text !== "string" || !text.trim()) return false;
+  const t = normalizeOnsetText(text);
+  return ONSET_TEXT_PATTERNS.some((re) => re.test(t));
+}
+/**
+ * **«بدايةُ الأعراض» غير معروف والنصُّ الحرّ يذكر مدّة** — الثالثةُ وحدها، وما لم يؤكّده الفاحصُ بجوابٍ لـ Bionic AI (`fieldSources["core.onsetKind"]`
+ * يكتبه الخادمُ مع كلّ جواب — فـ«غير معروف» يؤكّده الفاحصُ مرّةً فلا يُسأل ثانيةً). `texts`: التشخيصُ والشكوى الرئيسية.
+ */
+export function onsetTextConflict(a: unknown, texts: readonly (string | null | undefined)[]): boolean {
+  if (!isExamV2(a) || examRuleset(a) !== "v3" || a.core?.onsetKind !== "unknown") return false;
+  if (a.fieldSources && Object.prototype.hasOwnProperty.call(a.fieldSources, "core.onsetKind")) return false;
+  return texts.some((t) => textStatesOnset(t));
+}
+/** خانتا بداية الأعراض — ما يُسأل عنه عند التناقض. */
+export const ONSET_CONFLICT_KEYS: readonly string[] = ["core.onsetKind", "core.onsetDate"];
+/** **ما يجب أن يُسأل قبل `submit_plan`** (بلا خطّة): تأكيدُ المجموعة وحالتِها، ومدخلاتُ البوّابات، ومدخلاتُ الحذر —
+ *  و`texts` (التشخيصُ والشكوى الرئيسية): «بدايةُ الأعراض» حين تناقضها (`onsetTextConflict`). وبلا `texts` كما كانت. */
+export function examMustAskBeforePlan(a: unknown, texts?: readonly (string | null | undefined)[]): string[] {
   if (!isExamV2(a) || examRuleset(a) === "v2") return [];
   const out: string[] = [];
   if (!examGroupConfirmed(a)) {
@@ -1051,6 +1114,7 @@ export function examMustAskBeforePlan(a: unknown): string[] {
     if (typeof g !== "string" || !g) out.push("core.group");
     if (typeof g !== "string" || !g || (moduleOf(g)?.conditions?.length ?? 0) > 0) out.push("module.condition");
   }
+  if (texts && onsetTextConflict(a, texts)) out.push("core.onsetKind");
   return [...out, ...examGateInputsMissing(a), ...examCautionInputsMissing(a)];
 }
 /** **ما يفرضه جوابٌ على نفسه** (§4.hd ٥.٥): مدخلاتٌ صارت لازمةً بالجواب (المجموعةُ ⟵ حالتُها ⟵ مدخلاتُ بوّابتها، والسكّريّ ⟵ اعتلالُ القدم…)
@@ -1059,6 +1123,9 @@ export function answerFollowUps(stored: unknown, merged: unknown, patchedKeys: r
   const before = new Set(examMustAskBeforePlan(stored));
   const after = examMustAskBeforePlan(merged);
   const out = after.filter((k) => !before.has(k) || (k === "module.condition" && patchedKeys.includes("core.group")));
+  //  قرارُ المالك ٢٠٢٦-١٢-٠١ — **«بتاريخ» جواباً عن بداية الأعراض** يفرض تاريخَها في الجواب نفسِه (خانةُ ورقة السلامة لا تدخل `examMustAskBeforePlan`).
+  if (patchedKeys.includes("core.onsetKind") && isExamV2(merged) && merged.core?.onsetKind === "date" && isEmptyValue(merged.core?.onsetDate)
+    && !out.includes("core.onsetDate")) out.push("core.onsetDate");
   //  §4.hd (المراجعة) — **علاماتُ المجموعة التي أكّدها الجواب** تُجاب في الجواب نفسِه («لا شيء ممّا يلي» أو «نعم» لما وُجد) — فلا تبقى بلا قراءة.
   if (isExamV2(merged)) {
     const wasRequired = new Set(isExamV2(stored) ? redFlagQuestionsOfExam(stored).map((q) => q.key) : []);
@@ -1078,7 +1145,7 @@ export function protocolsOfExam(a: unknown): readonly string[] {
 /** **ما يجوز أن يُسأل عنه الفاحصُ خانةً في المعاينة** (§4.hd ٥.٢): الفارغُ الآن من المجموعة والحالة وخاناتِ الوحدة والنواةِ الاختيارية —
  *  **لا ورقةَ السلامة ولا العلاماتِ الحمراء ولا الجنسَ والعمر** أبداً. */
 export interface AskableField { key: string; en: string; ar: string; kind: V2Kind; options: { code: string; en: string }[] | null; min?: number; max?: number }
-export function examAskableFields(a: unknown): AskableField[] {
+export function examAskableFields(a: unknown, texts?: readonly (string | null | undefined)[]): AskableField[] {
   if (!isExamV2(a) || examRuleset(a) === "v2") return [];
   const c = examV2Ctx(a);
   const out: AskableField[] = [];
@@ -1102,6 +1169,11 @@ export function examAskableFields(a: unknown): AskableField[] {
   for (const f of V2_CORE_FIELDS) {
     if (f.key === "group" || V3_REQUIRED_CORE.has(f.key)) continue;
     if (isEmptyValue(c.core[f.key]) && applies(f, c)) push(`core.${f.key}`, f);
+  }
+  //  قرارُ المالك ٢٠٢٦-١٢-٠١ — **الاستثناءُ الوحيد من ورقة السلامة**: «بدايةُ الأعراض» غير معروف والنصُّ يذكر مدّة ⟵ تُسأل هي وتاريخُها
+  //  (والجوابُ يكتب فوق «غير معروف» وحده — `writeAnswersToExamTx`).
+  if (texts && onsetTextConflict(a, texts)) {
+    for (const key of ONSET_CONFLICT_KEYS) push(key, V2_CORE_FIELDS.find((f) => `core.${f.key}` === key)!);
   }
   return out;
 }
@@ -1461,7 +1533,7 @@ export function forbiddenDevices(a: unknown, opts: { today: string }): Forbidden
   //  §4.hd — **المجهولُ أسوأُ قيمه**: ما قد تمنعه مجموعةٌ أو حالةٌ أو مدخلُ بوّابةٍ لم يُسجَّل بعد يُمنع بسببه حتى يُسجَّل.
   const extra = worstCaseExtra(a, opts, new Set(real.map((d) => d.deviceCode)));
   //  §4.hd (المراجعة) — **بدايةُ الأعراض «غير معروف» تُعامَل حادّةً وفي أيّامها الأولى** (المجهولُ أسوأُ قيمه): لا شدَّ ولا موجاتٍ ولا إبر حتى يُكتب تاريخٌ تقريبيّ.
-  //  ليست «لم يُسجَّل بعد» (لا يُسأل عنها بجواب) — يصحّحها الفاحصُ في المعاينة.
+  //  ليست «لم يُسجَّل بعد» — يصحّحها الفاحصُ في المعاينة، أو يسأل عنها Bionic AI حين يذكر النصُّ الحرّ مدّةً (`onsetTextConflict`).
   if (a.core?.onsetKind === "unknown") {
     const done = new Set([...real.map((d) => d.deviceCode), ...Array.from(extra.keys())]);
     for (const d of ["traction", "shockwaves", "needle"]) if (!done.has(d)) extra.set(d, UNKNOWN_ONSET_REASON);

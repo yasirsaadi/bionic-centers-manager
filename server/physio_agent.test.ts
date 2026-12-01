@@ -19,14 +19,14 @@ import { fingerprintOf, loadExam } from "./physio_agent/context";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
-import { setExamAnswerInvariantHookForTests } from "./physio_agent/exam_answers";
+import { setExamAnswerInvariantHookForTests, writeAnswersToExamTx } from "./physio_agent/exam_answers";
 import { applyProductionChecks, productionChecksDrift } from "./test_fixtures/production_checks";
 import { applyPlanGates, buildLibraryPlan, protocolNumberRange, rescalePhaseRanges, type GateContext, type GateProtocol } from "@shared/physio_agent_gates";
 import {
   ASK_QUESTIONS_SCHEMA, OPUS_AWAITING_LABEL, opusPlanStub, parseDecline, parseNewFinding, parseQuestions, parseReview, parseSubmittedPlan, planAccessFor,
   protocolSessionCeiling, STRICT_TOOLS, SUBMIT_PLAN_SCHEMA, SUBMIT_REVIEW_SCHEMA, normalizeSourceUrl, validateAnswers,
 } from "@shared/physio_agent";
-import { EXAM_UNKNOWN_VALUE, forbiddenDevices, isNotRecordedReason } from "@shared/physio_exam_v2";
+import { EXAM_UNKNOWN_VALUE, examAskableFields, forbiddenDevices, isNotRecordedReason, onsetTextConflict, UNKNOWN_ONSET_REASON } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { findAuthoredLeaks, findQueryLeaks, patientIdentifierSet, redactAuthoredText } from "@shared/physio_agent_privacy";
 import { BTL_MODELS, NO_MODEL_DEVICE_CODES } from "@shared/btl_devices";
@@ -340,6 +340,24 @@ async function main() {
         return v.ok ? v.examPatch : null; })(),
       (() => { const v = validateAnswers([{ id: "q", textAr: "حامل؟", whyEn: "", affects: "exam_field" }], [{ id: "q", answer: "لا" }]); return v.ok ? null : v.code; })()],
     [["answer_fields_missing", ["module.condition"]], { "core.group": "foot_ankle", "module.condition": "achilles", "module.tendonType": "midportion" }, "answer_needs_exam_revision"]);
+
+  // ── قرارُ المالك ٢٠٢٦-١٢-٠١ — «بدايةُ الأعراض» غير معروف والتشخيصُ يذكر مدّة: سؤالُها يمرّ مع التناقض وحده، ولا نصَّ في الخطّة يخاطب الفاحص.
+  {
+    const unkOnset = minimalExamV3({ core: { onsetKind: "unknown", onsetDate: null, diabetes: "no", fasting: "no" } });
+    const onsetQ = [{ id: "o", text_ar: "التشخيص يقول «منذ ٦ أشهر» وبداية الأعراض «غير معروف» — متى بدأت تقريباً؟", why_en: "", affects: "exam_field",
+      exam_fields: ["core.onsetKind", "core.onsetDate"] }];
+    const withAsk = (texts?: string[]) => parseQuestions({ questions: onsetQ }, { askable: new Set(examAskableFields(unkOnset, texts).map((f) => f.key)), v3: true });
+    same("ع.٨ **سؤالُ «بداية الأعراض» يمرّ مع التناقض وحده** (وبلا مدّةٍ في النصّ أو بلا نصوصٍ يُردّ كبقيّة ورقة السلامة)",
+      [withAsk(["ألم أسفل الظهر منذ ٦ أشهر"]).ok, withAsk(["ألم أسفل الظهر"]).ok, withAsk().ok,
+        (() => { const r = withAsk(); return r.ok ? null : r.errors.some((e) => /never asked/.test(e)); })()], [true, false, false, true]);
+    const bad = (over: Record<string, unknown>) => { const r = parseSubmittedPlan(lib(over)); return r.ok ? null : r.errors.find((e) => /addresses the examiner/.test(e)) ?? r.errors.join(" | "); };
+    same("ع.٩ **نصٌّ في الخطّة يخاطب الفاحصَ يُردّ إلى الكاتب** (الاحتياطاتُ والافتراضاتُ والإنكليزيّ)، ويقول له: اسأل أو اكتبه افتراضاً",
+      [/^plan\.precautionsAr addresses the examiner.*ask_questions.*assumptions/.test(bad({ precautions_ar: "تجنّب الشدّ. يُرجى من الفاحص إدخال تاريخ تقريبي للبداية قبل التوقيع" }) ?? ""),
+        /^plan\.assumptions\[0\]/.test(bad({ assumptions: ["على الفاحص تحديد بداية الأعراض"] }) ?? ""),
+        /^plan\.rationaleEn/.test(bad({ rationale_en: "Please ask the examiner to enter the onset date before signing." }) ?? ""),
+        bad({ precautions_ar: "بدايةُ الأعراض غير معروفة في المعاينة — عوملت حادّة: لا شدّ", assumptions: ["UNKNOWN: core.onsetKind — عوملت حادّة", "كما سجّله الفاحص: لا جرح"] })],
+      [true, true, true, null]);
+  }
 
   console.log("\n── ل. الخطّةُ من البروتوكول ──");
   same("L.1 **مراحلُ البروتوكول وتمارينُه تُنسخ ولو أرسل النموذجُ غيرَها**، وملاحظاتُه ملاحظات", (() => {
@@ -991,6 +1009,60 @@ async function main() {
     same("س.٢١ب **وغيرُ المسؤول عنه ولا المفروض يُردّ** (جولةٌ أُجيبت ⟵ لا أسئلةَ مفتوحة)", badL.status, 409);
     await park();
     await softDeletePatient({ patientId: pL, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
+    // ── قرارُ المالك ٢٠٢٦-١٢-٠١ — **«بدايةُ الأعراض» غير معروف والتشخيصُ «منذ ٦ أشهر»**: يسأل عنها Bionic AI، والجوابُ يكتب فوق «غير معروف» وحده.
+    await park();
+    const unkOnset = minimalExamV3({ core: { onsetKind: "unknown", onsetDate: null, diabetes: "no", fasting: "no" } });
+    const pO = await patient("زهير مراد");
+    const eO = await sign(pO, { diagnosis: "ألم أسفل الظهر منذ ٦ أشهر", assessment: unkOnset });
+    await waitJobs(pO, 1);
+    resetModel();
+    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "o", text_ar: "التشخيص يقول «منذ ٦ أشهر» وبداية الأعراض «غير معروف» — متى بدأت؟", why_en: "",
+      affects: "exam_field", exam_fields: ["core.onsetKind", "core.onsetDate"] }] })]));
+    await runAgentOnce({ skipReconcile: true });
+    const ctxO = JSON.parse((writerCalls()[0]?.body.messages[0] as any).content[0].text);
+    const jO = (await jobsOf(pO))[0];
+    same("ع.١٠ **السياقُ يقول التناقض**: `onsetTextConflict`، وبدايةُ الأعراض وتاريخُها في `askableFields` وفي ما يُسأل قبل الخطّة، والسؤالُ عنها يمرّ",
+      [ctxO.exam.onsetTextConflict, ctxO.exam.askableFields.map((f: any) => f.key).filter((k: string) => k.startsWith("core.onset")),
+        ctxO.rules.mustAskBeforeSubmit.includes("core.onsetKind"), jO.status], [true, ["core.onsetKind", "core.onsetDate"], true, "needs_answers"]);
+    const maxAudit = Number((await q(`SELECT COALESCE(max(id),0) AS m FROM audit_log`))[0].m);
+    const ansO = await call("POST", `/api/physio/opus-jobs/${jO.id}/answers`, S.spec, { answers: [{ id: "o", fields: { "core.onsetKind": "date", "core.onsetDate": "2026-06-01" } }] });
+    const exO = (await q(`SELECT assessment FROM medical_exams WHERE id = $1`, [eO]))[0].assessment;
+    const audO = (await q(`SELECT old_values::jsonb AS old_values FROM audit_log WHERE id > $1 AND entity_type = 'medical_exam' AND entity_id = $2
+      AND new_values::jsonb->>'source' = 'agent_question' ORDER BY id DESC LIMIT 1`, [maxAudit, eO]))[0];
+    same("ع.١١ **الجوابُ «بتاريخ» يكتب فوق «غير معروف»** وتاريخَه، ويُسجَّل مصدرُه (فلا يُسأل ثانيةً)، والتدقيقُ يحفظ «غير معروف» القديم، ولا جهازَ ممنوعٌ بعد ذلك بـ«بدايةٍ غير معروفة»",
+      [ansO.status, exO.core?.onsetKind, exO.core?.onsetDate, Boolean(exO.fieldSources?.["core.onsetKind"]), audO?.old_values?.fields?.["core.onsetKind"] ?? null,
+        forbiddenDevices(exO, { today: baghdadTodayYmd() }).some((d) => d.reasonAr.includes(UNKNOWN_ONSET_REASON))], [202, "date", "2026-06-01", true, "unknown", false]);
+    await park();
+    await softDeletePatient({ patientId: pO, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
+    //  والكاتبُ مباشرةً (`writeAnswersToExamTx`): بلا تناقضٍ يُردّ، و«غير معروف» ثانيةً تأكيدٌ يُنهي السؤال.
+    const pO2 = await patient("كريم صالح");
+    const eO2 = await sign(pO2, { diagnosis: "ألم أسفل الظهر", assessment: unkOnset }, S.spec, false);
+    const pO3 = await patient("نوري جاسم");
+    const eO3 = await sign(pO3, { diagnosis: "low back pain for 2 years", assessment: unkOnset }, S.spec, false);
+    const writeO = async (examId: number, patch: Record<string, any>) => {
+      try {
+        return await db.transaction(async (tx) => writeAnswersToExamTx(tx, { examId, patch, actor: { userId: SPEC, name: "أخصائيّ" }, jobId: 0, round: 1, mayWrite: true,
+          askedKeys: ["core.onsetKind", "core.onsetDate"] }));
+      } catch (e: any) { return e?.code ?? String(e); }
+    };
+    const noConflict = await writeO(eO2, { "core.onsetKind": "date", "core.onsetDate": "2026-06-01" });
+    const confirm = await writeO(eO3, { "core.onsetKind": "unknown" });
+    const exO3 = (await q(`SELECT assessment, diagnosis FROM medical_exams WHERE id = $1`, [eO3]))[0];
+    same("ع.١٢ **بلا مدّةٍ في التشخيص يُردّ** (ورقةُ السلامة لا تُكتب بجواب)، **و«غير معروف» جواباً تأكيدٌ** يبقى ويُنهي التناقض",
+      [noConflict, typeof confirm === "object" ? confirm.keys : confirm, exO3.assessment.core?.onsetKind, onsetTextConflict(exO3.assessment, [exO3.diagnosis])],
+      ["exam_field_not_askable", ["core.onsetKind"], "unknown", false]);
+    //  والثابتُ: ما منعته «بدايةٌ غير معروفة» وحدها يُفتح بالجواب (أسوأُ قيمٍ لمجهول — كـ«لم يُسجَّل بعد»)، لا ٥٠٠.
+    const achU = minimalExamV3({ core: { group: "foot_ankle", onsetKind: "unknown", onsetDate: null, diabetes: "no", fasting: "no" },
+      module: { condition: "achilles", tendonType: "midportion", priorRupture: "no" } });
+    const pO4 = await patient("هادي ناصر");
+    const eO4 = await sign(pO4, { diagnosis: "ألم في وتر العرقوب منذ ٦ أشهر", assessment: achU }, S.spec, false);
+    const opened = await writeO(eO4, { "core.onsetKind": "date", "core.onsetDate": "2026-06-01" });
+    const exO4 = (await q(`SELECT assessment FROM medical_exams WHERE id = $1`, [eO4]))[0].assessment;
+    same("ع.١٣ **الجوابُ يفتح ما منعته «بدايةٌ غير معروفة» وحدها** (الشدُّ والموجاتُ والإبر) بلا حارس الثابت",
+      [forbiddenDevices(achU, { today: baghdadTodayYmd() }).filter((d) => d.reasonAr === UNKNOWN_ONSET_REASON).map((d) => d.deviceCode),
+        typeof opened === "object" ? opened.keys : opened, forbiddenDevices(exO4, { today: baghdadTodayYmd() }).map((d) => d.deviceCode)],
+      [["traction", "shockwaves", "needle"], ["core.onsetKind", "core.onsetDate"], []]);
+    for (const pid of [pO2, pO3, pO4]) await softDeletePatient({ patientId: pid, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
     // ── §4.hd (المراجعة) — **علاماتُ المجموعة التي يؤكّدها الجوابُ تُجاب معه**، و«نعم» فيها تغلق البوّابة.
     await park();
     const p12 = await patient("علاماتُ المجموعة بالجواب");

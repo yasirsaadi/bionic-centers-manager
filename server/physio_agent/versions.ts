@@ -854,11 +854,21 @@ export async function sessionsPerVersion(planId: number): Promise<Map<number, nu
 export async function forbiddenNowOf(plan: Record<string, any>, ex: any = db, opts: { asOfDay?: string | null } = {}):
   Promise<{ deviceCode: string; nameAr: string; reasonAr: string; examDay: string | null }[]> {
   if (!plan || plan.origin !== "opus" || plan.status !== "approved") return [];
-  const examId = await newestV2ExamId(ex, Number(plan.patient_id));
-  //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **يومُ توقيع المعاينة المانعة** (بغداد): جلسةٌ بتاريخٍ قبله لم تكن تحت هذه المعاينة، فما نُفّذ فيها يُسجَّل «نُفّذ».
-  const examDay = examId ? (rows(await ex.execute(sql`SELECT to_char(signed_at AT TIME ZONE 'Asia/Baghdad', 'YYYY-MM-DD') AS d FROM medical_exams WHERE id = ${examId}`))[0]?.d ?? null) : null;
-  if (opts.asOfDay && examDay && opts.asOfDay < examDay) return [];
-  const exam = examId ? await loadExam(ex, examId) : null;
+  //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **المعاينةُ النافذة يومَ الجلسة**: جلسةٌ بتاريخٍ سابق تُحكم بأحدث معاينةٍ حيّة وُقّعت في يومها أو قبله (بغداد) —
+  //  لا بأحدث معاينةٍ اليوم، ولا بلا معاينة (مراجعةُ Codex على #816: معاينةٌ أقدم منعت الجهاز تبقى مانعةً لجلسةٍ بين المعاينتين).
+  //  وقيودُ المعتمِد تبقى كما هي في كلّ تاريخ. و`examDay` يومُ أحدث معاينة — تعرضه الشاشة.
+  const patientId = Number(plan.patient_id);
+  const newestId = await newestV2ExamId(ex, patientId);
+  const dayOf = async (id: number | null) => id ? (rows(await ex.execute(sql`SELECT to_char(signed_at AT TIME ZONE 'Asia/Baghdad', 'YYYY-MM-DD') AS d FROM medical_exams WHERE id = ${id}`))[0]?.d ?? null) : null;
+  const examDay = await dayOf(newestId);
+  const examId = opts.asOfDay && examDay && opts.asOfDay < examDay
+    ? (rows(await ex.execute(sql`SELECT me.id FROM medical_exams me
+        WHERE me.patient_id = ${patientId} AND me.case_type = 'physiotherapy' AND me.assessment->>'form' = 'BC-PT-02'
+          AND NOT EXISTS (SELECT 1 FROM medical_exam_cancellations c WHERE c.exam_id = me.id)
+          AND to_char(me.signed_at AT TIME ZONE 'Asia/Baghdad', 'YYYY-MM-DD') <= ${opts.asOfDay}
+        ORDER BY me.signed_at DESC NULLS LAST, me.id DESC LIMIT 1`))[0]?.id ?? null)
+    : newestId;
+  const exam = examId ? await loadExam(ex, Number(examId)) : null;
   const current = await currentVersionTx(ex, plan);
   const forbidden = await forbiddenForPatientTx(ex, Number(plan.patient_id), exam, current?.snapshot ?? null);
   const codes = rows(await ex.execute(sql`SELECT d.code FROM physio_plan_devices l JOIN devices d ON d.id = l.device_id WHERE l.plan_id = ${plan.id}`)).map((r) => String(r.code));
