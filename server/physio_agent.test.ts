@@ -364,6 +364,11 @@ async function main() {
         bad({ rationale_en: "The examiner recorded onset as unknown; treated as acute.", precautions_en: "The therapist should reassess pain weekly.",
           assumptions: ["UNKNOWN: core.onsetKind — the examiner did not record it"] })].map((x) => x === null ? null : /addresses the examiner/.test(x)),
       [true, true, true, true, null]);
+    //  مراجعةُ Codex على #820 — الفاحصُ مالكاً لا مخاطَباً يمرّ («request the examiner's notes»)، والمخاطَبُ يبقى مردوداً.
+    same("ع.٩د **«Request the examiner's notes» و«examiner’s report» تمرّان، و«ask the examiner to…» يُردّ**",
+      [bad({ rationale_en: "Request the examiner's notes from the chart." }), bad({ goals_en: "request the examiner’s report from records" }),
+        bad({ precautions_en: "Request the examiners' summary from the file." }),
+        /addresses the examiner/.test(bad({ rationale_en: "Ask the examiner to confirm the onset." }) ?? "")], [null, null, null, true]);
     //  مراجعةُ Codex على #818 — **سؤالٌ بالخانتين معاً** (وكيلٌ لم يتبع التعليمة): «منذ الولادة» و«غير معروف» لا تطلبان تاريخاً، والتاريخُ معهما لا يُرسَل؛ و«بتاريخ» تطلبه.
     {
       const both = [{ id: "o", textAr: "متى بدأت؟", whyEn: "", affects: "exam_field" as const, examFields: ["core.onsetKind", "core.onsetDate"] }];
@@ -373,6 +378,15 @@ async function main() {
           va({ "core.onsetKind": "date", "core.onsetDate": "2026-06-01" }), va({})],
         [{ "core.onsetKind": "congenital" }, { "core.onsetKind": "unknown" }, ["answer_fields_missing", ["core.onsetDate"]],
           { "core.onsetKind": "date", "core.onsetDate": "2026-06-01" }, ["answer_fields_missing", ["core.onsetKind", "core.onsetDate"]]]);
+      //  مراجعةُ Codex على #820 — النوعُ في سؤالٍ والتاريخُ في آخر: الحكمُ بأجوبة الجولة كلِّها.
+      const split = [{ id: "k", textAr: "نوع البداية؟", whyEn: "", affects: "exam_field" as const, examFields: ["core.onsetKind"] },
+        { id: "d", textAr: "تاريخها؟", whyEn: "", affects: "exam_field" as const, examFields: ["core.onsetDate"] }];
+      const vs = (k: Record<string, unknown>, d: Record<string, unknown>) => { const v = validateAnswers(split, [{ id: "k", fields: k }, { id: "d", fields: d }]); return v.ok ? v.examPatch : [v.code, v.missing]; };
+      same("ع.٩هـ **سؤالان منفصلان**: «منذ الولادة» في الأوّل يُعفي التاريخَ في الثاني، و«بتاريخ» يطلبه",
+        [vs({ "core.onsetKind": "congenital" }, {}), vs({ "core.onsetKind": "unknown" }, { "core.onsetDate": "2026-06-01" }), vs({ "core.onsetKind": "date" }, {}),
+          vs({ "core.onsetKind": "date" }, { "core.onsetDate": "2026-06-01" })],
+        [{ "core.onsetKind": "congenital" }, { "core.onsetKind": "unknown" }, ["answer_fields_missing", ["core.onsetDate"]],
+          { "core.onsetKind": "date", "core.onsetDate": "2026-06-01" }]);
     }
     same("ع.١٤ **في المسوّدة جوابُ «بداية الأعراض» في جولةٍ سابقة ينهي السؤال** (ولو بقيت «غير معروف» — لا `fieldSources` في المسوّدة)",
       [onsetAnsweredInQa([{ round: 1, at: "x", byName: null, answers: [{ id: "o", questionAr: "متى؟", affects: "exam_field", answer: "", fields: { "core.onsetKind": "unknown" } }] }]),
