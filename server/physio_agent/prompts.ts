@@ -84,8 +84,8 @@ recorded safety answer, do NOT ask and do NOT ignore it — call report_new_find
 for contradictions only; anything merely not recorded is asked. A textSafetyHits entry that is only a negation ("no pacemaker") needs nothing.
 ONSET CONTRADICTION (the single exception to the contradiction rule): when exam.onsetTextConflict is true, the safety sheet records the symptom
 onset as "unknown" while the diagnosis or chief complaint states a duration ("منذ ٦ أشهر", "for 2 years"). Ask it in your question round with
-affects = "exam_field" and exam_fields = ["core.onsetKind", "core.onsetDate"] (quote the duration the text states); the answer is written into the
-examination. Do not plan around the contradiction and do not report it.
+affects = "exam_field" and exam_fields = ["core.onsetKind"] (quote the duration the text states); when the examiner answers "date" the panel
+asks the date in the same answer. The answer is written into the examination. Do not plan around the contradiction and do not report it.
 NEVER WRITE TO THE EXAMINER: every plan text (precautions, rationale, notes, assumptions…) is approved and printed for the therapists. Never
 address the examiner, never ask anyone to enter, correct or confirm something "before signing". A missing or contradictory exam fact is asked
 with ask_questions; otherwise state it as a neutral fact in assumptions ("UNKNOWN: …").
@@ -150,6 +150,6 @@ export const QUESTION_LIMIT_ERROR = "Question limit reached (3 rounds). Write th
 export const askFirstError = (keys: readonly string[]): string =>
   `Ask first: the examination does not record ${keys.join(", ")}. Call ask_questions with affects = "exam_field" and exam_fields = these keys (from exam.askableFields) — never assume them.`
   //  قرارُ المالك ٢٠٢٦-١٢-٠١ — «بدايةُ الأعراض» مسجَّلةٌ «غير معروف» والنصُّ يذكر مدّة: يُسأل عنها وتاريخِها معاً.
-  + (keys.includes("core.onsetKind") ? " core.onsetKind is recorded as unknown while the free text states a duration (exam.onsetTextConflict): ask core.onsetKind and core.onsetDate together." : "");
+  + (keys.includes("core.onsetKind") ? " core.onsetKind is recorded as unknown while the free text states a duration (exam.onsetTextConflict): ask core.onsetKind (the date follows a \"date\" answer automatically)." : "");
 /** §4.hb — في «التعديل» لا أسئلة: مرّةً خطأٌ بهذا النصّ، والثانيةُ تُنهي الوظيفة (`questions_in_revision`). */
 export const QUESTIONS_DISABLED_ERROR = "Questions are unavailable in a revision task. Revise the plan from the REVISION block, the examination and revision.previousPlan / revision.currentVersion, stating assumptions; if the note cannot be satisfied safely, call decline_plan.";

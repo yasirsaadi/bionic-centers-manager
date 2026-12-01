@@ -1102,8 +1102,17 @@ export function onsetTextConflict(a: unknown, texts: readonly (string | null | u
   if (a.fieldSources && Object.prototype.hasOwnProperty.call(a.fieldSources, "core.onsetKind")) return false;
   return texts.some((t) => textStatesOnset(t));
 }
-/** خانتا بداية الأعراض — ما يُسأل عنه عند التناقض. */
+/** خانتا بداية الأعراض — ما يُكتب عند التناقض (النوعُ يُسأل، والتاريخُ يفرضه «بتاريخ»). */
 export const ONSET_CONFLICT_KEYS: readonly string[] = ["core.onsetKind", "core.onsetDate"];
+/**
+ * **خانةٌ سُئل عنها ولا تلزم بجواب السؤال نفسِه** — «تاريخُ البداية» حين يُجاب نوعُها بغير «بتاريخ» («منذ الولادة» أو «غير معروف»):
+ * المعاينةُ تمحوه حينئذٍ فلا يُطلب ولا يُرسَل (مراجعةُ Codex على #818 — وكيلٌ سأل الخانتين معاً). قاعدةٌ واحدة للخادم ولوحة الأسئلة.
+ */
+export function askedFieldNotNeeded(key: string, answer: Readonly<Record<string, unknown>>): boolean {
+  if (key !== "core.onsetDate") return false;
+  const kind = answer["core.onsetKind"];
+  return typeof kind === "string" && kind !== "" && kind !== "date";
+}
 /** **ما يجب أن يُسأل قبل `submit_plan`** (بلا خطّة): تأكيدُ المجموعة وحالتِها، ومدخلاتُ البوّابات، ومدخلاتُ الحذر —
  *  و`texts` (التشخيصُ والشكوى الرئيسية): «بدايةُ الأعراض» حين تناقضها (`onsetTextConflict`). وبلا `texts` كما كانت. */
 export function examMustAskBeforePlan(a: unknown, texts?: readonly (string | null | undefined)[]): string[] {
@@ -1170,11 +1179,10 @@ export function examAskableFields(a: unknown, texts?: readonly (string | null | 
     if (f.key === "group" || V3_REQUIRED_CORE.has(f.key)) continue;
     if (isEmptyValue(c.core[f.key]) && applies(f, c)) push(`core.${f.key}`, f);
   }
-  //  قرارُ المالك ٢٠٢٦-١٢-٠١ — **الاستثناءُ الوحيد من ورقة السلامة**: «بدايةُ الأعراض» غير معروف والنصُّ يذكر مدّة ⟵ تُسأل هي وتاريخُها
-  //  (والجوابُ يكتب فوق «غير معروف» وحده — `writeAnswersToExamTx`).
-  if (texts && onsetTextConflict(a, texts)) {
-    for (const key of ONSET_CONFLICT_KEYS) push(key, V2_CORE_FIELDS.find((f) => `core.${f.key}` === key)!);
-  }
+  //  قرارُ المالك ٢٠٢٦-١٢-٠١ — **الاستثناءُ الوحيد من ورقة السلامة**: «بدايةُ الأعراض» غير معروف والنصُّ يذكر مدّة ⟵ يُسأل نوعُها
+  //  (والجوابُ يكتب فوق «غير معروف» وحده — `writeAnswersToExamTx`). **وتاريخُها يفرضه الجوابُ «بتاريخ» وحده** (`answerFollowUps`) —
+  //  مراجعةُ Codex على #818: سؤالُ الخانتين معاً كان يُلزم بتاريخٍ لجواب «منذ الولادة» أو «غير معروف» ثانيةً فلا يُرسَل الجوابُ أبداً.
+  if (texts && onsetTextConflict(a, texts)) push("core.onsetKind", V2_CORE_FIELDS.find((f) => f.key === "onsetKind")!);
   return out;
 }
 /** مفاتيحُ لا يُسأل عنها أبداً بجواب — ورقةُ السلامة والجنسُ والعمرُ والعلاماتُ الحمراء. */

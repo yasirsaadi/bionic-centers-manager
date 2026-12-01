@@ -459,11 +459,11 @@ async function main() {
         examMustAskBeforePlan(confirmed, ["ألم منذ ٦ أشهر"]).includes("core.onsetKind")], [true, false, false, true, false]);
     const askK = (a: unknown, t?: string[]) => examAskableFields(a, t).map((f) => f.key);
     const onsetF = examAskableFields(unk, ["ألم منذ ٦ أشهر"]).find((f) => f.key === "core.onsetKind");
-    same("ع.٦ **ما يجوز السؤالُ عنه**: بداية الأعراض وتاريخُها مع التناقض وحده (بخياراتها)، وبلا نصوصٍ كما كانت، وبقيّةُ ورقة السلامة لا",
+    same("ع.٦ **ما يجوز السؤالُ عنه**: نوعُ بداية الأعراض مع التناقض وحده (وتاريخُها يفرضه «بتاريخ» — مراجعةُ Codex على #818) (بخياراتها)، وبلا نصوصٍ كما كانت، وبقيّةُ ورقة السلامة لا",
       [askK(unk, ["ألم منذ ٦ أشهر"]).filter((k) => k.startsWith("core.onset")), askK(unk, ["ألم أسفل الظهر"]).filter((k) => k.startsWith("core.onset")),
         JSON.stringify(askK(unk)) === JSON.stringify(askK(unk, ["ألم أسفل الظهر"])), onsetF?.options?.map((o) => o.code) ?? null,
         askK(unk, ["ألم منذ ٦ أشهر"]).some((k) => k === "core.sex" || k === "core.metalInField" || k === "core.vteHistory"), isNeverAskable("core.onsetKind")],
-      [["core.onsetKind", "core.onsetDate"], [], true, ["date", "congenital", "unknown"], false, true]);
+      [["core.onsetKind"], [], true, ["date", "congenital", "unknown"], false, true]);
     same("ع.٧ **«بتاريخ» جواباً يفرض تاريخَه في الجواب نفسِه**، و«منذ الولادة» لا",
       [answerFollowUps(unk, minimalExamV3({ core: { onsetKind: "date", onsetDate: null, diabetes: "no", fasting: "no" } }), ["core.onsetKind"]).includes("core.onsetDate"),
         answerFollowUps(unk, minimalExamV3({ core: { onsetKind: "congenital", onsetDate: null, diabetes: "no", fasting: "no" } }), ["core.onsetKind"]).includes("core.onsetDate")],

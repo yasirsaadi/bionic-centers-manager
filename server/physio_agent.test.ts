@@ -345,7 +345,7 @@ async function main() {
   {
     const unkOnset = minimalExamV3({ core: { onsetKind: "unknown", onsetDate: null, diabetes: "no", fasting: "no" } });
     const onsetQ = [{ id: "o", text_ar: "التشخيص يقول «منذ ٦ أشهر» وبداية الأعراض «غير معروف» — متى بدأت تقريباً؟", why_en: "", affects: "exam_field",
-      exam_fields: ["core.onsetKind", "core.onsetDate"] }];
+      exam_fields: ["core.onsetKind"] }];
     const withAsk = (texts?: string[]) => parseQuestions({ questions: onsetQ }, { askable: new Set(examAskableFields(unkOnset, texts).map((f) => f.key)), v3: true });
     same("ع.٨ **سؤالُ «بداية الأعراض» يمرّ مع التناقض وحده** (وبلا مدّةٍ في النصّ أو بلا نصوصٍ يُردّ كبقيّة ورقة السلامة)",
       [withAsk(["ألم أسفل الظهر منذ ٦ أشهر"]).ok, withAsk(["ألم أسفل الظهر"]).ok, withAsk().ok,
@@ -357,6 +357,23 @@ async function main() {
         /^plan\.rationaleEn/.test(bad({ rationale_en: "Please ask the examiner to enter the onset date before signing." }) ?? ""),
         bad({ precautions_ar: "بدايةُ الأعراض غير معروفة في المعاينة — عوملت حادّة: لا شدّ", assumptions: ["UNKNOWN: core.onsetKind — عوملت حادّة", "كما سجّله الفاحص: لا جرح"] })],
       [true, true, true, null]);
+    //  مراجعةُ Codex على #818 — **كلُّ طلبٍ بصيغة الوجوب يخاطب الفاحص** لا أفعالُ الإدخال وحدها، والوصفُ المحايد يمرّ.
+    same("ع.٩ب **«The examiner must review…» و«should reassess…» و«ask the examiner» تُردّ، و«سجّل الفاحص» و«المعالج يعيد التقييم» تمرّ**",
+      [bad({ rationale_en: "The examiner must review the MRI before treatment." }), bad({ precautions_en: "The examiner should reassess pain before proceeding." }),
+        bad({ goals_en: "Examiner needs to clarify the onset." }), bad({ stop_rules_en: "Ask the examiner about recent surgery." }),
+        bad({ rationale_en: "The examiner recorded onset as unknown; treated as acute.", precautions_en: "The therapist should reassess pain weekly.",
+          assumptions: ["UNKNOWN: core.onsetKind — the examiner did not record it"] })].map((x) => x === null ? null : /addresses the examiner/.test(x)),
+      [true, true, true, true, null]);
+    //  مراجعةُ Codex على #818 — **سؤالٌ بالخانتين معاً** (وكيلٌ لم يتبع التعليمة): «منذ الولادة» و«غير معروف» لا تطلبان تاريخاً، والتاريخُ معهما لا يُرسَل؛ و«بتاريخ» تطلبه.
+    {
+      const both = [{ id: "o", textAr: "متى بدأت؟", whyEn: "", affects: "exam_field" as const, examFields: ["core.onsetKind", "core.onsetDate"] }];
+      const va = (f: Record<string, unknown>) => { const v = validateAnswers(both, [{ id: "o", fields: f }]); return v.ok ? v.examPatch : [v.code, v.missing]; };
+      same("ع.٩ج **تاريخُ البداية يلزم مع «بتاريخ» وحده** (`askedFieldNotNeeded`)",
+        [va({ "core.onsetKind": "congenital" }), va({ "core.onsetKind": "unknown", "core.onsetDate": "2026-06-01" }), va({ "core.onsetKind": "date" }),
+          va({ "core.onsetKind": "date", "core.onsetDate": "2026-06-01" }), va({})],
+        [{ "core.onsetKind": "congenital" }, { "core.onsetKind": "unknown" }, ["answer_fields_missing", ["core.onsetDate"]],
+          { "core.onsetKind": "date", "core.onsetDate": "2026-06-01" }, ["answer_fields_missing", ["core.onsetKind", "core.onsetDate"]]]);
+    }
     same("ع.١٤ **في المسوّدة جوابُ «بداية الأعراض» في جولةٍ سابقة ينهي السؤال** (ولو بقيت «غير معروف» — لا `fieldSources` في المسوّدة)",
       [onsetAnsweredInQa([{ round: 1, at: "x", byName: null, answers: [{ id: "o", questionAr: "متى؟", affects: "exam_field", answer: "", fields: { "core.onsetKind": "unknown" } }] }]),
         onsetAnsweredInQa([{ round: 1, at: "x", byName: null, answers: [{ id: "d", questionAr: "سكّري؟", affects: "exam_field", answer: "", fields: { "core.diabetes": "no" } }] }]),
@@ -1021,13 +1038,13 @@ async function main() {
     await waitJobs(pO, 1);
     resetModel();
     queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "o", text_ar: "التشخيص يقول «منذ ٦ أشهر» وبداية الأعراض «غير معروف» — متى بدأت؟", why_en: "",
-      affects: "exam_field", exam_fields: ["core.onsetKind", "core.onsetDate"] }] })]));
+      affects: "exam_field", exam_fields: ["core.onsetKind"] }] })]));
     await runAgentOnce({ skipReconcile: true });
     const ctxO = JSON.parse((writerCalls()[0]?.body.messages[0] as any).content[0].text);
     const jO = (await jobsOf(pO))[0];
-    same("ع.١٠ **السياقُ يقول التناقض**: `onsetTextConflict`، وبدايةُ الأعراض وتاريخُها في `askableFields` وفي ما يُسأل قبل الخطّة، والسؤالُ عنها يمرّ",
+    same("ع.١٠ **السياقُ يقول التناقض**: `onsetTextConflict`، وبدايةُ الأعراض (لا تاريخُها — يفرضه «بتاريخ») في `askableFields` وفي ما يُسأل قبل الخطّة، والسؤالُ عنها يمرّ",
       [ctxO.exam.onsetTextConflict, ctxO.exam.askableFields.map((f: any) => f.key).filter((k: string) => k.startsWith("core.onset")),
-        ctxO.rules.mustAskBeforeSubmit.includes("core.onsetKind"), jO.status], [true, ["core.onsetKind", "core.onsetDate"], true, "needs_answers"]);
+        ctxO.rules.mustAskBeforeSubmit.includes("core.onsetKind"), jO.status], [true, ["core.onsetKind"], true, "needs_answers"]);
     const maxAudit = Number((await q(`SELECT COALESCE(max(id),0) AS m FROM audit_log`))[0].m);
     const ansO = await call("POST", `/api/physio/opus-jobs/${jO.id}/answers`, S.spec, { answers: [{ id: "o", fields: { "core.onsetKind": "date", "core.onsetDate": "2026-06-01" } }] });
     const exO = (await q(`SELECT assessment FROM medical_exams WHERE id = $1`, [eO]))[0].assessment;
