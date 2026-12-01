@@ -48,10 +48,11 @@ export async function cardsFor(ex: any, ids: number[]): Promise<Map<number, { na
   const out = new Map<number, { nameAr: string; nameEn: string; card: SnapCard }>();
   const uniq = Array.from(new Set(ids.filter((n) => Number.isInteger(n) && n > 0)));
   if (!uniq.length) return out;
-  for (const r of rows(await ex.execute(sql`SELECT id, name_ar, name_en, steps, steps_en, stop_if, stop_if_en, images, updated_at FROM physio_exercises
+  for (const r of rows(await ex.execute(sql`SELECT id, name_ar, name_en, steps, steps_en, stop_if, stop_if_en, images, updated_at, sets, reps, hold_seconds, rest_seconds, per_side, dose_note FROM physio_exercises
       WHERE id IN (${sql.join(uniq.map((i) => sql`${i}`), sql`, `)})`))) {
     out.set(Number(r.id), { nameAr: String(r.name_ar), nameEn: String(r.name_en), card: { steps: r.steps ?? null, stepsEn: r.steps_en ?? null,
-      stopIf: r.stop_if ?? null, stopIfEn: r.stop_if_en ?? null, images: Array.isArray(r.images) ? r.images : [], updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : null } });
+      stopIf: r.stop_if ?? null, stopIfEn: r.stop_if_en ?? null, images: Array.isArray(r.images) ? r.images : [], updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : null,
+      dose: { sets: r.sets ?? null, reps: r.reps ?? null, holdSeconds: r.hold_seconds ?? null, restSeconds: r.rest_seconds ?? null, perSide: r.per_side === true, doseNote: r.dose_note ?? null } } });
   }
   return out;
 }

@@ -116,7 +116,9 @@ export default function PhysioHomeSheetPrint() {
       const fixed = h(".hs-foot") + 2 * GAP_MM * mm + 4;
       const first = inner - h(".hs-first") - fixed;
       const rest = inner - h(".hs-cont") - fixed;
-      if (!cancelled) setCounts(packRowsIntoPages(heights, { first: Math.max(first, 0), rest, tail: 0 }));
+      //  تمرينان في الصفحة على الأكثر (مراجعةُ Codex على #817 — قصيرُ النصّ أو بلا صورة كان يضع ثلاثة).
+      if (!cancelled) setCounts(packRowsIntoPages(heights, { first: Math.max(first, 0), rest, tail: 0 })
+        .flatMap((n) => Array.from({ length: Math.ceil(n / HS_PER_PAGE) }, (_, i) => Math.min(HS_PER_PAGE, n - i * HS_PER_PAGE))));
     };
     void run();
     return () => { cancelled = true; };
@@ -320,6 +322,9 @@ export default function PhysioHomeSheetPrint() {
     </div>
   );
 }
+
+/** أقصى عدد تمارين في صفحة ورقة البيت — قراءةٌ مريحة لا حشو. */
+const HS_PER_PAGE = 2;
 
 /** أيّامُ الأسبوع من السبت — يعلّم المريضُ تحت كلٍّ منها ما نفّذه. */
 const WEEK_DAYS = ["سبت", "أحد", "اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة"];

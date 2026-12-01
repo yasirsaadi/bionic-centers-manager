@@ -19,6 +19,7 @@ import { packRowsIntoPages } from "@shared/print_pages";
 import { forbiddenLine, type PlanSnapshot, type SnapDevice, type SnapExercise } from "@shared/physio_plan_versions";
 import { isPlanSheet, SHEET_TITLES, type PlanSheet } from "@shared/physio_plan_sheets";
 import { PART_LABELS, type PlanPart } from "@shared/physio_plan_assignment";
+import { phaseForSession } from "@shared/physio_plans";
 import { btlModelById, unitAr } from "@shared/btl_devices";
 import { protocolTitleBoth } from "@shared/medical_terms_en";
 import { arText } from "@/lib/opus_agent";
@@ -34,7 +35,7 @@ const VIA_HOW: Record<string, string> = { approval: "الاعتماد", direct_e
 
 interface SheetData {
   sheet: PlanSheet; part: PlanPart | null; version: number; versionId: number; snapshotHash: string; how: string; reason: string | null;
-  versionAt: string | null; versionBy: string | null; snapshot: PlanSnapshot;
+  versionAt: string | null; versionBy: string | null; snapshot: PlanSnapshot; sessionsSoFar?: number;
   plan: { id: number; titleAr: string; status: string; branchName: string | null; patient: { id: number; name: string | null; code: string | null } };
   parts: { part: PlanPart; assignee: { id: number; name: string | null } | null; assignedByName: string | null; assignedAt: string | null; assignedVersion: number | null }[];
   substitutions: { id: number; substituteName: string | null; assigneeName: string | null; part: PlanPart | null; dateFrom: string; dateTo: string }[];
@@ -50,7 +51,7 @@ const errText = (e: any): string => {
 //  جرعةُ المرحلة ثمّ جرعةُ البطاقة من المكتبة (`cardDose` — طلبُ المالك ٢٠٢٦-١٢-٠١): كانت الورقةُ تكتب «—» لأكثر التمارين.
 type SheetExercise = SnapExercise & { cardDose?: { sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null; perSide?: boolean; doseNote: string | null } | null };
 const doseOf = (raw: SheetExercise): string => {
-  const c = raw.cardDose ?? null;
+  const c = raw.card?.dose ?? raw.cardDose ?? null;
   const x = { sets: raw.sets ?? c?.sets ?? null, reps: raw.reps ?? c?.reps ?? null, holdSeconds: raw.holdSeconds ?? c?.holdSeconds ?? null,
     restSeconds: raw.restSeconds ?? c?.restSeconds ?? null, doseNote: raw.doseNote ?? c?.doseNote ?? null };
   const side = c?.perSide ? " لكلّ جانب" : "";
@@ -82,18 +83,9 @@ export default function PhysioPlanSheetPrint() {
   const s = data?.snapshot;
   //  ══ ورقةُ التمارين: **المرحلةُ الحاليّة وحدها** افتراضاً (طلبُ المالك ٢٠٢٦-١٢-٠١ «بسّطها ليقرأها المنفّذ ويطبّقها») — بعدد الجلسات المنفَّذة،
   //  والمنفّذُ يختار مرحلةً أخرى أو «كلّ المراحل». ══
-  const planQ = useQuery<{ rotation?: { sessionsSoFar: number } }>({
-    queryKey: [`/api/physio/plans/${planId}`],
-    queryFn: async () => (await apiRequest("GET", `/api/physio/plans/${planId}`)).json(),
-    enabled: planId > 0 && sheet === "exercises", retry: false,
-  });
   const [phaseSel, setPhaseSel] = useState<"current" | "all" | number>("current");
-  const currentPhasePos = useMemo(() => {
-    if (!s) return null;
-    const next = (planQ.data?.rotation?.sessionsSoFar ?? 0) + 1;
-    const hit = s.phases.find((p) => p.sessionFrom != null && p.sessionTo != null && p.sessionFrom <= next && next <= p.sessionTo);
-    return hit?.position ?? s.startingPhase ?? s.phases[0]?.position ?? null;
-  }, [s, planQ.data]);
+  //  مراجعةُ Codex على #817 — بقاعدة التنفيذ نفسِها (`phaseForSession`: بعد آخر نطاقٍ الأخيرةُ لا الأولى)، وعددُ الجلسات من ردّ الورقة نفسِه.
+  const currentPhasePos = useMemo(() => (s ? phaseForSession(s.phases, (data?.sessionsSoFar ?? 0) + 1) ?? s.startingPhase ?? null : null), [s, data?.sessionsSoFar]);
   const shownPhases = useMemo(() => {
     if (!s) return [];
     if (phaseSel === "all") return s.phases;
