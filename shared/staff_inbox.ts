@@ -12,6 +12,9 @@ export interface StaffInboxItem {
   /** اسمُ النوع كما في «تنبيهات الموظفين». */
   label: string;
   text: string;
+  /** **رأسُ العرض**: اسمُ الفرع (وإلّا اسمُ النوع) — والنصُّ تحته بلا « — فرع X» المكرَّر (`inboxDisplay` في `web_push.ts`). */
+  title?: string;
+  body?: string;
   /** مسارٌ داخليّ وحده (`/…`) — وغيرُه `null`. */
   linkPath: string | null;
   createdAt: string;

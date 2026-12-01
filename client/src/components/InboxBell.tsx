@@ -162,10 +162,10 @@ export function InboxBell({ className }: { className?: string }) {
                 {!it.readAt && <span className="mt-1.5 w-2 h-2 rounded-full bg-sky-600 shrink-0" aria-label="غير مقروء" />}
                 <div className="min-w-0 flex-1">
                   <div className="text-[11px] text-muted-foreground flex justify-between gap-2">
-                    <span className="truncate">{it.label}</span>
+                    <span className="truncate font-medium text-slate-700" data-testid={`inbox-item-title-${it.id}`}>{it.title ?? it.label}</span>
                     <span className="shrink-0" dir="ltr">{when(it.createdAt)}</span>
                   </div>
-                  <div className="whitespace-pre-line break-words mt-0.5 line-clamp-6">{it.text}</div>
+                  <div className="whitespace-pre-line break-words mt-0.5 line-clamp-6">{it.body ?? it.text}</div>
                   <div className="flex gap-2 mt-1.5">
                     {it.linkPath && (
                       <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={() => openItem(it)}
@@ -246,8 +246,8 @@ export function InboxWatcher() {
     //  **ولا يمحو رسالةَ خطأٍ ظاهرة** (`TOAST_LIMIT = 1` — مراجعةُ التحقّق): خطأُ عمله أولى بالشاشة، والصوتُ والرقمُ يكفيان.
     if (toastsRef.current.some((t) => t.open !== false && t.variant === "destructive")) return;
     toast({
-      title: fresh.length > 1 ? `${formatNumber(fresh.length)} إشعاراتٍ جديدة` : last.label,
-      description: <span className="whitespace-pre-line line-clamp-4" data-testid="inbox-toast-text">{last.text}</span>,
+      title: fresh.length > 1 ? `${formatNumber(fresh.length)} إشعاراتٍ جديدة` : (last.title ?? last.label),
+      description: <span className="whitespace-pre-line line-clamp-4" data-testid="inbox-toast-text">{fresh.length > 1 ? last.text : (last.body ?? last.text)}</span>,
       action: last.linkPath ? (
         <ToastAction altText="فتح" onClick={() => { void markRead(last.id); navigate(last.linkPath!); }} data-testid="button-inbox-toast-open">
           فتح
