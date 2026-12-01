@@ -158,7 +158,7 @@ export function settingLabel(code: string | null | undefined, key: string, lang:
 
 /**
  * §4.hr — **قاعدةُ المركز في الموجات الصادمة** (قرارُ المشرف ٢٠٢٦-١٢-٠١): الشعاعيّ بأعلى شدّةٍ يتحمّلها المريض في كلّ البروتوكولات، والتردّدُ أعلى ما يسمح به
- * الجهاز عند تلك الشدّة؛ وبين الجلستين ٥–١٠ أيّام بحسب زوال أعراض السابقة؛ ويومَها لا جهازَ حراريّ. تظهر على كلّ سطر موجاتٍ صادمة عند التنفيذ.
+ * الجهاز عند تلك الشدّة؛ وبين الجلستين ٥–١٠ أيّام بحسب زوال أعراض السابقة؛ ويومَها لا جهازَ حراريّ ولا أمواجَ فوق صوتية (جوابُ سليم الثاني). تظهر على كلّ سطر موجاتٍ صادمة عند التنفيذ.
  */
-export const SHOCKWAVE_CENTRE_RULE_AR = "الشعاعيّ بأعلى شدّةٍ يتحمّلها المريض، والتردّدُ أعلى ما يسمح به الجهاز عند تلك الشدّة. وبين الجلستين 5–10 أيّام بحسب زوال ألم الجلسة السابقة وحرارتها وتورّمها. ولا جهازَ حراريّ في يومها.";
-export const SHOCKWAVE_CENTRE_RULE_EN = "Centre rule (supervisor, 2026-12-01): radial shockwave pressure is always the highest the patient tolerates, in every protocol, at the highest frequency the device allows at that pressure; 5–10 days between sessions depending on how the previous session's pain, heat and swelling settled; no heat device on a shockwave day.";
+export const SHOCKWAVE_CENTRE_RULE_AR = "الشعاعيّ بأعلى شدّةٍ يتحمّلها المريض، والتردّدُ أعلى ما يسمح به الجهاز عند تلك الشدّة. وبين الجلستين 5–10 أيّام بحسب زوال ألم الجلسة السابقة وحرارتها وتورّمها. ولا جهازَ حراريّ ولا أمواجَ فوق صوتية في يومها.";
+export const SHOCKWAVE_CENTRE_RULE_EN = "Centre rule (supervisor, 2026-12-01): radial shockwave pressure is always the highest the patient tolerates, in every protocol, at the highest frequency the device allows at that pressure; 5–10 days between sessions depending on how the previous session's pain, heat and swelling settled; no heat device and no therapeutic ultrasound on a shockwave day.";
