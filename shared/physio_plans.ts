@@ -142,18 +142,23 @@ export function executionItemsError(p: {
 // ══ «يومُ الموجات الصادمة لا يُعطى أيُّ جهازٍ حراريّ» (قرارُ سليم ٢٠٢٦-١٢-٠١، الخيارُ أ — §4.hr) ═══════════════════════════════
 //
 // الجهازُ الحراريّ: التيكار والكمادات الحارة والشمع والأشعة تحت الحمراء — قائمةُ «لا يستطيع أن يقول حارّ» نفسُها في المعاينة.
-// والأمواجُ فوق الصوتية ليست منها (تُعطى نبضيّةً بلا حرارة). فإذا عُلّمت الموجاتُ «نُفّذ» في الجلسة — أو نُفّذت للمريض في جلسةٍ أخرى من اليوم نفسِه —
+// والأمواجُ فوق الصوتية تُحجب معها بجواب سليم الثاني (٢٠٢٦-١٢-٠١ — «ب»). فإذا عُلّمت الموجاتُ «نُفّذ» في الجلسة — أو نُفّذت للمريض في جلسةٍ أخرى من اليوم نفسِه —
 // **تُلغى علامةُ الأجهزة الحرارية تلقائياً ولا تُعلَّم**، وتُحفظ «ليس دورَها» بلا سبب (كالمساعد الذي ليس دورَه) — فلا تدخل «لم يُنفَّذ» ولا الانحرافات.
 
 export const SHOCKWAVE_DEVICE_CODE = "shockwaves";
 export const HEAT_DEVICE_CODES: readonly string[] = ["tecar", "hot_pack", "wax", "infrared"];
-export const SHOCKWAVE_DAY_HEAT_NOTE = "يومُ الموجات الصادمة — لا جهازَ حراريّ";
+//  **والأمواجُ فوق الصوتية أيضاً** (جوابُ سليم ٢٠٢٦-١٢-٠١ على السؤال الثاني: «ب» — تُحجب يومَ الموجات وإن لم تكن حرارية).
+export const ULTRASOUND_DEVICE_CODE = "ultrasound";
+export const SHOCKWAVE_DAY_OFF_CODES: readonly string[] = [...HEAT_DEVICE_CODES, ULTRASOUND_DEVICE_CODE];
+export const SHOCKWAVE_DAY_HEAT_NOTE = "يومُ الموجات الصادمة — لا جهازَ حراريّ ولا أمواجَ فوق صوتية";
 export const HEAT_ON_SHOCKWAVE_DAY = "heat_on_shockwave_day";
-export const HEAT_ON_SHOCKWAVE_DAY_ERROR = "يومُ الموجات الصادمة لا يُعطى فيه أيُّ جهازٍ حراريّ (تيكار · كمادات حارة · شمع · أشعة تحت حمراء) — أزِل علامةَ «نُفّذ» عنه";
+export const HEAT_ON_SHOCKWAVE_DAY_ERROR = "يومُ الموجات الصادمة لا يُعطى فيه أيُّ جهازٍ حراريّ ولا أمواجٌ فوق صوتية (تيكار · كمادات حارة · شمع · أشعة تحت حمراء · أمواج فوق صوتية) — أزِل علامةَ «نُفّذ» عنه";
 export const isHeatDevice = (code: string | null | undefined): boolean => HEAT_DEVICE_CODES.includes(String(code ?? ""));
+/** ما يُحجب يومَ الموجات الصادمة: الحراريُّ والأمواجُ فوق الصوتية. */
+export const isOffOnShockwaveDay = (code: string | null | undefined): boolean => SHOCKWAVE_DAY_OFF_CODES.includes(String(code ?? ""));
 
 /**
- * **البنودُ الحرارية المحجوبة في هذه الجلسة** ⟵ معرّفاتُ أجهزتها، أو `[]` حين لا موجاتٍ صادمةَ نُفّذت اليوم.
+ * **البنودُ المحجوبة في هذه الجلسة** (الحراريةُ والأمواجُ فوق الصوتية) ⟵ معرّفاتُ أجهزتها، أو `[]` حين لا موجاتٍ صادمةَ نُفّذت اليوم.
  * `shockwaveEarlierToday`: نُفّذت الموجاتُ للمريض في جلسةٍ أخرى (غير ملغاة) بتاريخ هذه الجلسة.
  */
 export function heatOffOnShockwaveDay(
@@ -163,7 +168,7 @@ export function heatOffOnShockwaveDay(
 ): number[] {
   const codeOf = (id: number) => lines.find((l) => Number(l.deviceId) === Number(id))?.code;
   const today = shockwaveEarlierToday || items.some((i) => i.done && codeOf(i.deviceId) === SHOCKWAVE_DEVICE_CODE);
-  return today ? lines.filter((l) => isHeatDevice(l.code)).map((l) => Number(l.deviceId)) : [];
+  return today ? lines.filter((l) => isOffOnShockwaveDay(l.code)).map((l) => Number(l.deviceId)) : [];
 }
 
 // ══ تعليمُ كلّ تمرينٍ في الجلسة (ترحيل ١٣٤ — «الطلب الثاني»، §4.dr) ═══════════════════════════════════════════════════════

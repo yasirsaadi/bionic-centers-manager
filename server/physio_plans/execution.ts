@@ -13,7 +13,7 @@ import {
 } from "@shared/schema";
 import {
   countsFromExecution, EXERCISE_DEVICE_CODE, exerciseDeviceError, exerciseItemsError, executionItemsError, phaseForSession, PHASE_MOVED, sessionAdjuncts, sessionTreatmentType,
-  HEAT_ON_SHOCKWAVE_DAY, HEAT_ON_SHOCKWAVE_DAY_ERROR, heatOffOnShockwaveDay, isHeatDevice, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE,
+  HEAT_ON_SHOCKWAVE_DAY, HEAT_ON_SHOCKWAVE_DAY_ERROR, heatOffOnShockwaveDay, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE,
   type ExecutionItemInput, type ExerciseItemInput,
 } from "@shared/physio_plans";
 import { ADJUNCT_OFF_TURN_NOTE, DRY_NEEDLING_DEVICE_CODE } from "@shared/physio_protocols";
@@ -163,12 +163,13 @@ export async function hasApprovedPlan(patientId: number): Promise<boolean> {
 const arDigitsOf = (n: number) => digitText(n);
 
 /**
- * §4.hr — قرارُ سليم (الخيار أ): **يومَ الموجات الصادمة لا يُعطى أيُّ جهازٍ حراريّ**. الموجاتُ معلَّمةٌ «نُفّذ» في هذه البنود، أو نُفّذت للمريض في جلسةٍ
+ * §4.hr — قرارُ سليم (الخيار أ): **يومَ الموجات الصادمة لا يُعطى أيُّ جهازٍ حراريّ ولا أمواجٌ فوق صوتية** (جوابُه الثاني «ب»). الموجاتُ معلَّمةٌ «نُفّذ» في هذه البنود، أو نُفّذت للمريض في جلسةٍ
  * أخرى غير ملغاة بتاريخ هذه الجلسة ⟵ الحراريُّ المعلَّم يُردّ (٤٠٠ `heat_on_shockwave_day`)، وغيرُ المعلَّم يُحفظ «ليس دورَه» بملاحظته بلا سببٍ يُطلب.
  */
 async function heatOffTx(tx: any, lines: readonly { deviceId: number | string; code: string | null }[], items: readonly ExecutionItemInput[],
   patientId: number, day: string, excludeSessionId: number | null, offNotes: Map<number, string>): Promise<void> {
-  if (!lines.some((l) => isHeatDevice(l.code))) return;
+  //  لا بندَ يُحجب يومَ الموجات أصلاً (لا حراريّ ولا أمواجَ فوق صوتية في الخطّة) ⟵ لا استعلام. القاعدةُ نفسُها التي تحجب (`heatOffOnShockwaveDay`).
+  if (heatOffOnShockwaveDay(lines, [], true).length === 0) return;
   const earlier = rowsOf(await tx.execute(sql`SELECT 1 FROM physio_plan_session_items i
       JOIN physio_plan_sessions s ON s.id = i.session_id JOIN devices d ON d.id = i.device_id
      WHERE s.patient_id = ${patientId} AND s.session_date = ${day}::date AND s.cancelled_at IS NULL AND i.done

@@ -98,11 +98,11 @@ async function main() {
   //  §4.hr — قرارُ سليم: يومَ الموجات الصادمة لا جهازَ حراريّ.
   const HL = [{ deviceId: 1, code: "shockwaves" }, { deviceId: 2, code: "tecar" }, { deviceId: 3, code: "hot_pack" }, { deviceId: 4, code: "ultrasound" },
     { deviceId: 5, code: "electro" }, { deviceId: 6, code: "wax" }, { deviceId: 7, code: "infrared" }];
-  same("ق.٨ **يومَ الموجات الصادمة تُحجب الأجهزةُ الحرارية الأربعة** (تيكار · كمادات حارة · شمع · أشعة تحت حمراء) — لا الأمواجُ فوق الصوتية ولا الكهربائيّ؛ "
+  same("ق.٨ **يومَ الموجات الصادمة تُحجب الأجهزةُ الحرارية الأربعة والأمواجُ فوق الصوتية** (جوابُ سليم الثاني «ب») — لا الكهربائيّ؛ "
     + "وبلا موجاتٍ لا شيء، وموجاتٌ في جلسةٍ أخرى اليومَ تحجبها",
     [heatOffOnShockwaveDay(HL, [{ deviceId: 1, done: true }, { deviceId: 2, done: true }]), heatOffOnShockwaveDay(HL, [{ deviceId: 1, done: false }, { deviceId: 2, done: true }]),
       heatOffOnShockwaveDay(HL, [{ deviceId: 2, done: true }], true), heatOffOnShockwaveDay([{ deviceId: 4, code: "ultrasound" }], [{ deviceId: 4, done: true }], true)],
-    [[2, 3, 6, 7], [], [2, 3, 6, 7], []]);
+    [[2, 3, 4, 6, 7], [], [2, 3, 4, 6, 7], [4]]);
 
   // ══ أ. الترحيل على القاعدة ══
   console.log("\n── أ. ترحيل ١٣١ ──");

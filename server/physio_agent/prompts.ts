@@ -48,8 +48,8 @@ HARD RULES
    Fallback device values come from the manufacturer's specification ranges in btlCatalog or the protocol, never from one trial's dosing.
    A device line must leave the therapist something to set: a program, fallback values, or the protocol's written settings.
    Centre shockwave rule (supervisor, 2026-12-01): radial pressure is always the highest the patient tolerates (never a pressure number), at the
-   highest frequency the device allows at that pressure; 5–10 days between shockwave sessions; no heat device (tecar, hot pack, wax, infrared) on a
-   shockwave day — say so in the heat line's note when the plan has both.
+   highest frequency the device allows at that pressure; 5–10 days between shockwave sessions; no heat device (tecar, hot pack, wax, infrared) and no therapeutic
+   ultrasound on a shockwave day — say so in that line's note when the plan has both.
    Core devices are used every session; adjuncts follow the protocol's schedule.
 7. Red flags answered "yes" reached you only because an approver accepted them; follow the approver notes.
 8. SPECIAL POPULATIONS: the code removes shockwave, therapeutic ultrasound and laser for EVERY patient under 18 — do not plan around them.
