@@ -189,6 +189,27 @@ async function main() {
         (() => { const p = parseExamV2(v3({ vteHistory: "dvt", vteClearance: "no", vteClearanceDate: "2026-11-01" }), { today: TODAY, diagnosis: "ألم" }); return p.ok ? p.value.core.vteClearanceDate : "x"; })(),
         (() => { const p = parseExamV2(v3({ vteHistory: "none", vteClearance: "yes" }), { today: TODAY, diagnosis: "ألم" }); return p.ok ? p.value.core.vteClearance : "x"; })()],
       [true, false, false, false, true, null, null]);
+    //  تقريرُ وكيل المتصفّح الأخير (قرارُ المالك ٢٠٢٦-١٢-٠١): «هل نقصُ الإحساس داخل منطقة العلاج؟».
+    const sensV = (sensation: string, core: Record<string, any> = {}, rev = 4) => {
+      const p = parseExamV2({ ...minimalExamV3({ core: { group: "lumbar", side: "right", ...core }, module: { condition: "nonspecific" } }), sensation, sensationRegions: sensation === "intact" ? null : "L5 الساق اليمنى", sheetRev: rev },
+        { today: TODAY, diagnosis: "ألم" });
+      if (!p.ok) throw new Error(p.error);
+      return p.value;
+    };
+    const heat = (a: any) => ["hot_pack", "tecar", "ultrasound", "shockwaves"].filter((d) => fd(a).includes(d));
+    same("ح.١ **نقصُ الإحساس «خارج منطقة العلاج» لا يمنع الحرارة** — و«داخلها» وبلا جواب يمنعان، والمعدومُ داخلَها يمنع التحفيز",
+      [heat(sensV("impaired", { sensationInArea: "no" })), heat(sensV("impaired", { sensationInArea: "yes" })).length, heat(sensV("impaired")).length,
+        fd(sensV("absent", { sensationInArea: "yes" })).includes("electro"), fd(sensV("absent", { sensationInArea: "no" })).includes("electro")],
+      [[], 4, 4, true, false]);
+    same("ح.٢ **السؤالُ إلزاميٌّ مع الإحساس الناقص في الإصدار ٤ وحده** — ولا يُطلب مع السليم ولا في الإصدار ٣، ويُمحى مع السليم، ولا يسأل عنه Bionic AI",
+      [sensV("impaired").sheetRev, examV2Missing(sensV("impaired"), "ألم").includes("core.sensationInArea"), examV2Missing(sensV("intact"), "ألم").includes("core.sensationInArea"),
+        examV2Missing(sensV("impaired", {}, 3), "ألم").includes("core.sensationInArea"), sensV("intact", { sensationInArea: "no" }).core.sensationInArea ?? null,
+        isNeverAskable("core.sensationInArea")],
+      [4, true, false, false, null, true]);
+    const sensPre = examPrecautions(sensV("impaired", { sensationInArea: "no" }));
+    same("ح.٣ **وسطرُ احتياطٍ بموضعه** لكلّ خطّة — ولا سطرَ داخلَ المنطقة",
+      [sensPre.map((x) => [x.key, x.deviceCode]), sensPre[0]?.ar.includes("L5 الساق اليمنى"), examPrecautions(sensV("impaired", { sensationInArea: "yes" })).length],
+      [[["sensation_outside", null]], true, 0]);
     const vtePre = examPrecautions(v3({ vteHistory: "pe", vteClearance: "yes", vteClearanceDate: "2026-11-01" }));
     same("م.٢٨د **وبالإذن سطرُ احتياطٍ على الضغط** بالإذن وتاريخه وعلاماتِ التوقّف — ولا سطرَ بلا إذن",
       [vtePre.map((x) => [x.key, x.deviceCode]), vtePre[0]?.ar.includes("2026-11-01"), vtePre[0]?.ar.includes("انصمامٌ رئويّ"), vtePre[0]?.en.includes("written clearance"),
@@ -261,7 +282,7 @@ async function main() {
     same("ق.٢ **الخادمُ يختم الإصدارَ الحاليّ في التوقيع وفي التنقيح من الاستمارة** (فتلزم الخاناتُ الجديدة)، والتنقيحُ بلا استمارةٍ يُبقيها كاملة",
       [!signNew.ok && signNew.missing, reviseKeep.ok, !reviseForm.ok && reviseForm.missing,
         (prepareAssessmentForCreate("physiotherapy", { assessment: { ...minimalExamV3({ core: { group: "lumbar", side: "right" }, module: { condition: "nonspecific" } }), sheetRev: undefined }, diagnosis: "ألم" }) as any).value?.sheetRev],
-      [["core.skinLocation", "core.skinSite", "core.vteHistory"], true, ["core.skinLocation", "core.skinSite", "core.vteHistory"], 3]);
+      [["core.skinLocation", "core.skinSite", "core.vteHistory"], true, ["core.skinLocation", "core.skinSite", "core.vteHistory"], 4]);
   }
   same("م.٩ الصرعُ غيرُ المضبوط ⟵ التحفيز، والمضبوطُ لا", [fd(completeExamV2({ core: { epilepsy: "uncontrolled" } })), fd(completeExamV2({ core: { epilepsy: "controlled" } }))], [["electro"], []]);
   const ms = completeExamV2({ core: { group: "neuro_adult" }, module: { condition: "ms", edss: 4.5, heatSensitive: "yes" } });

@@ -59,9 +59,9 @@ export interface PhysioExamV2 extends PhysioInitialAssessment {
   sheetRev?: number;
 }
 /** إصدارُ ورقة السلامة الحاليّ — وخاناتُه الجديدة إلزاميةٌ فيه وحده. */
-export const V3_SHEET_REV = 3;
+export const V3_SHEET_REV = 4;
 /** خاناتُ ورقة السلامة الجديدة وأوّلُ إصدارٍ تُلزَم فيه — المعاينةُ الموقَّعة قبله لا تصير ناقصةً بها. */
-const SHEET_KEY_REV: Readonly<Record<string, number>> = { skinLocation: 2, skinSite: 2, vteHistory: 2, vteClearance: 3 };
+const SHEET_KEY_REV: Readonly<Record<string, number>> = { skinLocation: 2, skinSite: 2, vteHistory: 2, vteClearance: 3, sensationInArea: 4 };
 const sheetRevOf = (a: unknown): number => {
   const n = a && typeof a === "object" ? (a as any).sheetRev : null;
   return Number.isInteger(n) && n >= 2 && n <= V3_SHEET_REV ? n : 1;
@@ -90,6 +90,8 @@ export interface V2Ctx {
   ruleset: ExamRuleset;
   /** إصدارُ ورقة السلامة (`sheetRev`) — ١ للقديمة. */
   sheetRev: number;
+  /** الإحساسُ (خانةُ الأولى العُليا `sensation`) — يُظهر «هل نقصُ الإحساس داخل منطقة العلاج؟» (الإصدار ٤). */
+  sensation?: string | null;
 }
 
 export interface V2Field {
@@ -675,6 +677,11 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   int("painNow", "الألمُ الآن", "Pain now", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
   int("painWorstWeek", "الأسوأُ في الأسبوع الماضي", "Worst pain in the past week", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
   ch("irritability", "درجةُ التهيّج", "Irritability", [o("high", "High", "عالٍ"), o("moderate", "Moderate", "متوسّط"), o("low", "Low", "منخفض")], REQ),
+  //  تقريرُ وكيل المتصفّح الأخير (قرارُ المالك ٢٠٢٦-١٢-٠١): «الإحساس» خانةٌ واحدة للمعاينة كلّها، فنقصُه في الساق كان يمنع الحرارةَ على الظهر —
+  //  فيُسأل أين هو: داخلَ منطقة العلاج يمنع كما كان، وخارجَها سطرُ احتياطٍ بموضعه (`examPrecautions`) كالجرح خارج المنطقة. للثالثة بإصدارها ٤.
+  ch("sensationInArea", "هل نقصُ الإحساس داخل منطقة العلاج؟", "Is the sensory loss inside the treatment area?",
+    [o("yes", "Yes — inside the treatment area", "نعم، داخل منطقة العلاج"), o("no", "No — outside the treatment area", "لا، خارجها")],
+    { ...REQ, when: (c) => c.ruleset === "v3" && (c.sensation === "impaired" || c.sensation === "absent") }),
   yn("canReportHeat", "يستطيع أن يقول «حارّ» أو «يؤلم» في وقته", "Can report heat or pain in time", REQ),
   ch("fac", "مستوى المشي (FAC)", "Functional Ambulation Category", V2_FAC, REQ),
   ch("walkingAid", "أداةُ المشي", "Walking aid", [o("none", "None", "لا شيء"), o("cane", "Cane", "عصا"), o("crutches", "Crutches", "عكّازان"),
@@ -930,7 +937,7 @@ function redFlagsAnsweredOfExam(a: PhysioExamV2): RedFlagDef[] {
 export const V3_REQUIRED_CORE: ReadonlySet<string> = new Set([
   "sex", "ageYears", "onsetKind", "onsetDate", "surgery", "surgeryDate", "irritability", "canReportHeat", "implants", "implantsOther",
   "metalInField", "metalTypes", "pregnant", "anticoagulant", "cancer", "cancerInField", "skin", "steroidInjection", "steroidInjectionDate",
-  "boneHealth", "epilepsy", "skinLocation", "skinSite", "vteHistory", "vteClearance",
+  "boneHealth", "epilepsy", "skinLocation", "skinSite", "vteHistory", "vteClearance", "sensationInArea",
 ]);
 /** «غير ذلك» — للإصدار الثالث وحده: يؤكّد أنّ الحالةَ خارجَ المجموعات (مسارُ «خارج المكتبة»). */
 export const V3_OTHER_GROUP = "other";
@@ -1182,14 +1189,14 @@ export function isRealCalendarDate(s: string): boolean {
 }
 
 //  `ruleset` إلزاميٌّ بلا قيمةٍ افتراضية — فيجد `tsc` كلَّ مُستدعٍ (§4.hd).
-const ctxOf = (core: V2Values, module: V2Values, ruleset: ExamRuleset, sheetRev = 1): V2Ctx => {
+const ctxOf = (core: V2Values, module: V2Values, ruleset: ExamRuleset, sheetRev = 1, sensation: unknown = null): V2Ctx => {
   const group = typeof core.group === "string" ? core.group : null;
   return {
     core, module, group,
     condition: typeof module.condition === "string" ? module.condition : null,
     ageYears: typeof core.ageYears === "number" ? core.ageYears : null,
     sex: typeof core.sex === "string" ? core.sex : null,
-    ruleset, sheetRev,
+    ruleset, sheetRev, sensation: typeof sensation === "string" ? sensation : null,
   };
 };
 const applies = (f: V2Field, c: V2Ctx) => !f.when || f.when(c);
@@ -1202,8 +1209,8 @@ const isRequired = (f: V2Field, c: V2Ctx) => {
   return base && V3_REQUIRED_CORE.has(f.key) && V2_CORE_FIELDS.some((x) => x.key === f.key);
 };
 /** للشاشة: سياقُ الشروط، وهل الخانةُ ظاهرةٌ وإلزامية — بالقاعدة نفسِها التي يفحص بها الخادم. */
-export const examV2Ctx = (a: Pick<PhysioExamV2, "core" | "module"> & { version?: unknown; sheetRev?: unknown }): V2Ctx =>
-  ctxOf(a.core ?? {}, a.module ?? {}, examRuleset(a), sheetRevOf(a));
+export const examV2Ctx = (a: Pick<PhysioExamV2, "core" | "module"> & { version?: unknown; sheetRev?: unknown; sensation?: unknown }): V2Ctx =>
+  ctxOf(a.core ?? {}, a.module ?? {}, examRuleset(a), sheetRevOf(a), (a as any).sensation);
 /** الثالثةُ بإصدار ورقة السلامة الحاليّ — للتوقيع والتنقيح من الاستمارة (الخادمُ يختمه، والشاشةُ تُظهر الإلزامَ نفسَه). */
 export function withCurrentSheetRev<T>(a: T): T {
   return isExamV2(a) && examRuleset(a) === "v3" ? ({ ...(a as any), sheetRev: V3_SHEET_REV } as T) : a;
@@ -1319,8 +1326,8 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
   }
   //  ما لا ينطبق يُمحى — مرّتان لتتّسق الشروطُ المتسلسلة (العمليةُ ⟵ نوعُها ⟵ «بالتحديد»، والحالةُ ⟵ المعدن).
   for (let pass = 0; pass < 3; pass++) {
-    for (const f of coreFields) if (!applies(f, ctxOf(core, module, ruleset, rev))) core[f.key] = f.kind === "multi" ? [] : null;
-    for (const f of moduleFieldsOf(core.group)) if (!applies(f, ctxOf(core, module, ruleset, rev))) module[f.key] = f.kind === "multi" ? [] : null;
+    for (const f of coreFields) if (!applies(f, ctxOf(core, module, ruleset, rev, v1.value.sensation))) core[f.key] = f.kind === "multi" ? [] : null;
+    for (const f of moduleFieldsOf(core.group)) if (!applies(f, ctxOf(core, module, ruleset, rev, v1.value.sensation))) module[f.key] = f.kind === "multi" ? [] : null;
   }
   if (typeof core.painNow === "number" && typeof core.painWorstWeek === "number" && core.painNow > core.painWorstWeek) {
     return bad("core.painNow", "الألمُ الآن لا يزيد على الأسوأ في الأسبوع الماضي");
@@ -1336,7 +1343,7 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
     if (named.length) return bad("core.group", `التشخيصُ يذكر «${named.join("»، «")}» — اختر مجموعتَها بدل «غير ذلك»`);
   }
 
-  const c = ctxOf(core, module, ruleset, rev);
+  const c = ctxOf(core, module, ruleset, rev, v1.value.sensation);
   const rawFlags = r.redFlags && typeof r.redFlags === "object" && !Array.isArray(r.redFlags) ? r.redFlags : {};
   const redFlags: Record<string, RedFlagAnswer> = {};
   for (const q of ruleset === "v3" ? V2_RED_FLAGS : redFlagQuestionsFor(c.group, c.condition)) {
@@ -1573,10 +1580,12 @@ function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
   if (anyOf("anticoagulant", ["warfarin", "doac", "antiplatelet", "bleeding_disorder"])) block(["shockwaves", "needle"], "مضادُّ تخثّرٍ أو اضطرابُ نزف");
   //  م.٦ الإحساس — أكثرُ موانع المكتبة تكراراً (أكثر من ٣٥ بروتوكولاً، و١٦٧ · ١٢٩ · ١٣٥): لا حرارةَ على جلدٍ لا يحسّ،
   //  والمعدومُ يمنع التحفيزَ على الجلد الذي لا يحسّ.
-  if (a.sensation === "impaired" || a.sensation === "absent") {
+  //  الثالثةُ بـ«خارج منطقة العلاج» (الإصدار ٤) لا تمنع — سطرُ احتياطٍ بموضعه؛ وداخلُها أو بلا جواب (والقديمة) يمنع كما كان.
+  const sensoryOutside = c.ruleset === "v3" && core.sensationInArea === "no";
+  if ((a.sensation === "impaired" || a.sensation === "absent") && !sensoryOutside) {
     block(["hot_pack", "infrared", "wax", "tecar", "ultrasound", "shockwaves"], a.sensation === "absent" ? "الإحساسُ معدومٌ في المنطقة" : "الإحساسُ ضعيفٌ في المنطقة");
   }
-  if (a.sensation === "absent") block(["electro"], "الإحساسُ معدومٌ في المنطقة");
+  if (a.sensation === "absent" && !sensoryOutside) block(["electro"], "الإحساسُ معدومٌ في المنطقة");
   //  م.٧ لا يستطيع الإبلاغ عن الحرارة — ١٦٦ · ١٧٧ · ١٧٦ · ١٧٥ · ١٢٩ · ١٥٧ (والتحفيزُ يبدأ بأدنى شدّةٍ ولا يُمنع).
   if (core.canReportHeat === "no") block(["hot_pack", "wax", "infrared", "tecar"], "لا يستطيع أن يقول «حارّ» في وقته");
   //  م.٨ المعدن في الحقل — ١٣٨ · ١٤٠ · ١٥٩ · ١٦٢ · ١٢٦ · ١٥٦ · ١٣٧ · ١٦٧: لا تيكار؛ ولا أمواجَ فوق الإسمنت والبولي إيثيلين؛
@@ -1693,6 +1702,14 @@ export function examPrecautions(a: unknown): ExamPrecaution[] {
     out.push({ key: "skin_outside", deviceCode: null,
       ar: `جرحٌ أو جلدٌ متضرّر خارج المنطقة المعالَجة${site ? ` (${site})` : ""}: لا أقطابَ ولا حرارةَ ولا ضغطَ ولا موجاتٍ ولا إبرَ فوقه أو حوله — الأجهزةُ على المنطقة المعالَجة وحدها.`,
       en: `Wound / damaged skin outside the treated area${site ? ` (${site})` : ""}: no electrodes, heat, compression, shockwaves or needles over or around it — devices on the treated area only.` });
+  }
+  //  الإحساسُ الناقص خارج منطقة العلاج (الإصدار ٤) — لا حرارةَ ولا أقطابَ عليه.
+  const sens = (a as any).sensation;
+  if ((sens === "impaired" || sens === "absent") && core.sensationInArea === "no") {
+    const where = typeof (a as any).sensationRegions === "string" && (a as any).sensationRegions.trim() ? String((a as any).sensationRegions).trim() : null;
+    out.push({ key: "sensation_outside", deviceCode: null,
+      ar: `الإحساسُ ${sens === "absent" ? "معدوم" : "ضعيف"} خارج منطقة العلاج${where ? ` (${where})` : ""}: لا حرارةَ ولا كمّاداتٍ ولا أقطابَ ولا موجاتٍ على هذه المنطقة — الأجهزةُ على منطقة العلاج وحدها.`,
+      en: `${sens === "absent" ? "Absent" : "Impaired"} sensation outside the treatment area${where ? ` (${where})` : ""}: no heat, hot packs, electrodes or waves over it — devices on the treatment area only.` });
   }
   //  م.٢٨ — الضغطُ بعد الجلطة بإذن الطبيب المشرف: السطرُ يقول الإذنَ وتاريخَه ما دام الضغطُ في الخطّة.
   if (hadVte(core) && core.vteClearance === "yes") {
