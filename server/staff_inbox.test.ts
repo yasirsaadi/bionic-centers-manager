@@ -216,6 +216,12 @@ async function main() {
     same("د٨د. ترحيلُ ٢١٥ يعبّئ القديمَ من نصّه (أو `''`) ولا يكتب فوق المحسوم",
       (await q(`SELECT text, branch_name FROM staff_inbox WHERE user_id=$1 AND event_type='payment_received' ORDER BY id`, [ADMIN])).map((r) => r.branch_name),
       ["كربلاء", "لا يُكتب فوقه"]);
+    //  مراجعةُ Codex على #829 (ترحيل ٢١٦): صفٌّ كتبه خادمٌ قديم أثناء النشر بلا اسم فرع ⟵ تُعبّئه دورةُ التسليم التالية.
+    await q(`INSERT INTO staff_inbox (user_id, event_type, text) VALUES ($1, 'payment_received', 'من خادمٍ قديم — فرع كربلاء')`, [ADMIN]);
+    await deliverInboxOnce();
+    same("د٨هـ. **ما كتبه خادمٌ قديم بلا اسم فرع تُعبّئه دورةُ التسليم**",
+      (await q(`SELECT branch_name FROM staff_inbox WHERE text = 'من خادمٍ قديم — فرع كربلاء'`))[0]?.branch_name, "كربلاء");
+    await q(`DELETE FROM staff_inbox WHERE text = 'من خادمٍ قديم — فرع كربلاء'`);
     await q(`DELETE FROM staff_inbox WHERE user_id=$1 AND event_type='payment_received'`, [ADMIN]);
     for (let i = 0; i < 35; i++) {
       await q(`INSERT INTO staff_inbox (user_id, event_type, text) VALUES ($1,'returned_from_doctor',$2)`, [RECV2, `رقم ${i}`]);

@@ -14,6 +14,7 @@ import { setStaffDispatchNudge } from "./outbox";
 import { notifyUser } from "../live/updates";
 import { sendPushes } from "../web_push/push";
 import { inboxBranchName, pushPayloadFor, type PushPayload } from "@shared/web_push";
+import { BACKFILL_SQL as INBOX_BRANCH_BACKFILL } from "../migrations/215_staff_inbox_branch_name";
 
 export const STAFF_DISPATCH_INTERVAL_MS = 60_000;
 const BATCH = 50;
@@ -190,9 +191,18 @@ export async function deliverInboxOnce(): Promise<number> {
     return 0;
   }
   for (const uid of Array.from(notify)) notifyUser(uid, "inbox");
+  //  ترحيل ٢١٦ — **ما كتبه خادمٌ قديم أثناء النشر بلا اسم فرع يُعبَّأ** بقاعدة ترحيل ٢١٥ (مراجعةُ Codex على #829). فشلُه لا يُفشل الدورة.
+  try { await backfillInboxBranchNames(); } catch { console.error("[staff-inbox] branch-name backfill failed"); }
   //  ترحيل ٢١٢ — إشعارُ الهاتف بعد الالتزام، **لا يُنتظر** (خدمةُ الدفع بطيئةٌ أحياناً) فلا يؤخّر تلغرامَ ولا الدورةَ التالية.
   if (pushes.length) lastPushBatch = sendPushes(pushes);
   return handled;
+}
+
+/** يعبّئ `staff_inbox.branch_name` الفارغ — رخيصٌ بالفهرس الجزئيّ (ترحيل ٢١٦)، ولا يمسّ المحسوم. */
+export async function backfillInboxBranchNames(): Promise<void> {
+  const any = await db.execute(sql`SELECT 1 FROM staff_inbox WHERE branch_name IS NULL LIMIT 1`);
+  if (!any.rows.length) return;
+  await db.execute(sql.raw(INBOX_BRANCH_BACKFILL));
 }
 
 let timer: NodeJS.Timeout | null = null;
