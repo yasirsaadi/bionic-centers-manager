@@ -141,7 +141,10 @@ check(/sm:flex-col\b/.test(viewport), "هـ.٣ وترتيبُ الكومة كم�
       && /pointer-events-auto/.test(code(toastSrc.slice(toastSrc.indexOf("const toastVariants")))),
     "هـ.٧ **العارضُ يلتقط الضغطَ صراحةً** (فوق نافذةٍ مفتوحة على الآيفون) **ويختفي فارغاً** فلا تحجب حشوتُه زرّاً، والإشعارُ نفسُه يلتقط");
 }
-check(/max-w-\[420px\]/.test(viewport), "هـ.٤ وعرضُه محدود لا ممتدّ");
+//  العرضُ بحجم الإشعار نفسِه (٤٢٠ ناقصاً هامشَي ١٦) — بلا حشوة (مراجعةُ Codex على #826).
+check(/sm:(?:max-)?w-\[(?:420|388)px\]/.test(viewport), "هـ.٤ وعرضُه محدود لا ممتدّ");
+check(!/(?:^|\s)(?:sm:|md:)?p[xytrbl]?-\d/.test(viewport) && /(?:^|\s)m-4\b/.test(viewport),
+  "هـ.٨ **ولا حشوةَ في العارض** — المسافةُ هامشٌ خارجيّ، فما حول الإشعار يصل ما تحته وهو ظاهر (مراجعةُ Codex على #826)");
 
 console.log("\n── و. زرُّ الإغلاق يُرى ويُضغَط على الهاتف ──");
 const closeStart = toastSrc.indexOf("ToastPrimitives.Close");

@@ -38,7 +38,9 @@ const ToastViewport = React.forwardRef<
       //  بلا ضغط (`pointer-events: none`)، وكان العارضُ كذلك والإشعارُ وحده `auto` — ومحرّكُ سفاري لا يوصل اللمسَ إلى عنصرٍ كلُّ آبائه
       //  بلا ضغط، فيذهب إلى النافذة تحته. فالعارضُ نفسُه `pointer-events-auto` صراحةً، **ويختفي فارغاً** (`empty:hidden`) فلا تحجب
       //  حشوتُه زرّاً وهو بلا إشعار.
-      "pointer-events-auto empty:hidden fixed inset-x-0 bottom-[5.5rem] z-[100] flex max-h-screen w-full flex-col-reverse gap-2 p-4 sm:inset-x-auto sm:bottom-0 sm:right-0 sm:top-auto sm:flex-col sm:max-w-[420px] md:right-72",
+      //  **ولا حشوةَ تلتقط** (مراجعةُ Codex على #826): العارضُ بحجم الإشعار تماماً — المسافةُ هامشٌ خارجيّ (`m-4`) لا حشوة،
+      //  فما حول الإشعار يصل ما تحته طوالَ دقيقته.
+      "pointer-events-auto empty:hidden fixed inset-x-0 bottom-[5.5rem] z-[100] m-4 flex max-h-screen flex-col-reverse gap-2 sm:inset-x-auto sm:bottom-0 sm:right-0 sm:top-auto sm:flex-col sm:w-[388px] md:right-72",
       className
     )}
     {...props}
