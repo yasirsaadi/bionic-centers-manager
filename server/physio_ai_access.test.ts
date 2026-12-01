@@ -89,12 +89,13 @@ async function main() {
     const back = pickV1({ ...up, core: { group: "lumbar" }, redFlags: { cauda_equina: "no" } });
     same("Q.2 **وإغلاقُ القسم قبل أيّ وظيفة يعيد الأولى بخاناتها وحدها** (بلا ورقة السلامة)",
       [back.form, (back as any).version, back.painWorst, "core" in back, "redFlags" in back], ["BC-PT-01", 1, 7, false, false]);
-    same("Q.3 **«طلبُ استعمال Bionic AI» للمسؤول العام وحده** (لا المشرف العام ولا الأخصائيّ)، **وقرارُه ردٌّ موجَّه لصاحبه**",
+    same("Q.3 **«طلبُ استعمال Bionic AI» للمسؤول العام والمشرف العام** (قرارُ المالك ٢٠٢٦-١٢-٠١ — لا الأخصائيّ ولا مديرُ الفرع وحده)، **وقرارُه ردٌّ موجَّه لصاحبه**",
       [eligibleStaffEvents({ role: "admin" } as any).includes("physio_ai_access_pending"),
         eligibleStaffEvents({ role: "branch_manager", canSupervisePhysio: true } as any).includes("physio_ai_access_pending"),
+        eligibleStaffEvents({ role: "branch_manager" } as any).includes("physio_ai_access_pending"),
         eligibleStaffEvents({ role: "physio_specialist" } as any).includes("physio_ai_access_pending"),
         eligibleStaffEvents({ role: "physio_specialist" } as any).includes("physio_ai_access_decided"), REQUESTER_REPLY_EVENTS.includes("physio_ai_access_decided")],
-      [true, false, false, true, true]);
+      [true, true, false, false, true, true]);
   }
 
   await applyProductionChecks(pool);
@@ -243,22 +244,47 @@ async function main() {
         /طلبُ استعمال Bionic AI/.test(pendOut[0]?.text ?? "") && /حالةٌ معقّدة/.test(pendOut[0]?.text ?? "") && /طلب/.test(pendOut[0]?.text ?? "")],
       [201, "pending", 409, "ai_access_pending_exists", 400, 403, "pending", 1, "/physio/approvals?tab=aiaccess", true]);
     const reqA = Number(r1.json?.request?.id);
-    const salDecide = await decide(reqA, "approve", S.sal);
+    const otherDecide = await decide(reqA, "approve", S.other);
     const list = await call("GET", `/api/physio/ai-access/requests`, S.admin);
     const salList = await call("GET", `/api/physio/ai-access/requests`, S.sal);
+    const otherList = await call("GET", `/api/physio/ai-access/requests`, S.other);
     const cntAdmin = await call("GET", `/api/physio/red-flag-reviews/pending-count`, S.admin);
     const cntSal = await call("GET", `/api/physio/red-flag-reviews/pending-count`, S.sal);
-    same("A.3 **القرارُ للمسؤول العام وحده** — سليم ٤٠٣ `ai_access_admin_only` (وقائمتُه ٤٠٣)، **والشارةُ تعدّه للمسؤول وحده**",
-      [salDecide.status, salDecide.json?.code, list.json?.rows?.some((r: any) => r.id === reqA && r.patientId === pA && r.note === "حالةٌ معقّدة"), salList.status,
-        cntAdmin.json?.aiAccess >= 1, cntAdmin.json?.count >= cntAdmin.json?.aiAccess, "aiAccess" in (cntSal.json ?? {}), cntSal.json?.count === cntAdmin.json?.count - cntAdmin.json?.aiAccess],
-      [403, "ai_access_admin_only", true, 403, true, true, false, true]);
+    const salVerdict = await call("GET", `/api/physio/ai-access?draftId=${dA.id}`, S.sal);
+    same("A.3 **القرارُ للمسؤول والمشرف العام** (قرارُ المالك ٢٠٢٦-١٢-٠١) — الأخصائيُّ ٤٠٣ `ai_access_admin_only` وقائمتُه ٤٠٣، **وقائمةُ سليم وشارتُه تعدّانه** و`canDecide` له",
+      [otherDecide.status, otherDecide.json?.code, list.json?.rows?.some((r: any) => r.id === reqA && r.patientId === pA && r.note === "حالةٌ معقّدة"), salList.status,
+        salList.json?.rows?.some((r: any) => r.id === reqA && r.mine === false), otherList.status,
+        cntAdmin.json?.aiAccess >= 1, cntAdmin.json?.count >= cntAdmin.json?.aiAccess, cntSal.json?.aiAccess === cntAdmin.json?.aiAccess, cntSal.json?.count === cntAdmin.json?.count,
+        salVerdict.json?.canDecide],
+      [403, "ai_access_admin_only", true, 200, true, 403, true, true, true, true, true]);
     const outB = await maxOutbox();
-    const ok = await decide(reqA, "approve");
+    const ok = await decide(reqA, "approve", S.sal);
     const again = await decide(reqA, "reject");
     const decOut = await outbox("physio_ai_access_decided", outB);
-    same("A.4 **المسؤولُ يعتمد ⟵ «معتمَد»** ومرّةً واحدة (الثاني ٤٠٩)، **وتلغرامُ القرار لطالبه وحده**",
-      [ok.status, ok.json?.request?.status, ok.json?.request?.decidedByName, again.status, again.json?.code, decOut.map((o) => o.target_user_ids)],
-      [200, "approved", `مستخدم ${ADMIN}`, 409, "ai_access_not_pending", [[SPEC]]]);
+    const auditA = (await q(`SELECT notes FROM audit_log WHERE entity_type = 'physio_ai_access_request' AND entity_id = $1 AND action = 'approve'`, [String(reqA)]))[0];
+    same("A.4 **المشرفُ العام يعتمد ⟵ «معتمَد»** ومرّةً واحدة (الثاني ٤٠٩)، **وتلغرامُ القرار لطالبه وحده**، وسطرُ التدقيق باسم «المشرف العام»",
+      [ok.status, ok.json?.request?.status, ok.json?.request?.decidedByName, again.status, again.json?.code, decOut.map((o) => o.target_user_ids), /اعتمد المشرفُ العام/.test(auditA?.notes ?? "")],
+      [200, "approved", `مستخدم ${SAL}`, 409, "ai_access_not_pending", [[SPEC]], true]);
+    {
+      //  المشرفُ لا يقرّر طلبَه هو — في القاعدة بلا «استخدام Bionic AI بلا اعتماد» (F.2)، فيطلب كغيره ويعتمده المسؤول.
+      const pS = await patient("طلب المشرف");
+      const dS = await openDraft(pS);
+      const rS = await requestFor({ draftId: dS.id }, S.sal);
+      const rSId = Number(rS.json?.request?.id);
+      const mineRow = (await call("GET", `/api/physio/ai-access/requests`, S.sal)).json?.rows?.find((r: any) => r.id === rSId);
+      const self = await decide(rSId, "approve", S.sal);
+      const byAdmin = await decide(rSId, "approve");
+      same("A.4ب **المشرفُ لا يعتمد طلبَه هو** — ٤٠٣ `ai_access_self_decide` وقائمتُه تقول «طلبُك»، **والمسؤولُ يعتمده**",
+        [rS.status, mineRow?.mine, self.status, self.json?.code, byAdmin.status, byAdmin.json?.request?.status], [201, true, 403, "ai_access_self_decide", 200, "approved"]);
+    }
+    {
+      //  ترحيلُ ٢١٣ — يفعّل التنبيهَ لمن يعتمد اليوم من المشرفين العامّين، ويتكرّر بلا أثر.
+      const { sql: m213 } = await import("./migrations/213_ai_access_supervisor");
+      await q(`DELETE FROM staff_notification_prefs WHERE event_type = 'physio_ai_access_pending' AND user_id = ANY($1::int[])`, [[SAL, SPEC]]);
+      await q(m213); await q(m213);
+      const got = (await q(`SELECT user_id FROM staff_notification_prefs WHERE event_type = 'physio_ai_access_pending' AND user_id = ANY($1::int[]) ORDER BY user_id`, [[SAL, SPEC]])).map((r: any) => Number(r.user_id));
+      same("A.4ج **ترحيلُ ٢١٣ يفعّل «طلبُ استعمال Bionic AI» للمشرف العام وحده** (لا الأخصائيّ) ومتكرّرٌ بلا أثر", got, [SAL]);
+    }
     resetModel(); queues.writer.push(msg([tu("submit_plan", libPlan())])); queues.reviewer.push(pass());
     const run = await ask(dA.id);
     const consumed = (await reqsOf(pA))[0]?.consumed_at;

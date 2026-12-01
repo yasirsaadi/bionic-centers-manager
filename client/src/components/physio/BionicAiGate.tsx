@@ -1,6 +1,6 @@
 // **زرُّ Bionic AI في آخر استمارة المعاينة وعلى بطاقتها** (§4.hf — طلبُ المالك ٢٠٢٦-١١-٢٩): الاستمارةُ بهيئتها القديمة بلا Bionic AI، وفي آخرها زرٌّ واحد.
 //   · المسؤولُ العام وحاملُ «استخدام Bionic AI بلا اعتماد» (أو مَن اعتُمد طلبُه لهذه المعاينة) ⟵ الزرُّ يفتح القسمَ تحته مباشرةً؛
-//   · غيرُهم ⟵ الزرُّ نفسُه يطلب اعتمادَ المسؤول (بملاحظةٍ اختيارية)، ثمّ «بانتظار اعتماد المسؤول» و«سحب الطلب»؛
+//   · غيرُهم ⟵ الزرُّ نفسُه يطلب اعتمادَ المسؤول أو المشرف العام (بملاحظةٍ اختيارية)، ثمّ «بانتظار اعتماد المسؤول» و«سحب الطلب»؛
 //   · رُفض ⟵ «رُفض الطلب: …» و«اطلب ثانيةً».
 // والخادمُ يحكم كلَّ باب يكلّف (٤٠٣ `ai_approval_required`) — هذا عرضُ الحال وحده.
 import { useState } from "react";
@@ -77,7 +77,7 @@ export function BionicAiGate({ access, opened = false, keepOpen = false, onOpen,
         <div className="flex flex-col gap-2" data-testid={tid("pending")}>
           <p className="m-0 text-sm font-bold text-amber-900 flex items-center gap-1.5"><Hourglass className="w-4 h-4 shrink-0" /> {AI_PENDING_LABEL}</p>
           <p className="m-0 text-xs text-slate-700">
-            أرسلتَ الطلبَ {when(req?.requestedAt)}{req?.note ? ` — «${req.note}»` : ""}. تستطيع الخروج والعودة إلى المعاينة؛ حين يعتمده المسؤولُ يُفتح لك الزرُّ هنا. <b>لا توقّع قبل أن يُفتح القسم</b> — التوقيعُ الآن بلا Bionic AI يُسقط الطلب.
+            أرسلتَ الطلبَ {when(req?.requestedAt)}{req?.note ? ` — «${req.note}»` : ""}. تستطيع الخروج والعودة إلى المعاينة؛ حين يعتمده المسؤولُ أو المشرفُ العام يُفتح لك الزرُّ هنا. <b>لا توقّع قبل أن يُفتح القسم</b> — التوقيعُ الآن بلا Bionic AI يُسقط الطلب.
           </p>
           {req && (
             <Button type="button" size="sm" variant="outline" className="self-start h-8 text-xs" disabled={disabled}
@@ -101,12 +101,12 @@ export function BionicAiGate({ access, opened = false, keepOpen = false, onOpen,
             <>
               {mainButton(() => setAsking(true), verdict === "rejected" ? "اطلب ثانيةً" : label)}
               <p className="m-0 text-[11px] text-slate-600" data-testid={tid("needs")}>
-                استعمالُ Bionic AI لهذه المعاينة يحتاج اعتمادَ المسؤول العام — الضغطُ يرسل له الطلب.
+                استعمالُ Bionic AI لهذه المعاينة يحتاج اعتمادَ المسؤول العام أو المشرف العام — الضغطُ يرسل لهما الطلب.
               </p>
             </>
           ) : (
             <div className="flex flex-col gap-2" data-testid={tid("ask")}>
-              <label className="text-xs font-semibold text-slate-800" htmlFor={tid("note")}>طلبُ اعتماد المسؤول — ملاحظة (اختيارية)</label>
+              <label className="text-xs font-semibold text-slate-800" htmlFor={tid("note")}>طلبُ الاعتماد — ملاحظة (اختيارية)</label>
               <Textarea id={tid("note")} rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} className="bg-white text-sm"
                 placeholder="لماذا تحتاج Bionic AI لهذه الحالة؟" data-testid={tid("note")} />
               <div className="flex flex-wrap gap-2">

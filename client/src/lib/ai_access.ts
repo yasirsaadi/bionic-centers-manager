@@ -14,7 +14,7 @@ export interface AiAccess { verdict: AiUseVerdict; request: AiAccessRequestView 
 
 /** نصُّ الزرّ في آخر الاستمارة — بحرف المالك. */
 export const AI_GATE_BUTTON_LABEL = "استعن بـ Bionic AI لكتابة الخطة العلاجية";
-export const AI_PENDING_LABEL = "بانتظار اعتماد المسؤول";
+export const AI_PENDING_LABEL = "بانتظار الاعتماد";
 export const AI_USER_FLAG_LABEL = "استخدام Bionic AI بلا اعتماد";
 /** معاينةٌ وُقّعت بالأولى بلا Bionic AI — لا خطّةَ منها (لا ورقةَ سلامة)، **ولا يُفتح القسمُ في تنقيحها**: معاينةٌ جديدة والزرُّ قبل التوقيع. */
 export const V1_NO_AI_NOTICE = "وُقّعت هذه المعاينة بلا Bionic AI فلا يكتب منها خطّة — لتستعين به ابدأ معاينةً جديدة واضغط «استعن بـ Bionic AI لكتابة الخطة العلاجية» في آخرها قبل التوقيع.";

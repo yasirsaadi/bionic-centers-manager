@@ -53,14 +53,19 @@ export interface PhysioExamV2 extends PhysioInitialAssessment {
   /** **ما قال فيه الفاحصُ «غير معروف / لم يُقَس»** جواباً لسؤال Bionic AI (تقريرُ وكيل المتصفّح — قرارُ المالك ٢٠٢٦-١١-٣٠): الخانةُ تبقى فارغة فتُعامَل بأسوأ قيمها
    *  في الموانع، ولا تُطلب ثانيةً قبل الخطّة، ويذكرها Bionic AI نقصاً في خطّته. للثالثة وحدها، وتسقط حين تُملأ الخانة (`canBeUnknown`). */
   unknownFields?: string[];
-  /** **إصدارُ ورقة السلامة** (مراجعةُ الفرع ٢٠٢٦-١١-٣٠): `2` — فيها «أين الجرح» و«موضعُه» و«جلطةٌ وريدية سابقة» إلزاميةً. يختمه الخادمُ عند التوقيع والتنقيح من الاستمارة؛
+  /** **إصدارُ ورقة السلامة** (مراجعةُ الفرع ٢٠٢٦-١١-٣٠): `2` — فيها «أين الجرح» و«موضعُه» و«جلطةٌ وريدية سابقة» إلزاميةً؛ و`3` (قرارُ المالك ٢٠٢٦-١٢-٠١
+   *  بجواب سليم) — وفيها «إذنُ الطبيب المشرف بالعلاج بالضغط» بعد الجلطة. يختمه الخادمُ عند التوقيع والتنقيح من الاستمارة؛
    *  والغيابُ (معاينةٌ ثالثةٌ وُقّعت قبلها) لا يجعلها ناقصةً — وموانعُ المجهول تبقى (الضغطُ ممنوعٌ «لم يُسجَّل بعد» حتى تُكتب الجلطة). للثالثة وحدها. */
   sheetRev?: number;
 }
 /** إصدارُ ورقة السلامة الحاليّ — وخاناتُه الجديدة إلزاميةٌ فيه وحده. */
-export const V3_SHEET_REV = 2;
-const SHEET_REV2_KEYS: ReadonlySet<string> = new Set(["skinLocation", "skinSite", "vteHistory"]);
-const sheetRevOf = (a: unknown): number => (a && typeof a === "object" && (a as any).sheetRev === V3_SHEET_REV ? V3_SHEET_REV : 1);
+export const V3_SHEET_REV = 3;
+/** خاناتُ ورقة السلامة الجديدة وأوّلُ إصدارٍ تُلزَم فيه — المعاينةُ الموقَّعة قبله لا تصير ناقصةً بها. */
+const SHEET_KEY_REV: Readonly<Record<string, number>> = { skinLocation: 2, skinSite: 2, vteHistory: 2, vteClearance: 3 };
+const sheetRevOf = (a: unknown): number => {
+  const n = a && typeof a === "object" ? (a as any).sheetRev : null;
+  return Number.isInteger(n) && n >= 2 && n <= V3_SHEET_REV ? n : 1;
+};
 export interface ExamFieldSource { by: number | null; byName: string | null; jobId: number; round: number; version: number; at: string }
 
 /** **قواعدُ أيّ إصدار** — `version: 3` ⟵ v3، وغيرُه (والمخزَّنُ بلا إصدار) ⟵ v2. **ولا يقرأ `version` غيرُ هذه الدالّة في هذا الملفّ.** */
@@ -598,10 +603,13 @@ export const V2_VTE: readonly Opt[] = [
   o("unknown", "Unknown", "غير معروف"),
 ];
 /**
- * **مدّةُ «الجلطة الحديثة» التي تمنع أجهزة الضغط — قرارُ سليم بمصدرٍ مكتوب** (قرارُ المالك ٢٠٢٦-١١-٣٠). وحتى يقرّر: `null` ⟵ **كلُّ جلطةٍ سابقة تمنع الضغط**
- * (والمجهولُ تاريخُها أو وجودُها كذلك) — لا رقمَ يُخترع.
+ * **إذنُ الطبيب المشرف بالعلاج بالضغط بعد الجلطة** — جوابُ سليم (المالك ٢٠٢٦-١٢-٠١): «لا أستطيع تحديدَ رقمٍ بعدد الأيّام، بدءُ العلاج يتمّ بإذن الطبيب
+ * الخارجيّ المشرف على الحالة». فلا مدّةَ تُحسب: الضغطُ بعد خثارٍ أو انصمام **بالإذن المكتوب وحده**، و«لا» أو «لم يُطلب بعد» يمنعانه.
  */
-export const VTE_RECENT_DAYS: number | null = null;
+export const V2_VTE_CLEARANCE: readonly Opt[] = [
+  o("yes", "Yes — written clearance", "نعم، الإذنُ مكتوب"), o("no", "No", "لا"), o("pending", "Not requested yet", "لم يُطلب بعد"),
+];
+const hadVte = (core: V2Values) => core.vteHistory === "dvt" || core.vteHistory === "pe";
 const hasSkinDamage = (core: V2Values) => Array.isArray(core.skin) && (core.skin as string[]).some((x) => x !== "none");
 
 export const V2_BONE: readonly Opt[] = [
@@ -695,7 +703,10 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   tx("skinSite", "موضعُه بالتحديد", "Exact site", { ...REQ, when: (c) => c.ruleset === "v3" && hasSkinDamage(c.core) }),
   ch("vteHistory", "جلطةٌ وريدية سابقة (خثارٌ عميق أو انصمامٌ رئويّ)", "Previous venous thromboembolism (DVT / PE)", V2_VTE,
     { ...REQ, when: (c) => c.ruleset === "v3" }),
-  dt("vteDate", "تاريخُ آخر جلطةٍ وريدية", "Date of the last VTE", { when: (c) => c.ruleset === "v3" && (c.core.vteHistory === "dvt" || c.core.vteHistory === "pe") }),
+  dt("vteDate", "تاريخُ آخر جلطةٍ وريدية", "Date of the last VTE", { when: (c) => c.ruleset === "v3" && hadVte(c.core) }),
+  ch("vteClearance", "إذنُ الطبيب المشرف بالعلاج بالضغط", "Supervising doctor's clearance for compression therapy", V2_VTE_CLEARANCE,
+    { ...REQ, when: (c) => c.ruleset === "v3" && hadVte(c.core) }),
+  dt("vteClearanceDate", "تاريخُ الإذن", "Clearance date", { when: (c) => c.ruleset === "v3" && hadVte(c.core) && c.core.vteClearance === "yes" }),
   yn("steroidInjection", "حقنةُ كورتيزون في المنطقة", "Corticosteroid injection in the area",
     { ...REQ, when: (c) => c.ruleset === "v3" || (c.group !== null && (STEROID_GROUPS.includes(c.group) || c.condition === "jia")) }),
   dt("steroidInjectionDate", "تاريخُ آخر حقنة", "Last injection date", { ...REQ, when: (c) => c.core.steroidInjection === "yes" }),
@@ -919,7 +930,7 @@ function redFlagsAnsweredOfExam(a: PhysioExamV2): RedFlagDef[] {
 export const V3_REQUIRED_CORE: ReadonlySet<string> = new Set([
   "sex", "ageYears", "onsetKind", "onsetDate", "surgery", "surgeryDate", "irritability", "canReportHeat", "implants", "implantsOther",
   "metalInField", "metalTypes", "pregnant", "anticoagulant", "cancer", "cancerInField", "skin", "steroidInjection", "steroidInjectionDate",
-  "boneHealth", "epilepsy", "skinLocation", "skinSite", "vteHistory",
+  "boneHealth", "epilepsy", "skinLocation", "skinSite", "vteHistory", "vteClearance",
 ]);
 /** «غير ذلك» — للإصدار الثالث وحده: يؤكّد أنّ الحالةَ خارجَ المجموعات (مسارُ «خارج المكتبة»). */
 export const V3_OTHER_GROUP = "other";
@@ -1186,7 +1197,8 @@ const applies = (f: V2Field, c: V2Ctx) => !f.when || f.when(c);
 const isRequired = (f: V2Field, c: V2Ctx) => {
   const base = typeof f.required === "function" ? f.required(c) : f.required === true;
   if (c.ruleset === "v2") return base;
-  if (SHEET_REV2_KEYS.has(f.key) && c.sheetRev < V3_SHEET_REV) return false;
+  const since = SHEET_KEY_REV[f.key];
+  if (since !== undefined && c.sheetRev < since) return false;
   return base && V3_REQUIRED_CORE.has(f.key) && V2_CORE_FIELDS.some((x) => x.key === f.key);
 };
 /** للشاشة: سياقُ الشروط، وهل الخانةُ ظاهرةٌ وإلزامية — بالقاعدة نفسِها التي يفحص بها الخادم. */
@@ -1341,7 +1353,7 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
     ...v1.value, form: PT_FORM_CODE_V2, version: ruleset === "v3" ? PT_FORM_VERSION_V3 : PT_FORM_VERSION_V2,
     ...(keepV1 ? {} : { sectionANa: false, painBest: null, painWorst: null, surgeryDate: null }),
     core, module, redFlags, ...(ack.length ? { textSafetyAck: ack } : {}), ...(keepV1 && r.carriesV1 === true ? { carriesV1: true } : {}),
-    ...(rev === V3_SHEET_REV ? { sheetRev: V3_SHEET_REV } : {}),
+    ...(rev >= 2 ? { sheetRev: rev } : {}),
   };
   //  «غير معروف» — للثالثة وحدها، ومفاتيحُ تجوز، وما بقي فارغاً (الخانةُ التي مُلئت تُسقطه).
   if (ruleset === "v3" && Array.isArray(r.unknownFields)) {
@@ -1646,15 +1658,16 @@ function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
   }
   //  م.٢٧ الصرعُ غيرُ المضبوط — ١٤٩ و١٥٧ («uncontrolled epilepsy as a caution with stimulation») و١٧٦: التحفيزُ بإذن الطبيب.
   if (core.epilepsy === "uncontrolled") block(["electro"], "صرعٌ غيرُ مضبوط — التحفيزُ بإذن الطبيب");
-  //  م.٢٨ الجلطةُ الوريدية السابقة — تقريرُ وكيل المتصفّح (قرارُ المالك ٢٠٢٦-١١-٣٠): لا ضغطَ بعد جلطةٍ حديثة. **ومدّةُ «الحديثة» لسليم** (`VTE_RECENT_DAYS`)،
-  //  وحتى يقرّر: كلُّ جلطةٍ سابقة، والمجهولُ وجودُها أو تاريخُها. وفي الثالثة بلا جواب (معاينةٌ قبل السؤال) ⟵ «لم يُسجَّل بعد».
+  //  م.٢٨ الجلطةُ الوريدية السابقة — تقريرُ وكيل المتصفّح (٢٠٢٦-١١-٣٠)، **وجوابُ سليم (المالك ٢٠٢٦-١٢-٠١): لا مدّةَ بالأيّام، والضغطُ بإذن الطبيب المشرف**.
+  //  فالخثارُ أو الانصمام ⟵ الضغطُ بالإذن المكتوب وحده (وسطرُ احتياطٍ به — `examPrecautions`)؛ و«لا» أو «لم يُطلب بعد» أو بلا جواب يمنع.
+  //  والمجهولُ وجودُها يمنع. وفي الثالثة بلا جواب (معاينةٌ قبل السؤال) ⟵ «لم يُسجَّل بعد».
   if (c.ruleset === "v3") {
     if (isEmptyValue(core.vteHistory)) block(["compression"], `${NOT_RECORDED_PREFIX}جلطةٌ وريدية سابقة`);
-    else if (core.vteHistory === "unknown") block(["compression"], "جلطةٌ وريدية سابقة غيرُ معروفة — تُعامَل كجلطةٍ حديثة");
-    else if (core.vteHistory === "dvt" || core.vteHistory === "pe") {
-      const d = daysSince(core.vteDate, opts.today);
-      if (VTE_RECENT_DAYS === null) block(["compression"], "جلطةٌ وريدية سابقة — يُمنع الضغطُ حتى يحدّد سليم مدّةَ «الحديثة»");
-      else if (d === null || d < VTE_RECENT_DAYS) block(["compression"], d === null ? "جلطةٌ وريدية سابقة بلا تاريخ" : `جلطةٌ وريدية قبل ${arDigits(d)} يوماً`);
+    else if (core.vteHistory === "unknown") block(["compression"], "جلطةٌ وريدية سابقة غيرُ معروفة — تُعامَل كجلطةٍ بلا إذن");
+    else if (hadVte(core)) {
+      if (isEmptyValue(core.vteClearance)) block(["compression"], `${NOT_RECORDED_PREFIX}إذنُ الطبيب المشرف بالعلاج بالضغط بعد الجلطة`);
+      else if (core.vteClearance === "no") block(["compression"], "جلطةٌ وريدية سابقة — الطبيبُ المشرف لم يأذن بالعلاج بالضغط");
+      else if (core.vteClearance !== "yes") block(["compression"], "جلطةٌ وريدية سابقة — لم يُطلب إذنُ الطبيب المشرف بالعلاج بالضغط بعد");
     }
   }
 
@@ -1680,6 +1693,15 @@ export function examPrecautions(a: unknown): ExamPrecaution[] {
     out.push({ key: "skin_outside", deviceCode: null,
       ar: `جرحٌ أو جلدٌ متضرّر خارج المنطقة المعالَجة${site ? ` (${site})` : ""}: لا أقطابَ ولا حرارةَ ولا ضغطَ ولا موجاتٍ ولا إبرَ فوقه أو حوله — الأجهزةُ على المنطقة المعالَجة وحدها.`,
       en: `Wound / damaged skin outside the treated area${site ? ` (${site})` : ""}: no electrodes, heat, compression, shockwaves or needles over or around it — devices on the treated area only.` });
+  }
+  //  م.٢٨ — الضغطُ بعد الجلطة بإذن الطبيب المشرف: السطرُ يقول الإذنَ وتاريخَه ما دام الضغطُ في الخطّة.
+  if (hadVte(core) && core.vteClearance === "yes") {
+    const what = core.vteHistory === "pe" ? "انصمامٌ رئويّ" : "خثارٌ وريديّ عميق";
+    const whatEn = core.vteHistory === "pe" ? "pulmonary embolism" : "deep vein thrombosis";
+    const when = typeof core.vteClearanceDate === "string" && core.vteClearanceDate ? core.vteClearanceDate : null;
+    out.push({ key: "vte_clearance", deviceCode: "compression",
+      ar: `العلاجُ بالضغط بعد ${what} سابق بإذنٍ مكتوب من الطبيب المشرف${when ? ` (${when})` : ""}: احفظ الإذنَ في الملفّ، وأوقف الضغطَ وأحِل المريضَ إلى الطبيب في اليوم نفسِه إن ظهر تورّمٌ جديد أو ألمٌ في الساق أو احمرارٌ أو ضيقُ نفس.`,
+      en: `Compression after previous ${whatEn} under the supervising doctor's written clearance${when ? ` (${when})` : ""}: keep the clearance on file; stop compression and refer the same day if new swelling, calf pain, redness or breathlessness appears.` });
   }
   const stage = typeof mod.pressureUlcer === "string" && mod.pressureUlcer !== "none" ? mod.pressureUlcer : null;
   const woundForRobot = stage !== null || skin.includes("ulcer") || skin.includes("unhealed_wound");
