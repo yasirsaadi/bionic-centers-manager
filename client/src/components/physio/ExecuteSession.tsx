@@ -181,7 +181,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
       ...(vars?.confirmSameDay ? { confirmSameDay: true } : {}),
       ...(openSession ? { sessionId: openSession.id } : { date }), noteToSpecialist: note.trim() || undefined,
       items: lines.filter((_l, i) => !q.data || lineActive(q.data.devices[i]))
-        .map((l) => ({ deviceId: l.deviceId, done: l.done, minutes: l.minutes === "" ? null : Number(l.minutes), note: l.note.trim() || null })),
+        .map((l) => ({ deviceId: l.deviceId, done: doneOf(l), minutes: l.minutes === "" ? null : Number(l.minutes), note: l.note.trim() || null })),
       ...(exerciseDeviceOff || !recordsExercises ? {} : { exercises: exercisesBody(), phasePosition: phasePos, phaseManual }),
       ...(q.data?.origin === "opus" ? { planVersion: shownVersion } : {}),
       ...(asg ? { parts: chosen } : {}),
@@ -238,19 +238,17 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   const heatOff = new Set(q.data ? heatOffOnShockwaveDay(
     q.data.devices.filter((d) => lineActive(d)).map((d) => ({ deviceId: d.deviceId, code: d.code ?? null })),
     activeLines, (q.data.shockwaveDays ?? []).includes(date)) : []);
-  const heatOffKey = Array.from(heatOff).sort().join(",");
-  useEffect(() => {
-    if (!heatOff.size) return;
-    setLines((p) => (p.some((l) => l.done && heatOff.has(l.deviceId)) ? p.map((l) => (heatOff.has(l.deviceId) ? { ...l, done: false } : l)) : p));
-  }, [heatOffKey]);
-  const missingReason = activeLines.some((l) => !l.done && !isOffTurn(l.deviceId) && !l.note.trim())
+  //  العلامةُ تُحسب عند العرض والإرسال ولا تُكتب فوق اختيار المعالج — فإعادةُ بناء البنود (نسخةٌ جديدة، جلسةٌ مفتوحة) لا تُبقي حراريّاً معلَّماً مقفلاً،
+  //  وإلغاءُ علامة الموجات يعيد ما كان (مراجعةٌ مستقلّة).
+  const doneOf = (l: Line) => l.done && !heatOff.has(l.deviceId);
+  const missingReason = activeLines.some((l) => !doneOf(l) && !isOffTurn(l.deviceId) && !l.note.trim())
     || (recordsExercises && !exerciseDeviceOff && exLines.some((x) => !x.done && !x.note.trim()));
   const phases = q.data?.phases ?? [];
   const phase = phaseAt(phasePos);
   //  اليدويّ: بندٌ واحدٌ نُفّذ؛ وBionic AI: بندٌ أو تمرينٌ عند الفتح، والإكمالُ يقبل «لم يُنفَّذ» كلَّه بأسبابه (§4.hc).
   const noneDone = asg
-    ? (!openSession && !activeLines.some((l) => l.done) && !(recordsExercises && !exerciseDeviceOff && exLines.some((x) => x.done)))
-    : !lines.some((l) => l.done);
+    ? (!openSession && !activeLines.some((l) => doneOf(l)) && !(recordsExercises && !exerciseDeviceOff && exLines.some((x) => x.done)))
+    : !lines.some((l) => doneOf(l));
   const noPart = Boolean(asg) && chosen.length === 0;
   //  §4.hj — **قرارُ المالك ٩**: جزءٌ أحمله تغيّر في نسخةٍ لم أقرّ بها ⟵ لا يُحفظ حتى «قرأتُها» (والخادمُ يردّه ٤٠٩ `part_version_unacknowledged`).
   const notices = (asg?.versionNotices ?? []).filter((n) => recordable.includes(n.part));
@@ -334,9 +332,9 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
                 );
               }
               return (
-                <div key={d.deviceId} className={`rounded-md border p-2 space-y-2 ${banned ? "bg-red-50/70 border-red-300" : l.done ? "bg-emerald-50/50 border-emerald-200" : "bg-white"}`} data-testid={`exec-line-${d.deviceId}`}>
+                <div key={d.deviceId} className={`rounded-md border p-2 space-y-2 ${banned ? "bg-red-50/70 border-red-300" : doneOf(l) ? "bg-emerald-50/50 border-emerald-200" : "bg-white"}`} data-testid={`exec-line-${d.deviceId}`}>
                   <label className="flex items-center gap-2 text-sm font-medium">
-                    <Checkbox checked={l.done} disabled={needleLocked || Boolean(banned) || heatOff.has(d.deviceId)} onCheckedChange={(v) => set(i, { done: v === true })} data-testid={`exec-done-${d.deviceId}`} />
+                    <Checkbox checked={doneOf(l)} disabled={needleLocked || Boolean(banned) || heatOff.has(d.deviceId)} onCheckedChange={(v) => set(i, { done: v === true })} data-testid={`exec-done-${d.deviceId}`} />
                     {d.nameAr} <span className="text-xs text-muted-foreground">({d.minutes ?? "—"} د في الخطّة)</span>
                   </label>
                   {(d.parameters?.trim() || d.note?.trim()) && (
@@ -371,9 +369,9 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
                   )}
                   {needleLocked && <p className="text-[11px] text-amber-700">الإبرُ الجافة يعلّمها حاملُ «يطبّق الإبر الجافة» وحده.</p>}
                   <div className="grid grid-cols-3 gap-2">
-                    <Input type="number" min={0} placeholder="الدقائق" value={l.minutes} disabled={!l.done}
+                    <Input type="number" min={0} placeholder="الدقائق" value={l.minutes} disabled={!doneOf(l)}
                       onChange={(e) => set(i, { minutes: e.target.value })} data-testid={`exec-minutes-${d.deviceId}`} />
-                    <Input className="col-span-2" placeholder={l.done || isOffTurn(d.deviceId) ? "ملاحظة (اختياري)" : "سببُ عدم التنفيذ *"} value={l.note}
+                    <Input className="col-span-2" placeholder={doneOf(l) || isOffTurn(d.deviceId) ? "ملاحظة (اختياري)" : "سببُ عدم التنفيذ *"} value={l.note}
                       onChange={(e) => set(i, { note: e.target.value })} data-testid={`exec-note-${d.deviceId}`} />
                   </div>
                 </div>
