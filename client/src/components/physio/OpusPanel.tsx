@@ -14,7 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import { cn, formatDateIraq, formatTimeIraq } from "@/lib/utils";
 import { JOB_ERROR_TEXTS, JOB_STATUS_LABELS, MAX_QUESTION_ROUNDS, OPUS_AWAITING_LABEL, isActiveJobStatus } from "@shared/physio_agent";
 import {
-  V3_GROUPS, EXAM_UNKNOWN_VALUE, answerFollowUps, canBeUnknown, conditionOf, isExamV2, moduleOf, parseExamV2, V2_MODULES, V2_RED_FLAGS, RED_FLAG_URGENCY_AR,
+  V3_GROUPS, EXAM_UNKNOWN_VALUE, answerFollowUps, askedFieldNotNeeded, canBeUnknown, conditionOf, isExamV2, moduleOf, parseExamV2, V2_MODULES, V2_RED_FLAGS, RED_FLAG_URGENCY_AR,
   type AgentGate, type PhysioExamV2, type V2Field, type V2Value,
 } from "@shared/physio_exam_v2";
 import { FieldBox, FieldInput, segBtn, RedFlagQuestion } from "@/components/physio/ExamFields";
@@ -141,7 +141,7 @@ export function OpusPanel({ examId, patientId, gate, summary, assessment }: {
         const text = (answers[x.id] ?? "").trim();
         if (!isTyped(x)) return { id: x.id, answer: text };
         const keys = [...x.examFields!, ...(byQ.get(x.id) ?? [])];
-        const fields = Object.fromEntries(keys.filter((k) => !emptyV(fieldVals[k])).map((k) => [k, fieldVals[k]]));
+        const fields = Object.fromEntries(keys.filter((k) => !emptyV(fieldVals[k]) && !askedFieldNotNeeded(k, fieldVals)).map((k) => [k, fieldVals[k]]));
         return { id: x.id, ...(text ? { answer: text } : {}), fields };
       }) });
     },
@@ -270,7 +270,7 @@ export function OpusPanel({ examId, patientId, gate, summary, assessment }: {
                 في هذه الجولة سؤالٌ عن خانةٍ في المعاينة — تُرسَل الجولةُ كلُّها معاً، ويرسلها كاتبُ المعاينة أو أخصائيّو فرعها.</p>;
             }
             const fieldOk = (k: string) => !emptyV(fieldVals[k]) || (k === "module.condition" && groupNow !== null && !(moduleOf(groupNow)?.conditions?.length));
-            const needed = [...typed.flatMap((x) => x.examFields!), ...follow].filter((k, i, all) => all.indexOf(k) === i && !fieldOk(k));
+            const needed = [...typed.flatMap((x) => x.examFields!), ...follow].filter((k, i, all) => all.indexOf(k) === i && !fieldOk(k) && !askedFieldNotNeeded(k, fieldVals));
             const textLeft = job.questions.filter((x) => !isTyped(x) && !(answers[x.id] ?? "").trim()).length;
             const ready = needed.length === 0 && textLeft === 0;
             const flagsLeft = needed.filter((k) => k.startsWith("redFlags.")).length;
@@ -548,7 +548,7 @@ function TypedQuestion({ q, vals, setVal, group, missing, canWrite, note, setNot
     );
   }
   //  «الحالة» لمجموعةٍ بلا حالات لا تُطلب (الهشاشة · الوذمة · «غير ذلك»).
-  const keys = q.examFields!.filter((k) => !(k === "module.condition" && group !== null && !(moduleOf(group)?.conditions?.length)));
+  const keys = q.examFields!.filter((k) => !(k === "module.condition" && group !== null && !(moduleOf(group)?.conditions?.length)) && !askedFieldNotNeeded(k, vals));
   return (
     <div className="sm:rounded-md sm:border sm:border-violet-200 bg-white p-1 sm:p-2 flex flex-col gap-1.5 min-w-0" data-testid={`opus-question-typed-${q.id}`}>
       <p className="m-0 text-[11px] text-violet-900">أجب هنا — يُحفظ الجواب في المعاينة باسمك.</p>

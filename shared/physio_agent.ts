@@ -6,7 +6,7 @@ import { digitText } from "./digits";
 import { arabicPluralCategory, type CountForms } from "./staff_greeting";
 import { canApproveProtocols, type ProtocolSessionLike, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
 import { canReadPlans, planVisibleTo } from "./physio_plans";
-import { canBeUnknown, conditionOf, EXAM_UNKNOWN_VALUE, examV2MissingLabel, isNeverAskable, moduleOf, V2_MODULES, type V2Value } from "./physio_exam_v2";
+import { askedFieldNotNeeded, canBeUnknown, conditionOf, EXAM_UNKNOWN_VALUE, examV2MissingLabel, isNeverAskable, moduleOf, V2_MODULES, type V2Value } from "./physio_exam_v2";
 
 export const OPUS_MODEL_ID = "claude-opus-5-5";
 
@@ -322,7 +322,8 @@ export function validateAnswers(questions: readonly AgentQuestion[], raw: unknow
       //  تقريرُ وكيل المتصفّح (قرارُ المالك ٢٠٢٦-١١-٣٠) — **«غير معروف / لم يُقَس»** جوابٌ تامّ لخانةٍ يجوز فيها (`canBeUnknown`): لا تُكتب، وتُعامَل بأسوأ قيمها.
       //  مراجعةُ الفرع — **وما يفرضه الجوابُ على نفسه** (مؤشّرُ الكاحل بعد «الوذمة») يجوز فيه «غير معروف» كذلك؛ والخادمُ يحكم أنّه مفروضٌ حقاً.
       const unk = Object.keys(f).filter((k) => f[k] === EXAM_UNKNOWN_VALUE && canBeUnknown(k));
-      const missing = q.examFields.filter((k) => !unk.includes(k) && (emptyAnswerValue(f[k]) || f[k] === EXAM_UNKNOWN_VALUE) && !(k === "module.condition" && groupHasNoConditions));
+      const missing = q.examFields.filter((k) => !unk.includes(k) && (emptyAnswerValue(f[k]) || f[k] === EXAM_UNKNOWN_VALUE) && !(k === "module.condition" && groupHasNoConditions)
+        && !askedFieldNotNeeded(k, f));
       if (missing.length) return { ok: false, code: "answer_fields_missing", error: "أكمل خاناتِ المعاينة في السؤال", missing };
       const fields: Record<string, V2Value> = {};
       //  والخاناتُ التي يفرضها الجوابُ على نفسه (المجموعةُ ⟵ حالتُها ⟵ مدخلاتُ بوّابتها) تأتي معه — والخادمُ يحكم أيّها يجوز (`writeAnswersToExamTx`).
@@ -332,7 +333,7 @@ export function validateAnswers(questions: readonly AgentQuestion[], raw: unknow
       for (const k of unk) if (!unknown.includes(k)) unknown.push(k);
       for (const k of keys) {
         const v = f[k];
-        if (emptyAnswerValue(v) || unk.includes(k)) continue;
+        if (emptyAnswerValue(v) || unk.includes(k) || askedFieldNotNeeded(k, f)) continue;
         if (v === EXAM_UNKNOWN_VALUE) return { ok: false, code: "answer_fields_missing", error: "«غير معروف» لا يجوز في هذه الخانة", missing: [k] };
         if (k.startsWith("redFlags.") && v !== "yes" && v !== "no") return { ok: false, code: "answer_fields_missing", error: "جوابُ العلامة الحمراء «نعم» أو «لا»", missing: [k] };
         if (!(typeof v === "string" || typeof v === "number" || (Array.isArray(v) && v.every((x) => typeof x === "string")))) {
@@ -551,7 +552,12 @@ const addrNorm = (s: string) => s.replace(/[\u0640\u064B-\u065F\u0670]/g, "").re
 export const EXAMINER_AR = new RegExp("(?<![\\p{L}])(?:و|ف)?(?:ل|لل|ب|من\\s+)?(?:ال)?فاحص(?:ه)?(?![\\p{L}])", "u");
 export const EXAMINER_REQUEST_AR = new RegExp("قبل\\s+التوقيع|(?<![\\p{L}])(?:يرجي|الرجاء|رجاء|نرجو|ادخل|ادخال|يجب\\s+علي|ينبغي\\s+علي|علي\\s+(?:ال)?فاحص|(?:ا|ي|ن)طلب\\s+من|يستكمل|استكمل|يصحح|صحح)(?![\\p{L}])", "u");
 export const EXAMINER_EN = /\bexaminers?\b/i;
-export const EXAMINER_REQUEST_EN = /\bbefore\s+sign|\bplease\b|\bkindly\b|\b(?:must|should|needs?\s+to|is\s+asked\s+to|to)\s+(?:enter|record|add|provide|correct|confirm|complete|fill|update|document)\b|\benter\b/i;
+//  مراجعةُ Codex على #818 — **كلُّ طلبٍ بصيغة الوجوب يخاطب الفاحص** («The examiner must review the MRI…»، «should reassess…»)، لا أفعالُ الإدخال وحدها:
+//  الفاحصُ فاعلُ فعلٍ مُلزِم، أو مفعولُ «اطلب/ذكّر/أخبر».
+export const EXAMINER_REQUEST_EN = new RegExp("\\bbefore\\s+sign|\\bplease\\b|\\bkindly\\b|\\benter\\b"
+  + "|\\b(?:must|should|needs?\\s+to|has\\s+to|have\\s+to|ought\\s+to|is\\s+(?:asked|required|expected|advised)\\s+to|(?:is|are)\\s+to|to)\\s+(?:enter|record|add|provide|correct|confirm|complete|fill|update|document)\\b"
+  + "|\\bexaminers?\\s+(?:\\w+\\s+)?(?:must|should|shall|needs?\\s+to|has\\s+to|have\\s+to|ought\\s+to|is\\s+(?:asked|required|expected|advised)\\s+to|(?:is|are)\\s+to|will\\s+need\\s+to)\\s+[a-z]"
+  + "|\\b(?:ask|asks|asking|request|requests|tell|remind|instruct)\\s+(?:the\\s+)?examiners?\\b", "i");
 /** نصٌّ يخاطب الفاحصَ أو يطلب منه شيئاً قبل التوقيع. */
 export function addressesExaminer(text: string): boolean {
   const t = addrNorm(text);
