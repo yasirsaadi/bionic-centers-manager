@@ -287,12 +287,16 @@ export function AssignPartsDialog({ planId, branchName, assignment, open, onClos
   const [pick, setPick] = useState<Record<PlanPart, string>>({ devices: "", exercises: "" });
   const [same, setSame] = useState(false);
   const [reason, setReason] = useState("");
+  //  مراجعةُ الفرع — بعد حفظٍ بقي فيه جزءٌ بلا إسناد تبقى النافذةُ مفتوحة؛ وحتى يصل الإسنادُ الجديد تبقى «التغييراتُ» محسوبةً على القديم،
+  //  فلا يُعاد إرسالُ ما حُفظ للتوّ (كان يردّ «لم يتغيّر الإسناد» بإشعارٍ أحمر).
+  const [savedSig, setSavedSig] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
     const d = current("devices"); const x = current("exercises");
     setPick({ devices: d ? String(d) : "", exercises: x ? String(x) : "" });
     setSame(both && d != null && d === x);
     setReason("");
+    setSavedSig(null);
   }, [open, planId]);
   const effective = (part: PlanPart): string => (same && part === "exercises" ? pick.devices : pick[part]);
   const changes: Partial<Record<PlanPart, number | null>> = {};
@@ -317,7 +321,7 @@ export function AssignPartsDialog({ planId, branchName, assignment, open, onClos
         description: left.length ? `ما زال ${partsText(left)} بلا إسناد — اختر له معالجاً ثمّ احفظ.` : "يصل كلَّ مُسنَدٍ تنبيهٌ في التطبيق، وفي تلغرام إن ربط حسابَه.",
         ...(left.length ? { variant: "destructive" as const } : {}) });
       refresh(planId);
-      if (!left.length) onClose();
+      if (!left.length) onClose(); else setSavedSig(JSON.stringify(changes));
     },
     onError: (e) => { refresh(planId); toast({ title: "خطأ", description: errText(e), variant: "destructive" }); },
   });
@@ -366,7 +370,7 @@ export function AssignPartsDialog({ planId, branchName, assignment, open, onClos
         )}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>إلغاء</Button>
-          <Button disabled={m.isPending || !Object.keys(changes).length || !reasonOk} onClick={() => m.mutate()} className="bg-violet-700 hover:bg-violet-800"
+          <Button disabled={m.isPending || !Object.keys(changes).length || !reasonOk || savedSig === JSON.stringify(changes)} onClick={() => m.mutate()} className="bg-violet-700 hover:bg-violet-800"
             data-testid="button-save-part-assignments">{m.isPending ? "جارٍ الحفظ…" : "عيّن وأرسل التنبيه"}</Button>
         </DialogFooter>
       </DialogContent>

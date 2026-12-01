@@ -360,7 +360,7 @@ export function ExamV3Form({
               <FieldInput f={condField} value={value.module?.condition ?? null} onChange={edit ? (x) => setModule("condition", x) : undefined} testId={tid("module-condition-in")} />
             </FieldBox>
           )}
-          {sideBesideGroup && (() => { const f = examFieldOf("core.side", ctx.group); return f ? <div data-testid={tid("side-beside-group")}>{fieldRow("core.side", f)}</div> : null; })()}
+          {sideBesideGroup && (() => { const f = examFieldOf("core.side", ctx.group); const row = f ? fieldRow("core.side", f) : null; return row ? <div data-testid={tid("side-beside-group")}>{row}</div> : null; })()}
           {gateKeys.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-dashed border-teal-600 p-2" data-testid={tid("gate-inputs")}>
               {edit && <p className="sm:col-span-2 m-0 text-xs text-teal-800">تحتاجها موانعُ هذه الحالة — ما تتركه يُمنع بسببه جهازُه حتى يُسجَّل.</p>}

@@ -396,6 +396,11 @@ async function main() {
     same("G.5 **«إضافة مريض» لا تُفتح بلا صلاحيتها** — الشرطُ قبل فرعَي القسم وبشرط الخادم",
       [createFn.indexOf("create-patient-forbidden") > 0 && createFn.indexOf("create-patient-forbidden") < createFn.indexOf('if (kind === "physio")'),
         /session\?\.isAdmin\) \|\| session\?\.permissions\?\.canAddPatients === true/.test(createFn)], [true, true]);
+    const pdSrc = readFileSync(new URL("../client/src/pages/PatientDetails.tsx", import.meta.url), "utf8");
+    same("G.7 **مراجعةُ الفرع**: عمودُ الزيارة بلا سالب، والتسميةُ قبل رقمها بلغة الواجهة، والمنفَّذُ بقاعدة التبويب (وبلا قسم)، ولا إعادةَ إرسالٍ لما حُفظ",
+      [/remaining < 0 \? `تجاوز بـ \$\{-remaining\}`/.test(pdSrc), /purchasedSessions\}: <bdi>\{paid\}<\/bdi>/.test(pdSrc),
+        /v\.caseId == null \|\| \(physioCaseId != null && v\.caseId === physioCaseId\)/.test(pdSrc), /savedSig === JSON\.stringify\(changes\)/.test(asgSrc)],
+      [true, true, true, true]);
     same("G.6 **ملاحظةُ الخطّة وإعداداتُ الجهاز في نافذة التنفيذ** («في يوم الموجات الصادمة لا يُعطى الجهاز الحراري» تُقرأ قبل التعليم)",
       [/exec-plan-note-\$\{d\.deviceId\}/.test(execSrc), /d\.note\?\.trim\(\)/.test(execSrc)], [true, true]);
   } finally {

@@ -1294,7 +1294,8 @@ export default function PatientDetails() {
             const totalSessions = purchased.total;
             //  تقريرُ وكيل المتصفّح — «لم تُسجَّل جلسات» كانت تظهر وفي الملفّ جلسةٌ منفَّذة: العددُ المشترى هو الشرط، والنصُّ يذكر المنفَّذ.
             const physioCaseId = patientCasesList.find((c) => c.caseType === "physiotherapy")?.id ?? null;
-            const executedPhysio = (allVisits ?? []).filter((v: any) => physioCaseId != null && v.caseId === physioCaseId && !isNonSessionVisit(v)).length;
+            //  مراجعةُ الفرع — بقاعدة تبويب الزيارات نفسِها: زيارةُ القسم وزيارةٌ قديمة بلا قسم (`caseId` فارغ).
+            const executedPhysio = (allVisits ?? []).filter((v: any) => (v.caseId == null || (physioCaseId != null && v.caseId === physioCaseId)) && !isNonSessionVisit(v)).length;
             const noPurchaseNotice = physioNoPurchaseNotice(totalSessions, executedPhysio);
             // The card now shows even at zero: a physiotherapy patient with no
             // recorded sessions is exactly the case that needs fixing, and
@@ -1495,7 +1496,8 @@ export default function PatientDetails() {
                           <div key={type} className={`flex items-center gap-2 px-3 py-2 rounded-md border ${rem <= 0 ? "border-red-200 bg-red-50" : "border-emerald-200 bg-emerald-50"}`} data-testid={`summary-${type}`}>
                             <span className="text-sm font-medium text-slate-700">{translateTreatmentType(type)}:</span>
                             <span className={`font-bold text-sm ${rem <= 0 ? "text-red-600" : "text-emerald-600"}`}>{shown.text}</span>
-                            <span className="text-xs text-slate-400">({paid} مشتراة - {used} {t.patientDetails.usedSessions})</span>
+                            {/* مراجعةُ الفرع — التسميةُ قبل رقمها وبفاصل «·» (كان «0 مشتراة - 1 مستخدمة» يُقرأ معكوساً في اتّجاه اليمين)، والتسميةُ بلغة الواجهة. */}
+                            <span className="text-xs text-slate-500" dir="auto">({t.patientDetails.purchasedSessions}: <bdi>{paid}</bdi> · {t.patientDetails.usedSessions}: <bdi>{used}</bdi>)</span>
                           </div>
                         );
                       })}
@@ -1630,8 +1632,9 @@ export default function PatientDetails() {
                               {remaining === -999 ? (
                                 <span className="text-xs text-muted-foreground">-</span>
                               ) : (
-                                <span className={`font-bold ${remaining <= 0 ? "text-red-600" : "text-emerald-600"}`}>
-                                  {remaining}
+                                <span className={`font-bold ${remaining <= 0 ? "text-red-600" : "text-emerald-600"}`} data-testid={`visit-remaining-${visit.id}`}>
+                                  {/* §4.hq — لا رقمَ سالب في العمود: «تجاوز بـ N» (والحسابُ كما هو). */}
+                                  {remaining < 0 ? `تجاوز بـ ${-remaining}` : remaining}
                                 </span>
                               )}
                             </td>
