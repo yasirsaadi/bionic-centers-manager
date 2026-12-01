@@ -21,7 +21,7 @@ import { LINES, REFS, sql as MIGRATION_SQL } from "./migrations/131_physio_shock
 import {
   addDaysYmd, missingDeviceSettings, normalizeSchedule, scheduleOffNote, scheduleState,
 } from "@shared/physio_device_settings";
-import { AFTER_BLOCK_NOTE, afterBlockOffDevices, heatOffOnShockwaveDay, HEAT_ON_SHOCKWAVE_DAY, SHOCKWAVE_DAY_HEAT_NOTE, sessionAdjuncts } from "@shared/physio_plans";
+import { AFTER_BLOCK_NOTE, afterBlockOffDevices, shockwaveRemaining, heatOffOnShockwaveDay, HEAT_ON_SHOCKWAVE_DAY, SHOCKWAVE_DAY_HEAT_NOTE, sessionAdjuncts } from "@shared/physio_plans";
 import { KNEE_PARAMS, MARK_AR, RADIAL_PRESSURE, sql as MIGRATION_214 } from "./migrations/214_physio_shockwave_centre_settings";
 import { baghdadTodayYmd } from "@shared/visit_date";
 
@@ -110,6 +110,16 @@ async function main() {
     [afterBlockOffDevices(AB, 24, 24, true), afterBlockOffDevices(AB, 30, 24, true), afterBlockOffDevices(AB, 23, 24, true),
       afterBlockOffDevices(AB, 24, 24, false), afterBlockOffDevices(AB, 24, null, true), afterBlockOffDevices(AB, 0, 0, true)],
     [[2, 3], [2, 3], [], [], [], []]);
+
+  const SR = (lines: any[], st: Record<number, { complete: boolean; due: boolean }>) => {
+    const r = shockwaveRemaining(lines, (l: any) => st[l.deviceId]); return [r.remaining, r.dueNow.map((l: any) => l.deviceId)]; };
+  same("ق.١٠ **الموجاتُ الباقية: الموجاتُ الصادمة بعددٍ محدود وحدها** — الإبرُ والليزرُ الدوريّان لا تفتحها، والموجاتُ بلا عددٍ لا تُبقيها إلى الأبد، والمكتملةُ لا",
+    [SR([{ deviceId: 1, code: "shockwaves", everyDays: 5, times: 10 }], { 1: { complete: false, due: true } }),
+      SR([{ deviceId: 1, code: "shockwaves", everyDays: 5, times: 10 }], { 1: { complete: false, due: false } }),
+      SR([{ deviceId: 2, code: "dry_needling", everyDays: 2, times: 6 }, { deviceId: 3, code: "laser", everyDays: 2, times: 9 }], { 2: { complete: false, due: true }, 3: { complete: false, due: true } }),
+      SR([{ deviceId: 1, code: "shockwaves", everyDays: 7, times: null }], { 1: { complete: false, due: true } }),
+      SR([{ deviceId: 1, code: "shockwaves", everyDays: 5, times: 10 }], { 1: { complete: true, due: false } })],
+    [[true, [1]], [true, []], [false, []], [false, []], [false, []]]);
 
   // ══ أ. الترحيل على القاعدة ══
   console.log("\n── أ. ترحيل ١٣١ ──");

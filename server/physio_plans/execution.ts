@@ -12,7 +12,7 @@ import {
   physioPlanSessionExercises, physioPlanSessionItems, physioPlanSessions, physioPlans, sessionCounts, visits,
 } from "@shared/schema";
 import {
-  afterBlockOffDevices, AFTER_BLOCK_NOTE, countsFromExecution, EXERCISE_DEVICE_CODE, exerciseDeviceError, exerciseItemsError, executionItemsError, phaseForSession, PHASE_MOVED, sessionAdjuncts, sessionTreatmentType,
+  afterBlockOffDevices, AFTER_BLOCK_NOTE, isAfterBlock, shockwaveRemaining, countsFromExecution, EXERCISE_DEVICE_CODE, exerciseDeviceError, exerciseItemsError, executionItemsError, phaseForSession, PHASE_MOVED, sessionAdjuncts, sessionTreatmentType,
   HEAT_ON_SHOCKWAVE_DAY, HEAT_ON_SHOCKWAVE_DAY_ERROR, heatOffOnShockwaveDay, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE,
   type ExecutionItemInput, type ExerciseItemInput,
 } from "@shared/physio_plans";
@@ -107,7 +107,9 @@ async function decorateOpusToday<T extends { planId: number; branchId: number; o
     return { ...r,
       parts, myParts, awaitingAssignment: x.plan.parts.some((part) => !x.assignments.get(part)?.eligible),
       assignedToMe: heldByMe.length > 0,
-      doneToday: target.length > 0 && target.every((part) => recordedToday(part) !== null),
+      //  §4.hr — جزءٌ لا تطلبه جلسةُ اليوم (زيارةُ الموجات بعد اكتمال الجلسات تطلب جزءَها وحده) لا يُبقي الخطّةَ «لم تُنفَّذ» (مراجعةٌ مستقلّة).
+      doneToday: target.length > 0 && target.every((part) => recordedToday(part) !== null
+        || (sessionsToday.length > 0 && !sessionsToday.some((id) => ((mine.find((m) => Number(m.id) === id)?.parts_required ?? x.plan.parts) as string[]).includes(part)))),
       awaitingMyPart: Boolean(openSession && openSession.missing.some((m) => myParts.includes(m))), openSessionId: openSession?.id ?? null,
       readOnly: !v.approver && myParts.length === 0,
       unseen: x.plan.parts.some((part) => { const a = x.assignments.get(part); return a && a.userId === v.userId && !a.seenAt; }),
@@ -252,8 +254,9 @@ export async function executeSession(p: {
     //  §4.hr — **يومُ الموجات الصادمة بلا جهازٍ حراريّ** (قرارُ سليم): يُردّ ما عُلّم منها، وتُحفظ «ليس دورَها» بلا سبب.
     await heatOffTx(tx, planLines, p.items, plan.patientId, p.sessionDate, null, offNotes);
     //  §4.hr — **بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها** (جوابُ سليم الأوّل «أ»): بندٌ دوريٌّ لم يكتمل عددُه ⟵ غيرُه «ليس دورَه».
-    const remaining = scheduled.some((l) => !scheduleState(l, history[Number(l.deviceId)] ?? [], p.sessionDate).complete);
-    for (const id of afterBlockOffDevices(planLines, Number(sessionsSoFar), plan.totalSessions, remaining)) if (!offNotes.has(id)) offNotes.set(id, AFTER_BLOCK_NOTE);
+    const { remaining } = shockwaveRemaining(scheduled, (l) => scheduleState(l, history[Number(l.deviceId)] ?? [], p.sessionDate));
+    const afterBlock = afterBlockOffDevices(planLines, Number(sessionsSoFar), plan.totalSessions, remaining);
+    for (const id of afterBlock) if (!offNotes.has(id)) offNotes.set(id, AFTER_BLOCK_NOTE);
     const offTurnDeviceIds = [...adjunctOff, ...Array.from(offNotes.keys())];
     const offTurn = new Set(offTurnDeviceIds);
     const err = executionItemsError({
@@ -501,8 +504,9 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
   //  (لا بنود هذا الجزء وحده) — فحاملُ «التمارين» يرى تمارينَه «ليس دورَها» ما دامت الموجاتُ باقية.
   const allScheduled = planLines.filter((l: any) => isScheduled(l));
   const allHistory = await scheduledDoneDates(tx, plan.id, allScheduled.map((l: any) => Number(l.deviceId)), sessionDate);
-  const remaining = allScheduled.some((l: any) => !scheduleState(l, allHistory[Number(l.deviceId)] ?? [], sessionDate).complete);
-  const afterBlock = afterBlockOffDevices(planLines, sessionsBefore, plan.totalSessions, remaining);
+  const sw = shockwaveRemaining(allScheduled, (l: any) => scheduleState(l, allHistory[Number(l.deviceId)] ?? [], sessionDate));
+  const afterBlock = afterBlockOffDevices(planLines, sessionsBefore, plan.totalSessions, sw.remaining);
+  const inAfterBlock = isAfterBlock(sessionsBefore, plan.totalSessions, sw.remaining);
   for (const id of afterBlock) if (myLines.some((l: any) => Number(l.deviceId) === id) && !offNotes.has(id)) offNotes.set(id, AFTER_BLOCK_NOTE);
   const offTurnDeviceIds = [...adjunctOff, ...Array.from(offNotes.keys())];
   const offTurn = new Set(offTurnDeviceIds);
@@ -547,7 +551,8 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
     const devErr = exerciseDeviceError({ deviceDone: exItem ? exItem.done : null, items: exercises });
     if (devErr) throw new PlanError(400, devErr);
     //  بندُ «تمارين» لم يُنفَّذ (وسببُه فيه) ⟵ لا تُعلَّم تمارينُه؛ وإلّا **فجزءُ التمارين يُسجَّل بتمارينه** — لا تسامحَ مع صفحةٍ أقدم هنا (اليدويةُ وحدها تتسامح).
-    if (!(exItem && !exItem.done)) {
+    //  §4.hr — بعد اكتمال جلسات الخطّة التمارينُ «ليست دورَها»: غيابُها مقبول (خطّةٌ بتمارين مراحل بلا بند «تمارين» — مراجعةٌ مستقلّة).
+    if (!(exItem && !exItem.done) && !(inAfterBlock && p.exercises == null)) {
       if (phaseLinks.length && p.exercises == null) throw new PlanError(400, "أرسل تمارينَ المرحلة — جزءُ «التمارين» يُسجَّل بتمارينه", "exercises_required");
       const exErr = exerciseItemsError({ phaseExerciseIds: phaseLinks.map((x) => Number(x.exerciseId)), items: exercises });
       if (exErr) throw new PlanError(400, exErr);
@@ -578,8 +583,9 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
       executedBy: p.actor.userId, executedByName: p.actor.name, visitId: visit.id, noteToSpecialist: p.noteToSpecialist, countsWritten: writeCounts,
       phasePosition: recordsExercises ? phasePosition : null, planVersion: opusVersion,
       //  §4.hr — زيارةُ الموجات بعد اكتمال الجلسات تنتظر جزءَ البند الدوريّ وحده — فلا تبقى «بانتظار جزء التمارين» وليس دورَها.
-      partsRequired: afterBlock.length
-        ? planParts.filter((part) => allScheduled.some((l: any) => partOfDeviceCode(l.code) === part))
+      //  ما سجّله الفاتحُ نفسُه داخلٌ دائماً، ثمّ جزءُ موجاتٍ حان موعدُها اليوم (مراجعةٌ مستقلّة: لا تُنتظر موجاتٌ لم يحن موعدُها).
+      partsRequired: inAfterBlock
+        ? planParts.filter((part) => requested.includes(part) || sw.dueNow.some((l: any) => partOfDeviceCode(l.code) === part))
         : planParts,
     }).returning();
     session = { id: s0.id, session_date: sessionDate, shift: p.shift, counts_written: writeCounts, visit_id: visit.id, branch_id: plan.branchId };
