@@ -2,7 +2,7 @@ import { Link, useLocation } from "wouter";
 import { LayoutDashboard, Users, UserPlus, LogOut, FileBarChart, Building2, ShieldCheck, Menu, X, BarChart3, Calculator, Settings, User, Globe, ClipboardCheck, CalendarDays, Activity, Target, ClipboardList, TrendingUp, PhoneCall, Wrench, Bell, Stethoscope, KeyRound, BadgePercent, Wallet, Undo2, Trash2, Banknote, Eye, BookOpen, Dumbbell, CalendarCheck, CalendarClock, ScrollText, ArrowUpDown, ArrowUpToLine, ChevronUp, ChevronDown, ShieldAlert, Coins, Hourglass } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { cn } from "@/lib/utils";
-import { clearBranchSession, useBranchSession } from "@/components/BranchGate";
+import { useBranchSession } from "@/components/BranchGate";
 import { BranchSwitcher, branchSwitcherVisible } from "@/components/BranchSwitcher";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -775,7 +775,8 @@ export function Sidebar() {
           )}
           <button
             onClick={() => {
-              clearBranchSession();
+              //  الخروجُ كلُّه في `logout()` (فكُّ الجهاز ثمّ مسحُ الجلسة المحلّية ثمّ `/api/logout`) — لا مسحَ للجلسة ولا إعادةَ تحميلٍ قبله:
+              //  إعادةُ التحميل كانت تسبق الطلبَ فلا يقع الخروج (§4.hq).
               logout();
             }}
             className="shrink-0 flex items-center gap-1 px-2 py-1.5 rounded-lg text-destructive hover:bg-destructive/10 transition-colors duration-200"

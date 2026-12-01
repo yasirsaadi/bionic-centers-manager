@@ -25,6 +25,8 @@ import { DEVICE_FORBIDDEN_FIX_TEXT, deviceForbiddenNote } from "@shared/physio_p
 
 interface PlanDevice {
   deviceId: number; minutes: number | null; code?: string; nameAr?: string; parameters?: string | null; centreUse?: "core" | "adjunct";
+  /** تقريرُ وكيل المتصفّح (المسار الإداريّ) — ملاحظةُ الخطّة على الجهاز تظهر عند تنفيذه («في يوم الموجات الصادمة لا يُعطى الجهاز الحراري»). */
+  note?: string | null;
   /** §4.dn — الموعدُ الدوريّ. */
   everyDays?: number | null; times?: number | null;
 }
@@ -313,6 +315,12 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
                     <Checkbox checked={l.done} disabled={needleLocked || Boolean(banned)} onCheckedChange={(v) => set(i, { done: v === true })} data-testid={`exec-done-${d.deviceId}`} />
                     {d.nameAr} <span className="text-xs text-muted-foreground">({d.minutes ?? "—"} د في الخطّة)</span>
                   </label>
+                  {(d.parameters?.trim() || d.note?.trim()) && (
+                    <div className="text-[11px] text-slate-700 bg-slate-50 border rounded px-2 py-1 whitespace-pre-line" data-testid={`exec-plan-note-${d.deviceId}`}>
+                      {d.parameters?.trim() && <div><span className="font-medium">الإعدادات: </span>{d.parameters.trim()}</div>}
+                      {d.note?.trim() && <div><span className="font-medium">ملاحظةُ الخطّة: </span>{d.note.trim()}</div>}
+                    </div>
+                  )}
                   {banned && (
                     <p className="text-[11px] text-red-800 m-0" data-testid={`exec-forbidden-${d.deviceId}`}>
                       ممنوعٌ الآن — {banned.reasonAr}. لا يُعلَّم «نُفّذ»: {DEVICE_FORBIDDEN_FIX_TEXT}.

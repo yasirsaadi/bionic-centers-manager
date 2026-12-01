@@ -383,6 +383,26 @@ async function main() {
       [/if \(printer\.disabled \|\| stale \|\| checking\.current\) return;/.test(fn), /checking\.current = true;/.test(fn), /finally \{\s*checking\.current = false;/.test(fn),
         /disabled=\{printer\.disabled \|\| stale \|\| checkingNow\}/.test(page)],
       [true, true, true, true]);
+    //  ══ تقريرُ وكيل المتصفّح (المسار الإداريّ) — إصلاحاتُ العرض ══
+    const asgSrc = readFileSync(new URL("../client/src/components/physio/OpusAssignment.tsx", import.meta.url), "utf8");
+    const execSrc = readFileSync(new URL("../client/src/components/physio/ExecuteSession.tsx", import.meta.url), "utf8");
+    const createSrc = readFileSync(new URL("../client/src/pages/CreatePatient.tsx", import.meta.url), "utf8");
+    const createFn = createSrc.slice(createSrc.indexOf("export default function CreatePatient"));
+    same("G.3 **قواعدُ التوقّف بلا «• •»**: الورقةُ تقسم سطورَها بـ`textLines` (تنزع العلامةَ المكتوبة) قبل أن تضع علامتَها",
+      [/const lines = textLines;/.test(page), /lines\(s\.texts\.stopRulesAr\)\.map\(\(l, i\) => <div key=\{i\}>• \{l\}<\/div>\)/.test(page)], [true, true]);
+    same("G.4 **إسنادُ الجزأين لا يضيع**: لا مكوّنَ يُعرَّف داخل النافذة (`renderSelect`)، والجزءُ الباقي بلا إسناد يُبقي النافذةَ بإشعارٍ أحمر",
+      [/const Select = \(\{/.test(asgSrc), /<Select part=/.test(asgSrc), /renderSelect\("exercises"\)/.test(asgSrc), /if \(!left\.length\) onClose\(\);/.test(asgSrc)],
+      [false, false, true, true]);
+    same("G.5 **«إضافة مريض» لا تُفتح بلا صلاحيتها** — الشرطُ قبل فرعَي القسم وبشرط الخادم",
+      [createFn.indexOf("create-patient-forbidden") > 0 && createFn.indexOf("create-patient-forbidden") < createFn.indexOf('if (kind === "physio")'),
+        /session\?\.isAdmin\) \|\| session\?\.permissions\?\.canAddPatients === true/.test(createFn)], [true, true]);
+    const pdSrc = readFileSync(new URL("../client/src/pages/PatientDetails.tsx", import.meta.url), "utf8");
+    same("G.7 **مراجعةُ الفرع**: عمودُ الزيارة بلا سالب، والتسميةُ قبل رقمها بلغة الواجهة، والمنفَّذُ بقاعدة التبويب (وبلا قسم)، ولا إعادةَ إرسالٍ لما حُفظ",
+      [/remaining < 0 \? `تجاوز بـ \$\{-remaining\}`/.test(pdSrc), /purchasedSessions\}: <bdi>\{paid\}<\/bdi>/.test(pdSrc),
+        /v\.caseId == null \|\| \(physioCaseId != null && v\.caseId === physioCaseId\)/.test(pdSrc), /savedSig === JSON\.stringify\(changes\)/.test(asgSrc)],
+      [true, true, true, true]);
+    same("G.6 **ملاحظةُ الخطّة وإعداداتُ الجهاز في نافذة التنفيذ** («في يوم الموجات الصادمة لا يُعطى الجهاز الحراري» تُقرأ قبل التعليم)",
+      [/exec-plan-note-\$\{d\.deviceId\}/.test(execSrc), /d\.note\?\.trim\(\)/.test(execSrc)], [true, true]);
   } finally {
     httpServer.close();
   }

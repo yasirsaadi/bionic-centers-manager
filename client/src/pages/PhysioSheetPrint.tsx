@@ -22,7 +22,7 @@ import {
   type Opt, type PhysioInitialAssessment,
 } from "@shared/physio_initial_assessment";
 import {
-  physioMoneyLine, physioPlanLine, physioProgressLine, physioTreatmentsLine, type PhysioSheetExam, type PhysioSheetResponse,
+  physioMoneyLine, physioPlanLine, physioProgressLine, physioRemainingDisplay, physioTreatmentsLine, type PhysioSheetExam, type PhysioSheetResponse,
   type PhysioSheetVisit,
 } from "@shared/physio_sheet_view";
 import { formatDateIraq, formatTimeIraq } from "@/lib/utils";
@@ -174,7 +174,7 @@ export default function PhysioSheetPrint() {
                   {physioMoneyLine(data.money).extra.map((x) => <div key={x} className="rp-sub">{x}</div>)}</td>}</tr>
           <tr><td className="k">الجلسات</td>
             <td className="v">{data.sessions.length === 0 ? "—" : data.sessions.map((s) => (
-              <div key={s.type}>{s.type}: المشتراة {s.bought} · المنفّذة {s.done} · <b>المتبقّية {s.remaining}</b></div>
+              <div key={s.type}>{s.type}: المشتراة {s.bought} · المنفّذة {s.done} · <b>المتبقّية {physioRemainingDisplay(s).text}</b></div>
             ))}</td></tr>
         </tbody>
       </table>

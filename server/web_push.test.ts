@@ -237,6 +237,19 @@ async function main() {
 
     // ══ و. الإشارة ═════════════════════════════════════════════════════════════════════════
     same("و١. التفعيلُ والإيقافُ لا يحرّكان شاشاتِ الجميع", [isBroadcastWrite("POST", "/api/push/subscribe"), isBroadcastWrite("POST", "/api/push/unsubscribe")], [false, false]);
+
+    // ══ ح. الخروجُ يُخرج فعلاً (§4.hq) — فكُّ الجهاز ينتظر، فلا إعادةَ تحميلٍ تسبق `/api/logout` ══════════════════════
+    {
+      const { readFileSync: rf } = await import("fs");
+      const authSrc = rf(new URL("../client/src/hooks/use-auth.ts", import.meta.url), "utf8");
+      const sideSrc = rf(new URL("../client/src/components/Sidebar.tsx", import.meta.url), "utf8");
+      const fn = authSrc.slice(authSrc.indexOf("async function logout()"), authSrc.indexOf("export function useAuth"));
+      const btn = sideSrc.slice(sideSrc.lastIndexOf("onClick", sideSrc.indexOf('data-testid="button-logout"')), sideSrc.indexOf('data-testid="button-logout"'));
+      same("ح١. **زرُّ «خروج» لا يُعيد التحميلَ قبل الخروج** (لا `clearBranchSession` ولا `reload`)، والجلسةُ المحلّية تُمسح بعد فكّ الجهاز وقبل `/api/logout`",
+        [/clearBranchSession|reload\(/.test(btn), /logout\(\)/.test(btn),
+          fn.indexOf("await forgetPushOnLogout()") < fn.indexOf('removeItem("branch_session")') && fn.indexOf('removeItem("branch_session")') < fn.indexOf('"/api/logout"')],
+        [false, true, true]);
+    }
   } finally {
     push.setPushSenderForTest(null);
     await cleanup();

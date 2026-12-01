@@ -154,6 +154,17 @@ export default function CreatePatient() {
     const q = next.toString();
     setLocation(`${location}${q ? `?${q}` : ""}`);
   };
+  //  تقريرُ وكيل المتصفّح — **مَن لا يضيف مرضى لا يملأ استمارةً ليُرفض عند الحفظ**: الشرطُ نفسُه في الخادم (`isAdmin` أو `canAddPatients`)،
+  //  والشريطُ يُخفي الرابط لكنّ الرابطَ المباشر كان يفتح الصفحة. («طلب معاينة جديدة» صفحةٌ أخرى بحارسها — لا تُمسّ.)
+  const mayCreate = Boolean(session?.isAdmin) || session?.permissions?.canAddPatients === true;
+  if (!mayCreate) {
+    return (
+      <div className="max-w-xl mx-auto py-10 space-y-3 text-center" dir="rtl" data-testid="create-patient-forbidden">
+        <p className="text-sm text-muted-foreground">ليس لديك صلاحية إضافة مرضى — يضيف المريضَ الاستعلاماتُ أو المسؤول.</p>
+        <Button variant="outline" onClick={() => setLocation("/patients")} className="gap-1"><ArrowRight className="w-4 h-4" /> رجوع</Button>
+      </div>
+    );
+  }
   if (kind === "devices") return <IntakeSheetCreate onBack={() => go(null)} />;
   if (kind === "physio") return <PhysioSheetCreate onBack={() => go(null)} />;
   return (

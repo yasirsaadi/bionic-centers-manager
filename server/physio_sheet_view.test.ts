@@ -20,7 +20,7 @@ import { BLOCKED } from "./ai/capabilities/catalog";
 import { emptyInitialAssessment } from "@shared/physio_initial_assessment";
 import { PT_FORM_CODE_V2 } from "@shared/physio_exam_v2";
 import { v2FromV1 } from "./test_fixtures/physio_exam_v2";
-import { physioMoneyLine, physioPlanLine, physioProgressLine, physioSessionRows } from "@shared/physio_sheet_view";
+import { physioMoneyLine, physioNoPurchaseNotice, physioPlanLine, physioProgressLine, physioRemainingDisplay, physioSessionRows } from "@shared/physio_sheet_view";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -73,6 +73,14 @@ async function main() {
     rows, [{ type: "تمارين تأهيلية", bought: 10, done: 2, remaining: 8 }, { type: "تيكار", bought: 4, done: 1, remaining: 3 },
       { type: "غير محدد", bought: 0, done: 1, remaining: -1 }]);
   same("ق.٢ ونوعٌ بلا مشترى ولا منفّذ لا يُعرَض", physioSessionRows({ "روبوت": 0 }, []), []);
+  //  تقريرُ وكيل المتصفّح — «-1 (0 مدفوعة - 1 مستخدمة)» و«لم تُسجَّل جلسات» وفي الملفّ جلسة: العرضُ وحده يتغيّر، والحسابُ (`remaining` سالب) كما هو.
+  same("ق.٢ب **الباقي المعروض بلا سالب** («تجاوز المشترى بـ N»)، والحسابُ نفسُه لم يتغيّر",
+    [physioRemainingDisplay({ type: "x", bought: 0, done: 1, remaining: -1 }), physioRemainingDisplay({ type: "x", bought: 10, done: 2, remaining: 8 }),
+      physioRemainingDisplay({ type: "x", bought: 2, done: 5, remaining: -3 }).text, rows[2].remaining],
+    [{ value: 0, over: 1, text: "تجاوز المشترى بـ 1 جلسة" }, { value: 8, over: 0, text: "8" }, "تجاوز المشترى بـ 3 جلسات", -1]);
+  same("ق.٢ج **تنبيهُ «لم يُحدَّد العدد» يذكر المنفَّذ** ولا يقول «لم تُسجَّل جلسات» وفي الملفّ جلسة، ولا تنبيهَ حين حُدّد العدد",
+    [physioNoPurchaseNotice(0, 0)?.startsWith("لم يُحدَّد عددُ الجلسات المشتراة"), physioNoPurchaseNotice(0, 2)?.startsWith("نُفّذت 2 جلستان"),
+      physioNoPurchaseNotice(5, 3), /لم تُسجَّل جلسات/.test(physioNoPurchaseNotice(0, 1) ?? "")], [true, true, null, false]);
   same("ق.٣ سطرُ المبلغ: الكلّيّ والمدفوعُ والمتبقّي، والمُهدى والخصم",
     physioMoneyLine({ total: 300000, paid: 100000, remaining: 200000, freeSessions: 2, discounts: [{ originalPrice: 350000, finalPrice: 300000, reason: "حالة إنسانية" }] }),
     { main: "الكلي 300,000 د.ع · المدفوع 100,000 د.ع · المتبقي 200,000 د.ع",

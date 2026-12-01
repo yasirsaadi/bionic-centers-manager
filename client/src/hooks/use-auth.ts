@@ -21,6 +21,10 @@ async function fetchUser(): Promise<User | null> {
 async function logout(): Promise<void> {
   //  ترحيل ٢١٢ — يُفكّ هذا الجهازُ عن الحساب قبل الخروج (لا تصل إشعاراتُه لمن يدخل بعده)؛ بمهلةٍ قصيرة لا تؤخّر الخروج.
   await forgetPushOnLogout();
+  //  تقريرُ المراجعة (٢٠٢٦-١٢-٠١) — **الخروجُ كان لا يُخرج منذ ترحيل ٢١٢**: الشريطُ كان يمسح الجلسةَ المحلّية ويُعيد التحميلَ فوراً
+  //  (`clearBranchSession` ⟵ `reload()`) قبل أن ينتهي فكُّ الجهاز أعلاه، فلا يصل الطلبُ إلى `/api/logout` وتعود الجلسةُ من الخادم.
+  //  فالمحلّيُّ يُمسح هنا، بعد فكّ الجهاز وقبل الانتقال، والانتقالُ وحده يُنهي الصفحة.
+  try { localStorage.removeItem("branch_session"); localStorage.removeItem("admin_verified"); } catch { /* الخروجُ لا ينتظر */ }
   window.location.href = "/api/logout";
 }
 

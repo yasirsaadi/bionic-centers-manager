@@ -839,6 +839,9 @@ export function NewExamDialog({
     const tid = key === "core.group" ? "pt-v2-group-pick" : part === "redFlags" ? `pt-v2-rf-${k}` : `pt-v2-${part}-${k}`;
     const el = document.querySelector<HTMLElement>(`[role="dialog"] [data-testid="${tid}"]`);
     if (!el) return;
+    //  والخانةُ في قسمٍ مطويّ يُفتح قبل النزول إليها — وإلّا نزلت الشاشةُ إلى ما لا يُرى.
+    const fold = el.closest("details");
+    if (fold && !fold.open) fold.open = true;
     el.scrollIntoView({ block: "center", behavior: "smooth" });
     el.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
   };

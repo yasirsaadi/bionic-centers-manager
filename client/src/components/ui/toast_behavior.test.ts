@@ -131,6 +131,14 @@ console.log("\n── هـ. وسطحُ المكتب كما كان بالحرف �
 check(/sm:bottom-0/.test(viewport), "هـ.١ أسفلَ الشاشة من `sm`");
 check(/sm:right-0/.test(viewport), "هـ.٢ وفي جهة اليمين — والزرُّ العائم في اليسار");
 check(/sm:flex-col\b/.test(viewport), "هـ.٣ وترتيبُ الكومة كما كان");
+//  تقريرُ وكيل المتصفّح — الإشعارُ لا يحجب «تسجيل الخروج» في تذييل الشريط الجانبيّ.
+{
+  const sidebarSrc = read("../Sidebar.tsx");
+  const sbW = /app-sidebar-desktop[^"]*\bw-(\d+)\b/.exec(sidebarSrc)?.[1];
+  check(Boolean(sbW) && new RegExp(`\\bmd:right-${sbW}\\b`).test(viewport), "هـ.٦ **ومن `md` يبدأ بعد عرض الشريط الجانبيّ** فلا يغطّي تذييلَه", `w-${sbW}`);
+  check(/(?:^|\s|")pointer-events-none\b/.test(viewport) && /pointer-events-auto/.test(code(toastSrc.slice(toastSrc.indexOf("const toastVariants")))),
+    "هـ.٧ **والعارضُ لا يلتقط ضغطةً بحشوته** والإشعارُ نفسُه يلتقط");
+}
 check(/max-w-\[420px\]/.test(viewport), "هـ.٤ وعرضُه محدود لا ممتدّ");
 
 console.log("\n── و. زرُّ الإغلاق يُرى ويُضغَط على الهاتف ──");
