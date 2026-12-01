@@ -292,9 +292,11 @@ async function enqueueInnerTx(tx: any, p: Parameters<typeof enqueueTx>[1]): Prom
     const tried = (j: Record<string, any>) => !(j.status === "cancelled" && SYSTEM_CANCEL_REASONS.has(String(j.cancel_reason ?? j.error_code ?? "")))
       && !(j.status === "succeeded" && j.plan_stale != null);
     if (p.strictFingerprint && prev.some((j) => j.exam_fingerprint === fp && tried(j))) return skip("already_tried", "جرى تشغيلٌ على هذه المعاينة بنصّها");
-    //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **إلغاءُ المستخدم قرار**: آخرُ وظيفةٍ لهذه المعاينة (أو لمسوّدتها) ألغاها إنسانٌ بيده ⟵ لا يعيدها مُطلِقٌ تلقائيّ
+    //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **إلغاءُ المستخدم قرار**: آخرُ وظيفةٍ لمسوّدة هذه المعاينة، أو لها بنصّها نفسِه، ألغاها إنسانٌ بيده ⟵ لا يعيدها مُطلِقٌ تلقائيّ
     //  (التوقيعُ · اعتمادُ العلامة · التنقيح · المصالحة) بكلفتها؛ وتُطلب من بطاقة المعاينة إن أرادها.
-    if (prev[0] && prev[0].status === "cancelled" && String(prev[0].cancel_reason ?? prev[0].error_code ?? "") === "cancelled_by_user") {
+    //  وما أُلغي على المعاينة نفسِها ثمّ نُقّحت بنصٍّ جديد يُكتب على الجديد كما كان (مراجعةُ Codex — N.8d): الإلغاءُ لنصٍّ بعينه.
+    if (prev[0] && prev[0].status === "cancelled" && String(prev[0].cancel_reason ?? prev[0].error_code ?? "") === "cancelled_by_user"
+      && (prev[0].draft_id != null || prev[0].exam_fingerprint === fp)) {
       return skip("cancelled_by_user", "ألغيتَ Bionic AI لهذه المعاينة — يُطلب من بطاقتها إن أردتَه");
     }
     //  §4.he — وقرارُ وظيفة المسوّدة على المحتوى نفسِه قرارٌ في المعاينة (رفضٌ، ما لم تسجّله، تأكيدُ خانات، بوّاباتٌ مانعة) — فلا يُعاد بكلفته عند التوقيع.
