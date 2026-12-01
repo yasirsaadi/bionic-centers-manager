@@ -457,6 +457,39 @@ async function main() {
     await park();
 
     {
+      //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **إلغاءُ المستخدم قرار**: ألغى الأخصائيُّ وظيفةَ المسوّدة بزرّها ثمّ وقّع ⟵ لا وظيفةَ جديدة بكلفتها،
+      //  والتوقيعُ يقول «لم يبدأ» بسببه (`skipped` · `cancelled_by_user`) لا «يكتب الآن» (كان المُطلِقُ التلقائيّ يعيدها على المعاينة).
+      const pU = await patient("ألغاه المستخدم");
+      const dU = await openDraft(pU);
+      const askU = await call("POST", `/api/physio/exam-drafts/${dU.id}/opus`, S.spec, { baseVersion: 1 });
+      const cancelU = await call("POST", `/api/physio/opus-jobs/${askU.json?.job?.id}/cancel`, S.spec, {});
+      const sU = await signFrom(pU, dU, form());
+      await wait(300);
+      await reconcilerScan();
+      same("E.5هـ **ألغى المستخدمُ وظيفةَ المسوّدة ثمّ وقّع ⟵ «لم يبدأ» بسببه** (`cancelled_by_user`) **ولا وظيفةَ جديدة** — لا عند التوقيع ولا من المصالِح",
+        [askU.status, cancelU.status, cancelU.json?.job?.status, sU.status, sU.json?.agent, sU.json?.agentCode,
+          (await jobsOf(pU)).map((j) => [j.trigger, j.status, j.cancel_reason]),
+          (await q(`SELECT count(*)::int AS n FROM physio_agent_jobs WHERE exam_id = $1`, [sU.json?.id]))[0].n],
+        [202, 200, "cancelled", 200, "skipped", "cancelled_by_user", [["draft", "cancelled", "cancelled_by_user"]], 0]);
+      await park();
+    }
+    {
+      //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **كلُّ تخطٍّ عند التوقيع يُقال** لا الحدُّ الشهريّ وحده: طُلب Bionic AI ثمّ سُجّلت علامةٌ حمراء (ذيلُ الفرس) ووُقّع ⟵
+      //  وظيفةُ المسوّدة تُلغى (المحتوى تغيّر) والبوّابةُ مغلقة حتى الاعتماد ⟵ «لم يبدأ» بنصّ البوّابة (`gate_closed`) — كان «يكتب الآن» ولا وظيفة.
+      const pRF = await patient("علامة بعد الطلب");
+      const dRF = await openDraft(pRF);
+      await call("POST", `/api/physio/exam-drafts/${dRF.id}/opus`, S.spec, { baseVersion: 1 });
+      const rfForm = form({ assessment: completeExamV2({ redFlags: { cauda_equina: "yes" } }) });
+      await put(dRF.id, 1, rfForm);
+      const sRF = await signFrom(pRF, { id: dRF.id, version: 2 }, rfForm);
+      same("E.5و **تخطٍّ غيرُ الحدّ (البوّابةُ مغلقة بالعلامة الحمراء) ⟵ التوقيعُ «لم يبدأ» بنصّه لا «يكتب الآن»**، ولا وظيفةَ على المعاينة",
+        [sRF.status, sRF.json?.agent, sRF.json?.agentCode, typeof sRF.json?.agentReason === "string" && sRF.json.agentReason.length > 0,
+          (await jobsOf(pRF)).map((j) => [j.trigger, j.status, j.error_code])],
+        [200, "skipped", "gate_closed", true, [["draft", "cancelled", "exam_changed"]]]);
+      await park();
+    }
+
+    {
       //  مراجعةُ Codex على #782 — **«يكتب الآن» بعد التوقيع والشهرُ بلغ الحدّ**: كانت مصالحةً بعد الردّ بلا علَم المسؤول — فتُتخطّى بصمت للجميع والردُّ قال
       //  «يكتب الآن». فالآن في معاملة التوقيع بصفة الموقِّع: غيرُ المسؤول يُقال له «لم يبدأ» بنصّ الحدّ، والمسؤولُ تُوضع وظيفتُه ولا يُسقطها المصالِحُ الدوريّ.
       const capCase = async (label: string) => {
