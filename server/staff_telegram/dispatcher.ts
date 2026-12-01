@@ -13,7 +13,7 @@ import { sendStaffMessage } from "./client";
 import { setStaffDispatchNudge } from "./outbox";
 import { notifyUser } from "../live/updates";
 import { sendPushes } from "../web_push/push";
-import { pushPayloadFor, type PushPayload } from "@shared/web_push";
+import { inboxBranchName, pushPayloadFor, type PushPayload } from "@shared/web_push";
 
 export const STAFF_DISPATCH_INTERVAL_MS = 60_000;
 const BATCH = 50;
@@ -160,16 +160,18 @@ export async function deliverInboxOnce(): Promise<number> {
         await tx.execute(sql`SAVEPOINT inbox_row`);
         try {
           const recipients = await resolveInboxRecipients(row as OutboxRow);
+          //  **اسمُ الفرع يُحسم مرّةً ويُحفظ مع الصفّ** (ترحيل ٢١٥، مراجعةُ Codex على #828): حذفُ الفرع أو تغييرُ اسمه بعدها لا يغيّر رأسَ إشعارٍ محفوظ.
+          const branchName = inboxBranchName(String(row.text ?? ""), row.branch_id ? branchNames.get(Number(row.branch_id)) ?? null : null, knownBranchNames);
           for (const rc of recipients) {
             const ins = await tx.execute(sql`
-              INSERT INTO staff_inbox (user_id, outbox_id, event_type, text, link_path, created_at)
-              VALUES (${rc.userId}, ${row.id}, ${row.event_type}, ${row.text}, ${row.link_path ?? null}, ${row.created_at ?? sql`now()`})
+              INSERT INTO staff_inbox (user_id, outbox_id, event_type, text, link_path, branch_name, created_at)
+              VALUES (${rc.userId}, ${row.id}, ${row.event_type}, ${row.text}, ${row.link_path ?? null}, ${branchName}, ${row.created_at ?? sql`now()`})
               ON CONFLICT (outbox_id, user_id) WHERE outbox_id IS NOT NULL DO NOTHING
               RETURNING id`);
             if (ins.rows.length) {
               added.push(rc.userId);
               rowPushes.push({ userId: rc.userId, payload: pushPayloadFor({ id: Number((ins.rows[0] as any).id), eventType: row.event_type, text: row.text, linkPath: row.link_path ?? null,
-                branchName: row.branch_id ? branchNames.get(Number(row.branch_id)) ?? null : null, knownBranchNames }) });
+                branchName: branchName || null, knownBranchNames: [] }) });
             }
           }
           await tx.execute(sql`UPDATE staff_notification_outbox SET inbox_at = NOW() WHERE id = ${row.id}`);

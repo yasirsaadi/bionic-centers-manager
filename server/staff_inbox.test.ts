@@ -189,6 +189,33 @@ async function main() {
     same("د٨ب. **رأسُ الإشعار داخل التطبيق اسمُ الفرع** وتحته ما حدث بلا « — فرع» المكرَّر (كإشعار الهاتف)، والنصُّ الخامُ واسمُ النوع باقيان — وبلا فرعٍ اسمُ النوع",
       [pay?.title, pay?.body, pay?.text.endsWith("فرع كربلاء"), pay?.label === shared.staffInboxLabel("payment_received"), bare?.title === bare?.label, bare?.body],
       ["فرع كربلاء", "💰 دفعة 1,000 د.ع من سليمة — الأطراف الصناعية", true, true, true, "دفعةٌ بلا فرع"]);
+    //  مراجعةُ Codex على #828 (ترحيل ٢١٥): **اسمُ الفرع يُحفظ يوم التسليم** — تغييرُ اسم الفرع أو حذفُه بعدها لا يغيّر رأسَ إشعارٍ محفوظ.
+    const b1 = String((await q(`SELECT name FROM branches WHERE id=1`))[0].name);
+    await enqueueStaffEvent(null, { event: "returned_from_doctor", branchId: 1, text: "اسمُ الفرع محفوظ", linkPath: null });
+    await deliverInboxOnce();
+    const keptName = (await q(`SELECT branch_name FROM staff_inbox WHERE user_id=$1 AND text='اسمُ الفرع محفوظ'`, [RECV1]))[0]?.branch_name;
+    await q(`UPDATE branches SET name = name || ' (قديم)' WHERE id=1`);
+    await q(`INSERT INTO staff_inbox (user_id, event_type, text, branch_name) VALUES ($1,'payment_received','محسومٌ بلا فرع — فرع كربلاء','')`, [RECV1]);
+    const gk = (await http("GET", "/api/inbox", S1)).body.items;
+    await q(`UPDATE branches SET name=$1 WHERE id=1`, [b1]);
+    same("د٨ج. **المحفوظُ يوم التسليم يحكم**: فرعُ `branch_id` يُحفظ مع الصفّ ويبقى رأسَه بعد تغيير اسم الفرع، و`''` المحسومُ لا يُشتقّ من النصّ",
+      [keptName, gk.find((i: any) => i.text === "اسمُ الفرع محفوظ")?.title, gk.find((i: any) => i.text.startsWith("محسومٌ"))?.title === shared.staffInboxLabel("payment_received")],
+      [b1, (await import("@shared/web_push")).pushBranchTitle(b1), true]);
+    await q(`DELETE FROM staff_inbox WHERE text IN ('اسمُ الفرع محفوظ','محسومٌ بلا فرع — فرع كربلاء')`);
+    await q(`DELETE FROM staff_notification_outbox WHERE text='اسمُ الفرع محفوظ'`);
+    const wp = await import("@shared/web_push");
+    same("د٨ج٢. وبلا `branch_id` يُحسم الاسمُ يوم التسليم من « — فرع X» في النصّ (أطولُ مطابق)، وبلا علامةٍ `''`",
+      [wp.inboxBranchName("💰 دفعة — فرع كربلاء", null, ["بغداد", "كربلاء"]), wp.inboxBranchName("💰 دفعة", null, ["كربلاء"]), wp.inboxBranchName("نصّ — فرع كربلاء", "بغداد", ["كربلاء"])],
+      ["كربلاء", "", "بغداد"]);
+    //  وتعبئةُ القديم بالترحيل: من النصّ أطولُ اسمٍ مطابق، وبلا علامةٍ `''`، والإعادةُ لا تغيّر محسوماً.
+    await q(`UPDATE staff_inbox SET branch_name = NULL WHERE user_id=$1 AND event_type='payment_received'`, [ADMIN]);
+    const mig215 = await import("./migrations/215_staff_inbox_branch_name");
+    await pool.query(mig215.sql);
+    await q(`UPDATE staff_inbox SET branch_name = 'لا يُكتب فوقه' WHERE user_id=$1 AND text='دفعةٌ بلا فرع'`, [ADMIN]);
+    await pool.query(mig215.sql);
+    same("د٨د. ترحيلُ ٢١٥ يعبّئ القديمَ من نصّه (أو `''`) ولا يكتب فوق المحسوم",
+      (await q(`SELECT text, branch_name FROM staff_inbox WHERE user_id=$1 AND event_type='payment_received' ORDER BY id`, [ADMIN])).map((r) => r.branch_name),
+      ["كربلاء", "لا يُكتب فوقه"]);
     await q(`DELETE FROM staff_inbox WHERE user_id=$1 AND event_type='payment_received'`, [ADMIN]);
     for (let i = 0; i < 35; i++) {
       await q(`INSERT INTO staff_inbox (user_id, event_type, text) VALUES ($1,'returned_from_doctor',$2)`, [RECV2, `رقم ${i}`]);

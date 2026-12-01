@@ -57,6 +57,14 @@ export function branchNameFromText(text: string, knownBranchNames: readonly stri
 }
 
 /**
+ * **اسمُ فرع الإشعار كما يُحفظ مع صفّه** (ترحيل ٢١٥): فرعُ `branch_id` إن وُجد، وإلّا من « — فرع X» في النصّ، وإلّا `''` (لا فرعَ — محسوم).
+ */
+export function inboxBranchName(text: string, branchIdName: string | null | undefined, knownBranchNames: readonly string[] | null | undefined): string {
+  const byId = typeof branchIdName === "string" ? branchIdName.trim() : "";
+  return byId || branchNameFromText(text, knownBranchNames) || "";
+}
+
+/**
  * **رأسُ الإشعار اسمُ الفرع وتحته ما حدث** — قاعدةٌ واحدة لإشعار الهاتف ونافذة الإشعار داخل التطبيق وقائمة الجرس (المالك ٢٠٢٦-١١-٣٠،
  * وذكّر ٢٠٢٦-١٢-٠١: «رجع يقول كلّ مبلغ يدخل» — كانت القاعدةُ في إشعار الهاتف وحده). وبلا فرعٍ يبقى اسمُ النوع والنصُّ كما هو.
  */
