@@ -25,7 +25,7 @@ import { assertNotParallelTx, PlanError, scheduledDoneDates, type Actor } from "
 import { AI_BRAND } from "@shared/ai_brand";
 import { baghdadTodayYmd, checkVisitDate } from "@shared/visit_date";
 import { SAME_DAY_SAME_TYPE, sameDaySameTypeText } from "@shared/same_day_session";
-import { findSameDaySession } from "../visits/same_day";
+import { findSameDaySession, lockSameDayTx } from "../visits/same_day";
 import { partOfDeviceCode, PART_LABELS, PLAN_PARTS, type PlanPart } from "@shared/physio_plan_assignment";
 import { partsOfPlanTx, verdictsFor } from "./assignment";
 import { DEVICE_FORBIDDEN_NOW_CODE, deviceForbiddenNowText, forbiddenDoneItems } from "@shared/physio_plan_guards";
@@ -180,6 +180,8 @@ async function heatOffTx(tx: any, lines: readonly { deviceId: number | string; c
 
 /** §4.hr — جلسةٌ من النوع نفسِه للمريض في يومها ولم يؤكّد المعالج ⟵ ٤٠٩ بالجلسة الموجودة، ولا يُكتب شيء (داخل المعاملة). */
 async function assertSameDayConfirmedTx(tx: any, patientId: number, treatmentType: string | null, day: string, confirmed: boolean | undefined) {
+  //  القفلُ قبل الفحص — ولو أكّد المعالج، كي ينتظر فحصٌ متزامن كتابةَ هذه الزيارة (مراجعةُ Codex على #824).
+  await lockSameDayTx(tx, patientId);
   if (confirmed === true) return;
   const existing = await findSameDaySession(tx, { patientId, treatmentType, day });
   if (existing) {

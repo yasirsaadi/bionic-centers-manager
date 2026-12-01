@@ -4,6 +4,15 @@ import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { isSameDaySessionType, type SameDayExisting } from "@shared/same_day_session";
 
+/**
+ * **قفلُ «جلسة اليوم» للمريض** (مراجعةُ Codex على #824): الفحصُ والكتابةُ تحت قفلٍ واحد للمريض في معاملةٍ واحدة — فطلبان متزامنان
+ * (استقبالان، أو استقبالٌ وتنفيذُ خطّة) لا يمرّان معاً بلا سؤال. قفلٌ استشاريّ ينتهي بالمعاملة، ولا يمسّ صفَّ المريض.
+ */
+export const SAME_DAY_LOCK_KEY = 918214;
+export async function lockSameDayTx(tx: any, patientId: number): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${SAME_DAY_LOCK_KEY}, ${patientId})`);
+}
+
 export async function findSameDaySession(
   ex: any, p: { patientId: number; treatmentType: string | null | undefined; day: string },
 ): Promise<SameDayExisting | null> {

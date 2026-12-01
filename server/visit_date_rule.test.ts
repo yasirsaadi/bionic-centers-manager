@@ -182,6 +182,24 @@ async function main() {
     await q(`INSERT INTO visits (patient_id, branch_id, details, treatment_type) VALUES ($1, 1, 'خدمة جديدة', 'أبر صينية')`, [pid]);
     same("هـ٧. **وسجلُّ الشراء («خدمة جديدة») ليس جلسة**: إبرٌ اليوم بعده بلا سؤال", (await visit(R, ago(0), { treatmentType: "أبر صينية" })).status, 201);
     same("هـ٨. **وزيارةُ «تدريب على الجهاز» لا تُسأل** ولو بنوعٍ تكرّر", (await visit(R, ago(0), { visitReason: "training" })).status, 201);
+    //  مراجعةُ Codex على #824 — الفحصُ والكتابةُ تحت قفل المريض: يُمسَك القفلُ من الخارج، فينتظر الطلب؛ وتُكتب زيارةٌ من النوع نفسِه
+    //  أثناء انتظاره؛ ثمّ يُفلت القفل ⟵ الطلبُ يرى الزيارةَ فيُسأل (٤٠٩). وبلا قفلٍ لا ينتظر فيُكتب (٢٠١) بلا سؤال.
+    const holder = await pool.connect();
+    let held: { status: number } | null = null;
+    try {
+      await holder.query(`SELECT pg_advisory_lock(918214, $1)`, [pid]);
+      const pending = visit(R, ago(0), { treatmentType: "تمارين CP للأطفال" }).then((r) => { held = r; return r; });
+      await new Promise((r) => setTimeout(r, 700));
+      const waited = held === null;
+      await holder.query(`INSERT INTO visits (patient_id, branch_id, treatment_type, details) VALUES ($1, 1, 'تمارين CP للأطفال', 'زيارة')`, [pid]);
+      await holder.query(`SELECT pg_advisory_unlock(918214, $1)`, [pid]);
+      const r = await pending;
+      same("هـ٩. **الفحصُ والكتابةُ تحت قفل المريض**: طلبٌ يصل والقفلُ ممسوك ينتظر، ويرى ما كُتب أثناء انتظاره فيُسأل (٤٠٩) — فطلبان متزامنان لا يمرّان معاً",
+        [waited, r.status], [true, 409]);
+    } finally {
+      await holder.query(`SELECT pg_advisory_unlock_all()`).catch(() => {});
+      holder.release();
+    }
   } finally {
     await new Promise((r) => srv.close(() => r(null)));
     await cleanup();
