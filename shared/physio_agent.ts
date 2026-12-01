@@ -274,7 +274,7 @@ export function parseQuestions(input: unknown, opts: { askable?: ReadonlySet<str
     if (affects === "exam_field" && examFields.length) {
       for (const k of examFields) {
         //  قرارُ المالك ٢٠٢٦-١٢-٠١ — خانةُ ورقة السلامة تُسأل حين وضعها السياقُ في `askable` وحده (تناقضُ «بداية الأعراض» والنصّ — `onsetTextConflict`).
-        if (isNeverAskable(k)) errors.push(`Question ${id}: ${k} is never asked — safety-sheet items, sex, age and red flags are recorded by the examiner; a contradiction goes to report_new_finding.`);
+        if (isNeverAskable(k) && !opts.askable?.has(k)) errors.push(`Question ${id}: ${k} is never asked — safety-sheet items, sex, age and red flags are recorded by the examiner; a contradiction goes to report_new_finding.`);
         else if (!opts.askable || !opts.askable.has(k)) errors.push(`Question ${id}: ${k} is not in exam.askableFields (unknown, or already recorded in the exam).`);
       }
       question.examFields = examFields;

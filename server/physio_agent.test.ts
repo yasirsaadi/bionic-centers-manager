@@ -15,7 +15,7 @@ import { createServer } from "http";
 import { randomUUID } from "crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { db, pool } from "./db";
-import { fingerprintOf, loadExam } from "./physio_agent/context";
+import { fingerprintOf, loadExam, onsetAnsweredInQa } from "./physio_agent/context";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
@@ -357,6 +357,10 @@ async function main() {
         /^plan\.rationaleEn/.test(bad({ rationale_en: "Please ask the examiner to enter the onset date before signing." }) ?? ""),
         bad({ precautions_ar: "بدايةُ الأعراض غير معروفة في المعاينة — عوملت حادّة: لا شدّ", assumptions: ["UNKNOWN: core.onsetKind — عوملت حادّة", "كما سجّله الفاحص: لا جرح"] })],
       [true, true, true, null]);
+    same("ع.١٤ **في المسوّدة جوابُ «بداية الأعراض» في جولةٍ سابقة ينهي السؤال** (ولو بقيت «غير معروف» — لا `fieldSources` في المسوّدة)",
+      [onsetAnsweredInQa([{ round: 1, at: "x", byName: null, answers: [{ id: "o", questionAr: "متى؟", affects: "exam_field", answer: "", fields: { "core.onsetKind": "unknown" } }] }]),
+        onsetAnsweredInQa([{ round: 1, at: "x", byName: null, answers: [{ id: "d", questionAr: "سكّري؟", affects: "exam_field", answer: "", fields: { "core.diabetes": "no" } }] }]),
+        onsetAnsweredInQa([])], [true, false, false]);
   }
 
   console.log("\n── ل. الخطّةُ من البروتوكول ──");
