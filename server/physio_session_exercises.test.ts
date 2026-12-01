@@ -145,7 +145,8 @@ async function main() {
       ["approved", [[1, 1, 6], [2, 7, 16], [3, 17, 24]], true]);
     const devItems = g.devices.map((d: any) => ({ deviceId: d.deviceId, done: true, minutes: d.minutes, note: null }));
     const allDone = (pos: number) => ids(pos).map((id: number) => ({ exerciseId: id, done: true, note: null }));
-    const exec = (body: any) => call("POST", `/api/physio/plans/${plan}/sessions`, S.tech, { items: devItems, ...body });
+    //  §4.hr — the suite records several same-type sessions per day; the same-day warning is tested in physio-execution/visit-date-rule
+    const exec = (body: any) => call("POST", `/api/physio/plans/${plan}/sessions`, S.tech, { items: devItems, confirmSameDay: true, ...body });
     const rowsOf = async (sessionId: number) => (await q(`SELECT exercise_id, done, note, planned_sets, planned_reps, planned_hold_seconds
       FROM physio_plan_session_exercises WHERE session_id = $1 ORDER BY display_order`, [sessionId])).rows;
 
@@ -179,8 +180,8 @@ async function main() {
     const exDev = g.devices.find((d: any) => d.code === "exercise");
     const itemsWith = (done: boolean) => devItems.map((d: any) => (d.deviceId === exDev?.deviceId ? { ...d, done, minutes: done ? d.minutes : null, note: done ? null : "رفض المريض" } : d));
     const allSkipped = await exec({ exercises: allDone(1).map((e: any) => ({ ...e, done: false, note: "تعب" })) });
-    const devOffWithEx = await call("POST", `/api/physio/plans/${plan}/sessions`, S.tech, { items: itemsWith(false), exercises: allDone(1) });
-    const devOffNoEx = await call("POST", `/api/physio/plans/${plan}/sessions`, S.tech, { items: itemsWith(false) });
+    const devOffWithEx = await call("POST", `/api/physio/plans/${plan}/sessions`, S.tech, { items: itemsWith(false), exercises: allDone(1), confirmSameDay: true });
+    const devOffNoEx = await call("POST", `/api/physio/plans/${plan}/sessions`, S.tech, { items: itemsWith(false), confirmSameDay: true });
     same("أ.٤ب **البندُ «نُفّذ» وتمارينُه كلُّها «لم يُنفَّذ» يُردّ، والبندُ «لم يُنفَّذ» وتمارينُه مُرسَلة يُردّ، وبلا تمارين يمرّ بلا صفوف تمارين**",
       [Boolean(exDev), allSkipped.status, devOffWithEx.status, devOffNoEx.status, (await rowsOf(devOffNoEx.json?.id)).length],
       [true, 400, 400, 200, 0]);

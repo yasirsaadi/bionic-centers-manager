@@ -123,6 +123,8 @@ import {
 } from "./new_service/store";
 import { newServiceDiscountRef } from "@shared/discount";
 import { baghdadTodayYmd, checkVisitDate, mayBackdateVisits } from "@shared/visit_date";
+import { SAME_DAY_SAME_TYPE, sameDaySameTypeText } from "@shared/same_day_session";
+import { findSameDaySession } from "./visits/same_day";
 import {
   checkRequiredPatientData, checkAmputationSite, isAdministrativeOnlyPatch,
 } from "@shared/patient_required";
@@ -4490,7 +4492,7 @@ export async function registerRoutes(
   app.post(api.visits.create.path, isAuthenticated, async (req, res) => {
     // `deviceEpisodeId` حقلُ طلبٍ لا يُدرَج كما وصل: يُنزَع، ثم يُعاد بعد
     // التحقّق من أن الجهاز يخصّ هذا المريض وهذه الخدمة.
-    const { deviceEpisodeId: requestedVisitEpisode, visitReason, ...visitBody } = req.body ?? {};
+    const { deviceEpisodeId: requestedVisitEpisode, visitReason, confirmSameDay, ...visitBody } = req.body ?? {};
     const input = api.visits.create.input.parse(visitBody);
     //  **«تدريب على الجهاز»** (§4.aw): زيارةٌ سببُها التدريب — بلا مالٍ ولا طبيب. السببُ يُكتب هنا لا من العميل.
     const isTraining = visitReason === "training";
@@ -4599,6 +4601,16 @@ export async function registerRoutes(
       (input as any).deviceEpisodeId = wantId;
     }
     // لا اختيار ⟶ NULL: زيارةٌ عامّة أو جهازٌ قديم غير مسجَّل.
+
+    //  §4.hr — **جلسةٌ ثانية من النوع نفسِه للمريض في يومها** (قرارُ سليم): تنبيهٌ يؤكّده الموظّف لا منع — ٤٠٩ حتى `confirmSameDay`.
+    //  ويومُها يومُ الزيارة (تاريخُها المختار وإلّا اليوم)، وزيارةُ التدريب أو الجهاز ليست جلسة.
+    if (!isTraining && (input as any).deviceEpisodeId == null && confirmSameDay !== true) {
+      const day = (input as any).customDate || baghdadTodayYmd();
+      const existing = await findSameDaySession(db, { patientId: input.patientId, treatmentType: (input as any).treatmentType, day });
+      if (existing) {
+        return res.status(409).json({ message: sameDaySameTypeText(existing.treatmentType, day, baghdadTodayYmd()), code: SAME_DAY_SAME_TYPE, existing, day });
+      }
+    }
 
     const visit = await storage.createVisit(input);
 

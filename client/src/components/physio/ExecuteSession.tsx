@@ -15,13 +15,15 @@ import { useBranchSession } from "@/components/BranchGate";
 import { apiRequest, invalidatePatientData } from "@/lib/queryClient";
 import { ADJUNCT_OFF_TURN_NOTE, DRY_NEEDLING_DEVICE_CODE } from "@shared/physio_protocols";
 import { checkVisitDate, baghdadTodayYmd, mayBackdateVisits } from "@shared/visit_date";
-import { isScheduled, scheduleOffNote, scheduleState } from "@shared/physio_device_settings";
-import { EXERCISE_DEVICE_CODE, phaseForSession, sessionAdjuncts } from "@shared/physio_plans";
+import { isScheduled, scheduleOffNote, scheduleState, SHOCKWAVE_CENTRE_RULE_AR } from "@shared/physio_device_settings";
+import { EXERCISE_DEVICE_CODE, heatOffOnShockwaveDay, phaseForSession, sessionAdjuncts, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE } from "@shared/physio_plans";
 import { PART_LABELS, partOfDeviceCode, type PlanPart } from "@shared/physio_plan_assignment";
 import { dayAr, timeAr, useAssignmentRefresh, type AssignmentView } from "@/components/physio/OpusAssignment";
 import { PartVersionNotices, type PartNoticeView } from "@/components/physio/PartVersionNotice";
 import { arDigits, doseLine, mergeDose, sessionRangeLabel } from "@shared/physio_exercises";
 import { DEVICE_FORBIDDEN_FIX_TEXT, deviceForbiddenNote } from "@shared/physio_plan_guards";
+import { SAME_DAY_SAME_TYPE } from "@shared/same_day_session";
+import { SameDayConfirmDialog, type SameDayPrompt } from "@/components/SameDayConfirmDialog";
 
 interface PlanDevice {
   deviceId: number; minutes: number | null; code?: string; nameAr?: string; parameters?: string | null; centreUse?: "core" | "adjunct";
@@ -36,6 +38,8 @@ interface PlanLite {
   rotation?: { sessionsSoFar: number; turnDeviceId: number | null };
   /** §4.dn — أيّامُ تنفيذ كلّ بندٍ دوريّ؛ منها يُحسب هل حان موعدُه بتاريخ الجلسة — بالقاعدة نفسِها التي يحكم بها الحفظ. */
   scheduleHistory?: Record<number, string[]>;
+  /** §4.hr — أيّامُ الموجات الصادمة للمريض في أيّ خطّة: يومٌ منها لا تُعلَّم فيه الأجهزةُ الحرارية (والخادمُ يردّها ٤٠٠ `heat_on_shockwave_day`). */
+  shockwaveDays?: string[];
   /** §4.dr — مراحلُ الخطّة بتمارينها: تمارينُ مرحلة هذه الجلسة تُعلَّم واحداً واحداً. */
   phases?: PlanPhase[];
   /** §4.hb D9 — خطّةُ Opus: النسخةُ النافذة، تُرسَل مع الجلسة (والخادمُ يردّ ٤٠٩ إن تغيّرت تحت اليد). */
@@ -170,8 +174,11 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   const allExercisesSkipped = recordsExercises && exerciseDeviceIdx >= 0 && !exerciseDeviceOff && exLines.length > 0 && exLines.every((x) => !x.done);
   const exercisesBody = () => exLines.map((x) => ({ exerciseId: x.exerciseId, done: x.done, note: x.note.trim() || null }));
   const set = (i: number, patch: Partial<Line>) => setLines((p) => p.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  //  §4.hr — جلسةٌ من النوع نفسِه للمريض في يومها: الخادمُ يردّ ٤٠٩ فيُسأل المعالج، و«نعم» تعيد الحفظَ نفسَه مؤكَّداً.
+  const [sameDay, setSameDay] = useState<SameDayPrompt | null>(null);
   const m = useMutation({
-    mutationFn: async () => (await apiRequest("POST", `/api/physio/plans/${planId}/sessions`, {
+    mutationFn: async (vars?: { confirmSameDay?: boolean }) => (await apiRequest("POST", `/api/physio/plans/${planId}/sessions`, {
+      ...(vars?.confirmSameDay ? { confirmSameDay: true } : {}),
       ...(openSession ? { sessionId: openSession.id } : { date }), noteToSpecialist: note.trim() || undefined,
       items: lines.filter((_l, i) => !q.data || lineActive(q.data.devices[i]))
         .map((l) => ({ deviceId: l.deviceId, done: l.done, minutes: l.minutes === "" ? null : Number(l.minutes), note: l.note.trim() || null })),
@@ -180,6 +187,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
       ...(asg ? { parts: chosen } : {}),
     })).json(),
     onSuccess: (r: any) => {
+      setSameDay(null);
       toast(r?.attached
         ? { title: "اكتملت جلسةُ اليوم", description: `سُجّل جزءُ ${(r.parts ?? []).map((x: PlanPart) => `«${PART_LABELS[x]}»`).join(" و")} على الزيارة نفسِها` }
         : { title: "سُجّلت الجلسة", description: "وكُتبت زيارةُ الجلسة في ملفّ المريض" });
@@ -202,6 +210,12 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
         toast({ title: "نسخةٌ أحدث لم تقرّ بها", description: errText(e) });
         return;
       }
+      if (errCode(e) === SAME_DAY_SAME_TYPE) {
+        const b = errBody(e);
+        setSameDay({ message: errText(e), existing: b?.existing ?? null });
+        return;
+      }
+      setSameDay(null);
       if (errCode(e) === "open_session_exists") {
         toast({ title: "سُجّل جزءٌ من جلسة اليوم", description: "أُعيد فتحُها لتُكمل جزءك على الزيارة نفسِها — راجِعه ثمّ احفظ." });
         return;
@@ -215,10 +229,20 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   const isOffTurn = (deviceId: number) => {
     const d = q.data?.devices.find((x) => x.deviceId === deviceId);
     if (!d) return false;
+    if (heatOff.has(deviceId)) return true;
     if (isScheduled(d)) return !stateOf(d).due;
     return d.centreUse === "adjunct" && deviceId !== turnId;
   };
   const activeLines = lines.filter((_l, i) => !q.data || !q.data.devices[i] || lineActive(q.data.devices[i]));
+  //  §4.hr — **قرارُ سليم**: الموجاتُ الصادمة مُعلَّمةٌ «نُفّذ» هنا أو نُفّذت للمريض في جلسةٍ أخرى بتاريخ هذه ⟵ الأجهزةُ الحرارية تُلغى علامتُها ولا تُعلَّم.
+  const heatOff = new Set(q.data ? heatOffOnShockwaveDay(
+    q.data.devices.filter((d) => lineActive(d)).map((d) => ({ deviceId: d.deviceId, code: d.code ?? null })),
+    activeLines, (q.data.shockwaveDays ?? []).includes(date)) : []);
+  const heatOffKey = Array.from(heatOff).sort().join(",");
+  useEffect(() => {
+    if (!heatOff.size) return;
+    setLines((p) => (p.some((l) => l.done && heatOff.has(l.deviceId)) ? p.map((l) => (heatOff.has(l.deviceId) ? { ...l, done: false } : l)) : p));
+  }, [heatOffKey]);
   const missingReason = activeLines.some((l) => !l.done && !isOffTurn(l.deviceId) && !l.note.trim())
     || (recordsExercises && !exerciseDeviceOff && exLines.some((x) => !x.done && !x.note.trim()));
   const phases = q.data?.phases ?? [];
@@ -312,7 +336,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
               return (
                 <div key={d.deviceId} className={`rounded-md border p-2 space-y-2 ${banned ? "bg-red-50/70 border-red-300" : l.done ? "bg-emerald-50/50 border-emerald-200" : "bg-white"}`} data-testid={`exec-line-${d.deviceId}`}>
                   <label className="flex items-center gap-2 text-sm font-medium">
-                    <Checkbox checked={l.done} disabled={needleLocked || Boolean(banned)} onCheckedChange={(v) => set(i, { done: v === true })} data-testid={`exec-done-${d.deviceId}`} />
+                    <Checkbox checked={l.done} disabled={needleLocked || Boolean(banned) || heatOff.has(d.deviceId)} onCheckedChange={(v) => set(i, { done: v === true })} data-testid={`exec-done-${d.deviceId}`} />
                     {d.nameAr} <span className="text-xs text-muted-foreground">({d.minutes ?? "—"} د في الخطّة)</span>
                   </label>
                   {(d.parameters?.trim() || d.note?.trim()) && (
@@ -320,6 +344,9 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
                       {d.parameters?.trim() && <div><span className="font-medium">الإعدادات: </span>{d.parameters.trim()}</div>}
                       {d.note?.trim() && <div><span className="font-medium">ملاحظةُ الخطّة: </span>{d.note.trim()}</div>}
                     </div>
+                  )}
+                  {d.code === SHOCKWAVE_DEVICE_CODE && (
+                    <p className="text-[11px] text-sky-900 m-0" data-testid={`exec-shockwave-rule-${d.deviceId}`}>قاعدةُ المركز: {SHOCKWAVE_CENTRE_RULE_AR}</p>
                   )}
                   {banned && (
                     <p className="text-[11px] text-red-800 m-0" data-testid={`exec-forbidden-${d.deviceId}`}>
@@ -338,6 +365,9 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
                     <p className={`text-[11px] ${d.deviceId === turnId ? "text-violet-800 font-medium" : "text-muted-foreground"}`} data-testid={`exec-turn-${d.deviceId}`}>
                       {d.deviceId === turnId ? "مساعد — دورُه هذه الجلسة" : `${ADJUNCT_OFF_TURN_NOTE} (يُنفَّذ إن أردت)`}
                     </p>
+                  )}
+                  {heatOff.has(d.deviceId) && (
+                    <p className="text-[11px] text-amber-800 font-medium m-0" data-testid={`exec-heat-off-${d.deviceId}`}>{SHOCKWAVE_DAY_HEAT_NOTE} — لا يُعلَّم «نُفّذ» ولا يُطلب سبب.</p>
                   )}
                   {needleLocked && <p className="text-[11px] text-amber-700">الإبرُ الجافة يعلّمها حاملُ «يطبّق الإبر الجافة» وحده.</p>}
                   <div className="grid grid-cols-3 gap-2">
@@ -421,10 +451,11 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>{waitingReadOnly ? "إغلاق" : "إلغاء"}</Button>
           {!waitingReadOnly && <Button disabled={m.isPending || !q.data || noneDone || noPart || unackedChosen.length > 0 || missingReason || allExercisesSkipped || (!openSession && !dateVerdict.ok) || Boolean(waitingOther && date === waitingOther.date)
-            || (q.data.origin === "opus" && (q.data.executionVersion ?? null) !== shownVersion)} onClick={() => m.mutate()} data-testid="button-finish-session">
+            || (q.data.origin === "opus" && (q.data.executionVersion ?? null) !== shownVersion)} onClick={() => m.mutate(undefined)} data-testid="button-finish-session">
             {m.isPending ? "جارٍ الحفظ…" : openSession ? "إكمال الجلسة" : "إنهاء الجلسة"}
           </Button>}
         </DialogFooter>
+        <SameDayConfirmDialog prompt={sameDay} pending={m.isPending} onCancel={() => setSameDay(null)} onConfirm={() => m.mutate({ confirmSameDay: true })} />
       </DialogContent>
     </Dialog>
   );

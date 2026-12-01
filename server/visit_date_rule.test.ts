@@ -99,8 +99,8 @@ async function main() {
   await registerRoutes(srv, app);
   srv.listen(PORT);
   await new Promise((r) => srv.once("listening", r));
-  const visit = (s: any, customDate: string | null) =>
-    http("POST", "/api/visits", s, { patientId: pid, branchId: 1, notes: "زيارة", treatmentType: "روبوت", customDate });
+  const visit = (s: any, customDate: string | null, extra: Record<string, unknown> = {}) =>
+    http("POST", "/api/visits", s, { patientId: pid, branchId: 1, notes: "زيارة", treatmentType: "روبوت", customDate, ...extra });
   const visits = async () => (await q(`SELECT count(*)::int n FROM visits WHERE patient_id=$1`, [pid]))[0].n;
 
   try {
@@ -152,9 +152,36 @@ async function main() {
     const on = await http("PATCH", `/api/admin/users/${RECV}`, sess(ADMIN, "admin", true), { canBackdateVisits: "true" });
     same("د٨. **ويشعله لموظّفٍ آخر ⟵ يسجّل قبل ٤ أيام في الحال** (والنصُّ «true» يُطبَّع)",
       [on.status, (await q(`SELECT can_backdate_visits b FROM system_users WHERE id=$1`, [RECV]))[0].b,
-        (await visit(sess(RECV, "reception"), ago(4))).status], [200, true, 201]);
+        //  §4.hr — قبل ٤ أيام سُجّل روبوتٌ (د١) فهذه ثانيةٌ من النوع نفسِه في يومها: تُؤكَّد.
+        (await visit(sess(RECV, "reception"), ago(4), { confirmSameDay: true })).status], [200, true, 201]);
     same("د٩. **وتعديلُ زيارته بلا مفتاح «تعديل الزيارات» يبقى ٤٠٣** — المفتاحُ للتاريخ لا لصلاحية التعديل",
       (await http("PATCH", `/api/visits/${vid}`, sess(RECV, "reception"), { customDate: ago(7) })).status, 403);
+
+    //  §4.hr — قرارُ سليم: جلسةٌ ثانية من النوع نفسِه للمريض في يومها تنبيهٌ يُؤكَّد لا منع؛ ونوعان مختلفان بلا تنبيه.
+    console.log("\n── هـ. جلسةٌ ثانية من النوع نفسِه في اليوم نفسِه (§4.hr) ──");
+    const R = sess(RECV, "reception");
+    //  زيارةُ ب٢ (اليوم) صارت استشارةً قديمة في «ج» — فروبوتُ اليوم الأوّل يُسجَّل هنا بلا سؤال.
+    const first = await visit(R, ago(0));
+    const todayRobot = Number(first.body?.id);
+    same("هـ٠. **الروبوتُ الأوّل اليوم بلا سؤال**", first.status, 201);
+    const n0 = await visits();
+    const s1 = await visit(R, ago(0));
+    same("هـ١. **روبوتٌ ثانٍ اليوم ⟵ ٤٠٩** برمزه والزيارةِ الموجودة ونصٍّ يسأل — ولا زيارةَ تُكتب",
+      [s1.status, s1.body?.code, s1.body?.existing?.visitId, /«روبوت»/.test(s1.body?.message ?? "") && /اليوم/.test(s1.body?.message ?? ""), (await visits()) - n0],
+      [409, "same_day_same_type", todayRobot, true, 0]);
+    same("هـ٢. **وبالتأكيد تُسجَّل**", [(await visit(R, ago(0), { confirmSameDay: true })).status, (await visits()) - n0], [201, 1]);
+    same("هـ٣. **ونوعٌ آخر اليوم بلا سؤال** (تمارين تأهيلية بعد الروبوت)", (await visit(R, ago(0), { treatmentType: "تمارين تأهيلية" })).status, 201);
+    const s4 = await visit(R, ago(3));
+    same("هـ٤. **وبتاريخٍ مضى يُقاس يومُ الزيارة**: قبل ٣ أيام فيه روبوت (ب٣) ⟵ ٤٠٩ بتاريخه، وقبل يومين لا ⟵ ٢٠١",
+      [s4.status, (s4.body?.message ?? "").includes(ago(3)), (await visit(R, ago(2))).status], [409, true, 201]);
+    await q(`UPDATE visits SET deleted_at = now() WHERE patient_id=$1 AND treatment_type='روبوت'
+        AND ((visit_date AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Baghdad')::date = $2::date`, [pid, ago(2)]);
+    same("هـ٥. **والزيارةُ المحذوفة لا تُعدّ**", (await visit(R, ago(2))).status, 201);
+    same("هـ٦. **والاستشارةُ ليست جلسة**: استشارتان في اليوم نفسِه بلا سؤال",
+      [(await visit(R, ago(1), { treatmentType: "استشارة طبية" })).status, (await visit(R, ago(1), { treatmentType: "استشارة طبية" })).status], [201, 201]);
+    await q(`INSERT INTO visits (patient_id, branch_id, details, treatment_type) VALUES ($1, 1, 'خدمة جديدة', 'أبر صينية')`, [pid]);
+    same("هـ٧. **وسجلُّ الشراء («خدمة جديدة») ليس جلسة**: إبرٌ اليوم بعده بلا سؤال", (await visit(R, ago(0), { treatmentType: "أبر صينية" })).status, 201);
+    same("هـ٨. **وزيارةُ «تدريب على الجهاز» لا تُسأل** ولو بنوعٍ تكرّر", (await visit(R, ago(0), { visitReason: "training" })).status, 201);
   } finally {
     await new Promise((r) => srv.close(() => r(null)));
     await cleanup();

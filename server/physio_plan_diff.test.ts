@@ -379,6 +379,9 @@ async function main() {
     console.log("\n── ت. «ذكّر المشرف» بإعدادات الجهاز ──");
     const outboxOf = async () => (await q(`SELECT event_type, target_user_ids, text, link_path FROM staff_notification_outbox
       WHERE text LIKE '%' || $1 || '%' AND text LIKE '%🔔%' ORDER BY id`, [MARK])).rows;
+    //  §4.hr — ترحيلُ ٢١٤ ملأ إعداداتِ صادمة الركبة؛ فتُفرَّغ خاناتُها الإلزامية هنا ليبقى الاختبارُ على سطرٍ ناقص كما قُصد (ت.١١ يملؤها).
+    await q(`UPDATE physio_protocol_devices pd SET params = COALESCE(pd.params, '{}'::jsonb) - 'mode' - 'pressureBar' - 'energyMj' - 'frequencyHz' - 'impulses'
+      FROM devices d WHERE d.id = pd.device_id AND d.code = 'shockwaves' AND pd.protocol_id = $1`, [kneeId]);
     const pt3 = await newPatient("هدى");
     const p5 = (await call("POST", `/api/patients/${pt3}/physio-plans`, S.spec, { protocolId: kneeId })).json.id as number;
     const gs = (await getPlan(p5)).settingsGaps;

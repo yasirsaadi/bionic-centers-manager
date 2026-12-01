@@ -21,6 +21,7 @@ import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { countsFromError, executionItemsError, sessionTreatmentType } from "@shared/physio_plans";
 import { baghdadTodayYmd } from "@shared/visit_date";
+import { SAME_DAY_SAME_TYPE, sameDaySameTypeText, isSameDaySessionType } from "@shared/same_day_session";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -212,7 +213,33 @@ async function main() {
     same("و.٢ وصفحةُ الاختلافات: الإبرُ لم تُنفَّذ والليزرُ ٨ بدل ١٠", dv.map((s: any) => s.differences.length), [2]);
     same("و.٣ والتقنيُّ لا يرى الاختلافات", (await call("GET", `/api/physio/deviations`, S.tech)).status, 403);
     same("و.٤ والاستقبالُ يعرف أنّ للملفّ خطّةً معتمَدة", (await call("GET", `/api/patients/${pt}/physio-plan-flag`, S.rec)).json, { hasApprovedPlan: true, canExecute: false });
-    same("ج.٢ وحاملُ الإبر يعلّمها منفّذة", (await exec(S.techN, { items: items({ [ROBOT]: { done: true }, [LASER]: { done: true }, [NEEDLE]: { done: true, minutes: 15 } }) })).status, 200);
+
+    //  §4.hr — قرارُ سليم: جلسةٌ ثانية من النوع نفسِه للمريض في يومها تنبيهٌ يُؤكَّد لا منع؛ ونوعان مختلفان بلا تنبيه.
+    console.log("\n── س. جلسةٌ ثانية من النوع نفسِه في اليوم نفسِه (§4.hr) ──");
+    same("س.٠ **النصُّ يقول «اليوم» أو التاريخ، والاستشارةُ ليست جلسة**",
+      [sameDaySameTypeText("روبوت", today, today).includes("اليوم"), sameDaySameTypeText("روبوت", "2026-01-02", today).includes("2026-01-02"),
+        isSameDaySessionType("استشارة طبية"), isSameDaySessionType("روبوت"), isSameDaySessionType(null)], [true, true, false, true, false]);
+    const visitsNow = async () => Number((await q(`SELECT count(*) FROM visits WHERE patient_id = $1`, [pt])).rows[0].count);
+    const sessionsNow = async () => Number((await q(`SELECT count(*) FROM physio_plan_sessions WHERE plan_id = $1`, [plan])).rows[0].count);
+    const [vn0, sn0] = [await visitsNow(), await sessionsNow()];
+    const needleDone = items({ [ROBOT]: { done: true }, [LASER]: { done: true }, [NEEDLE]: { done: true, minutes: 15 } });
+    const sd1 = await exec(S.techN, { items: needleDone });
+    same("س.١ **روبوتٌ ثانٍ في اليوم نفسِه ⟵ ٤٠٩** بالجلسة الموجودة (من الخطّة) ونصٍّ يسأل — ولا زيارةَ ولا جلسةَ تُكتب",
+      [sd1.status, sd1.json?.code, sd1.json?.existing?.visitId, sd1.json?.existing?.fromPlan, /«روبوت»/.test(sd1.json?.error ?? "") && /اليوم/.test(sd1.json?.error ?? ""),
+        (await visitsNow()) - vn0, (await sessionsNow()) - sn0],
+      [409, SAME_DAY_SAME_TYPE, r1.json.visitId, true, true, 0, 0]);
+    const sd2 = await exec(S.tech, { items: items({ [ROBOT]: { done: false, note: "تعب" }, [LASER]: { done: true }, [NEEDLE]: { done: false, note: "لا مختصّ" } }) });
+    same("س.٢ **ونوعٌ آخر في اليوم نفسِه** (أجهزةٌ بلا روبوت) يمرّ بلا سؤال",
+      [sd2.status, (await q(`SELECT treatment_type FROM visits WHERE id = $1`, [sd2.json?.visitId])).rows[0]?.treatment_type], [200, "أجهزة علاج طبيعي"]);
+    const yday = new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7) - 1, +today.slice(8, 10)) - 86_400_000).toISOString().slice(0, 10);
+    const y1 = await exec(S.techN, { items: okItems, date: yday });
+    const y2 = await exec(S.techN, { items: okItems, date: yday });
+    const y3 = await exec(S.techN, { items: okItems, date: yday, confirmSameDay: true });
+    same("س.٣ **وبتاريخٍ مضى يُقاس يومُ الجلسة لا اليوم**: الأولى تمرّ، والثانيةُ ٤٠٩ بتاريخها، والمؤكَّدةُ تمرّ",
+      [y1.status, y2.status, y2.json?.code, (y2.json?.error ?? "").includes(yday), y3.status], [200, 409, SAME_DAY_SAME_TYPE, true, 200]);
+    const audit = (await q(`SELECT new_values FROM audit_log WHERE entity_type = 'physio_plan' AND entity_id = $1 AND action = 'execute' ORDER BY id DESC LIMIT 1`, [plan])).rows[0];
+    same("س.٤ **والتأكيدُ مكتوبٌ في سطر التدقيق**", JSON.parse(audit?.new_values ?? "{}")?.confirmedSameDay, true);
+    same("ج.٢ وحاملُ الإبر يعلّمها منفّذة (جلسةٌ ثانية مؤكَّدة)", (await exec(S.techN, { items: needleDone, confirmSameDay: true })).status, 200);
 
     console.log("\n── هـ. يومُ القفل ──");
     const tomorrow = new Date(Date.now() + 3 * 3600 * 1000 + 86400000).toISOString().slice(0, 10);
@@ -221,7 +248,7 @@ async function main() {
     same("هـ.٤ والغدُ مقبول", (await call("PUT", `/api/session-tracking/branches/${B1}/counts-from`, S.admin, { date: tomorrow })).status, 200);
     //  يومُ القفل اليوم مباشرةً في القاعدة (القاعدةُ تمنعه من الشاشة) — لنقيس الكتابةَ اليوم.
     await q(`UPDATE branches SET physio_counts_from = $1 WHERE id = $2`, [today, B1]);
-    const r2 = await exec(S.tech);
+    const r2 = await exec(S.tech, { items: okItems, confirmSameDay: true });
     const after = await countsOf(today);
     same("هـ.٥ من يوم القفل تُكتب العدّاداتُ من التنفيذ: الروبوتُ والليزرُ +١ والإبرُ لا", [r2.json.countsWritten, after[ROBOT], after[LASER], after[NEEDLE] ?? 0],
       [true, (manualBefore[ROBOT] ?? 0) + 1, (manualBefore[LASER] ?? 0) + 1, manualBefore[NEEDLE] ?? 0]);
@@ -261,7 +288,8 @@ async function main() {
     await call("POST", `/api/physio/plans/${plan2}/approve`, S.sup);
     const items2 = (ex: boolean, la: boolean) => [{ deviceId: EXER, done: ex, minutes: null, note: ex ? null : "تعب" }, { deviceId: LASER, done: la, minutes: null, note: la ? null : "عطل" }];
     const exec2 = async (ex: boolean, la: boolean) => {
-      const r = await call("POST", `/api/physio/plans/${plan2}/sessions`, S.tech, { items: items2(ex, la) });
+      //  §4.hr — الحزمةُ تسجّل جلساتٍ كثيرة من النوع نفسِه في يومٍ واحد؛ والتنبيهُ يُختبر في «س».
+      const r = await call("POST", `/api/physio/plans/${plan2}/sessions`, S.tech, { items: items2(ex, la), confirmSameDay: true });
       return r.status === 200 ? (await q(`SELECT treatment_type FROM visits WHERE id = $1`, [r.json.visitId])).rows[0]?.treatment_type : `HTTP ${r.status}`;
     };
     same("ي.١ التمرينُ والجهازُ معاً ⟵ «تمارين مع أجهزة»", await exec2(true, true), "تمارين مع أجهزة");

@@ -122,7 +122,8 @@ async function main() {
   const items = (o: Record<string, { done: boolean; note?: string; minutes?: number }>) => Object.entries(o).map(([c, v]) => ({ deviceId: dev[c], done: v.done,
     minutes: v.minutes ?? null, note: v.note ?? null }));
   const exs = (ids: number[]) => ids.map((x) => ({ exerciseId: x, done: true, note: null }));
-  const run = (planId: number, s: string, body: any) => call("POST", `/api/physio/plans/${planId}/sessions`, s, body);
+  //  §4.hr — the suite records several same-type sessions per day; the same-day warning is tested in physio-execution/visit-date-rule
+  const run = (planId: number, s: string, body: any) => call("POST", `/api/physio/plans/${planId}/sessions`, s, { confirmSameDay: true, ...body });
   const assign = (planId: number, s: string, body: any) => call("PUT", `/api/physio/plans/${planId}/part-assignments`, s, body);
   const plan = async (planId: number, s: string) => (await call("GET", `/api/physio/plans/${planId}`, s)).json;
   const ack = (planId: number, s: string, part: string, version: number, date?: string) => call("POST", `/api/physio/plans/${planId}/part-ack`, s, { part, version, ...(date ? { date } : {}) });

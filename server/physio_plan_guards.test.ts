@@ -129,7 +129,8 @@ async function main() {
   const execV = async (id: number) => (await plan(id, S[SUP])).json?.executionVersion ?? null;
   const items = (o: Record<string, { done: boolean; note?: string }>) => Object.entries(o).map(([c, v]) => ({ deviceId: dev[c], done: v.done, minutes: null, note: v.note ?? null }));
   const exs = (ids: number[]) => ids.map((x) => ({ exerciseId: x, done: true, note: null }));
-  const run = (id: number, s: string, body: any) => call("POST", `/api/physio/plans/${id}/sessions`, s, body);
+  //  §4.hr — the suite records several same-type sessions per day; the same-day warning is tested in physio-execution/visit-date-rule
+  const run = (id: number, s: string, body: any) => call("POST", `/api/physio/plans/${id}/sessions`, s, { confirmSameDay: true, ...body });
   const sessionsOf = async (id: number) => Number((await q(`SELECT count(*) FROM physio_plan_sessions WHERE plan_id = $1 AND cancelled_at IS NULL`, [id]))[0].count);
   const visitsOf = async (pid: number) => Number((await q(`SELECT count(*) FROM visits WHERE patient_id = $1 AND deleted_at IS NULL`, [pid]))[0].count);
   const lastOutbox = async () => Number((await q(`SELECT COALESCE(max(id), 0) AS m FROM staff_notification_outbox`))[0].m);

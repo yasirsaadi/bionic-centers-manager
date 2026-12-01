@@ -3,6 +3,8 @@ import { PatientVisibleBadge } from "@/components/patient/PatientVisibleBadge";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { insertVisitSchema } from "@shared/schema";
 import { useAddVisit } from "@/hooks/use-patients";
+import { SameDayConfirmDialog, type SameDayPrompt } from "@/components/SameDayConfirmDialog";
+import { SAME_DAY_SAME_TYPE } from "@shared/same_day_session";
 import { useTranslation } from "@/i18n/LanguageContext";
 import {
   Dialog,
@@ -202,10 +204,20 @@ export function VisitModal({
       //  التصنيف يُرسَل مع زيارة الجهاز وحدها — والعلاج الطبيعي لا يحمله.
       ...(visitDeviceSvc ? { reviewPath, reviewKind, reviewNote: reviewNote.trim() || undefined } : {}),
     };
-    mutate(submitData, {
+    send(submitData);
+  }
+  //  §4.hr — جلسةٌ من النوع نفسِه للمريض في يومها: الخادمُ يردّ ٤٠٩ فيُسأل الموظّف، و«نعم» تعيد الإرسالَ نفسَه مؤكَّداً.
+  const [sameDay, setSameDay] = useState<{ data: any; prompt: SameDayPrompt } | null>(null);
+  function send(data: any) {
+    mutate(data, {
       onSuccess: () => {
+        setSameDay(null);
         setOpen(false);
         resetAll();
+      },
+      onError: (e: any) => {
+        if (e?.code === SAME_DAY_SAME_TYPE) setSameDay({ data, prompt: { message: e.message, existing: e.body?.existing ?? null } });
+        else setSameDay(null);
       },
     });
   }
@@ -377,6 +389,8 @@ export function VisitModal({
             </Button>
           </form>
         </Form>
+        <SameDayConfirmDialog prompt={sameDay?.prompt ?? null} pending={isPending}
+          onCancel={() => setSameDay(null)} onConfirm={() => sameDay && send({ ...sameDay.data, confirmSameDay: true })} />
       </DialogContent>
     </Dialog>
   );

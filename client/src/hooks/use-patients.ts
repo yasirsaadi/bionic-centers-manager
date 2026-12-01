@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { SAME_DAY_SAME_TYPE } from "@shared/same_day_session";
 import { api, buildUrl } from "@shared/routes";
 import { useToast } from "@/hooks/use-toast";
 import { invalidatePatientData } from "@/lib/queryClient";
@@ -280,11 +281,15 @@ export function useAddVisit() {
       //  **والسببُ يُقال** — قاعدةُ التاريخ أو الصلاحية تُردّ برسالتها، لا «فشل» عامّاً.
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        throw new Error(body?.message || body?.error || "فشل في تسجيل الزيارة");
+        const err: any = new Error(body?.message || body?.error || "فشل في تسجيل الزيارة");
+        //  §4.hr — «جلسةٌ من النوع نفسِه اليوم»: الشاشةُ تسأل «متأكّد؟» بنفسها (`SameDayConfirmDialog`) — فالرمزُ والجسمُ يُحملان.
+        err.code = body?.code ?? null; err.body = body;
+        throw err;
       }
       return api.visits.create.responses[201].parse(await res.json());
     },
     onError: (err: any) => {
+      if (err?.code === SAME_DAY_SAME_TYPE) return;
       toast({ title: "لم تُسجَّل الزيارة", description: err?.message, variant: "destructive" });
     },
     //  السجلّ (تحكّمُ الذاكرة، 2026-08-30): تبويبُ التاريخ في سجلّ المرضى

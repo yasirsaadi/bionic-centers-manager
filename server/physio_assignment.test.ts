@@ -192,7 +192,8 @@ async function main() {
   const items = (o: Record<string, { done: boolean; note?: string; minutes?: number }>) => Object.entries(o).map(([c, v]) => ({ deviceId: dev[c], done: v.done,
     minutes: v.minutes ?? null, note: v.note ?? null }));
   const exs = (ids: number[], done = true) => ids.map((x) => ({ exerciseId: x, done, note: done ? null : "رفض المريض" }));
-  const run = (planId: number, s: string, body: any) => call("POST", `/api/physio/plans/${planId}/sessions`, s, body);
+  //  §4.hr — the suite records several same-type sessions per day; the same-day warning is tested in physio-execution/visit-date-rule
+  const run = (planId: number, s: string, body: any) => call("POST", `/api/physio/plans/${planId}/sessions`, s, { confirmSameDay: true, ...body });
   const assign = (planId: number, s: string, body: any) => call("PUT", `/api/physio/plans/${planId}/part-assignments`, s, body);
   const outbox = async (event: string, since: number) => q(`SELECT target_user_ids, text, link_path FROM staff_notification_outbox WHERE event_type = $1 AND id > $2 ORDER BY id`, [event, since]);
   const lastOutbox = async () => Number((await q(`SELECT COALESCE(max(id), 0) AS m FROM staff_notification_outbox`))[0].m);
@@ -326,7 +327,8 @@ async function main() {
       exercises: exs([EX[2]]), phasePosition: 2, planVersion: v1 })).status, 409);
     const visitId = s1.visit_id;
     const e4 = await run(P1, sessOf(T3, "evening"), { parts: ["exercises"], sessionId: e1.json?.id, items: items({ exercise: { done: true } }),
-      exercises: [{ exerciseId: EX[0], done: true, note: null }, { exerciseId: EX[1], done: false, note: "تعب" }], planVersion: v1 });
+      //  §4.hr — **إكمالُ الجزء الثاني لا يُسأل «جلسةٌ من النوع نفسِه»**: هو الجلسةُ نفسُها على زيارتها (بلا تأكيد).
+      exercises: [{ exerciseId: EX[0], done: true, note: null }, { exerciseId: EX[1], done: false, note: "تعب" }], planVersion: v1, confirmSameDay: false });
     const tw = await run(PTW, S[SUP], { items: items({ ...p1Dev, exercise: { done: true } }),
       exercises: [{ exerciseId: EX[0], done: true, note: null }, { exerciseId: EX[1], done: false, note: "تعب" }], planVersion: await execV(PTW) });
     const vA = (await q(`SELECT treatment_type, notes FROM visits WHERE id = $1`, [visitId]))[0];
