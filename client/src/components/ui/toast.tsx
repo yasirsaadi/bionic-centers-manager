@@ -32,9 +32,13 @@ const ToastViewport = React.forwardRef<
       //  في اليسار، فلا تلاقيَ بينهما أصلاً.
       //
       //  **وتقريرُ وكيل المتصفّح (المسار الإداريّ)**: كان الإشعارُ (يبقى دقيقةً — §4.af) فوق تذييل الشريط الجانبيّ
-      //  فيحجب «تسجيل الخروج» — فمن `md` يبدأ بعد عرض الشريط (`md:right-72` = `w-72`)، والعارضُ نفسُه
-      //  `pointer-events-none` (الإشعارُ `pointer-events-auto`) فحشوتُه لا تلتقط ضغطةً.
-      "pointer-events-none fixed inset-x-0 bottom-[5.5rem] z-[100] flex max-h-screen w-full flex-col-reverse gap-2 p-4 sm:inset-x-auto sm:bottom-0 sm:right-0 sm:top-auto sm:flex-col sm:max-w-[420px] md:right-72",
+      //  فيحجب «تسجيل الخروج» — فمن `md` يبدأ بعد عرض الشريط (`md:right-72` = `w-72`).
+      //
+      //  **وعلى الآيفون لا يُلمَس الإشعارُ فوق نافذةٍ مفتوحة** (صورةُ المالك ٢٠٢٦-١٢-٠١: «لا يضغط ✕ ولا فتح»): النافذةُ تجعل `body`
+      //  بلا ضغط (`pointer-events: none`)، وكان العارضُ كذلك والإشعارُ وحده `auto` — ومحرّكُ سفاري لا يوصل اللمسَ إلى عنصرٍ كلُّ آبائه
+      //  بلا ضغط، فيذهب إلى النافذة تحته. فالعارضُ نفسُه `pointer-events-auto` صراحةً، **ويختفي فارغاً** (`empty:hidden`) فلا تحجب
+      //  حشوتُه زرّاً وهو بلا إشعار.
+      "pointer-events-auto empty:hidden fixed inset-x-0 bottom-[5.5rem] z-[100] flex max-h-screen w-full flex-col-reverse gap-2 p-4 sm:inset-x-auto sm:bottom-0 sm:right-0 sm:top-auto sm:flex-col sm:max-w-[420px] md:right-72",
       className
     )}
     {...props}

@@ -136,8 +136,10 @@ check(/sm:flex-col\b/.test(viewport), "هـ.٣ وترتيبُ الكومة كم�
   const sidebarSrc = read("../Sidebar.tsx");
   const sbW = /app-sidebar-desktop[^"]*\bw-(\d+)\b/.exec(sidebarSrc)?.[1];
   check(Boolean(sbW) && new RegExp(`\\bmd:right-${sbW}\\b`).test(viewport), "هـ.٦ **ومن `md` يبدأ بعد عرض الشريط الجانبيّ** فلا يغطّي تذييلَه", `w-${sbW}`);
-  check(/(?:^|\s|")pointer-events-none\b/.test(viewport) && /pointer-events-auto/.test(code(toastSrc.slice(toastSrc.indexOf("const toastVariants")))),
-    "هـ.٧ **والعارضُ لا يلتقط ضغطةً بحشوته** والإشعارُ نفسُه يلتقط");
+  //  صورةُ المالك ٢٠٢٦-١٢-٠١ (آيفون): العارضُ بلا ضغط تحت نافذةٍ مفتوحة (`body` بلا ضغط) لا يوصل اللمسَ إلى الإشعار في سفاري.
+  check(/(?:^|\s|")pointer-events-auto\b/.test(viewport) && !/pointer-events-none/.test(viewport) && /(?:^|\s)empty:hidden\b/.test(viewport)
+      && /pointer-events-auto/.test(code(toastSrc.slice(toastSrc.indexOf("const toastVariants")))),
+    "هـ.٧ **العارضُ يلتقط الضغطَ صراحةً** (فوق نافذةٍ مفتوحة على الآيفون) **ويختفي فارغاً** فلا تحجب حشوتُه زرّاً، والإشعارُ نفسُه يلتقط");
 }
 check(/max-w-\[420px\]/.test(viewport), "هـ.٤ وعرضُه محدود لا ممتدّ");
 
