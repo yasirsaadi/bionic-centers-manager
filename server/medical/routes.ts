@@ -1379,7 +1379,7 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
       });
       //  **وكيلُ Opus** (§4.ha): التنقيحُ يلغي وظيفةَ هذه المعاينة ويُقدِم خطّتَها المنتظرة، ثمّ يعيد الكتابةَ على النصّ الجديد.
       if (exam.caseType === "physiotherapy" || caseType === "physiotherapy") {
-        void onExamRevised(examId, exam.patientId, { userId: session.userId ?? null, name: editorName });
+        void onExamRevised(examId, exam.patientId, { userId: session.userId ?? null, name: editorName, isAdmin: Boolean(session.isAdmin) });
       }
     } catch (err: any) {
       // A refused edit is a business answer, not a server fault: the doctor

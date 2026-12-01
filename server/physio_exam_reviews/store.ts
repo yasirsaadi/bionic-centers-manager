@@ -19,7 +19,9 @@ export class ReviewError extends Error {
   constructor(public status: number, message: string, public code: string) { super(message); }
 }
 
-export interface ReviewActor { userId: number | null; name: string | null; isApprover: boolean; ip: string | null; userAgent: string | null }
+export interface ReviewActor { userId: number | null; name: string | null; isApprover: boolean; ip: string | null; userAgent: string | null;
+  /** الفحصُ الشامل (٢٠٢٦-١٢-٠١) — المسؤولُ مُعفى من الحدّ الشهريّ في المصالحة بعد قراره (`costCapBlock`). */
+  isAdmin?: boolean }
 
 const NOTE_MAX = 2000;
 export const cleanNote = (v: unknown): string => (typeof v === "string" ? v.trim().slice(0, NOTE_MAX) : "");
@@ -141,7 +143,7 @@ async function cleanForbiddenDevices(ex: any, raw: unknown): Promise<string[]> {
 
 /** بعد كلّ طلبٍ أو قرار: المصالحةُ في المعاملة (فتحُ وظيفةٍ أو إلغاؤها)، والتنبيهُ بعد الالتزام. */
 async function reconcileInTx(tx: any, patientId: number, actor: ReviewActor): Promise<() => Promise<void>> {
-  const r = await reconcilePatientJobs(tx, patientId, { userId: actor.userId, name: actor.name, ip: actor.ip, userAgent: actor.userAgent }, "red_flag_approved");
+  const r = await reconcilePatientJobs(tx, patientId, { userId: actor.userId, name: actor.name, isAdmin: actor.isAdmin === true, ip: actor.ip, userAgent: actor.userAgent }, "red_flag_approved");
   return async () => { if (r.enqueued) { nudgeWorkerNow(); await signalJob(r.enqueued); } };
 }
 

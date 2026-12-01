@@ -292,8 +292,35 @@ export default function PhysioPlanSheetPrint() {
   //  ضغطةٌ ثانية أثناء التحقّق لا تفتح طلباً ثانياً ولا طباعةً ثانية (مراجعةُ Codex على #799) — الزرُّ معطَّلٌ حتى ينتهي التحقّقُ وتبدأ الطباعة.
   const checking = useRef(false);
   const [checkingNow, setCheckingNow] = useState(false);
+  //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **الآيفون والآيباد (ملفُّ PDF ولوحُ المشاركة)**: لوحُ المشاركة يُفتح في لحظة الضغطة وحدها، والانتظارُ قبله (طلبُ الخادم)
+  //  يُضيّعها فلا تخرج ورقة. فهنا يُؤكَّد الإصدارُ **قبل الضغطة**: عند الجاهزية وكلَّ ٣٠ ثانية وعند العودة إلى الصفحة؛ والضغطةُ بعد تأكيدٍ حديث تشارك فوراً
+  //  ثمّ تسجّل (والتسجيلُ يعيد الفحصَ تحت القفل — فإن قدُمت النسخةُ في الثواني بينهما قيل ذلك صراحةً). وبلا تأكيدٍ حديث: الطريقُ القديم.
+  const freshAt = useRef<number>(0);
+  useEffect(() => {
+    if (!printer.pdfMode || !data) return;
+    const version = data.version;
+    const check = () => {
+      if (document.visibilityState === "hidden") return;
+      void apiRequest("GET", `/api/physio/plans/${planId}/sheets/${sheet}`).then((r) => r.json()).then((b) => {
+        if (Number(b?.version) === version) freshAt.current = Date.now();
+        else { freshAt.current = 0; setStaleVersion(version); qc.invalidateQueries({ queryKey: [`/api/physio/plans/${planId}/sheets/${sheet}`] }); }
+      }).catch(() => { freshAt.current = 0; });
+    };
+    check();
+    const t = setInterval(check, 30_000);
+    document.addEventListener("visibilitychange", check);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", check); };
+  }, [printer.pdfMode, data?.version, planId, sheet]);
   const printChecked = async () => {
     if (printer.disabled || stale || checking.current) return;
+    if (printer.pdfMode && Date.now() - freshAt.current < 45_000) {
+      viaButton.current = true;
+      try { printer.run(); } finally { setTimeout(() => { viaButton.current = false; }, 1000); }
+      void record().then((ok) => {
+        if (!ok) toast({ title: "عُدّلت الخطّةُ في هذه الثواني", description: "الورقةُ التي شاركتَها قديمة — لا تستعملها، واطبع النسخةَ الجديدة", variant: "destructive" });
+      });
+      return;
+    }
     checking.current = true;
     setCheckingNow(true);
     try {

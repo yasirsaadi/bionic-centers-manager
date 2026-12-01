@@ -300,6 +300,21 @@ async function main() {
     await assign(Q8, S[SUP], { devices: T1 });
     const q8v3 = await writeV(Q8, (s) => { s.devices[0].minutes = 24; });
     same("F.10 **أُسند على النسخة ٢ ثمّ عُدّلت إلى ٣** ⟵ اللافتةُ من ٢ لا من ١", (await plan(Q8, S[T1]))?.assignment?.versionNotices?.map((n: any) => [n.fromVersion, n.toVersion]), [[2, q8v3]]);
+    //  و.١١ — الفحصُ الشامل (٢٠٢٦-١٢-٠١): مُسنَدٌ نفّذ على النسخة ١ ولم يفتح الخطّة قطّ، ثمّ عُدّل جزؤه إلى ٢، ثمّ فتحها أوّلَ مرّة —
+    //  فتحُه لا يُسقط اللافتةَ ولا القيد (كان `seen_at` بذرةً بالنسخة ٢ فيمحوهما معاً ولم يرَ ما تغيّر). ومَن لم ينفّذ قطّ يبقى فتحُه بذرةً (د.٥).
+    const Q9 = await mkPlan(PF, "خطّة نُفّذت ثمّ فُتحت بعد التعديل", ["electro"]);
+    await assign(Q9, S[SUP], { devices: T1 });
+    const r1 = await run(Q9, S[T1], { parts: ["devices"], items: items({ electro: { done: true } }), planVersion: 1 });
+    const seen0 = (await q(`SELECT seen_at FROM physio_plan_part_assignments WHERE plan_id = $1 AND user_id = $2`, [Q9, T1]))[0]?.seen_at;
+    const q9v2 = await writeV(Q9, (s) => { s.devices[0].minutes = 27; });
+    await call("POST", `/api/physio/part-assignments/seen`, S[T1], { planId: Q9 });
+    const seen1 = (await q(`SELECT seen_at FROM physio_plan_part_assignments WHERE plan_id = $1 AND user_id = $2`, [Q9, T1]))[0]?.seen_at;
+    same("F.11 **نفّذ على ١ بلا فتحٍ للخطّة، ثمّ عُدّلت إلى ٢، ثمّ فتحها** ⟵ اللافتةُ من ١ إلى ٢ باقية (الفتحُ لا يُسقطها)",
+      [r1.status, seen0 === null, seen1 !== null, (await plan(Q9, S[T1]))?.assignment?.versionNotices?.map((n: any) => [n.part, n.fromVersion, n.toVersion])],
+      [200, true, true, [["devices", 1, q9v2]]]);
+    const r2 = await run(Q9, S[T1], { parts: ["devices"], items: items({ electro: { done: true } }), planVersion: q9v2 });
+    same("F.12 **والقيدُ باقٍ بعد الفتح**: التنفيذُ بلا إقرار ⟵ ٤٠٩ `part_version_unacknowledged` من ١ إلى ٢",
+      [r2.status, r2.json?.code, r2.json?.part, r2.json?.toVersion], [409, "part_version_unacknowledged", "devices", q9v2]);
     //  و.٩ — صورُ التمارين في ورقة التمارين بروابطها.
     const ws = await sheet(Q1, S[SUP], "exercises");
     const imgs = (ws.json?.snapshot?.phases ?? []).flatMap((p: any) => p.exercises).flatMap((x: any) => x.card?.images ?? []);
@@ -335,7 +350,9 @@ async function main() {
     //  ══ مراجعةُ Codex على #798: الصفحةُ لا تطبع قبل أن يؤكّد الخادمُ النسخة ══
     const page = readFileSync(new URL("../client/src/pages/PhysioPlanSheetPrint.tsx", import.meta.url), "utf8");
     const fn = page.slice(page.indexOf("const printChecked"), page.indexOf("useEffect(", page.indexOf("const printChecked")));
-    const awaitAt = fn.indexOf("await record()"), runAt = fn.indexOf("printer.run()");
+    //  الفحصُ الشامل (٢٠٢٦-١٢-٠١): طريقٌ سريع للآيفون والآيباد بعد تأكيدٍ حديث (`freshAt`) يشارك ثمّ يسجّل — فالطباعةُ بعد التأكيد تُقاس في الطريق العاديّ بعده.
+    const slow = fn.slice(Math.max(0, fn.indexOf("checking.current = true;")));
+    const awaitAt = slow.indexOf("await record()"), runAt = slow.indexOf("printer.run()");
     same("G.1 **زرُّ الطباعة يطلب تأكيدَ النسخة أوّلاً ثمّ يطبع** — والفشلُ يمنع الطباعة، والقديمةُ لا تُعرض ولا يُضغط زرُّها",
       [awaitAt >= 0 && runAt > awaitAt, /if \(!\(await record\(\)\)\) return;/.test(fn), /onClick=\{\(\) => \{ void printChecked\(\); \}\}/.test(page),
         /printer\.run\(\); if \(printer\.pdfMode\) record\(\)/.test(page), /counts && !stale/.test(page), /disabled=\{printer\.disabled \|\| stale( \|\| checkingNow)?\}/.test(page),

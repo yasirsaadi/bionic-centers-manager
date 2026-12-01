@@ -19,7 +19,7 @@ import {
 } from "../physio_protocols/settings_reminders";
 import { logAudit } from "../accounting/ledger";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
-import { examCautionInputsMissing, examGroupConfirmed, forbiddenDevices } from "@shared/physio_exam_v2";
+import { examCautionInputsMissing, examGroupConfirmed, examPrecautions, forbiddenDevices } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { PHASE_TEXT_FIELDS, type PhaseInput } from "@shared/physio_exercises";
 import {
@@ -516,8 +516,15 @@ export async function createPlanFromSuggestion(suggestionId: number, actor: Acto
     const weeks = capDose(r?.dose?.durationWeeks, base.durationWeeks);
     const lowered = spw !== base.sessionsPerWeek || weeks !== base.durationWeeks;
     const total = lowered && spw && weeks ? Math.min(base.totalSessions ?? Number.POSITIVE_INFINITY, spw * weeks) : base.totalSessions;
+    //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **سطورُ الاحتياط الإلزامية من المعاينة** (الجرحُ خارج المنطقة بموضعه، وإذنُ الطبيب للضغط بعد الجلطة، والروبوتُ
+    //  مع القرحة): هي ما حلّ محلَّ منع الجهاز في هذه الحالات (§4.hn)، فتُكتب في احتياطات الخطّة كما تكتبها بوّاباتُ Bionic AI — لكلّ خطّة، أو حين يبقى جهازُها.
+    const keptCodes = kept.length ? (await tx.select({ code: devices.code }).from(devices)
+      .where(inArray(devices.id, kept.map((l: PlanDeviceInput) => Number(l.deviceId))))).map((x: any) => String(x.code)) : [];
+    const pre = await latestExamPrecautions(tx, sg.patientId, keptCodes);
+    const withPre = (text: string | null, lines: string[]) => (lines.length ? [text?.trim() || null, ...lines.map((l) => `• ${l}`)].filter(Boolean).join("\n") : text);
     const [row] = await tx.insert(physioPlans).values({
-      ...base, patientId: sg.patientId, branchId: sg.branchId, status: "draft", origin: "suggest",
+      ...base, precautions: withPre(base.precautions, pre.map((x) => x.ar)), precautionsEn: withPre(base.precautionsEn, pre.map((x) => x.en)),
+      patientId: sg.patientId, branchId: sg.branchId, status: "draft", origin: "suggest",
       ...normalizeDose({ sessionsPerWeek: spw, durationWeeks: weeks, totalSessions: total }),
       sessionMinutes: capDose(r?.dose?.sessionMinutes, base.sessionMinutes),
       notes: typeof r?.notesAr === "string" && r.notesAr.trim() ? r.notesAr.trim() : null,
@@ -545,6 +552,15 @@ async function latestExamCautionMissing(ex: any, patientId: number, deviceIds: n
   const keys = examCautionInputsMissing(a, { deviceCodes: codes, protocolCode: pr?.code ?? null });
   const { examCautionText } = await import("./suggest");
   return keys.length ? { text: examCautionText(keys, (a as any)?.core?.group) } : null;
+}
+/** احتياطاتُ آخر معاينةٍ حيّة الإلزامية (`examPrecautions`) — ما لا جهازَ له، أو ما بقي جهازُه في الخطّة. */
+export async function latestExamPrecautions(ex: any, patientId: number, deviceCodes: string[]): Promise<{ key: string; ar: string; en: string }[]> {
+  const [e] = await ex.select({ assessment: medicalExams.assessment }).from(medicalExams)
+    .where(and(eq(medicalExams.patientId, patientId), eq(medicalExams.caseType, "physiotherapy"),
+      sql`NOT EXISTS (SELECT 1 FROM medical_exam_cancellations c WHERE c.exam_id = ${medicalExams.id})`))
+    .orderBy(desc(medicalExams.signedAt), desc(medicalExams.id)).limit(1);
+  if (!e) return [];
+  return examPrecautions(readStoredAssessment(e.assessment)).filter((x) => x.deviceCode === null || deviceCodes.includes(x.deviceCode));
 }
 async function latestExamGroupUnconfirmed(ex: any, patientId: number): Promise<boolean> {
   const [e] = await ex.select({ assessment: medicalExams.assessment }).from(medicalExams)

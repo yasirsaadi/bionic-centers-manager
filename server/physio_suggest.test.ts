@@ -23,7 +23,7 @@ import { setSuggestCompleterForTests } from "./physio_plans/suggest";
 import { prefillSupported, requestMessages, type AiCompleteParams } from "./ai/provider";
 import { parseModelJson, validateAdjustments, validateChoices } from "@shared/physio_plans";
 import { emptyInitialAssessment } from "@shared/physio_initial_assessment";
-import { V2_CORE_FIELDS, examV2Ctx, fieldApplies, moduleFieldsOf, redFlagQuestionsFor } from "@shared/physio_exam_v2";
+import { V2_CORE_FIELDS, V3_SHEET_REV, emptyExamV3, examV2Ctx, fieldApplies, moduleFieldsOf, redFlagQuestionsFor } from "@shared/physio_exam_v2";
 import { completeExamV2 } from "./test_fixtures/physio_exam_v2";
 
 let failures = 0;
@@ -309,6 +309,50 @@ async function main() {
     const g6 = (await call("GET", `/api/physio/plans/${acc6.json?.id}`, S.spec)).json;
     same("ت.١٠ **وعند فتح الخطّة يُفحص ثانيةً** — جهازٌ ممنوعٌ بآخر معاينة لا يدخلها ولو كان في الاقتراح",
       [acc6.status, g6?.devices?.some((d: any) => d.deviceId === LASER), g6?.devices?.length > 0], [200, false, true]);
+    //  **الفحصُ الشامل (٢٠٢٦-١٢-٠١) — احتياطاتُ المعاينة الإلزامية تُكتب في الخطّة المفتوحة من الاقتراح** (`latestExamPrecautions`، §4.hn):
+    //  ما حلّ محلَّ منع الجهاز (الجرحُ خارج المنطقة بموضعه، وإذنُ الضغط بعد الجلطة، والروبوتُ مع القرحة) لا يضيع حين يُقبل «اقترح خطّة».
+    const v3 = (core: Record<string, unknown>) => ({ ...completeExamV2({ core: { metalInField: "no", steroidInjection: "no", vteHistory: "none", ...core } as any }),
+      version: emptyExamV3().version, sheetRev: V3_SHEET_REV });
+    const P3 = (await q(`INSERT INTO physio_protocols (code, title_ar, title_en, category, age_group, sessions_per_week, duration_weeks, session_minutes)
+      VALUES ('TEST-SUG-3', 'ضغط وتمارين — اختبار', 'Compression + exercise — test', 'other', 'adult', 3, 6, 40) RETURNING id`)).rows[0].id;
+    await q(`INSERT INTO physio_protocol_devices (protocol_id, device_id, evidence, minutes, display_order) VALUES ($1, $2, 'recommended', 20, 0), ($1, $3, 'recommended', 20, 1)`,
+      [P3, dev.compression, EXER]);
+    const examPt = async (label: string, A: unknown) => {
+      const id = (await q(`INSERT INTO patients (name, phone, referral_source, age, medical_condition, branch_id, is_physiotherapy, presenting_complaint)
+        VALUES ($1, NULL, $2, '46', 'physiotherapy', $3, true, 'ألم أسفل الظهر') RETURNING id`, [`${label} ${MARK}`, MARK, B1])).rows[0].id;
+      await q(`INSERT INTO medical_exams (patient_id, case_type, branch_id, doctor_name, diagnosis, assessment) VALUES ($1, 'physiotherapy', $2, 'أخصائيّ اختبار', 'ألم أسفل الظهر', $3::jsonb)`,
+        [id, B1, JSON.stringify(A)]);
+      return id as number;
+    };
+    const acceptPlan = async (patientId: number, protocolId: number, adjust: Record<string, unknown> = {}) => {
+      reply = { choose: { choices: [{ protocolId, reasonAr: "اختبار" }] }, adjust };
+      const r = await suggestFor(S.spec, patientId);
+      const a = await call("POST", `/api/physio/suggestions/${r.json?.id}/accept`, S.spec);
+      const p = (await q(`SELECT precautions, precautions_en FROM physio_plans WHERE id = $1`, [a.json?.id])).rows[0];
+      return { status: [r.status, a.status], ar: String(p?.precautions ?? ""), en: String(p?.precautions_en ?? ""), devices: a.json?.id
+        ? (await q(`SELECT device_id FROM physio_plan_devices WHERE plan_id = $1`, [a.json.id])).rows.map((x) => Number(x.device_id)) : [] };
+    };
+    //  جرحٌ «خارج المنطقة» بموضعه — سطرٌ لكلّ خطّة (`deviceCode: null`)؛ وقرحةٌ مع روبوتٍ باقٍ ⟵ سطرُ الروبوت.
+    const ptSkin = await examPt("جرح-خارج-المنطقة", v3({ skin: ["ulcer"], skinLocation: "outside", skinSite: "الكعب الأيسر" }));
+    const sk2 = await acceptPlan(ptSkin, P2);
+    same("ت.١١ **جرحٌ خارج المنطقة ⟵ سطرُ احتياطه بموضعه في الخطّة المقبولة** (بالعربية والإنكليزية) — ولا روبوتَ فلا سطرَ له",
+      [sk2.status, sk2.ar.includes("خارج المنطقة المعالَجة (الكعب الأيسر)"), sk2.en.includes("outside the treated area (الكعب الأيسر)"), sk2.ar.includes("روبوتُ المشي")],
+      [[200, 200], true, true, false]);
+    const sk1 = await acceptPlan(ptSkin, P1);
+    same("ت.١٢ **والروبوتُ باقٍ في الخطّة مع القرحة ⟵ سطرُ الروبوت بموضعها** ومعه سطرُ الجرح",
+      [sk1.status, sk1.devices.includes(ROBOT), sk1.ar.includes("روبوتُ المشي مع قرحة في الكعب الأيسر"), sk1.ar.includes("خارج المنطقة المعالَجة")],
+      [[200, 200], true, true, true]);
+    //  جلطةٌ سابقة بإذن الطبيب — السطرُ مربوطٌ بالضغط: يُكتب ما دام الضغطُ في الخطّة، ويسقط إن حذفه الاقتراح.
+    const ptVte = await examPt("جلطة-بإذن", v3({ vteHistory: "dvt", vteClearance: "yes", vteClearanceDate: "2026-11-01" }));
+    const vKept = await acceptPlan(ptVte, P3);
+    same("ت.١٣ **جلطةٌ بإذنٍ والضغطُ باقٍ ⟵ سطرُ الإذن وتاريخُه في الخطّة**",
+      [vKept.status, vKept.devices.includes(dev.compression), vKept.ar.includes("بعد خثارٌ وريديّ عميق سابق بإذنٍ مكتوب من الطبيب المشرف (2026-11-01)"),
+        vKept.en.includes("deep vein thrombosis under the supervising doctor's written clearance")],
+      [[200, 200], true, true, true]);
+    const vGone = await acceptPlan(ptVte, P3, { remove: [{ deviceId: dev.compression, reasonAr: "لا حاجة للضغط" }] });
+    same("ت.١٤ **وحذفُ الاقتراح للضغط ⟵ لا سطرَ إذن** (السطرُ لجهازه لا لكلّ خطّة)",
+      [vGone.status, vGone.devices.includes(dev.compression), vGone.ar.includes("الطبيب المشرف"), vGone.en.includes("clearance")],
+      [[200, 200], false, false, false]);
     calls.length = 0;
     calls.push(...savedCalls);
 

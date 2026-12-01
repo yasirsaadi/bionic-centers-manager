@@ -216,7 +216,8 @@ async function main() {
   const finding = () => msg([tu("report_new_finding", { kind: "contraindication", text_ar: "اعتلالٌ عضليّ وإنزيمُ العضلات فوق ٢٠٠٠ — إلى الطبيب", text_en: "myopathy, CK > 2000", source_question_id: null })]);
   const webTools = (body: any) => (body?.tools ?? []).filter((t: any) => /^web_/.test(t.type)).map((t: any) => [t.name, t.max_uses, t.max_content_tokens ?? null]);
   const toolNames = (body: any) => (body?.tools ?? []).map((t: any) => t.name);
-  const park = async () => q(`UPDATE physio_agent_jobs SET status = 'cancelled', error_code = 'cancelled_by_user', error = 'تنظيف', finished_at = now(), locked_by = NULL, locked_at = NULL
+  //  التنظيفُ بين السيناريوهات **ليس إلغاءَ مستخدم**: رمزٌ خاصّ بالاختبار — `cancelled_by_user` صار قراراً لا يعيده مُطلِقٌ تلقائيّ (الفحصُ الشامل ٢٠٢٦-١٢-٠١).
+  const park = async () => q(`UPDATE physio_agent_jobs SET status = 'cancelled', error_code = 'test_parked', error = 'تنظيف', finished_at = now(), locked_by = NULL, locked_at = NULL
       WHERE status IN ('queued','needs_answers','running') AND patient_id IN (SELECT id FROM patients WHERE referral_sub_source = $1)`, [MARK]);
 
   try {
@@ -877,6 +878,51 @@ async function main() {
         + "وما بلا شهرٍ بيوم إنشائه؛ وإعادتُه لا تفعل شيئاً",
         [m1, m2, rerun, (await byDay()).cost_by_day, (await q(`SELECT count(*)::int AS n FROM pg_constraint WHERE conname = 'ck_paj_cost_by_day'`))[0].n],
         [{ "2025-04-01": 0.3, "2025-05-31": 0.2, [today]: 0.1 }, { "2025-04-01": 0.6 }, "", { "2025-04-01": 0.6 }, 1]);
+    }
+
+    console.log("\n── ط. المسؤولُ مُعفى من الحدّ في المصالحة بعد قراره (الفحصُ الشامل ٢٠٢٦-١٢-٠١) ──");
+    {
+      const { costCapBlock } = await import("./physio_agent/cost");
+      await park();
+      //  مريضٌ بمعاينتين: الأولى بعلامةٍ حمراء، والأحدثُ بلا علامة طُلب لها Bionic AI بالزرّ (قبل بلوغ الحدّ) — ثمّ أُرسلت العلامةُ للاعتماد فأُغلقت البوّابة.
+      const flagged = async (name: string) => {
+        const pid = await patient(name);
+        const eA = await call("POST", `/api/medical/patients/${pid}/exams`, S.spec, { ...form({ assessment: completeExamV2({ redFlags: { infection: "yes" } }) }), idempotencyKey: randomUUID() });
+        const b = await signAndAsk(pid);
+        const rq = await call("POST", `/api/physio/exams/${eA.json?.id}/red-flag-review`, S.spec, { examinerNote: "حمّى خفيفة" });
+        await park();
+        return { pid, examB: b.examId, reviewId: Number(rq.json?.id), rqStatus: rq.status };
+      };
+      const rS = await flagged("علامة والمشرف بعد الحد");
+      const rA = await flagged("علامة والمسؤول بعد الحد");
+      const pR = await patient("تنقيح بعد الحد");
+      const rv = await signAndAsk(pR);
+      await park();
+      //  الحدُّ يُبلَغ الآن (إنفاقُ الدورة الجارية من وظائف «أ» و«ب» أكبرُ من جزءٍ من مليون).
+      await q(`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES ($1, '0.000001', now()) ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value`, [CAP_KEY]);
+      same("K.0 الشرطُ المسبق: **الحدُّ مبلوغ لغير المسؤول والمسؤولُ مُعفى**، وطلبا الاعتماد مفتوحان",
+        [(await costCapBlock(false))?.code, await costCapBlock(true), rS.rqStatus, rA.rqStatus], ["cost_cap", null, 201, 201]);
+      const queuedOf = async (pid: number) => (await jobsOf(pid)).filter((j) => j.status === "queued").map((j) => [j.trigger, Number(j.exam_id)]);
+
+      //  بلا الإصلاح كان `reconcileInTx` لا يمرّر `isAdmin` فيُردّ المسؤولُ بالحدّ كغيره (`cost_cap`) ولا وظيفة.
+      const decS = await call("POST", `/api/physio/red-flag-reviews/${rS.reviewId}/decide`, S.sup, { decision: "approve", note: "حمّى عابرة" });
+      const decA = await call("POST", `/api/physio/red-flag-reviews/${rA.reviewId}/decide`, S.admin, { decision: "approve", note: "حمّى عابرة" });
+      same("K.1 **المشرفُ يعتمد العلامةَ بعد الحدّ ⟵ لا وظيفة** (`cost_cap` كما كان)، **والمسؤولُ يعتمدها ⟵ تعود وظيفةُ المعاينة الأحدث** (`red_flag_approved`)",
+        [decS.status, await queuedOf(rS.pid), decA.status, await queuedOf(rA.pid)],
+        [200, [], 200, [["red_flag_approved", rA.examB]]]);
+
+      //  والتنقيحُ: `onExamRevised` يعمل بعد الردّ، فننتظر قليلاً. بلا الإصلاح كان فاعلُه بلا `isAdmin` فلا وظيفة بعد تنقيح المسؤول.
+      const revise = (s: string) => call("PATCH", `/api/medical/exams/${rv.examId}`, s, { caseType: "physiotherapy", notes: "عُدّلت", diagnosis: "ألم أسفل الظهر المزمن",
+        prescription: {}, assessment: completeExamV2({ core: { painNow: 4 } }) });
+      const settle = async (pid: number) => { for (let i = 0; i < 40 && !(await queuedOf(pid)).length; i++) await new Promise((r) => setTimeout(r, 50)); return queuedOf(pid); };
+      const revSpec = await revise(S.spec);
+      const afterSpec = await settle(pR);
+      const revAdmin = await revise(S.admin);
+      const afterAdmin = await settle(pR);
+      same("K.2 **تنقيحُ الأخصائيّ بعد الحدّ ⟵ لا وظيفة، وتنقيحُ المسؤول ⟵ وظيفةٌ جديدة** (`exam_revised`)",
+        [revSpec.status, afterSpec, revAdmin.status, afterAdmin], [200, [], 200, [["exam_revised", rv.examId]]]);
+      await park();
+      await q(`DELETE FROM system_settings WHERE setting_key = $1`, [CAP_KEY]);
     }
   } finally {
     httpServer.close();

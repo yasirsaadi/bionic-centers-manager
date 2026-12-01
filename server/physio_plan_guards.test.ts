@@ -146,6 +146,8 @@ async function main() {
     const examA = await signPacemakerExam(PA);
     const fn = (await plan(OA, S[T1])).json?.forbiddenNow ?? [];
     same("F.2 **وُقّعت معاينةٌ أحدث بمنظّم ضربات** ⟵ الشريطُ الأحمر يقول التحفيز لكلّ قارئ", fn.map((f: any) => [f.deviceCode, /منظّم/.test(f.reasonAr)]), [["electro", true]]);
+    //  الفحصُ الشامل (٢٠٢٦-١٢-٠١): كلُّ بندٍ ممنوع يحمل يومَ توقيع المعاينة المانعة (بغداد) — وهي وُقّعت الآن فيومُها اليوم.
+    same("F.2b **كلُّ بندٍ في الشريط يحمل `examDay`** يومَ توقيع المعاينة المانعة", fn.map((f: any) => f.examDay), [today]);
     const [s0, v0] = [await sessionsOf(OA), await visitsOf(PA)];
     const r3 = await run(OA, S[SUP], { parts: ["devices", "exercises"], items: items({ electro: { done: true }, laser: { done: true }, exercise: { done: true } }),
       exercises: exs([EX[0], EX[1]]), planVersion: await execV(OA), date: today });
@@ -162,6 +164,16 @@ async function main() {
     await call("PUT", `/api/physio/plans/${OA}/part-assignments`, S[SUP], { devices: T1, exercises: T4 });
     const r5 = await run(OA, S[T1], { parts: ["devices"], items: items({ electro: { done: true }, laser: { done: true } }), planVersion: await execV(OA), date: today });
     same("F.5 وعلى مُسنَد الأجهزة كذلك (لا استثناءَ للصفة)", [r5.status, r5.json?.code], [409, DEVICE_FORBIDDEN_NOW_CODE]);
+    //  الفحصُ الشامل (٢٠٢٦-١٢-٠١): **جلسةٌ بتاريخٍ قبل يوم توقيع المعاينة المانعة** لم تكن تحتها — فالتحفيزُ فيها يُسجَّل «نُفّذ».
+    //  المعاينةُ وُقّعت اليوم، والجلسةُ أمسِ (داخل الأيّام الثلاثة فلا يلزم مفتاحُ الزيارات القديمة).
+    const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+    const r5b = await run(OA, S[T1], { parts: ["devices"], items: items({ electro: { done: true }, laser: { done: true } }), planVersion: await execV(OA), date: yesterday });
+    const it5b = r5b.json?.id ? await q(`SELECT d.code, i.done, s.session_date::text AS day FROM physio_plan_session_items i JOIN devices d ON d.id = i.device_id
+        JOIN physio_plan_sessions s ON s.id = i.session_id WHERE i.session_id = $1 ORDER BY d.code`, [r5b.json.id]) : [];
+    same("F.5b **جلسةٌ بتاريخ أمس — قبل توقيع المعاينة المانعة** ⟵ التحفيزُ «نُفّذ» يمرّ بلا ٤٠٩ وبتاريخه",
+      [r5b.status, r5b.json?.code ?? null, it5b.map((r) => [r.code, r.done, r.day])], [200, null, [["electro", true, yesterday], ["laser", true, yesterday]]]);
+    const r5c = await run(OA, S[T1], { parts: ["devices"], items: items({ electro: { done: true }, laser: { done: true } }), planVersion: await execV(OA), date: today });
+    same("F.5c **وفي يوم التوقيع نفسِه** يبقى ٤٠٩ `device_forbidden_now` (الحدُّ شاملٌ ليوم المعاينة)", [r5c.status, r5c.json?.code], [409, DEVICE_FORBIDDEN_NOW_CODE]);
     await q(`INSERT INTO medical_exam_cancellations (exam_id, patient_id, branch_id, cancelled_by, cancelled_by_name, reason) VALUES ($1, $2, $3, $4, 'سليم', 'وُقّعت خطأً')`,
       [examA, PA, B1, SUP]);
     const r6 = await run(OA, S[T1], { parts: ["devices"], items: items({ electro: { done: true }, laser: { done: true } }), planVersion: await execV(OA), date: today });

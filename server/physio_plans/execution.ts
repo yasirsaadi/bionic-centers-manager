@@ -463,7 +463,7 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
   if (err) throw new PlanError(400, err);
   //  §4.hi (OQ-1 — قرارُ المالك «اعمل بتوصيتك»): **جهازٌ تمنعه معاينةٌ أحدث لا يُعلَّم «نُفّذ»** حتى يعدّل المعتمِدُ الخطّة — بالقاعدة نفسِها التي
   //  ترسم الشريطَ الأحمر (`forbiddenNowOf`) وتحت قفل الخطّة. «لم يُنفَّذ» بسببه مقبول، وبقيّةُ البنود تُسجَّل.
-  const banned = await (await import("../physio_agent/versions")).forbiddenNowOf(rowsOf(await tx.execute(sql`SELECT * FROM physio_plans WHERE id = ${plan.id}`))[0], tx);
+  const banned = await (await import("../physio_agent/versions")).forbiddenNowOf(rowsOf(await tx.execute(sql`SELECT * FROM physio_plans WHERE id = ${plan.id}`))[0], tx, { asOfDay: sessionDate ?? null });
   const bad = forbiddenDoneItems(p.items, (id) => myLines.find((l: any) => Number(l.deviceId) === id)?.code, banned);
   if (bad.length) {
     const list = banned.filter((f) => bad.some((i) => myLines.find((l: any) => Number(l.deviceId) === i.deviceId)?.code === f.deviceCode));

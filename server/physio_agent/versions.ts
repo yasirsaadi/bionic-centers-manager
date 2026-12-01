@@ -851,14 +851,18 @@ export async function sessionsPerVersion(planId: number): Promise<Map<number, nu
 
 /** **ما تمنعه المعاينةُ الآن في خطّةٍ نافذة** (§4.hb ٤.٨) — الشريطُ الأحمر لكلّ قارئ. */
 //  §4.hi (OQ-1) — **والتنفيذُ يقرؤه تحت قفل الخطّة** (`ex` معاملتُه): ما يمنعه هنا لا يُعلَّم «نُفّذ».
-export async function forbiddenNowOf(plan: Record<string, any>, ex: any = db): Promise<{ deviceCode: string; nameAr: string; reasonAr: string }[]> {
+export async function forbiddenNowOf(plan: Record<string, any>, ex: any = db, opts: { asOfDay?: string | null } = {}):
+  Promise<{ deviceCode: string; nameAr: string; reasonAr: string; examDay: string | null }[]> {
   if (!plan || plan.origin !== "opus" || plan.status !== "approved") return [];
   const examId = await newestV2ExamId(ex, Number(plan.patient_id));
+  //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **يومُ توقيع المعاينة المانعة** (بغداد): جلسةٌ بتاريخٍ قبله لم تكن تحت هذه المعاينة، فما نُفّذ فيها يُسجَّل «نُفّذ».
+  const examDay = examId ? (rows(await ex.execute(sql`SELECT to_char(signed_at AT TIME ZONE 'Asia/Baghdad', 'YYYY-MM-DD') AS d FROM medical_exams WHERE id = ${examId}`))[0]?.d ?? null) : null;
+  if (opts.asOfDay && examDay && opts.asOfDay < examDay) return [];
   const exam = examId ? await loadExam(ex, examId) : null;
   const current = await currentVersionTx(ex, plan);
   const forbidden = await forbiddenForPatientTx(ex, Number(plan.patient_id), exam, current?.snapshot ?? null);
   const codes = rows(await ex.execute(sql`SELECT d.code FROM physio_plan_devices l JOIN devices d ON d.id = l.device_id WHERE l.plan_id = ${plan.id}`)).map((r) => String(r.code));
-  return forbidden.filter((f) => codes.includes(f.deviceCode)).map((f) => ({ deviceCode: f.deviceCode, nameAr: f.nameAr, reasonAr: f.reasonAr }));
+  return forbidden.filter((f) => codes.includes(f.deviceCode)).map((f) => ({ deviceCode: f.deviceCode, nameAr: f.nameAr, reasonAr: f.reasonAr, examDay }));
 }
 
 export const _private = { reasonOf, writeVersionTx, proofOf, notifyVersionedTx };

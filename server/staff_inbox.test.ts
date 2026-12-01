@@ -243,6 +243,48 @@ async function main() {
     same("ي١. «قرأتُه» و«قراءة الكلّ» مستثناتان، وكتابةٌ أخرى تُشار",
       [isBroadcastWrite("POST", "/api/inbox/12/read"), isBroadcastWrite("POST", "/api/inbox/read-all"), isBroadcastWrite("POST", "/api/inbox/12/delete")],
       [false, false, true]);
+
+    // ══ ك. الإعلانُ على الجهاز (الفحصُ الشامل ٢٠٢٦-١٢-٠١) ══════════════════════════════════
+    console.log("\n── ك. الإعلانُ مرّةً بمفتاحٍ واحد، والتبويبُ المخفيّ لا يأخذه ──");
+    const { claimAnnouncement } = await import("../client/src/lib/inbox_announce");
+    //  تخزينٌ وهميّ في الذاكرة بشكل localStorage — والمفاتيحُ بترتيب إدخالها كالمتصفّح.
+    const fakeStore = (init: Record<string, string> = {}) => {
+      const m = new Map<string, string>(Object.entries(init));
+      return {
+        m,
+        getItem: (k: string) => (m.has(k) ? m.get(k)! : null),
+        setItem: (k: string, v: string) => { m.set(k, String(v)); },
+        removeItem: (k: string) => { m.delete(k); },
+        key: (i: number) => [...m.keys()][i] ?? null,
+        get length() { return m.size; },
+      };
+    };
+    const st1 = fakeStore();
+    same("ك١. أوّلُ مطالبةٍ تُعلن والثانيةُ للإشعار نفسِه لا تُعلن",
+      [claimAnnouncement(42, st1), claimAnnouncement(42, st1), claimAnnouncement(43, st1)], [true, false, true]);
+    same("ك٢. **مفتاحٌ واحد** «inbox-announced» لا مفتاحٌ لكلّ إشعار", [...st1.m.keys()], ["inbox-announced"]);
+    const st2 = fakeStore();
+    for (let i = 1; i <= 250; i++) claimAnnouncement(i, st2);
+    const kept = JSON.parse(st2.getItem("inbox-announced") || "[]") as number[];
+    same("ك٣. بعد ٢٥٠ إشعاراً يبقى آخرُ ٢٠٠ وحدها والمفتاحُ واحد",
+      [kept.length, kept[0], kept[kept.length - 1], st2.length], [200, 51, 250, 1]);
+    const st3 = fakeStore({ "inbox-announced:7": "1", "inbox-announced:9": "1", "theme": "dark" });
+    same("ك٤. المفاتيحُ القديمة تُمحى وتُحترم: ٧ و٩ أُعلنا قبلُ، و١٠ جديد",
+      [claimAnnouncement(10, st3), claimAnnouncement(7, st3), claimAnnouncement(9, st3), [...st3.m.keys()].sort(),
+       JSON.parse(st3.getItem("inbox-announced") || "[]")],
+      [true, false, false, ["inbox-announced", "theme"], [7, 9, 10]]);
+    const boom = () => { throw new Error("SecurityError"); };
+    const broken = { getItem: boom, setItem: boom, removeItem: boom, key: boom, get length(): number { throw new Error("SecurityError"); } };
+    same("ك٥. التخزينُ الذي يرمي خطأً ⟵ يُعلن (لا يُكتم إشعار)", [claimAnnouncement(1, broken as any), claimAnnouncement(1, broken as any)], [true, true]);
+    const { readFileSync } = await import("fs");
+    const bell = readFileSync(new URL("../client/src/components/InboxBell.tsx", import.meta.url), "utf8");
+    same("ك٦. «InboxBell»: المخفيُّ يُبقي الجديدَ معلَّقاً ويُعلنه عند الظهور، ولا مفتاحَ لكلّ إشعار بعد اليوم",
+      [/visibilityState\s*===\s*"hidden"\)\s*\{\s*pending\.current\s*=\s*fresh;\s*return;/.test(bell),
+       /addEventListener\("visibilitychange"/.test(bell),
+       /\[\s*\.\.\.pending\.current\s*,/.test(bell),
+       /from "@\/lib\/inbox_announce"/.test(bell),
+       bell.includes("inbox-announced:")],
+      [true, true, true, true, false]);
   } finally {
     await cleanup();
     await q(`DELETE FROM system_users WHERE id = ANY($1)`, [USERS]);

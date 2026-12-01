@@ -140,7 +140,20 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
   //
   //  والقاعدةُ في `payment_attribution` وحدها كي تُختبَر. **والعلاجُ الطبيعي
   //  لا يُمَسّ**: جلساتُه وأسعارُها منطقٌ حقيقيّ لا سؤالٌ زائد.
-  const attribution = paymentAttribution({ isPhysiotherapy, isAmputee, isMedicalSupport });
+  const { data: caseRows = [] } = useQuery<CaseMoneyRow[]>({
+    queryKey: ["/api/patients/:id", patientId, "cases"],
+    enabled: open,
+    queryFn: async () => {
+      const res = await fetch(`/api/patients/${patientId}/cases`, { credentials: "include" });
+      if (!res.ok) return [];
+      return res.json();
+    },
+  });
+  //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **قسمُ جهازٍ قائمٌ عليه دين يُسأل عنه ولو لم يحمل الملفُّ علَمَه**: مريضُ علاجٍ طبيعيّ وحده (علمُه وحده) له قسمُ أطرافٍ
+  //  أو مساند من أمر تصنيعٍ أو دفعةٍ موسومة — كانت النافذةُ تحصره في العلاج الطبيعيّ (السداد أو «إضافة خدمة») فلا يُسدَّد دينُ جهازه منها.
+  const owesOn = (t: string) => caseRows.some((c) => c.caseType === t && typeof c.remaining === "number" && caseRemaining(c.cost, c.paid) > 0);
+  const attribution = paymentAttribution({ isPhysiotherapy,
+    isAmputee: isAmputee || owesOn("prosthetic"), isMedicalSupport: isMedicalSupport || owesOn("medical_support") });
   //  حين يُسأل السؤالُ الحقيقي، جوابُ الموظّف يُحفَظ هنا.
   const [askedCase, setAskedCase] = useState<string>("");
   //  الحالةُ الفعّالة: المستنتَجةُ تلقائياً، أو التي أجاب بها.
@@ -155,15 +168,6 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
   //  ══ **«سداد من المتبقي»** (طلبُ المالك ٢٠٢٦-١١-٣٠، `shared/payment_settle.ts`) ══════════════════════════════════
   //  النافذةُ تقول المتبقي على كلّ قسم أوّلاً، ولمريض العلاج الطبيعيّ الذي عليه دين: المبلغُ يكتبه الموظّف ويُطرح منه
   //  بلا نوع جلسةٍ ولا عدد، ولا يتجاوز المتبقي (والخادمُ يعيد الفحص تحت القفل). و«شراء جلسات جديدة» يبقى كما كان.
-  const { data: caseRows = [] } = useQuery<CaseMoneyRow[]>({
-    queryKey: ["/api/patients/:id", patientId, "cases"],
-    enabled: open,
-    queryFn: async () => {
-      const res = await fetch(`/api/patients/${patientId}/cases`, { credentials: "include" });
-      if (!res.ok) return [];
-      return res.json();
-    },
-  });
   const moneyRows = caseRows.filter((c) => typeof c.remaining === "number");
   const physioCase = moneyRows.find((c) => c.caseType === "physiotherapy") ?? null;
   const physioRemaining = physioCase ? caseRemaining(physioCase.cost, physioCase.paid) : 0;
@@ -214,7 +218,8 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
   const canEnterZeroSessions = isAdmin || (branchSession as any)?.permissions?.canApproveDiscount === true;
   //  «إضافة خدمة جديدة» بصلاحية «إضافة مرضى» — بوّابةُ الخادم نفسُها (`/api/patients/:id/new-service`).
   const mayAddService = isAdmin || (branchSession as any)?.permissions?.canAddPatients === true;
-  const openBuySessions = () => { setOpen(false); setServiceOpen(true); };
+  //  يُغلق بمسحه كاملاً (المبلغُ والتاريخُ والأقساط) — كإغلاق النافذة باليد (الفحصُ الشامل ٢٠٢٦-١٢-٠١).
+  const openBuySessions = () => { handleOpenChange(false); setServiceOpen(true); };
   
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
