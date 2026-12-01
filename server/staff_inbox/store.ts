@@ -2,13 +2,16 @@
 // الكتابةُ الوحيدة إلى `staff_inbox` تسليمُ الصادر (`deliverInboxOnce` في `server/staff_telegram/dispatcher.ts`).
 import { sql } from "drizzle-orm";
 import { db } from "../db";
+import { inboxDisplay } from "@shared/web_push";
 import { STAFF_INBOX_PAGE, STAFF_INBOX_RETENTION_DAYS, safeInboxLink, staffInboxLabel, type StaffInboxItem, type StaffInboxPage } from "@shared/staff_inbox";
 
 const inWindow = sql`created_at > now() - make_interval(days => ${STAFF_INBOX_RETENTION_DAYS})`;
 
-function toItem(r: any): StaffInboxItem {
+function toItem(r: any, knownBranchNames: readonly string[]): StaffInboxItem {
+  const text = String(r.text ?? "");
+  const shown = inboxDisplay({ eventType: String(r.event_type), text, knownBranchNames });
   return {
-    id: Number(r.id), eventType: String(r.event_type), label: staffInboxLabel(String(r.event_type)), text: String(r.text ?? ""),
+    id: Number(r.id), eventType: String(r.event_type), label: staffInboxLabel(String(r.event_type)), text, title: shown.title, body: shown.body,
     linkPath: safeInboxLink(r.link_path),
     createdAt: new Date(r.created_at).toISOString(), readAt: r.read_at ? new Date(r.read_at).toISOString() : null,
   };
@@ -29,7 +32,8 @@ export async function listInbox(userId: number, before: number | null, limit = S
      ORDER BY id DESC
      LIMIT ${lim + 1}`);
   const rows = r.rows as any[];
-  return { items: rows.slice(0, lim).map(toItem), unread: await unreadCount(userId), hasMore: rows.length > lim };
+  const names = rows.length ? ((await db.execute(sql`SELECT name FROM branches`)).rows as any[]).map((b) => String(b.name)) : [];
+  return { items: rows.slice(0, lim).map((row) => toItem(row, names)), unread: await unreadCount(userId), hasMore: rows.length > lim };
 }
 
 /** ⟵ هل تغيّر شيء. صفُّ غيره لا يُمسّ (يُرجع `false` كأنّه غير موجود). */

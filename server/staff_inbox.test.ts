@@ -181,6 +181,15 @@ async function main() {
     same("د٦. وبلا جلسة ⟵ لا يصل", (await http("GET", "/api/inbox", null)).status >= 400, true);
     const all = await http("POST", "/api/inbox/read-all", S1);
     same("د٧. «قراءة الكلّ» لصندوقه وحده", [all.body.marked, (await http("GET", "/api/inbox", S1)).body.unread, (await inboxOf(ADMIN)).filter((r) => !r.read_at).length], [1, 0, 2]);
+    //  المالك ٢٠٢٦-١٢-٠١: «رجع يقول كلّ مبلغ يدخل ونحن اتّفقنا أن يقول الفرع» — القاعدةُ كانت في إشعار الهاتف وحده.
+    await q(`INSERT INTO staff_inbox (user_id, event_type, text, link_path) VALUES ($1,'payment_received','💰 دفعة 1,000 د.ع من سليمة — الأطراف الصناعية — فرع كربلاء','/patients/9'),
+             ($1,'payment_received','دفعةٌ بلا فرع','/patients/9')`, [ADMIN]);
+    const gb = (await http("GET", "/api/inbox", sess(ADMIN, "admin", 1, true))).body.items;
+    const pay = gb.find((i: any) => i.text.includes("سليمة")), bare = gb.find((i: any) => i.text === "دفعةٌ بلا فرع");
+    same("د٨ب. **رأسُ الإشعار داخل التطبيق اسمُ الفرع** وتحته ما حدث بلا « — فرع» المكرَّر (كإشعار الهاتف)، والنصُّ الخامُ واسمُ النوع باقيان — وبلا فرعٍ اسمُ النوع",
+      [pay?.title, pay?.body, pay?.text.endsWith("فرع كربلاء"), pay?.label === shared.staffInboxLabel("payment_received"), bare?.title === bare?.label, bare?.body],
+      ["فرع كربلاء", "💰 دفعة 1,000 د.ع من سليمة — الأطراف الصناعية", true, true, true, "دفعةٌ بلا فرع"]);
+    await q(`DELETE FROM staff_inbox WHERE user_id=$1 AND event_type='payment_received'`, [ADMIN]);
     for (let i = 0; i < 35; i++) {
       await q(`INSERT INTO staff_inbox (user_id, event_type, text) VALUES ($1,'returned_from_doctor',$2)`, [RECV2, `رقم ${i}`]);
     }

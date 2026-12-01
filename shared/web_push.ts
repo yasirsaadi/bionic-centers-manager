@@ -56,11 +56,11 @@ export function branchNameFromText(text: string, knownBranchNames: readonly stri
   return best;
 }
 
-/** حمولةُ الإشعار — قصيرةٌ (حدُّ خدمات الدفع ٤ كيلوبايت) ورابطٌ داخليّ وحده. */
-export function pushPayloadFor(item: {
-  id: number; eventType: string; text: string; linkPath: string | null;
-  branchName?: string | null; knownBranchNames?: readonly string[] | null;
-}): PushPayload {
+/**
+ * **رأسُ الإشعار اسمُ الفرع وتحته ما حدث** — قاعدةٌ واحدة لإشعار الهاتف ونافذة الإشعار داخل التطبيق وقائمة الجرس (المالك ٢٠٢٦-١١-٣٠،
+ * وذكّر ٢٠٢٦-١٢-٠١: «رجع يقول كلّ مبلغ يدخل» — كانت القاعدةُ في إشعار الهاتف وحده). وبلا فرعٍ يبقى اسمُ النوع والنصُّ كما هو.
+ */
+export function inboxDisplay(item: { eventType: string; text: string; branchName?: string | null; knownBranchNames?: readonly string[] | null }): { title: string; body: string } {
   const raw = item.text.replace(/\s+\n/g, "\n").trim();
   const name = (typeof item.branchName === "string" && item.branchName.trim()) ? item.branchName.trim() : branchNameFromText(raw, item.knownBranchNames);
   const branch = pushBranchTitle(name);
@@ -70,9 +70,18 @@ export function pushPayloadFor(item: {
     for (const m of [` — فرع ${name}`, ` — ${branch}`]) body = body.split(m).join("");
     body = body.replace(/\s+\n/g, "\n").trim() || raw;
   }
+  return { title: branch ?? staffInboxLabel(item.eventType), body };
+}
+
+/** حمولةُ الإشعار — قصيرةٌ (حدُّ خدمات الدفع ٤ كيلوبايت) ورابطٌ داخليّ وحده. */
+export function pushPayloadFor(item: {
+  id: number; eventType: string; text: string; linkPath: string | null;
+  branchName?: string | null; knownBranchNames?: readonly string[] | null;
+}): PushPayload {
+  const { title, body } = inboxDisplay(item);
   return {
     id: item.id,
-    title: branch ?? staffInboxLabel(item.eventType),
+    title,
     body: body.length > 300 ? `${body.slice(0, 297)}…` : body,
     url: safeInboxLink(item.linkPath) ?? "/",
   };
