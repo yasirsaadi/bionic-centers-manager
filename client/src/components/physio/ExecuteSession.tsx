@@ -16,7 +16,7 @@ import { apiRequest, invalidatePatientData } from "@/lib/queryClient";
 import { ADJUNCT_OFF_TURN_NOTE, DRY_NEEDLING_DEVICE_CODE } from "@shared/physio_protocols";
 import { checkVisitDate, baghdadTodayYmd, mayBackdateVisits } from "@shared/visit_date";
 import { isScheduled, scheduleOffNote, scheduleState, SHOCKWAVE_CENTRE_RULE_AR } from "@shared/physio_device_settings";
-import { EXERCISE_DEVICE_CODE, heatOffOnShockwaveDay, phaseForSession, sessionAdjuncts, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE } from "@shared/physio_plans";
+import { AFTER_BLOCK_NOTE, afterBlockOffDevices, isAfterBlock, shockwaveRemaining, EXERCISE_DEVICE_CODE, heatOffOnShockwaveDay, phaseForSession, sessionAdjuncts, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE } from "@shared/physio_plans";
 import { PART_LABELS, partOfDeviceCode, type PlanPart } from "@shared/physio_plan_assignment";
 import { dayAr, timeAr, useAssignmentRefresh, type AssignmentView } from "@/components/physio/OpusAssignment";
 import { PartVersionNotices, type PartNoticeView } from "@/components/physio/PartVersionNotice";
@@ -36,6 +36,8 @@ interface PlanLite {
   id: number; patientId: number; titleAr: string; titleEn?: string | null; devices: PlanDevice[]; patient?: { name: string; code: string | null } | null;
   /** دورُ المساعد في هذه الجلسة (ترحيل ١٢٢) — يحسبه الخادمُ بالقاعدة نفسِها التي يحكم بها الحفظ. */
   rotation?: { sessionsSoFar: number; turnDeviceId: number | null };
+  /** §4.hr — عددُ جلسات الخطّة: بعد بلوغه وبقاءِ موجاتٍ صادمة لم يكتمل عددُها، غيرُ الدوريّ «ليس دورَه» (`afterBlockOffDevices`). */
+  totalSessions?: number | null;
   /** §4.dn — أيّامُ تنفيذ كلّ بندٍ دوريّ؛ منها يُحسب هل حان موعدُه بتاريخ الجلسة — بالقاعدة نفسِها التي يحكم بها الحفظ. */
   scheduleHistory?: Record<number, string[]>;
   /** §4.hr — أيّامُ الموجات الصادمة للمريض في أيّ خطّة: يومٌ منها لا تُعلَّم فيه الأجهزةُ الحرارية (والخادمُ يردّها ٤٠٠ `heat_on_shockwave_day`). */
@@ -134,6 +136,11 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
     ? sessionAdjuncts(d.devices.map((x, i) => ({ ...x, displayOrder: i })), openSession.sessionsBefore).turnDeviceId
     : d.rotation?.turnDeviceId ?? null;
   const sessionsBeforeThis = openSession ? openSession.sessionsBefore : (q.data?.rotation?.sessionsSoFar ?? 0);
+  //  §4.hr — **بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها** (جوابُ سليم الأوّل «أ») — بالقاعدة نفسِها التي يحكم بها الحفظ.
+  const remainingFor = (d: PlanLite, day: string): boolean =>
+    shockwaveRemaining(d.devices, (x) => scheduleState(x, (d.scheduleHistory?.[x.deviceId] ?? []).filter((y) => y <= day), day)).remaining;
+  const afterBlockFor = (d: PlanLite, day: string): Set<number> =>
+    new Set(afterBlockOffDevices(d.devices, sessionsBeforeThis, d.totalSessions, remainingFor(d, day)));
   const phaseAt = (pos: number | null) => (q.data?.phases ?? []).find((p) => p.position === pos) ?? null;
   const showPhase = (pos: number | null) => {
     setPhasePos(pos);
@@ -145,11 +152,12 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
     //  **المساعدُ يتناوب** (ترحيل ١٢٢، §4.cx): الأساسيُّ مُعلَّمٌ «نُفّذ»، والمساعدُ الذي دورُه هذه الجلسة كذلك، والباقي «ليس دورَه» بلا سببٍ يُطلب.
     const turn = turnFor(q.data);
     const today = openSessionDate(q.data) ?? baghdadTodayYmd();
+    const after = afterBlockFor(q.data, today);
     setLines(q.data.devices.map((d) => {
       //  §4.dn — البندُ الدوريّ مُعلَّمٌ «نُفّذ» حين يحين موعدُه وحده.
       const offTurn = isScheduled(d)
         ? !scheduleState(d, (q.data!.scheduleHistory?.[d.deviceId] ?? []).filter((x) => x <= today), today).due
-        : d.centreUse === "adjunct" && d.deviceId !== turn;
+        : after.has(d.deviceId) || (d.centreUse === "adjunct" && d.deviceId !== turn);
       const banned = forbiddenOf(d);
       return { deviceId: d.deviceId, done: !banned && !offTurn && (d.code !== DRY_NEEDLING_DEVICE_CODE || canNeedle),
         minutes: d.minutes == null ? "" : String(d.minutes), note: banned ? deviceForbiddenNote(banned.reasonAr) : "" };
@@ -157,7 +165,9 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
     setNote(""); setDate(openSessionDate(q.data) ?? baghdadTodayYmd()); setOtherDay(false);
     setPhaseManual(false);
     setShownVersion(q.data.origin === "opus" ? q.data.executionVersion ?? null : null);
-  }, [q.data?.id, planId, reloadKey, openSession?.id ?? 0, (q.data?.forbiddenNow ?? []).map((f) => f.deviceCode).join(",")]);
+  }, [q.data?.id, planId, reloadKey, openSession?.id ?? 0, (q.data?.forbiddenNow ?? []).map((f) => f.deviceCode).join(","),
+    //  §4.hr — حالُ «بعد اكتمال الجلسات» تتبدّل بعدد الجلسات وتاريخ الموجات (مراجعةٌ مستقلّة: بيانات الخطّة المخزَّنة ثمّ الأحدث).
+    q.data ? Array.from(afterBlockFor(q.data, openSessionDate(q.data) ?? baghdadTodayYmd())).join(",") : ""]);
   //  **مرحلةُ رقم هذه الجلسة** — تُعاد حين يتحدّث عددُ الجلسات (خطّةٌ مخزَّنة ثمّ أحدث، أو جلسةٌ سجّلها زميل) ما لم يخترها المعالج.
   const sessionsSoFar = sessionsBeforeThis;
   const phasesKey = (q.data?.phases ?? []).map((p) => `${p.position}:${p.sessionFrom ?? ""}-${p.sessionTo ?? ""}:${p.exercises.map((x) => x.exerciseId).join(".")}`).join("|");
@@ -169,7 +179,11 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   const setEx = (i: number, patch: Partial<ExLine>) => setExLines((p) => p.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   //  بندُ «تمارين» نفسُه لم يُنفَّذ (أو ليس دورَه) ⟵ لا تُسجَّل تمارينُه: سببُه في البند، ولا يُعدّ كلُّ تمرينٍ اختلافاً (ملاحظةُ المراجعة على #622).
   const exerciseDeviceIdx = (q.data?.devices ?? []).findIndex((d) => d.code === EXERCISE_DEVICE_CODE);
-  const exerciseDeviceOff = exerciseDeviceIdx >= 0 && Boolean(lines[exerciseDeviceIdx]) && !lines[exerciseDeviceIdx].done && recordsExercises;
+  const afterBlock = q.data ? afterBlockFor(q.data, date) : new Set<number>();
+  const inAfterBlock = Boolean(q.data) && isAfterBlock(sessionsBeforeThis, q.data!.totalSessions, remainingFor(q.data!, date));
+  //  §4.hr — بعد اكتمال جلسات الخطّة تمارينُ المرحلة «ليست دورَها» ولو لم يكن في الخطّة بندُ «تمارين» (مراجعةٌ مستقلّة) — فلا تُرسَل.
+  const exerciseDeviceOff = (exerciseDeviceIdx >= 0 && Boolean(lines[exerciseDeviceIdx]) && !lines[exerciseDeviceIdx].done && recordsExercises)
+    || (inAfterBlock && exerciseDeviceIdx < 0 && recordsExercises);
   //  والبندُ «نُفّذ» وتمارينُه كلُّها «لم يُنفَّذ» تناقض — يُطلب إزالةُ علامة البند (والخادمُ يردّه).
   const allExercisesSkipped = recordsExercises && exerciseDeviceIdx >= 0 && !exerciseDeviceOff && exLines.length > 0 && exLines.every((x) => !x.done);
   const exercisesBody = () => exLines.map((x) => ({ exerciseId: x.exerciseId, done: x.done, note: x.note.trim() || null }));
@@ -230,6 +244,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
     const d = q.data?.devices.find((x) => x.deviceId === deviceId);
     if (!d) return false;
     if (heatOff.has(deviceId)) return true;
+    if (afterBlock.has(deviceId)) return true;
     if (isScheduled(d)) return !stateOf(d).due;
     return d.centreUse === "adjunct" && deviceId !== turnId;
   };
@@ -316,6 +331,11 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
                 ))}
               </div>
             )}
+            {inAfterBlock && (
+              <div className="rounded-md border border-sky-300 bg-sky-50 p-2 text-xs text-sky-950" data-testid="exec-after-block">
+                اكتملت جلساتُ الخطّة ({q.data.totalSessions}) — هذه زيارةٌ للموجات الصادمة الباقية حتى يكتمل عددُها. بقيّةُ البنود «ليس دورَها» بلا سبب.
+              </div>
+            )}
             <p className="text-[11px] text-muted-foreground">علّم ما نُفّذ وعدّل دقائقه إن اختلفت، واكتب سببَ ما لم يُنفَّذ. لا يُضاف جهازٌ ولا يُحذف بند — التعديلُ {asg ? "للمسؤول أو المشرف العام" : "للأخصائيّ"}.</p>
             {q.data.devices.map((d, i) => {
               const l = lines[i];
@@ -359,7 +379,10 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
                       </p>
                     );
                   })()}
-                  {d.centreUse === "adjunct" && !isScheduled(d) && (
+                  {afterBlock.has(d.deviceId) && !heatOff.has(d.deviceId) && (
+                    <p className="text-[11px] text-sky-900 font-medium m-0" data-testid={`exec-after-block-${d.deviceId}`}>{AFTER_BLOCK_NOTE} — لا يُطلب سبب (يُنفَّذ إن أردت).</p>
+                  )}
+                  {d.centreUse === "adjunct" && !isScheduled(d) && !afterBlock.has(d.deviceId) && (
                     <p className={`text-[11px] ${d.deviceId === turnId ? "text-violet-800 font-medium" : "text-muted-foreground"}`} data-testid={`exec-turn-${d.deviceId}`}>
                       {d.deviceId === turnId ? "مساعد — دورُه هذه الجلسة" : `${ADJUNCT_OFF_TURN_NOTE} (يُنفَّذ إن أردت)`}
                     </p>
@@ -395,7 +418,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
                     ))}
                   </select>
                   <span className="text-[11px] font-normal text-muted-foreground">
-                    {exerciseDeviceOff ? "بندُ «تمارين» لم يُنفَّذ — لا تُسجَّل تمارينُه، وسببُه في البند" : `${arDigits(exLines.filter((x) => x.done).length)} من ${arDigits(exLines.length)} نُفّذ`}
+                    {exerciseDeviceOff ? (inAfterBlock ? `${AFTER_BLOCK_NOTE} — لا تُسجَّل التمارين` : "بندُ «تمارين» لم يُنفَّذ — لا تُسجَّل تمارينُه، وسببُه في البند") : `${arDigits(exLines.filter((x) => x.done).length)} من ${arDigits(exLines.length)} نُفّذ`}
                   </span>
                 </div>
                 {!phase?.exercises.length && <p className="text-[11px] text-muted-foreground">لا تمارينَ في هذه المرحلة.</p>}

@@ -14,7 +14,7 @@ import { createServer } from "http";
 import { pool, db } from "./db";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
-import { executionItemsError } from "@shared/physio_plans";
+import { AFTER_BLOCK_NOTE, executionItemsError } from "@shared/physio_plans";
 import {
   canClosePlan, canCloseOpusPlans, partOfDeviceCode, partVerdict, requiredParts, substitutionInputError, SUBSTITUTION_MAX_DAYS, type SubstitutionLite,
 } from "@shared/physio_plan_assignment";
@@ -750,6 +750,42 @@ async function main() {
     const lst = (await call("GET", `/api/patients/${PU}/physio-plans`, S[SUP])).json?.plans ?? [];
     same("R.12 **قائمةُ خطط المريض للمعتمِد**: «بانتظار الإسناد» للتي لم تُسنَد وحدها", [lst.find((p: any) => p.id === PL9)?.awaitingAssignment, lst.find((p: any) => p.id === PL10)?.awaitingAssignment],
       [true, false]);
+
+    console.log("\n── §4.hr — بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها ──");
+    //  جوابُ سليم الأوّل «أ»: خطّةٌ بجلسةٍ واحدة اكتملت والموجاتُ ٣ مرّات كلَّ ٥ أيّام نُفّذت مرّة ⟵ المعتمِدُ يسجّل الموجاتِ وحدها بلا سببٍ للتمرين.
+    const PAB = await mkPlan(await mkPatient("بعد اكتمال الجلسات"), "موجات بعد الكتلة", ["shockwaves", "exercise"]);
+    await q(`UPDATE physio_plans SET total_sessions = 1 WHERE id = $1`, [PAB]);
+    await q(`UPDATE physio_plan_devices SET every_days = 5, times = 6 WHERE plan_id = $1 AND device_id = $2`, [PAB, dev.shockwaves]);
+    const vAB = await execV(PAB);
+    const s0 = (await q(`INSERT INTO physio_plan_sessions (plan_id, patient_id, branch_id, session_date, shift, executed_by, executed_by_name, plan_version)
+        SELECT id, patient_id, branch_id, $2::date, 'morning', $3, 'سليم', $4 FROM physio_plans WHERE id = $1 RETURNING id`, [PAB, dayOff(-6), SUP, vAB]))[0].id;
+    await q(`INSERT INTO physio_plan_session_items (session_id, device_id, done, minutes) VALUES ($1, $2, true, 15), ($1, $3, true, 15)`, [s0, dev.shockwaves, dev.exercise]);
+    await assign(PAB, S[SUP], { devices: T1, exercises: T4 });
+    const ab = await run(PAB, S[T1], { parts: ["devices"], items: items({ shockwaves: { done: true } }), planVersion: vAB });
+    const abReq = (await q(`SELECT parts_required FROM physio_plan_sessions WHERE id = $1`, [ab.json?.id]))[0]?.parts_required;
+    const abMissing = (await call("GET", `/api/physio/plans/${PAB}/sessions`, S[SUP])).json?.sessions?.find((x: any) => x.id === ab.json?.id)?.missingParts;
+    //  والمعتمِدُ يسجّل الجزأين: التمرينُ «ليس دورَه» بملاحظته بلا سبب.
+    const abAll = await run(PAB, S[SUP], { items: items({ shockwaves: { done: true }, exercise: { done: false } }), planVersion: vAB, date: dayOff(-1) });
+    const abEx = (await q(`SELECT i.done, i.off_turn, i.note FROM physio_plan_session_items i WHERE i.session_id = $1 AND i.device_id = $2`, [abAll.json?.id, dev.exercise]))[0];
+    same("AB.1 **خطّةُ Bionic AI بعد اكتمال جلساتها وبقاء موجات**: حاملُ الأجهزة يسجّل الموجاتِ وحدها والجلسةُ تامّةٌ بجزئه، والتمرينُ عند المعتمِد «ليس دورَه» بملاحظته بلا سبب",
+      [ab.status, abReq, abMissing, abAll.status, abEx?.done, abEx?.off_turn, abEx?.note], [200, ["devices"], [], 200, false, true, AFTER_BLOCK_NOTE]);
+    const todayAB = (await call("GET", `/api/physio/today`, S[SUP])).json?.plans?.find((x: any) => x.planId === PAB);
+    same("AB.2 **«جلسات اليوم»: زيارةُ الموجات تامّة** — جزءُ التمارين لا تطلبه الجلسةُ فلا يُبقيها «لم تُنفَّذ»", todayAB?.doneToday, true);
+    //  الموجاتُ نُفّذت اليوم فلم يحن موعدُها — حاملُ التمارين يسجّل تمارينَه ⟵ الجلسةُ تطلب جزءَه وحده (لا تُنتظر موجاتٌ لم يحن موعدُها).
+    const ab3 = await run(PAB, S[SUP], { parts: ["exercises"], items: items({ exercise: { done: true } }), exercises: exs([EX[2]]), planVersion: vAB });
+    const ab3Req = (await q(`SELECT parts_required FROM physio_plan_sessions WHERE id = $1`, [ab3.json?.id]))[0]?.parts_required;
+    const ab3Missing = (await call("GET", `/api/physio/plans/${PAB}/sessions`, S[SUP])).json?.sessions?.find((x: any) => x.id === ab3.json?.id)?.missingParts;
+    same("AB.3 **وجلسةٌ يفتحها حاملُ التمارين والموجاتُ لم يحن موعدُها** تطلب جزءَه وحده — لا تبقى معلّقة", [ab3.status, ab3Req, ab3Missing], [200, ["exercises"], []]);
+    //  خطّةٌ بتمارين مراحل بلا بند «تمارين»: بعد اكتمال الجلسات تُسجَّل الموجاتُ بلا تمارين (كان ٤٠٠ `exercises_required`).
+    const PAB2 = await mkPlan(await mkPatient("بلا بند تمارين"), "موجات وحدها", ["shockwaves"]);
+    await q(`UPDATE physio_plans SET total_sessions = 1 WHERE id = $1`, [PAB2]);
+    await q(`UPDATE physio_plan_devices SET every_days = 5, times = 3 WHERE plan_id = $1`, [PAB2]);
+    const vAB2 = await execV(PAB2);
+    const s02 = (await q(`INSERT INTO physio_plan_sessions (plan_id, patient_id, branch_id, session_date, shift, executed_by, executed_by_name, plan_version)
+        SELECT id, patient_id, branch_id, $2::date, 'morning', $3, 'سليم', $4 FROM physio_plans WHERE id = $1 RETURNING id`, [PAB2, dayOff(-6), SUP, vAB2]))[0].id;
+    await q(`INSERT INTO physio_plan_session_items (session_id, device_id, done, minutes) VALUES ($1, $2, true, 15)`, [s02, dev.shockwaves]);
+    const ab4 = await run(PAB2, S[SUP], { items: items({ shockwaves: { done: true } }), planVersion: vAB2 });
+    same("AB.4 **خطّةٌ بتمارين مراحل بلا بند «تمارين»** — بعد اكتمال الجلسات تُسجَّل الموجاتُ بلا تمارين", [ab4.status, ab4.json?.code ?? null], [200, null]);
 
     console.log("\n── ز. الحذفُ والدمج ──");
     //  مريضٌ كامل: خطّةٌ مُسنَدة وبدائلُ بكلّ حال وجلسةٌ بجزأين بيد بديل وجلسةٌ ملغاة.

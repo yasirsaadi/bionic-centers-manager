@@ -139,6 +139,43 @@ export function executionItemsError(p: {
   return null;
 }
 
+// ══ «بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها» (جوابُ سليم ٢٠٢٦-١٢-٠١ على السؤال الأوّل: «أ» — §4.hr) ══════════════════
+//
+// الشعاعيّ عشرُ جلساتٍ كلَّ ٥–١٠ أيّام لا تتّسع في كتلةٍ من ٢٤ × ٦ (نحو أربعة أسابيع). فما بقي منها **يُكمَل بعد انتهاء جلسات الخطّة بزياراتٍ
+// للموجات وحدها** حتى يكتمل عددُها. فإذا بلغ عددُ جلسات الخطّة المسجَّلة عددَها الكلّيّ (`total_sessions`) وبقيت موجاتٌ صادمة دوريةٌ بعددٍ لم يكتمل (`shockwaveRemaining`):
+// **كلُّ بندٍ غيرِ دوريّ «ليس دورَه»** بلا سببٍ يُطلب (كالمساعد الذي ليس دورَه) — ويُعلَّم «نُفّذ» إن نُفّذ فعلاً. والدوريُّ يُطلب حين يحين موعدُه كما كان.
+
+export const AFTER_BLOCK_NOTE = "اكتملت جلساتُ الخطّة — زيارةُ الموجات الصادمة الباقية";
+
+/**
+ * **هل بقيت موجاتٌ صادمة** تُكمَل بعد اكتمال جلسات الخطّة — بنودُ الموجات الدورية **ذاتُ العدد المحدود** وحدها (مراجعةٌ مستقلّة):
+ * بندٌ دوريٌّ آخر (الإبرُ والليزرُ الدوريّان) لا يفتح هذه الحال، وبندٌ بلا عدد (`times` فارغ) لا يكتمل أبداً فلا يُبقيها إلى الأبد.
+ * `stateOf` ⟵ حالُ البند بتاريخ الجلسة (`scheduleState`).
+ */
+export function shockwaveRemaining<L extends { code?: string | null; everyDays?: number | null; times?: number | null }>(
+  lines: readonly L[], stateOf: (l: L) => { complete: boolean; due: boolean },
+): { remaining: boolean; dueNow: L[] } {
+  const sw = lines.filter((l) => l.code === SHOCKWAVE_DEVICE_CODE && isScheduled(l) && l.times != null && Number(l.times) > 0);
+  const open = sw.filter((l) => !stateOf(l).complete);
+  return { remaining: open.length > 0, dueNow: open.filter((l) => stateOf(l).due) };
+}
+
+/**
+ * **البنودُ غيرُ الدورية التي ليست دورَها بعد اكتمال جلسات الخطّة** ⟵ معرّفاتُ أجهزتها، أو `[]` قبل اكتمالها أو حين لا يبقى بندٌ دوريّ.
+ * `sessionsBefore`: جلساتُ الخطّة غيرُ الملغاة قبل هذه. `scheduledRemaining`: بندٌ دوريّ لم يكتمل عددُه (`scheduleState(...).complete === false`).
+ */
+export function afterBlockOffDevices(
+  lines: readonly { deviceId: number | string; everyDays?: number | null; times?: number | null }[],
+  sessionsBefore: number, totalSessions: number | null | undefined, scheduledRemaining: boolean,
+): number[] {
+  if (!isAfterBlock(sessionsBefore, totalSessions, scheduledRemaining)) return [];
+  return lines.filter((l) => !isScheduled(l)).map((l) => Number(l.deviceId));
+}
+
+/** **حالُ «بعد اكتمال الجلسات»** نفسُها — ولو لم يكن في الخطّة بندٌ غيرُ دوريّ (خطّةُ موجاتٍ بتمارين مراحل وحدها). */
+export const isAfterBlock = (sessionsBefore: number, totalSessions: number | null | undefined, scheduledRemaining: boolean): boolean =>
+  totalSessions != null && Number(totalSessions) > 0 && sessionsBefore >= Number(totalSessions) && scheduledRemaining;
+
 // ══ «يومُ الموجات الصادمة لا يُعطى أيُّ جهازٍ حراريّ» (قرارُ سليم ٢٠٢٦-١٢-٠١، الخيارُ أ — §4.hr) ═══════════════════════════════
 //
 // الجهازُ الحراريّ: التيكار والكمادات الحارة والشمع والأشعة تحت الحمراء — قائمةُ «لا يستطيع أن يقول حارّ» نفسُها في المعاينة.
