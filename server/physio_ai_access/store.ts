@@ -5,7 +5,8 @@
 //    لا منحةٌ دائمة: لا يفتح مسوّدةً أخرى ولا مريضاً آخر. واعتمادُ المسوّدة يتبعها إلى معاينتها حين تُوقَّع (`signed_exam_id`).
 //  • **والخادمُ يحكم في كلّ بابٍ يضع وظيفةً لـ Bionic AI أو يستأنفها** (`aiUseDenialTx` في معاملة الوضع بعد قفل المريض، والهدفُ من الصفّ المقفول
 //    لا من جسم الطلب) — ومَن لا يحقّ له ⟵ ٤٠٣ `ai_approval_required` بنصٍّ عربيّ. وإخفاءُ الزرّ في الشاشة ليس أماناً.
-//  • القرارُ للمسؤول العام وحده (`isAdmin`) — لا سليم ولا المشرفون. والمعلَّقُ يسقط (`lapsed`) حين يموت هدفُه: تجاهلُ المسوّدة، أو توقيعُها بلا
+//  • القرارُ للمسؤول العام **وللمشرف العام** (`approver` — `canApproveProtocols`، قرارُ المالك ٢٠٢٦-١٢-٠١ بجواب سليم «سليم يعتمد أيضاً»)،
+//    ولا يقرّر أحدٌ طلبَه هو إلّا المسؤول. والحدُّ الشهريّ لتكلفة Bionic AI باقٍ كما هو. والمعلَّقُ يسقط (`lapsed`) حين يموت هدفُه: تجاهلُ المسوّدة، أو توقيعُها بلا
 //    Bionic AI، أو السلّة، أو الدمج، أو إلغاءُ المعاينة (`lapsePendingAiAccessTx`).
 //  ترتيبُ الأقفال: القفلُ الاستشاريّ للمريض (`lockPatientAgent`) ⟵ صفُّ المسوّدة ⟵ صفُّ الطلب.
 import { sql } from "drizzle-orm";
@@ -24,7 +25,11 @@ const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string
 
 export type AiUseVerdict = "direct" | "approved" | "needs_approval" | "pending" | "rejected";
 export interface AiTarget { patientId: number; draftId?: number | null; examId?: number | null }
-export interface AiAccessActor { userId: number | null; name: string | null; isAdmin: boolean; ip?: string | null; userAgent?: string | null }
+export interface AiAccessActor { userId: number | null; name: string | null; isAdmin: boolean;
+  /** يعتمد طلباتِ Bionic AI: المسؤولُ أو المشرفُ العام (`canApproveProtocols`) — §4.hf التكملة ٢. */
+  approver?: boolean; ip?: string | null; userAgent?: string | null }
+/** مَن يقرّر طلبَ استعمال Bionic AI ويرى قائمتَه — المسؤولُ العام والمشرفُ العام (قرارُ المالك ٢٠٢٦-١٢-٠١). */
+export const AI_ACCESS_DECIDERS_TEXT = "المسؤول أو المشرف العام";
 export interface AccessRequest {
   id: number; patientId: number; draftId: number | null; examId: number | null; branchId: number | null; requestedBy: number; requestedByName: string;
   requestedAt: Date; note: string | null; status: "pending" | "approved" | "rejected" | "withdrawn" | "lapsed"; decidedBy: number | null;
@@ -53,8 +58,8 @@ export function aiDirect(session: any): boolean {
 }
 
 export const AI_APPROVAL_TEXTS: Record<"needs_approval" | "pending" | "rejected", string> = {
-  needs_approval: "استعمالُ Bionic AI لهذه المعاينة يحتاج اعتمادَ المسؤول — اضغط «اطلب الاعتماد»",
-  pending: "طلبُك لاستعمال Bionic AI بانتظار اعتماد المسؤول",
+  needs_approval: "استعمالُ Bionic AI لهذه المعاينة يحتاج اعتمادَ المسؤول أو المشرف العام — اضغط «اطلب الاعتماد»",
+  pending: "طلبُك لاستعمال Bionic AI بانتظار اعتماد المسؤول أو المشرف العام",
   rejected: "رُفض طلبُ استعمال Bionic AI لهذه المعاينة — يمكنك أن تطلب ثانيةً",
 };
 export const SUGGEST_DIRECT_ONLY_TEXT = "«اقترح خطّة» يستعمل Bionic AI — للمسؤول ومَن فُعِّل له «استخدام Bionic AI بلا اعتماد»";
@@ -261,7 +266,7 @@ export async function withdrawRequest(id: number, actor: AiAccessActor): Promise
  * والقرارُ يصل طالبَه في تلغرام وفي التطبيق.
  */
 export async function decideRequest(id: number, body: { decision?: unknown; note?: unknown }, actor: AiAccessActor): Promise<AccessRequest> {
-  if (!actor.isAdmin) throw new AiAccessError(403, "يعتمد طلبَ استعمال Bionic AI المسؤولُ العام وحده", "ai_access_admin_only");
+  if (!actor.isAdmin && !actor.approver) throw new AiAccessError(403, "يعتمد طلبَ استعمال Bionic AI المسؤولُ العام أو المشرفُ العام", "ai_access_admin_only");
   const decision = body?.decision === "approve" ? "approved" : body?.decision === "reject" ? "rejected" : null;
   if (!decision) throw new AiAccessError(400, "القرارُ «اعتماد» أو «رفض»", "ai_access_decision_invalid");
   const note = cleanNote(body?.note);
@@ -272,6 +277,10 @@ export async function decideRequest(id: number, body: { decision?: unknown; note
     await lockPatientAgent(tx, Number(pre.patient_id));
     const cur = requestOf(rows(await tx.execute(sql`SELECT * FROM physio_ai_access_requests WHERE id = ${id} FOR UPDATE`))[0]);
     if (cur.status !== "pending") throw new AiAccessError(409, "الطلبُ ليس معلَّقاً", "ai_access_not_pending", { status: cur.status });
+    //  لا يقرّر المشرفُ طلبَه هو — يقرّره المسؤولُ (أو يُشعل له المسؤولُ «استخدام Bionic AI بلا اعتماد»).
+    if (!actor.isAdmin && actor.userId != null && cur.requestedBy === actor.userId) {
+      throw new AiAccessError(403, "لا تعتمد طلبَك أنت — يعتمده المسؤولُ العام", "ai_access_self_decide");
+    }
     const dead = await targetDeadReason(tx, cur);
     if (dead) {
       await tx.execute(sql`UPDATE physio_ai_access_requests SET status = 'lapsed', lapse_reason = ${dead} WHERE id = ${id}`);
@@ -282,7 +291,7 @@ export async function decideRequest(id: number, body: { decision?: unknown; note
     const up = requestOf(rows(await tx.execute(sql`UPDATE physio_ai_access_requests SET status = ${decision}, decided_by = ${actor.userId},
         decided_by_name = ${actor.name}, decided_at = now(), decision_note = ${note} WHERE id = ${id} RETURNING *`))[0]);
     await audit(tx, id, decision === "approved" ? "approve" : "reject", actor, cur.branchId, { status: decision, decisionNote: note },
-      `${decision === "approved" ? "اعتمد" : "رفض"} المسؤولُ طلبَ ${cur.requestedByName} لاستعمال Bionic AI${note ? `: ${note}` : ""}`);
+      `${decision === "approved" ? "اعتمد" : "رفض"} ${actor.isAdmin ? "المسؤولُ" : "المشرفُ العام"} طلبَ ${cur.requestedByName} لاستعمال Bionic AI${note ? `: ${note}` : ""}`);
     const label = await patientLabel(tx, cur.patientId, cur.branchId);
     await enqueueStaffEvent(tx, {
       event: "physio_ai_access_decided", targetUserIds: [cur.requestedBy], excludeUserId: actor.userId,
@@ -339,13 +348,15 @@ export async function lapseStaleExamRequestsTx(tx: any, patientId: number, newes
 }
 
 /** **طلباتُ «اعتمادات العلاج الطبيعي»** للمسؤول — المعلَّقةُ أو المقرَّرة، بالمريض وملفّه وفرعه وطالبه وملاحظته. */
-export async function listRequests(view: "pending" | "decided"): Promise<Record<string, unknown>[]> {
+export async function listRequests(view: "pending" | "decided", viewerId: number | null = null): Promise<Record<string, unknown>[]> {
   const list = rows(await db.execute(sql`SELECT r.*, p.name AS patient_name, p.patient_code, b.name AS branch_name
       FROM physio_ai_access_requests r JOIN patients p ON p.id = r.patient_id LEFT JOIN branches b ON b.id = r.branch_id
      WHERE ${view === "pending" ? sql`r.status = 'pending' AND p.deleted_at IS NULL` : sql`r.status IN ('approved','rejected')`}
      ORDER BY ${view === "pending" ? sql`r.requested_at ASC, r.id ASC` : sql`r.decided_at DESC NULLS LAST, r.id DESC`} LIMIT 200`));
   return list.map((r) => ({ ...requestView(requestOf(r)), patientId: Number(r.patient_id), patientName: r.patient_name ?? null,
-    patientCode: r.patient_code ?? null, branchId: r.branch_id == null ? null : Number(r.branch_id), branchName: r.branch_name ?? null }));
+    patientCode: r.patient_code ?? null, branchId: r.branch_id == null ? null : Number(r.branch_id), branchName: r.branch_name ?? null,
+    //  طلبُ السائل نفسِه — المشرفُ لا يقرّره (`ai_access_self_decide`)، فتُخفى أزرارُه.
+    mine: viewerId != null && Number(r.requested_by) === viewerId }));
 }
 export async function pendingRequestCount(): Promise<number> {
   return Number(rows(await db.execute(sql`SELECT count(*)::int AS n FROM physio_ai_access_requests r JOIN patients p ON p.id = r.patient_id

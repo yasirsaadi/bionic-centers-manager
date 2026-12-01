@@ -3,8 +3,8 @@
 //   GET  /api/physio/ai-access?draftId=|examId=          — حكمُ السائل على هذا الهدف (`direct` · `approved` · `pending` · `rejected` · `needs_approval`) وطلبُه
 //   POST /api/physio/ai-access/requests {draftId|examId, note?} — «اطلب الاعتماد» ⟵ ٢٠١
 //   POST /api/physio/ai-access/requests/:id/withdraw     — «سحب الطلب» (طالبُه أو المسؤول)
-//   POST /api/physio/ai-access/requests/:id/decide {decision, note?} — قرارُ **المسؤول العام وحده**
-//   GET  /api/physio/ai-access/requests?view=pending|decided — قائمةُ «اعتمادات العلاج الطبيعي» (للمسؤول وحده)
+//   POST /api/physio/ai-access/requests/:id/decide {decision, note?} — قرارُ **المسؤول العام أو المشرف العام** (لا طلبَه هو)
+//   GET  /api/physio/ai-access/requests?view=pending|decided — قائمةُ «اعتمادات العلاج الطبيعي» (للمسؤول والمشرف العام)
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
@@ -19,7 +19,7 @@ export function registerPhysioAiAccessRoutes(app: Express, isAuthenticated: any)
   const sess = (req: any) => getSession(req) ?? ({} as any);
   const actorOf = (req: any): store.AiAccessActor => {
     const s = sess(req);
-    return { userId: s.userId ?? null, name: s.displayName ?? null, isAdmin: Boolean(s.isAdmin), ip: req.ip ?? null, userAgent: req.get?.("user-agent") ?? null };
+    return { userId: s.userId ?? null, name: s.displayName ?? null, isAdmin: Boolean(s.isAdmin), approver: canApproveProtocols(s), ip: req.ip ?? null, userAgent: req.get?.("user-agent") ?? null };
   };
   const idOf = (v: unknown) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : null; };
   const fail = (res: any, e: unknown) => {
@@ -46,7 +46,7 @@ export function registerPhysioAiAccessRoutes(app: Express, isAuthenticated: any)
         : ((await db.execute(sql`SELECT patient_id FROM medical_exams WHERE id = ${examId}`)) as any).rows?.[0];
       if (!row || !(await mayWork(req)(Number(row.patient_id)))) return res.status(404).json({ error: "غير موجود" });
       const v = await store.aiUseVerdict(db, sess(req), { patientId: Number(row.patient_id), draftId, examId });
-      res.json({ verdict: v.verdict, request: store.requestView(v.request), canDecide: Boolean(sess(req).isAdmin) });
+      res.json({ verdict: v.verdict, request: store.requestView(v.request), canDecide: canApproveProtocols(sess(req)) });
     } catch (e) { fail(res, e); }
   });
 
@@ -75,9 +75,9 @@ export function registerPhysioAiAccessRoutes(app: Express, isAuthenticated: any)
   });
 
   app.get("/api/physio/ai-access/requests", isAuthenticated, async (req: any, res) => {
-    if (!sess(req).isAdmin) return res.status(403).json({ error: "طلباتُ استعمال Bionic AI للمسؤول العام وحده", code: "ai_access_admin_only" });
+    if (!canApproveProtocols(sess(req))) return res.status(403).json({ error: "طلباتُ استعمال Bionic AI للمسؤول العام والمشرف العام", code: "ai_access_admin_only" });
     try {
-      res.json({ rows: await store.listRequests(req.query?.view === "decided" ? "decided" : "pending") });
+      res.json({ rows: await store.listRequests(req.query?.view === "decided" ? "decided" : "pending", sess(req).userId ?? null) });
     } catch (e) { fail(res, e); }
   });
 }

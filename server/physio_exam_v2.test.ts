@@ -19,7 +19,7 @@ import { emptyInitialAssessment, readStoredAssessment, PT_FORM_CODE } from "@sha
 import {
   agentGateFor, emptyExamV2, emptyExamV3, examV2AgeConflict, examV2EnglishText, examV2Missing, forbiddenDevices, moduleFieldsOf, newestOtherExamReview, parseExamV2, PT_FORM_CODE_V2,
   redFlagQuestionsFor, redFlagsOf, V2_CORE_FIELDS, V2_MODULES, V2_RED_FLAGS, examV2Ctx, fieldApplies, type PhysioExamV2, type RedFlagReviewSummary,
-  initialHideFor, pickV1, upgradeV1ToV3, canBeUnknown, examUnknownSet, examPrecautions, EXAM_UNKNOWN_VALUE,
+  initialHideFor, pickV1, upgradeV1ToV3, canBeUnknown, examUnknownSet, examPrecautions, EXAM_UNKNOWN_VALUE, isNeverAskable,
 } from "@shared/physio_exam_v2";
 import { validateAnswers } from "@shared/physio_agent";
 import { eligibleStaffEvents, REQUESTER_REPLY_EVENTS } from "@shared/staff_notifications";
@@ -171,10 +171,29 @@ async function main() {
       [["core.skinLocation", "core.skinSite"], []]);
     //  مجموعةٌ مؤكَّدة بلا ضغطٍ في أسوأ قيمها (أسفلُ الظهر) — فالضغطُ يُمنع بالجلطة وحدها.
     const cmp = (core: Record<string, any>) => fd(minimalExamV3({ core: { group: "lumbar", side: "right", ...core }, module: { condition: "nonspecific" } })).includes("compression");
-    same("م.٢٨ **الجلطةُ الوريدية السابقة تمنع الضغط** — حتى يحدّد سليم المدّة: كلُّ جلطةٍ والمجهولُ وبلا جواب؛ و«لا يوجد» لا يمنع",
-      [cmp({ vteHistory: "dvt", vteDate: "2026-09-30" }), cmp({ vteHistory: "pe", vteDate: "2020-01-01" }), cmp({ vteHistory: "unknown" }), cmp({ vteHistory: null }), cmp({ vteHistory: "none" }),
+    same("م.٢٨ **الجلطةُ الوريدية السابقة: الضغطُ بإذن الطبيب المشرف وحده** (جوابُ سليم ٢٠٢٦-١٢-٠١ — لا مدّةَ بالأيّام): «نعم، الإذنُ مكتوب» يفتح، و«لا» و«لم يُطلب بعد» وبلا جواب تمنع، والمجهولُ وبلا جوابٍ عن الجلطة يمنعان، و«لا يوجد» لا يمنع",
+      [cmp({ vteHistory: "dvt", vteDate: "2026-09-30", vteClearance: "yes" }), cmp({ vteHistory: "pe", vteClearance: "yes", vteClearanceDate: "2026-11-01" }),
+        cmp({ vteHistory: "dvt", vteClearance: "no" }), cmp({ vteHistory: "pe", vteClearance: "pending" }), cmp({ vteHistory: "dvt", vteClearance: null }),
+        cmp({ vteHistory: "unknown" }), cmp({ vteHistory: null }), cmp({ vteHistory: "none" }),
         examV2Missing(v3({ vteHistory: null }), "ألم").includes("core.vteHistory")],
-      [true, true, true, true, false, true]);
+      [false, false, true, true, true, true, true, false, true]);
+    const vteWhy = (core: Record<string, any>) => forbiddenDevices(minimalExamV3({ core: { group: "lumbar", side: "right", ...core }, module: { condition: "nonspecific" } }), { today: TODAY })
+      .find((d) => d.deviceCode === "compression")?.reasonAr ?? "";
+    same("م.٢٨أ **سببُ المنع يقول الإذن** — «لم يأذن» و«لم يُطلب بعد»، وبلا جوابٍ «لم يُسجَّل بعد»",
+      [vteWhy({ vteHistory: "dvt", vteClearance: "no" }).includes("لم يأذن"), vteWhy({ vteHistory: "dvt", vteClearance: "pending" }).includes("لم يُطلب"),
+        isNotRecordedReason(vteWhy({ vteHistory: "pe", vteClearance: null })), vteWhy({ vteHistory: "pe", vteClearance: null }).includes("إذنُ الطبيب المشرف")],
+      [true, true, true, true]);
+    same("م.٢٨ج **«إذنُ الطبيب المشرف» في ورقة السلامة**: إلزاميٌّ مع الخثار أو الانصمام وحدهما، ولا يُسأل عنه Bionic AI، وتاريخُه مع «نعم» وحدها ويُمحى بغيرها",
+      [examV2Missing(v3({ vteHistory: "dvt" }), "ألم").includes("core.vteClearance"), examV2Missing(v3({ vteHistory: "none" }), "ألم").includes("core.vteClearance"),
+        examV2Missing(v3({ vteHistory: "unknown" }), "ألم").includes("core.vteClearance"), canBeUnknown("core.vteClearance"), isNeverAskable("core.vteClearance"),
+        (() => { const p = parseExamV2(v3({ vteHistory: "dvt", vteClearance: "no", vteClearanceDate: "2026-11-01" }), { today: TODAY, diagnosis: "ألم" }); return p.ok ? p.value.core.vteClearanceDate : "x"; })(),
+        (() => { const p = parseExamV2(v3({ vteHistory: "none", vteClearance: "yes" }), { today: TODAY, diagnosis: "ألم" }); return p.ok ? p.value.core.vteClearance : "x"; })()],
+      [true, false, false, false, true, null, null]);
+    const vtePre = examPrecautions(v3({ vteHistory: "pe", vteClearance: "yes", vteClearanceDate: "2026-11-01" }));
+    same("م.٢٨د **وبالإذن سطرُ احتياطٍ على الضغط** بالإذن وتاريخه وعلاماتِ التوقّف — ولا سطرَ بلا إذن",
+      [vtePre.map((x) => [x.key, x.deviceCode]), vtePre[0]?.ar.includes("2026-11-01"), vtePre[0]?.ar.includes("انصمامٌ رئويّ"), vtePre[0]?.en.includes("written clearance"),
+        examPrecautions(v3({ vteHistory: "dvt", vteClearance: "pending" })).length],
+      [[["vte_clearance", "compression"]], true, true, true, 0]);
     same("م.٢٨ب والثانيةُ القديمة لا تُسأل عن الجلطة ولا تمنع بها", [fd(completeExamV2()), examV2Missing(completeExamV2(), "ألم").includes("core.vteHistory")], [[], false]);
     const pre = examPrecautions(v3({ skin: ["ulcer"], skinLocation: "outside", skinSite: "العجز" }));
     const sci = examPrecautions(v3({ group: "neuro_adult", skin: ["none"] }, { condition: "sci", pressureUlcer: "2" }));
@@ -223,6 +242,15 @@ async function main() {
     const legacy = (() => { const e = minimalExamV3({ core: { group: "lumbar", side: "right", vteHistory: null, skin: ["ulcer"] }, module: { condition: "nonspecific" } }); delete (e as any).sheetRev; return e; })();
     const legacyParsed = parseExamV2(legacy, { today: TODAY, diagnosis: "ألم" });
     const nowParsed = parseExamV2({ ...legacy, sheetRev: 2 }, { today: TODAY, diagnosis: "ألم" });
+    //  جوابُ سليم (٢٠٢٦-١٢-٠١) — **الموقَّعةُ بالإصدار ٢ قبل سؤال الإذن** ليست ناقصةً به، والضغطُ ممنوعٌ «لم يُسجَّل بعد»؛ والإصدارُ ٣ يُلزمه.
+    const rev2 = minimalExamV3({ core: { group: "lumbar", side: "right", vteHistory: "dvt" }, module: { condition: "nonspecific" } });
+    const rev2Parsed = parseExamV2({ ...rev2, sheetRev: 2 }, { today: TODAY, diagnosis: "ألم" });
+    const rev3Parsed = parseExamV2({ ...rev2, sheetRev: 3 }, { today: TODAY, diagnosis: "ألم" });
+    same("ق.٣ **الإصدارُ ٢ يبقى إصدارَه وكاملاً بلا الإذن** والضغطُ «لم يُسجَّل بعد»؛ **والإصدارُ ٣ يطلبه**، وإصدارٌ مجهول يُقرأ كالأوّل",
+      [rev2Parsed.ok && rev2Parsed.missing, rev2Parsed.ok && (rev2Parsed.value as any).sheetRev, isNotRecordedReason(vteWhy({ vteHistory: "dvt" })),
+        rev3Parsed.ok && rev3Parsed.missing, rev3Parsed.ok && (rev3Parsed.value as any).sheetRev,
+        (() => { const p = parseExamV2({ ...rev2, sheetRev: 9 }, { today: TODAY, diagnosis: "ألم" }); return p.ok ? [p.missing, (p.value as any).sheetRev ?? null] : "x"; })()],
+      [[], 2, true, ["core.vteClearance"], 3, [[], null]]);
     same("ق.١ **الموقَّعةُ قبل الخانات الجديدة كاملة** (البوّابةُ تفتح) — **والموانعُ بأسوأها** (الضغطُ والجهازُ على الجلد)؛ وبالإصدار الحاليّ ناقصة",
       [legacyParsed.ok && legacyParsed.missing, legacyParsed.ok && (legacyParsed.value as any).sheetRev, agentGateFor({ assessment: legacy, diagnosis: "ألم", cancelled: false, review: null }).allowed,
         fd(legacy).includes("compression"), fd(legacy).includes("electro"), nowParsed.ok && nowParsed.missing],
@@ -233,7 +261,7 @@ async function main() {
     same("ق.٢ **الخادمُ يختم الإصدارَ الحاليّ في التوقيع وفي التنقيح من الاستمارة** (فتلزم الخاناتُ الجديدة)، والتنقيحُ بلا استمارةٍ يُبقيها كاملة",
       [!signNew.ok && signNew.missing, reviseKeep.ok, !reviseForm.ok && reviseForm.missing,
         (prepareAssessmentForCreate("physiotherapy", { assessment: { ...minimalExamV3({ core: { group: "lumbar", side: "right" }, module: { condition: "nonspecific" } }), sheetRev: undefined }, diagnosis: "ألم" }) as any).value?.sheetRev],
-      [["core.skinLocation", "core.skinSite", "core.vteHistory"], true, ["core.skinLocation", "core.skinSite", "core.vteHistory"], 2]);
+      [["core.skinLocation", "core.skinSite", "core.vteHistory"], true, ["core.skinLocation", "core.skinSite", "core.vteHistory"], 3]);
   }
   same("م.٩ الصرعُ غيرُ المضبوط ⟵ التحفيز، والمضبوطُ لا", [fd(completeExamV2({ core: { epilepsy: "uncontrolled" } })), fd(completeExamV2({ core: { epilepsy: "controlled" } }))], [["electro"], []]);
   const ms = completeExamV2({ core: { group: "neuro_adult" }, module: { condition: "ms", edss: 4.5, heatSensitive: "yes" } });
