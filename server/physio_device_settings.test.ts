@@ -21,7 +21,7 @@ import { LINES, REFS, sql as MIGRATION_SQL } from "./migrations/131_physio_shock
 import {
   addDaysYmd, missingDeviceSettings, normalizeSchedule, scheduleOffNote, scheduleState,
 } from "@shared/physio_device_settings";
-import { heatOffOnShockwaveDay, HEAT_ON_SHOCKWAVE_DAY, SHOCKWAVE_DAY_HEAT_NOTE, sessionAdjuncts } from "@shared/physio_plans";
+import { AFTER_BLOCK_NOTE, afterBlockOffDevices, heatOffOnShockwaveDay, HEAT_ON_SHOCKWAVE_DAY, SHOCKWAVE_DAY_HEAT_NOTE, sessionAdjuncts } from "@shared/physio_plans";
 import { KNEE_PARAMS, MARK_AR, RADIAL_PRESSURE, sql as MIGRATION_214 } from "./migrations/214_physio_shockwave_centre_settings";
 import { baghdadTodayYmd } from "@shared/visit_date";
 
@@ -103,6 +103,13 @@ async function main() {
     [heatOffOnShockwaveDay(HL, [{ deviceId: 1, done: true }, { deviceId: 2, done: true }]), heatOffOnShockwaveDay(HL, [{ deviceId: 1, done: false }, { deviceId: 2, done: true }]),
       heatOffOnShockwaveDay(HL, [{ deviceId: 2, done: true }], true), heatOffOnShockwaveDay([{ deviceId: 4, code: "ultrasound" }], [{ deviceId: 4, done: true }], true)],
     [[2, 3, 4, 6, 7], [], [2, 3, 4, 6, 7], [4]]);
+
+  //  §4.hr — جوابُ سليم الأوّل «أ»: بعد اكتمال جلسات الخطّة وبقاء موجاتٍ لم يكتمل عددُها، غيرُ الدوريّ «ليس دورَه».
+  const AB = [{ deviceId: 1, everyDays: 5, times: 10 }, { deviceId: 2, everyDays: null, times: null }, { deviceId: 3 }];
+  same("ق.٩ **بعد اكتمال جلسات الخطّة: غيرُ الدوريّ «ليس دورَه» ما بقيت موجات** — وقبل اكتمالها أو بلا موجاتٍ باقية أو بلا عددٍ كلّيّ لا شيء",
+    [afterBlockOffDevices(AB, 24, 24, true), afterBlockOffDevices(AB, 30, 24, true), afterBlockOffDevices(AB, 23, 24, true),
+      afterBlockOffDevices(AB, 24, 24, false), afterBlockOffDevices(AB, 24, null, true), afterBlockOffDevices(AB, 0, 0, true)],
+    [[2, 3], [2, 3], [], [], [], []]);
 
   // ══ أ. الترحيل على القاعدة ══
   console.log("\n── أ. ترحيل ١٣١ ──");
@@ -305,7 +312,21 @@ async function main() {
     same("ج.٣ **وجلسةٌ ثانية في اليوم نفسِه بعد الموجات** — التيكارُ فيها يُردّ أيضاً، وبلا علامةٍ يمرّ بملاحظته؛ وأيّامُ الموجات في الخطّة لشاشة التنفيذ",
       [h3.status, h3.json?.code, h4.status, i4b?.off_turn, i4b?.note, (g4?.shockwaveDays ?? []).includes(addDaysYmd(D, 7))],
       [400, HEAT_ON_SHOCKWAVE_DAY, 200, true, SHOCKWAVE_DAY_HEAT_NOTE, true]);
-    const e5 = await run(addDaysYmd(D, 14), ["exercise", "shockwaves"]);
+    //  §4.hr — جوابُ سليم الأوّل «أ»: **بعد اكتمال جلسات الخطّة زيارةُ الموجات الصادمة وحدها** حتى يكتمل عددُها.
+    const doneSoFar = Number((await q(`SELECT count(*)::int AS n FROM physio_plan_sessions WHERE plan_id = $1 AND cancelled_at IS NULL`, [plan])).rows[0].n);
+    const total0 = (await q(`SELECT total_sessions FROM physio_plans WHERE id = $1`, [plan])).rows[0].total_sessions;
+    const early = await run(addDaysYmd(D, 14), ["shockwaves"]);
+    await q(`UPDATE physio_plans SET total_sessions = $2 WHERE id = $1`, [plan, doneSoFar]);
+    const nothing = await run(addDaysYmd(D, 13), []);
+    const e5 = await run(addDaysYmd(D, 14), ["shockwaves"]);
+    const i5 = await itemOf(sid(e5), "exercise");
+    const t5 = await itemOf(sid(e5), "tecar");
+    const g5 = (await call("GET", `/api/physio/plans/${plan}`, S.admin)).json;
+    same("د.٦ **اكتملت جلساتُ الخطّة وبقيت موجات ⟵ زيارةُ الموجات وحدها بلا سببٍ لغيرها**: قبل اكتمالها يُطلب السبب، وبعده تُحفظ والتمرينُ والتيكارُ «ليس دورَهما» بملاحظتها، "
+      + "ويومٌ بلا شيءٍ يُنفَّذ لا يُسجَّل، والخطّةُ تحمل عددَها الكلّيّ لشاشة التنفيذ",
+      [early.status, /سبب/.test(early.json?.error ?? ""), nothing.status, e5.status, i5?.done, i5?.off_turn, i5?.note, t5?.off_turn, g5?.totalSessions],
+      [400, true, 400, 200, false, true, AFTER_BLOCK_NOTE, true, doneSoFar]);
+    await q(`UPDATE physio_plans SET total_sessions = $2 WHERE id = $1`, [plan, total0]);
     const e6 = await run(addDaysYmd(D, 21), ["exercise", "shockwaves"]);
     const e7 = await run(addDaysYmd(D, 28), ["exercise", "tecar"]);
     const i7 = await itemOf(sid(e7), "shockwaves");

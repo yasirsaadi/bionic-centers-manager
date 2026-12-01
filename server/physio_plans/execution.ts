@@ -12,7 +12,7 @@ import {
   physioPlanSessionExercises, physioPlanSessionItems, physioPlanSessions, physioPlans, sessionCounts, visits,
 } from "@shared/schema";
 import {
-  countsFromExecution, EXERCISE_DEVICE_CODE, exerciseDeviceError, exerciseItemsError, executionItemsError, phaseForSession, PHASE_MOVED, sessionAdjuncts, sessionTreatmentType,
+  afterBlockOffDevices, AFTER_BLOCK_NOTE, countsFromExecution, EXERCISE_DEVICE_CODE, exerciseDeviceError, exerciseItemsError, executionItemsError, phaseForSession, PHASE_MOVED, sessionAdjuncts, sessionTreatmentType,
   HEAT_ON_SHOCKWAVE_DAY, HEAT_ON_SHOCKWAVE_DAY_ERROR, heatOffOnShockwaveDay, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE,
   type ExecutionItemInput, type ExerciseItemInput,
 } from "@shared/physio_plans";
@@ -251,6 +251,9 @@ export async function executeSession(p: {
     }
     //  §4.hr — **يومُ الموجات الصادمة بلا جهازٍ حراريّ** (قرارُ سليم): يُردّ ما عُلّم منها، وتُحفظ «ليس دورَها» بلا سبب.
     await heatOffTx(tx, planLines, p.items, plan.patientId, p.sessionDate, null, offNotes);
+    //  §4.hr — **بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها** (جوابُ سليم الأوّل «أ»): بندٌ دوريٌّ لم يكتمل عددُه ⟵ غيرُه «ليس دورَه».
+    const remaining = scheduled.some((l) => !scheduleState(l, history[Number(l.deviceId)] ?? [], p.sessionDate).complete);
+    for (const id of afterBlockOffDevices(planLines, Number(sessionsSoFar), plan.totalSessions, remaining)) if (!offNotes.has(id)) offNotes.set(id, AFTER_BLOCK_NOTE);
     const offTurnDeviceIds = [...adjunctOff, ...Array.from(offNotes.keys())];
     const offTurn = new Set(offTurnDeviceIds);
     const err = executionItemsError({
@@ -494,6 +497,13 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
   }
   //  §4.hr — **يومُ الموجات الصادمة بلا جهازٍ حراريّ**: الموجاتُ والأجهزةُ الحرارية كلُّها في جزء «الأجهزة»، فيُفحص بنودُ هذا التسجيل.
   await heatOffTx(tx, myLines, p.items, plan.patientId, sessionDate, session ? Number(session.id) : null, offNotes);
+  //  §4.hr — **بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها** (جوابُ سليم الأوّل «أ»). الباقي يُحسب على بنود الخطّة الدورية كلِّها
+  //  (لا بنود هذا الجزء وحده) — فحاملُ «التمارين» يرى تمارينَه «ليس دورَها» ما دامت الموجاتُ باقية.
+  const allScheduled = planLines.filter((l: any) => isScheduled(l));
+  const allHistory = await scheduledDoneDates(tx, plan.id, allScheduled.map((l: any) => Number(l.deviceId)), sessionDate);
+  const remaining = allScheduled.some((l: any) => !scheduleState(l, allHistory[Number(l.deviceId)] ?? [], sessionDate).complete);
+  const afterBlock = afterBlockOffDevices(planLines, sessionsBefore, plan.totalSessions, remaining);
+  for (const id of afterBlock) if (myLines.some((l: any) => Number(l.deviceId) === id) && !offNotes.has(id)) offNotes.set(id, AFTER_BLOCK_NOTE);
   const offTurnDeviceIds = [...adjunctOff, ...Array.from(offNotes.keys())];
   const offTurn = new Set(offTurnDeviceIds);
   //  **بنودُ الأجزاء المسجَّلة بأعيانها** — لا جهازَ من جزء زميله ولا ناقص.
@@ -566,7 +576,11 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
     const [s0] = await tx.insert(physioPlanSessions).values({
       planId: plan.id, patientId: plan.patientId, branchId: plan.branchId, sessionDate, shift: p.shift,
       executedBy: p.actor.userId, executedByName: p.actor.name, visitId: visit.id, noteToSpecialist: p.noteToSpecialist, countsWritten: writeCounts,
-      phasePosition: recordsExercises ? phasePosition : null, planVersion: opusVersion, partsRequired: planParts,
+      phasePosition: recordsExercises ? phasePosition : null, planVersion: opusVersion,
+      //  §4.hr — زيارةُ الموجات بعد اكتمال الجلسات تنتظر جزءَ البند الدوريّ وحده — فلا تبقى «بانتظار جزء التمارين» وليس دورَها.
+      partsRequired: afterBlock.length
+        ? planParts.filter((part) => allScheduled.some((l: any) => partOfDeviceCode(l.code) === part))
+        : planParts,
     }).returning();
     session = { id: s0.id, session_date: sessionDate, shift: p.shift, counts_written: writeCounts, visit_id: visit.id, branch_id: plan.branchId };
   } else {

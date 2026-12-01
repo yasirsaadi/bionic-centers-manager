@@ -139,6 +139,26 @@ export function executionItemsError(p: {
   return null;
 }
 
+// ══ «بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها» (جوابُ سليم ٢٠٢٦-١٢-٠١ على السؤال الأوّل: «أ» — §4.hr) ══════════════════
+//
+// الشعاعيّ عشرُ جلساتٍ كلَّ ٥–١٠ أيّام لا تتّسع في كتلةٍ من ٢٤ × ٦ (نحو أربعة أسابيع). فما بقي منها **يُكمَل بعد انتهاء جلسات الخطّة بزياراتٍ
+// للموجات وحدها** حتى يكتمل عددُها. فإذا بلغ عددُ جلسات الخطّة المسجَّلة عددَها الكلّيّ (`total_sessions`) وبقي بندٌ دوريٌّ لم يكتمل عددُه:
+// **كلُّ بندٍ غيرِ دوريّ «ليس دورَه»** بلا سببٍ يُطلب (كالمساعد الذي ليس دورَه) — ويُعلَّم «نُفّذ» إن نُفّذ فعلاً. والدوريُّ يُطلب حين يحين موعدُه كما كان.
+
+export const AFTER_BLOCK_NOTE = "اكتملت جلساتُ الخطّة — زيارةُ الموجات الصادمة الباقية";
+
+/**
+ * **البنودُ غيرُ الدورية التي ليست دورَها بعد اكتمال جلسات الخطّة** ⟵ معرّفاتُ أجهزتها، أو `[]` قبل اكتمالها أو حين لا يبقى بندٌ دوريّ.
+ * `sessionsBefore`: جلساتُ الخطّة غيرُ الملغاة قبل هذه. `scheduledRemaining`: بندٌ دوريّ لم يكتمل عددُه (`scheduleState(...).complete === false`).
+ */
+export function afterBlockOffDevices(
+  lines: readonly { deviceId: number | string; everyDays?: number | null; times?: number | null }[],
+  sessionsBefore: number, totalSessions: number | null | undefined, scheduledRemaining: boolean,
+): number[] {
+  if (totalSessions == null || !(Number(totalSessions) > 0) || sessionsBefore < Number(totalSessions) || !scheduledRemaining) return [];
+  return lines.filter((l) => !isScheduled(l)).map((l) => Number(l.deviceId));
+}
+
 // ══ «يومُ الموجات الصادمة لا يُعطى أيُّ جهازٍ حراريّ» (قرارُ سليم ٢٠٢٦-١٢-٠١، الخيارُ أ — §4.hr) ═══════════════════════════════
 //
 // الجهازُ الحراريّ: التيكار والكمادات الحارة والشمع والأشعة تحت الحمراء — قائمةُ «لا يستطيع أن يقول حارّ» نفسُها في المعاينة.

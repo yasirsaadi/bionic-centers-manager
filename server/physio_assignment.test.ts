@@ -14,7 +14,7 @@ import { createServer } from "http";
 import { pool, db } from "./db";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
-import { executionItemsError } from "@shared/physio_plans";
+import { AFTER_BLOCK_NOTE, executionItemsError } from "@shared/physio_plans";
 import {
   canClosePlan, canCloseOpusPlans, partOfDeviceCode, partVerdict, requiredParts, substitutionInputError, SUBSTITUTION_MAX_DAYS, type SubstitutionLite,
 } from "@shared/physio_plan_assignment";
@@ -750,6 +750,21 @@ async function main() {
     const lst = (await call("GET", `/api/patients/${PU}/physio-plans`, S[SUP])).json?.plans ?? [];
     same("R.12 **قائمةُ خطط المريض للمعتمِد**: «بانتظار الإسناد» للتي لم تُسنَد وحدها", [lst.find((p: any) => p.id === PL9)?.awaitingAssignment, lst.find((p: any) => p.id === PL10)?.awaitingAssignment],
       [true, false]);
+
+    console.log("\n── §4.hr — بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها ──");
+    //  جوابُ سليم الأوّل «أ»: خطّةٌ بجلسةٍ واحدة اكتملت والموجاتُ ٣ مرّات كلَّ ٥ أيّام نُفّذت مرّة ⟵ المعتمِدُ يسجّل الموجاتِ وحدها بلا سببٍ للتمرين.
+    const PAB = await mkPlan(await mkPatient("بعد اكتمال الجلسات"), "موجات بعد الكتلة", ["shockwaves", "exercise"]);
+    await q(`UPDATE physio_plans SET total_sessions = 1 WHERE id = $1`, [PAB]);
+    await q(`UPDATE physio_plan_devices SET every_days = 5, times = 3 WHERE plan_id = $1 AND device_id = $2`, [PAB, dev.shockwaves]);
+    const vAB = await execV(PAB);
+    const s0 = (await q(`INSERT INTO physio_plan_sessions (plan_id, patient_id, branch_id, session_date, shift, executed_by, executed_by_name, plan_version)
+        SELECT id, patient_id, branch_id, $2::date, 'morning', $3, 'سليم', $4 FROM physio_plans WHERE id = $1 RETURNING id`, [PAB, dayOff(-6), SUP, vAB]))[0].id;
+    await q(`INSERT INTO physio_plan_session_items (session_id, device_id, done, minutes) VALUES ($1, $2, true, 15), ($1, $3, true, 15)`, [s0, dev.shockwaves, dev.exercise]);
+    const ab = await run(PAB, S[SUP], { items: items({ shockwaves: { done: true }, exercise: { done: false } }), planVersion: vAB });
+    const abEx = (await q(`SELECT i.done, i.off_turn, i.note FROM physio_plan_session_items i WHERE i.session_id = $1 AND i.device_id = $2`, [ab.json?.id, dev.exercise]))[0];
+    const abReq = (await q(`SELECT parts_required FROM physio_plan_sessions WHERE id = $1`, [ab.json?.id]))[0]?.parts_required;
+    same("AB.1 **خطّةُ Bionic AI بعد اكتمال جلساتها وبقاء موجات**: تُسجَّل الموجاتُ وحدها، والتمرينُ «ليس دورَه» بملاحظته بلا سبب، والجلسةُ تنتظر جزءَ الأجهزة وحده",
+      [ab.status, abEx?.done, abEx?.off_turn, abEx?.note, abReq], [200, false, true, AFTER_BLOCK_NOTE, ["devices"]]);
 
     console.log("\n── ز. الحذفُ والدمج ──");
     //  مريضٌ كامل: خطّةٌ مُسنَدة وبدائلُ بكلّ حال وجلسةٌ بجزأين بيد بديل وجلسةٌ ملغاة.
