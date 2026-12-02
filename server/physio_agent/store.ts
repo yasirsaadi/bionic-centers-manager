@@ -80,7 +80,9 @@ export function jobView(j: JobRecord, planId: number | null = null, opts: { appr
     id: j.id, examId: j.draftId ? null : j.examId, draftId: j.draftId, patientId: j.patientId, status: j.status, stage: j.stage, stages: j.stages, trigger: j.trigger,
     kind: j.kind, reviseScope: j.reviseScope,
     ...(opts.approver ? { reviseNote: j.reviseNote, proposalStatus: j.proposalStatus, proposalReason: j.proposalReason, baseVersion: j.baseVersion,
-      savedVersion: j.savedVersion, errorDetailAr: jobErrorDetailAr(j.errorCode, j.errorDetail, GATE_REASONS_ALL) } : {}),
+      savedVersion: j.savedVersion, errorDetailAr: jobErrorDetailAr(j.errorCode, j.errorDetail, GATE_REASONS_ALL) }
+      //  **وما يكمله الفاحصُ في المعاينة يصله بأسمائه** (واقعةُ ٣٢٩٠): أسماءُ خاناتٍ لا ملاحظةُ معتمِد — بلاها يرى «أكمل مجموعةَ التشخيص» ولا يعرف ماذا.
+      : j.errorCode === "exam_confirmation_needed" ? { errorDetailAr: jobErrorDetailAr(j.errorCode, j.errorDetail, GATE_REASONS_ALL) } : {}),
     questions: j.status === "needs_answers" ? j.questions : [], questionRounds: j.questionRounds, qa: j.qa.map((r) => ({ round: r.round, at: r.at, byName: r.byName,
       ...(r.examVersion ? { examVersion: r.examVersion } : {}),
       answers: r.answers.map((a) => ({ id: a.id, questionAr: a.questionAr, answer: a.answer, ...(a.fields ? { fields: a.fields, examVersion: a.examVersion ?? null } : {}) })) })),

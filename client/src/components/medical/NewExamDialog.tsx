@@ -1559,7 +1559,8 @@ export function NewExamDialog({
                 onDiagnosis={(v) => { setForm((p) => ({ ...p, diagnosis: v })); setRx((r) => ({ ...r, diseaseType: v })); setSheetMissing((m) => m.filter((k) => k !== "diagnosis")); }}
                 missing={[...assessMissing, ...(sheetMissing.includes("diagnosis") ? ["diagnosis"] : [])]} today={today} prefilled={v2Prefilled} testIdPrefix="pt-v2"
                 onRedFlagsBulkNo={(stillAccurate = true) => { redFlagsBulkNoRef.current = stillAccurate; }}
-                diagnosisStarter={sheetVals?.presentingComplaint ?? null} asked={askedKeys} />
+                diagnosisStarter={sheetVals?.presentingComplaint ?? null} asked={askedKeys}
+                safetyTexts={[form.chiefComplaint, form.clinicalFindings, form.notes, ...(draftState?.job?.qa ?? []).flatMap((r) => r.answers.map((x) => x.answer))]} />
             </div>
             {aiGapsText && (
               <p className="m-0 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800" data-testid="exam-ai-gaps">إلزاميّ قبل الحفظ — {aiGapsText}.</p>

@@ -95,7 +95,7 @@ function SourceSummary({ a, tid }: { a: PhysioExamV2; tid: string }) {
 }
 
 export function ExamV3Form({
-  value, onChange, diagnosis, onDiagnosis, missing = [], today, prefilled = [], testIdPrefix = "v3", onRedFlagsBulkNo, diagnosisStarter, asked = [],
+  value, onChange, diagnosis, onDiagnosis, missing = [], today, prefilled = [], testIdPrefix = "v3", onRedFlagsBulkNo, diagnosisStarter, asked = [], safetyTexts = [],
 }: ExamFormProps) {
   const edit = Boolean(onChange);
   const miss = (k: string) => missing.includes(k);
@@ -139,7 +139,7 @@ export function ExamV3Form({
     return Array.from(m.entries()).map(([reason, devices]) => ({ reason, devices }));
   }, [forbidden]);
   //  §4.hd (المراجعة) — النصُّ الحرّ ضدّ ورقة السلامة (بقاعدة الخادم نفسِها)، و«غير ذلك» والتشخيصُ يذكر حالةً من المكتبة.
-  const textHits = textSafetyHitsOf(value, [diagnosis]);
+  const textHits = textSafetyHitsOf(value, [diagnosis, ...safetyTexts]);
   const otherConflict = ctx.group === V3_OTHER_GROUP ? otherGroupTextConflicts([diagnosis]) : [];
   //  §4.hd (المراجعة) — **الإلزاميةُ**: العامّةُ وعلاماتُ مجموعة المعاينة وحالتِها؛ وغيرُها اختياريّ (يُعلَّم ما وُجد فيه وحده).
   const flags = redFlagQuestionsOfExam(value);
@@ -297,7 +297,7 @@ export function ExamV3Form({
               <div key={h.key} role="alert" className={cn("rounded-md border px-2.5 py-1.5 text-xs min-w-0", h.acknowledged ? "border-slate-300 bg-slate-50 text-slate-700" : "border-red-300 bg-red-50 text-red-900")}
                 data-testid={tid(`text-safety-${h.key.replace(".", "-")}`)} data-ack={h.acknowledged ? "1" : undefined}>
                 <div className="flex items-start gap-1.5"><AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span className="min-w-0">النصُّ يذكر «{h.term}» وورقةُ السلامة تقول «لا» في: <b>{h.labelAr}</b> — صحّح الورقة، أو أكّد أنّها صحيحة. ولا يكتب Bionic AI خطّةً قبل ذلك.</span>
+                  <span className="min-w-0">النصُّ{safetyTexts.some((t) => typeof t === "string" && t.trim()) ? " (التشخيص أو الملاحظات أو أجوبتك لـ Bionic AI)" : ""} يذكر «{h.term}» وورقةُ السلامة تقول «لا» في: <b>{h.labelAr}</b> — صحّح الورقة، أو أكّد أنّها صحيحة. ولا يكتب Bionic AI خطّةً قبل ذلك.</span>
                 </div>
                 {edit && (
                   <label className="mt-1 flex items-center gap-1.5 cursor-pointer">
