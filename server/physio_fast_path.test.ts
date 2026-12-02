@@ -317,6 +317,13 @@ async function main() {
     const fastGroups = (lat2.json?.groups ?? []).filter((x: any) => x.env === "local" && x.simulated && x.mode === "fast" && x.total.n > 0);
     same("د.٤ **كلُّ إصدارٍ من النموذج سطرٌ مستقلّ** بتسميةٍ بلا اسم النموذج", [fastGroups.map((x: any) => x.total.n).sort(), fastGroups.map((x: any) => x.modelLabel).sort(),
       JSON.stringify(lat2.json).includes("other-model-x")], [[1, 4], ["الإصدار 1", "الإصدار 2"], false]);
+    //  مراجعةُ Codex على #859: تجربةٌ موسومةٌ بلا نموذجٍ مسجَّل (قبل #859) مع إصدارٍ واحدٍ مسجَّل — سطران مسمّيان لا سطران بلا تسمية.
+    await q(`UPDATE physio_agent_jobs SET result = jsonb_set(result, '{model}', (SELECT result->'model' FROM physio_agent_jobs WHERE id = (SELECT min(id) FROM physio_agent_jobs WHERE kind = 'eval' AND fast_path AND patient_id = $1 AND result->'eval'->>'outcome' = 'plan'))) WHERE kind = 'eval' AND result ? 'model'`, [pk]);
+    await q(`UPDATE physio_agent_jobs SET result = result - 'model' WHERE id = (SELECT max(id) FROM physio_agent_jobs WHERE kind = 'eval' AND fast_path AND patient_id = $1 AND result->'eval'->>'outcome' = 'plan')`, [pk]);
+    const lat3 = await call("GET", `/api/physio/fast-path/latency`, S.admin);
+    const fg3 = (lat3.json?.groups ?? []).filter((x: any) => x.env === "local" && x.simulated && x.mode === "fast" && x.total.n > 0);
+    same("د.٥ **غيرُ المسجَّل فئةٌ مسمّاة** مع إصدارٍ واحد: «الإصدار 1» و«إصدارٌ غير مسجَّل»، والمفتاحان مختلفان", [fg3.map((x: any) => x.total.n).sort(), fg3.map((x: any) => x.modelLabel).sort(),
+      new Set(fg3.map((x: any) => x.modelLabel)).size], [[1, 4], ["إصدارٌ غير مسجَّل", "الإصدار 1"], 2]);
   } finally {
     await q(`UPDATE physio_protocols SET code = 'TEST-FAST-LIB' WHERE code = $1 AND title_en = 'Fast path test protocol'`, [FAST_PATH_PROTOCOLS.knee_oa]).catch(() => undefined);
     for (const c of [FAST_PATH_PROTOCOLS.lbp_chronic, FAST_PATH_PROTOCOLS.lbp_acute]) {
