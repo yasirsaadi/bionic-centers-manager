@@ -2108,8 +2108,8 @@ async function state(pid: number) {
       await http("POST", `/api/patients/${rp}/price-physio`, S,
         { entries: [{ treatmentType: "روبوت", sessionCount: 10 }, { treatmentType: "روبوت", sessionCount: 4, isFree: true }] });
       const rpCase = (await q(`SELECT id FROM patient_cases WHERE patient_id=$1 AND case_type='physiotherapy'`, [rp])).rows[0].id;
-      await q(`INSERT INTO patient_refund_requests (patient_id, case_id, case_type, branch_id, amount, reason, detail, status, sessions_returned)
-               VALUES ($1,$2,'physiotherapy',$3,$4,'stopped_treatment','تجربة','approved',$5::jsonb)`,
+      await q(`INSERT INTO patient_refund_requests (patient_id, case_id, case_type, branch_id, amount, reason, detail, status, sessions_returned, decided_at)
+               VALUES ($1,$2,'physiotherapy',$3,$4,'stopped_treatment','تجربة','approved',$5::jsonb, now())`,
         [rp, rpCase, BR, 4 * R, JSON.stringify([{ treatmentType: "روبوت", sessionCount: 8, giftCut: 4 }])]);
       await q(`UPDATE patients SET physio_plan = '[{"treatmentType":"روبوت","sessionCount":6}]'::jsonb WHERE id=$1`, [rp]);
       const rpGift = (await q(`SELECT id FROM payments WHERE patient_id=$1 AND is_free_sessions`, [rp])).rows[0].id;
@@ -2122,14 +2122,43 @@ async function state(pid: number) {
       await http("POST", `/api/patients/${rq}/price-physio`, S,
         { entries: [{ treatmentType: "روبوت", sessionCount: 10 }, { treatmentType: "روبوت", sessionCount: 4, isFree: true }] });
       const rqCase = (await q(`SELECT id FROM patient_cases WHERE patient_id=$1 AND case_type='physiotherapy'`, [rq])).rows[0].id;
-      await q(`INSERT INTO patient_refund_requests (patient_id, case_id, case_type, branch_id, amount, reason, detail, status, sessions_returned)
-               VALUES ($1,$2,'physiotherapy',$3,$4,'stopped_treatment','تجربة','approved',$5::jsonb)`,
+      await q(`INSERT INTO patient_refund_requests (patient_id, case_id, case_type, branch_id, amount, reason, detail, status, sessions_returned, decided_at)
+               VALUES ($1,$2,'physiotherapy',$3,$4,'stopped_treatment','تجربة','approved',$5::jsonb, now())`,
         [rq, rqCase, BR, 2 * R, JSON.stringify([{ treatmentType: "روبوت", sessionCount: 4, giftCut: 2 }])]);
       await q(`UPDATE patients SET physio_plan = '[{"treatmentType":"روبوت","sessionCount":10}]'::jsonb WHERE id=$1`, [rq]);
       const rqGift = (await q(`SELECT id FROM payments WHERE patient_id=$1 AND is_free_sessions`, [rq])).rows[0].id;
       await http("DELETE", `/api/payments/${rqGift}`, S, { reason: "تجربة" });
       const rqAfter = await state(rq);
       check(rqAfter.sessions === 8, "عع٩د. وألغى اثنتين من أربع ⟵ الحذفُ يطرح الاثنتين الباقيتين (١٠ ⟵ ٨)", JSON.stringify(rqAfter));
+
+      //  **والإلغاءُ لا يأكل هديةً مُنحت بعده** (مراجعةُ Codex على #839): استرجاعٌ قديم ألغى «هديةً» مقدَّرة بلا صفّ، ثمّ مُنحت ٤ هدية
+      //  بـ«منها مهداة» — حذفُها يطرح الأربعَ كاملة (كان لا يطرح شيئاً فتبقى في العدّاد)، والاسترجاعُ يعرفها أربعاً (كان صفراً).
+      const op = await mk("إلغاء-قديم-ثم-هدية", false);
+      await http("POST", `/api/patients/${op}/price-physio`, S, { entries: [{ treatmentType: "روبوت", sessionCount: 10 }] });
+      const opCase = (await q(`SELECT id FROM patient_cases WHERE patient_id=$1 AND case_type='physiotherapy'`, [op])).rows[0].id;
+      await q(`INSERT INTO patient_refund_requests (patient_id, case_id, case_type, branch_id, amount, reason, detail, status, sessions_returned, decided_at)
+               VALUES ($1,$2,'physiotherapy',$3,$4,'stopped_treatment','تجربة','approved',$5::jsonb, now() - interval '1 hour')`,
+        [op, opCase, BR, 2 * R, JSON.stringify([{ treatmentType: "روبوت", sessionCount: 4, giftCut: 2 }])]);
+      await q(`UPDATE patients SET physio_plan = '[{"treatmentType":"روبوت","sessionCount":6}]'::jsonb WHERE id=$1`, [op]);
+      await http("POST", `/api/patients/${op}/price-physio`, S,
+        { entries: [{ treatmentType: "روبوت", sessionCount: 4, isFree: true }] });
+      const opMid = await state(op);
+      const opGift = (await q(`SELECT id FROM payments WHERE patient_id=$1 AND is_free_sessions`, [op])).rows[0].id;
+      await http("DELETE", `/api/payments/${opGift}`, S, { reason: "تجربة" });
+      const opAfter = await state(op);
+      check(opMid.sessions === 10 && opAfter.sessions === 6,
+        "عع٩هـ. **إلغاءٌ سابق لا يأكل هديةً لاحقة**: ٦ + ٤ هدية = ١٠، وحذفُها يعيدها ٦ (كان يبقى ١٠)", JSON.stringify([opMid, opAfter]));
+      const lp = await mk("إلغاء-قديم-ثم-هدية-دفعات", false);
+      const lpCase = (await q(`SELECT id FROM patient_cases WHERE patient_id=$1 AND case_type='physiotherapy'`, [lp])).rows[0].id;
+      await q(`INSERT INTO payments (patient_id, branch_id, case_id, amount, payment_treatment_type, session_count, is_free_sessions, date)
+               VALUES ($1,$2,$3,$4,'روبوت',10,false, now() - interval '2 hour')`, [lp, BR, lpCase, 10 * R]);
+      await q(`INSERT INTO payments (patient_id, branch_id, case_id, amount, payment_treatment_type, session_count, is_free_sessions, returned_sessions, date)
+               VALUES ($1,$2,$3,$4,'روبوت',0,false,$5::jsonb, now() - interval '1 hour')`,
+        [lp, BR, lpCase, -2 * R, JSON.stringify([{ treatmentType: "روبوت", sessionCount: 4, giftCut: 2 }])]);
+      await q(`INSERT INTO payments (patient_id, branch_id, case_id, amount, payment_treatment_type, session_count, is_free_sessions, date)
+               VALUES ($1,$2,$3,0,'روبوت',3,true, now())`, [lp, BR, lpCase]);
+      const lpSt = (await rs.physioSessionStateTx((await import("./db")).db as any, lp, lpCase)).state.find((x: any) => x.treatmentType === "روبوت");
+      check(lpSt?.freeKnown === 3, "عع٩و. **والاسترجاعُ يعرف الهديةَ اللاحقة كاملةً**: ٣ (كانت ٣ − ٢ = ١)", JSON.stringify(lpSt));
 
       //  **الاسترجاعُ يعرف الهدية باسمها** — فيُلغيها ولا يُرجع مالَها.
       const caseOf = async (pid: number) => (await q(`SELECT id FROM patient_cases WHERE patient_id=$1 AND case_type='physiotherapy'`, [pid])).rows[0].id;

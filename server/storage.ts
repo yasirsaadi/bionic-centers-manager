@@ -2223,20 +2223,39 @@ export class DatabaseStorage implements IStorage {
     const caseOf = Number(before?.caseId);
     let giftDelta: ((bN: number, aN: number) => number) | null = null;
     if (giftKey && Number.isInteger(caseOf) && caseOf > 0) {
-      const others = (await tx.execute(sql`
-        SELECT payment_treatment_type t, session_count n FROM payments
+      //  **بترتيب الزمن** (مراجعةُ Codex على #839): كلُّ إلغاءٍ يأكل من الهدايا القائمة يومَ استرجاعه وحدها، الأحدثَ أوّلاً — لا من هديةٍ
+      //  مُنحت بعده (إلغاءُ هديةٍ مقدَّرةٍ بلا صفٍّ قديماً كان يمنع طرحَ هديةٍ جديدة إذا حُذفت).
+      const gifts = (await tx.execute(sql`
+        SELECT id, payment_treatment_type t, session_count n, date FROM payments
          WHERE case_id = ${caseOf} AND is_free_sessions = true AND plan_credited = true AND id <> ${Number(before.id) || 0}`)).rows as any[];
-      const otherGifts = others.filter((r) => physioPlanKeyForPayment(String(r.t ?? ""), 1) === giftKey)
-        .reduce((x, r) => x + Math.max(0, Number(r.n) || 0), 0);
-      const reqs = (await tx.execute(sql`
-        SELECT sessions_returned FROM patient_refund_requests
-         WHERE case_id = ${caseOf} AND status = 'approved' AND sessions_returned IS NOT NULL`)).rows as any[];
-      const cut = reqs.flatMap((r) => (Array.isArray(r.sessions_returned) ? r.sessions_returned : []))
-        .filter((e: any) => physioPlanKeyForPayment(String(e?.treatmentType ?? ""), 1) === giftKey)
-        .reduce((x: number, e: any) => x + Math.max(0, Math.floor(Number(e?.giftCut) || 0)), 0);
-      if (cut > 0) {
-        const live = (gifts: number) => Math.max(0, gifts - cut);
-        giftDelta = (bN, aN) => live(otherGifts + aN) - live(otherGifts + bN);
+      const cuts = (await tx.execute(sql`
+        SELECT r.sessions_returned, COALESCE(p.date, r.decided_at) AS at, COALESCE(p.id, 0) AS pid FROM patient_refund_requests r
+          LEFT JOIN payments p ON p.id = r.payment_id
+         WHERE r.case_id = ${caseOf} AND r.status = 'approved' AND r.sessions_returned IS NOT NULL`)).rows as any[];
+      type Ev = { at: number; ord: number; id: number; n: number; cut: boolean };
+      const tOf = (d: unknown) => (d ? new Date(d as any).getTime() : 0);
+      const ev: Ev[] = [
+        ...gifts.filter((r) => physioPlanKeyForPayment(String(r.t ?? ""), 1) === giftKey)
+          .map((r) => ({ at: tOf(r.date), ord: Number(r.id), id: Number(r.id), n: Math.max(0, Number(r.n) || 0), cut: false })),
+        { at: tOf(before?.date), ord: Number(before?.id) || 0, id: -1, n: b!.n, cut: false },
+        ...cuts.map((r) => ({
+          at: tOf(r.at), ord: Number(r.pid) || Number.MAX_SAFE_INTEGER, id: 0, cut: true,
+          n: (Array.isArray(r.sessions_returned) ? r.sessions_returned : [])
+            .filter((e: any) => physioPlanKeyForPayment(String(e?.treatmentType ?? ""), 1) === giftKey)
+            .reduce((x: number, e: any) => x + Math.max(0, Math.floor(Number(e?.giftCut) || 0)), 0),
+        })).filter((e) => e.n > 0),
+      ].sort((x, y) => x.at - y.at || x.ord - y.ord);
+      if (ev.some((e) => e.cut)) {
+        const live: { id: number; n: number }[] = [];
+        for (const e of ev) {
+          if (!e.cut) { live.push({ id: e.id, n: e.n }); continue; }
+          let k = e.n;
+          for (let i = live.length - 1; i >= 0 && k > 0; i--) { const t = Math.min(k, live[i].n); live[i].n -= t; k -= t; }
+        }
+        const L = live.find((x) => x.id === -1)?.n ?? b!.n;
+        const cutOnRow = b!.n - L;
+        //  ما في الخطّة من هذا الصفّ = عددُه ناقصاً ما ألغاه الاسترجاعُ منه.
+        giftDelta = (_bN, aN) => Math.max(0, aN - cutOnRow) - L;
       }
     }
     const deltas = b && a && sameKey

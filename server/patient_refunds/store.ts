@@ -109,7 +109,6 @@ export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: nu
   //  بالأقدم أوّلاً، وما زاد على الدفعات (خطّةٌ أو كلفة) بسعر القسم. وسطرٌ بنوعين معاً لا يُقسم فلا يُعدّ دفعة.
   const lots: Record<string, { n: number; price: number }[]> = {};
   const freeKnown: Record<string, number> = {};
-  const giftCutBy: Record<string, number> = {};
   //  **ما أُرجع بكلّ استرجاعٍ معتمَد** من طلبه (مراجعةُ Codex على #836): الاعتمادُ يكتب المُرجَعَ على صفّ الدفعة حين تحكم الدفعاتُ وحدها،
   //  وعلى الخطّة حين تحكم الخطّةُ أو الكلفة — والطلبُ يحمله في الحالات كلِّها مربوطاً بدفعة الاسترجاع، فهو المصدرُ الواحد.
   const approvedReturns = await rows<{ payment_id: number; sessions_returned: unknown }>(ex, sql`
@@ -122,7 +121,9 @@ export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: nu
     for (const e of (Array.isArray(back0) ? back0 : []) as ReturnedSessions[]) {
       let back = Math.max(0, (Number(e?.sessionCount) || 0) - (Number(e?.giftCut) || 0));
       //  **الهديةُ الملغاة لا تبقى هدية** (مراجعةُ Codex على #838): ما أُلغي من المُهدى مع استرجاعٍ سابق يخرج من سطور «مجاني» المعروفة.
-      if (e?.treatmentType) giftCutBy[e.treatmentType] = (giftCutBy[e.treatmentType] ?? 0) + Math.max(0, Math.floor(Number(e?.giftCut) || 0));
+      //  **والملغى يخرج ممّا كان مُهدىً يومَ الاسترجاع وحده** (مراجعةُ Codex على #839): الدفعاتُ هنا بترتيب تواريخها، فهديةٌ تُمنح بعده
+      //  لا يأكلها إلغاءٌ سبقها — كان يُطرح من مجموع الهدايا آخراً، فهديةٌ جديدة تُقرأ مدفوعةً حتى «يُستنفد» إلغاءٌ قديم لهديةٍ مقدَّرة.
+      if (e?.treatmentType) freeKnown[e.treatmentType] = Math.max(0, (freeKnown[e.treatmentType] ?? 0) - Math.max(0, Math.floor(Number(e?.giftCut) || 0)));
       const ls = e?.treatmentType ? lots[e.treatmentType] ?? [] : [];
       for (let i = ls.length - 1; i >= 0 && back > 0; i--) { const k = Math.min(back, ls[i].n); ls[i].n -= k; back -= k; }
     }
@@ -175,7 +176,7 @@ export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: nu
       if (lot.n - k > 0) left.push({ n: lot.n - k, price: lot.price });
     }
     r.doneValue = v + d * (r.price ?? 0);
-    r.freeKnown = Math.max(0, (freeKnown[r.treatmentType] ?? 0) - (giftCutBy[r.treatmentType] ?? 0));
+    r.freeKnown = freeKnown[r.treatmentType] ?? 0;
     //  **الباقي بسعر دفعاته غير المستهلكة** (مراجعتا Codex على #834 و#835): من اشترى عشراً بـ٢٥ ألفاً وعشراً بـ٣٥ وحضر ثماني عشرة
     //  فالجلستان الباقيتان من دفعة ٣٥ — لا بسعر أوّل دفعة ولا بمتوسّطٍ مقرَّب. المُرجَعُ سابقاً خرج من دفعاته أعلاه، والمحضورُ من الأقدم، وما بقي يُعطى دفعاتٍ بأسعارها الأحدثُ أوّلاً؛ وما زاد على الدفعات (هديةٌ أو خطّة) بسعر القسم كما كان.
     r.lots = left.reverse();
