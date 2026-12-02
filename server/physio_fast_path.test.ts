@@ -324,6 +324,31 @@ async function main() {
     const fg3 = (lat3.json?.groups ?? []).filter((x: any) => x.env === "local" && x.simulated && x.mode === "fast" && x.total.n > 0);
     same("د.٥ **غيرُ المسجَّل فئةٌ مسمّاة** مع إصدارٍ واحد: «الإصدار 1» و«إصدارٌ غير مسجَّل»، والمفتاحان مختلفان", [fg3.map((x: any) => x.total.n).sort(), fg3.map((x: any) => x.modelLabel).sort(),
       new Set(fg3.map((x: any) => x.modelLabel)).size], [[1, 4], ["إصدارٌ غير مسجَّل", "الإصدار 1"], 2]);
+
+    // ══ هـ. مقترحُ التجربة كاملاً للقراءة (§4.hz التكملة ٤) ══════════════════════════════════════════════
+    console.log("\n── هـ. مقترحُ التجربة للقراءة ──");
+    const counts = async () => (await q(`SELECT (SELECT count(*) FROM physio_plans)::int AS plans, (SELECT count(*) FROM physio_plan_versions)::int AS versions,
+        (SELECT count(*) FROM staff_notification_outbox)::int AS outbox, (SELECT count(*) FROM staff_inbox)::int AS inbox, (SELECT count(*) FROM audit_log)::int AS audit,
+        (SELECT max(updated_at)::text FROM physio_agent_jobs) AS jobs_touched, (SELECT md5(string_agg(result::text, '' ORDER BY id)) FROM physio_agent_jobs) AS results`))[0];
+    const before = await counts();
+    const ev = await call("GET", `/api/physio/opus-jobs/${jid}/eval-plan-view`, S.admin);
+    const m = ev.json?.evalMeta ?? {};
+    same("هـ.١ **المقترحُ كاملاً بوسم التجربة**: المراحلُ والبنودُ والجرعةُ وخلاصةُ الطبيب، ومصدرُ الجرعة وسببُ الجهاز والجولاتُ والزمن من المحفوظ",
+      [ev.status, ev.json?.view?.draft, m.markAr, (ev.json?.view?.phases ?? []).length > 0, Array.isArray(ev.json?.summary), m.dose?.final?.totalSessions, m.dose?.submitted?.sessionsPerWeek,
+        /النموذج/.test(m.dose?.sourceAr?.sessionsPerWeek ?? ""), (m.devices ?? []).map((d: any) => [d.code, d.reasonAr]), (m.turns ?? []).length >= 1,
+        typeof m.timing?.queueMs, (m.timing?.segments ?? []).some((x: any) => x.stage === "writing"), m.fastPath],
+      [200, true, "تجربة — لا تُنفّذ", true, true, 24, 6, true, [["electro", "للألم"]], true, "number", true, true]);
+    const after = await counts();
+    same("هـ.٢ **العرضُ لا يكتب شيئاً**: لا خطّةَ ولا نسخةَ ولا تنبيهَ ولا إشعارَ ولا سطرَ تدقيق، ولا تتغيّر وظيفة", [after], [before]);
+    const evSpec = await call("GET", `/api/physio/opus-jobs/${jid}/eval-plan-view`, S.spec);
+    const evNone = await call("GET", `/api/physio/opus-jobs/999999/eval-plan-view`, S.admin);
+    const evFail = await call("GET", `/api/physio/opus-jobs/${Number(st2.json?.job?.id)}/eval-plan-view`, S.admin);
+    const stripId = Number((await q(`SELECT max(id) AS id FROM physio_agent_jobs WHERE kind = 'eval' AND fast_path AND patient_id = $1 AND result->'eval'->>'outcome' = 'plan' AND id <> $2`, [pk, jid]))[0].id);
+    await q(`UPDATE physio_agent_jobs SET result = result - 'proposal' WHERE id = $1`, [stripId]);
+    const evStrip = await call("GET", `/api/physio/opus-jobs/${stripId}/eval-plan-view`, S.admin);
+    same("هـ.٣ **للمسؤول وحده، وما لم يُحفظ لا يُخترع**: غيرُ المسؤول ٤٠٣، والمجهولةُ ٤٠٤، والتجربةُ بلا خطّة ٤٠٩، والتجربةُ بلا اقتراحٍ محفوظ ٤٠٩ «لم تُحفظ»",
+      [evSpec.status, evNone.status, evFail.status, evFail.json?.code, evStrip.status, evStrip.json?.code, /لم تُحفظ/.test(evStrip.json?.error ?? "")],
+      [403, 404, 409, "eval_no_proposal", 409, "eval_no_proposal", true]);
   } finally {
     await q(`UPDATE physio_protocols SET code = 'TEST-FAST-LIB' WHERE code = $1 AND title_en = 'Fast path test protocol'`, [FAST_PATH_PROTOCOLS.knee_oa]).catch(() => undefined);
     for (const c of [FAST_PATH_PROTOCOLS.lbp_chronic, FAST_PATH_PROTOCOLS.lbp_acute]) {

@@ -316,6 +316,18 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
     } catch (e) { fail(res, e); }
   });
 
+  //  §4.hz التكملة ٤ — **مقترحُ التجربة كاملاً للقراءة** بوسم «تجربة — لا تُنفّذ»: من نتيجتها المحفوظة وحدها، قراءةٌ بلا أيّ كتابة، وللمسؤول وحده.
+  app.get("/api/physio/opus-jobs/:id/eval-plan-view", isAuthenticated, async (req: any, res) => {
+    if (!adminOnly(req, res)) return;
+    const id = idOf(req.params.id);
+    if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      const { evalPlanView, EvalViewError } = await import("./eval_view");
+      try { res.json(await evalPlanView(id)); }
+      catch (e) { if (e instanceof EvalViewError) return res.status(e.status).json({ error: e.message, code: e.code }); throw e; }
+    } catch (e) { fail(res, e); }
+  });
+
   // ══ §4.hb — التعديلُ بعد الاعتماد: حالُه واقتراحُ Opus (المعتمِد وحده) ═════════════════════════════════
   const refusedRes = (res: any, r: versions.Refused) => res.status(r.status).json({ error: r.error, code: r.code, ...(r.extra ?? {}) });
   app.get("/api/physio/plans/:id/opus-revision", isAuthenticated, async (req: any, res) => {
