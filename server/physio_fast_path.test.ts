@@ -356,6 +356,31 @@ async function main() {
     same("هـ.٣ **للمسؤول وحده، وما لم يُحفظ لا يُخترع**: غيرُ المسؤول ٤٠٣، والمجهولةُ ٤٠٤، والتجربةُ بلا خطّة ٤٠٩، والتجربةُ بلا اقتراحٍ محفوظ ٤٠٩ «لم تُحفظ»",
       [evSpec.status, evNone.status, evFail.status, evFail.json?.code, evStrip.status, evStrip.json?.code, /لم تُحفظ/.test(evStrip.json?.error ?? "")],
       [403, 404, 409, "eval_no_proposal", 409, "eval_no_proposal", true]);
+    //  مراجعةُ Codex على #862: (١) قصٌّ في جولةٍ سابقة لا يُنسب إلى ما قدّمته الجولةُ المقبولة مباشرةً، (٢) جهازٌ في البروتوكول الآن بلا أثرٍ في سجلّ التجربة
+    //  لا يُنسب تركُه إلى النموذج. والضابطان: القصُّ الحقيقيّ يُقال، والمتروكُ بأثره يُنسب إلى النموذج.
+    const fin = Number(m.dose?.final?.sessionsPerWeek);
+    const clone = async (patch: string, args: unknown[]) => Number((await q(`INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, kind, trigger, exam_fingerprint, status, finished_at, started_at, fast_path, result)
+      SELECT patient_id, exam_id, branch_id, kind, trigger, exam_fingerprint, status, finished_at, started_at, fast_path, ${patch} FROM physio_agent_jobs WHERE id = $1 RETURNING id`, [jid, ...args]))[0].id);
+    const clampEntry = JSON.stringify([{ code: "dose_clamped", kind: "clamped", target: "dose.sessions_per_week", reasonAr: "قصّ", before: fin + 3, after: fin }]);
+    const earlier = await clone(`jsonb_set(jsonb_set(result, '{gateLog}', coalesce(result->'gateLog', '[]'::jsonb) || $2::jsonb), '{proposal,accepted,dose,sessionsPerWeek}', to_jsonb($3::int))`, [clampEntry, fin]);
+    const real = await clone(`jsonb_set(jsonb_set(result, '{gateLog}', coalesce(result->'gateLog', '[]'::jsonb) || $2::jsonb), '{proposal,accepted,dose,sessionsPerWeek}', to_jsonb($3::int))`, [clampEntry, fin + 3]);
+    //  جهازٌ يُضاف إلى البروتوكول **بعد** التجربة (حالةُ Codex بعينها)، وضابطُها: نسخةٌ في سجلّها أثرُ تركه.
+    const gpid = Number((await q(`SELECT result->'proposal'->'acceptedGated'->>'protocolId' AS p FROM physio_agent_jobs WHERE id = $1`, [jid]))[0].p);
+    const tecarId = Number((await q(`SELECT id FROM devices WHERE code = 'tecar'`))[0].id);
+    const hadTecar = (await q(`SELECT 1 FROM physio_protocol_devices WHERE protocol_id = $1 AND device_id = $2`, [gpid, tecarId])).length > 0;
+    if (!hadTecar) await q(`INSERT INTO physio_protocol_devices (protocol_id, device_id, centre_use, evidence) VALUES ($1, $2, 'adjunct', 'optional')`, [gpid, tecarId]);
+    const withTrace = await clone(`jsonb_set(result, '{gateLog}', coalesce(result->'gateLog', '[]'::jsonb) || $2::jsonb)`,
+      [JSON.stringify([{ code: "protocol_device_omitted", kind: "info", target: "device:tecar", reasonAr: "جهازٌ في البروتوكول لم يختره Bionic AI" }])]);
+    const vE = (await call("GET", `/api/physio/opus-jobs/${earlier}/eval-plan-view`, S.admin)).json?.evalMeta;
+    const vR = (await call("GET", `/api/physio/opus-jobs/${real}/eval-plan-view`, S.admin)).json?.evalMeta;
+    const vN = (await call("GET", `/api/physio/opus-jobs/${jid}/eval-plan-view`, S.admin)).json?.evalMeta;
+    const vT = (await call("GET", `/api/physio/opus-jobs/${withTrace}/eval-plan-view`, S.admin)).json?.evalMeta;
+    if (!hadTecar) await q(`DELETE FROM physio_protocol_devices WHERE protocol_id = $1 AND device_id = $2`, [gpid, tecarId]);
+    const byOf = (x: any) => (x?.omittedDevices ?? []).find((d: any) => d.code === "tecar")?.byAr ?? null;
+    same("هـ.٤ **ما يُنسب إلى التجربة من سجلّها وحده** (مراجعةُ Codex على #862): قصٌّ سابق لرقمٍ قدّمته الأخيرةُ مباشرةً ⟵ «اختيارُ النموذج» لا «قصّته»، والقصُّ الحقيقيّ يُقال؛ وجهازٌ أُضيف إلى البروتوكول بعد التجربة ⟵ «غيرُ معروفة» لا «لم يكتب سبباً»، وبأثره في السجلّ ⟵ النموذج",
+      [/قصّته/.test(vE?.dose?.sourceAr?.sessionsPerWeek ?? ""), /النموذج/.test(vE?.dose?.sourceAr?.sessionsPerWeek ?? ""), /قصّته/.test(vR?.dose?.sourceAr?.sessionsPerWeek ?? ""),
+        /غيرُ معروفة/.test(byOf(vN) ?? ""), byOf(vT)],
+      [false, true, true, true, "النموذج — لم يكتب سبباً"]);
   } finally {
     await q(`UPDATE physio_protocols SET code = 'TEST-FAST-LIB' WHERE code = $1 AND title_en = 'Fast path test protocol'`, [FAST_PATH_PROTOCOLS.knee_oa]).catch(() => undefined);
     for (const c of [FAST_PATH_PROTOCOLS.lbp_chronic, FAST_PATH_PROTOCOLS.lbp_acute]) {
