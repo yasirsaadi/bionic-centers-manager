@@ -2,6 +2,8 @@
 // الكاتبُ يُصلح جولتين بعد المراجع؛ وبعدها تبقى الملاحظاتُ «لم تُحلّ»: الحرجةُ تُفشل الوظيفة، والكبيرةُ يُقرّ بها المعتمِد، والصغيرةُ للعلم.
 // ونقاطُ استئناف: بعد قبول الكاتب (والمراجع)، وقبل المدقّق، وقبل الحفظ — فإعادةُ النشر لا تُعيد الكاتب إن تجاوزه.
 import { scheduleGateEntries } from "./schedule_gate";
+import { exerciseDoseIssues } from "@shared/physio_exercise_dose";
+import { sanitizeTimingEntry, type TimingEntry, type TimingStep } from "@shared/physio_agent_timing";
 import { constraintCards, constraintGateEntries, examConstraintsOfRow, verdictOf } from "./constraints";
 import { jobAuthBlocker } from "../physio_ai_access/auth";
 import { sql } from "drizzle-orm";
@@ -52,6 +54,8 @@ export interface Runtime {
   onPrivacyStop(kinds: string[]): Promise<void>;
   /** §4.he (C4) — ما استهلكته الجولةُ لدورها، يُحفظ في الحال (إخفاقُه لا يوقف الوظيفة). */
   recordUsage?(role: AgentRole, usage: TurnUsage, sentAt: Date): Promise<void>;
+  /** §4.ib — زمنُ المراحل (منقّىً بـ`sanitizeTimingEntry`) يُلحق بعمود `timing`؛ إخفاقُه لا يوقف الوظيفة. */
+  recordTiming?(entries: TimingEntry[]): Promise<void>;
 }
 
 /** نقطةُ اختبارٍ بعد كلّ نقطة استئناف — تُطلق `AgentStop` فتُحاكي إعادةَ النشر في منتصف التشغيل. */
@@ -108,6 +112,34 @@ interface State {
 }
 
 export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
+  //  §4.ib — زمنُ المراحل: كلُّ مدخلٍ يُنقّى ثمّ يُلحق بالترتيب، ويُنتظر آخرُها قبل أن تُختم الوظيفة (`finishRun` يغيّر حالتها فلا يُلحق بعده).
+  const t0 = Date.now();
+  let chain: Promise<void> = Promise.resolve();
+  let accounted = 0;
+  const tm: Timer = {
+    mark: () => accounted,
+    rec: (e) => {
+      const x = sanitizeTimingEntry({ ...e, atMs: typeof e.atMs === "number" ? Math.max(0, e.atMs - t0) : 0 });
+      if (!x) return;
+      if (x.k !== "run") accounted += x.ms;
+      if (!rt.recordTiming) return;
+      chain = chain.then(() => rt.recordTiming!([x])).catch((err) => console.error(`[physio-agent] job ${job.id} timing record failed:`, err));
+    },
+    step: async (step, fn, role = null) => {
+      const a = Date.now();
+      try { return await fn(); } finally { tm.rec({ k: "step", step, role, atMs: a, ms: Date.now() - a }); }
+    },
+  };
+  tm.rec({ k: "run", resumed: Boolean(job.checkpoint?.stage) });
+  try { return await runJobTimed(job, rt, tm); } finally { await chain; }
+}
+interface Timer {
+  mark(): number;
+  rec(e: Record<string, unknown>): void;
+  step<T>(step: TimingStep, fn: () => Promise<T>, role?: AgentRole | null): Promise<T>;
+}
+
+async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outcome> {
   await rt.setStage("reading");
   const notRunnable = await assertRunnable(job);
   if (notRunnable) return { kind: "cancelled", code: notRunnable };
@@ -126,7 +158,7 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
       : { eligible: false, pathway: null, protocolCode: null, entry: [], exits: [{ code: "not_eval", ar: "المسارُ السريع للتجربة وحدها" }] };
     if (!fast.eligible) return { kind: "failed", code: "fast_path_ineligible", detail: fast.exits.map((x) => x.code).join(","), result: { fastPath: fast, ...runMeta } };
   }
-  const ctxA: AgentContext = await buildAgentContext(job, db, web.writer, rev, fast?.protocolCode ? { protocolCode: fast.protocolCode } : null);
+  const ctxA: AgentContext = await tm.step("context", () => buildAgentContext(job, db, web.writer, rev, fast?.protocolCode ? { protocolCode: fast.protocolCode } : null));
   const fastProtocolId = fast ? ctxA.library.find((l) => l.code === fast!.protocolCode)?.id ?? null : null;
   if (fast && !fastProtocolId) return { kind: "failed", code: "fast_path_protocol_missing", detail: fast.protocolCode, result: { fastPath: fast, ...runMeta } };
   let asksInRevision = 0;
@@ -143,6 +175,7 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
       if (!rt.recordUsage) return;
       try { await rt.recordUsage(role, turnUsageFromApi(usage), sentAt); } catch (e) { console.error(`[physio-agent] job ${job.id} usage record failed:`, e); }
     },
+    onTiming: (e) => tm.rec(e), timingMark: () => tm.mark(),
   };
   const refusalsSeen: { role: AgentRole; category: string | null }[] = [];
   //  تُنتظر قبل المرحلة التالية، وعلى مرحلتها بعينها (`noteStage` في العامل) — وإخفاقُها لا يوقف الوظيفة.
@@ -163,12 +196,14 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
     ...runMeta, ...(fast ? { fastPath: fast } : {}),
   });
   const checkpointNow = async (stage: string) => {
-    await rt.saveCheckpoint({ stage, accepted: st.accepted, acceptedGated: st.acceptedGated, drafts: st.drafts, reviews: st.reviews, audits: st.audits,
+    await tm.step("checkpoint", () => rt.saveCheckpoint({ stage, accepted: st.accepted, acceptedGated: st.acceptedGated, drafts: st.drafts, reviews: st.reviews, audits: st.audits,
       gateLog: st.gateLog, unresolved: st.unresolved, fetchedUrls: Array.from(runCtx.fetched), searchedUrls: Array.from(runCtx.searched),
-      webCounts: web, usage: runCtx.usage });
+      webCounts: web, usage: runCtx.usage }));
     hook?.(`after_checkpoint_${stage}`);
   };
-  const gateFor = async (plan: SubmittedPlan, final: boolean, round: number): Promise<{ plan: GatedPlan; log: GateLogEntry[]; blocking: GateLogEntry[]; diff?: unknown }> => {
+  type GateResult = { plan: GatedPlan; log: GateLogEntry[]; blocking: GateLogEntry[]; diff?: unknown };
+  const gateFor = (plan: SubmittedPlan, final: boolean, round: number): Promise<GateResult> => tm.step("gates", () => gateForRaw(plan, final, round), "writer");
+  const gateForRaw = async (plan: SubmittedPlan, final: boolean, round: number): Promise<GateResult> => {
     //  §4.hb — تعديلُ Opus بعد الاعتماد: البوّاباتُ على النسخة كاملةً (`opus_amend`) — والخطّةُ هنا لقطةٌ لا `GatedPlan`.
     if (amend && amend.base) {
       const r = await amendGate(db, amend.plan, amend.base, plan, runCtx.fetched, job.examId);
@@ -195,6 +230,16 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
           if (!final) { res.blocking.push(...entries); res.log.push(...entries); }
           else res.log.push(...entries.map((e) => ({ ...e, kind: "warning" as const, reasonAr: `يمنع الاعتمادَ حتى يُصحَّح: ${e.reasonAr}` })));
         }
+      }
+    }
+    //  §4.ib — **جرعةُ الزيارة وتكرارُ البيت قرارٌ منظّم** — على اللقطة (نصُّ البطاقة معها): في الجولات يُعاد إلى الكاتب ليكتب القرار، وفي الأخيرة
+    //  يبقى الاقتراحُ للتصحيح ويُكتب في سجلّه — والاعتمادُ يُحجب بالقاعدة نفسِها (`applyEditGates`).
+    {
+      const snap = await snapshotFromGatedTx(db, res.plan, { patientId: job.patientId, branchId: job.branchId, exam: ctxA.exam, forbidden: [] });
+      const entries = exerciseDoseIssues(snap.phases).map((i) => ({ code: i.code, kind: "blocking" as const, target: i.target, reasonAr: i.reasonAr }));
+      if (entries.length) {
+        if (!final) { res.blocking.push(...entries); res.log.push(...entries); }
+        else res.log.push(...entries.map((e) => ({ ...e, kind: "warning" as const, reasonAr: `يمنع الاعتمادَ حتى يُصحَّح: ${e.reasonAr}` })));
       }
     }
     //  §4.ia — **الجدولُ الفعليّ** (التناوبُ والدوريُّ ويومُ الموجات): زمنُ الزيارة ومدّةُ البرنامج، وسببُ كلّ جهازٍ مساعد وشرطُ إعادة النظر فيه.
@@ -416,6 +461,9 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
     // ══ الحفظ ══
     stageNow = "saving"; await rt.setStage("saving");
     runCtx.checkpoint();
+    return tm.step("save", saveNow);
+  }
+  async function saveNow(): Promise<Outcome> {
     //  §4.he (C6) — التجربةُ لا تحفظ خطّةً ولا نسخةً ولا تكتب في المعاينة: ملخّصُها على وظيفتها وحدها.
     if (job.kind === "eval") return { kind: "eval_plan", result: { ...resultOf(), proposal: { accepted: st.accepted, acceptedGated: st.acceptedGated } } };
     if (job.kind === "revise" && job.reviseScope === "amend") {

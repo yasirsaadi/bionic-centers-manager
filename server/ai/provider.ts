@@ -45,13 +45,22 @@ export const MODEL_OPUS = "claude-opus-5-5";
  * **طلبٌ طويلٌ بالبثّ ثمّ الرسالةُ النهائية** — `max_tokens` حتى ١٢٨ ألفاً يُلزم البثّ (الـSDK يرفض الطلبَ الطويل بلا بثّ، والوسطاءُ يقطعون
  * الصامت). و`maxRetries: 0`: الإعادةُ يملكها وكيلُ الخطّة (تُعدّ وتُسجَّل وتُؤجَّل بالدقائق)، و`signal` يُلغيه النبضُ أو الإيقاف.
  */
+/** §4.ib — ينادي `f` مرّةً عند أوّل دلتا محتوى (`content_block_delta`: نصٌّ أو تفكيرٌ أو مدخلُ أداة) — لا عند `message_start` ولا بدء الكتلة. */
+export function firstDeltaListener(f: () => void): (ev: { type: string }) => void {
+  let fired = false;
+  return (ev) => { if (!fired && ev.type === "content_block_delta") { fired = true; f(); } };
+}
+
 export async function streamOpusMessage(
   body: Anthropic.MessageCreateParamsNonStreaming,
-  opts: { signal: AbortSignal },
+  opts: { signal: AbortSignal; onFirstToken?: () => void },
 ): Promise<Anthropic.Message> {
   const client = getClient();
   if (!client) throw new AiUnavailableError("ANTHROPIC_API_KEY is not configured");
   const stream = client.messages.stream(body, { signal: opts.signal, timeout: 60 * 60_000, maxRetries: 0 });
+  //  §4.ib — زمنُ أوّل حدثٍ من البثّ للقياس وحده؛ لا يُقرأ محتواه.
+  //  أوّلُ **دلتا محتوى** (نصّ أو تفكير أو مدخلُ أداة) — لا `message_start` الذي يصل قبل أيّ رمز (مراجعةُ Codex على #872).
+  if (opts.onFirstToken) stream.on("streamEvent", firstDeltaListener(opts.onFirstToken));
   return await stream.finalMessage();
 }
 

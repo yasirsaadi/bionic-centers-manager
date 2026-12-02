@@ -455,6 +455,14 @@ export function defaultOffTurn(x: { outOfRange: boolean; scheduled: boolean; due
   if (x.scheduled) return !x.due;
   return x.afterBlock || (x.adjunct && !x.isTurn);
 }
+/** **«ليس دورَه» عند إنهاء الجلسة** — بندٌ بلا علامة «نُفّذ» يُترك بلا سبب إن كان هذا صادقاً. ترتيبُ القديم كما هو (الحراريُّ يومَ الموجات ثمّ
+ *  ما بعد الزيارات ثمّ الدوريُّ بموعده ثمّ المساعدُ بدوره) — **وخارجَ النطاق قبلها كلّها** (مراجعةُ Codex على #870: الدوريُّ الذي حان خارجَ نطاقه كان
+ *  يطلب سبباً فيُقفل «إنهاء الجلسة» والشاشةُ تقول «لا يُطلب سبب» — والخادمُ يقبله بلا سبب). */
+export function offTurnAtFinish(x: { heatOff: boolean; outOfRange: boolean; afterBlock: boolean; scheduled: boolean; due: boolean; adjunct: boolean; isTurn: boolean }): boolean {
+  if (x.heatOff || x.outOfRange || x.afterBlock) return true;
+  if (x.scheduled) return !x.due;
+  return x.adjunct && !x.isTurn;
+}
 /** ملاحظةُ الجهاز خارج نطاق استعماله — تُكتب مع الجلسة بدل «سبب عدم التنفيذ». */
 export const deviceRangeOffNote = (from: number | null, to: number | null) =>
   `خارج نطاق استعماله في الخطّة (الزيارات ${to == null ? `من ${from ?? 1} إلى آخر الخطّة` : `\u2066${from ?? 1}–${to}\u2069`})`;

@@ -36,7 +36,7 @@ export const SYSTEM_ACTOR: Actor = { userId: null, name: "Bionic AI" };
 
 export interface JobRecord {
   id: number; patientId: number; examId: number; branchId: number; kind: string; trigger: JobTrigger; status: JobStatus; stage: string | null;
-  stages: { stage: string; at: string; noteAr?: string | null }[]; examFingerprint: string; questions: AgentQuestion[]; qa: QaRound[];
+  stages: { stage: string; at: string; noteAr?: string | null }[]; timing: unknown[]; examFingerprint: string; questions: AgentQuestion[]; qa: QaRound[];
   questionRounds: number; failures: number; maxFailures: number; runs: number; runAfter: Date; lockedAt: Date | null; lockedBy: string | null;
   heartbeatAt: Date | null; cancelRequested: boolean; cancelReason: string | null; startedAt: Date | null; finishedAt: Date | null;
   errorCode: string | null; error: string | null; errorDetail: string | null; checkpoint: Record<string, any>; result: Record<string, any>;
@@ -60,7 +60,7 @@ const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string
 export function jobOf(r: Record<string, any>): JobRecord {
   return {
     id: Number(r.id), patientId: Number(r.patient_id), examId: r.exam_id == null ? 0 : Number(r.exam_id), branchId: Number(r.branch_id), kind: r.kind, trigger: r.trigger,
-    status: r.status, stage: r.stage ?? null, stages: r.stages ?? [], examFingerprint: r.exam_fingerprint, questions: r.questions ?? [], qa: r.qa ?? [],
+    status: r.status, stage: r.stage ?? null, stages: r.stages ?? [], timing: Array.isArray(r.timing) ? r.timing : [], examFingerprint: r.exam_fingerprint, questions: r.questions ?? [], qa: r.qa ?? [],
     questionRounds: Number(r.question_rounds), failures: Number(r.failures), maxFailures: Number(r.max_failures), runs: Number(r.runs),
     runAfter: r.run_after, lockedAt: r.locked_at ?? null, lockedBy: r.locked_by ?? null, heartbeatAt: r.heartbeat_at ?? null,
     cancelRequested: Boolean(r.cancel_requested), cancelReason: r.cancel_reason ?? null, startedAt: r.started_at ?? null, finishedAt: r.finished_at ?? null,

@@ -13,6 +13,7 @@ import { runJob, type Outcome } from "./pipeline";
 import { cancelActiveJobsTx, jobOf, lockPatientAgent, lostRequestNoticeTx, notifyApproversTx, notifyExaminerTx, questionCheckpoint, signalJob, SYSTEM_ACTOR, type JobRecord } from "./store";
 import { stripNoteEcho } from "@shared/physio_agent_privacy";
 import { reconcilerScan, setWorkerNudge } from "./reconcile";
+import { TIMING_MAX } from "@shared/physio_agent_timing";
 import { addJobUsageDelta, clearProviderBlock, costThresholdNotices, providerBlock, providerBlockedJobSql, seedLegacyCost, setProviderBlock } from "./cost";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
@@ -338,6 +339,8 @@ export async function runClaimed(job: JobRecord, me = INSTANCE_ID): Promise<void
   const deadline = setTimeout(() => ac.abort(new AgentStop("deadline")), timing.runCapMs);
   try {
     //  §4.he (C4) — كلفةُ وظيفةٍ لم تُعدّ بعد تُبذر مرّةً (ما استهلكته قبل الترحيل)، ثمّ كلُّ جولةٍ تُجمع فوقها فور وصولها.
+    //  §4.ib — لحظةُ بدء هذا التشغيل بساعة القاعدة (لا ساعة الخادم) — حدُّ ما يُلحق بعد أن يختم الحفظُ الوظيفة.
+    const runStartedAt = new Date(rows(await db.execute(sql`SELECT now() AS t`))[0].t);
     await seedLegacyCost(job.id).catch((e) => console.error(`[physio-agent] job ${job.id} cost seed failed:`, e));
     const outcome = await runJob(job, {
       me, signal: ac.signal, sleep: (ms) => sleepImpl(ms, ac.signal),
@@ -354,6 +357,13 @@ export async function runClaimed(job: JobRecord, me = INSTANCE_ID): Promise<void
         //  مراجعةُ المرحلة — نداءٌ أُرسل **قبل** المنع ونجح (وظيفةٌ أخرى في الطريق) لا يرفعه: الخدمةُ أجابت قبل الحدّ لا بعده.
         await clearProviderBlock(db, sentAt).catch((e) => console.error("[physio-agent] provider unblock failed:", e));
         await costThresholdNotices().catch((e) => console.error("[physio-agent] cost notice failed:", e));
+      },
+      //  §4.ib — إلحاقٌ ذرّيّ بحدٍّ أعلى، للحامل ما دامت الوظيفةُ تعمل — أو لهذا التشغيل بعد أن ختمها الحفظُ نفسُه (معاملةُ الحفظ تختم الوظيفة،
+      //  فخطوةُ «الحفظ» تُكتب بعدها). والمدخلُ منقّىً قبل أن يصل هنا (أرقامٌ وأسماءٌ ثابتة).
+      recordTiming: async (entries) => {
+        await db.execute(sql`UPDATE physio_agent_jobs SET timing = CASE WHEN jsonb_array_length(COALESCE(timing, '[]'::jsonb)) >= ${TIMING_MAX}
+            THEN timing ELSE COALESCE(timing, '[]'::jsonb) || ${JSON.stringify(entries)}::jsonb END
+          WHERE id = ${job.id} AND ((locked_by = ${me} AND status = 'running') OR (locked_by IS NULL AND finished_at >= ${runStartedAt}))`);
       },
       onPrivacyStop: async (kinds) => {
         await logAudit({ entityType: "physio_agent_job", entityId: job.id, action: "privacy_stop", userName: "Bionic AI", branchId: job.branchId,

@@ -120,6 +120,10 @@ export interface RunCtx {
   /** §4.he (C4) — **بعد كلّ جولة** بـ`usage` كما وصل (يُحفظ في الحال: ما بعد آخر نقطة استئنافٍ كان يضيع مع الإخفاق). */
   /** `sentAt` — لحظةُ إرسال النداء الذي نجح (لا أوّلِ محاولة): يرفع منعَ المنصّة ما أُرسل بعده وحده (§4.he التكملة ٢). */
   onTurn?(role: AgentRole, usage: unknown, sentAt: Date): Promise<void> | void;
+  /** §4.ib — زمنُ كلّ نداءٍ وكلّ أداة: أرقامٌ وأسماءٌ ثابتة وحدها، و`atMs` لحظةُ البدء بالمللي ثانية منذ ١٩٧٠ (يحوّلها المسارُ إلى ما منذ بدء التشغيل). */
+  onTiming?(e: Record<string, unknown>): void;
+  /** مجموعُ ما سُجّل من زمنٍ حتى الآن — فمعالجُ التقديم يُسجَّل صافياً مما سُجّل داخله (البوّاباتُ ومحادثةُ المراجع). */
+  timingMark?(): number;
 }
 
 export type TerminalResult =
@@ -160,13 +164,15 @@ export function withTruncationNote(messages: Anthropic.MessageParam[]): Anthropi
 }
 export const REVISION_BLOCK_OPEN = "<<REVISION BLOCK — issued by the server>>";
 
-async function callWithRetry(role: AgentRole, body: Anthropic.MessageCreateParamsNonStreaming, ctx: RunCtx, onSend: (at: Date) => void = () => {}): Promise<Anthropic.Message> {
+async function callWithRetry(role: AgentRole, body: Anthropic.MessageCreateParamsNonStreaming, ctx: RunCtx, onSend: (at: Date) => void = () => {},
+  meta: { attempts: number; firstTokenAt: number | null; lastSendAt: number } = { attempts: 0, firstTokenAt: null, lastSendAt: 0 }): Promise<Anthropic.Message> {
   const delays = retryDelays();
   for (let attempt = 0; ; attempt++) {
     ctx.checkpoint();
     try {
       onSend(new Date());
-      return await callModel({ role, body, signal: ctx.signal }, ctx.ids);
+      meta.attempts = attempt + 1; meta.lastSendAt = Date.now(); meta.firstTokenAt = null;
+      return await callModel({ role, body, signal: ctx.signal, onFirstToken: () => { meta.firstTokenAt ??= Date.now(); } }, ctx.ids);
     } catch (e) {
       if (e instanceof Anthropic.APIUserAbortError || ctx.signal.aborted) {
         const r = (ctx.signal as any).reason;
@@ -224,7 +230,13 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
     if (turn >= MAX_TURNS) throw new AgentFatal("too_many_turns");
     ctx.checkpoint();
     let sentAt = new Date();
-    const msg = await callWithRetry(role, requestBody(role, messages, trunc > 0, mode), ctx, (at) => { sentAt = at; });
+    const callStart = Date.now();
+    const meta = { attempts: 0, firstTokenAt: null as number | null, lastSendAt: callStart };
+    const msg = await callWithRetry(role, requestBody(role, messages, trunc > 0, mode), ctx, (at) => { sentAt = at; }, meta);
+    //  §4.ib — النداءُ كلُّه (مع انتظار الإعادات)، وأوّلُ رمزٍ من المحاولة الناجحة، والرموزُ — أرقامٌ وحدها.
+    ctx.onTiming?.({ k: "call", role, turn, atMs: callStart, ms: Date.now() - callStart, ttftMs: meta.firstTokenAt === null ? null : meta.firstTokenAt - meta.lastSendAt,
+      attempts: meta.attempts, in: msg.usage?.input_tokens ?? 0, out: msg.usage?.output_tokens ?? 0, cr: msg.usage?.cache_read_input_tokens ?? 0,
+      cw: msg.usage?.cache_creation_input_tokens ?? 0, stop: msg.stop_reason ?? "other", tools: (msg.content as any[]).filter((b) => b.type === "tool_use").length });
     await ctx.onTurn?.(role, msg.usage, sentAt);
     const u = ctx.usage[role];
     u.in += msg.usage?.input_tokens ?? 0; u.out += msg.usage?.output_tokens ?? 0; u.turns += 1;
@@ -277,12 +289,16 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const tu of toolUses) {
       let content: string; let isError: boolean;
+      const toolStart = Date.now();
       if (terminalsHere.includes(tu.name)) {
+        const mark0 = ctx.timingMark?.() ?? 0;
         const r = await onTerminal(tu.name, tu.input, ctx);
+        ctx.onTiming?.({ k: "step", step: "terminal", role, atMs: toolStart, ms: Math.max(0, Date.now() - toolStart - ((ctx.timingMark?.() ?? 0) - mark0)) });
         if (r.kind === "done") return r.outcome;
         content = r.content; isError = r.isError;
       } else if ((READ_TOOLS as readonly string[]).includes(tu.name)) {
         const r = await runReadTool(tu.name, tu.input);
+        ctx.onTiming?.({ k: "step", step: "tool", role, tool: tu.name, atMs: toolStart, ms: Date.now() - toolStart });
         content = r.content; isError = r.isError;
       } else {
         content = `Unknown tool ${tu.name}.`; isError = true;

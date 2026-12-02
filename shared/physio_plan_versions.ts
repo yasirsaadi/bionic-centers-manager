@@ -15,6 +15,19 @@ import { btlModelById } from "./btl_devices";
 import { arCount, arDigits, normalizeSourceUrl, type AgentSource, type PlanMeasure, type SubmittedPlan } from "./physio_agent";
 import { normalizeDose, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
 import type { ConstraintReview } from "./physio_constraint_gate";
+import { applyExerciseDose, type StructuredDoseFields } from "./physio_exercise_dose";
+
+/** §4.ib — حقولُ القرار المنظّم لتمرينٍ قائم (تُنسخ كما هي) — وبلا قرارٍ لا شيء. */
+export const structuredOf = (x: StructuredDoseFields | null | undefined): StructuredDoseFields =>
+  x?.doseStructured ? { doseStructured: true, visitNote: x.visitNote ?? null, home: x.home ? { ...x.home } : null } : {};
+/** §4.ib — قراراتُ الجرعة في تعديل Opus على اللقطة (بالمرحلة والتمرين) — وما لا يطابق تمريناً يُتجاهل كما في البوّابة. */
+export function applySubmittedDoses(c: PlanSnapshot, s: SubmittedPlan): void {
+  for (const d of s.exerciseDoses ?? []) {
+    //  النسخةُ بأرقام البطاقات — القرارُ بمفتاح بطاقةٍ مقترحة لا يقابله شيء هنا.
+    const x = d.exerciseId === null ? undefined : c.phases.find((p) => p.position === d.phase)?.exercises.find((e) => e.exerciseId === d.exerciseId);
+    if (x) applyExerciseDose(x, d);
+  }
+}
 
 export const SNAPSHOT_SCHEMA = 1;
 
@@ -31,7 +44,7 @@ export interface SnapDevice {
   /** نطاقُ الاستعمال بالزيارات (التجربة ٣١ — ترحيل ٢٢١). غائبٌ = الخطّةُ كلُّها. */
   visitsFrom?: number | null; visitsTo?: number | null;
 }
-export interface SnapExercise {
+export interface SnapExercise extends StructuredDoseFields {
   exerciseId: number; nameAr: string; nameEn: string;
   sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
   doseNote: string | null; doseNoteEn: string | null; note: string | null; noteEn: string | null; card: SnapCard | null;
@@ -390,7 +403,11 @@ export function applyPlanEdit(base: PlanSnapshot, e: PlanEdit, x: SnapLookups): 
           sets: ex.sets, reps: ex.reps, holdSeconds: ex.holdSeconds, restSeconds: ex.restSeconds, doseNote: bx ? storedOr(bx.doseNote, ex.doseNote) : ex.doseNote,
           doseNoteEn: bx && sameStored(bx.doseNote, ex.doseNote) ? bx.doseNoteEn : null, note: bx?.note ?? null, noteEn: bx?.noteEn ?? null, card: bx?.card ?? card?.card ?? null,
           //  التعليماتُ المعدَّلة تتبع البندَ نفسَه في المرحلة نفسِها، أو ما كتبه المعتمِدُ الآن.
-          ...((ex.adaptedAr !== undefined ? ex.adaptedAr : bx?.adaptedAr) ? { adaptedAr: (ex.adaptedAr !== undefined ? ex.adaptedAr : bx?.adaptedAr) ?? null } : {}) };
+          ...((ex.adaptedAr !== undefined ? ex.adaptedAr : bx?.adaptedAr) ? { adaptedAr: (ex.adaptedAr !== undefined ? ex.adaptedAr : bx?.adaptedAr) ?? null } : {}),
+          //  §4.ib — القرارُ المنظّم يتبع البندَ نفسَه — **إلّا إن كتب المعدِّلُ نصَّ جرعةٍ جديداً**: النصُّ عندئذٍ هو الجرعة (يُقرأ كالقديم)
+          //  والقرارُ يسقط، وإلّا حُفظ النصُّ وتجاهلته كلُّ عروض القرار (مراجعةُ Codex على #872).
+          ...(bx?.doseStructured && (ex.doseNote ?? "").trim() && !sameStored(bx.doseNote, ex.doseNote)
+            ? { doseStructured: false, visitNote: null, home: null } : structuredOf(bx)) };
       }),
     };
   });
@@ -512,6 +529,7 @@ export function snapshotFromAmendDelta(base: PlanSnapshot, s: SubmittedPlan, x: 
     return b ?? { ...src, addedBy: "opus" as const, fetchedInJob: null };
   });
   c.removed = s.removedDevices.map((r) => ({ deviceCode: r.deviceCode, reasonAr: r.reasonAr, by: "model" as const, code: null }));
+  applySubmittedDoses(c, s);
   return c;
 }
 
@@ -531,6 +549,7 @@ export function snapshotFromAmendFull(base: PlanSnapshot, s: SubmittedPlan, x: S
       }),
     };
   });
+  applySubmittedDoses(c, s);
   c.exerciseChanges = [];
   c.phaseNotes = base.phaseNotes;
   c.measuresOwn = s.measures.length > 0 || base.measuresOwn;

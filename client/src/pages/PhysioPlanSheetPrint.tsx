@@ -5,6 +5,7 @@
 //   (ب) ورقةُ الأجهزة — شريطُ التوقّف الأحمر وجدولُ الأجهزة بموديل BTL وبرنامجه وقيمه ومربّعاتُ الجلسات ١..ن؛
 //   (ج) ورقةُ التمارين — التمارينُ مرحلةً مرحلة بجرعتها و«توقّف إذا» ومربّعاتها، والصورُ في الصفحات التالية.
 // **والطباعةُ تُسجَّل** بنسختها (`…/printed`) — وطباعةُ حامل الجزء ورقتَه إقرارٌ بالنسخة يُطفئ لافتتَه. والتقطيعُ بالقياس (`packRowsIntoPages`).
+import { homeDoseAr } from "@shared/physio_exercise_dose";
 import { deviceFrequencyAr, planSchedule } from "@shared/physio_plan_schedule";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -53,6 +54,17 @@ const errText = (e: any): string => {
 //  جرعةُ المرحلة ثمّ جرعةُ البطاقة من المكتبة (`cardDose` — طلبُ المالك ٢٠٢٦-١٢-٠١): كانت الورقةُ تكتب «—» لأكثر التمارين.
 type SheetExercise = SnapExercise & { cardDose?: { sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null; perSide?: boolean; doseNote: string | null } | null };
 const doseOf = (raw: SheetExercise): string => {
+  //  §4.ib — القرارُ المنظّم: جرعةُ الزيارة أرقاماً وملاحظتُها ثمّ تكرارُ البيت منفصلاً — لا نصَّ بطاقةٍ يجمعهما.
+  if (raw.doseStructured) {
+    const cd = raw.card?.dose ?? raw.cardDose ?? null;
+    const side = cd?.perSide ? " لكلّ جانب" : "";
+    //  الأرقامُ الغائبة من البطاقة (كالنصّ القديم) — ونصُّ البطاقة لا يُنقل.
+    const sets = raw.sets ?? cd?.sets ?? null, reps = raw.reps ?? cd?.reps ?? null, hold = raw.holdSeconds ?? cd?.holdSeconds ?? null, rest = raw.restSeconds ?? cd?.restSeconds ?? null;
+    const visit = [sets && reps ? `${arText(sets)} × ${arText(reps)}${side}` : sets ? `${arText(sets)} مجموعات` : reps ? `${arText(reps)} تكرار${side}` : null,
+      hold ? `ثبات ${arText(hold)} ث` : null, rest ? `راحة ${arText(rest)} ث` : null, raw.visitNote?.trim() || null].filter(Boolean).join(" · ");
+    const home = raw.home ? homeDoseAr(raw.home) : null;
+    return [visit ? `في الزيارة: ${visit}` : null, home ? `في البيت: ${home}` : "لا بيت"].filter(Boolean).join(" — ");
+  }
   const c = raw.card?.dose ?? raw.cardDose ?? null;
   const x = { sets: raw.sets ?? c?.sets ?? null, reps: raw.reps ?? c?.reps ?? null, holdSeconds: raw.holdSeconds ?? c?.holdSeconds ?? null,
     restSeconds: raw.restSeconds ?? c?.restSeconds ?? null, doseNote: raw.doseNote ?? c?.doseNote ?? null };

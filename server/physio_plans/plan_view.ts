@@ -71,7 +71,7 @@ export async function planViewPayload(ex: any, a: {
     const parts = [condAr, side ? `الجهة: ${side}` : null, surg ? `بعد ${surg}` : acuity?.ar ?? null].filter(Boolean);
     return parts.length ? parts.join(" — ") : shortWhole(a.exam?.diagnosis) ?? shortWhole(a.exam?.chiefComplaint);
   })();
-  const exec = buildExecSheet({ snapshot: s, cards, diagnosisLine, findings: verdict.findings,
+  const exec = buildExecSheet({ snapshot: s, cards, diagnosisLine, findings: verdict.findings, draft: a.draft,
     extraBlockers: a.questionsPending ? [`${a.questionsPending} سؤالٌ من Bionic AI ينتظر الجواب`] : [],
     imageUrl: (key) => { const url = EXERCISE_IMAGE_FILES[key] ? exerciseImageUrl(key) : null; return url ? { key, url, credit: EXERCISE_IMAGE_FILES[key]?.credit ?? null } : null; } });
   if (a.forDoctor) {

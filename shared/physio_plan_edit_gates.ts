@@ -12,6 +12,7 @@ import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_a
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText } from "./physio_agent_gates";
 import { adjunctMetadataIssues, DEVICE_RANGE_TEXT_CODES, planSchedule } from "./physio_plan_schedule";
+import { exerciseDoseIssues } from "./physio_exercise_dose";
 import { canonicalJson, clone, editFromSnapshot, type PlanEdit, type PlanSnapshot, type SnapForbidden } from "./physio_plan_versions";
 import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, type ConstraintCardTexts, type ExamConstraint } from "./physio_constraint_gate";
 
@@ -329,6 +330,19 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   //  ولاعتماد الاقتراح: الجهازُ المساعد بسببٍ خاصٍّ بالمريض وشرطِ إعادة نظر (مراجعةُ Codex على #863) — والتصحيحُ قبل الاعتماد
   //  (`deviceSchedule` بالسبب والشرط، أو إزالةُ الجهاز). لا يُطبَّق على تعديل نسخةٍ معتمَدة قديمة لم يكن فيها الحقلان.
   if (policy === "approval") for (const i of adjunctMetadataIssues(fixed.devices)) always(i.code, i.target, i.reasonAr);
+  //  §4.ib — **جرعةُ الزيارة وتكرارُ البيت قرارٌ منظّم**: نصٌّ يجمعهما بلا قرار، أو ملاحظةُ زيارةٍ فيها تكرار، يمنع اعتمادَ الاقتراح حتى يُكتب القرار.
+  //  ولا يمسّ تعديلَ نسخةٍ معتمَدة قديمة (كانت تُقرأ بالنصّ).
+  if (policy === "approval") for (const i of exerciseDoseIssues(fixed.phases)) always(i.code, i.target, i.reasonAr);
+  //  وتعديلُ Bionic AI بعد الاعتماد (`opus_amend` · `accept`): ما أدخله التعديلُ أو غيّره من جرعة تمرينٍ يُفحص كالاقتراح الأوّل، وما بقي كما في النسخة
+  //  المعتمَدة لا يُمسّ (كان يُقرأ بالنصّ) — مراجعةُ Codex على #872.
+  if ((policy === "opus_amend" || policy === "accept") && base) {
+    const sig = (x: { doseNote: string | null; doseStructured?: boolean; visitNote?: string | null; home?: unknown }) =>
+      JSON.stringify([x.doseNote ?? null, Boolean(x.doseStructured), x.visitNote ?? null, x.home ?? null]);
+    const before = new Map(base.phases.flatMap((p) => p.exercises.map((x) => [`${p.position}:${x.exerciseId}`, sig(x)] as const)));
+    const touched = fixed.phases.map((p) => ({ position: p.position,
+      exercises: p.exercises.filter((x) => before.get(`${p.position}:${x.exerciseId}`) !== sig(x)) }));
+    for (const i of exerciseDoseIssues(touched)) always(i.code, i.target, i.reasonAr);
+  }
   //  نصُّ المعاملات يتغيّر مع قيمٍ تحذفها البوّابة — والمرشَّحُ الأصليّ في التعديل المباشر يبقى كما كُتب (لا تصحيحَ بصمت).
 
   // ── EG13c — المقاييس ──

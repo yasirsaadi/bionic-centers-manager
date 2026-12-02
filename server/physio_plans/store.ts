@@ -1,5 +1,6 @@
 // **خطّةُ العلاج الطبيعي للمريض** (ترحيل ١٠٩، §4.cm) — طبقةُ البيانات. القواعدُ في `shared/physio_plans.ts`.
 // كلُّ انتقالٍ في معاملةٍ بقفل الصفّ، وتنبيهُه في المعاملة نفسِها (`enqueueStaffEvent`) — ارتدّت ⟵ لا تنبيه.
+import { structuredFromRow } from "@shared/physio_exercise_dose";
 import { lockOpusPatientFirstTx, onOpusPlanClosingTx } from "../physio_agent/versions";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
@@ -384,6 +385,8 @@ export async function getPlanPhases(planId: number, ex: any = db) {
       doseNote: l.link.doseNote, doseNoteEn: l.link.doseNoteEn, note: l.link.note, noteEn: l.link.noteEn,
       //  §4.hx — تعليماتٌ معدَّلة لقيدٍ في المعاينة تحلّ محلَّ تعليمات البطاقة (ورقةُ البيت وPDF تلغرام منها).
       adaptedAr: l.link.adaptedAr ?? null,
+      //  §4.ib — جرعةُ الزيارة وتكرارُ البيت قرارٌ منظّم (ورقةُ البيت تطبع تكرارَ البيت، و«لا بيت» لا يُختار افتراضاً).
+      ...structuredFromRow(l.link),
       exercise: { ...l.exercise, images: withImageUrls(l.exercise.images) },
     })),
   }));

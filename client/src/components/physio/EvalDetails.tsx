@@ -2,6 +2,8 @@
 // وكلُّ جهازٍ بسببه واستعمالِ البروتوكول له، وما تُرك من أجهزة البروتوكول، والجولاتُ والزمنُ بمراحله. على الشاشة وحدها فوق صفحات الطباعة.
 // ونصُّ النموذج الإنكليزيّ (سببُ الجرعة والجهاز) في سطرٍ مستقلّ باتّجاهه، لا داخل جملةٍ عربية.
 
+import { TIMING_ROLES, TIMING_ROLE_AR, TIMING_STEPS, TIMING_STEP_AR, type TimingSummary } from "@shared/physio_agent_timing";
+
 export const EVAL_MARK = "تجربة — لا تُنفّذ";
 export const evalPlanViewUrl = (jobId: number) => `/api/physio/opus-jobs/${jobId}/eval-plan-view`;
 export const evalPrintHref = (jobId: number) => `/physio-plan/print?eval=${jobId}`;
@@ -9,7 +11,7 @@ export const evalPrintHref = (jobId: number) => `/physio-plan/print?eval=${jobId
 export interface EvalMeta {
   jobId: number; fastPath: boolean; outcome: string; status: string; createdAt: string; finishedAt: string | null; costUsd: number | null;
   examChangedSince: boolean; markAr: string; executable?: false; scheduleIssues?: { code: string; kind: string; target: string; reasonAr: string }[];
-  timing: { totalMs: number | null; queueMs: number | null; processingMs: number | null; segments: { stage: string; stageAr: string; ms: number }[]; noteAr: string };
+  timing: { totalMs: number | null; queueMs: number | null; processingMs: number | null; segments: { stage: string; stageAr: string; ms: number }[]; breakdown?: TimingSummary | null; noteAr: string };
   turns: { role: string; roleAr: string; turn: number; toolsAr: string[]; stop: string | null }[]; turnsNoteAr: string;
   dose: {
     submitted: { totalSessions: number | null; sessionsPerWeek: number | null; sessionMinutes: number | null; whyEn: string | null } | null;
@@ -57,6 +59,21 @@ export function EvalDetails({ meta: m }: { meta: EvalMeta }) {
           {m.costUsd != null && <span>الكلفة: <b dir="ltr">${m.costUsd.toFixed(2)}</b></span>}
         </div>
         <ul className="m-0 ps-4 space-y-0.5">{m.timing.segments.map((s, i) => <li key={i}>{s.stageAr}: <b dir="ltr">{sec(s.ms)}</b> ث</li>)}</ul>
+        {m.timing.breakdown && (
+          //  §4.ib — نداءاتُ النموذج لكلّ دور وأوّلُ رمزٍ فيها، ثمّ خطواتُ الخادم — أرقامٌ محفوظة وحدها.
+          <div className="space-y-0.5" data-testid="eval-timing-breakdown">
+            <div className="font-semibold">تفصيلُ التشغيل</div>
+            <ul className="m-0 ps-4 space-y-0.5">
+              {TIMING_ROLES.filter((r) => m.timing.breakdown!.model[r].calls > 0).map((r) => {
+                const x = m.timing.breakdown!.model[r];
+                return <li key={r} data-testid={`eval-timing-model-${r}`}>{TIMING_ROLE_AR[r]}: <b dir="ltr">{sec(x.ms)}</b> ث في {x.calls} نداء — أوّلُ رمز <b dir="ltr">{sec(x.ttftMs)}</b> ث{x.retries ? ` — إعادات ${x.retries}` : ""}</li>;
+              })}
+              {TIMING_STEPS.filter((s) => m.timing.breakdown!.steps[s].n > 0).map((s) => (
+                <li key={s} data-testid={`eval-timing-step-${s}`}>{TIMING_STEP_AR[s]}: <b dir="ltr">{sec(m.timing.breakdown!.steps[s].ms)}</b> ث</li>
+              ))}
+            </ul>
+          </div>
+        )}
         <p className="m-0 text-[11px] text-slate-600">{m.timing.noteAr}</p>
       </section>
 

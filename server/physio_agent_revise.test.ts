@@ -206,6 +206,40 @@ async function main() {
     const ex = (c: PlanSnapshot, exam: unknown) => applyEditGates(c, ectx({ examConfirm: { exam } }), "direct_edit", b).blocking.map((x) => x.code).filter((x) => /^(exam_|library_)/.test(x));
     return [ex(withNeedle, v3e()), ex(withNeedle, v3e({ immunosuppressed: "no" })), ex({ ...b, protocolCode: "stroke-chronic-adult" }, v3e({ betaBlocker: "no", atrialFibrillation: "no", weightKg: 70 })), ex(withNeedle, completeExamV2())];
   })(), [["exam_caution_inputs_missing"], [], ["library_protocol_outside_group"], []]);
+  //  §4.ib — **الجرعةُ المنظّمة لا ترفع مانعاً آخر**: في الاعتماد تُحجب الجرعةُ المختلطة بلا قرار، والقرارُ المنظّم يزيل مانعَها وحده —
+  //  ومعلومةُ الحذر الناقصة (كبتُ المناعة مع الإبر) تبقى مانعةً معه. والتعديلُ المباشر لخطّةٍ قديمة لا يُحجب بنصّها الموروث.
+  same("P.7ib **الاعتمادُ: الجرعةُ المختلطة مانع، والمنظّمةُ تزيله وحده، ونقصُ معلومةٍ حرجة يبقى مانعاً**", (() => {
+    const v3e = minimalExamV3({ core: { group: "lumbar", side: "right", diabetes: "no", fasting: "no" } as any, module: { condition: "nonspecific" } });
+    const b = { ...baseSnap(), protocolCode: "lbp-chronic-adult" };
+    const mixed: PlanSnapshot = { ...b, devices: [...b.devices, { ...b.devices[0], deviceCode: "needle", btl: null }],
+      phases: b.phases.map((p, i) => (i === 0 ? { ...p, exercises: [{ ...p.exercises[0], doseNote: "مرّتان يومياً." }] } : p)) };
+    const structured: PlanSnapshot = { ...mixed, phases: mixed.phases.map((p, i) => (i === 0 ? { ...p, exercises: [{ ...p.exercises[0], doseNote: null,
+      doseStructured: true, visitNote: null, home: { timesPerDay: 2, daysPerWeek: 7, noteAr: null } }] } : p)) };
+    const visitMixed: PlanSnapshot = { ...structured, phases: structured.phases.map((p, i) => (i === 0 ? { ...p, exercises: [{ ...p.exercises[0], visitNote: "ثلاث مرّات في البيت" }] } : p)) };
+    const codes = (c: PlanSnapshot, policy: "approval" | "direct_edit") => applyEditGates(c, ectx({ examConfirm: { exam: v3e } }), policy, b).blocking
+      .map((x) => x.code).filter((x) => /^(exam_caution|exercise_)/.test(x)).sort();
+    return [codes(mixed, "approval"), codes(structured, "approval"), codes(visitMixed, "approval"), codes(mixed, "direct_edit")];
+  })(), [["exam_caution_inputs_missing", "exercise_dose_unstructured"], ["exam_caution_inputs_missing"], ["exam_caution_inputs_missing", "exercise_visit_dose_mixed"], ["exam_caution_inputs_missing"]]);
+  //  مراجعةُ Codex على #872: **نصُّ جرعةٍ جديد على تمرينٍ منظّم يُسقط القرار** (وإلّا حُفظ النصُّ وتجاهلته العروض)، وتعديلٌ لا يمسّ النصَّ يُبقيه.
+  same("P.7id **تعديلُ نصّ الجرعة على تمرينٍ منظّم**: النصُّ الجديد هو الجرعة والقرارُ يسقط، وتغييرُ الأرقام وحدها يُبقي القرار", (() => {
+    const st: PlanSnapshot = { ...baseSnap(), phases: baseSnap().phases.map((p, i) => (i === 0 ? { ...p, exercises: [{ ...p.exercises[0],
+      doseStructured: true, visitNote: "ببطء", home: { timesPerDay: 2, daysPerWeek: 7, noteAr: null } }] } : p)) };
+    const run = (fn: (e: ReturnType<typeof editFromSnapshot>) => void) => { const e = editFromSnapshot(st); fn(e); const x = applyPlanEdit(st, e, lookups).phases[0].exercises[0];
+      return [x.doseNote ?? null, Boolean(x.doseStructured), x.visitNote ?? null, x.home?.timesPerDay ?? null]; };
+    return [run((e) => { e.phases[0].exercises[0].doseNote = "3 × 10 ببطء في الزيارة"; }), run((e) => { e.phases[0].exercises[0].sets = 3; })];
+  })(), [["3 × 10 ببطء في الزيارة", false, null, null], [null, true, "ببطء", 2]]);
+  //  مراجعةُ Codex على #872: **تعديلُ Bionic AI بعد الاعتماد يُفحص فيما أدخله أو غيّره** — والجرعةُ المختلطة الموروثة كما هي لا تُمسّ.
+  same("P.7ic **التعديلُ والقبول: الجرعةُ المختلطة الجديدة أو المغيَّرة مانع، والموروثةُ كما هي تمرّ، والمنظّمةُ تمرّ**", (() => {
+    const legacy: PlanSnapshot = { ...baseSnap(), phases: baseSnap().phases.map((p, i) => (i === 0 ? { ...p, exercises: [{ ...p.exercises[0], doseNote: "مرّتان يومياً." }] } : p)) };
+    const withEx = (c: PlanSnapshot, patch: Record<string, unknown>) => ({ ...c, phases: c.phases.map((p, i) => (i === 0
+      ? { ...p, exercises: [{ ...p.exercises[0], ...patch }] } : p)) }) as PlanSnapshot;
+    const codes = (c: PlanSnapshot, policy: "opus_amend" | "accept" | "direct_edit") => applyEditGates(c, ectx(), policy, legacy).blocking
+      .map((x) => `${x.code}@${x.target}`).filter((x) => x.startsWith("exercise_dose") || x.startsWith("exercise_visit") || x.startsWith("exercise_home")).sort();
+    return [codes(legacy, "opus_amend"), codes(withEx(legacy, { doseNote: "ثلاث مرّات يومياً." }), "opus_amend"),
+      codes({ ...legacy, phases: legacy.phases.map((p, i) => (i === 1 ? { ...p, exercises: [{ ...p.exercises[0], doseNote: "في البيت مرّتين." }] } : p)) }, "accept"),
+      codes(withEx(legacy, { doseNote: null, doseStructured: true, visitNote: null, home: { timesPerDay: 3, daysPerWeek: 7, noteAr: null } }), "opus_amend"),
+      codes(withEx(legacy, { doseNote: "ثلاث مرّات يومياً." }), "direct_edit")];
+  })(), [[], ["exercise_dose_unstructured@exercise:1:1"], ["exercise_dose_unstructured@exercise:2:2"], [], []]);
   //  §4.hg — **ما خُزّن بأرقامٍ هنديّة يعود من الواجهة لاتينياً** (ردُّ الخادم يحوّله، والواجهةُ تعيده كما قرأته): التعديلُ الذي لم يمسّه ليس تعديلاً.
   const digitsSnap = (): PlanSnapshot => {
     const b = baseSnap();

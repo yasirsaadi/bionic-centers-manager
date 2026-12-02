@@ -1,7 +1,7 @@
 // §4.ia — **الجدولُ الفعليّ** (`shared/physio_plan_schedule.ts`) صرفاً بلا قاعدة: التجربتان ٢٨ و٢٩ بأرقامهما، والتناوبُ، والدوريُّ وما بعد الزيارات،
 // ويومُ الموجات، والجرعةُ الفردية داخل المرجعية (`individualSchedule`)، والنصُّ الواحد للتكرار.
 import { adjunctMetadataIssues, deviceCountAr, deviceFrequencyAr, planSchedule } from "@shared/physio_plan_schedule";
-import { defaultOffTurn, sessionAdjuncts } from "@shared/physio_plans";
+import { defaultOffTurn, offTurnAtFinish, sessionAdjuncts } from "@shared/physio_plans";
 import { readFileSync } from "fs";
 import { individualSchedule } from "@shared/physio_agent_gates";
 import { intensityOf, splitDose } from "@shared/physio_plan_view";
@@ -153,6 +153,15 @@ same("ن.٧ **خارجَ النطاق «ليس دورَه» ولو حان الد
 const execSrc = readFileSync(new URL("../client/src/components/physio/ExecuteSession.tsx", import.meta.url), "utf8");
 same("ن.٨ **وشاشةُ التنفيذ تعيد العلاماتِ حين يعبر عددُ الجلسات حدَّ نطاق جهاز** (النطاقُ في مفاتيح الحساب) وتأخذ القاعدةَ من المصدر المشترك",
   [/outOfRangeFor\(q\.data\)\.keys\(\)/.test(execSrc), /defaultOffTurn\(\{ outOfRange: out\.has/.test(execSrc)], [true, true]);
+
+//  مراجعةُ Codex على #870: **الدوريُّ الذي حان خارجَ نطاقه لا يطلب سبباً عند الإنهاء** (كان يقفل «إنهاء الجلسة») — والباقي بترتيبه القديم.
+const fin = (o: Partial<Parameters<typeof offTurnAtFinish>[0]>) => offTurnAtFinish({ heatOff: false, outOfRange: false, afterBlock: false, scheduled: false, due: false, adjunct: false, isTurn: false, ...o });
+same("ن.٩ **عند الإنهاء: خارجَ النطاق «ليس دورَه» ولو حان الدوريّ** فلا سببَ يُطلب، والحراريُّ يومَ الموجات وما بعد الزيارات كما كانا، والدوريُّ بموعده والمساعدُ بدوره والأساسيُّ يطلب سبباً",
+  [fin({ outOfRange: true, scheduled: true, due: true }), fin({ scheduled: true, due: true }), fin({ scheduled: true, due: false }), fin({ heatOff: true, scheduled: true, due: true }),
+    fin({ afterBlock: true, scheduled: true, due: true }), fin({ adjunct: true }), fin({ adjunct: true, isTurn: true }), fin({}), fin({ outOfRange: true })],
+  [true, false, true, true, true, true, false, false, true]);
+same("ن.١٠ **وشاشةُ التنفيذ تتحقّق بالقاعدة نفسِها** (`offTurnAtFinish` بنطاق الجهاز) — لا نسخةَ محلّية تُغفل النطاق",
+  [/offTurnAtFinish\(\{ heatOff: heatOff\.has\(deviceId\), outOfRange: outOfRange\.has\(deviceId\)/.test(execSrc), /if \(isScheduled\(d\)\) return !stateOf\(d\)\.due;/.test(execSrc)], [true, false]);
 
 console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);
 process.exit(failures ? 1 : 0);

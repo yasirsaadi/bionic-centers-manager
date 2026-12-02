@@ -217,6 +217,7 @@ import { DEVICE_REQUIRED_SETTINGS } from "./physio_device_settings";
 import { DEVICE_PARAM_FIELDS, DEVICE_PARAM_LABELS } from "./physio_exercises";
 import { EXERCISE_DEVICE_CODE, SHOCKWAVE_DEVICE_CODE, isOffOnShockwaveDay } from "./physio_plans";
 import { btlModelById, unitAr } from "./btl_devices";
+import { exerciseDoseIssues, homeDoseAr, splitDoseNote } from "./physio_exercise_dose";
 
 export interface ExecDeviceRow {
   deviceCode: string; target: string; nameAr: string;
@@ -248,6 +249,8 @@ export interface ExecSheet {
 export interface ExecSheetInput {
   snapshot: PlanSnapshot; cards: PlanViewInput["cards"]; diagnosisLine: string | null; extraBlockers?: readonly string[];
   findings: readonly { target: string; kind: string; itemLabelAr: string }[];
+  /** §4.ib — مسوّدةٌ/اقتراح: الجرعةُ المختلطة بلا قرارٍ منظّم «لا يبدأ التنفيذ» (القاعدةُ التي تحجب الاعتماد). والمعتمَدةُ القديمة تُقرأ كما كانت. */
+  draft?: boolean;
   /** رابطُ صورة البطاقة من رمزها — `null` إن لم يكن ملفُّها في المكتبة. */ imageUrl: (key: string) => ExecImage | null;
 }
 
@@ -303,52 +306,8 @@ export function intensityOf(d: PlanSnapshot["devices"][number]): { items: Intens
   return { items, text, needs, missing: needs.length > 0 };
 }
 
-/**
- * **نصُّ الجرعة يُقسم جملاً بمكانها** (تحقّقُ المالك ٢٠٢٦-١٢-٠٢): الجملةُ التي تسمّي المركزَ أو الجلسةَ أو الزيارة للمركز
- * («يوماً بعد يوم في المركز» · «وفي كلّ جلسة»)، والتي تسمّي البيتَ للبيت، والتي تقول **متى يُكرَّر** بلا مكان (يومياً، صباحاً، قبل
- * النوم، في الأسبوع) تكرارٌ خارج الزيارة — لا يُنقل إلى جرعة الزيارة؛ وما بقي (عددٌ، مدّة، تدرّج) جرعةُ المرّة الواحدة أينما كانت.
- */
-const TASHKEEL = /[\u064B-\u0652\u0670\u0640]/g;
-const CENTER_CLAUSE = /(المركز|جلس|زيار|العياد|clinic|session|visit)/i;
-const HOME_CLAUSE = /(البيت|المنزل|\bhome\b)/i;
-const FREQUENCY_CLAUSE = /(يوم|اسبوع|أسبوع|صباح|مساء|النوم|النهوض|الاستيقاظ|ساعه|ساعة|ساعات|\bdaily\b|a day|per day|\bweek|morning|evening|night|bedtime|\bhour)/i;
-/**
- * مراجعةُ Codex على #866: جملةٌ تسمّي المركزَ والبيتَ معاً («١٥–٢٠ دقيقة في الجلسة ويومياً في البيت» — ترحيلُ ١٧٤) كانت تذهب كلُّها
- * إلى البيت فتسقط جرعةُ الزيارة. تُقسم عند «و» العاطفة إلى أجزاءٍ ينتهي كلٌّ منها بمكانه، وما لا مكانَ له يلحق بما بعده.
- */
-/** «و» العاطفة أوّلَ الجملة تُحذف — لا الواوُ من أصل الكلمة («وضعية» · «وقوف» · «وزن»): تُحذف قبل ما يبدأ به العطفُ عادةً وحده. */
-const CONJ_NEXT = /^و(?=(?:ال|في|يومي|يزيد|ينقص|يتدر|تدر|يستمر|يكرر|يُ|مر|مرّ|صباح|مساء|كل|كلّ|بعد|قبل|عند|حتى|ثم|ثمّ|اسبوع|أسبوع|[0-9٠-٩]))/;
-const dropConjunction = (x: string) => x.trim().replace(CONJ_NEXT, "").trim();
-function splitMixedClause(c: string): string[] {
-  const n = c.replace(TASHKEEL, "");
-  if (!(HOME_CLAUSE.test(n) && CENTER_CLAUSE.test(n))) return [c];
-  //  «في المركز والبيت» مكانان لجرعةٍ واحدة — لا تُقسم (العطفُ على مكانٍ وحده).
-  const parts = c.split(/\s+(?=و(?!(?:في\s+)?(?:ال)?(?:بيت|منزل|مركز|عياد))\S)/);
-  const out: string[] = [];
-  let cur = "";
-  for (const p of parts) {
-    cur = cur ? `${cur} ${p}` : p;
-    const m = cur.replace(TASHKEEL, "");
-    if (HOME_CLAUSE.test(m) || CENTER_CLAUSE.test(m)) { out.push(cur); cur = ""; }
-  }
-  if (cur) { if (out.length) out[out.length - 1] = `${out[out.length - 1]} ${cur}`; else out.push(cur); }
-  return out.map(dropConjunction).filter(Boolean);
-}
-export function splitDoseNote(note: string | null | undefined): { visit: string[]; center: string[]; home: string[]; frequency: string[] } {
-  const out = { visit: [] as string[], center: [] as string[], home: [] as string[], frequency: [] as string[] };
-  for (const raw of String(note ?? "").split(/[،,؛;]|\.(?![\d٠-٩])|\s+·\s+|\s+—\s+/)) {
-    const c = dropConjunction(raw);
-    if (!c) continue;
-    for (const part of splitMixedClause(c)) {
-      const n = part.replace(TASHKEEL, "");
-      const home = HOME_CLAUSE.test(n), center = CENTER_CLAUSE.test(n);
-      //  ما بقي يسمّي المكانين معاً بلا حرف عطفٍ يفصلهما يُطبع في الاثنين — لا يضيع من أحدهما.
-      if (home && center) { out.center.push(part); out.home.push(part); continue; }
-      (home ? out.home : center ? out.center : FREQUENCY_CLAUSE.test(n) ? out.frequency : out.visit).push(part);
-    }
-  }
-  return out;
-}
+//  قسمةُ نصّ الجرعة القديم بمكانه انتقلت إلى `physio_exercise_dose.ts` (مصدرٌ واحد للعرض والفحص) — ويُعاد تصديرُها هنا.
+export { splitDoseNote } from "./physio_exercise_dose";
 type DoseSrc = { sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null; doseNote: string | null };
 /** جرعةُ المرّة الواحدة (المجموعاتُ والتكرارُ والثباتُ والراحة وما في الملاحظة ممّا ليس تكراراً ولا مكاناً) — وجملُ المركز والبيت
  *  والتكرارِ بلا مكان منفصلةً. */
@@ -395,12 +354,20 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
       const c = i.cards.get(x.exerciseId) ?? null;
       const adapted = Boolean(x.adaptedAr && x.adaptedAr.trim());
       const image = adapted ? null : imageOf(x);
-      const d = splitDose(x, x.card?.dose ?? null);
       const needs: string[] = [];
-      const visitDose = [d.units, ...d.center].filter(Boolean).join(" · ");
-      if (!d.units) needs.push("جرعةُ الزيارة تحتاج تحديداً قبل التنفيذ");
-      const outside = [...d.frequency, ...(c?.homeSuitable ? [] : d.home)];
-      if (outside.length && !c?.homeSuitable) needs.push(`«${outside.join("، ")}» تكرارٌ خارج الزيارة وليس جرعتَها — يحتاج تحديداً قبل التنفيذ`);
+      let visitDose: string;
+      if (x.doseStructured) {
+        //  §4.ib — القرارُ المنظّم: أرقامُ الزيارة وملاحظتُها وحدهما — لا نصَّ يُقسم ولا تكرارَ بطاقةٍ يُنقل.
+        const units = splitDose({ ...x, doseNote: null }, x.card?.dose ? { ...x.card.dose, doseNote: null } : null).units;
+        visitDose = [units, x.visitNote?.trim() || null].filter(Boolean).join(" · ");
+        if (!units) needs.push("جرعةُ الزيارة تحتاج تحديداً قبل التنفيذ");
+      } else {
+        const d = splitDose(x, x.card?.dose ?? null);
+        visitDose = [d.units, ...d.center].filter(Boolean).join(" · ");
+        if (!d.units) needs.push("جرعةُ الزيارة تحتاج تحديداً قبل التنفيذ");
+        const outside = [...d.frequency, ...(c?.homeSuitable ? [] : d.home)];
+        if (outside.length && !c?.homeSuitable) needs.push(`«${outside.join("، ")}» تكرارٌ خارج الزيارة وليس جرعتَها — يحتاج تحديداً قبل التنفيذ`);
+      }
       const stopIf = snapStopIf(x.card, c?.stopIf ?? null);
       const steps = adapted ? lines(x.adaptedAr) : [];
       const key = [x.exerciseId, visitDose, stopIf ?? "", steps.join("|"), image?.key ?? "", needs.join("|")].join("¦");
@@ -430,7 +397,21 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
   const seenHome = new Set<number>();
   for (const ph of phases.slice().reverse()) {
     for (const x of ph.exercises) {
-      if (seenHome.has(x.exerciseId) || !i.cards.get(x.exerciseId)?.homeSuitable) continue;
+      if (seenHome.has(x.exerciseId)) continue;
+      //  §4.ib — القرارُ المنظّم يحكم: «لا بيت» لا يُطبع للبيت ولو صلحت البطاقة، وتكرارُ البيت يُطبع بأرقامه.
+      if (x.doseStructured) {
+        seenHome.add(x.exerciseId);
+        if (!x.home) continue;
+        const adapted = Boolean(x.adaptedAr && x.adaptedAr.trim());
+        const image = adapted ? null : imageOf(x);
+        const units = splitDose({ ...x, doseNote: null }, x.card?.dose ? { ...x.card.dose, doseNote: null } : null).units;
+        const target = `exercise:${ph.position}:${x.exerciseId}`;
+        exRows.push({ target, targets: [target], group: "home", phase: null, phases: [], nameAr: x.nameAr, image, imageMissing: !image,
+          dose: units || "—", when: `في البيت — ${homeDoseAr(x.home)}`, adapted, steps: adapted ? lines(x.adaptedAr) : [], stopIf: null,
+          needs: units ? [] : ["جرعةُ المرّة تحتاج تحديداً قبل التنفيذ"] });
+        continue;
+      }
+      if (!i.cards.get(x.exerciseId)?.homeSuitable) continue;
       seenHome.add(x.exerciseId);
       const adapted = Boolean(x.adaptedAr && x.adaptedAr.trim());
       const image = adapted ? null : imageOf(x);
@@ -448,6 +429,7 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
   //  ما يمنع البدء: الجدولُ وقيودُ المعاينة وما يمرّره الخادم (علامةُ خطرٍ تنتظر قراراً، سؤالٌ ينتظر جواباً).
   const blockers = [
     ...blockingScheduleIssues(sch).map((x) => x.reasonAr),
+    ...(i.draft ? exerciseDoseIssues(s.phases).map((x) => x.reasonAr) : []),
     ...i.findings.filter((f) => f.kind === "violation").map((f) => `يخالف قيدَ المعاينة: ${f.itemLabelAr}`),
     ...(i.findings.some((f) => f.kind === "unverified") ? [`بنودٌ لم يُتحقَّق من توافقها مع قيود المعاينة: ${i.findings.filter((f) => f.kind === "unverified").length}`] : []),
     ...(i.extraBlockers ?? []),
