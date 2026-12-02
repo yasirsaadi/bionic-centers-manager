@@ -747,8 +747,28 @@ async function main() {
         [lto.body?.cases?.[0]?.physioGuide?.consumedValue, lto.body?.cases?.[0]?.physioGuide?.available], [530_000, 70_000]);
       const lt1 = await ask(mgr, { patientId: LT.id, caseId: LT.cases.physiotherapy, amount: 70_000, reason: "stopped_treatment", detail: "جلسة", sessionsReturned: [{ treatmentType: DEV, sessionCount: 1 }] });
       const lt2 = await ask(mgr, { patientId: LT.id, caseId: LT.cases.physiotherapy, amount: 70_000, reason: "stopped_treatment", detail: "الجلستان", sessionsReturned: [{ treatmentType: DEV, sessionCount: 2 }] });
-      same("م١٠ب. **الباقي بسعر دفعته** (مراجعةُ Codex على #834): الجلستان الباقيتان من دفعة ٣٥ ألفاً ⟵ سعرُهما ٣٥ لا ٢٥، و٧٠ ألفاً بجلستين تُقبل وبجلسةٍ تُردّ",
-        [lto.body?.cases?.[0]?.sessions?.[0]?.price, lt1.status, lt2.status], [35_000, 409, 201]);
+      same("م١٠ب. **الباقي بسعر دفعته** (مراجعةُ Codex على #834): الجلستان الباقيتان من دفعة ٣٥ ألفاً ⟵ ٧٠ ألفاً بجلستين تُقبل وبجلسةٍ تُردّ",
+        [lto.body?.cases?.[0]?.sessions?.[0]?.lots, lt1.status, lt2.status], [[{ n: 2, price: 35_000 }], 409, 201]);
+      const LX = await mkPatient("دفعتان بسعرين وحضر سبعاً", [{ type: "physiotherapy", cost: 600_000 }], BG);
+      await q(`UPDATE patients SET is_physiotherapy = true WHERE id = $1`, [LX.id]);
+      await q(`INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, session_count, notes, date)
+               VALUES ($1,$2,250000,$3,$4,10,$5,'2026-10-10 09:00'::timestamp), ($1,$2,350000,$3,$4,10,$5, now() - interval '5 day')`, [LX.id, BG, LX.cases.physiotherapy, DEV, MARK]);
+      await q(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date)
+               SELECT $1,$2,$3,$4, now() - (g || ' hour')::interval FROM generate_series(1, 7) g`, [LX.id, BG, LX.cases.physiotherapy, DEV]);
+      same("م١٠ج. **القيمةُ جلسةً جلسة بلا تقريب** (مراجعةُ Codex على #835): حضر سبعاً من دفعة ٢٥ ⟵ الباقي ٣ × ٢٥ + ١٠ × ٣٥ = ٤٢٥ ألفاً، فإرجاعُ الثلاث عشرة بـ٤٢٥ ألفاً يُقبل",
+        (await ask(mgr, { patientId: LX.id, caseId: LX.cases.physiotherapy, amount: 425_000, reason: "stopped_treatment", detail: "كلُّها", sessionsReturned: [{ treatmentType: DEV, sessionCount: 13 }] })).status, 201);
+      const LR = await mkPatient("أرجع ثمّ اشترى", [{ type: "physiotherapy", cost: 950_000 }], BG);
+      await q(`UPDATE patients SET is_physiotherapy = true WHERE id = $1`, [LR.id]);
+      await q(`INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, session_count, notes, date)
+               VALUES ($1,$2,250000,$3,$4,10,$5,'2026-10-10 09:00'::timestamp), ($1,$2,350000,$3,$4,10,$5, now() - interval '6 day')`, [LR.id, BG, LR.cases.physiotherapy, DEV, MARK]);
+      const lr1 = await ask(mgr, { patientId: LR.id, caseId: LR.cases.physiotherapy, amount: 175_000, reason: "stopped_treatment", detail: "خمس", sessionsReturned: [{ treatmentType: DEV, sessionCount: 5 }] });
+      const lr1a = await http("POST", `/api/patient-refunds/${lr1.body?.id}/approve`, S.admin, { deductHospital: false });
+      await q(`INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, session_count, notes, date)
+               VALUES ($1,$2,350000,$3,$4,10,$5, now() + interval '1 minute')`, [LR.id, BG, LR.cases.physiotherapy, DEV, MARK]);
+      const lrs = (await refundStore.physioSessionStateTx(db as any, LR.id, LR.cases.physiotherapy)).state.find((r) => r.treatmentType === DEV);
+      const lr2 = await ask(mgr, { patientId: LR.id, caseId: LR.cases.physiotherapy, amount: 525_000, reason: "stopped_treatment", detail: "خمس عشرة", sessionsReturned: [{ treatmentType: DEV, sessionCount: 15 }] });
+      same("م١٠د. **المُرجَعُ سابقاً يخرج من أحدث الدفعات** (مراجعةُ Codex على #835): أرجع خمساً من دفعة ٣٥ ثمّ اشترى عشراً بـ٣٥ ⟵ الباقي ١٠ و٥ بـ٣٥ و١٠ بـ٢٥، وخمسَ عشرةَ بـ٥٢٥ ألفاً تُقبل",
+        [lr1.status, lr1a.status, lrs?.lots, lr2.status], [201, 200, [{ n: 10, price: 35_000 }, { n: 5, price: 35_000 }, { n: 10, price: 25_000 }], 201]);
       const UN = await pkg("زياراتٌ بلا نوع", 0);
       await q(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date)
                SELECT $1,$2,$3,NULL, now() - (g || ' hour')::interval FROM generate_series(1, 23) g`, [UN.id, BG, UN.cases.physiotherapy]);
