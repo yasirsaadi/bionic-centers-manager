@@ -1,0 +1,80 @@
+// **الخطّةُ للطبيب وللمعالج** (§4.hy) — طبقةُ الخادم فوق `shared/physio_plan_view.ts`: من لقطةٍ (مسوّدة Bionic AI قبل التوقيع، أو الخطّةُ المنتظرة،
+// أو النسخةُ المعتمَدة) ومن معاينتها — الخطّةُ مرتّبةً، وخلاصةُ الطبيب بخمس نقاط، وتنبيهاتُ الجرعة، وبنودُ القيود. قراءةٌ وحدها.
+import { sql } from "drizzle-orm";
+import { readStoredAssessment } from "@shared/physio_initial_assessment";
+import {
+  V2_CORE_FIELDS, V2_RED_FLAGS, examMustAskBeforePlan, examUnknownSet, isExamV2, moduleFieldsOf, redFlagsOf, type V2Field,
+} from "@shared/physio_exam_v2";
+import { constraintVerdict } from "@shared/physio_constraint_gate";
+import { buildPlanView, doctorSummary, doseChecks, type PlanView, type SummaryPoint, type DoseCheck } from "@shared/physio_plan_view";
+import type { PlanSnapshot } from "@shared/physio_plan_versions";
+import type { QaRound } from "@shared/physio_agent";
+import { constraintCards, examConstraintsOfRow } from "../physio_agent/constraints";
+import type { ExamRow } from "../physio_agent/context";
+
+const rows = (r: any): any[] => (Array.isArray(r) ? r : r?.rows ?? []);
+
+/** قيمةُ خانةٍ بالعربية (الخيارُ باسمه، والرقمُ بوحدته). */
+function valueAr(f: V2Field, v: unknown): string | null {
+  if (v == null || v === "" || (Array.isArray(v) && !v.length)) return null;
+  const opt = (x: unknown) => f.options?.find((o) => o.code === x)?.ar ?? String(x);
+  if (Array.isArray(v)) return v.filter((x) => x !== "none").map(opt).join("، ") || null;
+  if (typeof v === "number") return `${v}${f.unit ? ` ${f.unit}` : ""}`;
+  return opt(v);
+}
+const MEASURED_CORE = ["painNow", "painWorstWeek", "irritability", "fac", "walkingAid"];
+
+export interface PlanViewPayload {
+  view: PlanView; summary: SummaryPoint[] | null; doseChecks: DoseCheck[] | null;
+  findings: { target: string; kind: string; itemLabelAr: string }[];
+  patient: { id: number; name: string | null; code: string | null }; branchName: string | null;
+  exam: { diagnosis: string | null; chiefComplaint: string | null; signedAt: string | null; doctorName: string | null } | null;
+}
+
+export async function planViewPayload(ex: any, a: {
+  snapshot: PlanSnapshot; draft: boolean; version: number | null; versionAt: string | null; versionBy: string | null;
+  exam: ExamRow | null; qa: readonly QaRound[]; patientId: number; branchId: number | null; startDay: string;
+  /** للطبيب والمعتمِد وحدهما — لا تقاريرَ ولا استنتاجاتٍ في ورقة المعالج. */ forDoctor: boolean;
+  assumptions?: readonly string[]; questionsPending?: number;
+}): Promise<PlanViewPayload> {
+  const s = a.snapshot;
+  const ids = s.phases.flatMap((p) => p.exercises.map((x) => x.exerciseId));
+  const cards = await constraintCards(ex, ids) as Map<number, any>;
+  const uniq = Array.from(new Set(ids.filter((n) => n > 0)));
+  if (uniq.length) for (const r of rows(await ex.execute(sql`SELECT id, home_suitable FROM physio_exercises WHERE id IN (${sql.join(uniq.map((i) => sql`${i}`), sql`, `)})`))) {
+    const c = cards.get(Number(r.id)); if (c) c.homeSuitable = r.home_suitable !== false;
+  }
+  const constraints = examConstraintsOfRow(a.exam, a.qa);
+  const verdict = constraintVerdict(s, constraints, cards);
+  const assessment = a.exam ? readStoredAssessment(a.exam.assessment) : null;
+  const v2 = isExamV2(assessment) ? assessment as any : null;
+  const group = v2?.core?.group ?? null;
+  //  الإحالةُ العاجلة على الورقة: علاماتُ الخطر الطارئة وفي اليوم نفسه لمجموعة المريض (والعامّةُ لكلّ مريض) — نصُّ السؤال مختصراً.
+  const urgentReferral = V2_RED_FLAGS.filter((r) => (r.urgency === "emergency" || r.urgency === "same_day") && (!r.groups || (group && r.groups.includes(group))))
+    .map((r) => `${r.questionAr.replace(/؟$/, "").slice(0, 110)} ⟵ ${r.actionAr.split(/[،,.]/)[0]}`);
+  const protocolTitle = s.protocolId ? (rows(await ex.execute(sql`SELECT title_ar FROM physio_protocols WHERE id = ${s.protocolId}`))[0]?.title_ar ?? null) : null;
+  const view = buildPlanView({ snapshot: s, draft: a.draft, version: a.version, versionAt: a.versionAt, versionBy: a.versionBy, protocolTitle, cards, constraints,
+    startDay: a.startDay, urgentReferral });
+  const pt = rows(await ex.execute(sql`SELECT p.name, p.patient_code, b.name AS branch FROM patients p LEFT JOIN branches b ON b.id = ${a.branchId} WHERE p.id = ${a.patientId}`))[0];
+  let summary: SummaryPoint[] | null = null, checks: DoseCheck[] | null = null;
+  if (a.forDoctor) {
+    const core = v2?.core ?? {}, mod = v2?.module ?? {};
+    const measured: { labelAr: string; value: string }[] = [];
+    for (const k of MEASURED_CORE) { const f = V2_CORE_FIELDS.find((x) => x.key === k); const v = f ? valueAr(f, core[k]) : null; if (f && v) measured.push({ labelAr: f.ar, value: v }); }
+    for (const f of moduleFieldsOf(group)) { if (measured.length >= 6) break; const v = valueAr(f, mod[f.key]); if (v && f.key !== "condition") measured.push({ labelAr: f.ar, value: v }); }
+    const unknown = Array.from(examUnknownSet(assessment)).map((k) => V2_CORE_FIELDS.find((f) => `core.${f.key}` === k)?.ar ?? k);
+    const mustAsk = examMustAskBeforePlan(assessment).map((k) => V2_CORE_FIELDS.find((f) => `core.${f.key}` === k)?.ar ?? k);
+    checks = doseChecks(s, { irritability: core.irritability ?? null, painNow: core.painNow ?? null, painWorstWeek: core.painWorstWeek ?? null, fac: core.fac ?? null });
+    summary = doctorSummary({
+      diagnosis: a.exam?.diagnosis ?? null, chiefComplaint: a.exam?.chiefComplaint ?? null, measured, protocolTitle, mode: s.mode,
+      agentAssumptions: a.assumptions ?? [], missing: Array.from(new Set([...mustAsk, ...unknown])), redFlags: redFlagsOf(assessment),
+      constraints, forbidden: view.forbidden, findings: verdict.findings, questionsPending: a.questionsPending ?? 0, doseChecks: checks, hasPlan: true,
+    });
+  }
+  return {
+    view, summary, doseChecks: checks,
+    findings: verdict.findings.map((f) => ({ target: f.target, kind: f.kind, itemLabelAr: f.itemLabelAr })),
+    patient: { id: a.patientId, name: pt?.name ?? null, code: pt?.patient_code ?? null }, branchName: pt?.branch ?? null,
+    exam: a.exam ? { diagnosis: a.exam.diagnosis, chiefComplaint: a.exam.chiefComplaint, signedAt: a.exam.signedAt, doctorName: a.exam.doctorName || null } : null,
+  };
+}

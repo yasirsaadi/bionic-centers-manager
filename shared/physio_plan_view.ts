@@ -1,0 +1,175 @@
+// **الخطّةُ كما يقرؤها الطبيب ويطبعها المعالج** (§4.hy — طلبُ المالك ٢٠٢٦-١٢-٠٢ «مساعدُ قرارٍ سريريّ سريع»). قاعدةٌ صرفة بلا قاعدة بيانات:
+//   • `buildPlanView` — الخطّةُ مرتّبةً بمراحلها وتسلسل الجلسة: لكلّ مرحلةٍ هدفُها ونطاقُ جلساتها، وبنودُ المركز بالترتيب (الأجهزةُ ثمّ التمارين)
+//     بوضعيتها وأداتها ومستوى المساعدة وجرعتها الدقيقة بوحداتها ومتى تتدرّج أو تُخفَّف أو تتوقّف، وموعدُ إعادة التقييم؛ والبرنامجُ المنزليّ وحده؛
+//     والاحتياطاتُ والإحالةُ العاجلة في رأسها. **بلا تقارير النماذج ولا سجلّات البوّابات.** والتعليماتُ المعدَّلة لقيدٍ تحلّ محلَّ تعليمات البطاقة.
+//   • `doctorSummary` — خلاصةُ الطبيب في خمس نقاطٍ على الأكثر: التشخيصُ المرجّح · أهمُّ ما يدعمه · ما يستدعي الاستبعاد أو ما ينقص · أهمُّ قيود السلامة ·
+//     القرارُ التالي — وكلُّ نقطةٍ تقول ما قاسه الطبيب وما استنتجه Bionic AI. حتميّةٌ بلا نموذج: لا تأخيرَ ولا كلفة.
+//   • `doseChecks` — اتّساقُ الجرعة مع الهدف وقدرة المريض الموثَّقة (التهيّجُ والألمُ ومستوى المشي): تنبيهاتٌ للطبيب، لا تُطبع للمعالج.
+import type { PlanSnapshot } from "./physio_plan_versions";
+import { CONSTRAINT_LABELS, type ConstraintCardTexts, type ConstraintFinding, type ExamConstraint } from "./physio_constraint_gate";
+
+export const REASSESS_DAYS = 28;
+
+export interface PlanViewItem {
+  kind: "device" | "exercise"; order: number; nameAr: string; nameEn: string | null;
+  position: string | null; equipment: string | null; assistance: string | null; steps: string[]; adapted: boolean;
+  dose: string; progression: string | null; stopIf: string | null; note: string | null;
+}
+export interface PlanViewPhase {
+  position: number; nameAr: string; sessions: string; goal: string | null; progressWhen: string | null; education: string | null;
+  items: PlanViewItem[]; reassessAt: string | null;
+}
+export interface PlanView {
+  draft: boolean; version: number | null; versionAt: string | null; versionBy: string | null;
+  titleAr: string; protocolTitle: string | null; mode: PlanSnapshot["mode"];
+  dose: { totalSessions: number | null; sessionsPerWeek: number | null; sessionMinutes: number | null; weeks: number | null };
+  precautions: string[]; stopRules: string[]; forbidden: string[]; urgentReferral: string[]; constraints: string[];
+  measures: { nameAr: string; unitAr: string | null; min: number; max: number; higherIsBetter: boolean }[];
+  phases: PlanViewPhase[]; home: { text: string | null; exercises: { nameAr: string; dose: string }[] };
+  reassessAt: string | null;
+}
+
+const lines = (t: string | null | undefined): string[] =>
+  String(t ?? "").split(/\n+/).map((l) => l.replace(/^\s*(?:[0-9٠-٩]+[.)\-–]|[•\-–*])\s*/, "").trim()).filter(Boolean);
+const ar = (n: number | null | undefined) => (n == null ? "" : String(n));
+/** الجرعةُ الدقيقة بوحداتها — جرعةُ البند ثمّ جرعةُ البطاقة. */
+export function doseText(x: { sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null; doseNote: string | null },
+  card?: { sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null; perSide?: boolean; doseNote: string | null } | null): string {
+  const sets = x.sets ?? card?.sets ?? null, reps = x.reps ?? card?.reps ?? null, hold = x.holdSeconds ?? card?.holdSeconds ?? null, rest = x.restSeconds ?? card?.restSeconds ?? null;
+  const side = card?.perSide ? " لكلّ جانب" : "";
+  const bits = [
+    sets && reps ? `${ar(sets)} مجموعات × ${ar(reps)} تكرار${side}` : sets ? `${ar(sets)} مجموعات` : reps ? `${ar(reps)} تكرار${side}` : null,
+    hold ? `ثبات ${ar(hold)} ثانية` : null, rest ? `راحة ${ar(rest)} ثانية` : null, x.doseNote ?? card?.doseNote ?? null,
+  ].filter(Boolean);
+  return bits.join(" · ") || "حسب البطاقة";
+}
+const addDays = (iso: string, days: number): string => {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+
+export interface PlanViewInput {
+  snapshot: PlanSnapshot; draft: boolean; version: number | null; versionAt: string | null; versionBy: string | null; protocolTitle: string | null;
+  cards: ReadonlyMap<number, ConstraintCardTexts & { homeSuitable?: boolean }>; constraints: readonly ExamConstraint[];
+  /** يومُ بدء العدّ لإعادة التقييم: يومُ الاعتماد، أو اليومُ للمسوّدة. */ startDay: string;
+  urgentReferral: readonly string[];
+}
+
+/** **الخطّةُ مرتّبةً للمعالج** — من اللقطة نفسِها التي تُعتمد أو اعتُمدت. */
+export function buildPlanView(i: PlanViewInput): PlanView {
+  const s = i.snapshot;
+  const weeks = s.totalSessions && s.sessionsPerWeek ? Math.ceil(s.totalSessions / s.sessionsPerWeek) : null;
+  const perWeek = s.sessionsPerWeek && s.sessionsPerWeek > 0 ? s.sessionsPerWeek : null;
+  //  إعادةُ التقييم: كلَّ ٢٨ يوماً (`REASSESS_EVERY_DAYS`)، وفي آخر كلّ مرحلة بعدد أسابيعها حين يُعرف العدد في الأسبوع.
+  const phaseEndDay = (to: number | null) => (to && perWeek ? addDays(i.startDay, Math.ceil((to / perWeek) * 7)) : null);
+  const devices: PlanViewItem[] = s.devices.map((d, k) => ({
+    kind: "device", order: k + 1, nameAr: d.nameAr, nameEn: d.nameEn ?? null, position: null, equipment: null, assistance: null,
+    steps: lines(d.parameters), adapted: false,
+    dose: [d.minutes ? `${ar(d.minutes)} دقيقة` : null, d.everyDays ? `كلّ ${ar(d.everyDays)} ${d.everyDays === 1 ? "يوم" : "أيّام"}${d.times ? ` × ${ar(d.times)} مرّات` : ""}` : "كلّ جلسة",
+      d.use === "adjunct" ? "مساعد" : "أساسيّ"].filter(Boolean).join(" · "),
+    progression: null, stopIf: null, note: d.note ?? null,
+  }));
+  const phases: PlanViewPhase[] = s.phases.slice().sort((a, b) => a.position - b.position).map((ph) => {
+    const ex: PlanViewItem[] = ph.exercises.map((x, k) => {
+      const c = i.cards.get(x.exerciseId) ?? null;
+      const adapted = Boolean(x.adaptedAr && x.adaptedAr.trim());
+      return {
+        kind: "exercise", order: devices.length + k + 1, nameAr: x.nameAr, nameEn: x.nameEn ?? null,
+        position: adapted ? null : (c?.startPosition ?? null), equipment: c?.equipment ?? null,
+        //  مستوى المساعدة: الأسهلُ من البطاقة (يخفَّف إليه)، والأصعبُ للتدرّج.
+        assistance: adapted ? null : (c?.easier ?? null),
+        steps: adapted ? lines(x.adaptedAr) : lines(x.card?.steps ?? c?.steps),
+        adapted, dose: doseText(x, x.card?.dose ?? null), progression: adapted ? null : (c?.harder ?? null),
+        stopIf: c?.stopIf ?? x.card?.stopIf ?? null, note: x.note ?? null,
+      };
+    });
+    return {
+      position: ph.position, nameAr: ph.nameAr,
+      sessions: ph.sessionFrom && ph.sessionTo ? `الجلسات ${ar(ph.sessionFrom)}–${ar(ph.sessionTo)}` : ph.timeframe ?? "",
+      goal: ph.goals, progressWhen: ph.progressCriteria, education: ph.education,
+      items: [...devices, ...ex], reassessAt: phaseEndDay(ph.sessionTo),
+    };
+  });
+  const homeEx = s.phases.flatMap((ph) => ph.exercises).filter((x) => i.cards.get(x.exerciseId)?.homeSuitable)
+    .map((x) => ({ nameAr: x.nameAr, dose: doseText(x, x.card?.dose ?? null) }));
+  return {
+    draft: i.draft, version: i.version, versionAt: i.versionAt, versionBy: i.versionBy, titleAr: s.titleAr, protocolTitle: i.protocolTitle, mode: s.mode,
+    dose: { totalSessions: s.totalSessions, sessionsPerWeek: s.sessionsPerWeek, sessionMinutes: s.sessionMinutes, weeks },
+    precautions: lines(s.texts.precautionsAr), stopRules: lines(s.texts.stopRulesAr),
+    forbidden: s.forbidden.map((f) => `${f.nameAr}: ${f.reasonAr}`), urgentReferral: i.urgentReferral.slice(),
+    constraints: i.constraints.map((c) => c.labelAr),
+    measures: (s.measures ?? []).map((m) => ({ nameAr: m.nameAr, unitAr: m.unitAr, min: m.min, max: m.max, higherIsBetter: m.higherIsBetter })),
+    phases, home: { text: s.texts.homeProgramAr, exercises: homeEx }, reassessAt: addDays(i.startDay, REASSESS_DAYS),
+  };
+}
+
+// ══ اتّساقُ الجرعة ═══════════════════════════════════════════════════════════════════════════════════════
+export interface DoseCheck { severity: "warning" | "info"; textAr: string }
+/** **اتّساقُ الجرعة مع قدرة المريض الموثَّقة** — التهيّجُ العالي والألمُ الشديد ومستوى المشي المنخفض ضدّ جرعاتٍ عالية أو وقوف. */
+export function doseChecks(s: PlanSnapshot, exam: { irritability?: string | null; painNow?: number | null; painWorstWeek?: number | null; fac?: string | number | null }): DoseCheck[] {
+  const out: DoseCheck[] = [];
+  const first = s.phases.slice().sort((a, b) => a.position - b.position)[0];
+  const heavy = (first?.exercises ?? []).filter((x) => (x.sets ?? x.card?.dose?.sets ?? 0) >= 4 || (x.reps ?? x.card?.dose?.reps ?? 0) >= 20);
+  if (exam.irritability === "high" && heavy.length) {
+    out.push({ severity: "warning", textAr: `التهيّجُ «عالٍ» في المعاينة، وفي المرحلة الأولى جرعةٌ عالية (${heavy.map((x) => x.nameAr).join("، ")}) — خفّفها أو أكّد أنّها مقصودة` });
+  }
+  if ((exam.painWorstWeek ?? exam.painNow ?? 0) >= 8 && (s.sessionMinutes ?? 0) > 60) {
+    out.push({ severity: "warning", textAr: "الألمُ ٨ من ١٠ فأكثر والجلسةُ أطولُ من ستّين دقيقة — راجِع مدّتها" });
+  }
+  const fac = typeof exam.fac === "string" ? Number(exam.fac.replace(/\D/g, "")) : exam.fac ?? null;
+  if (fac != null && Number.isFinite(fac) && fac <= 2) {
+    const standing = s.phases.flatMap((p) => p.exercises).filter((x) => /(واقف|وقوف|stand|squat|walk|مشي)/i.test(`${x.nameAr} ${x.nameEn} ${x.card?.steps ?? ""}`));
+    if (standing.length) out.push({ severity: "warning", textAr: `مستوى المشي (FAC ${fac}) منخفض، وفي الخطّة تمارينُ وقوفٍ أو مشي (${standing.slice(0, 4).map((x) => x.nameAr).join("، ")}) — بمساعدةٍ مباشرة أو استبدال` });
+  }
+  if (!s.phases.some((p) => p.goals && p.goals.trim())) out.push({ severity: "info", textAr: "لا هدفَ مكتوبٌ للمراحل — أضِف هدفاً قابلاً للقياس" });
+  return out;
+}
+
+// ══ خلاصةُ الطبيب ═══════════════════════════════════════════════════════════════════════════════════════
+export type SummarySource = "doctor" | "agent" | "system";
+export interface SummaryPoint { key: "diagnosis" | "support" | "missing" | "safety" | "next"; titleAr: string; textAr: string; source: SummarySource; sourceAr: string }
+export const SOURCE_AR: Record<SummarySource, string> = { doctor: "قاسه الطبيب", agent: "استنتجه Bionic AI", system: "من قواعد التطبيق" };
+
+export interface SummaryInput {
+  diagnosis: string | null; chiefComplaint: string | null;
+  measured: { labelAr: string; value: string }[];
+  protocolTitle: string | null; mode: PlanSnapshot["mode"] | null; agentAssumptions: readonly string[];
+  missing: readonly string[]; redFlags: readonly { questionAr: string; actionAr: string }[];
+  constraints: readonly ExamConstraint[]; forbidden: readonly string[]; findings: readonly ConstraintFinding[];
+  questionsPending: number; doseChecks: readonly DoseCheck[]; hasPlan: boolean;
+}
+const clip = (t: string, n = 220) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+
+/** **خمسُ نقاطٍ على الأكثر**، وكلٌّ بمصدره — بلا تقارير النماذج. */
+export function doctorSummary(i: SummaryInput): SummaryPoint[] {
+  const pts: SummaryPoint[] = [];
+  const pt = (key: SummaryPoint["key"], titleAr: string, textAr: string, source: SummarySource) => pts.push({ key, titleAr, textAr: clip(textAr), source, sourceAr: SOURCE_AR[source] });
+  //  ١. التشخيصُ المرجّح — نصُّ الطبيب، والبروتوكولُ الذي اختاره Bionic AI استنتاجٌ يُذكر بمصدره.
+  const dx = (i.diagnosis ?? i.chiefComplaint ?? "").trim();
+  if (dx) pt("diagnosis", "التشخيصُ المرجّح", `${dx}${i.protocolTitle ? ` — والمسارُ المقترح: ${i.protocolTitle}` : i.mode === "out_of_library" ? " — والمسارُ المقترح خارج المكتبة" : ""}`, "doctor");
+  else if (i.protocolTitle) pt("diagnosis", "التشخيصُ المرجّح", `لا تشخيصَ مكتوباً — Bionic AI اقترح: ${i.protocolTitle}`, "agent");
+  //  ٢. أهمُّ النتائج الداعمة — ما قاسه الطبيب وحده.
+  if (i.measured.length) pt("support", "أهمُّ ما يدعمه من المعاينة", i.measured.slice(0, 5).map((m) => `${m.labelAr}: ${m.value}`).join(" · "), "doctor");
+  //  ٣. ما يستدعي الاستبعاد أو ما ينقص.
+  const miss = [
+    ...i.redFlags.map((r) => `علامةُ خطر: ${r.questionAr.slice(0, 60)} ⟵ ${r.actionAr.slice(0, 60)}`),
+    ...(i.missing.length ? [`ناقصٌ في المعاينة: ${i.missing.slice(0, 4).join("، ")}`] : []),
+    ...(i.questionsPending ? [`${i.questionsPending} سؤالٌ من Bionic AI ينتظر جوابك`] : []),
+    ...i.agentAssumptions.slice(0, 2).map((a) => `افترض Bionic AI: ${a}`),
+  ];
+  if (miss.length) pt("missing", "ما يستدعي الاستبعاد أو ما ينقص", miss.join(" · "), i.redFlags.length || i.missing.length ? "doctor" : "agent");
+  //  ٤. أهمُّ قيود السلامة.
+  const safety = [...i.constraints.map((c) => CONSTRAINT_LABELS[c.key] ?? c.labelAr), ...i.forbidden.slice(0, 3)];
+  if (safety.length) pt("safety", "أهمُّ قيود السلامة", safety.join(" · "), i.constraints.some((c) => c.source === "exam_field" || c.source === "exam_text") ? "doctor" : "system");
+  //  ٥. القرارُ التالي.
+  const violations = i.findings.filter((f) => f.kind === "violation").length, unverified = i.findings.filter((f) => f.kind === "unverified").length;
+  const next = i.redFlags.some(Boolean) ? "أحِل المريضَ بحسب علامة الخطر أوّلاً — الخطّةُ لا تُنفَّذ قبل قرارها"
+    : i.questionsPending ? "أجب أسئلةَ Bionic AI في الاستمارة (جولةٌ واحدة) ليكمل الخطّة"
+    : violations ? `صحّح ${violations} بنداً يخالف قيود المعاينة في «قيود المعاينة»`
+    : unverified ? `راجِع ${unverified} بنداً لم يُتحقَّق من توافقه مع القيود`
+    : i.doseChecks.some((d) => d.severity === "warning") ? "راجِع تنبيهاتِ الجرعة ثمّ اعتمد أو عدّل"
+    : i.hasPlan ? "راجِع الخطّةَ كاملةً واطبع المسوّدة إن شئت، ثمّ وقّع واعتمد" : "اطلب خطّةً من Bionic AI أو اكتبها يدوياً";
+  pt("next", "القرارُ التالي", next, "system");
+  return pts.slice(0, 5);
+}
