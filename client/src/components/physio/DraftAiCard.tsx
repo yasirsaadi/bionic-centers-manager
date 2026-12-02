@@ -14,6 +14,7 @@ import { StageList, errorText } from "@/components/physio/OpusPanel";
 import { ar } from "@/lib/opus_agent";
 import { AI_FORM_BUTTON_LABEL, draftJobStatusLabel, type DraftProposal, type DraftState } from "@/lib/exam_draft";
 import { examFieldLabel } from "@/lib/exam_field_label";
+import { PlanViewPanel } from "@/components/physio/PlanViewPanel";
 
 /** اسمُ الجهاز في ملخّص الاقتراح — من جدول الأجهزة (الخادم) ثمّ أسماءِ المعاينة، ولا رمزَ خاماً إلّا لجهازٍ مجهول. */
 const proposalDeviceName = (p: DraftProposal, code: string | null): string =>
@@ -228,6 +229,7 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
           {state.proposal.removed.length > 0 && (
             <div className="text-xs text-amber-900" data-testid="draft-ai-proposal-removed"><b>حذفته البوّابات:</b> {state.proposal.removed.map((r) => (r.target ? `${proposalDeviceName(state.proposal!, r.target)} — ${r.reasonAr ?? ""}`.replace(/ — $/, "") : r.reasonAr)).filter(Boolean).join("؛ ")}</div>
           )}
+          {state.draft?.id ? <PlanViewPanel draftId={state.draft.id} refreshKey={`${job.id}:${state.proposal.at ?? ""}`} testId="draft-ai-plan-view" /> : null}
           <p className="m-0 text-[11px] text-slate-600">للقراءة — لا تُحفظ الخطّة قبل «حفظ وتوقيع»، ثمّ يراجعها المعتمِد (سليم أو المالك) قبل أن تبدأ.</p>
         </div>
       )}

@@ -43,6 +43,7 @@ const IntakeSheetPrint = lazy(() => import("@/pages/IntakeSheetPrint"));
 const PhysioSheetPrint = lazy(() => import("@/pages/PhysioSheetPrint"));
 const PhysioHomeSheetPrint = lazy(() => import("@/pages/PhysioHomeSheetPrint"));
 const PhysioPlanSheetPrint = lazy(() => import("@/pages/PhysioPlanSheetPrint"));
+const PhysioPlanViewPrint = lazy(() => import("@/pages/PhysioPlanViewPrint"));
 const PatientRecordPrint = lazy(() => import("@/pages/PatientRecordPrint"));
 const RefundVoucherPrint = lazy(() => import("@/pages/RefundVoucherPrint"));
 const ExpertOpenOrdersPrint = lazy(() => import("@/pages/ExpertOpenOrdersPrint"));
@@ -335,6 +336,17 @@ function Router() {
       <BranchGate>
         <Suspense fallback={<div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-primary animate-spin" /></div>}>
           <PhysioHomeSheetPrint />
+        </Suspense>
+      </BranchGate>
+    );
+  }
+
+  //  §4.hy — الخطّةُ كاملةً للمعالج (مسوّدةٌ قبل الاعتماد بعلامة «مسودة — لا تُنفّذ»، أو المعتمَدةُ بنسختها) — الورقةُ وحدها كذلك.
+  if (location.startsWith("/physio-plan/print")) {
+    return (
+      <BranchGate>
+        <Suspense fallback={<div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-primary animate-spin" /></div>}>
+          <PhysioPlanViewPrint />
         </Suspense>
       </BranchGate>
     );

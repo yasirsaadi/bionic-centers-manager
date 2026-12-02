@@ -351,6 +351,13 @@ async function main() {
     const gD = await call("GET", `/api/physio/patients/${pD}/exam-draft`, S.spec);
     same("D.4 **ملخّصُ الاقتراح للاستمارة** — البروتوكولُ والجلساتُ والأجهزة", [gD.json?.proposal?.protocolId, gD.json?.proposal?.totalSessions, gD.json?.proposal?.devices?.map((d: any) => d.deviceCode)],
       [P, 12, ["electro"]]);
+    //  §4.hy — **الخطّةُ كاملةً قبل التوقيع**: مسوّدةٌ مرتّبةٌ بالمراحل وخلاصةُ الطبيب بخمس نقاطٍ على الأكثر، لكاتب المعاينة في الفرع، لا لفرعٍ آخر.
+    const pvD = await call("GET", `/api/physio/exam-drafts/${dD.id}/plan-view`, S.spec);
+    const pvOther = await call("GET", `/api/physio/exam-drafts/${dD.id}/plan-view`, S.other);
+    same("D.5 **الخطّةُ كاملةً قبل التوقيع** — مسوّدةٌ بلا نسخة، بالمراحل والجرعة، وخلاصةٌ بخمس نقاطٍ على الأكثر تبدأ بالتشخيص وتنتهي بالقرار التالي، وفرعٌ آخر ٤٠٣",
+      [pvD.status, pvD.json?.view?.draft, pvD.json?.view?.version, pvD.json?.view?.dose?.totalSessions, (pvD.json?.view?.phases ?? []).length > 0,
+       (pvD.json?.summary ?? []).length <= 5, pvD.json?.summary?.[0]?.key, pvD.json?.summary?.at(-1)?.key, pvOther.status],
+      [200, true, null, 12, true, true, "diagnosis", "next", 403]);
 
     console.log("\n── هـ. التوقيعُ بعد الاقتراح ──");
     //  المحتوى عاد إلى اللقطة (التشخيصُ نفسُه) ⟵ يُتبنّى بلا نداءٍ للنموذج.

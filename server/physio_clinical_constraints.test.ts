@@ -427,6 +427,38 @@ async function main() {
     const hs = await call("GET", `/api/physio/plans/${pl5.id}`, S.tech);
     same("ز.١ **ورقةُ التمارين لخطّةٍ لم تُعتمد لا تُعطى للمعالج** (٤٠٩/٤٠٣)، والخطّةُ المنتظرةُ له لافتةٌ بلا تمارين",
       [sh.status >= 400, Boolean(hs.json?.stub) || !Array.isArray(hs.json?.phases) || hs.json?.phases?.length === 0], [true, true]);
+    // ══ ح. الخطّةُ كاملةً وخلاصةُ الطبيب والطباعة (§4.hy) ═══════════════════════════════════════════════════
+    console.log("\n── ح. الخطّةُ كاملةً والطباعة ──");
+    const vd = await call("GET", `/api/physio/plans/${pl5.id}/plan-view`, S.sup);
+    const vdTech = await call("GET", `/api/physio/plans/${pl5.id}/plan-view`, S.tech);
+    const keys = (vd.json?.summary ?? []).map((x: any) => x.key);
+    same("ح.١ **المنتظرةُ مسوّدةٌ للمعتمِد** بخلاصةٍ في خمس نقاطٍ على الأكثر بمصدرها، وبلا تقارير النماذج في الورقة — **والمعالجُ لا يفتحها**",
+      [vd.status, vd.json?.view?.draft, vd.json?.view?.version, keys.length <= 5 && keys.includes("diagnosis") && keys.includes("next"),
+       (vd.json?.summary ?? []).every((x: any) => ["قاسه الطبيب", "استنتجه Bionic AI", "من قواعد التطبيق"].includes(x.sourceAr)),
+       ["reviews", "audits", "gateLog", "usage"].some((k) => k in (vd.json?.view ?? {})), vdTech.status === 200],
+      [200, true, null, true, true, false, false]);
+    const sumSafety = (vd.json?.summary ?? []).find((x: any) => x.key === "safety")?.textAr ?? "";
+    same("ح.٢ **القيودُ الصريحة والاحتياطاتُ وقواعدُ التوقّف أوّلَ الورقة**، والمراحلُ بهدفها ونطاق جلساتها وبنودها بالترتيب",
+      [/انحناء/.test(sumSafety), (vd.json?.view?.constraints ?? []).length > 0, (vd.json?.view?.stopRules ?? []).length > 0,
+       (vd.json?.view?.phases ?? []).every((p: any) => p.items.every((it: any, i: number, a: any[]) => i === 0 || it.order > a[i - 1].order)),
+       (vd.json?.view?.phases ?? []).length > 0],
+      [true, true, true, true, true]);
+    const itemTargets = new Set((vd.json?.view?.phases ?? []).flatMap((p: any) => p.items.map((it: any) => it.target)));
+    const exFindings = (vd.json?.findings ?? []).filter((f: any) => f.target.startsWith("exercise:"));
+    same("ح.٢ب **بنودُ المسوّدة المخالفة تُعلَّم في الورقة**: كلُّ بندٍ في فحص القيود له هدفٌ في الخطّة المعروضة",
+      [exFindings.some((f: any) => f.kind === "violation"), exFindings.every((f: any) => itemTargets.has(f.target))], [true, true]);
+    const ap = await call("GET", `/api/physio/plans/${pl1.id}/plan-view`, S.sup);
+    const apTech = await call("GET", `/api/physio/plans/${pl1.id}/plan-view`, S.tech);
+    await call("PUT", `/api/physio/plans/${pl1.id}/part-assignments`, S.sup, { devices: TECH, exercises: TECH });
+    const apTech2 = await call("GET", `/api/physio/plans/${pl1.id}/plan-view`, S.tech);
+    same("ح.٣ **المعتمَدةُ بنسختها وتاريخها**: للمعالج حين يحمل جزءاً منها وحده، **بلا خلاصةٍ ولا مسوّدة** — فلا يطبع مسوّدةً على أنّها معتمَدة",
+      [ap.status, ap.json?.view?.draft, ap.json?.view?.version, Boolean(ap.json?.view?.versionAt), apTech.status, apTech2.status, apTech2.json?.view?.draft,
+       apTech2.json?.view?.version, apTech2.json?.summary ?? null],
+      [200, false, 3, true, 403, 200, false, 3, null]);
+    const adaptedItems = (ap.json?.view?.phases ?? []).flatMap((p: any) => p.items).filter((it: any) => it.adapted);
+    same("ح.٤ **التعليماتُ المعدَّلة لقيدٍ تحلّ محلَّ خطوات البطاقة في الورقة** ولا تُطبع البطاقةُ المخالفة", [adaptedItems.length > 0 && adaptedItems.every((it: any) => it.assistance === null && it.steps.length > 0),
+      JSON.stringify(ap.json?.view ?? {}).includes("يساعد اليد القدم")], [true, false]);
+
     console.log(`\n⏱️  مدّةُ سيناريو «أ» (بنموذجٍ مزيّف): ${((Date.now() - t0) / 1000).toFixed(1)} ث — لا تقيس زمنَ النموذج الحقيقيّ`);
   } finally {
     await q(`UPDATE physio_protocols SET code = 'TEST-CONS-LIB' WHERE id = $1`, [P]).catch(() => undefined);

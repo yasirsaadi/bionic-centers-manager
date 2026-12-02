@@ -87,6 +87,30 @@ export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any
     };
   }
 
+  //  §4.hy — **الخطّةُ كاملةً قبل التوقيع**: اقتراحُ Bionic AI على لقطة المسوّدة مرتّباً بالمراحل، وخلاصةُ الطبيب بخمس نقاط — مسوّدةٌ لا تُنفَّذ.
+  app.get("/api/physio/exam-drafts/:id/plan-view", isAuthenticated, async (req: any, res) => {
+    const id = idOf(req.params.id);
+    if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      const d = await drafts.getDraft(id);
+      if (!d) return res.status(404).json({ error: "المسوّدةُ غير موجودة", code: "draft_not_found" });
+      if (!(await mayWork(req, d.patientId))) return res.status(403).json({ error: "لكاتب معاينة العلاج الطبيعي في فرع المريض أو المعتمِد", code: "draft_forbidden" });
+      const job = await drafts.latestJobOfDraft(d.id);
+      const g = job?.status === "succeeded" ? (job.result?.proposal?.acceptedGated ?? null) : null;
+      if (!job || !g) return res.status(409).json({ error: "لا خطّةَ مقترحة بعد على هذه المسوّدة", code: "no_proposal" });
+      const { subjectFromSnapshot } = await import("../physio_agent/context");
+      const { snapshotFromGatedTx } = await import("../physio_agent/versions");
+      const { planViewPayload } = await import("../physio_plans/plan_view");
+      const { baghdadTodayYmd } = await import("@shared/visit_date");
+      const exam = subjectFromSnapshot(job as any);
+      const snapshot = await snapshotFromGatedTx(db, g, { patientId: d.patientId, branchId: job.branchId, exam, forbidden: [], gateCode: null, sources: { fetchedInJob: job.id } });
+      const payload = await planViewPayload(db, { snapshot, draft: true, version: null, versionAt: null, versionBy: null, exam, qa: job.qa ?? [], patientId: d.patientId,
+        branchId: job.branchId, startDay: baghdadTodayYmd(), forDoctor: true, assumptions: Array.isArray(g.assumptions) ? g.assumptions : [],
+        questionsPending: 0 });
+      res.json({ ...payload, draftId: d.id, jobId: job.id, stale: drafts.draftStale(d, job) });
+    } catch (e) { fail(res, e); }
+  });
+
   app.get("/api/physio/exam-drafts/open", isAuthenticated, async (req: any, res) => {
     try {
       const s = sess(req);
