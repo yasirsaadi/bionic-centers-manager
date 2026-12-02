@@ -107,7 +107,7 @@ async function main() {
       /canViewLivePhysioIncome: !isAdminRow && Boolean\(\(systemUser as any\)\.canViewLivePhysioIncome\)/.test(routes),
       (routes.match(/"canViewTodaySummary", "canViewLivePhysioIncome"/g) ?? []).length], [true, 2]);
     const runner = readFileSync("server/migrations/runner.ts", "utf8");
-    same("د٢. الترحيلُ ٢١٨ مسجَّلٌ استيراداً ومصفوفة", [runner.includes(`import * as migration218 from "./218_live_physio_income_permission"`), /migration217, migration218\]/.test(runner)], [true, true]);
+    same("د٢. الترحيلُ ٢١٨ مسجَّلٌ استيراداً ومصفوفة", [runner.includes(`import * as migration218 from "./218_live_physio_income_permission"`), /migration217, migration218[,\]]/.test(runner)], [true, true]);
     const col = await q(`SELECT data_type, column_default FROM information_schema.columns WHERE table_name='system_users' AND column_name='can_view_live_physio_income'`);
     same("د٣. والعمودُ قائمٌ مُطفأً لكلّ حساب", [col[0]?.data_type, String(col[0]?.column_default)], ["boolean", "false"]);
     const dash = readFileSync("client/src/pages/Dashboard.tsx", "utf8");
