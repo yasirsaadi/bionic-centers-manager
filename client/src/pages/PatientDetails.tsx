@@ -1,4 +1,5 @@
-import { PHYSIO_RETIRED_TREATMENT_TYPES } from "@shared/pricing";
+import { PHYSIO_RETIRED_TREATMENT_TYPES, PHYSIO_KNOWN_TREATMENT_PRICES, PHYSIO_PRICES_BEFORE_2026_11 } from "@shared/pricing";
+import { physioRefundPrices } from "@shared/patient_refunds";
 import { physioGiftAllowed, physioGiftError } from "@shared/physio_gift_entry";
 import { PhysioGiftInput, PhysioGiftSummary } from "@/components/PhysioGiftFields";
 import { TrialSocketBanner } from "@/components/trial/TrialSocketPieces";
@@ -2606,7 +2607,9 @@ export default function PatientDetails() {
                         الجلساتُ كلُّها مهداة والدفعةُ تحمل مبلغاً — اجعل المهداة أقلّ من العدد الكلّي، أو علِّم «جلسات مجانية»
                       </p>
                     ) : (
-                      <PhysioGiftSummary row={editPaymentGiftRow} amount={Number(editPaymentAmount) || 0} testId="edit-payment-gift-summary" />
+                      <PhysioGiftSummary row={editPaymentGiftRow} amount={Number(editPaymentAmount) || 0}
+                        price={physioRefundPrices(editPaymentDate || null, PHYSIO_KNOWN_TREATMENT_PRICES, PHYSIO_PRICES_BEFORE_2026_11)[editPaymentTreatmentType]}
+                        testId="edit-payment-gift-summary" />
                     )}
                   </div>
                 )}

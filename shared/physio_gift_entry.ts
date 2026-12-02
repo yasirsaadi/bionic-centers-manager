@@ -90,11 +90,12 @@ export function physioGiftSummary(row: PhysioGiftRow, price?: number, amount?: n
   if (gift <= 0) return null;
   const paid = physioPaidCount(row);
   const p = price ?? PHYSIO_TREATMENT_PRICES[row.treatmentType] ?? 0;
-  //  **ودفعةٌ قائمة بمبلغها لا بسعرٍ مقسوم** («تعديل الدفعة» — المراجعةُ المستقلّة): الدفعةُ قد تكون جزءاً من الثمن (٢٧٥٬٠٠٠ من ٣٥٠٬٠٠٠)،
-  //  فقسمتُها على الجلسات تُظهر سعراً لا وجودَ له.
-  const paidLine = amount !== undefined
-    ? `للمريض ${sessionsWord(paid)} مدفوعة — مبلغ هذه الدفعة ${fmt(amount)}`
-    : `للمريض ${sessionsWord(paid)} مدفوعة × ${fmt(p)} = ${fmt(paid * p)}`;
+  //  **السطرُ بسعر الجلسة دائماً** (العشرُ ثمنُها ١٠ × ٣٥٬٠٠٠ = ٣٥٠٬٠٠٠ — قولُ المالك على واقعة وفاء)، **ومبلغُ الدفعة بجانبه حين يختلف**:
+  //  في «تعديل الدفعة» قد تكون الدفعةُ جزءاً من الثمن (٢٧٥٬٠٠٠ والباقي ٧٥٬٠٠٠ في دفعةٍ أخرى)، فلا يُقسم مبلغُها على الجلسات ولا يحلّ محلَّ الثمن.
+  const base = `للمريض ${sessionsWord(paid)} مدفوعة × ${fmt(p)} = ${fmt(paid * p)}`;
+  const paidLine = amount !== undefined && p > 0 && Math.round(amount) !== paid * p
+    ? `${base} — ومبلغ هذه الدفعة ${fmt(amount)}`
+    : base;
   return {
     paid: paid > 0 ? paidLine : "لا جلسات مدفوعة في هذا السطر",
     gift: `و${sessionsWord(gift)} هدية من الدكتور ياسر — بلا مبلغ، ولا تُسترجع`,
