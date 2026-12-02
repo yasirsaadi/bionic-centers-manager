@@ -256,6 +256,17 @@ async function main() {
     await new Promise((r) => setTimeout(r, 400));
     same("ج٢و. **الإطفاءُ قبل موعد الإعادة يُسقطها** — لا يصل هاتفَ مَن أطفأه شيء", calls.filter((c) => c.payload.tag === "live-income" && c.endpoint.endsWith("/owner-iphone")).length, 0);
     await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: true });
+    //  **ولا إعادةَ إن أرسلت نسخةٌ أخرى من الخادم أحدث** (مراجعةُ Codex على #854): البصمةُ في القاعدة تغيّرت قبل موعد الإعادة.
+    failNext = true;
+    calls.length = 0;
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 1700, paymentMethod: "cash" });
+    await settle();
+    failNext = false;
+    await q(`UPDATE system_settings SET setting_value = jsonb_set(setting_value::jsonb, '{sig}', '"other-instance"')::text WHERE setting_key='live_income_push_last'`);
+    await new Promise((r) => setTimeout(r, 400));
+    same("ج٢ح. **نسخةٌ أخرى أرسلت أحدث ⟵ الإعادةُ القديمة تسقط** (البصمةُ في القاعدة المشتركة)",
+      calls.filter((c) => c.payload.tag === "live-income" && c.endpoint.endsWith("/owner-iphone")).length, 0);
+    await live.seedLiveIncomeBaseline();
     same("ج٢ز. **والدفعةُ المتعثّرة كلُّها قبل الأجهزة تُعاد للجميع** (`retrySet`)", [live.retrySetForTest({ failed: 1, failedSubIds: [] }), live.retrySetForTest({ failed: 1, failedSubIds: [7] }),
       live.retrySetForTest({ failed: 0, failedSubIds: [] })], [null, [7], []]);
     pushMod.setPushSenderForTest(async (t, payload) => { calls.push({ endpoint: t.endpoint, payload: JSON.parse(payload) }); return { statusCode: 201 }; });
@@ -285,6 +296,20 @@ async function main() {
     await settle();
     same("ج٤ب. **التشغيلُ بعد فترةٍ بلا أحد يجدّد الأساس** — الدفعةُ التالية بمبلغها وحدها لا بما قُبض في الفترة",
       calls.filter((c) => c.payload.tag === "live-income").map((c) => /^وارد جديد: \+800 د\.ع/.test(String(c.payload.title))), [true]);
+    //  **قائمةٌ فيها معطَّلٌ وحده تُعدّ «بلا أحد»** (مراجعةُ Codex على #854).
+    await http("PUT", "/api/live-income-push", sess(ADMIN2, true), { enabled: true });
+    await q(`UPDATE system_users SET is_active=false WHERE id=$1`, [ADMIN2]);
+    await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: false });
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 6000, paymentMethod: "cash" });
+    await settle();
+    await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: true });
+    calls.length = 0;
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 700, paymentMethod: "cash" });
+    await settle();
+    same("ج٤ج. **معطَّلٌ بقي في القائمة لا يمنع تجديد الأساس** — الدفعةُ التالية بمبلغها وحدها",
+      calls.filter((c) => c.payload.tag === "live-income").map((c) => /^وارد جديد: \+700 د\.ع/.test(String(c.payload.title))), [true]);
+    await q(`UPDATE system_users SET is_active=true WHERE id=$1`, [ADMIN2]);
+    await http("PUT", "/api/live-income-push", sess(ADMIN2, true), { enabled: false });
     await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: false });
 
     //  **بالتسلسل**: إرسالان متقاربان ⟵ الثاني لا يبدأ قبل انتهاء الأوّل (فلا يصل مجموعٌ أقدم بعد أحدث).

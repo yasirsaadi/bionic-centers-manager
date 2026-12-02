@@ -39,14 +39,14 @@ export async function liveIncomeEnabledFor(userId: number): Promise<boolean> {
 
 /** يشغّله لصاحبه أو يطفئه — قراءةٌ وكتابةٌ في معاملةٍ واحدة بقفل الصفّ، فمسؤولان معاً لا يمحو أحدُهما الآخر. */
 export async function setLiveIncomeFor(userId: number, enabled: boolean): Promise<void> {
-  let wasEmpty = false;
+  //  «بلا أحد» بالمستلِمين الفعليّين (مسؤولٌ نشط) لا بالقائمة الخام — مراجعةُ Codex على #854: معطَّلٌ بقي فيها لا يجعلها «غير فارغة».
+  const wasEmpty = enabled && (await liveIncomeRecipients()).filter((id) => id !== userId).length === 0;
   await db.transaction(async (tx) => {
     await tx.execute(sql`
       INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${SETTING_KEY}, '[]', NOW())
       ON CONFLICT (setting_key) DO NOTHING`);
     const r = await tx.execute(sql`SELECT setting_value FROM system_settings WHERE setting_key = ${SETTING_KEY} FOR UPDATE`);
     const set = new Set(parseUsers((r.rows[0] as any)?.setting_value ?? null));
-    wasEmpty = set.size === 0;
     if (enabled) set.add(userId); else set.delete(userId);
     await tx.execute(sql`
       UPDATE system_settings SET setting_value = ${JSON.stringify(Array.from(set))}, updated_at = NOW() WHERE setting_key = ${SETTING_KEY}`);
@@ -114,7 +114,7 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let generation = 0;
 function clearRetry() { if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } }
 /** `subIds` `null` ⟵ تعثّرت الدفعةُ كلُّها قبل الأجهزة (قراءةُ الاشتراكات أو المفتاحان) فتُعاد للجميع. */
-function scheduleRetry(items: { userId: number; payload: PushPayload }[], subIds: number[] | null, attempt: number, gen: number) {
+function scheduleRetry(items: { userId: number; payload: PushPayload }[], subIds: number[] | null, attempt: number, gen: number, sig: string) {
   if (gen !== generation) return;
   clearRetry();
   if ((subIds && !subIds.length) || attempt >= RETRY_DELAYS_MS.length) return;
@@ -122,12 +122,14 @@ function scheduleRetry(items: { userId: number; payload: PushPayload }[], subIds
     retryTimer = null;
     chain = chain.then(async () => {
       if (gen !== generation) return;
+      //  **ولا إعادةَ إن أرسلت نسخةٌ أخرى من الخادم أحدثَ منها** (مراجعةُ Codex على #854): آخرُ ما أُرسل في القاعدة المشتركة لا في ذاكرة هذه النسخة.
+      if ((await readLast()).last?.sig !== sig) return;
       //  ومَن أطفأه في الانتظار لا يصله (مراجعةُ Codex على #853).
       const now = new Set(await liveIncomeRecipients());
       const still = items.filter((i) => now.has(i.userId));
       if (!still.length) return;
       const r = await sendPushesDetailed(still, subIds ? { onlySubIds: new Set(subIds) } : {});
-      scheduleRetry(still, retrySet(r), attempt + 1, gen);
+      scheduleRetry(still, retrySet(r), attempt + 1, gen, sig);
     }).catch(() => 0);
   }, retryDelayForTest ?? RETRY_DELAYS_MS[attempt]);
 }
@@ -157,7 +159,7 @@ async function pushOnce(opts: { force?: boolean; onlyUser?: number }): Promise<n
     const { title, body } = liveIncomePushText(snap, snap.asOf, change);
     const items = users.map((userId) => ({ userId, payload: { id: 0, title, body, url: "/", tag: LIVE_INCOME_PUSH_TAG, alert: true } as PushPayload }));
     const r = await sendPushesDetailed(items);
-    if (opts.onlyUser == null) scheduleRetry(items, retrySet(r), 0, generation);
+    if (opts.onlyUser == null) scheduleRetry(items, retrySet(r), 0, generation, sig);
     return r.ok;
   } catch (e) {
     console.error("[live-income] push failed:", e);
