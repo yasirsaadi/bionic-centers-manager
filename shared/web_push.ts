@@ -30,7 +30,13 @@ export function parsePushSubscription(body: any): PushSubscriptionInput | { erro
   return { endpoint, keys: { p256dh, auth } };
 }
 
-export interface PushPayload { id: number; title: string; body: string; url: string }
+export interface PushPayload {
+  id: number; title: string; body: string; url: string;
+  /** وسمٌ ثابت يحلّ به الإشعارُ محلَّ سابقه (لوحةُ «الوارد المباشر» — §4.hu)؛ وبلاه وسمُ الصندوق `inbox-<id>`. */
+  tag?: string;
+  /** بلا صوت ولا اهتزاز — تحديثٌ لا تنبيه. */
+  silent?: boolean;
+}
 
 /**
  * **رأسُ الإشعار اسمُ الفرع** (المالك ٢٠٢٦-١١-٣٠: «رأسُ الإشعار لا يعجبني — فلا معنى لـ"كلّ مبلغ يدخل أيّ فرع"، والأصحّ فرعُ كربلاء وتحتها ما حدث»):

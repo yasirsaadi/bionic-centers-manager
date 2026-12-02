@@ -235,6 +235,8 @@ const LIVE_REFRESH_EXEMPT = [
   /^\/api\/inbox\/(\d+\/read|read-all)$/,
   //  ترحيل ٢١٢ — تفعيلُ إشعارات الهاتف وإيقافُها على جهازه.
   /^\/api\/push\/(subscribe|unsubscribe)$/,
+  //  §4.hu — تشغيلُ «الوارد المباشر» على شاشة قفل المسؤول: إعدادُ صاحبه وحده.
+  /^\/api\/live-income-push$/,
 ];
 
 /**

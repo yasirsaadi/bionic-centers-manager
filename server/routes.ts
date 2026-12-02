@@ -27,6 +27,8 @@ import { registerPatientTelegramWebhook } from "./patient_telegram/webhook";
 import { registerStaffTelegramRoutes } from "./staff_telegram/routes";
 import { registerStaffInboxRoutes } from "./staff_inbox/routes";
 import { registerWebPushRoutes } from "./web_push/routes";
+import { registerLiveIncomeRoutes } from "./live_income/routes";
+import { computeLiveIncome } from "./live_income/snapshot";
 import { registerStaffGreetingRoutes } from "./staff_greeting/routes";
 import { registerSidebarOrderRoutes } from "./sidebar_order/routes";
 import { registerWeatherRoutes } from "./weather/routes";
@@ -7359,46 +7361,9 @@ export async function registerRoutes(
       return res.status(403).json({ message: "غير مصرح" });
     }
 
-    // "Today" in Baghdad, whatever the server's own clock is set to.
-    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Baghdad" });
-    const dayStart = new Date(`${today}T00:00:00+03:00`);
-    const dayEnd = new Date(`${today}T23:59:59.999+03:00`);
-
-    // Every branch gets a card — including one that has taken nothing yet, so
-    // a silent branch is visibly silent rather than absent.
-    const [allBranches, sums] = await Promise.all([
-      db.select({ id: branches.id, name: branches.name, temporarilyClosed: branches.temporarilyClosed }).from(branches).then(sortBranchesForDisplay), //  بترتيب العرض الواحد (§4.gt)
-      db
-        .select({
-          branchId: payments.branchId,
-          total: sql<string>`COALESCE(SUM(${payments.amount}), 0)`,
-        })
-        .from(payments)
-        //  **ولوحةُ المالك المباشرة تصفّي المحذوف كأيّ رقمٍ ماليّ فعّال**
-        //  (مراجعة ٢٠٢٦-٠٨-٢٤ — القسم ب): دفعةُ مريضٍ حُذف اليوم لا تبقى
-        //  في «الوارد المباشر» بينما اختفت من كلّ شاشةٍ أخرى.
-        .where(and(
-          belongsToActivePatientSql("payments"),
-          gte(payments.date, dayStart), lte(payments.date, dayEnd),
-        ))
-        .groupBy(payments.branchId),
-    ]);
-
-    const byBranch = new Map<number, number>();
-    for (const s of sums) {
-      if (s.branchId != null) byBranch.set(s.branchId, Number(s.total) || 0);
-    }
-
-    const rows = allBranches.map((b) => ({
-      id: b.id,
-      name: b.name,
-      today: byBranch.get(b.id) ?? 0,
-    }));
-    // Sum the BRANCH ROWS, not a separate query: the total can then never
-    // disagree with the cards printed above it.
-    const total = rows.reduce((s, r) => s + r.today, 0);
-
-    res.json({ date: today, asOf: new Date().toISOString(), branches: rows, total });
+    //  المصدرُ الواحد مع إشعار شاشة القفل (§4.hu — `server/live_income/snapshot.ts`): يومُ بغداد، والمحذوفُ خارجاً، وكلُّ فرعٍ بسطرٍ
+    //  ولو صفراً بترتيب العرض الواحد، والمجموعُ جمعُ السطور نفسِها — فلا يختلف رقمٌ على الهاتف عن رقمٍ في اللوحة.
+    res.json(await computeLiveIncome());
   });
 
   app.get("/api/accounting/daily-summary", isAuthenticated, async (req: any, res) => {
@@ -9550,6 +9515,7 @@ export async function registerRoutes(
   registerStaffInboxRoutes(app, isAuthenticated);
   //  ترحيل ٢١٢ — إشعاراتُ الهاتف والتطبيق مغلق (Web Push).
   registerWebPushRoutes(app, isAuthenticated);
+  registerLiveIncomeRoutes(app, isAuthenticated);
   //  تحيّةُ الموظّف اليومية (§4.dp) — مرّةً كلَّ يوم، والعباراتُ للمسؤول.
   registerStaffGreetingRoutes(app, isAuthenticated);
   //  ترتيبُ الشريط الجانبيّ لكلّ حساب (§4.ed) — صاحبُه وحده يرتّب قائمتَه.
