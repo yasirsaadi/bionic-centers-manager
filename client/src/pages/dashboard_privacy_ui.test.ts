@@ -40,9 +40,10 @@ same("ج.٣ **وأسماءُ آخر المرضى** وحرفُها الأوّل �
   [/\{hide \? PRIVACY_MASK : patient\.name\}/.test(dash), /\{hide \? "•" : patient\.name\.charAt\(0\)\}/.test(dash)], [true, true]);
 
 console.log("\n── د. للمسؤول وحده، ولكلّ مستخدمٍ على جهازه ──");
-same("د.١ **العينُ للمسؤول** (لوحةُ الوارد المباشر له وحده)، وغيرُه لا قناعَ عليه أبداً",
-  [/useDashboardPrivacy\(isAdmin \? branchSession\?\.userId : null\)/.test(dash), /\{isAdmin && <LiveRevenueBoard privacy=\{privacy\} \/>\}/.test(dash),
-    /hidden: Boolean\(userId\) && hidden/.test(lib)], [true, true, true]);
+same("د.١ **العينُ للمسؤول ولصاحب «الوارد المباشر للعلاج الطبيعي»** (سليم — §4.hw)، وغيرُهما لا قناعَ عليه أبداً",
+  [/useDashboardPrivacy\(isAdmin \|\| canViewLivePhysioIncome \? branchSession\?\.userId : null\)/.test(dash), /\{isAdmin && <LiveRevenueBoard privacy=\{privacy\} \/>\}/.test(dash),
+    /<LiveRevenueBoard variant="physio" privacy=\{privacy\} \/>/.test(dash),
+    /hidden: Boolean\(userId\) && hidden/.test(lib)], [true, true, true, true]);
 same("د.٢ **والاختيارُ محفوظٌ لكلّ مستخدم** — فلا يرث حسابٌ آخر على الجهاز قناعَ غيره، والتخزينُ المحجوبُ لا يكسر الصفحة",
   [/`dashboard-privacy:\$\{userId\}`/.test(lib), (lib.match(/try \{/g) ?? []).length >= 2], [true, true]);
 
