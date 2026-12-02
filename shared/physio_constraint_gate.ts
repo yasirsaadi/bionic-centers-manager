@@ -46,7 +46,8 @@ const RESTRICTION_TERMS: readonly { key: ConstraintKey; re: RegExp }[] = [
   { key: "no_lifting", re: /(?:lifting restriction|max(?:imum)? lift|lift(?:ing)? limit|حد الرفع|لا يرفع اكثر من|لا ترفع اكثر من)/i },
 ];
 //  ما بعد الحركة يجعلها «نتيجةَ فحص» أو «عضواً آخر» لا قيداً على الجذع: "no flexion contracture" · "no twisting injury" · "no bending of the knee" · "avoid lifting the arm".
-const NOT_A_RESTRICTION_AFTER = /^\s*(?:\S+\s+){0,2}?(?:contracture|deformity|deficit|injury|weakness|limitation|sign|pain|tenderness|test|تشوه|ثابت|اصابه|نقص|محدود|الم|وجع|of the (?:knee|elbow|wrist|fingers?|neck|arm|leg|hip)|(?:the |your )?(?:knee|elbow|wrist|fingers?|arm|arms|leg|legs|shoulder)|الركبه|المرفق|الرسغ|الاصابع|الذراع|اليد|الساق|الكتف|الرقبه)/i;
+//  **الكلمةُ العربية كاملةً** (`(?![ء-ي])`): «الم» كانت تطابق أوّلَ «المراجعة» فـ«لا انحناء حتى المراجعة» لم يكن قيداً أصلاً (واقعةُ المقترح ١٣ على النسخة المنشورة).
+const NOT_A_RESTRICTION_AFTER = /^\s*(?:\S+\s+){0,2}?(?:(?:contracture|deformity|deficit|injury|weakness|limitation|sign|pain|tenderness|test)\b|(?:تشوه|ثابت|اصابه|نقص|محدود|الم|وجع|الركبه|المرفق|الرسغ|الاصابع|الذراع|اليد|الساق|الكتف|الرقبه)(?![\u0621-\u064A])|of the (?:knee|elbow|wrist|fingers?|neck|arm|leg|hip)\b|(?:the |your )?(?:knee|elbow|wrist|fingers?|arm|arms|leg|legs|shoulder)\b)/i;
 //  التحمّلُ في النصّ («بدون تحميل» · NWB · TTWB · PWB) — والسابقُ «لا» عليها نفيٌ للمنع لا منع («لا حاجة لعدم التحميل» نادر؛ يُقرأ قيداً، والخطأُ آمن).
 const WB_TEXT: readonly { key: ConstraintKey; re: RegExp }[] = [
   { key: "non_weight_bearing", re: /\bnwb\b|non[- ]?weight[- ]?bearing|(?:بدون|بلا|دون|عدم) (?:ال)?تحميل|لا (?:يتحمل|يحمل|يضع) (?:ال)?وزن/i },
@@ -55,6 +56,50 @@ const WB_TEXT: readonly { key: ConstraintKey; re: RegExp }[] = [
 ];
 const SYMPTOM_BETWEEN = /(?:^|\s)(?:الم|وجع|صعوبه|عند|اثناء|مع|pain|ache|discomfort|difficulty|tenderness|on|during|with|when)(?:\s|$)/i;
 const BLT = /(^|[^a-z])(blt|b\.l\.t)([^a-z]|$)|bend(ing)?\s*[,/،]?\s*lift(ing)?\s*[,/،]?\s*(and|or|&|,)?\s*twist(ing)?|spinal precautions|back precautions|احتياطات (?:ال)?(?:عمود|ظهر)/i;
+
+//  **العطفُ بعد المنع** (واقعةُ المقترح ١٣ على النسخة المنشورة): «مع تجنب رفع الأحمال والانحناء والالتواء حتى المراجعة» — أداةُ المنع مرّةً ثمّ قائمةٌ
+//  معطوفةٌ بالواو أو «أو» أو الفاصلة. بعد كلّ منعٍ مقروء تُقرأ القائمةُ بنداً بنداً حتى أوّل ما ليس حركةً ممنوعة (فـ«لا رفع الأحمال والمشي يومياً» رفعٌ وحده)
+//  أو نهاية الجملة أو «حتى/لكن/إلّا/ثمّ» — ولكلّ بندٍ قيدُه وحده.
+const LIST_ITEM_TERMS: readonly { key: ConstraintKey; re: RegExp }[] = [
+  { key: "no_trunk_flexion", re: /^(?:ال|بال)?(?:انحناء\S*|ينحني|تنحني|انحن\S*|حني|يحني|ثني (?:ال)?(?:جذع|ظهر|عمود))(?:\s|$)|^(?:bend(?:ing)?|stoop(?:ing)?|forward bend(?:ing)?|trunk flexion|spinal flexion|lumbar flexion)\b/i },
+  { key: "no_trunk_twist", re: /^(?:ال|بال)?(?:التواء\S*|يلتوي|لف (?:ال)?(?:جذع|ظهر)|تدوير (?:ال)?(?:جذع|ظهر)|دوران (?:ال)?(?:جذع|ظهر))(?:\s|$)|^(?:twist(?:ing)?|trunk rotation|spinal rotation)\b/i },
+  { key: "no_lifting", re: /^(?:ال|بال)?(?:رفع|حمل|يرفع|ترفع|يحمل|يشيل|تشيل|شيل|احمال|اثقال)(?:\s|$)|^(?:lift(?:ing)?|carry(?:ing)?|heavy lifting)\b/i },
+];
+//  بالشكل المطبَّع أيضاً («حتى» ⟵ «حتي»، «إلى» ⟵ «الي»).
+const LIST_END = /^(?:حتى|حتي|لحين|الى|الي|الا|لكن|ثم|بعد|لمده|خلال|until|for|unless|but|except|then|after|during)$/i;
+const LIST_OBJECT = /^(?:ال)?(?:احمال|اثقال|ثقيل\S*|اغراض|اوزان|وزن|شي|اي|اكثر|من|weights?|loads?|heavy|objects?|anything|more|than|over|the|any)$/i;
+export function coordinatedRestrictions(tail: string): ConstraintKey[] {
+  const clause = tail.split(/[.!؟?\n؛;:]/)[0] ?? "";
+  const toks = clause.replace(/[،,/]/g, " , ").split(/\s+/).filter(Boolean).slice(0, 16);
+  const out: ConstraintKey[] = [];
+  let i = 0, sawSep = false;
+  while (i < toks.length) {
+    const tok = toks[i];
+    if (LIST_END.test(tok)) break;
+    if (tok === "," || /^(?:و|او|or|and|nor|&)$/i.test(tok)) { sawSep = true; i++; continue; }
+    //  ما يلحق الممنوعَ («الأحمال» «الثقيلة» «أكثر من») يُتجاوز قبل أوّل فاصل.
+    if (!sawSep && LIST_OBJECT.test(tok)) { i++; continue; }
+    const attached = /^و(?=\S)/.test(tok) && !/^(?:وزن|وضع|وقوف|وجع)/.test(tok);
+    if (!sawSep && !attached) break;
+    const item = [attached ? tok.slice(1) : tok, toks[i + 1] ?? "", toks[i + 2] ?? ""].join(" ").replace(/^لا\s+/, "");
+    const hit = LIST_ITEM_TERMS.find((x) => x.re.test(item));
+    if (!hit) break;
+    //  ما بعد البند حتى نهايته («حتى/,/و…») — «حتى المراجعة» ليست «ألماً» يلي الحركة.
+    const rest: string[] = [];
+    for (let j = i + 1; j < toks.length && rest.length < 3; j++) {
+      if (toks[j] === "," || LIST_END.test(toks[j]) || /^(?:و|او|or|and|nor|&)$/i.test(toks[j]) || /^و(?=\S)/.test(toks[j])) break;
+      rest.push(toks[j]);
+    }
+    if (rest.length && NOT_A_RESTRICTION_AFTER.test(rest.join(" "))) break;
+    out.push(hit.key);
+    sawSep = false; i++;
+    while (i < toks.length && !(toks[i] === "," || /^(?:و|او|or|and|nor|&)$/i.test(toks[i]) || /^و(?=\S)/.test(toks[i]) || LIST_END.test(toks[i]))) {
+      if (!LIST_OBJECT.test(toks[i])) break;
+      i++;
+    }
+  }
+  return out;
+}
 
 /** **قيودُ المعاينة** — الخانةُ أوّلاً، ثمّ التحمّلُ في وحدة المفاصل، ثمّ ما يقوله النصُّ صراحةً. */
 export function examConstraints(assessment: unknown, texts: readonly (string | null | undefined)[]): ExamConstraint[] {
@@ -78,7 +123,8 @@ export function examConstraints(assessment: unknown, texts: readonly (string | n
         //  «لا ألم عند الانحناء» و"no pain on bending" عَرَضٌ منفيّ لا منع — ما بين أداة المنع والحركة.
         if (SYMPTOM_BETWEEN.test(m[0])) continue;
         add(r.key, "exam_text", `نصُّ المعاينة: «${quote}»`);
-        break;
+        //  **والمعطوفُ على الممنوع ممنوع** («مع تجنب رفع الأحمال والانحناء والالتواء» · "avoid lifting, bending and twisting") — كان يُقرأ أوّلُها وحده.
+        for (const k of coordinatedRestrictions(t.slice((m.index ?? 0) + m[0].length))) add(k, "exam_text", `نصُّ المعاينة: «${quote}»`);
       }
     }
     for (const r of WB_TEXT) if (r.re.test(t)) add(r.key, "exam_text", `نصُّ المعاينة: «${quote}»`);

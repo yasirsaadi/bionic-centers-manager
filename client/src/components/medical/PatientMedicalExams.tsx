@@ -282,9 +282,11 @@ export function PatientMedicalExams({
   }, [openDraft]);
   //  §4.he (C6) — «أعِد التجربة بالإعدادات الحالية» للمسؤول: تجربةٌ بلا خطّةٍ ولا كتابة، والنتيجةُ في «تكلفة Bionic AI».
   const evalRun = useMutation({
-    mutationFn: (examId: number) => opusPost<{ job: { id: number } }>(`/api/physio/exams/${examId}/eval`, {}),
-    onSuccess: (r) => { toast({ title: "بدأت التجربة", description: "لا تُكتب خطّةٌ ولا يُنبَّه أحد — النتيجةُ في «تكلفة Bionic AI»." }); setLocation(`/physio/ai-cost?compare=${r.job.id}`); },
-    onError: (e: any) => toast({ title: "خطأ", description: e.message, variant: "destructive" }),
+    mutationFn: (v: { examId: number; fast: boolean }) => opusPost<{ job: { id: number } }>(`/api/physio/exams/${v.examId}/eval`, v.fast ? { fast: true } : {}),
+    onSuccess: (r, v) => { toast({ title: v.fast ? "بدأت تجربةُ المسار السريع" : "بدأت التجربة", description: "لا تُكتب خطّةٌ ولا يُنبَّه أحد — النتيجةُ وزمنُها في «تكلفة Bionic AI»." });
+      setLocation(`/physio/ai-cost?compare=${r.job.id}`); },
+    //  §4.hz — غيرُ المؤهَّلة للمسار السريع تُردّ بأسبابها كلِّها قبل أيّ نداءٍ للنموذج.
+    onError: (e: any) => toast({ title: "لم تبدأ التجربة", description: e.message, variant: "destructive" }),
   });
   // Mirrors the server rule exactly: the doctor who signed it, or the
   // responsible manager. A different doctor files an addendum instead.
@@ -673,9 +675,17 @@ ${addenda}
                       </Button>
                       {session?.isAdmin && exam.caseType === "physiotherapy" && isExamV2(exam.assessment) && exam.opusJob && (
                         <Button size="sm" variant="ghost" className="h-7 text-xs text-violet-800" disabled={evalRun.isPending}
-                          onClick={() => evalRun.mutate(exam.id)} data-testid={`button-exam-eval-${exam.id}`}
+                          onClick={() => evalRun.mutate({ examId: exam.id, fast: false })} data-testid={`button-exam-eval-${exam.id}`}
                           title="تجربةٌ بلا خطّةٍ ولا كتابة — تُقارن بما كتبه أوّلاً">
                           أعِد التجربة بالإعدادات الحالية
+                        </Button>
+                      )}
+                      {/*  §4.hz — المسارُ السريع تجربةٌ وحدها: على أيّ معاينةٍ إلزامية موقّعة (ولو لم يكتب لها Bionic AI شيئاً) — فتُقاس حالاتٌ اصطناعية بالنموذج الحقيقيّ. */}
+                      {session?.isAdmin && exam.caseType === "physiotherapy" && isExamV2(exam.assessment) && (
+                        <Button size="sm" variant="ghost" className="h-7 text-xs text-sky-800" disabled={evalRun.isPending}
+                          onClick={() => evalRun.mutate({ examId: exam.id, fast: true })} data-testid={`button-exam-eval-fast-${exam.id}`}
+                          title="تجربةُ المسار السريع — بلا خطّةٍ ولا كتابة، والزمنُ في «تكلفة Bionic AI»">
+                          تجربة المسار السريع
                         </Button>
                       )}
                       {/*  **«حذف» في الشاشة = إلغاءٌ مؤرشف في القاعدة.**
