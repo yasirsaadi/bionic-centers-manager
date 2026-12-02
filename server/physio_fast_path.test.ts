@@ -110,6 +110,9 @@ async function main() {
     E(minimalExamV3({ core: { group: "hip_knee", ageYears: 60 }, module: { condition: "hip_oa" } })).exits.map((x) => x.code),
     E(minimalExamV3({ core: { group: "lumbar", ageYears: 40 }, module: { condition: "radiculopathy" } })).exits.map((x) => x.code),
     E({ version: 1 }).exits.map((x) => x.code)], [["pathway"], ["pathway"], ["not_v2"]]);
+  //  مراجعةُ Codex على #858: الخانةُ الفارغة ليست FAC 0.
+  same("ق.٨ **مستوى المشي غيرُ المسجَّل لا يُحسب FAC 0**", [codes(kneeExam({ core: { fac: null } })).includes("low_fac"), codes(kneeExam({ core: { fac: "" } })).includes("low_fac"),
+    codes(kneeExam({ core: { fac: "0" } })).includes("low_fac")], [false, false, true]);
   const many = E(kneeExam({ core: { irritability: "high", fac: "2" }, redFlags: { fracture: "yes" } }));
   check(many.exits.length >= 3 && many.exits.every((x) => /[؀-ۿ]/.test(x.ar)), "ق.٧ الأسبابُ كلُّها تُجمع وكلٌّ بالعربية", JSON.stringify(many.exits));
 
@@ -301,6 +304,12 @@ async function main() {
       [200, 60000, 5, "number", null, true, 1, null, false, true]);
     const fx = g("fast")?.exits ?? {};
     same("د.٣ **الخروجُ لا يدخل الزمن** ويُعدّ بسببه", [(fx.fast_path_ineligible ?? 0) + (fx.exam_changed ?? 0) > 0], [true]);
+    //  مراجعةُ Codex على #858: إصداران من النموذج لا يُخلطان في وسيطٍ واحد — واسمُ النموذج لا يصل الواجهة.
+    await q(`UPDATE physio_agent_jobs SET result = jsonb_set(result, '{model}', '"other-model-x"') WHERE id = (SELECT max(id) FROM physio_agent_jobs WHERE kind = 'eval' AND fast_path AND patient_id = $1 AND result->'eval'->>'outcome' = 'plan')`, [pk]);
+    const lat2 = await call("GET", `/api/physio/fast-path/latency`, S.admin);
+    const fastGroups = (lat2.json?.groups ?? []).filter((x: any) => x.env === "local" && x.simulated && x.mode === "fast" && x.total.n > 0);
+    same("د.٤ **كلُّ إصدارٍ من النموذج سطرٌ مستقلّ** بتسميةٍ بلا اسم النموذج", [fastGroups.map((x: any) => x.total.n).sort(), fastGroups.map((x: any) => x.modelLabel).sort(),
+      JSON.stringify(lat2.json).includes("other-model-x")], [[1, 4], ["الإصدار 1", "الإصدار 2"], false]);
   } finally {
     await q(`UPDATE physio_protocols SET code = 'TEST-FAST-LIB' WHERE code = $1 AND title_en = 'Fast path test protocol'`, [FAST_PATH_PROTOCOLS.knee_oa]).catch(() => undefined);
     for (const c of [FAST_PATH_PROTOCOLS.lbp_chronic, FAST_PATH_PROTOCOLS.lbp_acute]) {

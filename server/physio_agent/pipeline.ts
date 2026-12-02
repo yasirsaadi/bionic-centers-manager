@@ -115,7 +115,8 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
   const rev: RevisionInput | null = job.kind === "revise" ? await buildRevisionInput(db, job) : null;
   const amend = rev?.scope === "amend" ? rev : null;
   //  §4.hz — أين قيس وبأيّ نموذج: لا يُخلط قياسٌ محلّيّ أو مزيّف بقياس الخادم المنشور.
-  const runMeta = { runEnv: runEnvNow(), simulated: agentModelIsSimulated() };
+  //  والنموذجُ كذلك — فلا يُخلط زمنُ نموذجين في وسيطٍ واحد (مراجعةُ Codex على #858).
+  const runMeta = { runEnv: runEnvNow(), simulated: agentModelIsSimulated(), model: OPUS_MODEL_ID };
   //  §4.hz — المسارُ السريع (تجربةٌ وحدها — `ck_paj_fast_eval`): الأهليةُ تُعاد على المعاينة كما هي الآن قبل أيّ نداءٍ للنموذج.
   let fast: FastPathVerdict | null = null;
   if (job.fastPath) {
@@ -152,7 +153,7 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
     accepted: cp.accepted ?? null, acceptedGated: cp.acceptedGated ?? null,
   };
   const resultOf = (): Record<string, any> => ({
-    model: OPUS_MODEL_ID, drafts: st.drafts, reviews: st.reviews, audits: st.audits, gateLog: st.gateLog, unresolved: st.unresolved,
+    drafts: st.drafts, reviews: st.reviews, audits: st.audits, gateLog: st.gateLog, unresolved: st.unresolved,
     ...(st.decline ? { decline: st.decline } : {}), ...(st.newFinding ? { newFinding: st.newFinding } : {}),
     sources: st.acceptedGated?.sources ?? [], fetchedUrls: Array.from(runCtx.fetched), searchedUrls: Array.from(runCtx.searched).slice(0, 500),
     usage: { ...runCtx.usage, web, webSearches: web.writer.searches + web.reviewer.searches + web.auditor.searches,

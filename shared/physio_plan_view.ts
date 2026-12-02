@@ -57,6 +57,15 @@ export interface PlanViewInput {
   urgentReferral: readonly string[];
 }
 
+/** قاعدةُ التوقّف للبند: ما في اللقطة إن حملت الحقلَ (ولو `null`)، وإلّا البطاقةُ الحيّة. */
+export function snapStopIf(card: unknown, live: string | null): string | null {
+  if (card && typeof card === "object" && Object.prototype.hasOwnProperty.call(card, "stopIf")) {
+    const v = (card as { stopIf?: unknown }).stopIf;
+    return typeof v === "string" ? v : null;
+  }
+  return live;
+}
+
 /** **الخطّةُ مرتّبةً للمعالج** — من اللقطة نفسِها التي تُعتمد أو اعتُمدت. */
 export function buildPlanView(i: PlanViewInput): PlanView {
   const s = i.snapshot;
@@ -82,8 +91,9 @@ export function buildPlanView(i: PlanViewInput): PlanView {
         assistance: adapted ? null : (c?.easier ?? null),
         steps: adapted ? lines(x.adaptedAr) : lines(x.card?.steps ?? c?.steps),
         adapted, dose: doseText(x, x.card?.dose ?? null), progression: adapted ? null : (c?.harder ?? null),
-        //  قاعدةُ التوقّف من لقطة النسخة أوّلاً — تعديلُ البطاقة في المكتبة بعد الاعتماد لا يغيّر ورقةً معتمَدة؛ والبطاقةُ الحيّة للّقطة القديمة بلا قاعدة.
-        stopIf: x.card?.stopIf ?? c?.stopIf ?? null, note: x.note ?? null,
+        //  قاعدةُ التوقّف من لقطة النسخة — تعديلُ البطاقة في المكتبة بعد الاعتماد لا يغيّر ورقةً معتمَدة، **ولا الفارغةَ فيها** (`null` محفوظٌ عمداً)؛
+        //  والبطاقةُ الحيّة للّقطة القديمة التي لا تحمل الحقلَ أصلاً (مراجعةُ Codex على #857).
+        stopIf: snapStopIf(x.card, c?.stopIf ?? null), note: x.note ?? null,
       };
     });
     return {
