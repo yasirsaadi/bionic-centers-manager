@@ -404,8 +404,10 @@ export function applyPlanEdit(base: PlanSnapshot, e: PlanEdit, x: SnapLookups): 
           doseNoteEn: bx && sameStored(bx.doseNote, ex.doseNote) ? bx.doseNoteEn : null, note: bx?.note ?? null, noteEn: bx?.noteEn ?? null, card: bx?.card ?? card?.card ?? null,
           //  التعليماتُ المعدَّلة تتبع البندَ نفسَه في المرحلة نفسِها، أو ما كتبه المعتمِدُ الآن.
           ...((ex.adaptedAr !== undefined ? ex.adaptedAr : bx?.adaptedAr) ? { adaptedAr: (ex.adaptedAr !== undefined ? ex.adaptedAr : bx?.adaptedAr) ?? null } : {}),
-          //  §4.ib — القرارُ المنظّم يتبع البندَ نفسَه (التعديلُ لا يكتبه بعد — يبقى كما اعتُمد).
-          ...structuredOf(bx) };
+          //  §4.ib — القرارُ المنظّم يتبع البندَ نفسَه — **إلّا إن كتب المعدِّلُ نصَّ جرعةٍ جديداً**: النصُّ عندئذٍ هو الجرعة (يُقرأ كالقديم)
+          //  والقرارُ يسقط، وإلّا حُفظ النصُّ وتجاهلته كلُّ عروض القرار (مراجعةُ Codex على #872).
+          ...(bx?.doseStructured && (ex.doseNote ?? "").trim() && !sameStored(bx.doseNote, ex.doseNote)
+            ? { doseStructured: false, visitNote: null, home: null } : structuredOf(bx)) };
       }),
     };
   });

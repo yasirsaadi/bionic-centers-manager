@@ -220,6 +220,14 @@ async function main() {
       .map((x) => x.code).filter((x) => /^(exam_caution|exercise_)/.test(x)).sort();
     return [codes(mixed, "approval"), codes(structured, "approval"), codes(visitMixed, "approval"), codes(mixed, "direct_edit")];
   })(), [["exam_caution_inputs_missing", "exercise_dose_unstructured"], ["exam_caution_inputs_missing"], ["exam_caution_inputs_missing", "exercise_visit_dose_mixed"], ["exam_caution_inputs_missing"]]);
+  //  مراجعةُ Codex على #872: **نصُّ جرعةٍ جديد على تمرينٍ منظّم يُسقط القرار** (وإلّا حُفظ النصُّ وتجاهلته العروض)، وتعديلٌ لا يمسّ النصَّ يُبقيه.
+  same("P.7id **تعديلُ نصّ الجرعة على تمرينٍ منظّم**: النصُّ الجديد هو الجرعة والقرارُ يسقط، وتغييرُ الأرقام وحدها يُبقي القرار", (() => {
+    const st: PlanSnapshot = { ...baseSnap(), phases: baseSnap().phases.map((p, i) => (i === 0 ? { ...p, exercises: [{ ...p.exercises[0],
+      doseStructured: true, visitNote: "ببطء", home: { timesPerDay: 2, daysPerWeek: 7, noteAr: null } }] } : p)) };
+    const run = (fn: (e: ReturnType<typeof editFromSnapshot>) => void) => { const e = editFromSnapshot(st); fn(e); const x = applyPlanEdit(st, e, lookups).phases[0].exercises[0];
+      return [x.doseNote ?? null, Boolean(x.doseStructured), x.visitNote ?? null, x.home?.timesPerDay ?? null]; };
+    return [run((e) => { e.phases[0].exercises[0].doseNote = "3 × 10 ببطء في الزيارة"; }), run((e) => { e.phases[0].exercises[0].sets = 3; })];
+  })(), [["3 × 10 ببطء في الزيارة", false, null, null], [null, true, "ببطء", 2]]);
   //  مراجعةُ Codex على #872: **تعديلُ Bionic AI بعد الاعتماد يُفحص فيما أدخله أو غيّره** — والجرعةُ المختلطة الموروثة كما هي لا تُمسّ.
   same("P.7ic **التعديلُ والقبول: الجرعةُ المختلطة الجديدة أو المغيَّرة مانع، والموروثةُ كما هي تمرّ، والمنظّمةُ تمرّ**", (() => {
     const legacy: PlanSnapshot = { ...baseSnap(), phases: baseSnap().phases.map((p, i) => (i === 0 ? { ...p, exercises: [{ ...p.exercises[0], doseNote: "مرّتان يومياً." }] } : p)) };

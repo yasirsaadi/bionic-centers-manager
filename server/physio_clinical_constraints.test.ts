@@ -778,13 +778,16 @@ async function main() {
     //  ص.٢ — المعتمِدُ يصحّح: ملاحظةُ زيارةٍ تحمل تكراراً تُرفض بمانعها، والقرارُ الصحيح يُقبل.
     const fxBad = await fix(Number(plS1.id), { exerciseDose: [{ phase: 1, exerciseId: PT, sets: 2, reps: 10, holdSeconds: 3, restSeconds: null, visitNote: "مرّتان يومياً", home: null }] });
     const apBad = await approve(Number(plS1.id));
+    const schBad = (await proposal(Number(plS1.id)))?.constraintCheck?.schedule?.exercises?.find((x: any) => x.exerciseId === PT);
     const fxNoHome = await fix(Number(plS1.id), { exerciseDose: [{ phase: 1, exerciseId: PT, sets: 2, reps: 10, holdSeconds: 3, restSeconds: null, visitNote: null, home: { timesPerDay: null, daysPerWeek: null, noteAr: "بلا عدد" } }] });
     const fxWrongEx = await fix(Number(plS1.id), { exerciseDose: [{ phase: 1, exerciseId: 999999, sets: 2, reps: 10, holdSeconds: 3, restSeconds: null, visitNote: null, home: null }] });
     same("ص.٢ **خلطُ التكرار المنزليّ بجرعة الزيارة يُرفض**: ملاحظةُ زيارةٍ «مرّتان يومياً» ⟵ مانع `exercise_visit_dose_mixed` والاعتمادُ ٤٠٩، وبيتٌ بلا عدد ⟵ `exercise_home_dose_invalid`، وتمرينٌ ليس في الخطّة ⟵ ٤٠٠",
       [fxBad.status, (fxBad.json?.blocking ?? []).map((b: any) => b.code).filter((c: string) => c.startsWith("exercise_")), apBad.status,
         (apBad.json?.blocking ?? []).map((b: any) => b.code).filter((c: string) => c.startsWith("exercise_")),
-        (fxNoHome.json?.blocking ?? []).map((b: any) => b.code).filter((c: string) => c.startsWith("exercise_")), fxWrongEx.status, fxWrongEx.json?.code],
-      [200, ["exercise_visit_dose_mixed"], 409, ["exercise_visit_dose_mixed"], ["exercise_home_dose_invalid"], 400, "correction_invalid"]);
+        (fxNoHome.json?.blocking ?? []).map((b: any) => b.code).filter((c: string) => c.startsWith("exercise_")), fxWrongEx.status, fxWrongEx.json?.code,
+        //  والمحرّرُ يعرف القرارَ القائم «لا بيت» (مراجعةُ Codex على #872) — فلا يرسل بيتاً بلا عدد حين يُصحَّح النصُّ وحده.
+        [schBad?.structured, schBad && "home" in schBad ? schBad.home : "absent"]],
+      [200, ["exercise_visit_dose_mixed"], 409, ["exercise_visit_dose_mixed"], ["exercise_home_dose_invalid"], 400, "correction_invalid", [true, null]]);
     //  ص.٣ — إمالةُ الحوض من التجربة ٢٨ منظّمةً: الزيارةُ بأرقامها والبيتُ مرّتان يومياً — يُعتمد، والورقةُ بأقسامها الأربعة، والصورةُ من المكتبة.
     const fxOk = await fix(Number(plS1.id), { exerciseDose: [{ phase: 1, exerciseId: PT, sets: 2, reps: 10, holdSeconds: 3, restSeconds: null, visitNote: null, home: { timesPerDay: 2, daysPerWeek: 7, noteAr: null } }] });
     let apOk = await approve(Number(plS1.id));

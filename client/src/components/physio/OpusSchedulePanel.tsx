@@ -21,7 +21,7 @@ export interface ScheduleCheck {
   phases?: { position: number; nameAr: string; sessionFrom: number | null; sessionTo: number | null }[];
   /** §4.ib — تمارينُ المانع بجرعتها كما هي ونصُّ البطاقة للعلم — يكتب المعتمِدُ جرعةَ الزيارة وتكرارَ البيت منفصلين. */
   exercises?: { phase: number; exerciseId: number; nameAr: string; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
-    doseText: string | null; visitNote: string | null; home: { timesPerDay: number | null; daysPerWeek: number | null; noteAr: string | null } | null }[];
+    doseText: string | null; structured?: boolean; visitNote: string | null; home: { timesPerDay: number | null; daysPerWeek: number | null; noteAr: string | null } | null }[];
 }
 type ExDraft = { sets?: string; reps?: string; hold?: string; rest?: string; visitNote?: string; noHome?: boolean; times?: string; days?: string; homeNote?: string };
 const RANGE_CODES = ["device_range_conflict", "device_range_unresolved", "device_range_invalid"];
@@ -62,7 +62,7 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
         const num = (v: string | undefined, cur: number | null) => (v === undefined ? cur : intOrNull(v));
         return { phase: x.phase, exerciseId: x.exerciseId, sets: num(d.sets, x.sets), reps: num(d.reps, x.reps), holdSeconds: num(d.hold, x.holdSeconds),
           restSeconds: num(d.rest, x.restSeconds), visitNote: d.visitNote ?? x.visitNote ?? null,
-          home: d.noHome ? null : { timesPerDay: num(d.times, x.home?.timesPerDay ?? null), daysPerWeek: num(d.days, x.home?.daysPerWeek ?? null), noteAr: d.homeNote ?? x.home?.noteAr ?? null } };
+          home: (d.noHome ?? Boolean(x.structured && x.home === null)) ? null : { timesPerDay: num(d.times, x.home?.timesPerDay ?? null), daysPerWeek: num(d.days, x.home?.daysPerWeek ?? null), noteAr: d.homeNote ?? x.home?.noteAr ?? null } };
       }),
     }),
     onSuccess: () => { setDraft({}); setExDraft({}); onChanged(); toast({ title: "حُفظ تصحيحُ الجدول وأُعيد الفحص" }); },
@@ -162,7 +162,8 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
       })}
       {exercises.map((x) => {
         const k = exKey(x); const d = exDraft[k] ?? {};
-        const noHome = d.noHome ?? false;
+        //  قرارُ «لا بيت» القائم يبقى ما لم يغيّره المعتمِد (مراجعةُ Codex على #872) — وإلّا صار بيتاً بلا عددٍ فمانعاً ثانياً.
+        const noHome = d.noHome ?? Boolean(x.structured && x.home === null);
         const field = (label: string, key: keyof ExDraft, cur: number | null, id: string) => (
           <label className="text-xs text-slate-700 space-y-0.5">
             <span>{label}</span>

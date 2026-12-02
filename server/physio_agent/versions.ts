@@ -559,7 +559,7 @@ function proposalScheduleCheck(res: EditGateResult) {
     exercises: res.snapshot.phases.flatMap((p) => p.exercises.filter((x) => issues.some((i) => i.target === `exercise:${p.position}:${x.exerciseId}`)).map((x) => ({
       phase: p.position, exerciseId: x.exerciseId, nameAr: x.nameAr, sets: x.sets ?? x.card?.dose?.sets ?? null, reps: x.reps ?? x.card?.dose?.reps ?? null,
       holdSeconds: x.holdSeconds ?? x.card?.dose?.holdSeconds ?? null, restSeconds: x.restSeconds ?? x.card?.dose?.restSeconds ?? null,
-      doseText: x.doseNote ?? x.card?.dose?.doseNote ?? null, visitNote: x.visitNote ?? null, home: x.home ?? null }))),
+      doseText: x.doseNote ?? x.card?.dose?.doseNote ?? null, structured: Boolean(x.doseStructured), visitNote: x.visitNote ?? null, home: x.home ?? null }))),
     phases: res.snapshot.phases.map((p) => ({ position: p.position, nameAr: p.nameAr, sessionFrom: p.sessionFrom, sessionTo: p.sessionTo })),
   };
 }
