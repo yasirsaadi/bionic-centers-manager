@@ -311,14 +311,23 @@ function isStale(current: Payment, snapshot: Record<string, unknown>): boolean {
  * أو «انسبها»، أو تصحيحٌ — §4.hh) لم تتقادم: النسبةُ تصحيحٌ للإسناد لا للمال، وردُّ الطلب بها كان يُلزم الموظّفَ بطلبٍ ثانٍ لما لم يتغيّر.
  * وكلُّ حقلٍ آخر يُقارَن كما كان. قاعدةٌ واحدة للاعتماد ولإسقاط المتقادم عند طلبٍ جديد.
  */
-async function requestIsStaleTx(tx: any, current: Payment, beforeSnapshot: unknown): Promise<boolean> {
+async function requestIsStaleTx(tx: any, current: Payment, beforeSnapshot: unknown, requestId: number): Promise<boolean> {
   const snapshot = { ...((beforeSnapshot ?? {}) as Record<string, unknown>) };
   //  **وصفُّ «منها مهداة» جزءٌ من حال الدفعة في كلّ طلب** (ترحيل ٢١٧ — مراجعةُ Codex على #843): الهديةُ لا تمسّ صفَّ الدفعة، فطلبٌ يغيّر عددَ
   //  الجلسات (١٠ ⟵ ١٢) ثمّ هديةٌ مباشرة بكلّيٍّ ١٤ (١٠ + ٤) كان يُعتمد بعدها فيصير ١٢ + ٤ = ١٦ ولم يطلبها أحد. فاللقطةُ تحمل صفَّ الهدية
   //  (`giftSplitRowId` — رقمُه أو `null`) ويُقارَن عند كلّ اعتماد؛ والطلبُ القديم بلا المفتاح كان قبل الهدايا فيُقرأ `null`.
+  //  **واللقطةُ القديمة بلا المفتاح لا تُقرأ `null`** (مراجعةُ Codex على #845): طلبٌ قُدّم بين نشر الهدية (#843) ونشر هذه المقارنة لا يحمله ولو
+  //  كانت للدفعة هديةٌ يومَها — فقراءتُه `null` كانت تردّ كلَّ طلبٍ معلَّقٍ لم يتغيّر شيءٌ في دفعته ٤٠٩. فالقديمُ يتقادم بهديةٍ **مُنحت بعد تقديمه**
+  //  وحدها (تاريخُ صفّ الهدية يومُ منحها — `writeGiftSplitRowTx`)، والجديدُ يُقارَن برقم الصفّ كما كان.
+  const legacy = !Object.prototype.hasOwnProperty.call(snapshot, "giftSplitRowId");
   const snapGift = snapshot.giftSplitRowId == null ? null : Number(snapshot.giftSplitRowId);
   delete snapshot.giftSplitRowId;
-  if (((await existingGiftSplitTx(tx, current.id))?.id ?? null) !== snapGift) return true;
+  if (legacy) {
+    const later = await tx.execute(sql`
+      SELECT 1 FROM payments p, financial_correction_requests r
+       WHERE p.gift_of_payment_id = ${current.id} AND r.id = ${requestId} AND p.date >= r.requested_at LIMIT 1`);
+    if (later.rows.length) return true;
+  } else if (((await existingGiftSplitTx(tx, current.id))?.id ?? null) !== snapGift) return true;
   if (snapshot.caseId == null && current.caseId != null && (await paymentHomeTx(tx, current.id))?.homed) {
     delete snapshot.caseId;
   }
@@ -609,7 +618,7 @@ export async function requestPaymentCorrection(params: {
     //  ══ **والمعلَّقُ المتقادم لا يحبس الدفعة** (تحقّقُ الفرع ٢٠٢٦-١١-٢٩) ══
     //  طلبٌ تغيّرت دفعتُه بعده (تعديلٌ مباشر من المدير أو المسؤول) لا يُعتمد أبداً — الاعتمادُ يردّه ٤٠٩ — وكان يبقى معلَّقاً فيردّ كلَّ طلبٍ
     //  جديد على الدفعة حتى يرفضه المسؤولُ بيده. فيسقط هنا، تحت قفل الدفعة نفسِه، **بسببٍ مكتوب وردٍّ لطالبه**، ويُقدَّم الجديدُ على حالها الآن.
-    if (dup && await requestIsStaleTx(tx, before, dup.beforeSnapshot)) {
+    if (dup && await requestIsStaleTx(tx, before, dup.beforeSnapshot, dup.id)) {
       await lapseStaleRequestTx(tx, dup, STALE_REQUEST_LAPSE_NOTE);
     } else if (dup) {
       //  **طلبٌ معلَّقٌ واحد للدفعة** (فهرسُ ٠٧١ الجزئيّ حارسٌ ثانٍ) — والرسالةُ تقول مَن ينتظر ومتى يُفتح البابُ ثانية.
@@ -732,7 +741,7 @@ export async function approveCorrection(params: {
 
     //  **والتبنّي ليس تقادماً** (`requestIsStaleTx` — §4.hh). والمتقادمُ يُردّ ٤٠٩ ويبقى معلَّقاً للمسؤول (يرفضه بسببه)، ويُسقطه تلقائياً
     //  أوّلُ طلبٍ جديد على الدفعة (`requestPaymentCorrection`) — فلا يحبسها.
-    if (await requestIsStaleTx(tx, current, reqRow.beforeSnapshot)) {
+    if (await requestIsStaleTx(tx, current, reqRow.beforeSnapshot, reqRow.id)) {
       throw new CorrectionError(
         "تغيّرت بيانات الدفعة منذ تقديم الطلب — أُلغي الاعتماد. راجِع الطلب من جديد.",
         409,

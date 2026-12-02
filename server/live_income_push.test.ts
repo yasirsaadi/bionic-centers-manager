@@ -168,6 +168,25 @@ async function main() {
     await http("PUT", "/api/live-income-push", sess(ADMIN2, true), { enabled: true });
     same("ج٢ب. **وتشغيلُ مسؤولٍ ثانٍ يرسل لجهازه وحده** — لا يُعاد الإشعارُ على هاتف مَن شغّله قبله",
       calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint), ["https://web.push.apple.com/admin2"]);
+    //  **وفشلُ جهازٍ واحد يُعاد ولو وصل غيرَه** (مراجعةُ Codex على #845).
+    pushMod.setPushSenderForTest(async (t, payload) => {
+      const pl = JSON.parse(payload);
+      if (failNext && pl.tag === "live-income" && t.endpoint.endsWith("/owner-iphone")) throw Object.assign(new Error("server"), { statusCode: 503 });
+      calls.push({ endpoint: t.endpoint, payload: pl }); return { statusCode: 201 };
+    });
+    failNext = true;
+    calls.length = 0;
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 4000, paymentMethod: "cash" });
+    await settle();
+    const partial = calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint).sort();
+    failNext = false;
+    calls.length = 0;
+    await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
+    await settle();
+    same("ج٢د. **وصل جهازاً وفشل في آخر** ⟵ يُعاد مع الكتابة التالية فيصل الذي فاته (ولو لم تتغيّر الأرقام)",
+      [partial, calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint).sort()],
+      [["https://web.push.apple.com/admin2"], ["https://web.push.apple.com/admin2", "https://web.push.apple.com/owner-iphone"]]);
+    pushMod.setPushSenderForTest(async (t, payload) => { calls.push({ endpoint: t.endpoint, payload: JSON.parse(payload) }); return { statusCode: 201 }; });
     calls.length = 0;
     live.resetLiveIncomeForTest();
     await q(`UPDATE system_users SET is_active=false WHERE id=$1`, [ADMIN2]);

@@ -5,7 +5,7 @@ import cron from "node-cron";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { onSuccessfulWrite } from "../live/updates";
-import { sendPushes } from "../web_push/push";
+import { sendPushesDetailed } from "../web_push/push";
 import { computeLiveIncome } from "./snapshot";
 import { LIVE_INCOME_PUSH_TAG, liveIncomePushText, liveIncomeSignature } from "@shared/live_income_push";
 
@@ -72,11 +72,12 @@ async function pushOnce(opts: { force?: boolean; onlyUser?: number }): Promise<n
     const sig = liveIncomeSignature(snap);
     if (!opts.force && sig === lastSent) return 0;
     const { title, body } = liveIncomePushText(snap, snap.asOf);
-    const ok = await sendPushes(users.map((userId) => ({
+    const { ok, failed } = await sendPushesDetailed(users.map((userId) => ({
       userId, payload: { id: 0, title, body, url: "/", tag: LIVE_INCOME_PUSH_TAG, silent: true },
     })));
-    //  **ولا يُختم ما لم يصل** (المراجعةُ المستقلّة): إرسالٌ فشل كلُّه يُعاد مع الكتابة التالية بدل أن يبقى الهاتفُ على رقمٍ قديم حتى تتحرّك الأموالُ ثانيةً.
-    if (opts.onlyUser == null && ok > 0) lastSent = sig;
+    //  **ولا يُختم ما لم يصل كلُّه** (المراجعةُ المستقلّة، ثمّ مراجعةُ Codex على #845): إرسالٌ فشل إلى جهازٍ واحد — ولو وصل غيرَه — يُعاد مع الكتابة
+    //  التالية بدل أن يبقى ذلك الهاتفُ على رقمٍ قديم حتى تتحرّك الأموالُ ثانيةً. والإعادةُ بالوسم نفسِه فلا تتراكم عند مَن وصله.
+    if (opts.onlyUser == null && ok > 0 && failed === 0) lastSent = sig;
     return ok;
   } catch (e) {
     console.error("[live-income] push failed:", e);
