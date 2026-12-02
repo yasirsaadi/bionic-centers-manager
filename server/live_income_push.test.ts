@@ -95,6 +95,12 @@ async function main() {
       shared.liveIncomeSignature(snap) === shared.liveIncomeSignature({ ...snap, date: "2026-12-03" }),
     ], [true, false, false]);
 
+    const ch = shared.liveIncomeChange({ date: "2026-12-02", amounts: { "3": 2400000, "2": 0 } }, snap);
+    same("أ٣. **الرأسُ يقول ما تغيّر**: النقصُ «تصحيح بالنقص»، والمجموعُ أوّلُ سطور النصّ؛ ويومٌ آخر سابقٌ ⟵ الفرقُ ما قُبض كلُّه", [
+      ch, shared.liveIncomePushText(snap, null, ch).title, shared.liveIncomePushText(snap, null, ch).body.split("\n")[0],
+      shared.liveIncomeChange({ date: "2026-12-01", amounts: { "3": 2400000 } }, snap).map((c) => c.delta)],
+      [[{ id: 3, name: "ذي قار", delta: -85000 }], "تصحيح بالنقص: −85,000 د.ع · ذي قار", "الوارد المباشر اليوم: 2,315,000 د.ع", [2315000]]);
+
     // ══ ب ══
     console.log("\n── ب. النقاط ──");
     same("ب١. لغير المسؤول ⟵ ٤٠٣ قراءةً وكتابة", [(await http("GET", "/api/live-income-push", sess(RECV, false))).status,
@@ -110,8 +116,8 @@ async function main() {
     calls.length = 0;
     const on = await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: true });
     const live1 = await http("GET", "/api/dashboard/live-revenue", sess(ADMIN, true));
-    same("ب٤. **والتشغيلُ يرسل الأرقامَ الآن لجهازه وحده** — بأرقام اللوحة نفسِها، وبوسمٍ ثابت وبلا صوت",
-      [on.body.sent, calls.map((c) => c.endpoint), calls[0]?.payload.tag, calls[0]?.payload.silent,
+    same("ب٤. **والتشغيلُ يرسل الأرقامَ الآن لجهازه وحده** — بأرقام اللوحة نفسِها، وبوسمٍ ثابت ويُنبّه (يضيء الآيفون المقفول)",
+      [on.body.sent, calls.map((c) => c.endpoint), calls[0]?.payload.tag, calls[0]?.payload.alert === true && !calls[0]?.payload.silent,
        calls[0]?.payload.title === shared.liveIncomePushText(live1.body).title,
        String(calls[0]?.payload.body ?? "").startsWith(shared.liveIncomePushText(live1.body).body),
        /\nآخر تحديث: \d{1,2}:\d{2} [صم] · \d{4}-\d{2}-\d{2}$/.test(String(calls[0]?.payload.body ?? ""))],
@@ -129,7 +135,8 @@ async function main() {
 
     // ══ ج ══
     console.log("\n── ج. بعد كلّ كتابةٍ ناجحة ──");
-    live.resetLiveIncomeForTest();
+    await live.resetLiveIncomeForTest();
+    live.setLiveIncomeRetryDelayForTest(150);
     const pid = (await q(`INSERT INTO patients (patient_code,name,branch_id,referral_source,age,medical_condition,is_physiotherapy,total_cost)
       VALUES ($1,'وارد-مباشر',$2,'مراجعة',40,'ألم',true,500000) RETURNING id`, [`WB-9${String(Date.now() % 100000).padStart(5, "0")}`, BR]))[0].id;
     await q(`INSERT INTO patient_cases (patient_id,branch_id,case_type,cost,status) VALUES ($1,$2,'physiotherapy',500000,'active')`, [pid, BR]);
@@ -139,9 +146,18 @@ async function main() {
     const live2 = await http("GET", "/api/dashboard/live-revenue", sess(ADMIN, true));
     const mine = calls.filter((c) => c.payload.tag === "live-income");
     same("ج١. **دفعةٌ تُسجَّل ⟵ إشعارٌ واحد لجهاز المشغِّل** بالمجموع الجديد (أرقامُ اللوحة نفسُها)، ولا شيء للمسؤول الآخر ولا للاستقبال",
-      [pay.status, mine.map((c) => c.endpoint), mine[0]?.payload.title === shared.liveIncomePushText(live2.body).title,
+      [pay.status, mine.map((c) => c.endpoint), String(mine[0]?.payload.body ?? "").startsWith(`الوارد المباشر اليوم: ${(live2.body.total).toLocaleString("en-US")} د.ع`),
        live2.body.total - live1.body.total],
       [201, ["https://web.push.apple.com/owner-iphone"], true, 125000]);
+    same("ج١ب. **والرأسُ يقول ما الذي دخل وفي أيّ فرع** — لا يوهم بدفعةٍ لم تأتِ", /^وارد جديد: \+125,000 د\.ع · /.test(String(mine[0]?.payload.title ?? "")), true);
+    calls.length = 0;
+    await live.pushLiveIncome();
+    same("ج١ج. **وآخرُ ما أُرسل محفوظٌ في القاعدة** — إرسالٌ بلا تغيّرٍ (كأوّل كتابةٍ بعد نشرٍ أو إعادة تشغيل) ⟵ لا شيء",
+      [calls.length, (await q(`SELECT 1 FROM system_settings WHERE setting_key='live_income_push_last'`)).length], [0, 1]);
+    const lastObj = JSON.parse((await q(`SELECT setting_value FROM system_settings WHERE setting_key='live_income_push_last'`))[0].setting_value);
+    await q(`UPDATE system_settings SET setting_value=$1 WHERE setting_key='live_income_push_last'`, [JSON.stringify({ ...lastObj, sig: "صيغة-قديمة" })]);
+    await live.pushLiveIncome();
+    same("ج١د. **والمبالغُ نفسُها ببصمةٍ أخرى ⟵ لا إشعار** (لا يُرسل ما لا فرقَ فيه بالدينار)", calls.length, 0);
     calls.length = 0;
     await http("PUT", "/api/live-income-push", sess(RECV, false), { enabled: true }); //  كتابةٌ ناجحة؟ لا — ٤٠٣. فكتابةٌ ناجحةٌ لا تمسّ المال:
     await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
@@ -161,8 +177,10 @@ async function main() {
     failNext = false;
     await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
     await settle();
-    same("ج٢ج. **إرسالٌ فشل كلُّه يُعاد مع الكتابة التالية** (ولو لم تغيّر المال) بدل أن يبقى الهاتفُ على رقمٍ قديم",
-      [afterFail, calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint)], [0, ["https://web.push.apple.com/owner-iphone"]]);
+    const afterWrite = calls.filter((c) => c.payload.tag === "live-income").length;
+    await new Promise((r) => setTimeout(r, 400));
+    same("ج٢ج. **إرسالٌ فشل يُعاد إلى الجهاز الذي فاته بعد مهلة** — ولا يُعاد مع كلّ كتابةٍ في التطبيق (كان يرنّ الهاتفُ بلا دفعة)",
+      [afterFail, afterWrite, calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint)], [0, 0, ["https://web.push.apple.com/owner-iphone"]]);
     pushMod.setPushSenderForTest(async (t, payload) => { calls.push({ endpoint: t.endpoint, payload: JSON.parse(payload) }); return { statusCode: 201 }; });
     calls.length = 0;
     await http("PUT", "/api/live-income-push", sess(ADMIN2, true), { enabled: true });
@@ -181,14 +199,13 @@ async function main() {
     const partial = calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint).sort();
     failNext = false;
     calls.length = 0;
-    await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
-    await settle();
-    same("ج٢د. **وصل جهازاً وفشل في آخر** ⟵ يُعاد مع الكتابة التالية فيصل الذي فاته (ولو لم تتغيّر الأرقام)",
+    await new Promise((r) => setTimeout(r, 400));
+    same("ج٢د. **وصل جهازاً وفشل في آخر** ⟵ يُعاد إلى الذي فاته وحده (فلا يرنّ ثانيةً مَن وصله)",
       [partial, calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint).sort()],
-      [["https://web.push.apple.com/admin2"], ["https://web.push.apple.com/admin2", "https://web.push.apple.com/owner-iphone"]]);
+      [["https://web.push.apple.com/admin2"], ["https://web.push.apple.com/owner-iphone"]]);
     pushMod.setPushSenderForTest(async (t, payload) => { calls.push({ endpoint: t.endpoint, payload: JSON.parse(payload) }); return { statusCode: 201 }; });
     calls.length = 0;
-    live.resetLiveIncomeForTest();
+    await live.resetLiveIncomeForTest();
     await q(`UPDATE system_users SET is_active=false WHERE id=$1`, [ADMIN2]);
     await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 5000, paymentMethod: "cash" });
     await settle();
@@ -218,8 +235,10 @@ async function main() {
     // ══ د ══
     console.log("\n── د. ملفُّ الخلفية والمساعد ──");
     const sw = readFileSync("client/public/sw.js", "utf8");
-    same("د١. ملفُّ الخلفية يأخذ الوسمَ من الحمولة (فيحلّ محلّ السابق) ويحترم الصمت", [
-      /tag:\s*d && typeof d\.tag === "string" && d\.tag \? d\.tag/.test(sw), /silent:\s*visible \|\| \(d && d\.silent === true\)/.test(sw)], [true, true]);
+    same("د١. ملفُّ الخلفية يأخذ الوسمَ من الحمولة (فيحلّ محلّ السابق)، و«التنبيه» يُعيد التنبيهَ ولا يُسكَت بنافذةٍ «ظاهرة»", [
+      /const tag = d && typeof d\.tag === "string" && d\.tag \? d\.tag/.test(sw), /renotify:\s*alert,/.test(sw),
+      /silent:\s*alert \? false : \(visible \|\| \(d && d\.silent === true\)\)/.test(sw)], [true, true, true]);
+    same("د١ب. **ولا إشعارَ عند منتصف الليل** (كان يرنّ بلا دفعة)", /cron\.schedule/.test(readFileSync("server/live_income/push.ts", "utf8")), false);
     const catalog = readFileSync("server/ai/capabilities/catalog.ts", "utf8");
     same("د٢. ونقطةُ القراءة محجوبةٌ عن المساعد بسببٍ مكتوب", catalog.includes(`"/api/live-income-push":`), true);
   } finally {

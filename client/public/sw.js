@@ -27,7 +27,7 @@
  *   it activates, instead of waiting for every tab to close.
  */
 
-const CACHE_VERSION = "v5-2026-12-02";
+const CACHE_VERSION = "v6-2026-12-02";
 const CACHE_NAME = `bionic-center-${CACHE_VERSION}`;
 const OFFLINE_URL = "/offline.html";
 
@@ -190,17 +190,20 @@ self.addEventListener("push", (event) => {
       const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       visible = wins.some((c) => c.visibilityState === "visible");
     } catch { /* */ }
+    const tag = d && typeof d.tag === "string" && d.tag ? d.tag : (d && d.id ? `inbox-${d.id}` : undefined);
+    //  «الوارد المباشر» (§4.hu — التكملة ٢): وسمٌ ثابت يحلّ محلّ السابق، **وينبّه** (`alert`): البديلُ الصامت لا يضيء الآيفون المقفول،
+    //  والنافذةُ قد تُعدّ «ظاهرة» والهاتفُ مقفولٌ عليها — فلا يُسكَت بها.
+    const alert = Boolean(d && d.alert === true && tag);
     await self.registration.showNotification(title, {
       body: (d && d.body) || "",
       icon: "/icon-192.png",
       badge: "/icon-192.png",
       dir: "rtl",
       lang: "ar",
-      //  «الوارد المباشر» (§4.hu): وسمٌ ثابت يحلّ محلّ السابق، وبلا صوت — تحديثٌ لا تنبيه.
-      tag: d && typeof d.tag === "string" && d.tag ? d.tag : (d && d.id ? `inbox-${d.id}` : undefined),
-      renotify: false,
+      tag,
+      renotify: alert,
       data: { url: (d && d.url) || "/" },
-      silent: visible || (d && d.silent === true),
+      silent: alert ? false : (visible || (d && d.silent === true)),
     });
   })());
 });

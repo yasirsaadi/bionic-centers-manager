@@ -1,20 +1,19 @@
 // **«الوارد المباشر» على شاشة قفل الهاتف** (طلبُ المالك ٢٠٢٦-١٢-٠٢ — §4.hu): بعد كلّ كتابةٍ ناجحة (`onSuccessfulWrite`) تُحسب أرقامُ
 // اللوحة نفسُها (`computeLiveIncome`)، **وإن تغيّرت** يُرسل إشعارٌ واحد بوسمٍ ثابت (`LIVE_INCOME_PUSH_TAG`) فيحلّ محلَّ سابقه، إلى أجهزة
 // المسؤولين الذين شغّلوه وحدهم (`system_settings.live_income_push_users`). **ولا يُنتظر** ولا يُسقط الكتابةَ إن فشل.
-import cron from "node-cron";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { onSuccessfulWrite } from "../live/updates";
 import { sendPushesDetailed } from "../web_push/push";
+import type { PushPayload } from "@shared/web_push";
 import { computeLiveIncome } from "./snapshot";
-import { LIVE_INCOME_PUSH_TAG, liveIncomePushText, liveIncomeSignature } from "@shared/live_income_push";
+import { LIVE_INCOME_PUSH_TAG, liveIncomeChange, liveIncomePushText, liveIncomeSignature } from "@shared/live_income_push";
 
 const SETTING_KEY = "live_income_push_users";
 /** نافذةُ التجميع: أوّلُ كتابةٍ تفتحها وما بعدها داخلها لا يؤجّلها — فتتابعُ الكتابات لا يحبس الإشعار. */
 export const LIVE_INCOME_WINDOW_MS = 3_000;
 
 let timer: ReturnType<typeof setTimeout> | null = null;
-let lastSent: string | null = null;
 let started = false;
 
 function parseUsers(v: unknown): number[] {
@@ -53,7 +52,7 @@ export async function setLiveIncomeFor(userId: number, enabled: boolean): Promis
 }
 
 /**
- * يحسب الأرقامَ ويرسلها إن تغيّرت (أو `force` — عند التشغيل وزرّ «أرسل الآن»). `onlyUser`: لصاحب الزرّ وحده.
+ * يحسب الأرقامَ ويرسلها إن تغيّرت (أو `force` — زرُّ التشغيل وجهازٌ فُعّل للتوّ). `onlyUser`: لصاحب الزرّ وحده.
  * يُرجع عددَ الإرسالات الناجحة. لا يرمي.
  */
 export function pushLiveIncome(opts: { force?: boolean; onlyUser?: number } = {}): Promise<number> {
@@ -64,21 +63,72 @@ export function pushLiveIncome(opts: { force?: boolean; onlyUser?: number } = {}
 }
 let chain: Promise<unknown> = Promise.resolve();
 
+//  **آخرُ ما أُرسل محفوظٌ في القاعدة** (التكملة ٢ — ملاحظةُ المالك ٢٠٢٦-١٢-٠٢ «يعطي إشعاراً دون أن تأتي أيّ دفعة»): كان في ذاكرة الخادم فيُمحى مع كلّ نشرٍ
+//  وإعادة تشغيل، فأوّلُ كتابةٍ بعدها — أيُّ كتابة — ترسل الأرقامَ نفسَها إشعاراً جديداً؛ ونسختان من الخادم ترسلان مرّتين. فصار صفّاً يُحجز بمقارنةٍ ذرّية.
+const LAST_KEY = "live_income_push_last";
+interface LastSent { sig: string; date: string; amounts: Record<string, number> }
+function parseLast(raw: unknown): LastSent | null {
+  try {
+    const o = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return o && typeof o.sig === "string" && typeof o.date === "string" && o.amounts && typeof o.amounts === "object" ? o : null;
+  } catch { return null; }
+}
+async function readLast(): Promise<{ raw: string | null; last: LastSent | null }> {
+  const r = await db.execute(sql`SELECT setting_value FROM system_settings WHERE setting_key = ${LAST_KEY}`);
+  const raw = (r.rows[0] as any)?.setting_value ?? null;
+  return { raw: raw == null ? null : String(raw), last: parseLast(raw) };
+}
+/** يحجز البصمةَ الجديدة إن لم يسبقه أحد إليها (نسخةٌ أخرى من الخادم) — وإلّا لا يُرسل. */
+async function claimLast(prevRaw: string | null, next: LastSent): Promise<boolean> {
+  const v = JSON.stringify(next);
+  const r = prevRaw == null
+    ? await db.execute(sql`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${LAST_KEY}, ${v}, NOW())
+        ON CONFLICT (setting_key) DO NOTHING RETURNING setting_key`)
+    : await db.execute(sql`UPDATE system_settings SET setting_value = ${v}, updated_at = NOW()
+        WHERE setting_key = ${LAST_KEY} AND setting_value = ${prevRaw} RETURNING setting_key`);
+  return r.rows.length > 0;
+}
+
+//  **الجهازُ الذي فاته الإشعارُ وحده يُعاد إليه** بعد دقيقةٍ ثمّ خمس — لا «مع الكتابة التالية» لكلّ الأجهزة: تلك كانت ترسل الأرقامَ نفسَها مع كلّ كتابةٍ
+//  في التطبيق ما دام جهازٌ واحد يتعثّر، فيرنّ الهاتفُ بلا دفعة. والإرسالُ الجديد يُلغي الإعادةَ المعلَّقة (يحمل الأحدث إلى الأجهزة كلِّها).
+const RETRY_DELAYS_MS = [60_000, 300_000];
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+function clearRetry() { if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } }
+function scheduleRetry(items: { userId: number; payload: PushPayload }[], subIds: number[], attempt: number) {
+  clearRetry();
+  if (!subIds.length || attempt >= RETRY_DELAYS_MS.length) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    chain = chain.then(async () => {
+      const r = await sendPushesDetailed(items, { onlySubIds: new Set(subIds) });
+      scheduleRetry(items, r.failedSubIds, attempt + 1);
+    }).catch(() => 0);
+  }, retryDelayForTest ?? RETRY_DELAYS_MS[attempt]);
+}
+let retryDelayForTest: number | null = null;
+
 async function pushOnce(opts: { force?: boolean; onlyUser?: number }): Promise<number> {
   try {
     const users = opts.onlyUser != null ? [opts.onlyUser] : await liveIncomeRecipients();
     if (!users.length) return 0;
     const snap = await computeLiveIncome();
     const sig = liveIncomeSignature(snap);
-    if (!opts.force && sig === lastSent) return 0;
-    const { title, body } = liveIncomePushText(snap, snap.asOf);
-    const { ok, failed } = await sendPushesDetailed(users.map((userId) => ({
-      userId, payload: { id: 0, title, body, url: "/", tag: LIVE_INCOME_PUSH_TAG, silent: true },
-    })));
-    //  **ولا يُختم ما لم يصل كلُّه** (المراجعةُ المستقلّة، ثمّ مراجعةُ Codex على #845): إرسالٌ فشل إلى جهازٍ واحد — ولو وصل غيرَه — يُعاد مع الكتابة
-    //  التالية بدل أن يبقى ذلك الهاتفُ على رقمٍ قديم حتى تتحرّك الأموالُ ثانيةً. والإعادةُ بالوسم نفسِه فلا تتراكم عند مَن وصله.
-    if (opts.onlyUser == null && ok > 0 && failed === 0) lastSent = sig;
-    return ok;
+    const { raw, last } = await readLast();
+    const amounts = Object.fromEntries(snap.branches.map((b) => [String(b.id), Math.round(Number(b.today) || 0)]));
+    let change: ReturnType<typeof liveIncomeChange> | null = null;
+    if (opts.onlyUser == null) {
+      if (!opts.force && last?.sig === sig) return 0;
+      change = liveIncomeChange(last, snap);
+      //  يومٌ جديد بلا وارد (الأصفارُ وحدها تغيّرت بتاريخها) — يُحفظ ولا يُرسل: لا إشعارَ بلا مال.
+      if (!opts.force && !change.length) { await claimLast(raw, { sig, date: snap.date, amounts }); return 0; }
+      if (!(await claimLast(raw, { sig, date: snap.date, amounts })) && !opts.force) return 0;
+      clearRetry();
+    }
+    const { title, body } = liveIncomePushText(snap, snap.asOf, change);
+    const items = users.map((userId) => ({ userId, payload: { id: 0, title, body, url: "/", tag: LIVE_INCOME_PUSH_TAG, alert: true } as PushPayload }));
+    const r = await sendPushesDetailed(items);
+    if (opts.onlyUser == null) scheduleRetry(items, r.failedSubIds, 0);
+    return r.ok;
   } catch (e) {
     console.error("[live-income] push failed:", e);
     return 0;
@@ -101,13 +151,16 @@ export function startLiveIncomePush(): void {
     if (timer) return;
     timer = setTimeout(() => { timer = null; void pushLiveIncome(); }, LIVE_INCOME_WINDOW_MS);
   });
-  //  **ومع أوّل اليوم** (المراجعةُ المستقلّة): بعد منتصف الليل بتوقيت بغداد (21:00:30 UTC) تُرسل أرقامُ اليوم الجديد (أصفاراً)، فلا يبقى على شاشة القفل
-  //  مجموعُ الأمس تحت «اليوم» حتى أوّل كتابةٍ في الصباح.
-  cron.schedule("30 0 21 * * *", () => { void pushLiveIncome({ force: true }); }, { timezone: "UTC" });
+  //  **لا إشعارَ عند منتصف الليل** (التكملة ٢): كان يرسل أصفارَ اليوم الجديد فيرنّ الهاتفُ بلا دفعة — وسطرُ «آخر تحديث» بتاريخه يقول إنّ الإشعارَ من الأمس،
+  //  وأوّلُ دفعةٍ في الصباح تبدّله.
 }
 
 /** للاختبار وحده. */
-export function resetLiveIncomeForTest(): void { lastSent = null; if (timer) { clearTimeout(timer); timer = null; } }
+export async function resetLiveIncomeForTest(): Promise<void> {
+  clearRetry(); if (timer) { clearTimeout(timer); timer = null; }
+  await db.execute(sql`DELETE FROM system_settings WHERE setting_key = ${LAST_KEY}`);
+}
+export function setLiveIncomeRetryDelayForTest(ms: number | null): void { retryDelayForTest = ms; }
 export async function flushLiveIncomeForTest(): Promise<void> {
   if (timer) { clearTimeout(timer); timer = null; await pushLiveIncome(); }
 }
