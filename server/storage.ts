@@ -2232,30 +2232,33 @@ export class DatabaseStorage implements IStorage {
         SELECT r.sessions_returned, COALESCE(p.date, r.decided_at) AS at, COALESCE(p.id, 0) AS pid FROM patient_refund_requests r
           LEFT JOIN payments p ON p.id = r.payment_id
          WHERE r.case_id = ${caseOf} AND r.status = 'approved' AND r.sessions_returned IS NOT NULL`)).rows as any[];
-      type Ev = { at: number; ord: number; id: number; n: number; cut: boolean };
+      type Ev = { at: number; ord: number; n: number; cut: boolean };
       const tOf = (d: unknown) => (d ? new Date(d as any).getTime() : 0);
-      const ev: Ev[] = [
-        ...gifts.filter((r) => physioPlanKeyForPayment(String(r.t ?? ""), 1) === giftKey)
-          .map((r) => ({ at: tOf(r.date), ord: Number(r.id), id: Number(r.id), n: Math.max(0, Number(r.n) || 0), cut: false })),
-        { at: tOf(before?.date), ord: Number(before?.id) || 0, id: -1, n: b!.n, cut: false },
-        ...cuts.map((r) => ({
-          at: tOf(r.at), ord: Number(r.pid) || Number.MAX_SAFE_INTEGER, id: 0, cut: true,
-          n: (Array.isArray(r.sessions_returned) ? r.sessions_returned : [])
-            .filter((e: any) => physioPlanKeyForPayment(String(e?.treatmentType ?? ""), 1) === giftKey)
-            .reduce((x: number, e: any) => x + Math.max(0, Math.floor(Number(e?.giftCut) || 0)), 0),
-        })).filter((e) => e.n > 0),
-      ].sort((x, y) => x.at - y.at || x.ord - y.ord);
-      if (ev.some((e) => e.cut)) {
-        const live: { id: number; n: number }[] = [];
+      const others: Ev[] = gifts.filter((r) => physioPlanKeyForPayment(String(r.t ?? ""), 1) === giftKey)
+        .map((r) => ({ at: tOf(r.date), ord: Number(r.id), n: Math.max(0, Number(r.n) || 0), cut: false }));
+      const cutEvs: Ev[] = cuts.map((r) => ({
+        at: tOf(r.at), ord: Number(r.pid) || Number.MAX_SAFE_INTEGER, cut: true,
+        n: (Array.isArray(r.sessions_returned) ? r.sessions_returned : [])
+          .filter((e: any) => physioPlanKeyForPayment(String(e?.treatmentType ?? ""), 1) === giftKey)
+          .reduce((x: number, e: any) => x + Math.max(0, Math.floor(Number(e?.giftCut) || 0)), 0),
+      })).filter((e) => e.n > 0);
+      //  **ما بقي من الهدايا كلِّها في الخطّة** إذا كان هذا الصفُّ بتاريخٍ وعدد: كلُّ إلغاءٍ يأكل ممّا قبله الأحدثَ أوّلاً. والفرقُ بين
+      //  حالَي الصفّ (قبل التعديل وبعده — العددُ **والتاريخ**، مراجعةُ Codex على #841) هو ما يتحرّك في الخطّة.
+      const liveTotal = (rowAt: number, rowN: number) => {
+        const ev = [...others, ...(rowN > 0 ? [{ at: rowAt, ord: Number(before?.id) || 0, n: rowN, cut: false }] : []), ...cutEvs]
+          .sort((x, y) => x.at - y.at || x.ord - y.ord);
+        const live: number[] = [];
         for (const e of ev) {
-          if (!e.cut) { live.push({ id: e.id, n: e.n }); continue; }
+          if (!e.cut) { live.push(e.n); continue; }
           let k = e.n;
-          for (let i = live.length - 1; i >= 0 && k > 0; i--) { const t = Math.min(k, live[i].n); live[i].n -= t; k -= t; }
+          for (let i = live.length - 1; i >= 0 && k > 0; i--) { const t = Math.min(k, live[i]); live[i] -= t; k -= t; }
         }
-        const L = live.find((x) => x.id === -1)?.n ?? b!.n;
-        const cutOnRow = b!.n - L;
-        //  ما في الخطّة من هذا الصفّ = عددُه ناقصاً ما ألغاه الاسترجاعُ منه.
-        giftDelta = (_bN, aN) => Math.max(0, aN - cutOnRow) - L;
+        return live.reduce((x, y) => x + y, 0);
+      };
+      if (cutEvs.length > 0) {
+        const bAt = tOf(before?.date);
+        const aAt = after?.date ? tOf(after.date) : bAt;
+        giftDelta = (bN, aN) => liveTotal(aAt, aN) - liveTotal(bAt, bN);
       }
     }
     const deltas = b && a && sameKey
