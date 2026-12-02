@@ -214,6 +214,7 @@
     "test:staff-inbox": "tsx server/staff_inbox.test.ts",
     "test:web-push": "tsx server/web_push.test.ts",
     "test:live-income-push": "tsx server/live_income_push.test.ts",
+    "test:live-physio-income": "tsx server/live_physio_income.test.ts",
     "test:whatsapp-off-on-create": "tsx server/whatsapp_off_on_create.test.ts",
     "test:patient-visible-fields": "tsx client/src/components/patient/patient_visible_fields.test.ts",
     "test:patient-card": "tsx server/patient_card.test.ts",

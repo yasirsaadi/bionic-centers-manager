@@ -104,14 +104,20 @@ function LockScreenToggle() {
   );
 }
 
-export function LiveRevenueBoard({ privacy }: { privacy?: { hidden: boolean; toggle: () => void } }) {
+/**
+ * `variant="physio"` (§4.hw — طلبُ المالك لسليم): **العلاجُ الطبيعيّ وحده** لمن أشعل له المالكُ «الوارد المباشر للعلاج الطبيعي» — ما قُبض اليوم على حالات
+ * العلاج الطبيعي في فروعه التي فيها علاجٌ طبيعيّ (`/api/dashboard/live-physio-revenue`)، بلا زرّ شاشة القفل (للمسؤول وحده).
+ */
+export function LiveRevenueBoard({ privacy, variant = "all" }: { privacy?: { hidden: boolean; toggle: () => void }; variant?: "all" | "physio" }) {
   const hidden = privacy?.hidden === true;
+  const physio = variant === "physio";
+  const endpoint = physio ? "/api/dashboard/live-physio-revenue" : "/api/dashboard/live-revenue";
   // Three seconds: fast enough that a payment lands while the patient is still
   // at the desk, cheap enough that it is one grouped SUM per tick.
   const { data, isError } = useQuery<LiveRevenue>({
-    queryKey: ["/api/dashboard/live-revenue"],
+    queryKey: [endpoint],
     queryFn: async () => {
-      const res = await fetch("/api/dashboard/live-revenue", { credentials: "include" });
+      const res = await fetch(endpoint, { credentials: "include" });
       if (!res.ok) throw new Error("forbidden");
       return res.json();
     },
@@ -122,9 +128,10 @@ export function LiveRevenueBoard({ privacy }: { privacy?: { hidden: boolean; tog
   });
 
   if (isError || !data) return null;
+  if (physio && data.branches.length === 0) return null;
 
   return (
-    <div className="space-y-3" data-testid="live-revenue-board">
+    <div className="space-y-3" data-testid={physio ? "live-physio-revenue-board" : "live-revenue-board"}>
       <div className="flex items-center gap-2 flex-wrap">
         <span className="relative flex h-2.5 w-2.5">
           <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
@@ -132,6 +139,7 @@ export function LiveRevenueBoard({ privacy }: { privacy?: { hidden: boolean; tog
         </span>
         <h3 className="font-bold text-lg text-slate-800 flex items-center gap-2">
           <Radio className="w-5 h-5 text-emerald-600" />
+          {physio && "العلاج الطبيعي — "}
           الوارد المباشر اليوم
         </h3>
         {privacy && (
@@ -143,9 +151,9 @@ export function LiveRevenueBoard({ privacy }: { privacy?: { hidden: boolean; tog
           </button>
         )}
         <span className="text-xs text-muted-foreground">
-          المبالغ المستلمة فعلياً — تتحدّث لحظياً
+          {physio ? "ما قُبض على حالات العلاج الطبيعي وحدها — يتحدّث لحظياً" : "المبالغ المستلمة فعلياً — تتحدّث لحظياً"}
         </span>
-        <span className="ms-auto"><LockScreenToggle /></span>
+        {!physio && <span className="ms-auto"><LockScreenToggle /></span>}
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -176,7 +184,7 @@ export function LiveRevenueBoard({ privacy }: { privacy?: { hidden: boolean; tog
               <Banknote className="w-5 h-5 text-emerald-700" />
             </div>
             <div>
-              <p className="text-sm text-emerald-900/70">مجموع كل الفروع اليوم</p>
+              <p className="text-sm text-emerald-900/70">{physio ? "مجموع العلاج الطبيعي اليوم" : "مجموع كل الفروع اليوم"}</p>
               <p className="text-xs text-emerald-900/50">{data.date}</p>
             </div>
           </div>

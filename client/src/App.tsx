@@ -164,6 +164,7 @@ function Router() {
     canViewPayments: boolean;
     canViewReports: boolean;
     canViewTodaySummary: boolean;
+    canViewLivePhysioIncome: boolean;
     canUseBionicAi: boolean;
   } | null>(null);
 
@@ -216,6 +217,7 @@ function Router() {
       canViewPayments: Boolean(raw.isAdmin) || Boolean(raw.permissions?.canViewPayments),
       canViewReports: Boolean(raw.isAdmin) || Boolean(raw.permissions?.canViewReports),
       canViewTodaySummary: Boolean(raw.isAdmin) || Boolean(raw.permissions?.canViewTodaySummary),
+      canViewLivePhysioIncome: !raw.isAdmin && Boolean(raw.permissions?.canViewLivePhysioIncome),
       canUseBionicAi: Boolean(raw.isAdmin) || Boolean(raw.permissions?.canUseBionicAi),
     };
     const prevPermSnapshot = prevPermSnapshotRef.current;
@@ -253,6 +255,10 @@ function Router() {
         || prevPermSnapshot.canViewPayments !== nextPermSnapshot.canViewPayments
         || prevPermSnapshot.isAdmin !== nextPermSnapshot.isAdmin) {
         queryClient.invalidateQueries({ queryKey: ["/api/reports/today-summary"] });
+      }
+      //  §4.hw — «الوارد المباشر للعلاج الطبيعي» تبدّل ⟵ يظهر أو يختفي في الحال.
+      if (prevPermSnapshot.canViewLivePhysioIncome !== nextPermSnapshot.canViewLivePhysioIncome) {
+        queryClient.invalidateQueries({ queryKey: ["/api/dashboard/live-physio-revenue"] });
       }
       //  §4.hf — «استخدام Bionic AI بلا اعتماد» تبدّل ⟵ حكمُ الزرّ في المسوّدة وبطاقة المعاينة يُعاد جلبُه.
       if (prevPermSnapshot.canUseBionicAi !== nextPermSnapshot.canUseBionicAi || prevPermSnapshot.isAdmin !== nextPermSnapshot.isAdmin) {

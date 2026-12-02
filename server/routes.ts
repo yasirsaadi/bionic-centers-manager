@@ -389,6 +389,8 @@ function buildStoredPermissions(systemUser: SystemUser) {
     canRequestPaymentCorrection: !isAdminRow && Boolean(systemUser.canRequestPaymentCorrection),
     //  «ملخص مرضى اليوم» (ترحيل ١٩٧، §4.gy) — مفتاحٌ مخزَّن يشعله المالكُ لموظّفٍ بعينه، لا يمنحه دور؛ والمسؤولُ بسلطته.
     canViewTodaySummary: isAdminRow || Boolean(systemUser.canViewTodaySummary),
+    //  «الوارد المباشر للعلاج الطبيعي» (ترحيل ٢١٨، §4.hw) — لغير المسؤول وحده (المسؤولُ يرى الوارد كلَّه).
+    canViewLivePhysioIncome: !isAdminRow && Boolean((systemUser as any).canViewLivePhysioIncome),
     //  «استخدام Bionic AI بلا اعتماد» (ترحيل ٢٠٤، §4.hf) — مفتاحٌ مخزَّن يشعله المالكُ لموظّفٍ بعينه، لا يمنحه دور؛ والمسؤولُ بسلطته.
     canUseBionicAi: isAdminRow || Boolean(systemUser.canUseBionicAi),
   };
@@ -1494,7 +1496,7 @@ export async function registerRoutes(
           userData.canApproveDiscount === true || userData.canApproveDiscount === "true";
       }
       // عَلَما العلاج الطبيعي (ترحيل ١٠٤) و«زيارات أقدم من ٣ أيام» (ترحيل ١٨٧) و«طلب سحب من القاصات» (ترحيل ١٨٩) — نفسُ التطبيع.
-      for (const k of ["canSupervisePhysio", "canDryNeedle", "canBackdateVisits", "canRequestReserveWithdrawal", "canRequestRefund", "canViewTodaySummary", "canUseBionicAi", "canRequestPaymentCorrection"] as const) {
+      for (const k of ["canSupervisePhysio", "canDryNeedle", "canBackdateVisits", "canRequestReserveWithdrawal", "canRequestRefund", "canViewTodaySummary", "canViewLivePhysioIncome", "canUseBionicAi", "canRequestPaymentCorrection"] as const) {
         if (userData[k] !== undefined) userData[k] = userData[k] === true || userData[k] === "true";
       }
       if (userData.medicalSpecialties !== undefined) {
@@ -1660,7 +1662,7 @@ export async function registerRoutes(
           userData.canApproveDiscount === true || userData.canApproveDiscount === "true";
       }
       // عَلَما العلاج الطبيعي (ترحيل ١٠٤) و«زيارات أقدم من ٣ أيام» (ترحيل ١٨٧) و«طلب سحب من القاصات» (ترحيل ١٨٩) — نفسُ التطبيع.
-      for (const k of ["canSupervisePhysio", "canDryNeedle", "canBackdateVisits", "canRequestReserveWithdrawal", "canRequestRefund", "canViewTodaySummary", "canUseBionicAi", "canRequestPaymentCorrection"] as const) {
+      for (const k of ["canSupervisePhysio", "canDryNeedle", "canBackdateVisits", "canRequestReserveWithdrawal", "canRequestRefund", "canViewTodaySummary", "canViewLivePhysioIncome", "canUseBionicAi", "canRequestPaymentCorrection"] as const) {
         if (userData[k] !== undefined) userData[k] = userData[k] === true || userData[k] === "true";
       }
       if (userData.medicalSpecialties !== undefined) {

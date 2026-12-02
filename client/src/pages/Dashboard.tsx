@@ -40,7 +40,7 @@ function DashboardContent() {
   const userBranchId = branchSession?.branchId;
   //  صفحةُ الإيرادات للمسؤول العام وحده (`AdminGate`) — فبطاقتاها لا تُضغطان لغيره (§4.bt).
   //  والتقاريرُ بصلاحيتها هي، كالشريط الجانبيّ والخادم (`canViewReports`).
-  const { canViewPayments, canViewReports } = usePermissions();
+  const { canViewPayments, canViewReports, canViewLivePhysioIncome } = usePermissions();
   const { t } = useTranslation();
   //  **عينُ الخصوصية** (طلبُ المالك ٢٠٢٦-١٠-١٠) — للمسؤول العام وحده: تُخفي كلَّ رقمٍ في اللوحة وأسماءَ آخر المرضى برموزٍ كما في البنوك.
   const privacy = useDashboardPrivacy(isAdmin ? branchSession?.userId : null);
@@ -168,6 +168,8 @@ function DashboardContent() {
       {/* The owner's live takings board — his screen alone (the endpoint
           refuses everyone else, this keeps it off their dashboard). */}
       {isAdmin && <LiveRevenueBoard privacy={privacy} />}
+      {/* §4.hw — والعلاجُ الطبيعيّ وحده لمن أشعل له المالكُ مفتاحَه (سليم). */}
+      {!isAdmin && canViewLivePhysioIncome && <LiveRevenueBoard variant="physio" />}
       <div className="flex flex-col gap-4">
         <div>
           <h2 className="text-2xl md:text-3xl font-display font-bold text-slate-800">{t.dashboard.overview}</h2>
