@@ -653,6 +653,15 @@ async function main() {
          sr.physioRefundErrors(280_000, [{ treatmentType: DEV, sessionCount: 10 }], [row(12, 18)], g12).some((e) => e.includes("قيمتها 350,000") && e.includes("مُهداة")),
          sr.physioRefundErrors(280_000, [{ treatmentType: DEV, sessionCount: 8 }], [row(12, 18)], g12)],
         [true, true, true, []]);
+      const ROB = "روبوت";
+      const mt = [{ treatmentType: DEV, bought: 10, done: 0, remaining: 10, pending: 0, available: 10, price: P35 },
+        { treatmentType: ROB, bought: 5, done: 5, remaining: 0, pending: 0, available: 0, price: 75_000, freeKnown: 5 }];
+      const gmt = sr.physioRefundGuide(350_000, mt);
+      const mtNoFree = mt.map((r) => ({ ...r, freeKnown: 0 }));
+      same("م١ب٢. **المُهدى لكلّ نوعٍ وحده** (مراجعةُ Codex على #838): عشرُ أجهزةٍ مدفوعة وخمسُ روبوتٍ مُهداة حضرها ⟵ «استهلك منها 5»؛ وبلا سطور «مجاني» لنوعين لا يُقال كم استُهلك من الهدية",
+        [sr.physioRefundErrors(400_000, [], mt, gmt).find((e) => e.startsWith("استهلك المريض")),
+         sr.physioRefundErrors(400_000, [], mtNoFree, sr.physioRefundGuide(350_000, mtNoFree)).find((e) => e.startsWith("استهلك المريض"))?.includes("علماً")],
+        ["استهلك المريض ما دفعه 350,000 لـ 10 جلسات، والبقية (5 جلسات) مهداة من قبل الدكتور ياسر لا تُسترجع، علماً أنه استهلك منها 5 جلسات", false]);
       same("م١ج. **الهديةُ تُلغى**: كلُّ ما بقي ⟵ ٨ + ١٠ مُهداة، وأربعٌ من ثمانٍ ⟵ يبقى أربعٌ مدفوعة وتُلغى العشر، والسطرُ يقولها",
         [sr.physioGiftCut([row(12, 18)], [{ treatmentType: DEV, sessionCount: 8 }], 0, g12),
          sr.physioGiftCut([row(12, 18)], [{ treatmentType: DEV, sessionCount: 4 }], 140_000, g12),
@@ -707,6 +716,13 @@ async function main() {
       same("م٤. **أربعٌ من ثمانٍ مدفوعة**: تبقى له الأربعُ المدفوعة وتُلغى العشرُ المُهداة",
         [jr.status, (await refundStore.physioSessionStateTx(db as any, J.id, J.cases.physiotherapy)).state[0]?.remaining, jr.body?.sessionsLine],
         [201, 4, `4 جلسات ${DEV} (وأُلغيت 10 مُهداة)`]);
+      await q(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date)
+               SELECT $1,$2,$3,$4, now() - (g || ' minute')::interval FROM generate_series(1, 4) g`, [J.id, BG, J.cases.physiotherapy, DEV]);
+      const jSt = (await refundStore.physioSessionStateTx(db as any, J.id, J.cases.physiotherapy)).state[0];
+      const jAsk = await ask(mgr, { patientId: J.id, caseId: J.cases.physiotherapy, amount: 35_000, reason: "stopped_treatment", detail: "بعد الإلغاء", sessionsReturned: [] });
+      same("م٤ب. **الهديةُ الملغاة لا تبقى هدية** (مراجعةُ Codex على #838): بعد إلغاء العشر وحضور الست عشرة لا يقال «560,000 لـ 6 جلسات والبقية 10 مهداة»",
+        [jSt?.bought, jSt?.done, jSt?.freeKnown, jAsk.status, String(jAsk.body?.error ?? "").includes("مهداة من قبل الدكتور ياسر")],
+        [16, 16, 0, 409, false]);
 
       const O = await pkg("قبل الأسعار", 12, "'2026-10-15 09:00:00'::timestamp");
       await q(`UPDATE payments SET amount = 500000 WHERE patient_id = $1 AND amount = 700000`, [O.id]);
