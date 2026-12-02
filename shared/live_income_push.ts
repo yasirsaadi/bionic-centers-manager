@@ -17,12 +17,26 @@ const money = (n: number) => formatNumber(Math.round(Number(n) || 0));
  * **رأسُ الإشعار المجموعُ، وتحته سطرٌ لكلّ فرع** بالترتيب الذي جاء به (ترتيبُ العرض الواحد)، والمبالغُ بأرقامٍ إنكليزية (§4.hg).
  * «الوارد المباشر · 2,315,000 د.ع» ثمّ «بغداد أطراف: 0» … «ذي قار: 2,315,000».
  */
-export function liveIncomePushText(s: LiveIncomeSnapshot, asOf?: Date | string | null): { title: string; body: string } {
+export function liveIncomePushText(s: LiveIncomeSnapshot, asOf?: Date | string | null, change?: readonly LiveIncomeChange[] | null): { title: string; body: string } {
   const lines = s.branches.map((b) => `${String(b.name ?? "").trim()}: ${money(b.today)}`);
   //  **ومتى** (المراجعةُ المستقلّة): إشعارُ المساء يبقى على شاشة القفل حتى الصباح — فسطرُ الوقت واليوم يقول إن كان قديماً.
   const at = asOf ? baghdadStamp(asOf) : null;
   if (at) lines.push(`آخر تحديث: ${at}`);
+  //  **ما الذي تغيّر** (ملاحظةُ المالك ٢٠٢٦-١٢-٠٢ «يوهمني أنّ دفعةً أتت»): الرأسُ يقول المبلغَ الذي دخل أو نقص وفرعَه، والمجموعُ أوّلُ سطور النصّ.
+  if (change && change.length) {
+    const title = change.slice(0, 3).map((c) => `${c.delta > 0 ? "+" : "−"}${money(Math.abs(c.delta))} د.ع · ${c.name}`).join(" · ");
+    const kind = change.every((c) => c.delta > 0) ? "وارد جديد" : change.every((c) => c.delta < 0) ? "تصحيح بالنقص" : "تغيّر الوارد";
+    return { title: `${kind}: ${title}`, body: [`الوارد المباشر اليوم: ${money(s.total)} د.ع`, ...lines].join("\n") };
+  }
   return { title: `الوارد المباشر اليوم · ${money(s.total)} د.ع`, body: lines.join("\n") };
+}
+
+export interface LiveIncomeChange { id: number; name: string; delta: number }
+/** **فرقُ كلّ فرعٍ عن آخر ما أُرسل في اليوم نفسِه** — وبلا سابقٍ في اليوم نفسِه فالفرقُ ما قُبض كلُّه (أوّلُ دفعةٍ في اليوم). */
+export function liveIncomeChange(prev: { date: string; amounts: Record<string, number> } | null, s: LiveIncomeSnapshot): LiveIncomeChange[] {
+  const base = prev && prev.date === s.date ? prev.amounts : {};
+  return s.branches.map((b) => ({ id: b.id, name: String(b.name ?? "").trim(), delta: Math.round(Number(b.today) || 0) - Math.round(Number(base[String(b.id)]) || 0) }))
+    .filter((c) => c.delta !== 0);
 }
 
 /** «1:12 م · 2026-12-02» بتوقيت بغداد (+٣ ثابتة)، بأرقامٍ إنكليزية. */

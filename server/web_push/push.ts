@@ -73,10 +73,13 @@ export async function sendPushes(items: { userId: number; payload: PushPayload }
  * مثلُ `sendPushes` ومعه **عددُ ما فشل فشلاً عابراً** (`failed` — خطأُ شبكةٍ أو خادمِ الدفع؛ لا الجهازُ الميّت ٤٠٤/٤١٠ فذاك محوٌ لا إعادة،
  * وتعثّرُ الدفعة كلِّها فشلٌ واحدٌ على الأقلّ) — لمن يعيد ما لم يصل (§4.hu).
  */
-export async function sendPushesDetailed(items: { userId: number; payload: PushPayload }[]): Promise<{ ok: number; failed: number }> {
-  if (!items.length) return { ok: 0, failed: 0 };
+export async function sendPushesDetailed(items: { userId: number; payload: PushPayload }[],
+  /** للإعادة: هذه الأجهزةُ وحدها (أرقامُ صفوف `staff_push_subscriptions`) — فمَن وصله الإشعارُ لا يُنبَّه ثانيةً. */
+  opts: { onlySubIds?: ReadonlySet<number> } = {}): Promise<{ ok: number; failed: number; failedSubIds: number[] }> {
+  if (!items.length) return { ok: 0, failed: 0, failedSubIds: [] };
   let ok = 0;
   let failed = 0;
+  const failedSubIds: number[] = [];
   try {
     const users = Array.from(new Set(items.map((i) => i.userId)));
     const subs = await db.execute(sql`
@@ -84,12 +87,13 @@ export async function sendPushesDetailed(items: { userId: number; payload: PushP
        WHERE user_id IN (${sql.join(users.map((u) => sql`${u}`), sql`, `)})`);
     const byUser = new Map<number, PushTarget[]>();
     for (const r of subs.rows as any[]) {
+      if (opts.onlySubIds && !opts.onlySubIds.has(Number(r.id))) continue;
       const list = byUser.get(Number(r.user_id)) ?? [];
       list.push({ id: Number(r.id), endpoint: String(r.endpoint), p256dh: String(r.p256dh), auth: String(r.auth) });
       byUser.set(Number(r.user_id), list);
     }
     const jobs: (() => Promise<void>)[] = [];
-    if (!byUser.size) return { ok: 0, failed: 0 };
+    if (!byUser.size) return { ok: 0, failed: 0, failedSubIds: [] };
     const vapid = await getVapidKeys();
     for (const it of items) {
       for (const t of byUser.get(it.userId) ?? []) {
@@ -106,6 +110,7 @@ export async function sendPushesDetailed(items: { userId: number; payload: PushP
               await db.execute(sql`DELETE FROM staff_push_subscriptions WHERE id = ${t.id}`).catch(() => undefined);
             } else {
               failed++;
+              failedSubIds.push(t.id);
               await db.execute(sql`
                 DELETE FROM staff_push_subscriptions WHERE id = ${t.id} AND failures + 1 >= ${MAX_FAILURES}`).catch(() => undefined);
               await db.execute(sql`UPDATE staff_push_subscriptions SET failures = failures + 1 WHERE id = ${t.id}`).catch(() => undefined);
@@ -123,7 +128,7 @@ export async function sendPushesDetailed(items: { userId: number; payload: PushP
     failed = Math.max(failed, 1);
     console.error("[web-push] batch failed");
   }
-  return { ok, failed };
+  return { ok, failed, failedSubIds };
 }
 
 // ══ الاشتراك — لصاحب الجلسة وحده ═══════════════════════════════════════════════════════════════════
