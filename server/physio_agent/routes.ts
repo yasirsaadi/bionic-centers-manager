@@ -159,7 +159,18 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
     try {
       const p = await plans.opusProposal(id);
       if (!p) return res.status(404).json({ error: "الخطّة غير موجودة" });
-      res.json(p);
+      //  واقعةُ ٣٢٩٠ — قيودُ المعاينة على المرشَّح الذي يُعتمد: القيودُ والبنودُ المخالفة وما لم يُتحقَّق منه وطريقُ تصحيحه.
+      res.json({ ...p, constraintCheck: await versions.proposalConstraintCheck(id) });
+    } catch (e) { fail(res, e); }
+  });
+  app.post("/api/physio/plans/:id/opus-proposal/constraint-fix", isAuthenticated, async (req: any, res) => {
+    if (!canApproveProtocols(sess(req))) return res.status(403).json({ error: "يصحّح الاقتراحَ المسؤولُ أو المشرفُ العام", code: "approver_only" });
+    const id = idOf(req.params.id);
+    if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      const r = await versions.correctProposalConstraints(id, req.body, actorOf(req));
+      if (!r.ok) return refusedRes(res, r);
+      res.json(r);
     } catch (e) { fail(res, e); }
   });
 

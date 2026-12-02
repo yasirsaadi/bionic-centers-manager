@@ -14,6 +14,7 @@ import { btlLineText, rescalePhaseRanges, type BtlLine, type GateProtocolDevice 
 import { btlModelById } from "./btl_devices";
 import { arCount, arDigits, normalizeSourceUrl, type AgentSource, type PlanMeasure, type SubmittedPlan } from "./physio_agent";
 import { normalizeDose, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
+import type { ConstraintReview } from "./physio_constraint_gate";
 
 export const SNAPSHOT_SCHEMA = 1;
 
@@ -30,6 +31,8 @@ export interface SnapExercise {
   exerciseId: number; nameAr: string; nameEn: string;
   sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
   doseNote: string | null; doseNoteEn: string | null; note: string | null; noteEn: string | null; card: SnapCard | null;
+  /** **تعليماتٌ معدَّلة تحلّ محلَّ تعليمات البطاقة** (واقعةُ ٣٢٩٠): يكتبها المعتمِد ليتوافق البندُ مع قيدٍ في المعاينة — وهي ما يُطبع ويُفحص. غائبةٌ في النسخ الأقدم. */
+  adaptedAr?: string | null;
 }
 export interface SnapPhase {
   position: number; nameAr: string; nameEn: string; sessionFrom: number | null; sessionTo: number | null;
@@ -73,6 +76,8 @@ export interface PlanSnapshot {
   sources: SnapSource[];
   removed: { deviceCode: string; reasonAr: string; by: "gate" | "model" | "approver"; code: string | null }[];
   basis: SnapBasis;
+  /** **مراجعةُ المعتمِد لبندٍ لم يُتحقَّق من توافقه مع قيد** (`shared/physio_constraint_gate.ts`) — ببصمة البند، فأيُّ تغييرٍ بعدها يُسقطها. غائبةٌ في النسخ الأقدم. */
+  constraintReviews?: ConstraintReview[];
 }
 
 export const EMPTY_PROTOCOL_TEXTS: SnapProtocolTexts = { goals: null, goalsEn: null, exercises: null, exercisesEn: null, contraindications: null,
@@ -144,7 +149,8 @@ export interface PlanEditDevice {
   deviceCode: string; use: "core" | "adjunct"; minutes: number | null; everyDays: number | null; times: number | null; noteAr: string | null;
   btlModelId: string | null; program: string | null; fallback: { key: string; value: number; source: string }[];
 }
-export interface PlanEditExercise { exerciseId: number; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null; doseNote: string | null }
+export interface PlanEditExercise { exerciseId: number; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null; doseNote: string | null;
+  /** اختياريّ: التعليماتُ المعدَّلة لقيدٍ في المعاينة (`null` يمحوها، وغيابُ المفتاح يُبقي ما في الأساس). */ adaptedAr?: string | null }
 export interface PlanEditPhase {
   position: number; nameAr: string; sessionFrom: number | null; sessionTo: number | null; goals: string | null; progressCriteria: string | null;
   education: string | null; notes: string | null; exercises: PlanEditExercise[];
@@ -158,6 +164,8 @@ export interface PlanEdit {
   measures: PlanMeasure[] | null;
   keepSourceUrls: string[];
   addSources: { title: string; url: string; org: string | null; year: number | null }[];
+  /** اختياريّ: بنودٌ راجعها المعتمِدُ الآن فوجدها متوافقةً مع قيود المعاينة — يحسب الخادمُ بصمتَها. */
+  constraintReviewTargets?: string[];
 }
 
 const EDIT_KEYS = ["totalSessions", "sessionsPerWeek", "sessionMinutes", "startingPhase", "devices", "phases", "exerciseReasons", "texts", "measures", "keepSourceUrls", "addSources"];
@@ -184,7 +192,9 @@ export function parsePlanEdit(raw: unknown): { ok: true; value: PlanEdit } | { o
   const int = (v: unknown, lo: number, hi: number): number | null | undefined => (v === null ? null : Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi ? v as number : undefined);
   const txt = (v: unknown, max: number): string | null | undefined => (v === null ? null : typeof v === "string" ? (v.trim() ? v.trim().slice(0, max) : null) : undefined);
   if (!isObj(raw)) return bad("جسمُ التعديل غيرُ صالح");
-  let e = keysOk(raw, EDIT_KEYS, "التعديل"); if (e) return bad(e);
+  let e = keysOk(Object.fromEntries(Object.entries(raw).filter(([k]) => k !== "constraintReviewTargets")), EDIT_KEYS, "التعديل"); if (e) return bad(e);
+  if ("constraintReviewTargets" in raw && (!Array.isArray(raw.constraintReviewTargets) || raw.constraintReviewTargets.length > 200
+    || raw.constraintReviewTargets.some((t) => typeof t !== "string" || t.length > 120))) return bad("البنودُ المراجَعة غيرُ صالحة");
   const totalSessions = int(raw.totalSessions, 1, 300), sessionsPerWeek = int(raw.sessionsPerWeek, 1, 14), sessionMinutes = int(raw.sessionMinutes, 5, 240);
   if (totalSessions === undefined || sessionsPerWeek === undefined || sessionMinutes === undefined) return bad("الجرعة: العددُ 1–300، وجلساتُ الأسبوع 1–14، والدقائقُ 5–240");
   const startingPhase = int(raw.startingPhase, 1, 100);
@@ -228,13 +238,15 @@ export function parsePlanEdit(raw: unknown): { ok: true; value: PlanEdit } | { o
     const exercises: PlanEditExercise[] = [];
     for (const x of p.exercises) {
       if (!isObj(x)) return bad("تمرينٌ غيرُ صالح");
-      e = keysOk(x, EXERCISE_KEYS, "التمرين"); if (e) return bad(e);
+      e = keysOk(Object.fromEntries(Object.entries(x).filter(([k]) => k !== "adaptedAr")), EXERCISE_KEYS, "التمرين"); if (e) return bad(e);
+      const adaptedAr = "adaptedAr" in x ? txt(x.adaptedAr, DEVICE_TEXT_MAX) : undefined;
+      if ("adaptedAr" in x && adaptedAr === undefined) return bad("التعليماتُ المعدَّلة نصٌّ");
       const exerciseId = int(x.exerciseId, 1, 2 ** 31 - 1);
       const sets = int(x.sets, -1000, 1000), reps = int(x.reps, -1000, 1000), holdSeconds = int(x.holdSeconds, -10000, 10000), restSeconds = int(x.restSeconds, -10000, 10000);
       const doseNote = txt(x.doseNote, DEVICE_TEXT_MAX);
       if (!exerciseId || sets === undefined || reps === undefined || holdSeconds === undefined || restSeconds === undefined || doseNote === undefined) return bad("أرقامُ التمرين غيرُ صالحة");
       if (exercises.some((y) => y.exerciseId === exerciseId)) return bad("تمرينٌ مكرّر في مرحلةٍ واحدة");
-      exercises.push({ exerciseId, sets, reps, holdSeconds, restSeconds, doseNote });
+      exercises.push({ exerciseId, sets, reps, holdSeconds, restSeconds, doseNote, ...("adaptedAr" in x ? { adaptedAr: adaptedAr ?? null } : {}) });
     }
     phases.push({ position, nameAr, sessionFrom, sessionTo, goals, progressCriteria, education, notes, exercises });
   }
@@ -277,7 +289,8 @@ export function parsePlanEdit(raw: unknown): { ok: true; value: PlanEdit } | { o
     addSources.push({ title: s.title.trim().slice(0, 1000), url: s.url.trim().slice(0, 1000), org: (s.org as string | null)?.trim().slice(0, 300) || null, year });
   }
   return { ok: true, value: { totalSessions, sessionsPerWeek, sessionMinutes, startingPhase, devices, phases, exerciseReasons, texts: texts as PlanEdit["texts"], measures,
-    keepSourceUrls: (raw.keepSourceUrls as string[]).slice(0, 100), addSources } };
+    keepSourceUrls: (raw.keepSourceUrls as string[]).slice(0, 100), addSources,
+    ...("constraintReviewTargets" in raw ? { constraintReviewTargets: Array.from(new Set(raw.constraintReviewTargets as string[])) } : {}) } };
 }
 
 /** **جسمُ التعديل من اللقطة** — لتملأ الشاشةُ نموذجَها، ولتصحيحات البوّابات المقترحة («طبّق تصحيحات البوّابات»). */
@@ -366,7 +379,9 @@ export function applyPlanEdit(base: PlanSnapshot, e: PlanEdit, x: SnapLookups): 
         const card = x.cards.get(ex.exerciseId);
         return { exerciseId: ex.exerciseId, nameAr: bx?.nameAr ?? card?.nameAr ?? `#${ex.exerciseId}`, nameEn: bx?.nameEn ?? card?.nameEn ?? `#${ex.exerciseId}`,
           sets: ex.sets, reps: ex.reps, holdSeconds: ex.holdSeconds, restSeconds: ex.restSeconds, doseNote: bx ? storedOr(bx.doseNote, ex.doseNote) : ex.doseNote,
-          doseNoteEn: bx && sameStored(bx.doseNote, ex.doseNote) ? bx.doseNoteEn : null, note: bx?.note ?? null, noteEn: bx?.noteEn ?? null, card: bx?.card ?? card?.card ?? null };
+          doseNoteEn: bx && sameStored(bx.doseNote, ex.doseNote) ? bx.doseNoteEn : null, note: bx?.note ?? null, noteEn: bx?.noteEn ?? null, card: bx?.card ?? card?.card ?? null,
+          //  التعليماتُ المعدَّلة تتبع البندَ نفسَه في المرحلة نفسِها، أو ما كتبه المعتمِدُ الآن.
+          ...((ex.adaptedAr !== undefined ? ex.adaptedAr : bx?.adaptedAr) ? { adaptedAr: (ex.adaptedAr !== undefined ? ex.adaptedAr : bx?.adaptedAr) ?? null } : {}) };
       }),
     };
   });

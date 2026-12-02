@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Plus, Trash2, ShieldAlert, Save, Search, Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -289,6 +290,23 @@ export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessi
             <div className="rounded-md border border-red-300 bg-red-50 p-2 space-y-1.5" data-testid="opus-edit-blocking">
               <div className="text-sm font-bold text-red-900">ما يمنع الحفظ ({ar(r.blocking.length)})</div>
               <GateLogList entries={r.blocking as GateLogEntry[]} devName={deviceName} exName={(id) => (id === null ? "—" : exName(id))} />
+              {/* §4.hx — بندٌ «لم يُتحقَّق من توافقه» مع قيود المعاينة: يراجعه المعتمِد هنا (والمخالفةُ تُزال أو تُعدَّل، لا تُراجَع). */}
+              {(r.blocking as GateLogEntry[]).filter((b) => b.code === "exam_constraint_unverified" && b.target).map((b) => {
+                const t = b.target!;
+                const on = (draft?.constraintReviewTargets ?? []).includes(t);
+                return (
+                  <label key={t} className="flex items-start gap-2 text-sm cursor-pointer" data-testid={`opus-edit-review-${t}`}>
+                    <Checkbox checked={on} className="mt-0.5" onCheckedChange={(v) => {
+                      if (!draft) return;
+                      const cur = new Set(draft.constraintReviewTargets ?? []);
+                      if (v) cur.add(t); else cur.delete(t);
+                      const next = { ...draft, constraintReviewTargets: Array.from(cur) };
+                      setDraft(next); runPreview.mutate(next);
+                    }} />
+                    <span>راجعتُه: متوافقٌ مع قيود المعاينة</span>
+                  </label>
+                );
+              })}
               {r.suggestedEdit && (
                 <Button size="sm" variant="outline" className="gap-1 border-red-300 text-red-800" data-testid="button-opus-edit-apply-fixes"
                   onClick={() => { setDraft(r.suggestedEdit); runPreview.mutate(r.suggestedEdit!); }}>

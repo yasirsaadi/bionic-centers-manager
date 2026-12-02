@@ -164,7 +164,8 @@ export default function PhysioPlanSheetPrint() {
       for (const x of p.exercises) out.push({ key: `ex-${p.position}-${x.exerciseId}`, node: full ? (() => {
         //  **صفٌّ واحد مقروء**: صورةٌ صغيرة، والاسمُ وسطران من الخطوات، والجرعةُ بارزة، و«توقّف إذا»، ومربّعُ التنفيذ.
         const img = ((x.card?.images ?? []) as any[]).find((i) => i?.url);
-        const steps = lines(x.card?.steps).slice(0, 2);
+        //  واقعةُ ٣٢٩٠ — التعليماتُ المعدَّلة لقيدٍ في المعاينة تحلّ محلَّ خطوات البطاقة.
+        const steps = lines((x as any).adaptedAr || x.card?.steps).slice(0, 2);
         return (
           <div className="ps-exrow" data-testid={`ps-ex-${p.position}-${x.exerciseId}`}>
             <span className="ps-thumb">{img ? <img src={img.url} alt={x.nameAr} /> : null}</span>
@@ -178,7 +179,7 @@ export default function PhysioPlanSheetPrint() {
         );
       })() : (
         <div className={grid} data-testid={`ps-ex-${p.position}-${x.exerciseId}`}>
-          <span><b>{x.nameAr}</b>{full && x.card?.steps ? <span className="ps-small ps-blk">{lines(x.card.steps).slice(0, 4).join(" · ")}</span> : null}{x.note ? <span className="ps-small ps-blk">{x.note}</span> : null}</span>
+          <span><b>{x.nameAr}</b>{full && ((x as any).adaptedAr || x.card?.steps) ? <span className="ps-small ps-blk">{lines((x as any).adaptedAr || x.card?.steps).slice(0, 4).join(" · ")}</span> : null}{x.note ? <span className="ps-small ps-blk">{x.note}</span> : null}</span>
           <span>{doseOf(x)}</span>
           {full && <span className="ps-small ps-red">{x.card?.stopIf ?? "—"}</span>}
           {full && <span className="ps-cb"><span className="ps-box" /></span>}

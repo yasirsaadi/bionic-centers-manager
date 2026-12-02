@@ -1,6 +1,7 @@
 // **ما يراه Opus — وما لا يراه أبداً** (§4.ha، الفقرة ٣.٤). يُبنى من القاعدة لكلّ تشغيل: المعاينةُ بنصّها الإنكليزيّ، والعمرُ والجنس والوزن،
 // والتواريخُ صريحة، والموانعُ الحتمية **مسبقاً**، وملاحظاتُ المعتمِدين كلُّها، وتاريخُ المريض، وفهرسُ المكتبة، وأجهزةُ الفرع، وكتالوجُ BTL.
 // **ولا اسمَ ولا هاتفَ ولا رمزَ ملفٍّ ولا عنوانَ ولا محافظةَ ولا اسمَ موظّف** — وما كتبه الموظّفون نصّاً حرّاً يُنقّى قبل أن يدخل.
+import { examConstraintsOfRow } from "./constraints";
 import { sameJsonMeaning } from "@shared/digits";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
@@ -358,6 +359,9 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
       forbiddenDevices: forbidden.map((f) => ({ deviceCode: f.deviceCode, deviceNameEn: devs.find((d) => d.code === f.deviceCode)?.name_en ?? f.deviceCode,
         reasonAr: f.reasonAr, source: f.source })),
       approverConstraints: constraints,
+      //  واقعةُ ٣٢٩٠ — **قيودُ الحركة والتحميل الصريحة**: بندٌ يخالفها (نصُّ البطاقة أو جرعتُها أو البرنامجُ المنزليّ) لا يُعتمد — بوّابةٌ حتمية لا يرفعها إقرار.
+      explicitMovementRestrictions: examConstraintsOfRow(exam, job.qa).map((c) => ({ key: c.key, source: c.source,
+        rule: "Every exercise text (start position, steps, cues, easier/harder variants, equipment, dose note), the home program and phase education must NOT require this. Replace or remove any card that does (e.g. hand assisting / reaching the foot under a no-bending restriction)." })),
     },
     history,
     //  الأجوبةُ نصٌّ كتبه موظّفٌ — تُنقّى كغيرها، **ولا اسمَ لمن أجاب**.

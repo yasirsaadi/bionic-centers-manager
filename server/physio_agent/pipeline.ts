@@ -1,6 +1,7 @@
 // **تشغيلُ وظيفةٍ واحدة** (§4.ha الفقرة ٣.٥): يقرأ ⟵ يكتب (ويبحث) ⟵ البوّابات ⟵ المراجعُ المستقلّ ⟵ (خارج المكتبة: المدقّقُ المستقلّ) ⟵ يحفظ.
 // الكاتبُ يُصلح جولتين بعد المراجع؛ وبعدها تبقى الملاحظاتُ «لم تُحلّ»: الحرجةُ تُفشل الوظيفة، والكبيرةُ يُقرّ بها المعتمِد، والصغيرةُ للعلم.
 // ونقاطُ استئناف: بعد قبول الكاتب (والمراجع)، وقبل المدقّق، وقبل الحفظ — فإعادةُ النشر لا تُعيد الكاتب إن تجاوزه.
+import { constraintCards, constraintGateEntries, examConstraintsOfRow, verdictOf } from "./constraints";
 import { jobAuthBlocker } from "../physio_ai_access/auth";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
@@ -165,6 +166,20 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
       subject: job.draftId ? ctxA.exam : null });
     //  «أعِده إلى Opus»: الممنوعُ اتّحادُ كلّ ما منعه المعتمِدون (D10).
     const res = applyPlanGates(plan, rev ? { ...g, forbidden: rev.forbidden.map((f) => ({ deviceCode: f.deviceCode, reasonAr: f.reasonAr, source: f.source })) } : g);
+    //  واقعةُ ٣٢٩٠ — **بندٌ يخالف قيداً صريحاً في المعاينة** (الانحناءُ والالتواءُ والرفعُ والتحمّل): في الجولات يُعاد إلى الكاتب ليستبدله، وفي الأخيرة
+    //  يبقى الاقتراحُ للمراجعة والتصحيح ويُكتب في سجلّه — والاعتمادُ يُحجب حتى يُصحَّح (`applyEditGates`)، لا بإقرار.
+    {
+      const constraints = examConstraintsOfRow(ctxA.exam, job.qa);
+      if (constraints.length) {
+        const snap = await snapshotFromGatedTx(db, res.plan, { patientId: job.patientId, branchId: job.branchId, exam: ctxA.exam, forbidden: [] });
+        const ids = snap.phases.flatMap((p) => p.exercises.map((x) => x.exerciseId));
+        const entries = constraintGateEntries(verdictOf(snap, constraints, await constraintCards(db, ids)), { violationsOnly: true });
+        if (entries.length) {
+          if (!final) { res.blocking.push(...entries); res.log.push(...entries); }
+          else res.log.push(...entries.map((e) => ({ ...e, kind: "warning" as const, reasonAr: `يمنع الاعتمادَ حتى يُصحَّح: ${e.reasonAr}` })));
+        }
+      }
+    }
     if (rev && rev.previousSnapshot) {
       const now = await snapshotFromGatedTx(db, res.plan, { patientId: job.patientId, branchId: job.branchId, exam: ctxA.exam, forbidden: rev.forbidden });
       return { ...res, diff: redactDeep(diffSnapshots(rev.previousSnapshot, now, res.log, "writer"), ctxA.ids) };

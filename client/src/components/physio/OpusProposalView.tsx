@@ -21,6 +21,7 @@ import { GATE_REASONS, type BuiltDevice, type GateKind, type GateLogEntry } from
 import { ar, arText, opusGet, opusPost, opusProposalKey, OPUS_PLANS_KEY, type OpusProposal } from "@/lib/opus_agent";
 import { CancelRevisionButton, ReturnToOpusDialog, RevisionStages, revisionOutcome, TONE } from "@/components/physio/OpusAmend";
 import { PlanDiffView, when } from "@/components/physio/OpusVersions";
+import { OpusConstraintPanel, constraintsBlockApproval, type ConstraintCheck } from "@/components/physio/OpusConstraintPanel";
 
 const SEVERITY_AR: Record<string, string> = { critical: "حرجة", major: "كبيرة", minor: "صغيرة" };
 const KIND_AR: Record<GateKind, { t: string; c: string }> = {
@@ -106,9 +107,13 @@ export function OpusProposalView({ planId }: { planId: number }) {
   const devName = (code: string) => p.deviceNames[code]?.nameAr ?? code;
   const exName = (id: number | null) => (id === null ? "—" : p.exerciseNames[id]?.nameAr ?? `تمرين رقم ${ar(id)}`);
   const fetched = new Set(p.fetchedUrls.map(normalizeSourceUrl));
-  const missingAcks = p.majorsToAcknowledge.filter((id) => !acks.has(id));
+  //  واقعةُ ٣٢٩٠ — ملاحظةٌ عن قيدٍ طبّيّ لا يرفعها الإقرارُ وحده (تُحلّ في «قيود المعاينة»)، وبندٌ يخالف القيدَ أو لم يُراجَع يمنع «اعتماد».
+  const constraintCheck = ((p as any).constraintCheck ?? null) as ConstraintCheck | null;
+  //  والإقرارُ مطلوبٌ للملاحظات كلِّها — والتي عن قيدٍ لا يكفيها، فيُشترط معه تصحيحُها في «قيود المعاينة».
+  const ackable = p.majorsToAcknowledge;
+  const missingAcks = ackable.filter((id) => !acks.has(id));
   const revising = p.activeRevision ?? null;
-  const canApprove = !p.examStale && missingAcks.length === 0 && Boolean(f) && !revising;
+  const canApprove = !p.examStale && missingAcks.length === 0 && Boolean(f) && !revising && !constraintsBlockApproval(constraintCheck);
   //  «أعِده إلى Opus» يُتاح لخطّةٍ طازجة (أو قدُمت بممنوعٍ الآن وحده) وما من إعادةٍ جارية — والخادمُ يحكم.
   const canReturn = !revising && (!p.examStale || p.staleReason === "forbidden_now");
   const rounds = p.returnRounds ?? [];
@@ -308,10 +313,15 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </div>
       )}
 
-      {p.majorsToAcknowledge.length > 0 && (
+      {constraintCheck && (
+        <OpusConstraintPanel planId={planId} check={constraintCheck} agentJobId={p.agentJobId ?? null} proposalHash={p.proposalHash ?? null}
+          onChanged={() => refresh(p.plan.patientId)} />
+      )}
+
+      {ackable.length > 0 && (
         <div className="rounded-md border border-amber-300 bg-amber-50 p-2 space-y-1.5" data-testid="opus-proposal-acks">
           <div className="text-sm font-bold text-amber-950">ملاحظاتٌ كبيرة لم تُحلّ — أقرّ بكلٍّ منها قبل الاعتماد</div>
-          {p.majorsToAcknowledge.map((id) => {
+          {ackable.map((id) => {
             const i = issuesById.get(id);
             return (
               <label key={id} className="flex items-start gap-2 text-sm cursor-pointer">
@@ -406,6 +416,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
           </>
         )}
         {!canApprove && !p.examStale && !revising && missingAcks.length > 0 && <span className="text-xs text-amber-900">أقرّ بالملاحظات الكبيرة أعلاه أوّلاً.</span>}
+        {!p.examStale && !revising && constraintsBlockApproval(constraintCheck) && <span className="text-xs text-red-800" data-testid="opus-approve-constraint-blocked">لا يُعتمد: بندٌ يخالف قيداً في المعاينة أو لم يُراجَع — صحّحه في «قيود المعاينة» أعلاه.</span>}
       </div>
       <ReturnToOpusDialog planId={planId} patientId={p.plan.patientId} open={returnOpen} onClose={() => setReturnOpen(false)} />
     </Card>
