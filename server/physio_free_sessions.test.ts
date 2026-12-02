@@ -2017,6 +2017,157 @@ async function state(pid: number) {
         "سس٥. وحذفُها بعده لا يُنشئ خطةً ولا يطرح من شيء", `${del.status} ${JSON.stringify(t2?.p)}`);
     }
 
+    // ═══════════════════════════════════════════════════════════════════
+    console.log("\n── عع. «منها مهداة»: العددُ الكلّيّ ثمّ كم منه هدية (§4.ht) ──");
+    // ═══════════════════════════════════════════════════════════════════
+    {
+      const ge = await import("../shared/physio_gift_entry");
+      const rs = await import("./patient_refunds/store");
+      const sr = await import("../shared/patient_refunds");
+      const split = ge.expandPhysioGiftRows([{ treatmentType: "روبوت", sessionCount: 14, giftCount: 4 }], (r) => r);
+      check(JSON.stringify(split) === JSON.stringify([
+        { treatmentType: "روبوت", sessionCount: 10, isFree: false }, { treatmentType: "روبوت", sessionCount: 4, isFree: true }]),
+        "عع١. ١٤ منها ٤ ⟵ سطران: ١٠ مدفوعة و٤ هدية", JSON.stringify(split));
+      const allGift = ge.expandPhysioGiftRows([{ treatmentType: "روبوت", sessionCount: 4, giftCount: 4 }], (r) => r);
+      const noGift = ge.expandPhysioGiftRows([{ treatmentType: "روبوت", sessionCount: 5 }], (r) => r);
+      check(allGift.length === 1 && allGift[0].isFree === true && noGift.length === 1 && noGift[0].isFree === false && noGift[0].sessionCount === 5,
+        "عع٢. كلُّه هدية ⟵ سطرٌ مهدى وحده، وبلا هدية ⟵ السطرُ كما هو", JSON.stringify([allGift, noGift]));
+      check(ge.physioGiftError({ treatmentType: "روبوت", sessionCount: 14, giftCount: 20 }) === "المهداة (20) أكثر من العدد الكلّي (14) — صحّحها"
+        && ge.physioGiftRowsBlocked([{ treatmentType: "روبوت", sessionCount: 14, giftCount: 20 }])
+        && !ge.physioGiftRowsBlocked([{ treatmentType: "روبوت", sessionCount: 14, giftCount: 14 }]),
+        "عع٣. المهداة أكثر من الكلّيّ تمنع، وتساويه تمرّ");
+      const sum = ge.physioGiftSummary({ treatmentType: "أجهزة علاج طبيعي", sessionCount: 14, giftCount: 4 }, 35_000);
+      check(sum?.paid === "للمريض 10 جلسات مدفوعة × 35,000 = 350,000" && sum?.gift === "و4 جلسات هدية من الدكتور ياسر — بلا مبلغ، ولا تُسترجع"
+        && ge.physioGiftSummary({ treatmentType: "روبوت", sessionCount: 14 }) === null
+        && !ge.physioGiftAllowed("استشارة طبية") && ge.physioPaidCount({ treatmentType: "استشارة طبية", sessionCount: 0, giftCount: 3 }) === 0
+        && !ge.physioGiftAllowed("أطراف صناعية") && !ge.physioGiftAllowed("مساند طبية")
+        && !ge.physioGiftRowsBlocked([{ treatmentType: "أطراف صناعية", sessionCount: 0, giftCount: 4 }]),
+        "عع٤. سطرُ المالك تحت الخانتين، ولا هدية في الاستشارة ولا الأطراف والمساند (وهديةٌ باقيةٌ فيها لا تمنع الحفظ)", JSON.stringify(sum));
+
+      //  **«إضافة خدمة جديدة»** — حمولةُ النافذة بعد التقسيم.
+      const nsBody = (tok: string, extra: any = {}) => ({
+        serviceType: "additional_therapy", serviceCost: String(10 * R), initialPayment: 10 * R, submissionToken: tok,
+        treatmentEntries: [{ treatmentType: "روبوت", sessionCount: 10, cost: 10 * R }, { treatmentType: "روبوت", sessionCount: 4, cost: 0, isFree: true }],
+        paymentTreatmentType: "روبوت", sessionCount: 14, ...extra,
+      });
+      const rowsOf = async (pid: number) => (await q(
+        `SELECT amount::int a, session_count n, is_free_sessions f, plan_credited c FROM payments WHERE patient_id=$1 ORDER BY id`, [pid])).rows;
+
+      const np = await mk("هدية-خدمة-بلا-خطة", false);
+      const n1 = await http("POST", `/api/patients/${np}/new-service`, S, nsBody(`gift-ns-${np}`));
+      const ns = await state(np);
+      const nr = await rowsOf(np);
+      check(n1.status === 200 && ns.sessions === 14 && ns.cost === 10 * R && ns.paid === 10 * R
+        && nr.length === 2 && nr[0].a === 10 * R && nr[0].n === 10 && nr[0].f === false && nr[1].a === 0 && nr[1].n === 4 && nr[1].f === true,
+        "عع٥. **خدمة جديدة بلا خطّة**: العدّادُ ١٤، والكلفةُ والمقبوضُ للعشر، وصفُّ الهدية ٠ × ٤ «مجاني»", `${n1.status} ${JSON.stringify([ns, nr])}`);
+
+      const pp = await mk("هدية-خدمة-بخطة", true);
+      const n2 = await http("POST", `/api/patients/${pp}/new-service`, S, nsBody(`gift-ns-${pp}`));
+      const ps = await state(pp);
+      const pr = await rowsOf(pp);
+      check(n2.status === 200 && ps.sessions === 24 && ps.src === "plan" && pr.filter((x: any) => x.f === true).length === 1
+        && pr.every((x: any) => x.c === true),
+        "عع٦. **وصاحبُ الخطّة**: ١٠ ⟵ ٢٤ (الأربعَ عشرة كلُّها)، والصفّان موسومان في الخطّة", `${n2.status} ${JSON.stringify([ps, pr])}`);
+
+      const dp = await mk("هدية-خدمة-بخصم", false);
+      const n3 = await http("POST", `/api/patients/${dp}/new-service`, S,
+        nsBody(`gift-ns-d-${dp}`, { serviceCost: String(9 * R), initialPayment: 9 * R, discount: { finalPrice: 9 * R, reason: "negotiation" } }));
+      const ds = await state(dp);
+      const dr = await rowsOf(dp);
+      check(n3.status === 201 && ds.sessions === 14 && ds.cost === 9 * R && dr.length === 2
+        && dr[0].a === 9 * R && dr[0].f === false && dr[1].a === 0 && dr[1].n === 4 && dr[1].f === true,
+        "عع٧. **ومع خصمٍ على المدفوع**: الهديةُ تبقى هدية (لا تأخذ من المال شيئاً)", `${n3.status} ${JSON.stringify([n3.body, ds, dr])}`);
+
+      //  **«الكلفة والجلسات»** — السطرُ المهدى يدخل الخطّة **وصفّاً يُعرف**.
+      const cp = await mk("هدية-تسعير", false);
+      const c1 = await http("POST", `/api/patients/${cp}/price-physio`, S,
+        { entries: [{ treatmentType: "روبوت", sessionCount: 10 }, { treatmentType: "روبوت", sessionCount: 4, isFree: true }] });
+      const cs = await state(cp);
+      const cr = await rowsOf(cp);
+      check(c1.status === 200 && cs.sessions === 14 && cs.src === "plan" && cs.cost === 10 * R && cs.paid === 0
+        && cr.length === 1 && cr[0].a === 0 && cr[0].n === 4 && cr[0].f === true && cr[0].c === true,
+        "عع٨. **الكلفة والجلسات**: الخطّةُ ١٤ والكلفةُ للعشر، وصفُّ هديةٍ ٠ × ٤ موسومٌ في الخطّة (فلا يُضاف ثانية)", `${c1.status} ${JSON.stringify([cs, cr])}`);
+      const cDel = await http("DELETE", `/api/payments/${(await q(`SELECT id FROM payments WHERE patient_id=$1`, [cp])).rows[0].id}`, S, { reason: "تجربة" });
+      const cs2 = await state(cp);
+      check(cDel.status < 300 && cs2.sessions === 10,
+        "عع٩. **وحذفُ صفّ الهدية يُنقص الخطّة** ١٤ ⟵ ١٠ — الصفُّ والخطّةُ واحد", `${cDel.status} ${JSON.stringify(cs2)}`);
+
+      const cd = await mk("هدية-تسعير-بخصم", false);
+      const d1 = await http("POST", `/api/patients/${cd}/price-physio`, S, {
+        entries: [{ treatmentType: "روبوت", sessionCount: 10 }, { treatmentType: "روبوت", sessionCount: 4, isFree: true }],
+        discount: { finalPrice: 9 * R, reason: "negotiation" },
+      });
+      const cds = await state(cd);
+      const cdr = await rowsOf(cd);
+      check(d1.status === 200 && cds.sessions === 14 && cds.cost === 9 * R && cdr.length === 1 && cdr[0].n === 4 && cdr[0].f === true,
+        "عع٩ب. **والكلفة والجلسات بخصمٍ**: الخصمُ على المدفوع، والهديةُ صفٌّ يُعرف", `${d1.status} ${JSON.stringify([d1.body, cds, cdr])}`);
+
+      //  **حذفُ صفّ هديةٍ ألغاها استرجاعٌ لا يطرحها ثانية** (المراجعةُ المستقلّة): ١٤ منها ٤ ⟵ استرجاعٌ معتمَد أرجع ٤ وألغى الأربع
+      //  (الخطّةُ ٦ كما يكتبها `returnFromPlanTx`) ⟵ حذفُ صفّ الهدية يُبقيها ٦ (كان يُنزلها إلى ٢ فيذهب بجلساتٍ مدفوعة).
+      const rp = await mk("هدية-ثم-استرجاع-ثم-حذف", false);
+      await http("POST", `/api/patients/${rp}/price-physio`, S,
+        { entries: [{ treatmentType: "روبوت", sessionCount: 10 }, { treatmentType: "روبوت", sessionCount: 4, isFree: true }] });
+      const rpCase = (await q(`SELECT id FROM patient_cases WHERE patient_id=$1 AND case_type='physiotherapy'`, [rp])).rows[0].id;
+      await q(`INSERT INTO patient_refund_requests (patient_id, case_id, case_type, branch_id, amount, reason, detail, status, sessions_returned)
+               VALUES ($1,$2,'physiotherapy',$3,$4,'stopped_treatment','تجربة','approved',$5::jsonb)`,
+        [rp, rpCase, BR, 4 * R, JSON.stringify([{ treatmentType: "روبوت", sessionCount: 8, giftCut: 4 }])]);
+      await q(`UPDATE patients SET physio_plan = '[{"treatmentType":"روبوت","sessionCount":6}]'::jsonb WHERE id=$1`, [rp]);
+      const rpGift = (await q(`SELECT id FROM payments WHERE patient_id=$1 AND is_free_sessions`, [rp])).rows[0].id;
+      const rpDel = await http("DELETE", `/api/payments/${rpGift}`, S, { reason: "تجربة" });
+      const rpAfter = await state(rp);
+      check(rpDel.status < 300 && rpAfter.sessions === 6,
+        "عع٩ج. **حذفُ هديةٍ ألغاها الاسترجاع لا يطرحها ثانية**: ٦ تبقى ٦ (كانت ٢)", `${rpDel.status} ${JSON.stringify(rpAfter)}`);
+      //  وهديةٌ لم يُلغِها شيء تُطرح كاملةً كما كانت (عع٩) — وجزئياً: ألغى الاسترجاعُ اثنتين من أربع ⟵ الحذفُ يطرح اثنتين.
+      const rq = await mk("هدية-ثم-استرجاع-جزئي-ثم-حذف", false);
+      await http("POST", `/api/patients/${rq}/price-physio`, S,
+        { entries: [{ treatmentType: "روبوت", sessionCount: 10 }, { treatmentType: "روبوت", sessionCount: 4, isFree: true }] });
+      const rqCase = (await q(`SELECT id FROM patient_cases WHERE patient_id=$1 AND case_type='physiotherapy'`, [rq])).rows[0].id;
+      await q(`INSERT INTO patient_refund_requests (patient_id, case_id, case_type, branch_id, amount, reason, detail, status, sessions_returned)
+               VALUES ($1,$2,'physiotherapy',$3,$4,'stopped_treatment','تجربة','approved',$5::jsonb)`,
+        [rq, rqCase, BR, 2 * R, JSON.stringify([{ treatmentType: "روبوت", sessionCount: 4, giftCut: 2 }])]);
+      await q(`UPDATE patients SET physio_plan = '[{"treatmentType":"روبوت","sessionCount":10}]'::jsonb WHERE id=$1`, [rq]);
+      const rqGift = (await q(`SELECT id FROM payments WHERE patient_id=$1 AND is_free_sessions`, [rq])).rows[0].id;
+      await http("DELETE", `/api/payments/${rqGift}`, S, { reason: "تجربة" });
+      const rqAfter = await state(rq);
+      check(rqAfter.sessions === 8, "عع٩د. وألغى اثنتين من أربع ⟵ الحذفُ يطرح الاثنتين الباقيتين (١٠ ⟵ ٨)", JSON.stringify(rqAfter));
+
+      //  **الاسترجاعُ يعرف الهدية باسمها** — فيُلغيها ولا يُرجع مالَها.
+      const caseOf = async (pid: number) => (await q(`SELECT id FROM patient_cases WHERE patient_id=$1 AND case_type='physiotherapy'`, [pid])).rows[0].id;
+      const st = await rs.physioSessionStateTx((await import("./db")).db as any, np, await caseOf(np));
+      const row = st.state.find((x: any) => x.treatmentType === "روبوت")!;
+      const guide = sr.physioRefundGuide(10 * R, st.state as any);
+      const cut = sr.physioGiftCut(st.state as any, [{ treatmentType: "روبوت", sessionCount: 4 }], 6 * R, guide);
+      check(row?.bought === 14 && row?.freeKnown === 4 && cut[0]?.sessionCount === 8 && cut[0]?.giftCut === 4,
+        "عع١٠. **والاسترجاع**: اشترى ١٤ منها ٤ هدية، فإرجاعُ أربعٍ مدفوعة يُلغي الأربع المهداة (يُطرح ٨ من العدّاد)", JSON.stringify([row, cut]));
+      const cst = await rs.physioSessionStateTx((await import("./db")).db as any, dp, await caseOf(dp));
+      check(cst.state.find((x: any) => x.treatmentType === "روبوت")?.freeKnown === 4,
+        "عع١١. وهديةُ الخدمة المخصومة يعرفها الاسترجاعُ هديةً", JSON.stringify(cst.state));
+
+      //  **«إضافة دفعة»**: مَن لا يملك «اعتماد الخصم» يُردّ — لا تسقط هديتُه بصمت.
+      await q(`INSERT INTO system_users (id,username,password_hash,role,display_name,branch_id,is_active,can_add_payments,can_approve_discount)
+               VALUES (9932,'physfree-recv','x','reception','استقبال',$1,true,true,false)
+               ON CONFLICT (id) DO UPDATE SET is_active=true, can_add_payments=true, can_approve_discount=false`, [BR]);
+      const noGrant = { userId: 9932, branchId: BR, displayName: "استقبال", isAdmin: false, role: "reception",
+        permissions: { canViewPatients: true, canAddPayments: true, canApproveDiscount: false } };
+      const xp = await mk("هدية-دفعة-بلا-صلاحية", false);
+      //  دفعةُ الجلسات تحتاج متبقّياً (حارسُ «لا مبلغ متبقٍّ») — كلفةُ العشر على المريض وقسمه.
+      await q(`UPDATE patients SET total_cost=$2 WHERE id=$1`, [xp, 10 * DV]);
+      await q(`UPDATE patient_cases SET cost=$2 WHERE patient_id=$1 AND case_type='physiotherapy'`, [xp, 10 * DV]);
+      const x1 = await http("POST", "/api/payments", noGrant, {
+        patientId: xp, branchId: BR, amount: 10 * DV, paymentMethod: "cash", paymentTreatmentType: "أجهزة علاج طبيعي", sessionCount: 14,
+        treatmentEntries: [{ treatmentType: "أجهزة علاج طبيعي", sessionCount: 10, cost: 10 * DV }, { treatmentType: "أجهزة علاج طبيعي", sessionCount: 4, cost: 0, isFree: true }],
+      });
+      check(x1.status === 403 && (await rowsOf(xp)).length === 0 && String(x1.body?.message ?? "").includes("اعتماد الخصم"),
+        "عع١٢. **دفعةٌ بهدية ممّن لا يملك «اعتماد الخصم»** ⟵ ٤٠٣ ولا صفّ (كانت تُتخطّى الهديةُ بصمت ويُردّ ٢٠١)", `${x1.status} ${JSON.stringify(x1.body)}`);
+      const x2 = await http("POST", "/api/payments", S, {
+        patientId: xp, branchId: BR, amount: 10 * DV, paymentMethod: "cash", paymentTreatmentType: "أجهزة علاج طبيعي", sessionCount: 14,
+        treatmentEntries: [{ treatmentType: "أجهزة علاج طبيعي", sessionCount: 10, cost: 10 * DV }, { treatmentType: "أجهزة علاج طبيعي", sessionCount: 4, cost: 0, isFree: true }],
+      });
+      const xs = await state(xp);
+      check(x2.status === 201 && xs.sessions === 14 && xs.paid === 10 * DV,
+        "عع١٣. **وممّن يملكه**: ١٤ في العدّاد والمقبوضُ للعشر", `${x2.status} ${JSON.stringify(xs)}`);
+    }
+
     console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);
   } finally {
     httpServer.close();

@@ -119,7 +119,7 @@ export interface DiscountPayload {
    */
   fields?: Record<string, string>;
   /** علاجٌ طبيعي: بنودُ الجلسات كما أدخلها الموظّف. */
-  entries?: { treatmentType: string; sessionCount: number }[];
+  entries?: { treatmentType: string; sessionCount: number; isFree?: boolean }[];
   /**
    * ══ **صيانة** (ترحيل ٠٦٠) — نوعٌ ثالثٌ داخل قسم الأجهزة ═══════════════
    *
@@ -198,6 +198,8 @@ function sanitizePayload(dept: Department, raw: any): DiscountPayload {
       .map((e: any) => ({
         treatmentType: String(e?.treatmentType ?? ""),
         sessionCount: Math.max(0, Math.floor(Number(e?.sessionCount) || 0)),
+        //  **سطرُ «منها مهداة» يبقى هديةً مع الخصم** (§4.ht): لا وزنَ له في توزيع المعتمَد ولا يُكتب مدفوعاً.
+        ...(e?.isFree === true ? { isFree: true } : {}),
       }))
       .filter((e: any) => PHYSIO_TREATMENT_TYPES.includes(e.treatmentType) && e.sessionCount > 0);
     out.entries = clean.length > 0 ? clean : undefined;
@@ -222,6 +224,8 @@ function sanitizePayload(dept: Department, raw: any): DiscountPayload {
       .map((e: any) => ({
         treatmentType: String(e?.treatmentType ?? ""),
         sessionCount: Math.max(0, Math.floor(Number(e?.sessionCount) || 0)),
+        //  **سطرُ «منها مهداة» يبقى هديةً مع الخصم** (§4.ht): لا وزنَ له في توزيع المعتمَد ولا يُكتب مدفوعاً.
+        ...(e?.isFree === true ? { isFree: true } : {}),
       }))
       .filter((e: any) => PHYSIO_TREATMENT_TYPES.includes(e.treatmentType) && e.sessionCount > 0);
     if (clean.length === 0) {
@@ -553,14 +557,15 @@ async function applyApproved(
     const { allocateApprovedCost } = await import("@shared/pricing");
     const src = payload.entries ?? [];
     const shares = allocateApprovedCost(
-      src.map((e) => physioEntryCost({ treatmentType: e.treatmentType, sessionCount: e.sessionCount })),
+      src.map((e) => physioEntryCost({ treatmentType: e.treatmentType, sessionCount: e.sessionCount, isFree: e.isFree === true })),
       finalPrice,
     );
     const entries = src.length > 0
       ? src.map((e, i) => ({
         treatmentType: e.treatmentType,
         sessionCount: e.sessionCount,
-        cost: shares[i] ?? 0,
+        cost: e.isFree === true ? 0 : (shares[i] ?? 0),
+        ...(e.isFree === true ? { isFree: true } : {}),
       }))
       : null;
 
@@ -616,7 +621,9 @@ async function applyApproved(
       //  **الحالةُ الفعّالةُ وقتَ القرار** (تصحيحٌ لاحق — قيمةٌ بائتة) لا
       //  `req.isFree` القديم — إلى `physioEntryCost` القائمة، فلا مفهومَ
       //  ثانٍ لـ«جلسةٍ مجّانية» يُخترَع بجانب الأوّل.
-      isFree: effectiveIsFree,
+      //  **وسطرُ «منها مهداة» يبقى هديةً** (§4.ht) — لا يصير مدفوعاً بخصمٍ على البقية.
+      isFree: effectiveIsFree || e.isFree === true,
+      ...(e.isFree === true ? { giftLine: true } : {}),
     }));
     const totalSessions = entries.reduce((s, e) => s + e.sessionCount, 0);
     const typesJoined = Array.from(new Set(entries.map((e) => e.treatmentType))).join("، ");
