@@ -224,6 +224,7 @@ export const DESCRIBED: Record<string, { d: string; q?: string[]; f?: true }> = 
   "/api/accounting/monthly-trends": { d: "اتّجاهاتٌ شهرية للمال.", q: ["branchId"], f: true },
   "/api/accounting/profitability-by-service": { d: "ربحيّةُ كلّ قسم (أطراف · مساند · علاج طبيعي) منذ البداية — مبيعاتُ القسم ومقبوضُه وحده، وصفُّ «مالٌ قديم غير مصنَّف».", q: ["branchId"], f: true },
   "/api/dashboard/live-revenue": { d: "الإيرادُ الحيُّ في لوحة التحكّم.", q: ["branchId"], f: true },
+  "/api/dashboard/live-physio-revenue": { d: "الوارد المباشر اليوم للعلاج الطبيعيّ وحده — ما قُبض على حالة علاجٍ طبيعي في فروع السائل التي فيها علاجٌ طبيعيّ، لمن أشعل له المالكُ «الوارد المباشر للعلاج الطبيعي».", q: [], f: true },
   "/api/expenses": { d: "المصاريف المسجَّلة.", q: ["startDate", "endDate", "branchId"], f: true },
   "/api/expenses/:id": { d: "مصروفٌ واحد بتفصيله.", f: true },
   "/api/expenses/by-category/summary": { d: "المصاريفُ مجمَّعةً بالتصنيف.", q: ["startDate", "endDate", "branchId"], f: true },

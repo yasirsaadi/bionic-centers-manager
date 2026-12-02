@@ -2721,6 +2721,7 @@ export default function AdminSettings() {
     //  «تسجيل وتعديل زيارات أقدم من ٣ أيام» (§4.fr) — كالإبر الجافة: خارجَ قوالب الأدوار، فتبديلُ الدور لا يشعله ولا يطفئه.
     canBackdateVisits: false,
     canViewTodaySummary: false,
+    canViewLivePhysioIncome: false,
     canUseBionicAi: false,
     canRequestReserveWithdrawal: false,
     canRequestRefund: false,
@@ -2950,6 +2951,7 @@ export default function AdminSettings() {
       canDryNeedle: false,
       canBackdateVisits: false,
       canViewTodaySummary: false,
+      canViewLivePhysioIncome: false,
       canUseBionicAi: false,
       canRequestReserveWithdrawal: false,
       canRequestRefund: false,
@@ -3011,6 +3013,7 @@ export default function AdminSettings() {
       canDryNeedle: (user as any).canDryNeedle ?? false,
       canBackdateVisits: (user as any).canBackdateVisits ?? false,
       canViewTodaySummary: (user as any).canViewTodaySummary ?? false,
+      canViewLivePhysioIncome: (user as any).canViewLivePhysioIncome ?? false,
       canUseBionicAi: (user as any).canUseBionicAi ?? false,
       canRequestReserveWithdrawal: (user as any).canRequestReserveWithdrawal ?? false,
       canRequestRefund: (user as any).canRequestRefund ?? false,
@@ -4446,6 +4449,21 @@ export default function AdminSettings() {
                       </div>
                       <p className="text-xs text-muted-foreground mt-1">
                         يرى الموظف صفحة «ملخص مرضى اليوم» لفرعه: مَن حضر ولماذا وما جرى له وحالته. والمبالغ فيها لمن يملك «عرض المدفوعات» وحده.
+                      </p>
+                    </div>
+                    {/* «الوارد المباشر للعلاج الطبيعي» (ترحيل ٢١٨، §4.hw) — طلبُ المالك لسليم: مالُ العلاج الطبيعيّ وحده في فروع الموظف التي فيها علاجٌ طبيعيّ. */}
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Switch
+                          id="canViewLivePhysioIncome"
+                          checked={userFormData.canViewLivePhysioIncome}
+                          onCheckedChange={(checked) => setUserFormData(prev => ({ ...prev, canViewLivePhysioIncome: checked }))}
+                          data-testid="switch-canViewLivePhysioIncome"
+                        />
+                        <Label htmlFor="canViewLivePhysioIncome" className="text-sm">الوارد المباشر للعلاج الطبيعي</Label>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        يرى الموظف في لوحة التحكم ما قُبض اليوم على حالات العلاج الطبيعي وحدها، لكلّ فرعٍ من فروعه فيه علاجٌ طبيعي، ويتحدّث لحظياً.
                       </p>
                     </div>
                     {/* «استخدام Bionic AI بلا اعتماد» (ترحيل ٢٠٤، §4.hf) — قرارُ المالك: يشعله لمن يشاء (كسليم)، ومَن بلاه يطلب اعتمادَه لكلّ معاينة. */}

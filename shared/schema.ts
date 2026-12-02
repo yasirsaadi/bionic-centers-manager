@@ -2093,6 +2093,8 @@ export const systemUsers = pgTable("system_users", {
   canBackdateVisits: boolean("can_backdate_visits").notNull().default(false),
   //  «ملخص مرضى اليوم» (ترحيل ١٩٧، §4.gy) — المالكُ يشعله لموظّفٍ بعينه، لا يمنحه دور.
   canViewTodaySummary: boolean("can_view_today_summary").notNull().default(false),
+  /** «الوارد المباشر للعلاج الطبيعي» على لوحة التحكم (ترحيل ٢١٨، §4.hw) — لغير المسؤول، بمال العلاج الطبيعيّ وحده في فروع صاحبه. */
+  canViewLivePhysioIncome: boolean("can_view_live_physio_income").notNull().default(false),
   //  «استخدام Bionic AI بلا اعتماد» (ترحيل ٢٠٤، §4.hf) — يشعله المسؤولُ لموظّفٍ بعينه؛ وبلاه يطلب اعتمادَ المسؤول لكلّ معاينة. لا يمنحه دور.
   canUseBionicAi: boolean("can_use_bionic_ai").notNull().default(false),
   /** «طلب سحب من القاصات» (ترحيل ١٨٩، §4.fy) — يطلب السحبَ من قاصة المواد أو قاصة الرواتب والإيجار، ولا يُنفَّذ حتى يعتمده المسؤول. لا يمنحه دور. */

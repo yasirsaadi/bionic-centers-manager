@@ -2,6 +2,9 @@
 import type { Express, RequestHandler } from "express";
 import { getSession } from "../sessions_module/permissions";
 import { liveIncomeEnabledFor, pushLiveIncome, setLiveIncomeFor } from "./push";
+import { computeLivePhysioIncome } from "./snapshot";
+import { branchScope } from "../intake_sheet/routes";
+import { physioOfferingBranchIds } from "../physio_plans/store";
 
 function adminId(req: any): number | null {
   const s = getSession(req);
@@ -16,6 +19,22 @@ export function registerLiveIncomeRoutes(app: Express, isAuthenticated: RequestH
     //  **وتعثّرُ القاعدة ٥٠٠ لا طلبٌ معلَّق** (مراجعةُ Codex على #845): رفضٌ بلا `next` في Express 4 يترك الزرَّ ينتظر بلا نهاية.
     try {
       res.json({ enabled: await liveIncomeEnabledFor(uid) });
+    } catch {
+      res.status(500).json({ message: "تعذّرت القراءة — أعد المحاولة" });
+    }
+  });
+
+  //  **«الوارد المباشر للعلاج الطبيعي»** (§4.hw) — لمن أشعل له المالكُ المفتاحَ: مالُ العلاج الطبيعيّ وحده في فروعه التي فيها علاجٌ طبيعيّ
+  //  (أجهزتُه متوفّرة — `physioOfferingBranchIds`)، والمفتاحُ من الجلسة كلَّ طلب. والمسؤولُ يرى الوارد كلَّه من بابه.
+  app.get("/api/dashboard/live-physio-revenue", isAuthenticated, async (req: any, res) => {
+    const s = getSession(req);
+    if (!s || s.isAdmin || s.permissions?.canViewLivePhysioIncome !== true) return res.status(403).json({ message: "غير مصرح" });
+    try {
+      const offering = await physioOfferingBranchIds();
+      //  **فروعُ الحساب كلُّها لا الفرعُ النشط وحده** — طلبُ المالك «لفرعي بغداد وذي قار» معاً: عرضٌ للقراءة لا يوسّع نطاقَ العمل (§4.ay يبقى لكلّ كتابة).
+      const assigned = Array.isArray((s as any).assignedBranches) && (s as any).assignedBranches.length ? (s as any).assignedBranches as number[] : (branchScope(s) ?? []);
+      const mine = assigned.map(Number).filter((id) => offering.has(id));
+      res.json(await computeLivePhysioIncome(mine));
     } catch {
       res.status(500).json({ message: "تعذّرت القراءة — أعد المحاولة" });
     }
