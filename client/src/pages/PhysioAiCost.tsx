@@ -6,7 +6,7 @@ import { toEnglishDigits } from "@shared/digits";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, ChevronLeft, Coins, FlaskConical, RefreshCw } from "lucide-react";
+import { ChevronRight, ChevronLeft, Coins, FlaskConical, RefreshCw, Timer, Zap } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,10 +19,12 @@ import { cn, formatDateIraq, formatTimeIraq } from "@/lib/utils";
 import { JOB_ERROR_TEXTS, JOB_STATUS_LABELS, isActiveJobStatus, jobOutcomeLabel, type JobStatus } from "@shared/physio_agent";
 import { V2_DEVICE_NAMES } from "@shared/physio_exam_v2";
 import { AI_COST_KEY, draftFetch, kTokens, shiftMonth, usd } from "@/lib/exam_draft";
+import { FAST_PATH_TARGET_MS, LATENCY_MIN_FOR_MEDIAN, LATENCY_MIN_FOR_P95, type LatencyStats } from "@shared/physio_fast_path";
 
 interface CostRow {
   jobId: number; at: string; kind: string; trigger: string; status: JobStatus; errorCode: string | null; patientCode: string | null;
   examId: number | null; draftId: number | null; baseJobId: number | null; usd: number; estimated: boolean;
+  /** §4.hz — المسارُ السريع (تجربةٌ وحدها) وزمنُ الوظيفة من طلبها إلى نهايتها. */ fastPath?: boolean; durationMs?: number | null;
   /** ما انتهت إليه (`plan` · `new_finding` · `questions` · `declined` · `failed` · `cancelled`) — والجاريةُ `null`. */
   outcome: string | null;
   tokens: { in: number; out: number; cacheRead: number; cacheWrite: number }; web: { searches: number; fetches: number }; turns: number;
@@ -32,6 +34,57 @@ interface Outcome { outcome: string; textAr?: string | null; questions?: (string
   plan?: { mode: string | null; protocolId: number | null; protocolTitleAr?: string | null; protocolCode?: string | null; totalSessions: number | null; sessionsPerWeek: number | null; devices: string[] } | null }
 interface CompareItem { jobId: number; kind: string; status: JobStatus; at: string; examId: number | null; sameExamContent: boolean | null; outcome: Outcome;
   usd: number; estimated: boolean; tokens: CostRow["tokens"]; web: CostRow["web"]; turns: number }
+
+interface LatencyGroup { env: "deployed" | "local"; envAr: string; mode: "fast" | "full"; simulated: boolean; total: LatencyStats; processing: LatencyStats;
+  outcomes: Record<string, number>; exits: Record<string, number> }
+interface LatencyReport { targetMs: number; groups: LatencyGroup[]; unlabeled: number; window: number }
+
+/** **زمنُ الخطّة** (§4.hz): لكلّ بيئةٍ ومسارٍ ونموذج سطرٌ مستقلّ — لا يُخلط المنشورُ بالمحلّيّ ولا Opus بالمزيّف، ولا وسيطَ ولا مئينَ دون عيّنته. */
+function LatencyCard() {
+  const q = useQuery<LatencyReport>({ queryKey: ["/api/physio/fast-path/latency"], queryFn: () => draftFetch<LatencyReport>("/api/physio/fast-path/latency", "GET") });
+  const r = q.data;
+  return (
+    <Card className="p-3 space-y-2 min-w-0" data-testid="ai-latency">
+      <div className="flex flex-wrap items-center gap-2">
+        <b className="text-sm flex items-center gap-1.5"><Timer className="w-4 h-4 text-sky-700" /> زمنُ الخطّة — المسارُ السريع والكامل</b>
+        <span className="rounded-full bg-amber-100 text-amber-900 px-2 py-0.5 text-[11px] font-semibold" data-testid="ai-latency-test-mode">وضعُ الاختبار</span>
+      </div>
+      <p className="m-0 text-xs text-slate-700">
+        المسارُ السريع لخشونة الركبة وألمِ أسفل الظهر غير النوعيّ وحدهما: كاتبٌ واحد بلا بحثٍ ولا أسئلة على بروتوكول المكتبة، والبوّاباتُ الحتمية هي المراجع.
+        <b> تجربةٌ لا تكتب خطّةً لمريض</b>، وحدودُ الأهلية تحتاج تحقّقَ سليم السريريّ قبل أيّ استعمال. الهدفُ <b dir="ltr">{Math.round((r?.targetMs ?? FAST_PATH_TARGET_MS) / 1000)}</b> ثانية للخطّة.
+      </p>
+      {!r ? <p className="m-0 text-xs text-muted-foreground">جارٍ التحميل…</p> : r.groups.length === 0 ? (
+        <p className="m-0 text-xs text-muted-foreground" data-testid="ai-latency-empty">لا قياس بعد — اضغط «تجربة المسار السريع» على وظيفةٍ لمعاينة خشونة ركبة أو ألم ظهر، و«أعِد التجربة» للمقارنة بالكامل.</p>
+      ) : (
+        <ul className="m-0 p-0 list-none space-y-1.5" data-testid="ai-latency-table">
+          {r.groups.map((g) => {
+            const exits = Object.values(g.exits).reduce((a, b) => a + b, 0);
+            const M = ({ label, v, unit }: { label: string; v: string | number; unit?: string }) => (
+              <span className="whitespace-nowrap">{label} <b dir="ltr">{v}</b>{unit ? ` ${unit}` : ""}</span>
+            );
+            const sec = (ms: number | null) => (ms == null ? "—" : (ms / 1000).toFixed(ms < 10_000 ? 1 : 0));
+            return (
+              <li key={`${g.env}-${g.mode}-${g.simulated}`} className={cn("rounded-md border px-2.5 py-1.5 min-w-0", g.simulated ? "border-slate-200 bg-slate-50 text-slate-600" : "border-sky-200 bg-sky-50/50")}
+                data-testid={`ai-latency-${g.env}-${g.mode}${g.simulated ? "-sim" : ""}`}>
+                <div className="text-xs font-semibold">{g.mode === "fast" ? "المسارُ السريع" : "المسارُ الكامل"} — {g.envAr}{g.simulated ? " · نموذجٌ مزيّف لا يمثّل زمنَ Bionic AI الحقيقيّ" : ""}</div>
+                <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
+                  <M label="خطط" v={g.total.n} />
+                  <M label="الوسيط" v={sec(g.total.medianMs)} unit={g.total.medianMs == null ? undefined : "ث"} />
+                  <M label="المئين 95" v={sec(g.total.p95Ms)} unit={g.total.p95Ms == null ? undefined : "ث"} />
+                  <M label="ضمن الهدف" v={g.total.n ? `${g.total.withinTarget}/${g.total.n}` : "—"} />
+                  <M label="خروج" v={exits || "—"} />
+                </div>
+                {g.total.noteAr && <div className="text-[11px] text-slate-500 mt-0.5">{g.total.noteAr}</div>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="m-0 text-[11px] text-slate-600">الزمنُ من الطلب إلى النهاية لخطّةٍ اكتملت وحدها (الخروجُ يُعدّ ولا يدخل الزمن). لا وسيطَ دون {LATENCY_MIN_FOR_MEDIAN} خطط ولا مئينَ 95 دون {LATENCY_MIN_FOR_P95}.
+        {r?.unlabeled ? ` وتجاربُ قبل هذا القياس بلا وسم بيئة: ${r.unlabeled} — لا تدخل رقماً.` : ""}</p>
+    </Card>
+  );
+}
 
 const MONTHS_AR = ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"];
 /** **الدورةُ بيومَيها** («٤ تشرين الثاني – ٣ كانون الأول ٢٠٢٦») — `end` أوّلُ يومٍ من الدورة التالية فيُعرض اليومُ قبله. */
@@ -147,9 +200,11 @@ export default function PhysioAiCost() {
     onError: (e: any) => toast({ title: "خطأ", description: e.message, variant: "destructive" }),
   });
   const evalRun = useMutation({
-    mutationFn: (jobId: number) => draftFetch<{ job: { id: number } }>(`/api/physio/opus-jobs/${jobId}/eval`, "POST", {}),
-    onSuccess: (r, jobId) => { qc.invalidateQueries({ queryKey: AI_COST_KEY(month) }); toast({ title: "بدأت التجربة", description: "لا خطّةَ ولا كتابة — النتيجةُ هنا حين تنتهي." }); setCompareId(r.job.id ?? jobId); },
-    onError: (e: any) => toast({ title: "خطأ", description: e.message, variant: "destructive" }),
+    mutationFn: (v: { jobId: number; fast: boolean }) => draftFetch<{ job: { id: number } }>(`/api/physio/opus-jobs/${v.jobId}/eval`, "POST", v.fast ? { fast: true } : {}),
+    onSuccess: (r, v) => { qc.invalidateQueries({ queryKey: AI_COST_KEY(month) }); qc.invalidateQueries({ queryKey: ["/api/physio/fast-path/latency"] });
+      toast({ title: v.fast ? "بدأت تجربةُ المسار السريع" : "بدأت التجربة", description: "لا خطّةَ ولا كتابة — النتيجةُ هنا حين تنتهي." }); setCompareId(r.job.id ?? v.jobId); },
+    //  غيرُ المؤهَّل للمسار السريع: الخادمُ يقول أسبابَه كلَّها.
+    onError: (e: any) => toast({ title: "لم تبدأ التجربة", description: e.message, variant: "destructive" }),
   });
 
   if (!session?.isAdmin) return <Card className="p-4 text-sm text-muted-foreground m-4" data-testid="ai-cost-admin-only">للمسؤول وحده.</Card>;
@@ -209,6 +264,7 @@ export default function PhysioAiCost() {
             <p className="m-0 text-xs text-slate-600 basis-full">عند بلوغ الحدّ: لا يبدأ غيرُك وظيفةً جديدة، وتصلك رسالةٌ عند 80% و100% مرّةً في الدورة. والرصيدُ المدفوع مقدّماً في حساب Anthropic شيءٌ آخر — نفادُه يوقف Bionic AI لكلّ أحد.</p>
           </Card>
 
+          <LatencyCard />
           <div className="space-y-2" data-testid="ai-cost-rows">
             {r.rows.length === 0 && <Card className="p-4 text-sm text-muted-foreground">لا وظائفَ في هذه الدورة.</Card>}
             {r.rows.map((x) => {
@@ -219,6 +275,8 @@ export default function PhysioAiCost() {
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
                       <b dir="ltr">#{x.jobId}</b>
                       <span className="font-semibold">{KIND_AR[x.kind] ?? x.kind}</span>
+                      {x.fastPath && <span className="rounded-full bg-sky-100 text-sky-900 px-2 py-0.5 text-[11px] font-semibold inline-flex items-center gap-0.5" data-testid={`ai-cost-fast-${x.jobId}`}>
+                        <Zap className="w-3 h-3" /> مسارٌ سريع</span>}
                       <span className="text-xs text-slate-600">{TRIGGER_AR[x.trigger] ?? x.trigger}</span>
                       {(() => {
                         //  العنوانُ بما انتهت إليه الوظيفة لا بحالتها في الطابور — التجربةُ تنتهي «نجحت» ولو وجدت ما لم تسجّله المعاينة.
@@ -233,6 +291,7 @@ export default function PhysioAiCost() {
                     <div className="text-xs text-slate-600 flex flex-wrap gap-x-3">
                       <span>{formatDateIraq(x.at)} {formatTimeIraq(x.at)}</span>
                       {x.patientCode && <span>الملف <b dir="ltr">{x.patientCode}</b></span>}
+                      {x.durationMs != null && <span data-testid={`ai-cost-duration-${x.jobId}`}>المدّة <b dir="ltr">{(x.durationMs / 1000).toFixed(x.durationMs < 10_000 ? 1 : 0)}</b> ث</span>}
                       {x.errorCode && x.errorCode !== x.outcome && <span className="text-red-800">{JOB_ERROR_TEXTS[x.errorCode] ?? x.errorCode}</span>}
                     </div>
                   </div>
@@ -240,8 +299,13 @@ export default function PhysioAiCost() {
                   <div className="flex flex-wrap gap-1 md:w-48 shrink-0">
                     {canEval && (
                       <Button size="sm" variant="outline" className="h-8 text-xs gap-1 border-violet-300 text-violet-800" disabled={evalRun.isPending}
-                        onClick={() => evalRun.mutate(x.jobId)} data-testid={`button-eval-${x.jobId}`}>
+                        onClick={() => evalRun.mutate({ jobId: x.jobId, fast: false })} data-testid={`button-eval-${x.jobId}`}>
                         <FlaskConical className="w-3.5 h-3.5" /> أعِد التجربة بالإعدادات الحالية</Button>
+                    )}
+                    {canEval && (
+                      <Button size="sm" variant="outline" className="h-8 text-xs gap-1 border-sky-300 text-sky-800" disabled={evalRun.isPending}
+                        onClick={() => evalRun.mutate({ jobId: x.jobId, fast: true })} data-testid={`button-eval-fast-${x.jobId}`}>
+                        <Zap className="w-3.5 h-3.5" /> تجربة المسار السريع</Button>
                     )}
                     {(x.kind === "eval" || r.rows.some((y) => y.baseJobId === x.jobId)) && (
                       <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setCompareId(x.kind === "eval" && x.baseJobId ? x.baseJobId : x.jobId)}

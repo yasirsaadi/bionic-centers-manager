@@ -3606,6 +3606,8 @@ export const physioAgentJobs = pgTable("physio_agent_jobs", {
   proposalDecidedByName: text("proposal_decided_by_name"),
   proposalDecidedAt: timestamp("proposal_decided_at", { withTimezone: true }),
   savedVersion: integer("saved_version"),
+  //  ترحيل ٢٢٠ (§4.hz) — المسارُ السريع، للتجربة وحدها (`ck_paj_fast_eval`).
+  fastPath: boolean("fast_path").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [

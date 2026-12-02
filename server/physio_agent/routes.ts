@@ -29,7 +29,11 @@ import { agentEnabled } from "./model";
 import * as store from "./store";
 import * as plans from "./plans";
 import { nudgeWorkerNow } from "./reconcile";
-import { loadExam } from "./context";
+import { examSafetyTexts, loadExam } from "./context";
+import { latencyReport } from "./latency";
+import { fastPathEligibility } from "@shared/physio_fast_path";
+import { readStoredAssessment } from "@shared/physio_initial_assessment";
+import { baghdadTodayYmd } from "@shared/visit_date";
 import * as versions from "./versions";
 import * as cost from "./cost";
 import { aiContinuesJob, aiUseAuthTx, aiUseVerdict, requestView } from "../physio_ai_access/store";
@@ -241,11 +245,13 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
     } catch (e) { fail(res, e); }
   });
   const startEval = async (req: any, res: any, examId: number, baseJobId: number | null) => {
+    //  §4.hz — المسارُ السريع تجربةٌ وحدها (`ck_paj_fast_eval`)، والأهليةُ تُفحص في `enqueueEvalTx` بأسبابها.
+    const fast = req.body?.fast === true;
     const exam = await loadExam(db, examId);
     if (!exam) return res.status(404).json({ error: "المعاينةُ غير موجودة", code: "exam_not_found" });
     const job = await db.transaction(async (tx) => {
       await store.lockPatientAgent(tx, exam.patientId);
-      return store.enqueueEvalTx(tx, { examId, baseJobId, actor: actorOf(req) });
+      return store.enqueueEvalTx(tx, { examId, baseJobId, actor: actorOf(req), fast });
     });
     nudgeWorkerNow();
     res.status(202).json({ job: store.jobView(job, null, { approver: true }) });
@@ -273,6 +279,22 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
       const base = await store.latestJobOfExam(examId);
       await startEval(req, res, examId, base?.id ?? null);
     } catch (e) { fail(res, e); }
+  });
+  //  §4.hz — أهليةُ المعاينة للمسار السريع بأسبابها (للمسؤول — قبل أن يضغط التجربة).
+  app.get("/api/physio/exams/:examId/fast-path", isAuthenticated, async (req: any, res) => {
+    if (!adminOnly(req, res)) return;
+    const examId = idOf(req.params.examId);
+    if (!examId) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      const exam = await loadExam(db, examId);
+      if (!exam) return res.status(404).json({ error: "المعاينةُ غير موجودة", code: "exam_not_found" });
+      res.json(fastPathEligibility(readStoredAssessment(exam.assessment), { today: baghdadTodayYmd(), texts: examSafetyTexts(exam) }));
+    } catch (e) { fail(res, e); }
+  });
+  //  §4.hz — زمنُ الخطّة: الوسيطُ والمئينُ ٩٥ لكلّ مسارٍ وبيئةٍ ونموذج، من التجارب وحدها.
+  app.get("/api/physio/fast-path/latency", isAuthenticated, async (req: any, res) => {
+    if (!adminOnly(req, res)) return;
+    try { res.json(await latencyReport()); } catch (e) { fail(res, e); }
   });
   app.get("/api/physio/opus-jobs/:id/eval-compare", isAuthenticated, async (req: any, res) => {
     if (!adminOnly(req, res)) return;

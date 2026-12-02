@@ -1,0 +1,49 @@
+// **زمنُ خطّة Bionic AI — المسارُ السريع والكامل** (§4.hz): من التجارب وحدها (`kind = 'eval'` — لا أسئلةَ تنتظر فاحصاً فيها، فالزمنُ زمنُ الكتابة).
+// **لا يُخلط قياسٌ بقياس**: الخادمُ المنشور والتطوير، والنموذجُ الحقيقيّ والمزيّف (`runEnv` · `simulated` في نتيجة الوظيفة)، وما قبل الترحيل ٢٢٠
+// بلا وسم يُعدّ وحده «غير موسوم» ولا يدخل رقماً. والوسيطُ والمئينُ ٩٥ لا يُذكران تحت حدّ عيّنتهما (`latencyStats`).
+import { sql } from "drizzle-orm";
+import { db } from "../db";
+import { FAST_PATH_TARGET_MS, RUN_ENV_AR, latencyStats, type LatencyStats, type RunEnv } from "@shared/physio_fast_path";
+
+const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
+
+export interface LatencyGroup {
+  env: RunEnv; envAr: string; mode: "fast" | "full"; simulated: boolean;
+  /** من الطلب حتى النهاية — ما ينتظره الطبيب. */ total: LatencyStats;
+  /** من بدء التشغيل حتى النهاية — بلا انتظار الطابور. */ processing: LatencyStats;
+  outcomes: Record<string, number>; exits: Record<string, number>;
+}
+export interface LatencyReport { targetMs: number; groups: LatencyGroup[]; unlabeled: number; window: number }
+
+const WINDOW = 2000;
+export async function latencyReport(ex: any = db): Promise<LatencyReport> {
+  const r = rows(await ex.execute(sql`
+    SELECT id, fast_path, status, error_code, created_at, started_at, finished_at,
+           result->>'runEnv' AS env, result->>'simulated' AS simulated, result->'eval'->>'outcome' AS outcome
+      FROM physio_agent_jobs WHERE kind = 'eval' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT ${WINDOW}`));
+  const map = new Map<string, { env: RunEnv; mode: "fast" | "full"; simulated: boolean; total: number[]; processing: number[]; outcomes: Record<string, number>; exits: Record<string, number> }>();
+  let unlabeled = 0;
+  for (const x of r) {
+    const env = x.env === "deployed" || x.env === "local" ? (x.env as RunEnv) : null;
+    if (!env) { unlabeled++; continue; }
+    const mode = x.fast_path === true ? "fast" : "full";
+    const simulated = x.simulated === "true";
+    const key = `${env}|${mode}|${simulated}`;
+    const g = map.get(key) ?? { env, mode, simulated, total: [], processing: [], outcomes: {}, exits: {} };
+    map.set(key, g);
+    const outcome = String(x.outcome ?? x.status);
+    g.outcomes[outcome] = (g.outcomes[outcome] ?? 0) + 1;
+    if (x.status !== "succeeded" && x.error_code) g.exits[x.error_code] = (g.exits[x.error_code] ?? 0) + 1;
+    //  الزمنُ لخطّةٍ اكتملت وحدها — خروجٌ مبكّر (عدمُ الأهلية) أسرعُ بلا خطّة فيُضلّل الوسيط.
+    if (outcome !== "plan") continue;
+    const fin = new Date(x.finished_at).getTime();
+    g.total.push(fin - new Date(x.created_at).getTime());
+    if (x.started_at) g.processing.push(fin - new Date(x.started_at).getTime());
+  }
+  const order = (g: { env: RunEnv; mode: string; simulated: boolean }) => (g.env === "deployed" ? 0 : 2) + (g.simulated ? 4 : 0) + (g.mode === "fast" ? 0 : 1);
+  const groups = Array.from(map.values()).sort((a, b) => order(a) - order(b)).map((g) => ({
+    env: g.env, envAr: RUN_ENV_AR[g.env], mode: g.mode, simulated: g.simulated,
+    total: latencyStats(g.total), processing: latencyStats(g.processing), outcomes: g.outcomes, exits: g.exits,
+  }));
+  return { targetMs: FAST_PATH_TARGET_MS, groups, unlabeled, window: WINDOW };
+}

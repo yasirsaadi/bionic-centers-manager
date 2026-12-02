@@ -291,6 +291,8 @@ export interface AgentContext {
 
 /** ما يقوله الخادمُ لـ Opus في وظيفة «تعديل» بدل مهمّة الكتابة. */
 export const REVISION_TASK_LINE = "Revise the existing plan as instructed by the REVISION block.";
+/** §4.hz — مهمّةُ المسار السريع: بروتوكولٌ واحد بحدوده، بلا بحثٍ ولا أسئلة، وتقديمٌ واحد. */
+export const FAST_TASK_LINE = (code: string) => `FAST PATH (test mode). Write one physiotherapy treatment plan for this patient from the signed examination below, using ONLY the library protocol "${code}" (mode=library, its id from library.protocols). Read it with get_protocol, keep its dose limits and phases, adapt within them to this examination, and submit once. No web research and no questions are available: if the examination is not enough to plan safely, call decline_plan with the reason; if it shows something unrecorded, call report_new_finding. Deterministic gates are the only reviewer.`;
 export interface RevisionForContext {
   scope: "return" | "amend"; note: string; obj: Record<string, unknown>;
   priorAnswers: { round: number; at: string; examId: number; sameExamAsContext: boolean; answers: { id: string; questionAr: string; affects: string; answer: string }[] }[];
@@ -302,7 +304,8 @@ export function revisionBlockText(scope: string, note: string): string {
 
 /** **السياقُ كلُّه** ورسالةُ المستخدم الأولى JSON بمفاتيحَ ثابتة. */
 export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; questionRounds: number }, ex: any = db,
-  web: { searches: number; fetches: number } = { searches: 0, fetches: 0 }, revision: RevisionForContext | null = null): Promise<AgentContext> {
+  web: { searches: number; fetches: number } = { searches: 0, fetches: 0 }, revision: RevisionForContext | null = null,
+  /** §4.hz — المسارُ السريع (تجربةٌ وحدها): المكتبةُ بروتوكولُه وحده، ولا بحثَ ولا أسئلة. */ fast: { protocolCode: string } | null = null): Promise<AgentContext> {
   const exam = await loadSubject(ex, job);
   const onDraft = Boolean(job.draftId);
   if (!exam) throw new Error("exam not found");
@@ -313,7 +316,7 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
   const constraints = await approverConstraints(ex, job.patientId, exam.id, ids);
   //  §4.hb D10 — في «التعديل» الممنوعُ اتّحادُ المعاينة وكلِّ ما منعه المعتمِدون للمريض (وما منعه في النسخة النافذة).
   const forbidden = revision ? revision.forbidden.map((f) => ({ deviceCode: f.deviceCode, reasonAr: f.reasonAr, source: f.source })) : forbiddenOf(exam, constraints, today);
-  const library = await libraryIndex(ex);
+  const library = (await libraryIndex(ex)).filter((l) => !fast || l.code === fast.protocolCode);
   const knownDevices = await knownDeviceCodes(ex);
   const branchDevices = await branchDeviceCodes(ex, job.branchId);
   const devs = rows(await ex.execute(sql`SELECT code, name_en, name_ar FROM devices WHERE is_active ORDER BY display_order`));
@@ -333,7 +336,7 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
   const mustAsk = v3 && !revision ? examMustAskBeforePlan(a, onsetTexts ?? undefined) : [];
   const earlier = !revision && v3 && !onDraft ? await earlierAnswersOfExam(ex, exam.id, job.id ?? null, a, ids) : [];
   const payload: Record<string, unknown> = {
-    task: revision ? REVISION_TASK_LINE : onDraft
+    task: revision ? REVISION_TASK_LINE : fast ? FAST_TASK_LINE(fast.protocolCode) : onDraft
       ? "Write one physiotherapy treatment plan for this patient from the examination below. It is not signed yet: the examiner is filling it in now, answers your questions inside the form, and signs it after reading your plan."
       : "Write one physiotherapy treatment plan for this patient from the signed examination below.",
     today,
@@ -376,7 +379,9 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
     library: { protocols: library, lists: { exerciseKinds: EXERCISE_KINDS, bodyRegions: BODY_REGIONS, protocolCategories: PROTOCOL_CATEGORIES, ageGroups: AGE_GROUPS } },
     branch: { devices: devs.map((d) => ({ code: d.code, nameEn: d.name_en, nameAr: d.name_ar ?? V2_DEVICE_NAMES[d.code] ?? d.code, availableInBranch: branchDevices.has(String(d.code)) })) },
     btlCatalog: btlCatalogForModel(),
-    rules: revision
+    rules: fast
+      ? { questionsAvailable: false, webResearchAvailable: false, fastPath: { protocolCode: fast.protocolCode, reviewer: "deterministic gates only — no independent reviewer" } }
+      : revision
       ? { questionsAvailable: false, webBudget: { searches: WEB_SEARCH_BUDGET, fetches: WEB_FETCH_BUDGET, used: web, reached: web.searches >= WEB_SEARCH_BUDGET || web.fetches >= WEB_FETCH_BUDGET } }
       : { maxQuestionRounds: MAX_QUESTION_ROUNDS, roundsUsed: job.questionRounds, ...(v3 ? { mustAskBeforeSubmit: mustAsk } : {}),
         webBudget: { searches: WEB_SEARCH_BUDGET, fetches: WEB_FETCH_BUDGET, used: web, reached: web.searches >= WEB_SEARCH_BUDGET || web.fetches >= WEB_FETCH_BUDGET } },

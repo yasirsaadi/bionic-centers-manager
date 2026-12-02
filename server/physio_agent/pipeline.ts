@@ -11,9 +11,11 @@ import {
 } from "@shared/physio_agent";
 import { applyPlanGates, EXAM_CONFIRM_CODES, type GateLogEntry, type GatedPlan } from "@shared/physio_agent_gates";
 import { examAgentGate } from "../physio_exam_reviews/store";
-import { buildAgentContext, buildGateContext, fingerprintOf, loadExam, newestAgentExamId, type AgentContext } from "./context";
+import { buildAgentContext, buildGateContext, examSafetyTexts, fingerprintOf, loadExam, loadSubject, newestAgentExamId, type AgentContext } from "./context";
+import { fastPathEligibility, type FastPathVerdict } from "@shared/physio_fast_path";
+import { baghdadTodayYmd } from "@shared/visit_date";
 import { runConversation, type RunCtx, type TerminalResult, type TraceEntry, type Usage } from "./conversation";
-import { AgentFatal, AgentStop, type AgentRole } from "./model";
+import { AgentFatal, AgentStop, agentModelIsSimulated, runEnvNow, type AgentRole } from "./model";
 import { askFirstError, OOL_NEEDS_PASS_ERROR, oolPassNote, QUESTION_LIMIT_ERROR, QUESTIONS_DISABLED_ERROR } from "./prompts";
 import { turnUsageFromApi, type TurnUsage } from "@shared/ai_pricing";
 import type { WebMode } from "@shared/physio_agent";
@@ -112,7 +114,19 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
   const web = webCountsOf(cp.webCounts);
   const rev: RevisionInput | null = job.kind === "revise" ? await buildRevisionInput(db, job) : null;
   const amend = rev?.scope === "amend" ? rev : null;
-  const ctxA: AgentContext = await buildAgentContext(job, db, web.writer, rev);
+  //  §4.hz — أين قيس وبأيّ نموذج: لا يُخلط قياسٌ محلّيّ أو مزيّف بقياس الخادم المنشور.
+  const runMeta = { runEnv: runEnvNow(), simulated: agentModelIsSimulated() };
+  //  §4.hz — المسارُ السريع (تجربةٌ وحدها — `ck_paj_fast_eval`): الأهليةُ تُعاد على المعاينة كما هي الآن قبل أيّ نداءٍ للنموذج.
+  let fast: FastPathVerdict | null = null;
+  if (job.fastPath) {
+    const subj = job.kind === "eval" ? await loadSubject(db, job) : null;
+    fast = subj ? fastPathEligibility(readStoredAssessment(subj.assessment), { today: baghdadTodayYmd(), texts: examSafetyTexts(subj, job.qa) })
+      : { eligible: false, pathway: null, protocolCode: null, entry: [], exits: [{ code: "not_eval", ar: "المسارُ السريع للتجربة وحدها" }] };
+    if (!fast.eligible) return { kind: "failed", code: "fast_path_ineligible", detail: fast.exits.map((x) => x.code).join(","), result: { fastPath: fast, ...runMeta } };
+  }
+  const ctxA: AgentContext = await buildAgentContext(job, db, web.writer, rev, fast?.protocolCode ? { protocolCode: fast.protocolCode } : null);
+  const fastProtocolId = fast ? ctxA.library.find((l) => l.code === fast!.protocolCode)?.id ?? null : null;
+  if (fast && !fastProtocolId) return { kind: "failed", code: "fast_path_protocol_missing", detail: fast.protocolCode, result: { fastPath: fast, ...runMeta } };
   let asksInRevision = 0;
   const runCtx: RunCtx = {
     ids: ctxA.ids, signal: rt.signal, sleep: rt.sleep,
@@ -144,6 +158,7 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
     usage: { ...runCtx.usage, web, webSearches: web.writer.searches + web.reviewer.searches + web.auditor.searches,
       webFetches: web.writer.fetches + web.reviewer.fetches + web.auditor.fetches }, trace: runCtx.trace.slice(0, 400),
     ...(refusalsSeen.length ? { refusals: refusalsSeen } : {}),
+    ...runMeta, ...(fast ? { fastPath: fast } : {}),
   });
   const checkpointNow = async (stage: string) => {
     await rt.saveCheckpoint({ stage, accepted: st.accepted, acceptedGated: st.acceptedGated, drafts: st.drafts, reviews: st.reviews, audits: st.audits,
@@ -237,7 +252,7 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
     if (!st.accepted) {
       stageNow = "writing"; await rt.setStage("writing");
       //  §4.he (C1) — الكاتبُ يبدأ في وضع المكتبة (وطلبُ «تعديل» بوضع خطّته)، و«لا بروتوكولَ يناسب» ⟵ محادثةٌ جديدة بميزانية «خارج المكتبة» (`tools.ts`).
-      let writerMode: WebMode = rev ? (((rev.base?.snapshot as any)?.mode ?? (rev.previousSnapshot as any)?.mode) === "out_of_library" ? "out_of_library" : "library") : "library";
+      let writerMode: WebMode = fast ? "fast" : rev ? (((rev.base?.snapshot as any)?.mode ?? (rev.previousSnapshot as any)?.mode) === "out_of_library" ? "out_of_library" : "library") : "library";
       let oolReason: string | null = null;
       const writerHandler = async (name: string, input: unknown): Promise<TerminalResult> => {
         const err = (errors: string[]): TerminalResult => ({ kind: "continue", isError: true, content: JSON.stringify({ errors }) });
@@ -271,7 +286,8 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
         }
         // ── submit_plan ──
         //  §4.hd — في الإصدار الثالث: ما يلزم قبل الخطّة يُسأل أوّلاً — قبل المحلّل والبوّابات، ولا يُحسب تقديماً.
-        const askFirst = (keys: string[]): TerminalResult => job.questionRounds >= MAX_QUESTION_ROUNDS
+        //  المسارُ السريع لا يسأل — ما يلزم قبل الخطّة يُنهي التجربة (`exam_confirmation_needed`) فتُكتب بالمسار الكامل.
+        const askFirst = (keys: string[]): TerminalResult => job.questionRounds >= MAX_QUESTION_ROUNDS || writerMode === "fast"
           ? { kind: "done", outcome: { kind: "failed", code: "exam_confirmation_needed", detail: keys.join(","), result: resultOf() } }
           : { kind: "continue", isError: true, content: askFirstError(keys) };
         if (!rev && ctxA.v3 && ctxA.mustAsk.length) return askFirst(ctxA.mustAsk);
@@ -279,6 +295,10 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
         if (!parsed.ok) return err(parsed.errors);
         const plan = parsed.value;
         if (writerMode === "library" && plan.mode === "out_of_library") return { kind: "continue", isError: true, content: OOL_NEEDS_PASS_ERROR };
+        //  §4.hz — المسارُ السريع على بروتوكوله وحده: غيرُه خطأٌ يُصحَّح ولا يُحسب تقديماً.
+        if (writerMode === "fast" && (plan.mode !== "library" || plan.protocolId !== fastProtocolId)) {
+          return { kind: "continue", isError: true, content: JSON.stringify({ errors: [`Fast path: submit a library plan on protocol_id ${fastProtocolId} only.`] }) };
+        }
         if (!rev && ctxA.v3) {
           const protocolCode = plan.mode === "library" ? ctxA.library.find((l) => l.id === plan.protocolId)?.code ?? null : null;
           const caution = examCautionInputsMissing(readStoredAssessment(ctxA.exam.assessment),
@@ -310,6 +330,8 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
           const code = g.blocking.some((b) => b.code === "empty_plan") ? "empty_plan" : "gates_blocking";
           return { kind: "done", outcome: { kind: "failed", code, detail: g.blocking.map((b) => b.code).join(","), result: resultOf() } };
         }
+        //  §4.hz — المسارُ السريع: البوّاباتُ الحتمية هي المراجع — لا مراجعَ مستقلّ ولا مدقّق.
+        if (writerMode === "fast") { st.accepted = plan; st.acceptedGated = g.plan; return { kind: "done", outcome: { kind: "done" } }; }
         const rv = await runReviewer(g.plan, g.log, round);
         const so = subOutcome(rv);
         if (so) return { kind: "done", outcome: so };

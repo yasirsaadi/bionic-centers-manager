@@ -43,7 +43,7 @@ const webFetch = (maxUses: number, maxContent = WEB_FETCH_MAX_CONTENT_TOKENS) =>
  */
 const REQUEST_OOL = tool("request_out_of_library_research", "Call this ALONE, before any guideline research, only when NO library protocol fits this patient. It ends this conversation; a new one starts with the out-of-library research budget. Do not call it to check a contraindication for a library plan — use your small web budget for that.", REQUEST_OOL_SCHEMA);
 
-export type ToolMode = "library" | "out_of_library";
+export type ToolMode = "library" | "out_of_library" | "fast";
 const LIB_FETCH = LIBRARY_FETCH_MAX_CONTENT_TOKENS;
 /** **القائمةُ الثابتة لكلّ دورٍ ووضع** — نفسُ المصفوفة في كلّ طلبٍ من المحادثة. والمدقّقُ لخارج المكتبة وحده. */
 export const TOOLS_BY_MODE: Record<ToolMode, Record<AgentRole, Anthropic.ToolUnion[]>> = {
@@ -53,6 +53,13 @@ export const TOOLS_BY_MODE: Record<ToolMode, Record<AgentRole, Anthropic.ToolUni
     reviewer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_REVIEW,
       webSearch(LIBRARY_WEB_BUDGET.reviewer.searches), webFetch(LIBRARY_WEB_BUDGET.reviewer.fetches, LIB_FETCH)],
     auditor: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, NEW_FINDING, SUBMIT_AUDIT, webSearch(20), webFetch(30)],
+  },
+  //  §4.hz — المسارُ السريع: لا بحثَ ولا فتحَ ولا أسئلةَ ولا «خارج المكتبة» — قراءةُ المكتبة و«أوقف» و«لا خطّة» والتقديمُ وحدها.
+  //  والمراجعُ والمدقّقُ لا يُستدعيان فيه (البوّاباتُ المراجع)؛ قائمتاهما للاكتمال وحده.
+  fast: {
+    writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_PLAN],
+    reviewer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_REVIEW],
+    auditor: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, NEW_FINDING, SUBMIT_AUDIT],
   },
   out_of_library: {
     writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, ASK_QUESTIONS, DECLINE, NEW_FINDING, SUBMIT_PLAN, webSearch(20), webFetch(25)],
