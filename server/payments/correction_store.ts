@@ -323,10 +323,17 @@ async function requestIsStaleTx(tx: any, current: Payment, beforeSnapshot: unkno
   const snapGift = snapshot.giftSplitRowId == null ? null : Number(snapshot.giftSplitRowId);
   delete snapshot.giftSplitRowId;
   if (legacy) {
-    const later = await tx.execute(sql`
-      SELECT 1 FROM payments p, financial_correction_requests r
-       WHERE p.gift_of_payment_id = ${current.id} AND r.id = ${requestId} AND p.date >= r.requested_at LIMIT 1`);
-    if (later.rows.length) return true;
+    //  **ووقتُ الإنشاء من سطر التدقيق لا من تاريخ الدفعة** (مراجعةُ Codex على #846): `payments.date` يصحّحه المسؤول («تعديل الدفعة» بتاريخها)، فهديةٌ مُنحت
+    //  بعد الطلب ثمّ أُرجع تاريخُها كانت تُقرأ سابقةً له. فسطرُ التصحيح الذي كتبها (`GIFT_ROW_AUDIT_MARK`) هو وقتُها — وصفُّ هديةٍ لا سطرَ له ⟵ متقادم (الاتّجاهُ الآمن).
+    const gift = await existingGiftSplitTx(tx, current.id);
+    if (gift) {
+      const made = ((await tx.execute(sql`
+        SELECT MIN(a.created_at) < r.requested_at AS before_request FROM audit_log a, financial_correction_requests r
+         WHERE r.id = ${requestId} AND a.entity_type = 'payment' AND a.entity_id = ${current.id}
+           AND a.notes LIKE ${`%${GIFT_ROW_AUDIT_MARK(gift.id)}%`}
+         GROUP BY r.requested_at`)).rows as any[])[0];
+      if (!made || made.before_request !== true) return true;
+    }
   } else if (((await existingGiftSplitTx(tx, current.id))?.id ?? null) !== snapGift) return true;
   if (snapshot.caseId == null && current.caseId != null && (await paymentHomeTx(tx, current.id))?.homed) {
     delete snapshot.caseId;
@@ -366,6 +373,9 @@ export interface CorrectionWriteResult {
   giftRow?: Payment | null;
 }
 
+/** **علامةُ صفّ الهدية في سطر التدقيق** — وقتُ ذلك السطر وقتُ إنشاء الصفّ الذي لا يُعدَّل (`requestIsStaleTx` يقرؤه؛ مراجعةُ Codex على #846). */
+export const GIFT_ROW_AUDIT_MARK = (id: number) => `صفٌّ جديد #${id} بلا مبلغ`;
+
 /** سطرٌ يُلحق بملاحظة التدقيق بما فعله الكاتبُ فوق التصحيح نفسِه. */
 export function correctionSideNotes(r: CorrectionWriteResult): string {
   const parts: string[] = [];
@@ -374,7 +384,7 @@ export function correctionSideNotes(r: CorrectionWriteResult): string {
   } else if (r.rehome && r.rehome.to == null && r.rehome.reason) {
     parts.push("بقيت الدفعةُ بلا قسم — لا قسمَ لصاحبها بوسمها");
   }
-  if (r.giftRow) parts.push(`منها مهداة: ${r.giftRow.sessionCount} جلسة هدية — صفٌّ جديد #${r.giftRow.id} بلا مبلغ`);
+  if (r.giftRow) parts.push(`منها مهداة: ${r.giftRow.sessionCount} جلسة هدية — ${GIFT_ROW_AUDIT_MARK(r.giftRow.id)}`);
   if (r.journalSkipped) parts.push("بلا قيدٍ محاسبيّ جديد: الفرعُ بلا صندوقٍ أو حسابِ إيراد في الدليل");
   for (const p of r.plans) parts.push(`خطّةُ الأقساط #${p.planId}: ${p.totalBefore} ⟵ ${p.totalAfter} (${p.countBefore} ⟵ ${p.countAfter} قسطاً)`);
   return parts.length ? ` — ${parts.join(" · ")}` : "";

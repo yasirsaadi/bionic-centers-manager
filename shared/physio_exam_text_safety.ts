@@ -54,7 +54,9 @@ function negatedByList(text: string, index: number): boolean {
     if (!item.length) return false;
     //  أوّلُ البنود يبدأ بنفي الوجود («لا يوجد خدر حول الشرج» · «نفى المريض أيّ سلس»): بعده ثلاثُ كلماتٍ على الأكثر؛ وغيرُه كلمتان.
     //  «المريض ينفي أيّ …» — الفاعلُ قبل النفي.
-    const lead = /^(المريض|المريضه|المراجع|patient|the)$/i.test(item[0]) && item.length > 1 ? 1 : 0;
+    //  و"the patient" كلمتان (مراجعةُ Codex على #847).
+    const lead = /^the$/i.test(item[0]) && /^(patient|pt)$/i.test(item[1] ?? "") && item.length > 2 ? 2
+      : /^(المريض|المريضه|المراجع|المراجعه|patient|pt)$/i.test(item[0]) && item.length > 1 ? 1 : 0;
     let body = item;
     if (item.length >= lead + 2 && LIST_NEGATOR_TWO.test(`${item[lead]} ${item[lead + 1]}`)) body = item.slice(lead + 2);
     else if (LIST_NEGATOR_ONE.test(item[lead])) body = item.slice(lead + 1);
