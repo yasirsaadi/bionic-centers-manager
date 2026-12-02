@@ -16,7 +16,7 @@ import { apiRequest, invalidatePatientData } from "@/lib/queryClient";
 import { ADJUNCT_OFF_TURN_NOTE, DRY_NEEDLING_DEVICE_CODE } from "@shared/physio_protocols";
 import { checkVisitDate, baghdadTodayYmd, mayBackdateVisits } from "@shared/visit_date";
 import { isScheduled, scheduleOffNote, scheduleState, SHOCKWAVE_CENTRE_RULE_AR } from "@shared/physio_device_settings";
-import { AFTER_BLOCK_NOTE, afterBlockOffDevices, isAfterBlock, shockwaveRemaining, EXERCISE_DEVICE_CODE, heatOffOnShockwaveDay, phaseForSession, sessionAdjuncts, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE } from "@shared/physio_plans";
+import { AFTER_BLOCK_NOTE, afterBlockOffDevices, defaultOffTurn, isAfterBlock, shockwaveRemaining, EXERCISE_DEVICE_CODE, heatOffOnShockwaveDay, phaseForSession, sessionAdjuncts, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE } from "@shared/physio_plans";
 import { PART_LABELS, partOfDeviceCode, type PlanPart } from "@shared/physio_plan_assignment";
 import { dayAr, timeAr, useAssignmentRefresh, type AssignmentView } from "@/components/physio/OpusAssignment";
 import { PartVersionNotices, type PartNoticeView } from "@/components/physio/PartVersionNotice";
@@ -161,9 +161,10 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
     const out = outOfRangeFor(q.data);
     setLines(q.data.devices.map((d) => {
       //  §4.dn — البندُ الدوريّ مُعلَّمٌ «نُفّذ» حين يحين موعدُه وحده.
-      const offTurn = out.has(d.deviceId) || isScheduled(d)
-        ? !scheduleState(d, (q.data!.scheduleHistory?.[d.deviceId] ?? []).filter((x) => x <= today), today).due
-        : after.has(d.deviceId) || (d.centreUse === "adjunct" && d.deviceId !== turn);
+      //  مراجعةُ Codex على #869: خارجَ النطاق «ليس دورَه» دائماً — ولو حان موعدُ الدوريّ (`defaultOffTurn`).
+      const offTurn = defaultOffTurn({ outOfRange: out.has(d.deviceId), scheduled: isScheduled(d),
+        due: isScheduled(d) && scheduleState(d, (q.data!.scheduleHistory?.[d.deviceId] ?? []).filter((x) => x <= today), today).due,
+        afterBlock: after.has(d.deviceId), adjunct: d.centreUse === "adjunct", isTurn: d.deviceId === turn });
       const banned = forbiddenOf(d);
       return { deviceId: d.deviceId, done: !banned && !offTurn && (d.code !== DRY_NEEDLING_DEVICE_CODE || canNeedle),
         minutes: d.minutes == null ? "" : String(d.minutes), note: banned ? deviceForbiddenNote(banned.reasonAr) : "" };
@@ -173,7 +174,9 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
     setShownVersion(q.data.origin === "opus" ? q.data.executionVersion ?? null : null);
   }, [q.data?.id, planId, reloadKey, openSession?.id ?? 0, (q.data?.forbiddenNow ?? []).map((f) => f.deviceCode).join(","),
     //  §4.hr — حالُ «بعد اكتمال الجلسات» تتبدّل بعدد الجلسات وتاريخ الموجات (مراجعةٌ مستقلّة: بيانات الخطّة المخزَّنة ثمّ الأحدث).
-    q.data ? Array.from(afterBlockFor(q.data, openSessionDate(q.data) ?? baghdadTodayYmd())).join(",") : ""]);
+    q.data ? Array.from(afterBlockFor(q.data, openSessionDate(q.data) ?? baghdadTodayYmd())).join(",") : "",
+    //  مراجعةُ Codex على #869: عددُ الجلسات قبل هذه يتقدّم بجلسةٍ سجّلها زميل فيعبر حدَّ نطاق جهاز — فتُعاد العلاماتُ الافتراضية.
+    q.data ? Array.from(outOfRangeFor(q.data).keys()).join(",") : ""]);
   //  **مرحلةُ رقم هذه الجلسة** — تُعاد حين يتحدّث عددُ الجلسات (خطّةٌ مخزَّنة ثمّ أحدث، أو جلسةٌ سجّلها زميل) ما لم يخترها المعالج.
   const sessionsSoFar = sessionsBeforeThis;
   const phasesKey = (q.data?.phases ?? []).map((p) => `${p.position}:${p.sessionFrom ?? ""}-${p.sessionTo ?? ""}:${p.exercises.map((x) => x.exerciseId).join(".")}`).join("|");
