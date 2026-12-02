@@ -769,6 +769,17 @@ async function main() {
       const lr2 = await ask(mgr, { patientId: LR.id, caseId: LR.cases.physiotherapy, amount: 525_000, reason: "stopped_treatment", detail: "خمس عشرة", sessionsReturned: [{ treatmentType: DEV, sessionCount: 15 }] });
       same("م١٠د. **المُرجَعُ سابقاً يخرج من أحدث الدفعات** (مراجعةُ Codex على #835): أرجع خمساً من دفعة ٣٥ ثمّ اشترى عشراً بـ٣٥ ⟵ الباقي ١٠ و٥ بـ٣٥ و١٠ بـ٢٥، وخمسَ عشرةَ بـ٥٢٥ ألفاً تُقبل",
         [lr1.status, lr1a.status, lrs?.lots, lr2.status], [201, 200, [{ n: 10, price: 35_000 }, { n: 5, price: 35_000 }, { n: 10, price: 25_000 }], 201]);
+      const LP = await mkPatient("خطّةٌ بدفعتين ثمّ استرجاع", [{ type: "physiotherapy", cost: 600_000 }], BG);
+      await q(`UPDATE patients SET is_physiotherapy = true, physio_plan = $2::jsonb WHERE id = $1`, [LP.id, JSON.stringify([{ treatmentType: DEV, sessionCount: 20 }])]);
+      await q(`INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, session_count, notes, date)
+               VALUES ($1,$2,250000,$3,$4,10,$5,'2026-10-10 09:00'::timestamp), ($1,$2,350000,$3,$4,10,$5, now() - interval '6 day')`, [LP.id, BG, LP.cases.physiotherapy, DEV, MARK]);
+      const lp1 = await ask(mgr, { patientId: LP.id, caseId: LP.cases.physiotherapy, amount: 280_000, reason: "stopped_treatment", detail: "ثمان", sessionsReturned: [{ treatmentType: DEV, sessionCount: 8 }] });
+      const lp1a = await http("POST", `/api/patient-refunds/${lp1.body?.id}/approve`, S.admin, { deductHospital: false });
+      const lps = (await refundStore.physioSessionStateTx(db as any, LP.id, LP.cases.physiotherapy)).state.find((r) => r.treatmentType === DEV);
+      const lp2 = await ask(mgr, { patientId: LP.id, caseId: LP.cases.physiotherapy, amount: 175_000, reason: "stopped_treatment", detail: "خمس", sessionsReturned: [{ treatmentType: DEV, sessionCount: 5 }] });
+      const lp3 = await ask(mgr, { patientId: LP.id, caseId: LP.cases.physiotherapy, amount: 145_000, reason: "stopped_treatment", detail: "خمس", sessionsReturned: [{ treatmentType: DEV, sessionCount: 5 }] });
+      same("م١٠هـ. **المُرجَعُ بالخطّة يخرج من الدفعات أيضاً** (مراجعةُ Codex على #836): خطّةٌ بعشرٍ بـ٢٥ وعشرٍ بـ٣٥ أُرجع منها ثمانٍ ⟵ الباقي ٢ بـ٣٥ و١٠ بـ٢٥، فخمسٌ قيمتُها ١٤٥ ألفاً لا ١٧٥",
+        [lp1.status, lp1a.status, lps?.remaining, lps?.lots, lp2.status, lp3.status], [201, 200, 12, [{ n: 2, price: 35_000 }, { n: 10, price: 25_000 }], 409, 201]);
       const UN = await pkg("زياراتٌ بلا نوع", 0);
       await q(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date)
                SELECT $1,$2,$3,NULL, now() - (g || ' hour')::interval FROM generate_series(1, 23) g`, [UN.id, BG, UN.cases.physiotherapy]);
