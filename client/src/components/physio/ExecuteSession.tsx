@@ -16,7 +16,7 @@ import { apiRequest, invalidatePatientData } from "@/lib/queryClient";
 import { ADJUNCT_OFF_TURN_NOTE, DRY_NEEDLING_DEVICE_CODE } from "@shared/physio_protocols";
 import { checkVisitDate, baghdadTodayYmd, mayBackdateVisits } from "@shared/visit_date";
 import { isScheduled, scheduleOffNote, scheduleState, SHOCKWAVE_CENTRE_RULE_AR } from "@shared/physio_device_settings";
-import { AFTER_BLOCK_NOTE, afterBlockOffDevices, defaultOffTurn, isAfterBlock, shockwaveRemaining, EXERCISE_DEVICE_CODE, heatOffOnShockwaveDay, phaseForSession, sessionAdjuncts, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE } from "@shared/physio_plans";
+import { AFTER_BLOCK_NOTE, afterBlockOffDevices, defaultOffTurn, offTurnAtFinish, isAfterBlock, shockwaveRemaining, EXERCISE_DEVICE_CODE, heatOffOnShockwaveDay, phaseForSession, sessionAdjuncts, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE } from "@shared/physio_plans";
 import { PART_LABELS, partOfDeviceCode, type PlanPart } from "@shared/physio_plan_assignment";
 import { dayAr, timeAr, useAssignmentRefresh, type AssignmentView } from "@/components/physio/OpusAssignment";
 import { PartVersionNotices, type PartNoticeView } from "@/components/physio/PartVersionNotice";
@@ -253,10 +253,8 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   const isOffTurn = (deviceId: number) => {
     const d = q.data?.devices.find((x) => x.deviceId === deviceId);
     if (!d) return false;
-    if (heatOff.has(deviceId)) return true;
-    if (afterBlock.has(deviceId)) return true;
-    if (isScheduled(d)) return !stateOf(d).due;
-    return d.centreUse === "adjunct" && deviceId !== turnId;
+    return offTurnAtFinish({ heatOff: heatOff.has(deviceId), outOfRange: outOfRange.has(deviceId), afterBlock: afterBlock.has(deviceId),
+      scheduled: isScheduled(d), due: isScheduled(d) && stateOf(d).due, adjunct: d.centreUse === "adjunct", isTurn: deviceId === turnId });
   };
   const activeLines = lines.filter((_l, i) => !q.data || !q.data.devices[i] || lineActive(q.data.devices[i]));
   //  §4.hr — **قرارُ سليم**: الموجاتُ الصادمة مُعلَّمةٌ «نُفّذ» هنا أو نُفّذت للمريض في جلسةٍ أخرى بتاريخ هذه ⟵ الأجهزةُ الحرارية تُلغى علامتُها ولا تُعلَّم.
