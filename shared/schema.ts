@@ -781,6 +781,8 @@ export const payments = pgTable("payments", {
   // payments, and an FK here would break that cascade order.
   visitId: integer("visit_id"),
   invoiceId: integer("invoice_id"),
+  /** صفُّ «منها مهداة» من «تعديل الدفعة»: الدفعةُ التي خرج منها (ترحيل ٢١٧ — §4.ht التكملة ٣). معرّفٌ صرف بلا مفتاحٍ أجنبيّ. */
+  giftOfPaymentId: integer("gift_of_payment_id"),
   /**
    * حلقة الجهاز التي يخصّها هذا الصفّ (migration 049). فارغة لكل صفٍّ قائم،
    * ولا يكتبها أحد بعد — هذه المرحلة أساسٌ بلا سلوك.

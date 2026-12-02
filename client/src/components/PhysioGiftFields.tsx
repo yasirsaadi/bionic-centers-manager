@@ -33,14 +33,14 @@ export function PhysioGiftInput({ row, onChange, testId, disabled }: {
 }
 
 /** السطرُ تحت الخانتين: المدفوعُ والهدية، أو الخطأ. لا شيءَ بلا هدية. */
-export function PhysioGiftSummary({ row, price, testId }: { row: PhysioGiftRow; price?: number; testId: string }) {
+export function PhysioGiftSummary({ row, price, amount, testId }: { row: PhysioGiftRow; price?: number; amount?: number; testId: string }) {
   const err = physioGiftError(row);
   if (err) {
     return (
       <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md px-2 py-1.5" data-testid={`${testId}-error`}>{err}</p>
     );
   }
-  const s = physioGiftSummary(row, price);
+  const s = physioGiftSummary(row, price, amount);
   if (!s) return null;
   return (
     <div className="text-xs leading-6 bg-blue-50 border border-blue-200 rounded-md px-2 py-1.5" data-testid={testId}>

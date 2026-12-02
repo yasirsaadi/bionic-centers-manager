@@ -78,10 +78,11 @@ export const PAYMENT_CORRECTION_FIELD_LABELS: Record<string, string> = {
   isFreeSessions: "جلسات مجانية",
   notes: "الملاحظات",
   sessionCount: "عدد الجلسات",
+  giftSplit: "منها مهداة",
 };
 
 /** ترتيبُ الحقول في العرض ثابتٌ ومقروء — لا ترتيبَ مفاتيح JSON. */
-export const PAYMENT_CORRECTION_FIELD_ORDER = ["amount", "date", "paymentTreatmentType", "isFreeSessions", "notes", "sessionCount"] as const;
+export const PAYMENT_CORRECTION_FIELD_ORDER = ["amount", "date", "paymentTreatmentType", "isFreeSessions", "notes", "sessionCount", "giftSplit"] as const;
 
 const latin = (s: string) => toEnglishDigits(s);
 
@@ -102,6 +103,11 @@ export function paymentCorrectionValueText(field: string, value: unknown): strin
     }
     case "date": return baghdadYmd(value);
     case "isFreeSessions": return value === true || value === "true" ? "نعم" : "لا";
+    //  «منها مهداة» على التعديل (§4.ht التكملة ٣): صفُّ هديةٍ جديد بجانب الدفعة — بلا مبلغ.
+    case "giftSplit": {
+      const n = Number(latin(String(value)));
+      return Number.isFinite(n) && n > 0 ? `${n} جلسة هدية (صفٌّ جديد بلا مبلغ)` : "—";
+    }
     default: return latin(String(value));
   }
 }

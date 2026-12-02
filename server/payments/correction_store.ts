@@ -57,6 +57,7 @@ import { logAudit } from "../accounting/ledger";
 import { createJournalForPaymentTx, reverseJournalForPaymentTx, ClosedPeriodError } from "../accounting/auto_journal";
 import { deviceServiceOfPaymentType } from "@shared/device_attribution";
 import { sameText, toEnglishDigits } from "@shared/digits";
+import { physioGiftAllowed } from "@shared/physio_gift_entry";
 import { storage } from "../storage";
 import { rehomePaymentCaseTx, paymentHomeTx, type RehomeResult } from "./case_home";
 import { snapshotPlanOpeningSumsTx, rebaseFrozenPlansTx, type PlanRebase } from "../installments/store";
@@ -95,6 +96,8 @@ export type RawPaymentPatch = {
   isFreeSessions?: unknown;
   notes?: unknown;
   sessionCount?: unknown;
+  /** «منها مهداة» (§4.ht التكملة ٣): كم من `sessionCount` (الكلّيّ) هدية — يُكتب صفَّ هديةٍ مستقلّاً، والدفعةُ بالباقي. */
+  giftCount?: unknown;
 };
 
 /** الحقيبةُ بعد التطبيع — فقط ما وصل وتغيّر فعلاً عن المخزَّن. */
@@ -105,6 +108,8 @@ type NormalizedPatch = {
   isFreeSessions?: boolean;
   notes?: string | null;
   sessionCount?: number | null;
+  /** جلساتٌ تخرج من الدفعة إلى صفّ هديةٍ جديد بلا مبلغ (`is_free_sessions`) — و`sessionCount` أعلاه المدفوعُ وحده. */
+  giftSplit?: number;
 };
 
 const PROTECTED_KEYS = ["amount", "date", "paymentTreatmentType", "isFreeSessions"] as const;
@@ -125,6 +130,22 @@ function backdatedFromCustomDate(customDate: string): Date {
 function toBaghdadYMD(d: Date): string {
   const baghdadOffset = 3 * 60 * 60 * 1000;
   return new Date(d.getTime() + baghdadOffset).toISOString().split("T")[0];
+}
+
+/**
+ * **«منها مهداة» عددٌ أو نصُّ أرقامٍ لا غير** (§4.ht التكملة ٣ — المراجعةُ المستقلّة): قارئٌ واحد للنقطة ولـ`diffPaymentPatch`، فلا يقرأ أحدُهما
+ * `true` صفراً (فيتخطّى حارسَ «اعتماد الخصم») ويقرؤه الآخرُ واحداً. الفراغُ `null`، وغيرُ العدد ٤٠٠.
+ */
+export function parseGiftCount(raw: unknown): number | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === "string") {
+    const t = toEnglishDigits(raw).trim();
+    if (t === "") return null;
+    if (!/^\d+$/.test(t)) throw new CorrectionError("«منها مهداة» عددٌ صحيح غير سالب", 400);
+    return Number(t);
+  }
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) return raw;
+  throw new CorrectionError("«منها مهداة» عددٌ صحيح غير سالب", 400);
 }
 
 /**
@@ -197,6 +218,36 @@ export function diffPaymentPatch(before: Payment, raw: RawPaymentPatch): {
     if (normalizedNext !== cur) changed.sessionCount = normalizedNext;
   }
 
+  //  ══ **«منها مهداة» على تعديل الدفعة** (§4.ht التكملة ٣ — واقعةُ وفاء طالب علوان) ══════════════════════════════════════════
+  //  المسؤولُ غيّر جلساتِ دفعةٍ من ٨ إلى ١٤ يقصد ١٠ مدفوعة و٤ هدية، والنافذةُ لا تعرف الهدية فحُفظت الأربعَ عشرةَ مدفوعة — فيسعّر الاسترجاعُ
+  //  الجلسةَ ٢٥٬٠٠٠ لا ٣٥٬٠٠٠ ولا يعرف ما يُلغى. فالكلّيُّ يُكتب في «عدد الجلسات» و«منها مهداة» بجانبه: **الدفعةُ تبقى بالمدفوع، والهديةُ
+  //  صفٌّ مستقلّ** بالنوع نفسِه وتاريخها بلا مبلغ — كما تكتبها أبوابُ الإدخال الثلاثة. ولا مالَ يتحرّك فلا قيدَ يُعاد.
+  const gift = parseGiftCount(raw.giftCount);
+  if (gift !== null) {
+    if (gift > 0) {
+      const total = changed.sessionCount !== undefined ? changed.sessionCount : (raw.sessionCount !== undefined
+        ? (raw.sessionCount === null || raw.sessionCount === "" ? null
+          : Number(typeof raw.sessionCount === "string" ? toEnglishDigits(raw.sessionCount) : raw.sessionCount))
+        : (before.sessionCount ?? null));
+      const tag = changed.paymentTreatmentType !== undefined ? changed.paymentTreatmentType : (before.paymentTreatmentType ?? null);
+      const free = changed.isFreeSessions !== undefined ? changed.isFreeSessions : Boolean(before.isFreeSessions);
+      if (free) throw new CorrectionError("الدفعةُ كلُّها جلساتٌ مجانية — لا «منها مهداة» عليها", 400);
+      if (!physioGiftAllowed(String(tag ?? ""))) {
+        throw new CorrectionError("«منها مهداة» لدفعةٍ بنوع علاجٍ طبيعيّ واحد — اختر نوعَ الجلسات أوّلاً", 400);
+      }
+      const t = Number(total);
+      if (!Number.isInteger(t) || t <= 0) throw new CorrectionError("اكتب عددَ الجلسات الكلّيّ قبل «منها مهداة»", 400);
+      if (gift > t) throw new CorrectionError(`المهداة (${gift}) أكثر من العدد الكلّي (${t}) — صحّحها`, 400);
+      if (gift === t) {
+        throw new CorrectionError("الجلساتُ كلُّها مهداة والدفعةُ تحمل مبلغاً — اجعل المهداة أقلّ من الكلّيّ، أو علِّم «جلسات مجانية»", 400);
+      }
+      const paid = t - gift;
+      if (paid !== (before.sessionCount ?? null)) changed.sessionCount = paid;
+      else delete changed.sessionCount;
+      changed.giftSplit = gift;
+    }
+  }
+
   return { changed, touchesProtected };
 }
 
@@ -260,7 +311,9 @@ function isStale(current: Payment, snapshot: Record<string, unknown>): boolean {
  * أو «انسبها»، أو تصحيحٌ — §4.hh) لم تتقادم: النسبةُ تصحيحٌ للإسناد لا للمال، وردُّ الطلب بها كان يُلزم الموظّفَ بطلبٍ ثانٍ لما لم يتغيّر.
  * وكلُّ حقلٍ آخر يُقارَن كما كان. قاعدةٌ واحدة للاعتماد ولإسقاط المتقادم عند طلبٍ جديد.
  */
-async function requestIsStaleTx(tx: any, current: Payment, beforeSnapshot: unknown): Promise<boolean> {
+async function requestIsStaleTx(tx: any, current: Payment, beforeSnapshot: unknown, requestedPatch?: unknown): Promise<boolean> {
+  //  **وطلبُ «منها مهداة» يتقادم بهديةٍ كُتبت بعده** (ترحيل ٢١٧): الهديةُ لا تمسّ صفَّ الدفعة، فلقطتُه وحدها لا تراها.
+  if (Number((requestedPatch as any)?.giftSplit) > 0 && await existingGiftSplitTx(tx, current.id)) return true;
   const snapshot = { ...((beforeSnapshot ?? {}) as Record<string, unknown>) };
   if (snapshot.caseId == null && current.caseId != null && (await paymentHomeTx(tx, current.id))?.homed) {
     delete snapshot.caseId;
@@ -296,6 +349,8 @@ export interface CorrectionWriteResult {
   rehome: RehomeResult | null;
   /** خططُ الأقساط التي أُعيد حسابُ مبلغها المجمَّد. */
   plans: PlanRebase[];
+  /** صفُّ «منها مهداة» الذي كُتب بجانب الدفعة (§4.ht التكملة ٣). */
+  giftRow?: Payment | null;
 }
 
 /** سطرٌ يُلحق بملاحظة التدقيق بما فعله الكاتبُ فوق التصحيح نفسِه. */
@@ -306,10 +361,42 @@ export function correctionSideNotes(r: CorrectionWriteResult): string {
   } else if (r.rehome && r.rehome.to == null && r.rehome.reason) {
     parts.push("بقيت الدفعةُ بلا قسم — لا قسمَ لصاحبها بوسمها");
   }
+  if (r.giftRow) parts.push(`منها مهداة: ${r.giftRow.sessionCount} جلسة هدية — صفٌّ جديد #${r.giftRow.id} بلا مبلغ`);
   if (r.journalSkipped) parts.push("بلا قيدٍ محاسبيّ جديد: الفرعُ بلا صندوقٍ أو حسابِ إيراد في الدليل");
   for (const p of r.plans) parts.push(`خطّةُ الأقساط #${p.planId}: ${p.totalBefore} ⟵ ${p.totalAfter} (${p.countBefore} ⟵ ${p.countAfter} قسطاً)`);
   return parts.length ? ` — ${parts.join(" · ")}` : "";
 }
+
+/**
+ * **صفُّ «منها مهداة» بجانب الدفعة** (§4.ht التكملة ٣): بنوعها وقسمها وفرعها وتاريخها، بلا مبلغ، موسوماً `is_free_sessions` — كما تكتبه
+ * «إضافة دفعة» حرفاً بحرف: الإدراجُ ثمّ `creditGiftToPlanTx` (يرفع خطّةَ صاحب الخطّة ويَسِم `plan_credited` بالحقيقة). وقفلُ المريض أخذه
+ * المستدعي قبل صفّ الدفعة (`lockPatientForPaymentWriteTx`)، فلا جمودَ مع هديةٍ متزامنة. وبلا مالٍ فلا قيدَ ولا تنبيهَ مبلغ.
+ */
+async function writeGiftSplitRowTx(tx: any, paid: Payment, gift: number): Promise<Payment> {
+  //  **هديةٌ واحدة لكلّ دفعة** (ترحيل ٢١٧): تعديلٌ مكرَّر، أو اعتمادُ طلبٍ بعد تعديلٍ مباشرٍ بالهدية نفسِها، كان يكتب صفّاً ثانياً (١٤ ⟵ ١٨).
+  const existing = await existingGiftSplitTx(tx, paid.id);
+  if (existing) throw new CorrectionError(GIFT_SPLIT_EXISTS(existing), 409);
+  const tag = String(paid.paymentTreatmentType ?? "").trim();
+  //  **وتاريخُها يومُ منحها لا تاريخُ الدفعة** (المراجعةُ المستقلّة): الخطّةُ ترتفع بها الآن، والاسترجاعُ يُلغي الهدايا بترتيب الزمن (§4.ht التكملة ١)
+  //  — فصفٌّ بتاريخٍ قديم كان يأكله إلغاءُ استرجاعٍ سبق منحَه.
+  const inserted = await storage.createPayment({
+    patientId: paid.patientId, branchId: paid.branchId, caseId: paid.caseId ?? null,
+    amount: 0, isFreeSessions: true, paymentTreatmentType: tag, sessionCount: gift, giftOfPaymentId: paid.id,
+    notes: `${tag} (${gift} جلسة هدية) — منها مهداة من دفعة #${paid.id}`,
+  } as any, tx);
+  await storage.creditGiftToPlanTx(tx, inserted);
+  const [fresh] = await tx.select().from(payments).where(eq(payments.id, inserted.id));
+  return (fresh ?? inserted) as Payment;
+}
+
+/** صفُّ «منها مهداة» القائم لهذه الدفعة إن وُجد (ترحيل ٢١٧). */
+async function existingGiftSplitTx(tx: any, paymentId: number): Promise<{ id: number; n: number } | null> {
+  const [row] = (await tx.execute(sql`SELECT id, session_count FROM payments WHERE gift_of_payment_id = ${paymentId} ORDER BY id LIMIT 1`)).rows as any[];
+  return row ? { id: Number(row.id), n: Number(row.session_count) || 0 } : null;
+}
+
+const GIFT_SPLIT_EXISTS = (g: { id: number; n: number }) =>
+  `لهذه الدفعة هديةٌ مسجّلة (${g.n} جلسة — الصفّ #${g.id}) — عدّل صفَّ الهدية نفسَه أو احذفه، ولا تُكتب هديةٌ ثانية`;
 
 /**
  * الكتابةُ الوحيدة على صفّ الدفعة — تحت معاملة المستدعي دائماً.
@@ -412,9 +499,10 @@ async function applyCorrectionWriteTx(tx: any, params: {
   }
 
   await storage.reconcileGiftPlanTx(tx, before, final);
+  const giftRow = changed.giftSplit && changed.giftSplit > 0 ? await writeGiftSplitRowTx(tx, final, changed.giftSplit) : null;
   const plans = await rebase("تصحيح");
 
-  return { payment: final, journalRebuilt: touchesJournal && !journalSkipped, journalSkipped, rehome, plans };
+  return { payment: final, journalRebuilt: touchesJournal && !journalSkipped, journalSkipped, rehome, plans, giftRow };
 }
 
 /**
@@ -501,6 +589,10 @@ export async function requestPaymentCorrection(params: {
         throw new CorrectionError("لا يوجد تغييرٌ في حقلٍ محميّ يستدعي تصحيحاً", 400);
       }
       changed = diff.changed;
+      if (changed.giftSplit) {
+        const g = await existingGiftSplitTx(tx, before.id);
+        if (g) throw new CorrectionError(GIFT_SPLIT_EXISTS(g), 409);
+      }
     }
 
     const [dup] = await tx.select()
@@ -513,7 +605,7 @@ export async function requestPaymentCorrection(params: {
     //  ══ **والمعلَّقُ المتقادم لا يحبس الدفعة** (تحقّقُ الفرع ٢٠٢٦-١١-٢٩) ══
     //  طلبٌ تغيّرت دفعتُه بعده (تعديلٌ مباشر من المدير أو المسؤول) لا يُعتمد أبداً — الاعتمادُ يردّه ٤٠٩ — وكان يبقى معلَّقاً فيردّ كلَّ طلبٍ
     //  جديد على الدفعة حتى يرفضه المسؤولُ بيده. فيسقط هنا، تحت قفل الدفعة نفسِه، **بسببٍ مكتوب وردٍّ لطالبه**، ويُقدَّم الجديدُ على حالها الآن.
-    if (dup && await requestIsStaleTx(tx, before, dup.beforeSnapshot)) {
+    if (dup && await requestIsStaleTx(tx, before, dup.beforeSnapshot, dup.requestedPatch)) {
       await lapseStaleRequestTx(tx, dup, STALE_REQUEST_LAPSE_NOTE);
     } else if (dup) {
       //  **طلبٌ معلَّقٌ واحد للدفعة** (فهرسُ ٠٧١ الجزئيّ حارسٌ ثانٍ) — والرسالةُ تقول مَن ينتظر ومتى يُفتح البابُ ثانية.
@@ -576,7 +668,8 @@ export async function applyPaymentCorrectionDirect(params: {
     if (params.action === "update") {
       const diff = diffPaymentPatch(before, params.rawPatch);
       assertDeviceAttributionCompatible(before, diff.changed);
-      if (!diff.touchesProtected) throw new CorrectionError("لا يوجد ما يُصحَّح", 400);
+      //  و«منها مهداة» وحدها تصحيحٌ بلا مال (§4.ht التكملة ٣) — تمرّ من الكاتب الواحد بصفّ هديتها.
+      if (!diff.touchesProtected && !diff.changed.giftSplit) throw new CorrectionError("لا يوجد ما يُصحَّح", 400);
       changed = diff.changed;
     }
 
@@ -635,7 +728,7 @@ export async function approveCorrection(params: {
 
     //  **والتبنّي ليس تقادماً** (`requestIsStaleTx` — §4.hh). والمتقادمُ يُردّ ٤٠٩ ويبقى معلَّقاً للمسؤول (يرفضه بسببه)، ويُسقطه تلقائياً
     //  أوّلُ طلبٍ جديد على الدفعة (`requestPaymentCorrection`) — فلا يحبسها.
-    if (await requestIsStaleTx(tx, current, reqRow.beforeSnapshot)) {
+    if (await requestIsStaleTx(tx, current, reqRow.beforeSnapshot, reqRow.requestedPatch)) {
       throw new CorrectionError(
         "تغيّرت بيانات الدفعة منذ تقديم الطلب — أُلغي الاعتماد. راجِع الطلب من جديد.",
         409,

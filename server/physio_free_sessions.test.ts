@@ -2217,6 +2217,147 @@ async function state(pid: number) {
         "عع١٣. **وممّن يملكه**: ١٤ في العدّاد والمقبوضُ للعشر", `${x2.status} ${JSON.stringify(xs)}`);
     }
 
+    // ═══════════════════════════════════════════════════════════════════
+    console.log("\n── عه. «منها مهداة» على «تعديل الدفعة» (§4.ht التكملة ٣ — واقعةُ وفاء طالب علوان) ──");
+    // ═══════════════════════════════════════════════════════════════════
+    {
+      const T = "أجهزة علاج طبيعي";
+      const rowsOf = async (pid: number) => (await q(
+        `SELECT id, amount, session_count n, is_free_sessions f, plan_credited pc, case_id, branch_id, date, payment_treatment_type t, gift_of_payment_id g
+           FROM payments WHERE patient_id=$1 ORDER BY id`, [pid])).rows;
+      const seed = async (name: string, withPlan: boolean, n: number) => {
+        const pid = await mk(name, withPlan);
+        await q(`UPDATE patients SET total_cost=total_cost+$2 WHERE id=$1`, [pid, 10 * DV]);
+        await q(`UPDATE patient_cases SET cost=cost+$2 WHERE patient_id=$1 AND case_type='physiotherapy'`, [pid, 10 * DV]);
+        const r = await http("POST", "/api/payments", S, {
+          patientId: pid, branchId: BR, amount: 10 * DV, paymentMethod: "cash", paymentTreatmentType: T, sessionCount: n,
+          treatmentEntries: [{ treatmentType: T, sessionCount: n, cost: 10 * DV }],
+        });
+        const [row] = (await rowsOf(pid)).filter((x: any) => Number(x.amount) > 0);
+        return { pid, payId: Number(row?.id), created: r.status };
+      };
+      const edit = (who: any, payId: number, body: any) => http("PATCH", `/api/payments/${payId}`, who, {
+        amount: 10 * DV, paymentTreatmentType: T, isFreeSessions: false, ...body,
+      });
+      const journals = async (pid: number) => Number((await q(
+        `SELECT COUNT(*)::int c FROM journal_entries WHERE source_type='payment' AND source_id IN (SELECT id FROM payments WHERE patient_id=$1)`, [pid])).rows[0]?.c ?? 0);
+
+      //  الواقعةُ بحرفها: دفعةٌ بـ٣٥٠٬٠٠٠ عُدّلت جلساتُها إلى ١٤ وهي ١٠ مدفوعة و٤ هدية — فالمسؤولُ يكتب ١٤ و«منها مهداة» ٤.
+      const a = await seed("تعديل-بهدية", false, 8);
+      check(a.created === 201, "عه٠. الأساس: دفعةٌ مدفوعة بثماني جلسات", String(a.created));
+      const j0 = await journals(a.pid).catch(() => -1);
+      const e1 = await edit(S, a.payId, { sessionCount: 14, giftCount: 4 });
+      const ar = await rowsOf(a.pid);
+      const paidRow = ar.find((x: any) => Number(x.id) === a.payId);
+      const giftRow = ar.find((x: any) => x.f === true);
+      check(e1.status === 200 && Number(paidRow?.n) === 10 && Number(paidRow?.amount) === 10 * DV,
+        "عه١. **الدفعةُ تبقى بالمدفوع**: ١٠ جلسات بمبلغها كما هو", `${e1.status} ${JSON.stringify(e1.body)} ${JSON.stringify(ar)}`);
+      check(Boolean(giftRow) && Number(giftRow.n) === 4 && Number(giftRow.amount) === 0 && giftRow.t === T
+        && Number(giftRow.case_id) === Number(paidRow?.case_id) && Number(giftRow.branch_id) === Number(paidRow?.branch_id)
+        && Number(giftRow.g) === a.payId && Date.now() - new Date(giftRow.date).getTime() < 5 * 60_000,
+        "عه٢. **والهديةُ صفٌّ مستقلّ** بأربع جلساتٍ بلا مبلغ — بنوعها وقسمها وفرعها، ومربوطٌ بدفعته، وتاريخُه يومُ منحه (لا يأكله إلغاءُ استرجاعٍ سبقه)", JSON.stringify(ar));
+      const as = await state(a.pid);
+      check(as.sessions === 14 && as.paid === 10 * DV, "عه٣. **والعدّادُ ١٤ والمقبوضُ لم يتغيّر**", JSON.stringify(as));
+      const rs = await import("./patient_refunds/store");
+      const caseId = Number(paidRow?.case_id);
+      const st = await rs.physioSessionStateTx((await import("./db")).db as any, a.pid, caseId);
+      check(st.state.find((x: any) => x.treatmentType === T)?.freeKnown === 4,
+        "عه٤. **والاسترجاعُ يعرف الأربعَ هدية** (تُلغى ولا يُرجَع مالُها)", JSON.stringify(st.state));
+      if (j0 >= 0) check(await journals(a.pid) === j0, "عه٥. ولا قيدَ يُعاد — لا مالَ تحرّك", `${j0} ⟵ ${await journals(a.pid)}`);
+      const aud = (await q(`SELECT notes FROM audit_log WHERE entity_type='payment' AND entity_id=$1 ORDER BY id DESC LIMIT 1`, [a.payId])).rows[0];
+      check(String(aud?.notes ?? "").includes("منها مهداة"), "عه٦. وسطرُ التدقيق يقولها", JSON.stringify(aud));
+
+      //  صاحبُ الخطّة: الهديةُ ترفع خطّتَه كما ترفعها «إضافة دفعة» — العدُّ الكلّيّ ١٤ والمدفوعُ ١٠ كما كان.
+      const b = await seed("تعديل-بهدية-خطة", true, 10);
+      const bb = await state(b.pid);
+      const e2 = await edit(S, b.payId, { sessionCount: 14, giftCount: 4 });
+      const ba = await state(b.pid);
+      const bg = (await rowsOf(b.pid)).find((x: any) => x.f === true);
+      check(e2.status === 200 && ba.sessions === bb.sessions + 4 && bg?.pc === true,
+        "عه٧. **صاحبُ الخطّة**: الهديةُ ترفع الخطّةَ بأربع ويُوسَم صفُّها «في الخطّة»", `${e2.status} ${bb.sessions} ⟵ ${ba.sessions} ${JSON.stringify(bg)}`);
+
+      //  الحرّاس — ولا صفَّ يُكتب.
+      const c = await seed("تعديل-بهدية-حراس", false, 10);
+      const before = (await rowsOf(c.pid)).length;
+      const g1 = await edit(S, c.payId, { sessionCount: 14, giftCount: 15 });
+      const g2 = await edit(S, c.payId, { sessionCount: 14, giftCount: 14 });
+      const g3 = await edit(S, c.payId, { sessionCount: 14, giftCount: 4, paymentTreatmentType: `${T}، روبوت` });
+      const g4 = await edit(S, c.payId, { sessionCount: 14, giftCount: 4, isFreeSessions: true, reason: "تجربة" });
+      const g5 = await edit(S, c.payId, { sessionCount: 14, giftCount: -1 });
+      check([g1, g2, g3, g4, g5].every((g) => g.status === 400) && (await rowsOf(c.pid)).length === before,
+        "عه٨. **الحرّاس**: المهداةُ فوق الكلّيّ · كلُّها مهداة بمبلغ · نوعان · دفعةٌ مجانية · سالب ⟵ ٤٠٠ ولا صفّ",
+        JSON.stringify([g1, g2, g3, g4, g5].map((g) => [g.status, g.body?.message])));
+
+      //  «طلب تصحيح المدفوعات»: بلا «اعتماد الخصم» ⟵ ٤٠٣؛ ومعه ⟵ طلبٌ يقول «منها مهداة»، والاعتمادُ يكتب الهدية.
+      const mkReq = async (id: number, grant: boolean) => {
+        await q(`INSERT INTO system_users (id,username,password_hash,role,display_name,branch_id,is_active,can_view_payments,can_request_payment_correction,can_approve_discount)
+                 VALUES ($1,$2,'x','reception','طالب',$3,true,true,true,$4)
+                 ON CONFLICT (id) DO UPDATE SET is_active=true, can_view_payments=true, can_request_payment_correction=true, can_approve_discount=$4`,
+          [id, `physfree-req-${id}`, BR, grant]);
+        return { userId: id, branchId: BR, displayName: "طالب", isAdmin: false, role: "reception",
+          permissions: { canViewPatients: true, canViewPayments: true, canRequestPaymentCorrection: true, canApproveDiscount: grant } };
+      };
+      const noG = await mkReq(9934, false);
+      const withG = await mkReq(9935, true);
+      const d = await seed("طلب-بهدية", false, 10);
+      const r1 = await edit(noG, d.payId, { sessionCount: 14, giftCount: 4, reason: "منها هدية" });
+      check(r1.status === 403 && String(r1.body?.message ?? "").includes("اعتماد الخصم"),
+        "عه٩. **طلبُ هديةٍ ممّن لا يملك «اعتماد الخصم»** ⟵ ٤٠٣", `${r1.status} ${JSON.stringify(r1.body)}`);
+      const r2 = await edit(withG, d.payId, { sessionCount: 14, giftCount: 4, reason: "منها هدية" });
+      const reqId = Number(r2.body?.request?.id);
+      const patch = r2.body?.request?.requestedPatch ?? {};
+      const { paymentCorrectionChangeLines } = await import("@shared/payment_correction_access");
+      const lines = paymentCorrectionChangeLines("update", r2.body?.request?.beforeSnapshot, patch);
+      check(r2.status === 202 && Number(patch.giftSplit) === 4 && patch.sessionCount === undefined
+        && (await rowsOf(d.pid)).length === 1 && lines.some((l: string) => l.includes("منها مهداة") && l.includes("4 جلسة هدية")),
+        "عه١٠. **ومعه طلبٌ** يقول «منها مهداة: 4» — ولا صفَّ قبل الاعتماد", `${r2.status} ${JSON.stringify(patch)} ${JSON.stringify(lines)}`);
+      const ap = await http("POST", `/api/admin/payment-corrections/${reqId}/approve`, S, {});
+      const dr = await rowsOf(d.pid);
+      const ds = await state(d.pid);
+      check(ap.status === 200 && dr.length === 2 && dr.some((x: any) => x.f === true && Number(x.n) === 4 && Number(x.amount) === 0)
+        && ds.sessions === 14 && ds.paid === 10 * DV,
+        "عه١١. **والاعتمادُ يكتب الهدية** صفّاً مستقلّاً — والعدّادُ ١٤ والمقبوضُ كما هو", `${ap.status} ${JSON.stringify(ap.body)} ${JSON.stringify(dr)} ${JSON.stringify(ds)}`);
+
+      //  **هديةٌ واحدة لكلّ دفعة** (المراجعةُ المستقلّة): تعديلٌ مكرَّر ⟵ ٤٠٩ ولا صفّ.
+      const n2 = (await rowsOf(a.pid)).length;
+      const again = await edit(S, a.payId, { sessionCount: 14, giftCount: 4 });
+      check(again.status === 409 && (await rowsOf(a.pid)).length === n2 && (await state(a.pid)).sessions === 14,
+        "عه١٢. **تعديلٌ ثانٍ بهديةٍ على الدفعة نفسِها** ⟵ ٤٠٩ ولا هديةَ فوق هدية (كان ١٤ ⟵ ١٨)", `${again.status} ${JSON.stringify(again.body)}`);
+
+      //  وطلبٌ معلَّق ثمّ تعديلٌ مباشر بالهدية نفسِها ⟵ الاعتمادُ يردّه متقادماً.
+      const e = await seed("طلب-ثم-مباشر", false, 10);
+      const rq = await edit(withG, e.payId, { sessionCount: 14, giftCount: 4, reason: "منها هدية" });
+      const dir = await edit(S, e.payId, { sessionCount: 14, giftCount: 4 });
+      const ap2 = await http("POST", `/api/admin/payment-corrections/${Number(rq.body?.request?.id)}/approve`, S, {});
+      const er = await rowsOf(e.pid);
+      check(rq.status === 202 && dir.status === 200 && ap2.status === 409 && er.filter((x: any) => x.f === true).length === 1
+        && (await state(e.pid)).sessions === 14,
+        "عه١٣. **طلبٌ معلَّق ثمّ تعديلٌ مباشر بالهدية** ⟵ الاعتمادُ ٤٠٩ متقادماً، وهديةٌ واحدة والعدّادُ ١٤", `${rq.status} ${dir.status} ${ap2.status} ${JSON.stringify(er)}`);
+
+      //  **والطلبُ المتقادم بالهدية يسقط بطلبٍ جديد** — لا يحبس الدفعةَ حتى يرفضه المسؤول بيده.
+      const g = await seed("طلب-يسقط", false, 10);
+      const rq3 = await edit(withG, g.payId, { sessionCount: 14, giftCount: 4, reason: "منها هدية" });
+      const dir3 = await edit(S, g.payId, { sessionCount: 14, giftCount: 4 });
+      const next = await edit(withG, g.payId, { sessionCount: 10, notes: "ملاحظة جديدة", reason: "ملاحظة" });
+      const old3 = (await q(`SELECT status FROM financial_correction_requests WHERE id=$1`, [Number(rq3.body?.request?.id)])).rows[0]?.status;
+      check(rq3.status === 202 && dir3.status === 200 && next.status === 202 && old3 === "rejected",
+        "عه١٣ب. **طلبُ الهدية بعد هديةٍ مباشرة متقادمٌ** ⟵ يسقط بالطلب التالي ولا يحبس الدفعة", `${rq3.status} ${dir3.status} ${next.status} ${old3} ${JSON.stringify(next.body)}`);
+
+      //  **وقارئٌ واحد للعدد**: `true` لا يتخطّى حارسَ «اعتماد الخصم» ثمّ يُقرأ هديةً.
+      const f = await seed("هدية-غير-عدد", false, 10);
+      const bad = await edit(noG, f.payId, { sessionCount: 14, giftCount: true, reason: "x" });
+      const pend = (await q(`SELECT COUNT(*)::int c FROM financial_correction_requests WHERE target_id=$1 AND status='pending'`, [f.payId])).rows[0].c;
+      check(bad.status === 400 && pend === 0, "عه١٤. **«منها مهداة» غيرُ عدد** (`true`) ⟵ ٤٠٠ ولا طلب", `${bad.status} ${JSON.stringify(bad.body)} ${pend}`);
+      const ar4 = await edit(noG, f.payId, { sessionCount: 14, giftCount: "٤", reason: "x" });
+      check(ar4.status === 403, "عه١٤ب. **وبأرقامٍ عربية** («٤») ممّن لا يملك «اعتماد الخصم» ⟵ ٤٠٣ لا طلب", `${ar4.status} ${JSON.stringify(ar4.body)}`);
+
+      //  والسطرُ تحت الخانتين يقول مبلغَ الدفعة لا سعراً مقسوماً (الدفعةُ جزءٌ من الثمن).
+      const { physioGiftSummary } = await import("@shared/physio_gift_entry");
+      const sm = physioGiftSummary({ treatmentType: T, sessionCount: 14, giftCount: 4 }, undefined, 275000);
+      check(sm?.paid === "للمريض 10 جلسات مدفوعة — مبلغ هذه الدفعة 275,000",
+        "عه١٥. **وسطرُ «تعديل الدفعة»** بمبلغ الدفعة لا بسعرٍ مقسوم (٢٧٥٬٠٠٠ ÷ ١٠ كان يُظهر ٢٧٬٥٠٠)", JSON.stringify(sm));
+    }
+
     console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);
   } finally {
     httpServer.close();

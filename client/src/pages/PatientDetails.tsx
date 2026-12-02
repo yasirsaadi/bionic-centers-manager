@@ -1,4 +1,6 @@
 import { PHYSIO_RETIRED_TREATMENT_TYPES } from "@shared/pricing";
+import { physioGiftAllowed, physioGiftError } from "@shared/physio_gift_entry";
+import { PhysioGiftInput, PhysioGiftSummary } from "@/components/PhysioGiftFields";
 import { TrialSocketBanner } from "@/components/trial/TrialSocketPieces";
 import { injuryDateDisplay } from "@shared/intake_sheet";
 import { freeDeviceRows, sheetVisitPaidLine } from "@shared/intake_sheet_view";
@@ -246,6 +248,8 @@ export default function PatientDetails() {
   const [editPaymentSessionCount, setEditPaymentSessionCount] = useState<string>("");
   const [editPaymentTreatmentType, setEditPaymentTreatmentType] = useState<string>("");
   const [editPaymentFreeSessions, setEditPaymentFreeSessions] = useState(false);
+  //  «منها مهداة» على التعديل (§4.ht التكملة ٣): كم من «عدد الجلسات» هدية — صفُّ هديةٍ جديد بجانب الدفعة.
+  const [editPaymentGiftCount, setEditPaymentGiftCount] = useState(0);
   // سببُ تصحيحٍ ماليّ — يُطلَب فقط حين يمسّ الحفظُ حقلاً محمياً فعلاً
   // (تحكّمُ تصحيح الدفعات، القسم ب، 2026-08-29).
   const [editPaymentReason, setEditPaymentReason] = useState<string>("");
@@ -594,7 +598,7 @@ export default function PatientDetails() {
   // الدفعات، القسم ب، 2026-08-29): تغييرٌ محميّ يعود ٢٠٢ («طلبٌ معلَّق») لا
   // يُطبَّق فوراً — **ولا تحديثَ تفاؤليّاً** لبيانات الدفعة في تلك الحالة.
   const updatePaymentFull = useMutation({
-    mutationFn: async (data: {paymentId: number, amount: number, notes: string | null, sessionCount: number | null, paymentTreatmentType: string | null, customDate?: string, isFreeSessions?: boolean, reason?: string}) => {
+    mutationFn: async (data: {paymentId: number, amount: number, notes: string | null, sessionCount: number | null, paymentTreatmentType: string | null, customDate?: string, isFreeSessions?: boolean, reason?: string, giftCount?: number}) => {
       const res = await fetch(`/api/payments/${data.paymentId}`, {
         method: "PATCH",
         headers: {"Content-Type": "application/json"},
@@ -602,6 +606,7 @@ export default function PatientDetails() {
           amount: data.amount, notes: data.notes, sessionCount: data.sessionCount,
           paymentTreatmentType: data.paymentTreatmentType, customDate: data.customDate,
           isFreeSessions: data.isFreeSessions, reason: data.reason,
+          ...(data.giftCount && data.giftCount > 0 ? { giftCount: data.giftCount } : {}),
         }),
         credentials: "include",
       });
@@ -658,6 +663,7 @@ export default function PatientDetails() {
     setEditPaymentSessionCount(payment.sessionCount ? String(payment.sessionCount) : "");
     setEditPaymentTreatmentType(storedPaymentTag(payment.paymentTreatmentType));
     setEditPaymentFreeSessions(!!payment.isFreeSessions);
+    setEditPaymentGiftCount(0);
     setEditPaymentReason("");
     if (payment.date) {
       const d = new Date(payment.date);
@@ -674,6 +680,20 @@ export default function PatientDetails() {
   // مقارنةٌ مطبَّعة بلقطة `editingPayment` الأصلية، نفسُ تصنيف الخادم
   // حرفياً (المبلغ · التاريخ الماليّ · نوع العلاج المدفوع · الجلسات
   // المجانية). الملاحظاتُ وعددُ الجلسات لا يدخلان هذه المقارنة أبداً.
+  //  **الخانةُ لمن يمنح الهدية** (المسؤول أو «اعتماد الخصم» — كـ«إضافة دفعة»)، **لدفعةٍ غير مجانية بنوع علاجٍ طبيعيّ واحد**.
+  //  **ودفعةٌ لها هديةٌ مسجّلة لا تُكتب لها ثانية** (ترحيل ٢١٧): عددُها المعروض مدفوعُها وحده، فـ«الكلّيّ» هنا كان يكتب هديةً فوق هدية.
+  const editPaymentExistingGift = editingPayment
+    ? ((patient?.payments ?? []) as any[]).find((p) => Number(p.giftOfPaymentId) === editingPayment.id) ?? null
+    : null;
+  const editPaymentGiftActive = Boolean(editingPayment) && Boolean(patient?.isPhysiotherapy) && !editPaymentFreeSessions && !editPaymentExistingGift
+    && (isAdmin || permissions.canApproveDiscount === true) && physioGiftAllowed(editPaymentTreatmentType);
+  const editPaymentGiftRow = {
+    treatmentType: editPaymentTreatmentType,
+    sessionCount: Math.max(0, Math.floor(Number(toEnglishDigits(editPaymentSessionCount || "")) || 0)),
+    giftCount: editPaymentGiftActive ? editPaymentGiftCount : 0,
+  };
+  const editPaymentGiftBad = editPaymentGiftActive && editPaymentGiftCount > 0
+    && (physioGiftError(editPaymentGiftRow) != null || editPaymentGiftCount >= editPaymentGiftRow.sessionCount);
   const paymentEditTouchesProtected = (() => {
     if (!editingPayment) return false;
     const nextAmount = editPaymentAmount === "" ? NaN : Math.round(Number(editPaymentAmount));
@@ -704,6 +724,7 @@ export default function PatientDetails() {
       const n = editPaymentSessionCount.trim() === "" ? null : Number(toEnglishDigits(editPaymentSessionCount));
       if ((Number.isNaN(n as number) ? null : n) !== (editingPayment.sessionCount ?? null)) return true;
     }
+    if (editPaymentGiftActive && editPaymentGiftCount > 0) return true;
     return false;
   })();
   const paymentEditNeedsReason = paymentRequestsAll ? paymentEditChangesAnything : paymentEditTouchesProtected;
@@ -2548,7 +2569,7 @@ export default function PatientDetails() {
             </div>
             <div className="space-y-2">
               <label className="text-sm font-medium">{t.patientDetails.treatmentType}</label>
-              <Select value={editPaymentTreatmentType} onValueChange={setEditPaymentTreatmentType}>
+              <Select value={editPaymentTreatmentType} onValueChange={(v) => { setEditPaymentTreatmentType(v); setEditPaymentGiftCount(0); }}>
                 <SelectTrigger data-testid="select-edit-pay-treatment-type">
                   <SelectValue placeholder={t.patientDetails.selectTreatmentType} />
                 </SelectTrigger>
@@ -2563,7 +2584,7 @@ export default function PatientDetails() {
             </div>
             {patient.isPhysiotherapy && (
               <div className="space-y-2">
-                <label className="text-sm font-medium">{t.patientDetails.sessionCount}</label>
+                <label className="text-sm font-medium">{editPaymentGiftActive ? "عدد الجلسات الكلّي" : t.patientDetails.sessionCount}</label>
                 <Input 
                   type="number" 
                   className="text-left font-mono" 
@@ -2572,6 +2593,23 @@ export default function PatientDetails() {
                   onChange={(e) => setEditPaymentSessionCount(e.target.value)}
                   data-testid="input-edit-payment-session-count"
                 />
+                {editPaymentExistingGift && (
+                  <p className="text-xs text-green-800 bg-green-50 border border-green-200 rounded-md px-2 py-1.5" data-testid="edit-payment-existing-gift">
+                    {`لهذه الدفعة هديةٌ مسجّلة: ${editPaymentExistingGift.sessionCount} جلسة (صفٌّ مستقلّ في الجدول) — العددُ هنا المدفوعُ وحده، وتعديلُ الهدية من صفّها`}
+                  </p>
+                )}
+                {editPaymentGiftActive && (
+                  <div className="flex flex-col gap-1.5" data-testid="edit-payment-gift">
+                    <PhysioGiftInput row={editPaymentGiftRow} onChange={setEditPaymentGiftCount} testId="input-edit-payment-gift-count" />
+                    {editPaymentGiftCount > 0 && editPaymentGiftCount >= editPaymentGiftRow.sessionCount && physioGiftError(editPaymentGiftRow) == null ? (
+                      <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md px-2 py-1.5" data-testid="edit-payment-gift-summary-error">
+                        الجلساتُ كلُّها مهداة والدفعةُ تحمل مبلغاً — اجعل المهداة أقلّ من العدد الكلّي، أو علِّم «جلسات مجانية»
+                      </p>
+                    ) : (
+                      <PhysioGiftSummary row={editPaymentGiftRow} amount={Number(editPaymentAmount) || 0} testId="edit-payment-gift-summary" />
+                    )}
+                  </div>
+                )}
               </div>
             )}
             <div className="space-y-2">
@@ -2629,6 +2667,7 @@ export default function PatientDetails() {
                     // تصحيح الدفعات، القسم ج، 2026-08-29).
                     isFreeSessions: editPaymentFreeSessions,
                     reason: paymentEditNeedsReason ? editPaymentReason : undefined,
+                    giftCount: editPaymentGiftActive ? editPaymentGiftCount : 0,
                   } as any);
                 }
               }}
@@ -2636,6 +2675,7 @@ export default function PatientDetails() {
                 updatePaymentFull.isPending || !editPaymentAmount
                 || (paymentEditNeedsReason && !editPaymentReason.trim())
                 || (paymentRequestsAll && !paymentEditChangesAnything)
+                || editPaymentGiftBad
               }
               data-testid="button-save-payment-edit"
             >
