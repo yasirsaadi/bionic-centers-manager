@@ -23,7 +23,8 @@ export const structuredOf = (x: StructuredDoseFields | null | undefined): Struct
 /** §4.ib — قراراتُ الجرعة في تعديل Opus على اللقطة (بالمرحلة والتمرين) — وما لا يطابق تمريناً يُتجاهل كما في البوّابة. */
 export function applySubmittedDoses(c: PlanSnapshot, s: SubmittedPlan): void {
   for (const d of s.exerciseDoses ?? []) {
-    const x = c.phases.find((p) => p.position === d.phase)?.exercises.find((e) => e.exerciseId === d.exerciseId);
+    //  النسخةُ بأرقام البطاقات — القرارُ بمفتاح بطاقةٍ مقترحة لا يقابله شيء هنا.
+    const x = d.exerciseId === null ? undefined : c.phases.find((p) => p.position === d.phase)?.exercises.find((e) => e.exerciseId === d.exerciseId);
     if (x) applyExerciseDose(x, d);
   }
 }

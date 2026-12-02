@@ -91,7 +91,8 @@ const textOrNull = (v: unknown, max: number): string | null | undefined =>
 
 /** قرارُ جرعة التمرين كما يُكتب (من الكاتب أو المعتمِد) — `undefined` في الحقل = مرفوضٌ بنوعه. */
 export interface ExerciseDoseInput {
-  phase: number; exerciseId: number;
+  /** بطاقةٌ من المكتبة برقمها، أو بطاقةٌ مقترحة (خارج المكتبة) بمفتاحها — واحدٌ منهما (مراجعةُ Codex على #872). */
+  phase: number; exerciseId: number | null; proposedKey?: string | null;
   sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
   visitNote: string | null; home: HomeDose | null;
 }
@@ -99,8 +100,14 @@ export interface ExerciseDoseInput {
 export function parseExerciseDose(raw: unknown): { ok: true; dose: ExerciseDoseInput } | { ok: false; errorAr: string } {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
   const pick = (a: string, b: string) => (a in o ? o[a] : o[b]);
-  const phase = Number(pick("phase", "phase")), exerciseId = Number(pick("exercise_id", "exerciseId"));
-  if (!Number.isInteger(phase) || phase < 1 || !Number.isInteger(exerciseId) || exerciseId === 0) return { ok: false, errorAr: "المرحلةُ والتمرينُ رقمان" };
+  const phase = Number(pick("phase", "phase"));
+  const rawId = pick("exercise_id", "exerciseId");
+  const exerciseId = rawId === null || rawId === undefined ? null : Number(rawId);
+  const rawKey = pick("proposed_key", "proposedKey");
+  const proposedKey = typeof rawKey === "string" && rawKey.trim() ? rawKey.trim().slice(0, 80) : null;
+  if (!Number.isInteger(phase) || phase < 1) return { ok: false, errorAr: "المرحلةُ رقم" };
+  if (exerciseId !== null && (!Number.isInteger(exerciseId) || exerciseId === 0)) return { ok: false, errorAr: "التمرينُ رقم" };
+  if ((exerciseId === null) === (proposedKey === null)) return { ok: false, errorAr: "التمرينُ برقمه أو بمفتاح البطاقة المقترحة — واحدٌ منهما" };
   const sets = intIn(pick("sets", "sets"), 1, 20), reps = intIn(pick("reps", "reps"), 1, 200);
   const hold = intIn(pick("hold_seconds", "holdSeconds"), 1, 600), rest = intIn(pick("rest_seconds", "restSeconds"), 1, 600);
   if (sets === undefined || reps === undefined || hold === undefined || rest === undefined) return { ok: false, errorAr: "أرقامُ جرعة الزيارة أعدادٌ صحيحة في حدودها" };
@@ -117,7 +124,7 @@ export function parseExerciseDose(raw: unknown): { ok: true; dose: ExerciseDoseI
     if (n === undefined) return { ok: false, errorAr: "ملاحظةُ البيت نصّ" };
     home = { timesPerDay: t, daysPerWeek: d, noteAr: n };
   }
-  return { ok: true, dose: { phase, exerciseId, sets, reps, holdSeconds: hold, restSeconds: rest, visitNote, home } };
+  return { ok: true, dose: { phase, exerciseId, proposedKey, sets, reps, holdSeconds: hold, restSeconds: rest, visitNote, home } };
 }
 
 /** تمرينُ خطّةٍ كما يقرؤه الفحص — اللقطةُ أو المسوّدة (البطاقةُ إن عُرفت). */

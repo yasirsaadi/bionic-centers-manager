@@ -67,7 +67,7 @@ HARD RULES
    range empty. The code rejects a plan whose device text and range disagree, or whose text limits the device without saying which visits.
    EXERCISE DOSE (checked by code): the centre visit dose and the home repetition are separate data. For every exercise whose phase or card
    dose text mixes a daily/weekly frequency or "at home" into the visit dose (e.g. "مرّتان يومياً", "twice daily", "في البيت"), give an
-   exercise_doses entry {phase, exercise_id, sets, reps, hold_seconds, rest_seconds, visit_note_ar, home}: the numbers are what the therapist
+   exercise_doses entry {phase, exercise_id (or proposed_key for a proposed card), sets, reps, hold_seconds, rest_seconds, visit_note_ar, home}: the numbers are what the therapist
    does in ONE visit (null = the card's number); visit_note_ar has no frequency or home words; home = {times_per_day, days_per_week, note_ar}
    or null when the exercise is not done at home. The code blocks approval of an exercise whose dose stays mixed.
 7. Red flags answered "yes" reached you only because an approver accepted them; follow the approver notes.

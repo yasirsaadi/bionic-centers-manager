@@ -675,7 +675,7 @@ export async function correctProposalConstraints(planId: number, body: any, acto
     for (const raw of doseIn) {
       const r = parseExerciseDose(raw);
       if (!r.ok) return refused(400, "correction_invalid", r.errorAr);
-      const x = c.phases.find((p) => p.position === r.dose.phase)?.exercises.find((e) => e.exerciseId === r.dose.exerciseId);
+      const x = r.dose.exerciseId === null ? undefined : c.phases.find((p) => p.position === r.dose.phase)?.exercises.find((e) => e.exerciseId === r.dose.exerciseId);
       if (!x) return refused(400, "correction_invalid", "تمرينٌ ليس في هذه المرحلة — أعد تحميل الخطّة");
       applyExerciseDose(x, r.dose);
     }

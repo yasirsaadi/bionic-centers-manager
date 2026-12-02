@@ -10,6 +10,8 @@ if (!/test|localhost|127\.0\.0\.1/.test(DBURL)) {
 process.env.SESSION_SECRET ||= "physio-agent-test-secret";
 delete process.env.ANTHROPIC_API_KEY;
 
+import { firstDeltaListener } from "./ai/provider";
+import { parseExerciseDose } from "@shared/physio_exercise_dose";
 import express from "express";
 import { createServer } from "http";
 import { randomUUID } from "crypto";
@@ -410,6 +412,26 @@ async function main() {
   same("G.12c **الثباتُ صفر ⟵ فارغ**، والجرعةُ بقيود القاعدة", (() => {
     const r = gate(oolPlan({ phases: [phase([{ exercise_id: 1, proposed_key: null, sets: 20, reps: 0, hold_seconds: 0, rest_seconds: 900, dose_note_ar: null, dose_note_en: null, why_en: null }])] }), { protocol: null });
     const x = r.plan.phases[0].exercises[0]; return [x.sets, x.reps, x.holdSeconds, x.restSeconds]; })(), [10, 1, null, 600]);
+  //  مراجعةُ Codex على #872: **قرارُ الجرعة لبطاقةٍ مقترحة بمفتاحها** — كان يُشترط رقمُ البطاقة فيبقى المقترحُ بلا قرارٍ ويُحجب الاعتماد.
+  same("G.12d **قرارُ جرعة البطاقة المقترحة بمفتاحها يُطبَّق**، وبالرقم كما كان، ورقمٌ ومفتاحٌ معاً أو لا شيء ⟵ خطأُ تحليل", (() => {
+    const doseOf = (target: Record<string, unknown>) => ({ phase: 1, ...target, sets: 2, reps: 10, hold_seconds: null, rest_seconds: null, visit_note_ar: null,
+      home: { times_per_day: 2, days_per_week: 7, note_ar: null } });
+    const prop = (key: string) => ({ exercise_id: null, proposed_key: key, sets: 2, reps: 10, hold_seconds: null, rest_seconds: null, dose_note_ar: "مرّتان يومياً", dose_note_en: null, why_en: null });
+    const plan = (doses: unknown[]) => oolPlan({ phases: [phase([exRow(1), prop("new0"), prop("new1")])],
+      proposed_cards: [card({ key: "new0", name_en: "Zero" }), card({ key: "new1" })], exercise_doses: doses });
+    const r = gate(plan([doseOf({ proposed_key: "new1" }), doseOf({ exercise_id: 1 })]), { protocol: null });
+    const byKey = r.plan.phases[0].exercises.find((x) => x.proposedKey === "new1");
+    const other = r.plan.phases[0].exercises.find((x) => x.proposedKey === "new0");
+    const byId = r.plan.phases[0].exercises.find((x) => x.exerciseId === 1);
+    const bad = [parseSubmittedPlan(plan([doseOf({ exercise_id: 1, proposed_key: "new1" })])), parseSubmittedPlan(plan([doseOf({})]))].map((p) => p.ok);
+    return [byKey?.doseStructured, byKey?.home?.timesPerDay, byKey?.doseNote ?? null, Boolean(other?.doseStructured), byId?.doseStructured, codes(r).includes("exercise_dose_unmatched"), bad,
+      parseExerciseDose({ phase: 1, proposed_key: "new1", home: null }).ok];
+  })(), [true, 2, null, false, true, false, [false, false], true]);
+  //  مراجعةُ Codex على #872: **أوّلُ رمز** عند أوّل دلتا محتوى — لا عند `message_start` الذي يصل قبل أيّ رمز.
+  same("G.12e **زمنُ أوّل رمز عند أوّل دلتا محتوى**، مرّةً واحدة", (() => {
+    const seen: string[] = []; let fired = 0; const on = firstDeltaListener(() => { fired++; });
+    for (const type of ["message_start", "content_block_start", "content_block_delta", "content_block_delta", "message_stop"]) { on({ type }); seen.push(`${type}:${fired}`); }
+    return seen; })(), ["message_start:0", "content_block_start:0", "content_block_delta:1", "content_block_delta:1", "message_stop:1"]);
   same("G.12 خارج المكتبة: التمرينُ المؤرشف أو الغائب يُحذف", (() => {
     const r = gate(oolPlan({ phases: [phase([exRow(5), exRow(99)])] }), { protocol: null }); return codes(r).filter((c) => c === "exercise_archived" || c === "exercise_missing"); })(),
     ["exercise_archived", "exercise_missing"]);

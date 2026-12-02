@@ -706,7 +706,7 @@ export const SUBMIT_PLAN_SCHEMA: Js = O({
     reason_ar: S(), reason_en: S(), continues_after_block: nul(B()), reassess_ar: nul(S()),
     visits_from: nul(I()), visits_to: nul(I()) })),
   removed_devices: A(O({ device_code: S(), reason_ar: S(), reason_en: nul(S()) })),
-  exercise_doses: A(O({ phase: I(), exercise_id: I(), sets: nul(I()), reps: nul(I()), hold_seconds: nul(I()), rest_seconds: nul(I()), visit_note_ar: nul(S()),
+  exercise_doses: A(O({ phase: I(), exercise_id: nul(I()), proposed_key: nul(S()), sets: nul(I()), reps: nul(I()), hold_seconds: nul(I()), rest_seconds: nul(I()), visit_note_ar: nul(S()),
     home: nul(O({ times_per_day: nul(I()), days_per_week: nul(I()), note_ar: nul(S()) })) })),
   exercise_changes: A(O({ phase: I(), from_exercise_id: nul(I()), to_exercise_id: nul(I()), reason_ar: S() })),
   proposed_cards: A(O({ key: S(), name_ar: S(), name_en: S(), kind: S(), region: S(), purpose_en: nul(S()), steps_ar: nul(S()), steps_en: nul(S()),

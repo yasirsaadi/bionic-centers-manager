@@ -514,8 +514,8 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
   //  وقرارٌ لتمرينٍ ليس في المرحلة يُسجَّل ويُتجاهل (لا يُنسب إلى غيره).
   for (const d of s.exerciseDoses ?? []) {
     const ph = plan.phases.find((p) => p.position === d.phase);
-    const x = ph?.exercises.find((e) => e.exerciseId === d.exerciseId);
-    if (!x) { add({ code: "exercise_dose_unmatched", kind: "removed", target: `exercise:${d.phase}:${d.exerciseId}`, reasonAr: GATE_REASONS.exercise_dose_unmatched, before: d }); continue; }
+    const x = ph?.exercises.find((e) => (d.exerciseId !== null ? e.exerciseId === d.exerciseId : Boolean(d.proposedKey) && e.proposedKey === d.proposedKey));
+    if (!x) { add({ code: "exercise_dose_unmatched", kind: "removed", target: `exercise:${d.phase}:${d.exerciseId ?? d.proposedKey}`, reasonAr: GATE_REASONS.exercise_dose_unmatched, before: d }); continue; }
     applyExerciseDose(x, d);
   }
   //  G12c — جرعةُ التمرين بحدود قيود القاعدة.
