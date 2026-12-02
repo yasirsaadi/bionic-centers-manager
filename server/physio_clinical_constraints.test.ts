@@ -37,7 +37,7 @@ import {
   constraintVerdict, examConstraints, isConstraintIssue, itemRequirementHits, stableFingerprint, type ConstraintSnapshotView,
 } from "@shared/physio_constraint_gate";
 import { parsePlanEdit } from "@shared/physio_plan_versions";
-import { buildPlanView } from "@shared/physio_plan_view";
+import { buildPlanView, doctorSummary } from "@shared/physio_plan_view";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -486,6 +486,67 @@ async function main() {
     const firstEx = (v: any) => v.phases[0].items.find((it: any) => it.kind === "exercise" && it.target === `exercise:${snapRow.phases[0].position}:${ex0.exerciseId}`);
     same("ح.٧ **الفارغةُ في اللقطة تبقى فارغة** (`null` محفوظٌ عمداً)، **واللقطةُ القديمة بلا الحقل تأخذ البطاقةَ الحيّة**",
       [firstEx(viewOf(snapNull))?.stopIf ?? null, firstEx(viewOf(snapLegacy))?.stopIf ?? null], [null, "قاعدةٌ أُضيفت بعد الاعتماد"]);
+
+    //  ملاحظةُ المالك على المقترح ١٣: التشخيصُ مطلعُ الشكوى مقطوعاً، و«ما ينقص» افتراضٌ منسوخٌ بالإنكليزية.
+    const sumOf = async (planId: number) => ((await call("GET", `/api/physio/plans/${planId}/plan-view`, S.sup)).json?.summary ?? []) as any[];
+    const noLatin = (t: string) => !/[A-Za-z]{3,}/.test(t.replace(/Bionic AI/g, ""));
+    const s5 = await sumOf(Number(pl5.id));
+    if (process.env.SHOW_SUMMARY) for (const x of s5) console.log("SUM", x.titleAr, "::", x.textAr, x.also ? `+ ${x.also.textAr} [${x.also.sourceAr}]` : "", `[${x.sourceAr}]`);
+    const dx5 = s5.find((x) => x.key === "diagnosis"), miss5 = s5.find((x) => x.key === "missing");
+    same("ح.٨ **خلاصةٌ عربية قصيرة**: التشخيصُ ما وثّقه الطبيب في الخانات (الحالةُ والعملية) بلا قطعٍ ولا «…»، ونقطةُ «ما ينقص» حاضرةٌ بالعربية وحدها، وكلُّ النقاط بلا إنكليزية، وخمسٌ على الأكثر",
+      [/…/.test(dx5?.textAr ?? "…"), /العملية:/.test(dx5?.textAr ?? ""), (dx5?.textAr ?? "").length <= 110, dx5?.source, Boolean(miss5), s5.every((x) => noLatin(`${x.textAr} ${x.also?.textAr ?? ""}`)), s5.length <= 5],
+      [false, true, true, "doctor", true, true, true]);
+    const base = { chiefComplaint: null, measured: [], protocolTitle: "بروتوكول", mode: "library" as const, missing: [], redFlags: [], constraints: [], forbidden: [], findings: [],
+      questionsPending: 0, doseChecks: [], hasPlan: true };
+    const longDx = "مريض يشكو من ألم في أسفل الظهر منذ ثلاثة أشهر يمتد أحياناً إلى الفخذ الأيمن ويزداد مع الجلوس الطويل والانحناء ويتحسن مع المشي والراحة ولا يوجد خدر";
+    const sA = doctorSummary({ ...base, diagnosis: longDx, agentAssumptions: ["Patient tolerates prone lying", "No anticoagulants"] });
+    const sB = doctorSummary({ ...base, diagnosis: null, agentAssumptions: [] });
+    same("ح.٩ **تشخيصٌ نصّاً طويلاً لا يُقطع** («اقرأه في المعاينة») والجملةُ الأولى القصيرة تُعرض كاملة، **والافتراضاتُ الإنكليزية بعددها لا بنصّها**، و«لا نقص» يُقال، **وبلا تشخيصٍ يُقال ذلك**",
+      [sA.find((x) => x.key === "diagnosis")?.textAr, doctorSummary({ ...base, diagnosis: "ألم أسفل الظهر المزمن. يمتد للفخذ أحياناً ويزداد مع الجلوس الطويل ويتحسن بالمشي والراحة بعد العمل الطويل في المكتب", agentAssumptions: [] }).find((x) => x.key === "diagnosis")?.textAr,
+        sA.find((x) => x.key === "missing")?.textAr, sB.find((x) => x.key === "missing")?.textAr, sB.find((x) => x.key === "diagnosis")?.textAr],
+      ["مكتوبٌ نصّاً طويلاً في المعاينة — اقرأه هناك", "ألم أسفل الظهر المزمن", "بنى Bionic AI الخطّةَ على 2 افتراضات لم تؤكّدها المعاينة — تفاصيلُها في الاقتراح",
+        "لا علامةَ خطر ولا نقصَ في المعاينة", "لا تشخيصَ موثّقاً في المعاينة"]);
+
+    // ══ ط. نصُّ المقترح ١٣ بحرفه على النسخة المنشورة: «مع تجنب رفع الأحمال والانحناء والالتواء» ═════════════════════════════
+    console.log("\n── ط. العطفُ بعد المنع (نصُّ ٣٢٩٠ بحرفه) ──");
+    const EXACT = "اليوم الثاني بعد جراحة فك الضغط القطني، مع تجنب رفع الأحمال والانحناء والالتواء حتى المراجعة بعد أسبوعين";
+    same("ط.٠ **القيودُ الثلاثة منفصلةً من النصّ بحرفه** — وصيغُ العطف العربية والإنكليزية، و«حتى المراجعة» لا تُسقط القيد",
+      [examConstraints({}, [EXACT]).map((c) => c.key).sort(),
+        ...["يمنع الانحناء أو الالتواء أو رفع الأثقال", "تجنب الانحناء، الالتواء، ورفع الأحمال", "تجنب رفع الأحمال الثقيلة والانحناء والالتواء", "avoid lifting, bending and twisting",
+          "no bending, lifting or twisting for 6 weeks"].map((t) => examConstraints({}, [t]).map((c) => c.key).sort().join(",")),
+        examConstraints({}, ["لا انحناء حتى المراجعة"]).map((c) => c.key), examConstraints({}, ["يمنع رفع الأحمال لحين المراجعة"]).map((c) => c.key)],
+      [["no_lifting", "no_trunk_flexion", "no_trunk_twist"], ...Array(5).fill("no_lifting,no_trunk_flexion,no_trunk_twist"), ["no_trunk_flexion"], ["no_lifting"]]);
+    same("ط.١ **والعطفُ لا يتجاوز ما ليس منعاً**: «لا رفع الأحمال والمشي يومياً» رفعٌ وحده · «يمشي دون التواء» و«لا ألم عند الانحناء» ليسا قيداً · «avoid lifting the arm» ليس قيداً على الجذع",
+      [examConstraints({}, ["لا رفع الأحمال والمشي يومياً مسموح"]).map((c) => c.key), examConstraints({}, ["يمشي دون التواء"]).length, examConstraints({}, ["لا ألم عند الانحناء"]).length,
+        examConstraints({}, ["avoid lifting the arm and bending the elbow"]).length], [["no_lifting"], 0, 0, 0]);
+    const CX = examConstraints({}, [EXACT]);
+    const hitsOf = (t: string) => Array.from(new Set(itemRequirementHits([{ field: "steps", labelAr: "s", text: t }], CX).map((h) => h.constraint))).sort();
+    same("ط.٢ **كلُّ قيدٍ يحجب ما يخالفه وحده**، و«دون التواء» و«بلا رفع أثقال» وصفٌ آمن لا مخالفة",
+      [hitsOf("انحنِ للأمام والمس قدميك"), hitsOf("لف جذعك يميناً ويساراً"), hitsOf("ارفع كيساً من الأرز"), hitsOf("امشِ في البيت دون التواء ولا انحناء"), hitsOf("قف مستقيماً بلا رفع أثقال")],
+      [["no_trunk_flexion"], ["no_trunk_twist"], ["no_lifting"], [], []]);
+    const p9 = await patient("سلمان داود");
+    const s9 = await sign(p9, EXACT, postOp());
+    resetModel();
+    const HOME_TWIST = "لف جذعك ببطء يميناً ويساراً عشر مرات صباحاً ومساءً.";
+    for (let i = 0; i < 3; i++) queues.writer.push(msg([tu("submit_plan", plan(HOME_TWIST))]));
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const j9 = (await jobsOf(p9))[0];
+    if (!j9 || j9.status !== "succeeded") console.log("DEBUG j9", s9.ask.status, JSON.stringify(s9.ask.json)?.slice(0, 300), j9?.status, j9?.error_code, j9?.error_detail);
+    const pl9 = await planOfJob(Number(j9.id));
+    const cc9 = (await proposal(Number(pl9.id))).constraintCheck;
+    const v9 = (t: string) => (cc9.findings.find((f: any) => f.target === t) ?? {}) as any;
+    same("ط.٣ **على النقاط الحقيقية**: القيودُ الثلاثة في «قيود المعاينة»، **والبرنامجُ المنزليّ مخالفٌ للالتواء وحده**، وبطاقةُ اليد على القدم للانحناء، وبطاقةُ الثقل للرفع",
+      [cc9.constraints.map((c: any) => c.key).sort(), [v9("texts:home_program").kind, v9("texts:home_program").constraints], [v9(`exercise:1:${C123}`).kind, v9(`exercise:1:${C123}`).constraints],
+        [v9(`exercise:2:${CW}`).kind, v9(`exercise:2:${CW}`).constraints]],
+      [["no_lifting", "no_trunk_flexion", "no_trunk_twist"], ["violation", ["no_trunk_twist"]], ["violation", ["no_trunk_flexion"]], ["violation", ["no_lifting"]]]);
+    const unver9 = cc9.findings.filter((f: any) => f.kind === "unverified").map((f: any) => f.target);
+    if (unver9.length) await fix(Number(pl9.id), { reviewTargets: unver9 });
+    const ap9 = await approve(Number(pl9.id), []);
+    const sum9 = ((await call("GET", `/api/physio/plans/${pl9.id}/plan-view`, S.sup)).json?.summary ?? []).find((x: any) => x.key === "safety")?.textAr ?? "";
+    same("ط.٤ **الاعتمادُ محجوبٌ بكلّ بندٍ مخالف** — والبرنامجُ المنزليّ منها — **وخلاصةُ الطبيب تذكر القيودَ الثلاثة منفصلة**",
+      [ap9.status, ap9.json?.code, (ap9.json?.blocking ?? []).map((b: any) => b.target).includes("texts:home_program"), /انحناء/.test(sum9), /التواء/.test(sum9), /رفع/.test(sum9),
+        (await planOfJob(Number((await jobsOf(p9))[0].id))).status], [409, "proposal_gates_blocking", true, true, true, true, "pending"]);
 
     console.log(`\n⏱️  مدّةُ سيناريو «أ» (بنموذجٍ مزيّف): ${((Date.now() - t0) / 1000).toFixed(1)} ث — لا تقيس زمنَ النموذج الحقيقيّ`);
   } finally {

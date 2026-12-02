@@ -2,7 +2,7 @@
 //   • `buildPlanView` — الخطّةُ مرتّبةً بمراحلها وتسلسل الجلسة: لكلّ مرحلةٍ هدفُها ونطاقُ جلساتها، وبنودُ المركز بالترتيب (الأجهزةُ ثمّ التمارين)
 //     بوضعيتها وأداتها ومستوى المساعدة وجرعتها الدقيقة بوحداتها ومتى تتدرّج أو تُخفَّف أو تتوقّف، وموعدُ إعادة التقييم؛ والبرنامجُ المنزليّ وحده؛
 //     والاحتياطاتُ والإحالةُ العاجلة في رأسها. **بلا تقارير النماذج ولا سجلّات البوّابات.** والتعليماتُ المعدَّلة لقيدٍ تحلّ محلَّ تعليمات البطاقة.
-//   • `doctorSummary` — خلاصةُ الطبيب في خمس نقاطٍ على الأكثر: التشخيصُ المرجّح · أهمُّ ما يدعمه · ما يستدعي الاستبعاد أو ما ينقص · أهمُّ قيود السلامة ·
+//   • `doctorSummary` — خلاصةُ الطبيب في خمس نقاطٍ على الأكثر: التشخيص · أهمُّ ما يدعمه · ما يستدعي الاستبعاد أو ما ينقص · أهمُّ قيود السلامة ·
 //     القرارُ التالي — وكلُّ نقطةٍ تقول ما قاسه الطبيب وما استنتجه Bionic AI. حتميّةٌ بلا نموذج: لا تأخيرَ ولا كلفة.
 //   • `doseChecks` — اتّساقُ الجرعة مع الهدف وقدرة المريض الموثَّقة (التهيّجُ والألمُ ومستوى المشي): تنبيهاتٌ للطبيب، لا تُطبع للمعالج.
 import type { PlanSnapshot } from "./physio_plan_versions";
@@ -147,6 +147,7 @@ export const SOURCE_AR: Record<SummarySource, string> = { doctor: "قاسه ال
 
 export interface SummaryInput {
   diagnosis: string | null; chiefComplaint: string | null;
+  /** التشخيصُ كما اختاره الطبيبُ في خانات المعاينة (الحالةُ والمرحلةُ والعملية) — يُقدَّم على النصّ الحرّ. */ diagnosisStructured?: string | null;
   measured: { labelAr: string; value: string }[];
   protocolTitle: string | null; mode: PlanSnapshot["mode"] | null; agentAssumptions: readonly string[];
   missing: readonly string[]; redFlags: readonly { questionAr: string; actionAr: string }[];
@@ -154,28 +155,45 @@ export interface SummaryInput {
   questionsPending: number; doseChecks: readonly DoseCheck[]; hasPlan: boolean;
 }
 const clip = (t: string, n = 220) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+/** **نصٌّ قصيرٌ كاملٌ أو لا شيء** — الجملةُ الأولى إن قصرت؛ لا يُقطع نصُّ الطبيب في وسطه بعلامة حذف (ملاحظةُ المالك على المقترح ١٣). */
+export function shortWhole(t: string | null | undefined, max = 110): string | null {
+  const s = (t ?? "").replace(/\s+/g, " ").trim();
+  if (!s) return null;
+  if (s.length <= max) return s;
+  const first = s.split(/(?<=[.!؟?؛\n])\s|[\n]/)[0]?.replace(/[.؛]$/, "").trim() ?? "";
+  return first && first.length <= max ? first : null;
+}
+const hasLatin = (t: string) => /[A-Za-z]{3,}/.test(t);
+/** «بندٌ واحد · بندان · ٣ بنود · ١١ بنداً» — العددُ مع معدوده. */
+const items = (n: number) => (n === 1 ? "بنداً واحداً" : n === 2 ? "بندين" : n <= 10 ? `${n} بنود` : `${n} بنداً`);
 
 /** **خمسُ نقاطٍ على الأكثر**، وكلٌّ بمصدره — بلا تقارير النماذج. */
 export function doctorSummary(i: SummaryInput): SummaryPoint[] {
   const pts: SummaryPoint[] = [];
   const pt = (key: SummaryPoint["key"], titleAr: string, textAr: string, source: SummarySource, also?: { textAr: string; source: SummarySource }) => pts.push({
     key, titleAr, textAr: clip(textAr), source, sourceAr: SOURCE_AR[source], ...(also ? { also: { textAr: clip(also.textAr, 160), source: also.source, sourceAr: SOURCE_AR[also.source] } } : {}) });
-  //  ١. التشخيصُ المرجّح — نصُّ الطبيب، والبروتوكولُ الذي اختاره Bionic AI استنتاجٌ يُذكر بمصدره.
-  const dx = (i.diagnosis ?? i.chiefComplaint ?? "").trim();
-  //  نصُّ الطبيب بمصدره، والمسارُ جزءٌ ثانٍ بمصدر Bionic AI — لا يُدمجان تحت «قاسه الطبيب».
+  //  ١. التشخيص — **ما وثّقه الطبيب**: الحالةُ المختارة في خانات المعاينة أوّلاً (قصيرةٌ ومفهومة)، ثمّ نصُّه الحرّ إن كان قصيراً كاملاً أو جملتُه الأولى —
+  //  لا مطلعُ الشكوى مقطوعاً. والبروتوكولُ الذي اختاره Bionic AI جزءٌ ثانٍ بمصدره، لا تحت «قاسه الطبيب».
   const pathway = i.protocolTitle ? `المسارُ المقترح: ${i.protocolTitle}` : i.mode === "out_of_library" ? "المسارُ المقترح خارج المكتبة" : null;
-  if (dx) pt("diagnosis", "التشخيصُ المرجّح", dx, "doctor", pathway ? { textAr: pathway, source: "agent" } : undefined);
-  else if (i.protocolTitle) pt("diagnosis", "التشخيصُ المرجّح", `لا تشخيصَ مكتوباً — Bionic AI اقترح: ${i.protocolTitle}`, "agent");
+  const dx = (i.diagnosisStructured ?? "").trim() || shortWhole(i.diagnosis) || shortWhole(i.chiefComplaint);
+  if (dx) pt("diagnosis", "التشخيص", dx, "doctor", pathway ? { textAr: pathway, source: "agent" } : undefined);
+  else if (i.diagnosis || i.chiefComplaint) pt("diagnosis", "التشخيص", "مكتوبٌ نصّاً طويلاً في المعاينة — اقرأه هناك", "doctor", pathway ? { textAr: pathway, source: "agent" } : undefined);
+  else pt("diagnosis", "التشخيص", "لا تشخيصَ موثّقاً في المعاينة", "system", pathway ? { textAr: pathway, source: "agent" } : undefined);
   //  ٢. أهمُّ النتائج الداعمة — ما قاسه الطبيب وحده.
   if (i.measured.length) pt("support", "أهمُّ ما يدعمه من المعاينة", i.measured.slice(0, 5).map((m) => `${m.labelAr}: ${m.value}`).join(" · "), "doctor");
-  //  ٣. ما يستدعي الاستبعاد أو ما ينقص.
+  //  ٣. ما يستدعي الاستبعاد أو ما ينقص — **بالعربية وحدها وبلا نسخ**: افتراضاتُ Bionic AI مكتوبةٌ بالإنكليزية في الخطّة، فتُذكر بعددها والعربيةُ منها وحدها
+  //  (ملاحظةُ المالك على المقترح ١٣)، والنقصُ يُقال مباشرةً — ولا يُسكت عنه حين لا نقص.
+  const arAssumptions = i.agentAssumptions.filter((a) => a && !hasLatin(a)).slice(0, 1);
+  const enAssumptions = i.agentAssumptions.length - arAssumptions.length;
   const miss = [
-    ...i.redFlags.map((r) => `علامةُ خطر: ${r.questionAr.slice(0, 60)} ⟵ ${r.actionAr.slice(0, 60)}`),
-    ...(i.missing.length ? [`ناقصٌ في المعاينة: ${i.missing.slice(0, 4).join("، ")}`] : []),
+    ...i.redFlags.map((r) => `علامةُ خطر: ${r.questionAr.replace(/؟$/, "").slice(0, 60)} ⟵ ${r.actionAr.split(/[،,.]/)[0].slice(0, 60)}`),
+    ...(i.missing.length ? [`ناقصٌ في المعاينة: ${i.missing.slice(0, 4).join("، ")}${i.missing.length > 4 ? ` وغيرُها (${i.missing.length})` : ""}`] : []),
     ...(i.questionsPending ? [`${i.questionsPending} سؤالٌ من Bionic AI ينتظر جوابك`] : []),
-    ...i.agentAssumptions.slice(0, 2).map((a) => `افترض Bionic AI: ${a}`),
+    ...arAssumptions.map((a) => `افترض Bionic AI: ${clip(a, 90)}`),
+    ...(enAssumptions > 0 ? [`بنى Bionic AI الخطّةَ على ${enAssumptions} ${enAssumptions === 1 ? "افتراضٍ" : "افتراضات"} لم تؤكّدها المعاينة — تفاصيلُها في الاقتراح`] : []),
   ];
   if (miss.length) pt("missing", "ما يستدعي الاستبعاد أو ما ينقص", miss.join(" · "), i.redFlags.length || i.missing.length ? "doctor" : "agent");
+  else pt("missing", "ما يستدعي الاستبعاد أو ما ينقص", "لا علامةَ خطر ولا نقصَ في المعاينة", "system");
   //  ٤. أهمُّ قيود السلامة.
   const safety = [...i.constraints.map((c) => CONSTRAINT_LABELS[c.key] ?? c.labelAr), ...i.forbidden.slice(0, 3)];
   if (safety.length) pt("safety", "أهمُّ قيود السلامة", safety.join(" · "), i.constraints.some((c) => c.source === "exam_field" || c.source === "exam_text") ? "doctor" : "system");
@@ -183,8 +201,8 @@ export function doctorSummary(i: SummaryInput): SummaryPoint[] {
   const violations = i.findings.filter((f) => f.kind === "violation").length, unverified = i.findings.filter((f) => f.kind === "unverified").length;
   const next = i.redFlags.some(Boolean) ? "أحِل المريضَ بحسب علامة الخطر أوّلاً — الخطّةُ لا تُنفَّذ قبل قرارها"
     : i.questionsPending ? "أجب أسئلةَ Bionic AI في الاستمارة (جولةٌ واحدة) ليكمل الخطّة"
-    : violations ? `صحّح ${violations} بنداً يخالف قيود المعاينة في «قيود المعاينة»`
-    : unverified ? `راجِع ${unverified} بنداً لم يُتحقَّق من توافقه مع القيود`
+    : violations ? `صحّح ${items(violations)} ${violations === 1 ? "يخالف" : "تخالف"} قيودَ المعاينة في «قيود المعاينة»`
+    : unverified ? `راجِع ${items(unverified)} لم يُتحقَّق من توافقها مع القيود`
     : i.doseChecks.some((d) => d.severity === "warning") ? "راجِع تنبيهاتِ الجرعة ثمّ اعتمد أو عدّل"
     : i.hasPlan ? "راجِع الخطّةَ كاملةً واطبع المسوّدة إن شئت، ثمّ وقّع واعتمد" : "اطلب خطّةً من Bionic AI أو اكتبها يدوياً";
   pt("next", "القرارُ التالي", next, "system");

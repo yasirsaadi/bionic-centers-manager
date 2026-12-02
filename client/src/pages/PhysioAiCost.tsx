@@ -36,7 +36,8 @@ interface CompareItem { jobId: number; kind: string; status: JobStatus; at: stri
   usd: number; estimated: boolean; tokens: CostRow["tokens"]; web: CostRow["web"]; turns: number }
 
 interface LatencyGroup { env: "deployed" | "local"; envAr: string; mode: "fast" | "full"; simulated: boolean; modelLabel: string; total: LatencyStats; processing: LatencyStats;
-  outcomes: Record<string, number>; exits: Record<string, number> }
+  outcomes: Record<string, number>; exits: Record<string, number>; verdictAr?: string;
+  recent?: { jobId: number; at: string; ms: number | null; outcome: string; code: string | null }[] }
 interface LatencyReport { targetMs: number; groups: LatencyGroup[]; unlabeled: number; window: number }
 
 /** **زمنُ الخطّة** (§4.hz): لكلّ بيئةٍ ومسارٍ ونموذج سطرٌ مستقلّ — لا يُخلط المنشورُ بالمحلّيّ ولا Opus بالمزيّف، ولا وسيطَ ولا مئينَ دون عيّنته. */
@@ -74,7 +75,20 @@ function LatencyCard() {
                   <M label="ضمن الهدف" v={g.total.n ? `${g.total.withinTarget}/${g.total.n}` : "—"} />
                   <M label="خروج" v={exits || "—"} />
                 </div>
-                {g.total.noteAr && <div className="text-[11px] text-slate-500 mt-0.5">{g.total.noteAr}</div>}
+                {/*  §4.hz — **زمنُ كلّ تجربة وحدها** ثمّ **الحكمُ الإحصائيّ** في سطرٍ منفصل: تجربةٌ تحت الدقيقة لا تقول إنّ المسارَ يحقّق الهدف. */}
+                {g.recent && g.recent.length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-1 text-[11px]" data-testid={`ai-latency-recent-${g.env}-${g.mode}${g.simulated ? "-sim" : ""}`}>
+                    <span className="text-slate-600">كلُّ تجربة:</span>
+                    {g.recent.map((t) => (
+                      <span key={t.jobId} className={cn("rounded px-1.5 py-0.5 border", t.ms == null ? "border-slate-200 text-slate-500"
+                        : t.ms <= 60_000 ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900")}>
+                        <span dir="ltr">#{t.jobId}</span> {t.ms == null ? (t.code ? (JOB_ERROR_TEXTS[t.code] ?? t.code).slice(0, 40) : t.outcome) : <><b dir="ltr">{(t.ms / 1000).toFixed(t.ms < 10_000 ? 1 : 0)}</b> ث</>}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="text-[11px] font-semibold text-slate-800 mt-1" data-testid={`ai-latency-verdict-${g.env}-${g.mode}${g.simulated ? "-sim" : ""}`}>
+                  الحكم: {g.verdictAr ?? g.total.noteAr ?? ""}</div>
               </li>
             );
           })}

@@ -3,7 +3,8 @@
 import { sql } from "drizzle-orm";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
 import {
-  V2_CORE_FIELDS, V2_RED_FLAGS, examMustAskBeforePlan, examUnknownSet, isExamV2, moduleFieldsOf, redFlagsOf, type V2Field,
+  V2_CORE_FIELDS, V2_RED_FLAGS, V2_SURGERY_TYPES, conditionOf, examMustAskBeforePlan, examUnknownSet, examV2Acuity, examV2MissingLabel, isExamV2, moduleFieldsOf, moduleOf,
+  redFlagsOf, type V2Field,
 } from "@shared/physio_exam_v2";
 import { constraintVerdict } from "@shared/physio_constraint_gate";
 import { buildPlanView, doctorSummary, doseChecks, type PlanView, type SummaryPoint, type DoseCheck } from "@shared/physio_plan_view";
@@ -62,11 +63,19 @@ export async function planViewPayload(ex: any, a: {
     const measured: { labelAr: string; value: string }[] = [];
     for (const k of MEASURED_CORE) { const f = V2_CORE_FIELDS.find((x) => x.key === k); const v = f ? valueAr(f, core[k]) : null; if (f && v) measured.push({ labelAr: f.ar, value: v }); }
     for (const f of moduleFieldsOf(group)) { if (measured.length >= 6) break; const v = valueAr(f, mod[f.key]); if (v && f.key !== "condition") measured.push({ labelAr: f.ar, value: v }); }
-    const unknown = Array.from(examUnknownSet(assessment)).map((k) => V2_CORE_FIELDS.find((f) => `core.${f.key}` === k)?.ar ?? k);
-    const mustAsk = examMustAskBeforePlan(assessment).map((k) => V2_CORE_FIELDS.find((f) => `core.${f.key}` === k)?.ar ?? k);
+    //  أسماءُ الخانات بالعربية كلُّها (الوحدةُ والعلاماتُ أيضاً) — لا رمزٌ خامٌ إنكليزيّ.
+    const unknown = Array.from(examUnknownSet(assessment)).map((k) => examV2MissingLabel(k, group));
+    const mustAsk = examMustAskBeforePlan(assessment).map((k) => examV2MissingLabel(k, group));
+    //  التشخيصُ كما اختاره الطبيب في الخانات: الحالةُ (أو المجموعة) ومرحلتُها والعمليةُ وأيّامُها.
+    const condAr = conditionOf(group, mod.condition)?.ar ?? moduleOf(group)?.ar ?? null;
+    const acuity = examV2Acuity(core, a.startDay);
+    const surgAr = core.surgery === "yes" ? (V2_SURGERY_TYPES.find((o) => o.code === core.surgeryType)?.ar ?? "عملية") : null;
+    const surgDays = surgAr && typeof core.surgeryDate === "string" ? Math.floor((Date.parse(a.startDay) - Date.parse(core.surgeryDate)) / 86400000) : null;
+    const diagnosisStructured = condAr ? [condAr, acuity && !surgAr ? acuity.ar : null,
+      surgAr ? `العملية: ${surgAr}${surgDays == null || surgDays < 0 ? "" : surgDays === 0 ? " (أُجريت اليوم)" : ` (منذ ${surgDays} ${surgDays === 1 ? "يوم" : surgDays <= 10 ? "أيّام" : "يوماً"})`}` : null].filter(Boolean).join(" — ") : null;
     checks = doseChecks(s, { irritability: core.irritability ?? null, painNow: core.painNow ?? null, painWorstWeek: core.painWorstWeek ?? null, fac: core.fac ?? null });
     summary = doctorSummary({
-      diagnosis: a.exam?.diagnosis ?? null, chiefComplaint: a.exam?.chiefComplaint ?? null, measured, protocolTitle, mode: s.mode,
+      diagnosis: a.exam?.diagnosis ?? null, chiefComplaint: a.exam?.chiefComplaint ?? null, diagnosisStructured, measured, protocolTitle, mode: s.mode,
       agentAssumptions: a.assumptions ?? [], missing: Array.from(new Set([...mustAsk, ...unknown])), redFlags: redFlagsOf(assessment),
       constraints, forbidden: view.forbidden, findings: verdict.findings, questionsPending: a.questionsPending ?? 0, doseChecks: checks, hasPlan: true,
     });

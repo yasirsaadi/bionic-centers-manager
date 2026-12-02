@@ -123,6 +123,17 @@ export function latencyStats(samplesMs: readonly number[]): LatencyStats {
     : n < LATENCY_MIN_FOR_P95 ? `المئينُ 95 يحتاج ${LATENCY_MIN_FOR_P95} قياساً (لدينا ${n})` : null;
   return { n, medianMs: median, p95Ms: p95, minMs: n ? s[0] : null, maxMs: n ? s[n - 1] : null, withinTarget: s.filter((x) => x <= FAST_PATH_TARGET_MS).length, noteAr };
 }
+/**
+ * **الحكمُ الإحصائيّ على هدف الدقيقة** — منفصلٌ عن زمن كلّ تجربة: لا حكمَ دون خمس خطط، والوسيطُ وحده دون عشرين، والهدفُ يُحكم عليه بالمئين 95.
+ * (زمنُ تجربةٍ واحدة تحت الدقيقة لا يقول إنّ المسارَ يحقّق الهدف.)
+ */
+export function latencyVerdictAr(s: LatencyStats): string {
+  const sec = (ms: number) => (ms / 1000).toFixed(ms < 10_000 ? 1 : 0);
+  if (s.n < LATENCY_MIN_FOR_MEDIAN) return `لا حكمَ إحصائيّ — ${s.n} ${s.n === 1 ? "تجربة" : "تجارب"} (يلزم ${LATENCY_MIN_FOR_MEDIAN} للوسيط و${LATENCY_MIN_FOR_P95} للحكم على الهدف)`;
+  if (s.n < LATENCY_MIN_FOR_P95 || s.p95Ms == null) return `الوسيط ${sec(s.medianMs ?? 0)} ث — لا حكمَ على هدف الدقيقة قبل ${LATENCY_MIN_FOR_P95} تجربة (لدينا ${s.n})`;
+  return s.p95Ms <= FAST_PATH_TARGET_MS ? `الهدفُ متحقّق: المئين 95 = ${sec(s.p95Ms)} ث (≤ 60 ث) في ${s.n} تجربة`
+    : `الهدفُ غيرُ متحقّق: المئين 95 = ${sec(s.p95Ms)} ث (> 60 ث) في ${s.n} تجربة`;
+}
 /** أين قيس: على الخادم المنشور أم في بيئة التطوير — لا يُخلطان أبداً. */
 export type RunEnv = "deployed" | "local";
 export const RUN_ENV_AR: Record<RunEnv, string> = { deployed: "على الخادم المنشور", local: "قياسٌ محلّيّ (بيئة التطوير)" };

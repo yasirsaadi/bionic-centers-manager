@@ -31,7 +31,7 @@ import { runAgentOnce, setAgentTimingForTests } from "./physio_agent/worker";
 import { softDeletePatient } from "./patients/trash_store";
 import { sql as m220 } from "./migrations/220_physio_agent_fast_path";
 import { baghdadTodayYmd } from "@shared/visit_date";
-import { FAST_PATH_PROTOCOLS, fastPathEligibility, latencyStats, percentile } from "@shared/physio_fast_path";
+import { FAST_PATH_PROTOCOLS, fastPathEligibility, latencyStats, latencyVerdictAr, percentile } from "@shared/physio_fast_path";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -123,6 +123,10 @@ async function main() {
   same("ز.١ **لا وسيطَ تحت خمس عيّنات ولا مئينَ ٩٥ تحت عشرين** — ويُقال ذلك نصّاً", [s4.medianMs, s4.p95Ms, Boolean(s4.noteAr), s5.medianMs, s5.p95Ms, s6.medianMs,
     s20.p95Ms, s20.noteAr, s20.withinTarget, latencyStats([]).noteAr],
     [null, null, true, 30, null, 4, 19000, null, 20, "لا قياس بعد"]);
+  same("ز.٣ **الحكمُ على هدف الدقيقة منفصلٌ عن زمن التجربة**: لا حكمَ دون خمس، والوسيطُ وحده دون عشرين، والحكمُ بالمئين 95",
+    [/^لا حكمَ إحصائيّ/.test(latencyVerdictAr(latencyStats([30_000]))), /لا حكمَ على هدف الدقيقة/.test(latencyVerdictAr(s5)),
+      /^الهدفُ متحقّق/.test(latencyVerdictAr(s20)), /^الهدفُ غيرُ متحقّق/.test(latencyVerdictAr(latencyStats(Array.from({ length: 20 }, (_, i) => (i < 18 ? 30_000 : 90_000)))))],
+    [true, true, true, true]);
   same("ز.٢ المئينُ بأقرب رتبة (قيمةٌ قيست فعلاً)", [percentile([10, 20, 30, 40], 50), percentile([10, 20, 30, 40], 95), percentile([], 95)], [20, 40, null]);
 
   // ══ الإعداد ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -302,6 +306,9 @@ async function main() {
       [lat.status, lat.json?.targetMs, g("fast")?.total?.n, typeof g("fast")?.total?.medianMs, g("fast")?.total?.p95Ms, Boolean(g("fast")?.total?.noteAr),
         g("full")?.total?.n, g("full")?.total?.medianMs, (lat.json?.groups ?? []).some((x: any) => x.env === "deployed"), lat.json?.unlabeled >= 1],
       [200, 60000, 5, "number", null, true, 1, null, false, true]);
+    same("د.٢ب **زمنُ كلّ تجربة وحدها والحكمُ في سطرٍ منفصل**: آخرُ التجارب بزمنها (والخروجُ بلا زمن)، والحكمُ «لا حكمَ» دون عشرين",
+      [(g("fast")?.recent ?? []).some((t: any) => typeof t.ms === "number"), (g("fast")?.recent ?? []).some((t: any) => t.ms === null && t.code),
+        /لا حكمَ على هدف الدقيقة/.test(g("fast")?.verdictAr ?? ""), /^لا حكمَ إحصائيّ/.test(g("full")?.verdictAr ?? "")], [true, true, true, true]);
     const fx = g("fast")?.exits ?? {};
     same("د.٣ **الخروجُ لا يدخل الزمن** ويُعدّ بسببه", [(fx.fast_path_ineligible ?? 0) + (fx.exam_changed ?? 0) > 0], [true]);
     //  مراجعةُ Codex على #858: إصداران من النموذج لا يُخلطان في وسيطٍ واحد — واسمُ النموذج لا يصل الواجهة.
