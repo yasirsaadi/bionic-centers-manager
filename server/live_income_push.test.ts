@@ -1,0 +1,215 @@
+// **«الوارد المباشر» على شاشة قفل الهاتف** (§4.hu) — حيّاً على Postgres وعلى النقاط الحقيقية، وخدمةُ الدفع مُعترَضة.
+// قاعدة محلّية: `npm run test:live-income-push`.
+//
+// (أ) النصّ: رأسُه المجموع وسطرٌ لكلّ فرعٍ بترتيب العرض، والبصمةُ تتغيّر بالمبلغ وحده.
+// (ب) النقاط: للمسؤول وحده، لنفسه — والتشغيلُ يرسل الأرقامَ الآن لجهازه، وبلا جهازٍ يقول ٠.
+// (ج) بعد كلّ كتابةٍ ناجحة: يُرسل إن تغيّرت الأرقام وحدها، بوسمٍ ثابت وبلا صوت، للمشغِّلين وحدهم، والأرقامُ أرقامُ اللوحة نفسِها.
+// (د) الملفُّ في الخلفية يحترم الوسمَ والصمت، والتشغيلُ لا يحرّك شاشاتِ الجميع، والقراءةُ محجوبةٌ عن المساعد.
+import express from "express";
+import { createServer } from "http";
+import { readFileSync } from "fs";
+import { pool } from "./db";
+
+const DBURL = process.env.DATABASE_URL || "";
+if (!/test|localhost|127\.0\.0\.1/.test(DBURL)) {
+  console.error("Refusing to run: point DATABASE_URL at a LOCAL TEST database.");
+  process.exit(1);
+}
+for (const k of ["STAFF_TELEGRAM_BOT_TOKEN", "STAFF_TELEGRAM_BOT_USERNAME", "STAFF_TELEGRAM_WEBHOOK_SECRET"]) delete process.env[k];
+
+let failures = 0;
+function same(msg: string, got: unknown, expected: unknown) {
+  const ok = JSON.stringify(got) === JSON.stringify(expected);
+  if (!ok) failures++;
+  console.log(`${ok ? "✅" : "❌ FAIL"}  ${msg}${ok ? "" : `\n      expected: ${JSON.stringify(expected)}\n      got:      ${JSON.stringify(got)}`}`);
+}
+const PORT = 6991;
+const BASE = `http://127.0.0.1:${PORT}`;
+const ADMIN = 9871, ADMIN2 = 9872, RECV = 9873;
+const q = async <T = any>(t: string, p: any[] = []) => (await pool.query(t, p)).rows as T[];
+const sess = (userId: number, isAdmin: boolean) => ({ userId, role: isAdmin ? "admin" : "reception", isAdmin, branchId: 1, accessibleBranches: isAdmin ? null : [1],
+  displayName: `حساب ${userId}`, permissions: { canViewPatients: true, canAddPayments: true, canViewPayments: true } });
+async function http(method: string, path: string, session: any, body?: any) {
+  const res = await fetch(BASE + path, {
+    method, headers: { "content-type": "application/json",
+      ...(session ? { "x-test-session-b64": Buffer.from(JSON.stringify(session), "utf8").toString("base64") } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let json: any = null; try { json = await res.json(); } catch { /* empty */ }
+  return { status: res.status, body: json };
+}
+const P256 = "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM";
+const AUTH = "tBHItJI5svbpez7KI4CCXg";
+
+async function main() {
+  const BR = (await q(`SELECT id FROM branches ORDER BY id LIMIT 1`))[0]?.id ?? 1;
+  await q(`INSERT INTO branches (id,name) VALUES (1,'بغداد') ON CONFLICT DO NOTHING`);
+  for (const [id, role] of [[ADMIN, "admin"], [ADMIN2, "admin"], [RECV, "reception"]] as any[]) {
+    await q(`INSERT INTO system_users (id, username, password_hash, display_name, role, branch_id, branch_ids, is_active, can_view_patients, can_add_payments, can_view_payments)
+             VALUES ($1,$2,'x',$3,$4,$5,$6::jsonb,true,true,true,true)
+             ON CONFLICT (id) DO UPDATE SET role=EXCLUDED.role, is_active=true`, [id, `li_u${id}`, `حساب ${id}`, role, BR, JSON.stringify([BR])]);
+  }
+  await q(`DELETE FROM staff_push_subscriptions WHERE user_id = ANY($1)`, [[ADMIN, ADMIN2, RECV]]);
+  await q(`DELETE FROM system_settings WHERE setting_key='live_income_push_users'`);
+
+  const { registerRoutes } = await import("./routes");
+  const app = express();
+  app.use(express.json());
+  app.use((req: any, _res, next) => {
+    const raw = req.headers["x-test-session-b64"];
+    req.session = raw ? { branchSession: JSON.parse(Buffer.from(String(raw), "base64").toString("utf8")) } : {};
+    next();
+  });
+  const realUse = app.use.bind(app);
+  (app as any).use = (...args: any[]) => {
+    if (args.length === 1 && typeof args[0] === "function" && args[0].name === "session") return app;
+    return realUse(...(args as [any]));
+  };
+  const httpServer = createServer(app);
+  await registerRoutes(httpServer, app);
+  httpServer.listen(PORT);
+  await new Promise<void>((r) => httpServer.once("listening", r));
+
+  const shared = await import("@shared/live_income_push");
+  const pushMod = await import("./web_push/push");
+  const live = await import("./live_income/push");
+  const { isBroadcastWrite } = await import("./live/updates");
+  live.startLiveIncomePush();
+  const calls: { endpoint: string; payload: any }[] = [];
+  pushMod.setPushSenderForTest(async (t, payload) => { calls.push({ endpoint: t.endpoint, payload: JSON.parse(payload) }); return { statusCode: 201 }; });
+  const settle = async () => { await new Promise((r) => setTimeout(r, 50)); await live.flushLiveIncomeForTest(); };
+
+  try {
+    // ══ أ ══
+    console.log("\n── أ. النصّ والبصمة ──");
+    const snap = { date: "2026-12-02", total: 2315000, branches: [
+      { id: 1, name: "بغداد أطراف", today: 0 }, { id: 6, name: "مركز بغداد للعلاج الطبيعي", today: 0 }, { id: 2, name: "كربلاء", today: 0 },
+      { id: 3, name: "ذي قار", today: 2315000 }, { id: 4, name: "الموصل", today: 0 }, { id: 5, name: "كركوك", today: 0 }] };
+    same("أ١. رأسُه المجموع، وتحته سطرٌ لكلّ فرعٍ بالترتيب الذي جاء به (ترتيبُ العرض الواحد)", shared.liveIncomePushText(snap), {
+      title: "الوارد المباشر اليوم · 2,315,000 د.ع",
+      body: "بغداد أطراف: 0\nمركز بغداد للعلاج الطبيعي: 0\nكربلاء: 0\nذي قار: 2,315,000\nالموصل: 0\nكركوك: 0",
+    });
+    same("أ٢. البصمةُ تتغيّر بمبلغ فرعٍ وبتغيّر اليوم، لا بغيرهما", [
+      shared.liveIncomeSignature(snap) === shared.liveIncomeSignature({ ...snap, total: 1 }),
+      shared.liveIncomeSignature(snap) === shared.liveIncomeSignature({ ...snap, branches: snap.branches.map((b) => b.id === 2 ? { ...b, today: 5 } : b) }),
+      shared.liveIncomeSignature(snap) === shared.liveIncomeSignature({ ...snap, date: "2026-12-03" }),
+    ], [true, false, false]);
+
+    // ══ ب ══
+    console.log("\n── ب. النقاط ──");
+    same("ب١. لغير المسؤول ⟵ ٤٠٣ قراءةً وكتابة", [(await http("GET", "/api/live-income-push", sess(RECV, false))).status,
+      (await http("PUT", "/api/live-income-push", sess(RECV, false), { enabled: true })).status], [403, 403]);
+    same("ب٢. وللمسؤول: مطفأٌ أوّلاً، والقيمةُ غيرُ البوليانية ٤٠٠", [(await http("GET", "/api/live-income-push", sess(ADMIN, true))).body,
+      (await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: "yes" })).status], [{ enabled: false }, 400]);
+    const noDev = await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: true });
+    same("ب٣. التشغيلُ بلا جهازٍ مفعَّل ⟵ مشغَّلٌ و«أُرسل ٠» (فتقول الواجهةُ أين يُفعَّل)", [noDev.status, noDev.body, calls.length], [200, { enabled: true, sent: 0 }, 0]);
+    await http("POST", "/api/push/subscribe", sess(ADMIN, true), { endpoint: "https://web.push.apple.com/owner-iphone", keys: { p256dh: P256, auth: AUTH } });
+    await http("POST", "/api/push/subscribe", sess(ADMIN2, true), { endpoint: "https://web.push.apple.com/admin2", keys: { p256dh: P256, auth: AUTH } });
+    await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
+    await settle();
+    calls.length = 0;
+    const on = await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: true });
+    const live1 = await http("GET", "/api/dashboard/live-revenue", sess(ADMIN, true));
+    same("ب٤. **والتشغيلُ يرسل الأرقامَ الآن لجهازه وحده** — بأرقام اللوحة نفسِها، وبوسمٍ ثابت وبلا صوت",
+      [on.body.sent, calls.map((c) => c.endpoint), calls[0]?.payload.tag, calls[0]?.payload.silent,
+       calls[0]?.payload.title === shared.liveIncomePushText(live1.body).title,
+       String(calls[0]?.payload.body ?? "").startsWith(shared.liveIncomePushText(live1.body).body),
+       /\nآخر تحديث: \d{1,2}:\d{2} [صم] · \d{4}-\d{2}-\d{2}$/.test(String(calls[0]?.payload.body ?? ""))],
+      [1, ["https://web.push.apple.com/owner-iphone"], "live-income", true, true, true, true]);
+    same("ب٥. والتشغيلُ لا يحرّك شاشاتِ الجميع", isBroadcastWrite("PUT", "/api/live-income-push"), false);
+    same("ب٦. **وسطرُ «آخر تحديث» بتوقيت بغداد** — إشعارُ المساء على شاشة القفل يقول يومَه ووقتَه",
+      shared.baghdadStamp("2026-12-02T10:12:00Z"), "1:12 م · 2026-12-02");
+    calls.length = 0;
+    await http("POST", "/api/push/subscribe", sess(ADMIN, true), { endpoint: "https://web.push.apple.com/owner-ipad", keys: { p256dh: P256, auth: AUTH } });
+    await new Promise((r) => setTimeout(r, 300));
+    same("ب٧. **جهازٌ يُفعَّل بعد التشغيل يأخذ الأرقامَ في الحال** (لا ينتظر أوّلَ دفعة) — لأجهزة صاحبه وحده",
+      calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint).sort(),
+      ["https://web.push.apple.com/owner-ipad", "https://web.push.apple.com/owner-iphone"]);
+    await http("POST", "/api/push/unsubscribe", sess(ADMIN, true), { endpoint: "https://web.push.apple.com/owner-ipad" });
+
+    // ══ ج ══
+    console.log("\n── ج. بعد كلّ كتابةٍ ناجحة ──");
+    live.resetLiveIncomeForTest();
+    const pid = (await q(`INSERT INTO patients (patient_code,name,branch_id,referral_source,age,medical_condition,is_physiotherapy,total_cost)
+      VALUES ($1,'وارد-مباشر',$2,'مراجعة',40,'ألم',true,500000) RETURNING id`, [`WB-9${String(Date.now() % 100000).padStart(5, "0")}`, BR]))[0].id;
+    await q(`INSERT INTO patient_cases (patient_id,branch_id,case_type,cost,status) VALUES ($1,$2,'physiotherapy',500000,'active')`, [pid, BR]);
+    calls.length = 0;
+    const pay = await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 125000, paymentMethod: "cash" });
+    await settle();
+    const live2 = await http("GET", "/api/dashboard/live-revenue", sess(ADMIN, true));
+    const mine = calls.filter((c) => c.payload.tag === "live-income");
+    same("ج١. **دفعةٌ تُسجَّل ⟵ إشعارٌ واحد لجهاز المشغِّل** بالمجموع الجديد (أرقامُ اللوحة نفسُها)، ولا شيء للمسؤول الآخر ولا للاستقبال",
+      [pay.status, mine.map((c) => c.endpoint), mine[0]?.payload.title === shared.liveIncomePushText(live2.body).title,
+       live2.body.total - live1.body.total],
+      [201, ["https://web.push.apple.com/owner-iphone"], true, 125000]);
+    calls.length = 0;
+    await http("PUT", "/api/live-income-push", sess(RECV, false), { enabled: true }); //  كتابةٌ ناجحة؟ لا — ٤٠٣. فكتابةٌ ناجحةٌ لا تمسّ المال:
+    await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
+    await settle();
+    same("ج٢. **وكتابةٌ لا تغيّر الأرقام ⟵ لا إشعار** (البصمةُ نفسُها)", calls.filter((c) => c.payload.tag === "live-income").length, 0);
+    //  **والإرسالُ الفاشل يُعاد مع الكتابة التالية** — لا يُختم ما لم يصل.
+    let failNext = true;
+    pushMod.setPushSenderForTest(async (t, payload) => {
+      const pl = JSON.parse(payload);
+      if (failNext && pl.tag === "live-income") throw Object.assign(new Error("server"), { statusCode: 500 });
+      calls.push({ endpoint: t.endpoint, payload: pl }); return { statusCode: 201 };
+    });
+    calls.length = 0;
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 3000, paymentMethod: "cash" });
+    await settle();
+    const afterFail = calls.filter((c) => c.payload.tag === "live-income").length;
+    failNext = false;
+    await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
+    await settle();
+    same("ج٢ج. **إرسالٌ فشل كلُّه يُعاد مع الكتابة التالية** (ولو لم تغيّر المال) بدل أن يبقى الهاتفُ على رقمٍ قديم",
+      [afterFail, calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint)], [0, ["https://web.push.apple.com/owner-iphone"]]);
+    pushMod.setPushSenderForTest(async (t, payload) => { calls.push({ endpoint: t.endpoint, payload: JSON.parse(payload) }); return { statusCode: 201 }; });
+    calls.length = 0;
+    await http("PUT", "/api/live-income-push", sess(ADMIN2, true), { enabled: true });
+    same("ج٢ب. **وتشغيلُ مسؤولٍ ثانٍ يرسل لجهازه وحده** — لا يُعاد الإشعارُ على هاتف مَن شغّله قبله",
+      calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint), ["https://web.push.apple.com/admin2"]);
+    calls.length = 0;
+    live.resetLiveIncomeForTest();
+    await q(`UPDATE system_users SET is_active=false WHERE id=$1`, [ADMIN2]);
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 5000, paymentMethod: "cash" });
+    await settle();
+    same("ج٣. **والحسابُ المعطَّل لا يصله شيء** ولو بقي في القائمة", calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint).sort(),
+      ["https://web.push.apple.com/owner-iphone"]);
+    await q(`UPDATE system_users SET is_active=true WHERE id=$1`, [ADMIN2]);
+    await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: false });
+    await http("PUT", "/api/live-income-push", sess(ADMIN2, true), { enabled: false });
+    calls.length = 0;
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 7000, paymentMethod: "cash" });
+    await settle();
+    same("ج٤. **والإطفاءُ يوقفه**: دفعةٌ بعده ⟵ لا إشعار «الوارد المباشر»", [calls.filter((c) => c.payload.tag === "live-income").length,
+      (await http("GET", "/api/live-income-push", sess(ADMIN, true))).body], [0, { enabled: false }]);
+
+    //  **بالتسلسل**: إرسالان متقاربان ⟵ الثاني لا يبدأ قبل انتهاء الأوّل (فلا يصل مجموعٌ أقدم بعد أحدث).
+    await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: true });
+    const spans: [number, number][] = [];
+    pushMod.setPushSenderForTest(async (_t, payload) => {
+      const s0 = Date.now(); await new Promise((r) => setTimeout(r, 250)); spans.push([s0, Date.now()]);
+      return { statusCode: 201 };
+    });
+    await Promise.all([live.pushLiveIncome({ force: true }), live.pushLiveIncome({ force: true })]);
+    same("ج٥. **الإرسالُ بالتسلسل**: الثاني يبدأ بعد انتهاء الأوّل", [spans.length, spans.length === 2 && spans[1][0] >= spans[0][1]], [2, true]);
+    pushMod.setPushSenderForTest(async (t, payload) => { calls.push({ endpoint: t.endpoint, payload: JSON.parse(payload) }); return { statusCode: 201 }; });
+    await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: false });
+
+    // ══ د ══
+    console.log("\n── د. ملفُّ الخلفية والمساعد ──");
+    const sw = readFileSync("client/public/sw.js", "utf8");
+    same("د١. ملفُّ الخلفية يأخذ الوسمَ من الحمولة (فيحلّ محلّ السابق) ويحترم الصمت", [
+      /tag:\s*d && typeof d\.tag === "string" && d\.tag \? d\.tag/.test(sw), /silent:\s*visible \|\| \(d && d\.silent === true\)/.test(sw)], [true, true]);
+    const catalog = readFileSync("server/ai/capabilities/catalog.ts", "utf8");
+    same("د٢. ونقطةُ القراءة محجوبةٌ عن المساعد بسببٍ مكتوب", catalog.includes(`"/api/live-income-push":`), true);
+  } finally {
+    pushMod.setPushSenderForTest(null);
+    await q(`DELETE FROM staff_push_subscriptions WHERE user_id = ANY($1)`, [[ADMIN, ADMIN2, RECV]]).catch(() => undefined);
+    httpServer.close();
+  }
+  console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);
+  await pool.end();
+  process.exit(failures === 0 ? 0 : 1);
+}
+main().catch((e) => { console.error(e); process.exit(1); });

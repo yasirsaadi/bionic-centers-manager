@@ -1,0 +1,42 @@
+// **«الوارد المباشر» على شاشة قفل الهاتف** (طلبُ المالك ٢٠٢٦-١٢-٠٢ — §4.hu): إشعارٌ واحد يحلّ محلَّ سابقه، فيه الفروعُ كلُّها
+// بترتيب العرض الواحد (§4.gt) ومجموعُها — الأرقامُ نفسُها التي تعرضها لوحةُ «الوارد المباشر اليوم» (`/api/dashboard/live-revenue`).
+import { formatNumber } from "./digits";
+
+export interface LiveIncomeSnapshot {
+  date: string;
+  branches: { id: number; name: string; today: number }[];
+  total: number;
+}
+
+/** وسمُ الإشعار الثابت — الجديدُ يحلّ محلّ القديم بدل أن تتراكم. */
+export const LIVE_INCOME_PUSH_TAG = "live-income";
+
+const money = (n: number) => formatNumber(Math.round(Number(n) || 0));
+
+/**
+ * **رأسُ الإشعار المجموعُ، وتحته سطرٌ لكلّ فرع** بالترتيب الذي جاء به (ترتيبُ العرض الواحد)، والمبالغُ بأرقامٍ إنكليزية (§4.hg).
+ * «الوارد المباشر · 2,315,000 د.ع» ثمّ «بغداد أطراف: 0» … «ذي قار: 2,315,000».
+ */
+export function liveIncomePushText(s: LiveIncomeSnapshot, asOf?: Date | string | null): { title: string; body: string } {
+  const lines = s.branches.map((b) => `${String(b.name ?? "").trim()}: ${money(b.today)}`);
+  //  **ومتى** (المراجعةُ المستقلّة): إشعارُ المساء يبقى على شاشة القفل حتى الصباح — فسطرُ الوقت واليوم يقول إن كان قديماً.
+  const at = asOf ? baghdadStamp(asOf) : null;
+  if (at) lines.push(`آخر تحديث: ${at}`);
+  return { title: `الوارد المباشر اليوم · ${money(s.total)} د.ع`, body: lines.join("\n") };
+}
+
+/** «1:12 م · 2026-12-02» بتوقيت بغداد (+٣ ثابتة)، بأرقامٍ إنكليزية. */
+export function baghdadStamp(at: Date | string): string | null {
+  const d = new Date(at as any);
+  if (Number.isNaN(d.getTime())) return null;
+  const b = new Date(d.getTime() + 3 * 60 * 60 * 1000);
+  const h24 = b.getUTCHours();
+  const h = h24 % 12 === 0 ? 12 : h24 % 12;
+  const mm = String(b.getUTCMinutes()).padStart(2, "0");
+  return `${h}:${mm} ${h24 < 12 ? "ص" : "م"} · ${b.toISOString().slice(0, 10)}`;
+}
+
+/** بصمةُ اللقطة — يومُها ومبلغُ كلّ فرع: ما لم تتغيّر لا يُرسل إشعارٌ جديد. */
+export function liveIncomeSignature(s: LiveIncomeSnapshot): string {
+  return `${s.date}|${s.branches.map((b) => `${b.id}:${Math.round(Number(b.today) || 0)}`).join(",")}`;
+}

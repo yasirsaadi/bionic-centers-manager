@@ -27,7 +27,7 @@
  *   it activates, instead of waiting for every tab to close.
  */
 
-const CACHE_VERSION = "v4-2026-11-30";
+const CACHE_VERSION = "v5-2026-12-02";
 const CACHE_NAME = `bionic-center-${CACHE_VERSION}`;
 const OFFLINE_URL = "/offline.html";
 
@@ -196,9 +196,11 @@ self.addEventListener("push", (event) => {
       badge: "/icon-192.png",
       dir: "rtl",
       lang: "ar",
-      tag: d && d.id ? `inbox-${d.id}` : undefined,
+      //  «الوارد المباشر» (§4.hu): وسمٌ ثابت يحلّ محلّ السابق، وبلا صوت — تحديثٌ لا تنبيه.
+      tag: d && typeof d.tag === "string" && d.tag ? d.tag : (d && d.id ? `inbox-${d.id}` : undefined),
+      renotify: false,
       data: { url: (d && d.url) || "/" },
-      silent: visible,
+      silent: visible || (d && d.silent === true),
     });
   })());
 });

@@ -1,6 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
-import { Banknote, Eye, EyeOff, Radio } from "lucide-react";
+import { Banknote, Eye, EyeOff, Radio, Smartphone } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
 import { PRIVACY_MASK } from "@/lib/privacy_mask";
 import { useEffect, useRef, useState } from "react";
 
@@ -62,6 +63,47 @@ function Amount({ value, className, hidden }: { value: number; className?: strin
  * و**عينُ الخصوصية** بجانب العنوان (طلبُ المالك ٢٠٢٦-١٠-١٠): تُخفي أرقامَ اللوحة كلِّها برموزٍ كما في البنوك — حالُها من لوحة التحكم
  * (`useDashboardPrivacy`) فتُخفي هذه البطاقاتِ وبقيّةَ اللوحة معاً.
  */
+/**
+ * **«على شاشة القفل»** (طلبُ المالك ٢٠٢٦-١٢-٠٢ — §4.hu): زرٌّ يشغّل لصاحبه إشعاراً واحداً على هاتفه يحلّ محلَّ سابقه بعد كلّ دفعة، فيه الفروعُ
+ * كلُّها بهذا الترتيب ومجموعُها. والتشغيلُ يرسل الأرقامَ الآن؛ وبلا جهازٍ مفعَّلٍ لإشعارات الهاتف يقول أين تُفعَّل.
+ */
+function LockScreenToggle() {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const { data } = useQuery<{ enabled: boolean }>({ queryKey: ["/api/live-income-push"], retry: false });
+  const save = useMutation({
+    mutationFn: async (enabled: boolean) => {
+      const res = await fetch("/api/live-income-push", {
+        method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
+      });
+      const body = await res.json().catch(() => ({} as any));
+      if (!res.ok) throw new Error(body?.message || "تعذّر الحفظ");
+      return body as { enabled: boolean; sent: number };
+    },
+    onSuccess: (r) => {
+      qc.setQueryData(["/api/live-income-push"], { enabled: r.enabled });
+      if (!r.enabled) { toast({ title: "أُطفئ «الوارد المباشر» على شاشة القفل" }); return; }
+      toast(r.sent > 0
+        ? { title: "شُغّل على شاشة القفل", description: "أُرسلت الأرقامُ الآن إلى أجهزتك المفعَّلة لإشعارات الهاتف، وتتحدّث بعد كلّ دفعة في أيّ فرع" }
+        : { title: "شُغّل — لكن لم يصل الإشعارُ أيَّ جهاز", description: "إن لم تفعّل إشعاراتِ الهاتف على آيفونك: افتح التطبيق من أيقونته على الشاشة الرئيسية، ثمّ الجرس ⟵ «فعّل على هذا الجهاز» — فتصله الأرقامُ في الحال" });
+    },
+    onError: (e: any) => toast({ title: "خطأ", description: e.message, variant: "destructive" }),
+  });
+  if (!data) return null;
+  const on = data.enabled === true;
+  return (
+    <button type="button" onClick={() => save.mutate(!on)} disabled={save.isPending} aria-pressed={on}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-3 h-8 text-xs font-medium transition-colors ${on
+        ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}
+      title="يظهر على شاشة قفل هاتفك ويتحدّث بعد كلّ دفعة"
+      data-testid="button-live-income-lockscreen">
+      <Smartphone className="w-4 h-4" />
+      {on ? "على شاشة القفل: مشغَّل" : "على شاشة القفل"}
+    </button>
+  );
+}
+
 export function LiveRevenueBoard({ privacy }: { privacy?: { hidden: boolean; toggle: () => void } }) {
   const hidden = privacy?.hidden === true;
   // Three seconds: fast enough that a payment lands while the patient is still
@@ -83,7 +125,7 @@ export function LiveRevenueBoard({ privacy }: { privacy?: { hidden: boolean; tog
 
   return (
     <div className="space-y-3" data-testid="live-revenue-board">
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 flex-wrap">
         <span className="relative flex h-2.5 w-2.5">
           <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
           <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
@@ -103,6 +145,7 @@ export function LiveRevenueBoard({ privacy }: { privacy?: { hidden: boolean; tog
         <span className="text-xs text-muted-foreground">
           المبالغ المستلمة فعلياً — تتحدّث لحظياً
         </span>
+        <span className="ms-auto"><LockScreenToggle /></span>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
