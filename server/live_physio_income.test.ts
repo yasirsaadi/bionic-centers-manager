@@ -114,7 +114,7 @@ async function main() {
     const admin = readFileSync("client/src/pages/AdminSettings.tsx", "utf8");
     const catalog = readFileSync("server/ai/capabilities/catalog.ts", "utf8");
     same("د٤. اللوحةُ لغير المسؤول بمفتاحه، والمفتاحُ في نافذة المستخدم، والنقطةُ موصوفةٌ للمساعد", [
-      dash.includes(`{!isAdmin && canViewLivePhysioIncome && <LiveRevenueBoard variant="physio" />}`), admin.includes(`data-testid="switch-canViewLivePhysioIncome"`),
+      dash.includes(`{!isAdmin && canViewLivePhysioIncome && <LiveRevenueBoard variant="physio" privacy={privacy} />}`), admin.includes(`data-testid="switch-canViewLivePhysioIncome"`),
       catalog.includes(`"/api/dashboard/live-physio-revenue":`)], [true, true, true]);
     const board = readFileSync("client/src/components/LiveRevenueBoard.tsx", "utf8");
     same("د٥. لوحُ العلاج الطبيعي يقول السببَ بدل أن يختفي: بلا فروع، وعند الرفض أو التعثّر", [
