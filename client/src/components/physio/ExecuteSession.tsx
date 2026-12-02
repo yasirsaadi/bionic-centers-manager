@@ -31,6 +31,8 @@ interface PlanDevice {
   note?: string | null;
   /** §4.dn — الموعدُ الدوريّ. */
   everyDays?: number | null; times?: number | null;
+  /** §4.ia التكملة ٤ — نطاقُ الاستعمال بالزيارات (التجربة ٣١). */
+  visitsFrom?: number | null; visitsTo?: number | null;
 }
 interface PlanLite {
   id: number; patientId: number; titleAr: string; titleEn?: string | null; devices: PlanDevice[]; patient?: { name: string; code: string | null } | null;
@@ -139,6 +141,9 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   //  §4.hr — **بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها** (جوابُ سليم الأوّل «أ») — بالقاعدة نفسِها التي يحكم بها الحفظ.
   const remainingFor = (d: PlanLite, day: string): boolean =>
     shockwaveRemaining(d.devices, (x) => scheduleState(x, (d.scheduleHistory?.[x.deviceId] ?? []).filter((y) => y <= day), day)).remaining;
+  //  §4.ia التكملة ٤ — **خارج نطاق الاستعمال** في هذه الزيارة — بالقاعدة نفسِها التي يحكم بها الحفظ (`sessionAdjuncts`).
+  const outOfRangeFor = (d: PlanLite): Map<number, string> =>
+    new Map(sessionAdjuncts(d.devices.map((x, i) => ({ ...x, displayOrder: i })), sessionsBeforeThis).outOfRange.map((o) => [o.deviceId, o.note]));
   const afterBlockFor = (d: PlanLite, day: string): Set<number> =>
     new Set(afterBlockOffDevices(d.devices, sessionsBeforeThis, d.totalSessions, remainingFor(d, day)));
   const phaseAt = (pos: number | null) => (q.data?.phases ?? []).find((p) => p.position === pos) ?? null;
@@ -153,9 +158,10 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
     const turn = turnFor(q.data);
     const today = openSessionDate(q.data) ?? baghdadTodayYmd();
     const after = afterBlockFor(q.data, today);
+    const out = outOfRangeFor(q.data);
     setLines(q.data.devices.map((d) => {
       //  §4.dn — البندُ الدوريّ مُعلَّمٌ «نُفّذ» حين يحين موعدُه وحده.
-      const offTurn = isScheduled(d)
+      const offTurn = out.has(d.deviceId) || isScheduled(d)
         ? !scheduleState(d, (q.data!.scheduleHistory?.[d.deviceId] ?? []).filter((x) => x <= today), today).due
         : after.has(d.deviceId) || (d.centreUse === "adjunct" && d.deviceId !== turn);
       const banned = forbiddenOf(d);
@@ -180,6 +186,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   //  بندُ «تمارين» نفسُه لم يُنفَّذ (أو ليس دورَه) ⟵ لا تُسجَّل تمارينُه: سببُه في البند، ولا يُعدّ كلُّ تمرينٍ اختلافاً (ملاحظةُ المراجعة على #622).
   const exerciseDeviceIdx = (q.data?.devices ?? []).findIndex((d) => d.code === EXERCISE_DEVICE_CODE);
   const afterBlock = q.data ? afterBlockFor(q.data, date) : new Set<number>();
+  const outOfRange = q.data ? outOfRangeFor(q.data) : new Map<number, string>();
   const inAfterBlock = Boolean(q.data) && isAfterBlock(sessionsBeforeThis, q.data!.totalSessions, remainingFor(q.data!, date));
   //  §4.hr — بعد اكتمال جلسات الخطّة تمارينُ المرحلة «ليست دورَها» ولو لم يكن في الخطّة بندُ «تمارين» (مراجعةٌ مستقلّة) — فلا تُرسَل.
   const exerciseDeviceOff = (exerciseDeviceIdx >= 0 && Boolean(lines[exerciseDeviceIdx]) && !lines[exerciseDeviceIdx].done && recordsExercises)
@@ -371,7 +378,10 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
                       ممنوعٌ الآن — {banned.reasonAr}. لا يُعلَّم «نُفّذ»: {DEVICE_FORBIDDEN_FIX_TEXT}.
                     </p>
                   )}
-                  {isScheduled(d) && (() => {
+                  {outOfRange.has(d.deviceId) && (
+                    <p className="text-[11px] text-muted-foreground m-0" data-testid={`exec-out-of-range-${d.deviceId}`}>{outOfRange.get(d.deviceId)} — لا يُطلب سبب (يُنفَّذ إن أردت).</p>
+                  )}
+                  {isScheduled(d) && !outOfRange.has(d.deviceId) && (() => {
                     const st = stateOf(d);
                     return (
                       <p className={`text-[11px] ${st.due ? "text-sky-800 font-medium" : "text-muted-foreground"}`} data-testid={`exec-schedule-${d.deviceId}`}>
@@ -382,7 +392,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
                   {afterBlock.has(d.deviceId) && !heatOff.has(d.deviceId) && (
                     <p className="text-[11px] text-sky-900 font-medium m-0" data-testid={`exec-after-block-${d.deviceId}`}>{AFTER_BLOCK_NOTE} — لا يُطلب سبب (يُنفَّذ إن أردت).</p>
                   )}
-                  {d.centreUse === "adjunct" && !isScheduled(d) && !afterBlock.has(d.deviceId) && (
+                  {d.centreUse === "adjunct" && !isScheduled(d) && !afterBlock.has(d.deviceId) && !outOfRange.has(d.deviceId) && (
                     <p className={`text-[11px] ${d.deviceId === turnId ? "text-violet-800 font-medium" : "text-muted-foreground"}`} data-testid={`exec-turn-${d.deviceId}`}>
                       {d.deviceId === turnId ? "مساعد — دورُه هذه الجلسة" : `${ADJUNCT_OFF_TURN_NOTE} (يُنفَّذ إن أردت)`}
                     </p>

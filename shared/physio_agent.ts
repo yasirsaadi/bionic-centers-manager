@@ -396,6 +396,8 @@ export interface SubmittedDevice {
   afterBlock?: boolean | null;
   /** §4.ia — متى يُعاد النظرُ في الجهاز المساعد لهذا المريض (الشرطُ الخاصّ به). */
   reassessAr?: string | null;
+  /** نطاقُ استعمال الجهاز بالزيارات (طلبُ المالك بعد التجربة ٣١) — صريحٌ لا يُستنتج من السبب. */
+  visitsFrom?: number | null; visitsTo?: number | null;
 }
 export interface SubmittedPhaseExercise {
   exerciseId: number | null; proposedKey: string | null; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
@@ -492,6 +494,7 @@ export function parseSubmittedPlan(input: unknown, amend: AmendLock | null = nul
       btlModelId: strOrNull(d.btl_model_id, 60), program: strOrNull(d.program, 200), fallback, evidence: strOrNull(d.evidence, 40),
       reasonAr: str(d.reason_ar, D), reasonEn: str(d.reason_en, D),
       afterBlock: d.continues_after_block === true ? true : d.continues_after_block === false ? false : null, reassessAr: strOrNull(d.reassess_ar, D),
+      visitsFrom: intOrNull(d.visits_from), visitsTo: intOrNull(d.visits_to),
     });
   }
   const phases: SubmittedPhase[] = [];
@@ -695,7 +698,8 @@ export const SUBMIT_PLAN_SCHEMA: Js = O({
       dose_note_ar: nul(S()), dose_note_en: nul(S()), why_en: nul(S()) })) })),
   devices: A(O({ device_code: S(), use: E(["core", "adjunct"]), minutes: nul(I()), every_days: nul(I()), times: nul(I()), btl_model_id: nul(S()),
     program: nul(S()), fallback: A(O({ key: S(), value: N(), unit: S(), source: S() })), evidence: nul(E(["recommended", "optional", "not_recommended"])),
-    reason_ar: S(), reason_en: S(), continues_after_block: nul(B()), reassess_ar: nul(S()) })),
+    reason_ar: S(), reason_en: S(), continues_after_block: nul(B()), reassess_ar: nul(S()),
+    visits_from: nul(I()), visits_to: nul(I()) })),
   removed_devices: A(O({ device_code: S(), reason_ar: S(), reason_en: nul(S()) })),
   exercise_changes: A(O({ phase: I(), from_exercise_id: nul(I()), to_exercise_id: nul(I()), reason_ar: S() })),
   proposed_cards: A(O({ key: S(), name_ar: S(), name_en: S(), kind: S(), region: S(), purpose_en: nul(S()), steps_ar: nul(S()), steps_en: nul(S()),

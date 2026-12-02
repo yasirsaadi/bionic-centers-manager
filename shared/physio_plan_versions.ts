@@ -28,6 +28,8 @@ export interface SnapDevice {
   evidence: string | null; reasonAr: string; reasonEn: string; btl: BtlLine | null; protocolParams: Record<string, string>;
   /** §4.ia — الجرعةُ المرجعية في البروتوكول؛ والفرديةُ المنفَّذة `everyDays`/`times`. وقرارُ «يُكمَل بعد الزيارات» وشرطُ إعادة النظر. غائبةٌ في النسخ الأقدم. */
   protocolEveryDays?: number | null; protocolTimes?: number | null; afterBlock?: boolean | null; reassessAr?: string | null;
+  /** نطاقُ الاستعمال بالزيارات (التجربة ٣١ — ترحيل ٢٢١). غائبٌ = الخطّةُ كلُّها. */
+  visitsFrom?: number | null; visitsTo?: number | null;
 }
 export interface SnapExercise {
   exerciseId: number; nameAr: string; nameEn: string;
@@ -434,13 +436,19 @@ function deviceFromSubmitted(d: SubmittedPlan["devices"][number], b: SnapDevice 
     evidence: proto?.evidence ?? b?.evidence ?? d.evidence, reasonAr: b ? storedOr(b.reasonAr, d.reasonAr) ?? d.reasonAr : d.reasonAr,
     reasonEn: b && sameStored(b.reasonAr, d.reasonAr) ? (b.reasonEn ?? d.reasonEn) : d.reasonEn, btl: keepBtl ? b!.btl : btl,
     protocolParams: proto?.params ?? b?.protocolParams ?? {},
-    ...withScheduleExtras(b, d.afterBlock ?? undefined, d.reassessAr),
+    ...withScheduleExtras(b, d.afterBlock ?? undefined, d.reassessAr, d),
   };
 }
 
 /** §4.ia — حقولُ الجدول الاختيارية تتبع الأساسَ ما لم تُكتب (`undefined` يُبقي، و`null` يمحو)؛ والمرجعيُّ تكتبه البوّاباتُ وحدها. */
-function withScheduleExtras(b: SnapDevice | null, afterBlock: boolean | null | undefined, reassessAr?: string | null): Partial<SnapDevice> {
+function withScheduleExtras(b: SnapDevice | null, afterBlock: boolean | null | undefined, reassessAr?: string | null,
+  range?: { visitsFrom?: number | null; visitsTo?: number | null }): Partial<SnapDevice> {
   const out: Partial<SnapDevice> = {};
+  //  النطاقُ يتبع ما كتبه الكاتبُ في هذه الجولة إن ذكره (`null` يمحو)، وإلّا الأساس.
+  for (const k of ["visitsFrom", "visitsTo"] as const) {
+    const v = range && k in range ? range[k] : b?.[k];
+    if (v != null) out[k] = v;
+  }
   if (b?.protocolEveryDays != null) { out.protocolEveryDays = b.protocolEveryDays; out.protocolTimes = b.protocolTimes ?? null; }
   const ab = afterBlock === undefined ? b?.afterBlock : afterBlock;
   if (ab != null) out.afterBlock = ab;

@@ -235,14 +235,14 @@ export async function executeSession(p: {
     await assertNotParallelTx(tx, plan);
     const planLines = await tx.select({ deviceId: physioPlanDevices.deviceId, minutes: physioPlanDevices.minutes, code: devices.code,
       centreUse: physioPlanDevices.centreUse, displayOrder: physioPlanDevices.displayOrder,
-      everyDays: physioPlanDevices.everyDays, times: physioPlanDevices.times })
+      everyDays: physioPlanDevices.everyDays, times: physioPlanDevices.times, visitsFrom: physioPlanDevices.visitsFrom, visitsTo: physioPlanDevices.visitsTo })
       .from(physioPlanDevices).innerJoin(devices, eq(devices.id, physioPlanDevices.deviceId))
       .where(eq(physioPlanDevices.planId, plan.id));
     const needle = planLines.find((l) => l.code === DRY_NEEDLING_DEVICE_CODE);
     //  **المساعدُ يتناوب** (ترحيل ١٢٢، §4.cx): دورُه بعدد جلسات الخطّة قبل هذه — تحت قفل الخطّة، فجلستان متزامنتان لا تأخذان الدورَ نفسَه.
     const [{ n: sessionsSoFar }] = await tx.select({ n: sql<number>`count(*)::int` }).from(physioPlanSessions)
       .where(and(eq(physioPlanSessions.planId, plan.id), isNull(physioPlanSessions.cancelledAt)));
-    const { offTurnDeviceIds: adjunctOff } = sessionAdjuncts(planLines.map((l) => ({ ...l, deviceId: Number(l.deviceId) })), Number(sessionsSoFar));
+    const { offTurnDeviceIds: adjunctOff, outOfRange } = sessionAdjuncts(planLines.map((l) => ({ ...l, deviceId: Number(l.deviceId) })), Number(sessionsSoFar));
     //  §4.dn — **البندُ الدوريّ** (الموجاتُ الصادمة أسبوعياً): يُطلب حين يحين موعدُه بتاريخ هذه الجلسة، وإلّا فتركُه بلا سبب — كالمساعد الذي ليس دورَه.
     const scheduled = planLines.filter((l) => isScheduled(l));
     const history = await scheduledDoneDates(tx, plan.id, scheduled.map((l) => Number(l.deviceId)), p.sessionDate);
@@ -251,6 +251,8 @@ export async function executeSession(p: {
       const st = scheduleState(l, history[Number(l.deviceId)] ?? [], p.sessionDate);
       if (!st.due) offNotes.set(Number(l.deviceId), scheduleOffNote(st));
     }
+    //  §4.ia التكملة ٤ — خارج نطاق الاستعمال: ملاحظتُه تسبق ملاحظةَ الموعد.
+    for (const o of outOfRange) offNotes.set(o.deviceId, o.note);
     //  §4.hr — **يومُ الموجات الصادمة بلا جهازٍ حراريّ** (قرارُ سليم): يُردّ ما عُلّم منها، وتُحفظ «ليس دورَها» بلا سبب.
     await heatOffTx(tx, planLines, p.items, plan.patientId, p.sessionDate, null, offNotes);
     //  §4.hr — **بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها** (جوابُ سليم الأوّل «أ»): بندٌ دوريٌّ لم يكتمل عددُه ⟵ غيرُه «ليس دورَه».
@@ -482,7 +484,8 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
     }
   }
   const planLines = await tx.select({ deviceId: physioPlanDevices.deviceId, minutes: physioPlanDevices.minutes, code: devices.code, nameAr: devices.nameAr,
-    centreUse: physioPlanDevices.centreUse, displayOrder: physioPlanDevices.displayOrder, everyDays: physioPlanDevices.everyDays, times: physioPlanDevices.times })
+    centreUse: physioPlanDevices.centreUse, displayOrder: physioPlanDevices.displayOrder, everyDays: physioPlanDevices.everyDays, times: physioPlanDevices.times,
+    visitsFrom: physioPlanDevices.visitsFrom, visitsTo: physioPlanDevices.visitsTo })
     .from(physioPlanDevices).innerJoin(devices, eq(devices.id, physioPlanDevices.deviceId)).where(eq(physioPlanDevices.planId, plan.id));
   const myLines = planLines.filter((l: any) => requested.includes(partOfDeviceCode(l.code)));
   const needle = myLines.find((l: any) => l.code === DRY_NEEDLING_DEVICE_CODE);
@@ -490,7 +493,7 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
     ? rowsOf(await tx.execute(sql`SELECT count(*)::int AS n FROM physio_plan_sessions WHERE plan_id = ${plan.id} AND cancelled_at IS NULL AND id < ${session.id}`))
     : await tx.select({ n: sql<number>`count(*)::int` }).from(physioPlanSessions).where(and(eq(physioPlanSessions.planId, plan.id), isNull(physioPlanSessions.cancelledAt)));
   const sessionsBefore = Number(before);
-  const { offTurnDeviceIds: adjunctOff } = sessionAdjuncts(planLines.map((l: any) => ({ ...l, deviceId: Number(l.deviceId) })), sessionsBefore);
+  const { offTurnDeviceIds: adjunctOff, outOfRange } = sessionAdjuncts(planLines.map((l: any) => ({ ...l, deviceId: Number(l.deviceId) })), sessionsBefore);
   const scheduled = myLines.filter((l: any) => isScheduled(l));
   const history = await scheduledDoneDates(tx, plan.id, scheduled.map((l: any) => Number(l.deviceId)), sessionDate);
   const offNotes = new Map<number, string>();
@@ -498,6 +501,7 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
     const st = scheduleState(l, history[Number(l.deviceId)] ?? [], sessionDate);
     if (!st.due) offNotes.set(Number(l.deviceId), scheduleOffNote(st));
   }
+  for (const o of outOfRange) if (myLines.some((l: any) => Number(l.deviceId) === o.deviceId)) offNotes.set(o.deviceId, o.note);
   //  §4.hr — **يومُ الموجات الصادمة بلا جهازٍ حراريّ**: الموجاتُ والأجهزةُ الحرارية كلُّها في جزء «الأجهزة»، فيُفحص بنودُ هذا التسجيل.
   await heatOffTx(tx, myLines, p.items, plan.patientId, sessionDate, session ? Number(session.id) : null, offNotes);
   //  §4.hr — **بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها** (جوابُ سليم الأوّل «أ»). الباقي يُحسب على بنود الخطّة الدورية كلِّها
