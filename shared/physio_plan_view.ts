@@ -82,7 +82,8 @@ export function buildPlanView(i: PlanViewInput): PlanView {
         assistance: adapted ? null : (c?.easier ?? null),
         steps: adapted ? lines(x.adaptedAr) : lines(x.card?.steps ?? c?.steps),
         adapted, dose: doseText(x, x.card?.dose ?? null), progression: adapted ? null : (c?.harder ?? null),
-        stopIf: c?.stopIf ?? x.card?.stopIf ?? null, note: x.note ?? null,
+        //  قاعدةُ التوقّف من لقطة النسخة أوّلاً — تعديلُ البطاقة في المكتبة بعد الاعتماد لا يغيّر ورقةً معتمَدة؛ والبطاقةُ الحيّة للّقطة القديمة بلا قاعدة.
+        stopIf: x.card?.stopIf ?? c?.stopIf ?? null, note: x.note ?? null,
       };
     });
     return {
@@ -129,7 +130,9 @@ export function doseChecks(s: PlanSnapshot, exam: { irritability?: string | null
 
 // ══ خلاصةُ الطبيب ═══════════════════════════════════════════════════════════════════════════════════════
 export type SummarySource = "doctor" | "agent" | "system";
-export interface SummaryPoint { key: "diagnosis" | "support" | "missing" | "safety" | "next"; titleAr: string; textAr: string; source: SummarySource; sourceAr: string }
+export interface SummaryPart { textAr: string; source: SummarySource; sourceAr: string }
+/** نقطةٌ بمصدرها، و`also` جزءٌ ثانٍ بمصدرٍ مختلف في النقطة نفسِها (المسارُ الذي اختاره Bionic AI بجانب تشخيص الطبيب) — لا يُنسب ما استنتجه النموذجُ إلى الطبيب. */
+export interface SummaryPoint { key: "diagnosis" | "support" | "missing" | "safety" | "next"; titleAr: string; textAr: string; source: SummarySource; sourceAr: string; also?: SummaryPart }
 export const SOURCE_AR: Record<SummarySource, string> = { doctor: "قاسه الطبيب", agent: "استنتجه Bionic AI", system: "من قواعد التطبيق" };
 
 export interface SummaryInput {
@@ -145,10 +148,13 @@ const clip = (t: string, n = 220) => (t.length > n ? `${t.slice(0, n - 1)}…` :
 /** **خمسُ نقاطٍ على الأكثر**، وكلٌّ بمصدره — بلا تقارير النماذج. */
 export function doctorSummary(i: SummaryInput): SummaryPoint[] {
   const pts: SummaryPoint[] = [];
-  const pt = (key: SummaryPoint["key"], titleAr: string, textAr: string, source: SummarySource) => pts.push({ key, titleAr, textAr: clip(textAr), source, sourceAr: SOURCE_AR[source] });
+  const pt = (key: SummaryPoint["key"], titleAr: string, textAr: string, source: SummarySource, also?: { textAr: string; source: SummarySource }) => pts.push({
+    key, titleAr, textAr: clip(textAr), source, sourceAr: SOURCE_AR[source], ...(also ? { also: { textAr: clip(also.textAr, 160), source: also.source, sourceAr: SOURCE_AR[also.source] } } : {}) });
   //  ١. التشخيصُ المرجّح — نصُّ الطبيب، والبروتوكولُ الذي اختاره Bionic AI استنتاجٌ يُذكر بمصدره.
   const dx = (i.diagnosis ?? i.chiefComplaint ?? "").trim();
-  if (dx) pt("diagnosis", "التشخيصُ المرجّح", `${dx}${i.protocolTitle ? ` — والمسارُ المقترح: ${i.protocolTitle}` : i.mode === "out_of_library" ? " — والمسارُ المقترح خارج المكتبة" : ""}`, "doctor");
+  //  نصُّ الطبيب بمصدره، والمسارُ جزءٌ ثانٍ بمصدر Bionic AI — لا يُدمجان تحت «قاسه الطبيب».
+  const pathway = i.protocolTitle ? `المسارُ المقترح: ${i.protocolTitle}` : i.mode === "out_of_library" ? "المسارُ المقترح خارج المكتبة" : null;
+  if (dx) pt("diagnosis", "التشخيصُ المرجّح", dx, "doctor", pathway ? { textAr: pathway, source: "agent" } : undefined);
   else if (i.protocolTitle) pt("diagnosis", "التشخيصُ المرجّح", `لا تشخيصَ مكتوباً — Bionic AI اقترح: ${i.protocolTitle}`, "agent");
   //  ٢. أهمُّ النتائج الداعمة — ما قاسه الطبيب وحده.
   if (i.measured.length) pt("support", "أهمُّ ما يدعمه من المعاينة", i.measured.slice(0, 5).map((m) => `${m.labelAr}: ${m.value}`).join(" · "), "doctor");

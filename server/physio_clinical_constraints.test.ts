@@ -159,8 +159,8 @@ async function main() {
   for (const c of ["electro", "exercise", "robotik"]) {
     if (devId[c]) await q(`INSERT INTO physio_device_branches (device_id, branch_id, available) VALUES ($1, $2, true) ON CONFLICT (device_id, branch_id) DO UPDATE SET available = true`, [devId[c], B1]);
   }
-  const card = async (code: string, nameAr: string, steps: string, region = "ankle_foot") => Number((await q(`INSERT INTO physio_exercises (code, name_ar, name_en, kind, region, status, steps)
-    VALUES ($1, $2, $1, 'mobility', $3, 'approved', $4) RETURNING id`, [`TEST-CONS-${code}`, nameAr, region, steps]))[0].id);
+  const card = async (code: string, nameAr: string, steps: string, region = "ankle_foot") => Number((await q(`INSERT INTO physio_exercises (code, name_ar, name_en, kind, region, status, steps, stop_if)
+    VALUES ($1, $2, $1, 'mobility', $3, 'approved', $4, 'توقّف إذا زاد الألم') RETURNING id`, [`TEST-CONS-${code}`, nameAr, region, steps]))[0].id);
   const C123 = await card("123", "ضخّ الكاحل", "استلقِ على ظهرك وحرّك القدم للأعلى والأسفل.\nيساعد اليد القدم اليسرى إن لم ترتفع.");
   const C75 = await card("75", "تمارين الكاحل الثابتة", "اجلس.\nدفع ظهر القدم إلى الأعلى ضد اليد، اثبت ٥ ثوانٍ.");
   const C65 = await card("65", "رفع مقدّمة القدم جالساً", "اجلس على كرسي وارفع مقدمة القدم، بمساعدة المعالج أو باليد.");
@@ -458,6 +458,21 @@ async function main() {
     const adaptedItems = (ap.json?.view?.phases ?? []).flatMap((p: any) => p.items).filter((it: any) => it.adapted);
     same("ح.٤ **التعليماتُ المعدَّلة لقيدٍ تحلّ محلَّ خطوات البطاقة في الورقة** ولا تُطبع البطاقةُ المخالفة", [adaptedItems.length > 0 && adaptedItems.every((it: any) => it.assistance === null && it.steps.length > 0),
       JSON.stringify(ap.json?.view ?? {}).includes("يساعد اليد القدم")], [true, false]);
+    //  مراجعةُ Codex على #855: المسارُ الذي اختاره Bionic AI لا يُنسب إلى الطبيب، وقاعدةُ التوقّف في الورقة المعتمَدة من لقطة نسختها.
+    const dxPt = (vd.json?.summary ?? []).find((x: any) => x.key === "diagnosis");
+    same("ح.٥ **تشخيصُ الطبيب بمصدره والمسارُ المقترح جزءٌ ثانٍ بمصدر Bionic AI** — لا يُدمجان تحت «قاسه الطبيب»",
+      [dxPt?.source, /المسار/.test(dxPt?.textAr ?? ""), dxPt?.also?.source, dxPt?.also?.sourceAr, /المسارُ المقترح/.test(dxPt?.also?.textAr ?? "")],
+      ["doctor", false, "agent", "استنتجه Bionic AI", true]);
+    const apItems = (ap.json?.view?.phases ?? []).flatMap((p: any) => p.items).filter((it: any) => it.kind === "exercise" && it.stopIf);
+    const probe = apItems[0];
+    const probeId = probe ? Number(String(probe.target).split(":")[2]) : 0;
+    const oldStop = probeId ? (await q(`SELECT stop_if FROM physio_exercises WHERE id = $1`, [probeId]))[0]?.stop_if : null;
+    if (probeId) await q(`UPDATE physio_exercises SET stop_if = 'قاعدةٌ جديدة بعد الاعتماد' WHERE id = $1`, [probeId]);
+    const ap2 = await call("GET", `/api/physio/plans/${pl1.id}/plan-view`, S.sup);
+    if (probeId) await q(`UPDATE physio_exercises SET stop_if = $2 WHERE id = $1`, [probeId, oldStop]);
+    const probe2 = (ap2.json?.view?.phases ?? []).flatMap((p: any) => p.items).find((it: any) => it.target === probe?.target);
+    same("ح.٦ **تعديلُ البطاقة في المكتبة بعد الاعتماد لا يغيّر قاعدةَ التوقّف في الورقة المعتمَدة** — تُطبع من لقطة النسخة",
+      [Boolean(probe), probe2?.stopIf === probe?.stopIf, probe2?.stopIf === "قاعدةٌ جديدة بعد الاعتماد"], [true, true, false]);
 
     console.log(`\n⏱️  مدّةُ سيناريو «أ» (بنموذجٍ مزيّف): ${((Date.now() - t0) / 1000).toFixed(1)} ث — لا تقيس زمنَ النموذج الحقيقيّ`);
   } finally {
