@@ -525,6 +525,11 @@ async function main() {
       [...["تجنب رفع أكثر من 5 كغم، والانحناء والالتواء", "تجنب رفع أكثر من ٥ كيلو والانحناء والالتواء", "avoid lifting weights over 5 kg, bending and twisting", "no lifting heavier than 10 lbs, bending or twisting"]
         .map((t) => examConstraints({}, [t]).map((c) => c.key).sort().join(",")), examConstraints({}, ["لا رفع أكثر من 5 كغم والمشي مسموح"]).map((c) => c.key)],
       [...Array(4).fill("no_lifting,no_trunk_flexion,no_trunk_twist"), ["no_lifting"]]);
+    //  مراجعةُ Codex على #861: الحدُّ العشريّ بنقطةٍ أو فاصلة لا يُسقط المعطوف — والضابطُ: نقطةُ آخر الجملة ما زالت تقطع القائمة.
+    same("ط.٦ **الحدُّ العشريّ لا يُسقط المعطوف**: «over 2.5 kg» و«2,5 kg» و«2.5 كغم» و«٢٫٥ كيلو» قيودٌ ثلاثة — و«لا رفع أكثر من 2.5 كغم. الانحناء مسموح» رفعٌ وحده",
+      [...["avoid lifting over 2.5 kg, bending and twisting", "avoid lifting over 2,5 kg, bending and twisting", "تجنب رفع أكثر من 2.5 كغم، والانحناء والالتواء", "تجنب رفع أكثر من ٢٫٥ كيلو والانحناء والالتواء"]
+        .map((t) => examConstraints({}, [t]).map((c) => c.key).sort().join(",")), examConstraints({}, ["لا رفع أكثر من 2.5 كغم. الانحناء مسموح"]).map((c) => c.key)],
+      [...Array(4).fill("no_lifting,no_trunk_flexion,no_trunk_twist"), ["no_lifting"]]);
     const CX = examConstraints({}, [EXACT]);
     const hitsOf = (t: string) => Array.from(new Set(itemRequirementHits([{ field: "steps", labelAr: "s", text: t }], CX).map((h) => h.constraint))).sort();
     same("ط.٢ **كلُّ قيدٍ يحجب ما يخالفه وحده**، و«دون التواء» و«بلا رفع أثقال» وصفٌ آمن لا مخالفة",
