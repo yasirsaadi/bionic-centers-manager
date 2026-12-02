@@ -1,3 +1,4 @@
+import { countPhrase, type CountForms } from "./staff_greeting";
 // **استرجاعُ مبلغٍ لمريض — طلبٌ يعتمده المسؤول** (قرارُ المالك ٢٠٢٦-١١-٠٥، §4.fz): «اجعل في لوحة التحكم خياراً أضيفه لمن أريد فيصير قادراً
 // على الاسترجاع — باعتمادي طبعاً»، و«الأفضل أن نجعل آليةَ استرجاعٍ كاملة … ولتكن عالمية».
 //
@@ -196,6 +197,26 @@ function askedValueOf(rows: readonly PhysioRefundSessionRow[], t: string, k: num
   return sessionPrices(rows, r, t, g, pend + n).slice(pend).reduce((s, v) => s + v, 0);
 }
 
+const SESSION_FORMS: CountForms = { one: "جلسة واحدة", two: "جلستين", few: "جلسات", many: "جلسة", other: "جلسة" };
+/**
+ * **نصُّ «استهلك ما دفعه» بلغة المالك** (طلبُه ٢٠٢٦-١٢-٠٢): «استهلك المريض ما دفعه 700,000 لـ 20 جلسة، والبقية (10 جلسات) مهداة من قبل
+ * الدكتور ياسر لا تُسترجع، علماً أنه استهلك منها 3 جلسات». المدفوعُ: ما اشتراه ناقصاً سطورَ «مجاني» حين تُعرف، وإلّا ما يغطّيه المالُ بالسعر الثابت.
+ * و`null` حين لا هديةَ تُقال (يبقى النصُّ العامّ).
+ */
+function consumedPaidText(rows: readonly PhysioRefundSessionRow[], guide: PhysioRefundGuide): string | null {
+  const bought = rows.reduce((s, r) => s + Math.max(0, Math.floor(Number(r.bought) || 0)), 0);
+  if (bought <= 0) return null;
+  const free = rows.reduce((s, r) => s + Math.max(0, Math.floor(Number(r.freeKnown) || 0)), 0);
+  const value = rows.reduce((s, r) => s + Math.max(0, Math.floor(Number(r.bought) || 0)) * priceOf(rows, r.treatmentType, guide), 0);
+  const paid = free > 0 ? Math.max(0, bought - free)
+    : value > 0 ? Math.min(bought, Math.floor(guide.netPaid / (value / bought))) : bought;
+  const gift = bought - paid;
+  if (paid <= 0 || gift <= 0) return null;
+  const used = Math.max(0, Math.min(gift, guide.done - paid));
+  return `استهلك المريض ما دفعه ${fmt(guide.netPaid)} لـ ${countPhrase(paid, SESSION_FORMS)}، والبقية (${countPhrase(gift, SESSION_FORMS)}) مهداة من قبل الدكتور ياسر لا تُسترجع`
+    + (used > 0 ? `، علماً أنه استهلك منها ${countPhrase(used, SESSION_FORMS)}` : "");
+}
+
 /**
  * **أسبابُ المنع** — نصٌّ واحد للنافذة والبطاقة والخادم، وفارغةٌ حين يجوز الطلب. ثلاثةٌ:
  *   • المبلغُ فوق ما يجوز استرجاعُه (صافي ما دفعه − قيمةُ ما حضره بالسعر الثابت − المعلَّق).
@@ -210,7 +231,7 @@ export function physioRefundErrors(amount: number, list: readonly ReturnedSessio
   const doneText = `${guide.done} ${guide.done === 1 ? "جلسة" : "جلسات"}`;
   if (a > guide.available) {
     out.push(guide.refundable <= 0
-      ? `استهلك المريض ما دفعه: دفع ${fmt(guide.netPaid)} وحضر ${doneText} قيمتها ${fmt(guide.consumedValue)} بالسعر الثابت — ما بقي له جلساتٌ مُهداة لا تُسترجع`
+      ? consumedPaidText(all, guide) ?? `استهلك المريض ما دفعه: دفع ${fmt(guide.netPaid)} وحضر ${doneText} قيمتها ${fmt(guide.consumedValue)} بالسعر الثابت — ما بقي له جلساتٌ مُهداة لا تُسترجع`
       : `أكثر ما يجوز استرجاعه ${fmt(guide.available)} (دفع ${fmt(guide.netPaid)} − ${doneText} محضورة بالسعر الثابت ${fmt(guide.consumedValue)}`
         + (guide.pendingMoney > 0 ? ` − ${fmt(guide.pendingMoney)} معلَّقة في طلبٍ آخر` : "") + `) والمطلوب ${fmt(a)}`);
   }
