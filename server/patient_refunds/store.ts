@@ -152,9 +152,16 @@ export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: nu
     if (r.price == null || r.price <= 0) r.price = pricedBought.length ? Math.max(...pricedBought) : (Number.isFinite(tableMin) ? tableMin : null);
     let d = Math.max(0, r.done);
     let v = 0;
-    for (const lot of lots[r.treatmentType] ?? []) { if (d <= 0) break; const k = Math.min(d, lot.n); v += k * lot.price; d -= k; }
+    let leftN = 0, leftV = 0;
+    for (const lot of lots[r.treatmentType] ?? []) {
+      const k = Math.min(d, lot.n); v += k * lot.price; d -= k;
+      leftN += lot.n - k; leftV += (lot.n - k) * lot.price;
+    }
     r.doneValue = v + d * (r.price ?? 0);
     r.freeKnown = freeKnown[r.treatmentType] ?? 0;
+    //  **الباقي بسعر دفعاته غير المستهلكة** (مراجعةُ Codex على #834): من اشترى عشراً بـ٢٥ ألفاً وعشراً بـ٣٥ وحضر ثماني عشرة
+    //  فالجلستان الباقيتان من دفعة ٣٥ — لا بسعر أوّل دفعة. وإن بقي من دفعتين فمتوسّطُهما، وبلا دفعةٍ باقية سعرُ القسم كما كان.
+    if (leftN > 0) r.price = Math.round(leftV / leftN);
   }
   return { state, hasPlan: bought.source === "plan", source: bought.source };
 }

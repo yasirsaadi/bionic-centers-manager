@@ -745,6 +745,10 @@ async function main() {
       const lto = await http("GET", `/api/patients/${LT.id}/refund-options`, mgr);
       same("م١٠. **كلُّ دفعةٍ بسعر يومها**: عشرٌ بـ٢٥ ألفاً ثمّ عشرٌ بـ٣٥، حضر ١٨ ⟵ ٢٥٠ + ٢٨٠ = ٥٣٠ فيجوز ٧٠ ألفاً لا ١٥٠",
         [lto.body?.cases?.[0]?.physioGuide?.consumedValue, lto.body?.cases?.[0]?.physioGuide?.available], [530_000, 70_000]);
+      const lt1 = await ask(mgr, { patientId: LT.id, caseId: LT.cases.physiotherapy, amount: 70_000, reason: "stopped_treatment", detail: "جلسة", sessionsReturned: [{ treatmentType: DEV, sessionCount: 1 }] });
+      const lt2 = await ask(mgr, { patientId: LT.id, caseId: LT.cases.physiotherapy, amount: 70_000, reason: "stopped_treatment", detail: "الجلستان", sessionsReturned: [{ treatmentType: DEV, sessionCount: 2 }] });
+      same("م١٠ب. **الباقي بسعر دفعته** (مراجعةُ Codex على #834): الجلستان الباقيتان من دفعة ٣٥ ألفاً ⟵ سعرُهما ٣٥ لا ٢٥، و٧٠ ألفاً بجلستين تُقبل وبجلسةٍ تُردّ",
+        [lto.body?.cases?.[0]?.sessions?.[0]?.price, lt1.status, lt2.status], [35_000, 409, 201]);
       const UN = await pkg("زياراتٌ بلا نوع", 0);
       await q(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date)
                SELECT $1,$2,$3,NULL, now() - (g || ' hour')::interval FROM generate_series(1, 23) g`, [UN.id, BG, UN.cases.physiotherapy]);
