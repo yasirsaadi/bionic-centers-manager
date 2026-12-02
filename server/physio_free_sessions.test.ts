@@ -2369,6 +2369,17 @@ async function state(pid: number) {
         "عه١٣د. **طلبٌ قديمٌ بلا مفتاح الهدية** ⟵ يُعتمد ما دامت الهديةُ قبله (١١ + ٤ = ١٥)، ويُردّ ٤٠٩ إن مُنحت بعده",
         `${rqL.status} ${apL.status} ${JSON.stringify(apL.body)} ${(await state(lg.pid)).sessions} ${rqL2.status} ${apL2.status}`);
 
+      //  (مراجعةُ Codex على #846) — **ووقتُ الهدية من سطر التدقيق لا من تاريخها**: هديةٌ بعد الطلب ثمّ أُرجع تاريخُها إلى الأمس ⟵ ما زال متقادماً.
+      const lg3 = await seed("طلب-قديم-وتاريخ-الهدية-أُرجع", false, 10);
+      const rqL3 = await edit(withG, lg3.payId, { sessionCount: 12, reason: "تصحيح العدد" });
+      await q(`UPDATE financial_correction_requests SET before_snapshot = before_snapshot - 'giftSplitRowId' WHERE id=$1`, [Number(rqL3.body?.request?.id)]);
+      await edit(S, lg3.payId, { sessionCount: 14, giftCount: 4 });
+      await q(`UPDATE payments SET date = now() - interval '3 days' WHERE gift_of_payment_id = $1`, [lg3.payId]);
+      const apL3 = await http("POST", `/api/admin/payment-corrections/${Number(rqL3.body?.request?.id)}/approve`, S, {});
+      check(rqL3.status === 202 && apL3.status === 409 && (await state(lg3.pid)).sessions === 14,
+        "عه١٣هـ. **هديةٌ بعد الطلب القديم ثمّ أُرجع تاريخُها** ⟵ الاعتمادُ ٤٠٩ (وقتُ الإنشاء من التدقيق)، والعدّادُ ١٤ لا ١٦",
+        `${rqL3.status} ${apL3.status} ${JSON.stringify(apL3.body)} ${(await state(lg3.pid)).sessions}`);
+
       //  **وقارئٌ واحد للعدد**: `true` لا يتخطّى حارسَ «اعتماد الخصم» ثمّ يُقرأ هديةً.
       const f = await seed("هدية-غير-عدد", false, 10);
       const bad = await edit(noG, f.payId, { sessionCount: 14, giftCount: true, reason: "x" });
