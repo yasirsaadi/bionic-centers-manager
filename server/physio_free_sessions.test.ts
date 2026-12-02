@@ -2343,6 +2343,17 @@ async function state(pid: number) {
       check(rq3.status === 202 && dir3.status === 200 && next.status === 202 && old3 === "rejected",
         "عه١٣ب. **طلبُ الهدية بعد هديةٍ مباشرة متقادمٌ** ⟵ يسقط بالطلب التالي ولا يحبس الدفعة", `${rq3.status} ${dir3.status} ${next.status} ${old3} ${JSON.stringify(next.body)}`);
 
+      //  **وكلُّ طلبٍ يرى صفَّ الهدية** (مراجعةُ Codex على #843): طلبٌ يغيّر العددَ ١٠ ⟵ ١٢ ثمّ هديةٌ مباشرة بكلّيٍّ ١٤ — اعتمادُه بعدها كان يعطي ١٦.
+      const h = await seed("طلب-عدد-ثم-هدية", false, 10);
+      const rqN = await edit(withG, h.payId, { sessionCount: 12, reason: "تصحيح العدد" });
+      const dirH = await edit(S, h.payId, { sessionCount: 14, giftCount: 4 });
+      const apN = await http("POST", `/api/admin/payment-corrections/${Number(rqN.body?.request?.id)}/approve`, S, {});
+      const hr = await rowsOf(h.pid);
+      check(rqN.status === 202 && dirH.status === 200 && apN.status === 409
+        && Number(hr.find((x: any) => Number(x.id) === h.payId)?.n) === 10 && (await state(h.pid)).sessions === 14,
+        "عه١٣ج. **طلبُ عددٍ معلَّق ثمّ هديةٌ مباشرة** ⟵ الاعتمادُ ٤٠٩ متقادماً، والدفعةُ ١٠ والعدّادُ ١٤ (كان ١٢ + ٤ = ١٦)",
+        `${rqN.status} ${dirH.status} ${apN.status} ${JSON.stringify(apN.body)} ${JSON.stringify(hr)}`);
+
       //  **وقارئٌ واحد للعدد**: `true` لا يتخطّى حارسَ «اعتماد الخصم» ثمّ يُقرأ هديةً.
       const f = await seed("هدية-غير-عدد", false, 10);
       const bad = await edit(noG, f.payId, { sessionCount: 14, giftCount: true, reason: "x" });

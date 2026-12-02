@@ -1,6 +1,7 @@
 // **«الوارد المباشر» على شاشة قفل الهاتف** (طلبُ المالك ٢٠٢٦-١٢-٠٢ — §4.hu): بعد كلّ كتابةٍ ناجحة (`onSuccessfulWrite`) تُحسب أرقامُ
 // اللوحة نفسُها (`computeLiveIncome`)، **وإن تغيّرت** يُرسل إشعارٌ واحد بوسمٍ ثابت (`LIVE_INCOME_PUSH_TAG`) فيحلّ محلَّ سابقه، إلى أجهزة
 // المسؤولين الذين شغّلوه وحدهم (`system_settings.live_income_push_users`). **ولا يُنتظر** ولا يُسقط الكتابةَ إن فشل.
+import cron from "node-cron";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { onSuccessfulWrite } from "../live/updates";
@@ -55,21 +56,40 @@ export async function setLiveIncomeFor(userId: number, enabled: boolean): Promis
  * يحسب الأرقامَ ويرسلها إن تغيّرت (أو `force` — عند التشغيل وزرّ «أرسل الآن»). `onlyUser`: لصاحب الزرّ وحده.
  * يُرجع عددَ الإرسالات الناجحة. لا يرمي.
  */
-export async function pushLiveIncome(opts: { force?: boolean; onlyUser?: number } = {}): Promise<number> {
+export function pushLiveIncome(opts: { force?: boolean; onlyUser?: number } = {}): Promise<number> {
+  //  **بالتسلسل** (المراجعةُ المستقلّة): كلُّ إرسالٍ ينتظر الذي قبله، فلا يصل الهاتفَ مجموعٌ أقدم بعد أحدث فيبقى عليه.
+  const run = chain.then(() => pushOnce(opts));
+  chain = run.catch(() => 0);
+  return run;
+}
+let chain: Promise<unknown> = Promise.resolve();
+
+async function pushOnce(opts: { force?: boolean; onlyUser?: number }): Promise<number> {
   try {
     const users = opts.onlyUser != null ? [opts.onlyUser] : await liveIncomeRecipients();
     if (!users.length) return 0;
     const snap = await computeLiveIncome();
     const sig = liveIncomeSignature(snap);
     if (!opts.force && sig === lastSent) return 0;
-    if (opts.onlyUser == null) lastSent = sig;
-    const { title, body } = liveIncomePushText(snap);
-    return await sendPushes(users.map((userId) => ({
+    const { title, body } = liveIncomePushText(snap, snap.asOf);
+    const ok = await sendPushes(users.map((userId) => ({
       userId, payload: { id: 0, title, body, url: "/", tag: LIVE_INCOME_PUSH_TAG, silent: true },
     })));
+    //  **ولا يُختم ما لم يصل** (المراجعةُ المستقلّة): إرسالٌ فشل كلُّه يُعاد مع الكتابة التالية بدل أن يبقى الهاتفُ على رقمٍ قديم حتى تتحرّك الأموالُ ثانيةً.
+    if (opts.onlyUser == null && ok > 0) lastSent = sig;
+    return ok;
   } catch (e) {
     console.error("[live-income] push failed:", e);
     return 0;
+  }
+}
+
+/** **جهازٌ فُعّل لإشعارات الهاتف لمسؤولٍ شغّله** يأخذ الأرقامَ الآن — لا ينتظر أوّلَ دفعة (المراجعةُ المستقلّة). */
+export async function pushLiveIncomeToNewDevice(userId: number): Promise<void> {
+  try {
+    if ((await liveIncomeRecipients()).includes(userId)) await pushLiveIncome({ force: true, onlyUser: userId });
+  } catch (e) {
+    console.error("[live-income] new device push failed:", e);
   }
 }
 
@@ -80,6 +100,9 @@ export function startLiveIncomePush(): void {
     if (timer) return;
     timer = setTimeout(() => { timer = null; void pushLiveIncome(); }, LIVE_INCOME_WINDOW_MS);
   });
+  //  **ومع أوّل اليوم** (المراجعةُ المستقلّة): بعد منتصف الليل بتوقيت بغداد (21:00:30 UTC) تُرسل أرقامُ اليوم الجديد (أصفاراً)، فلا يبقى على شاشة القفل
+  //  مجموعُ الأمس تحت «اليوم» حتى أوّل كتابةٍ في الصباح.
+  cron.schedule("30 0 21 * * *", () => { void pushLiveIncome({ force: true }); }, { timezone: "UTC" });
 }
 
 /** للاختبار وحده. */

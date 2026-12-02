@@ -106,14 +106,26 @@ async function main() {
     await http("POST", "/api/push/subscribe", sess(ADMIN, true), { endpoint: "https://web.push.apple.com/owner-iphone", keys: { p256dh: P256, auth: AUTH } });
     await http("POST", "/api/push/subscribe", sess(ADMIN2, true), { endpoint: "https://web.push.apple.com/admin2", keys: { p256dh: P256, auth: AUTH } });
     await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
+    await settle();
     calls.length = 0;
     const on = await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: true });
     const live1 = await http("GET", "/api/dashboard/live-revenue", sess(ADMIN, true));
     same("ب٤. **والتشغيلُ يرسل الأرقامَ الآن لجهازه وحده** — بأرقام اللوحة نفسِها، وبوسمٍ ثابت وبلا صوت",
       [on.body.sent, calls.map((c) => c.endpoint), calls[0]?.payload.tag, calls[0]?.payload.silent,
-       calls[0]?.payload.title === shared.liveIncomePushText(live1.body).title, calls[0]?.payload.body === shared.liveIncomePushText(live1.body).body],
-      [1, ["https://web.push.apple.com/owner-iphone"], "live-income", true, true, true]);
+       calls[0]?.payload.title === shared.liveIncomePushText(live1.body).title,
+       String(calls[0]?.payload.body ?? "").startsWith(shared.liveIncomePushText(live1.body).body),
+       /\nآخر تحديث: \d{1,2}:\d{2} [صم] · \d{4}-\d{2}-\d{2}$/.test(String(calls[0]?.payload.body ?? ""))],
+      [1, ["https://web.push.apple.com/owner-iphone"], "live-income", true, true, true, true]);
     same("ب٥. والتشغيلُ لا يحرّك شاشاتِ الجميع", isBroadcastWrite("PUT", "/api/live-income-push"), false);
+    same("ب٦. **وسطرُ «آخر تحديث» بتوقيت بغداد** — إشعارُ المساء على شاشة القفل يقول يومَه ووقتَه",
+      shared.baghdadStamp("2026-12-02T10:12:00Z"), "1:12 م · 2026-12-02");
+    calls.length = 0;
+    await http("POST", "/api/push/subscribe", sess(ADMIN, true), { endpoint: "https://web.push.apple.com/owner-ipad", keys: { p256dh: P256, auth: AUTH } });
+    await new Promise((r) => setTimeout(r, 300));
+    same("ب٧. **جهازٌ يُفعَّل بعد التشغيل يأخذ الأرقامَ في الحال** (لا ينتظر أوّلَ دفعة) — لأجهزة صاحبه وحده",
+      calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint).sort(),
+      ["https://web.push.apple.com/owner-ipad", "https://web.push.apple.com/owner-iphone"]);
+    await http("POST", "/api/push/unsubscribe", sess(ADMIN, true), { endpoint: "https://web.push.apple.com/owner-ipad" });
 
     // ══ ج ══
     console.log("\n── ج. بعد كلّ كتابةٍ ناجحة ──");
@@ -135,6 +147,23 @@ async function main() {
     await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
     await settle();
     same("ج٢. **وكتابةٌ لا تغيّر الأرقام ⟵ لا إشعار** (البصمةُ نفسُها)", calls.filter((c) => c.payload.tag === "live-income").length, 0);
+    //  **والإرسالُ الفاشل يُعاد مع الكتابة التالية** — لا يُختم ما لم يصل.
+    let failNext = true;
+    pushMod.setPushSenderForTest(async (t, payload) => {
+      const pl = JSON.parse(payload);
+      if (failNext && pl.tag === "live-income") throw Object.assign(new Error("server"), { statusCode: 500 });
+      calls.push({ endpoint: t.endpoint, payload: pl }); return { statusCode: 201 };
+    });
+    calls.length = 0;
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 3000, paymentMethod: "cash" });
+    await settle();
+    const afterFail = calls.filter((c) => c.payload.tag === "live-income").length;
+    failNext = false;
+    await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
+    await settle();
+    same("ج٢ج. **إرسالٌ فشل كلُّه يُعاد مع الكتابة التالية** (ولو لم تغيّر المال) بدل أن يبقى الهاتفُ على رقمٍ قديم",
+      [afterFail, calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint)], [0, ["https://web.push.apple.com/owner-iphone"]]);
+    pushMod.setPushSenderForTest(async (t, payload) => { calls.push({ endpoint: t.endpoint, payload: JSON.parse(payload) }); return { statusCode: 201 }; });
     calls.length = 0;
     await http("PUT", "/api/live-income-push", sess(ADMIN2, true), { enabled: true });
     same("ج٢ب. **وتشغيلُ مسؤولٍ ثانٍ يرسل لجهازه وحده** — لا يُعاد الإشعارُ على هاتف مَن شغّله قبله",
@@ -154,6 +183,18 @@ async function main() {
     await settle();
     same("ج٤. **والإطفاءُ يوقفه**: دفعةٌ بعده ⟵ لا إشعار «الوارد المباشر»", [calls.filter((c) => c.payload.tag === "live-income").length,
       (await http("GET", "/api/live-income-push", sess(ADMIN, true))).body], [0, { enabled: false }]);
+
+    //  **بالتسلسل**: إرسالان متقاربان ⟵ الثاني لا يبدأ قبل انتهاء الأوّل (فلا يصل مجموعٌ أقدم بعد أحدث).
+    await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: true });
+    const spans: [number, number][] = [];
+    pushMod.setPushSenderForTest(async (_t, payload) => {
+      const s0 = Date.now(); await new Promise((r) => setTimeout(r, 250)); spans.push([s0, Date.now()]);
+      return { statusCode: 201 };
+    });
+    await Promise.all([live.pushLiveIncome({ force: true }), live.pushLiveIncome({ force: true })]);
+    same("ج٥. **الإرسالُ بالتسلسل**: الثاني يبدأ بعد انتهاء الأوّل", [spans.length, spans.length === 2 && spans[1][0] >= spans[0][1]], [2, true]);
+    pushMod.setPushSenderForTest(async (t, payload) => { calls.push({ endpoint: t.endpoint, payload: JSON.parse(payload) }); return { statusCode: 201 }; });
+    await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: false });
 
     // ══ د ══
     console.log("\n── د. ملفُّ الخلفية والمساعد ──");

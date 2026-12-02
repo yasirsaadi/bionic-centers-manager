@@ -17,11 +17,23 @@ const money = (n: number) => formatNumber(Math.round(Number(n) || 0));
  * **رأسُ الإشعار المجموعُ، وتحته سطرٌ لكلّ فرع** بالترتيب الذي جاء به (ترتيبُ العرض الواحد)، والمبالغُ بأرقامٍ إنكليزية (§4.hg).
  * «الوارد المباشر · 2,315,000 د.ع» ثمّ «بغداد أطراف: 0» … «ذي قار: 2,315,000».
  */
-export function liveIncomePushText(s: LiveIncomeSnapshot): { title: string; body: string } {
-  return {
-    title: `الوارد المباشر اليوم · ${money(s.total)} د.ع`,
-    body: s.branches.map((b) => `${String(b.name ?? "").trim()}: ${money(b.today)}`).join("\n"),
-  };
+export function liveIncomePushText(s: LiveIncomeSnapshot, asOf?: Date | string | null): { title: string; body: string } {
+  const lines = s.branches.map((b) => `${String(b.name ?? "").trim()}: ${money(b.today)}`);
+  //  **ومتى** (المراجعةُ المستقلّة): إشعارُ المساء يبقى على شاشة القفل حتى الصباح — فسطرُ الوقت واليوم يقول إن كان قديماً.
+  const at = asOf ? baghdadStamp(asOf) : null;
+  if (at) lines.push(`آخر تحديث: ${at}`);
+  return { title: `الوارد المباشر اليوم · ${money(s.total)} د.ع`, body: lines.join("\n") };
+}
+
+/** «1:12 م · 2026-12-02» بتوقيت بغداد (+٣ ثابتة)، بأرقامٍ إنكليزية. */
+export function baghdadStamp(at: Date | string): string | null {
+  const d = new Date(at as any);
+  if (Number.isNaN(d.getTime())) return null;
+  const b = new Date(d.getTime() + 3 * 60 * 60 * 1000);
+  const h24 = b.getUTCHours();
+  const h = h24 % 12 === 0 ? 12 : h24 % 12;
+  const mm = String(b.getUTCMinutes()).padStart(2, "0");
+  return `${h}:${mm} ${h24 < 12 ? "ص" : "م"} · ${b.toISOString().slice(0, 10)}`;
 }
 
 /** بصمةُ اللقطة — يومُها ومبلغُ كلّ فرع: ما لم تتغيّر لا يُرسل إشعارٌ جديد. */

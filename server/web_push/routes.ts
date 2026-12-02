@@ -4,6 +4,7 @@ import type { Express, RequestHandler } from "express";
 import { getSession } from "../sessions_module/permissions";
 import { parsePushSubscription, isAllowedPushEndpoint } from "@shared/web_push";
 import { getVapidKeys, removeSubscription, saveSubscription } from "./push";
+import { pushLiveIncomeToNewDevice } from "../live_income/push";
 
 function ownerId(req: any): number | null {
   const uid = Number(getSession(req)?.userId);
@@ -23,6 +24,8 @@ export function registerWebPushRoutes(app: Express, isAuthenticated: RequestHand
     try {
       await saveSubscription(uid, parsed, req.get("user-agent") ?? null);
       res.json({ ok: true });
+      //  §4.hu — مسؤولٌ شغّل «الوارد المباشر» يرى الأرقامَ على هذا الجهاز الآن (بعد الردّ، بلا انتظار).
+      void pushLiveIncomeToNewDevice(uid);
     } catch { res.status(500).json({ message: "تعذّر تفعيل إشعارات الهاتف" }); }
   });
 
