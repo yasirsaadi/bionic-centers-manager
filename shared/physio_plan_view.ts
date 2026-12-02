@@ -259,6 +259,8 @@ const BTL_KEY_ALIAS: Record<string, string> = { shocks: "impulses", energy_flux_
 const canon = (k: string) => BTL_KEY_ALIAS[k] ?? k.replace(/_/g, "").toLowerCase();
 /** ما له عمودُه: الدقائقُ في «دقائق»، وعددُ الجلسات وتباعدُها في «الأيام أو الفاصل». */
 const NOT_INTENSITY = new Set(["durationmin", "sessions"]);
+/** قيمةٌ رقميةٌ صرفة: رقمٌ أو مدى أو حدّ («20–40» · «≤ 30» · «1.5») — لا حروفَ فيها. */
+const PLAIN_NUMERIC = /^[\s\d٠-٩.,\u066B\u066C+\-–—~/×x≤≥<>]*[\d٠-٩][\s\d٠-٩.,\u066B\u066C+\-–—~/×x≤≥<>]*$/;
 
 /**
  * **الشدّةُ وطريقةُ ضبطها بأسمائها ووحداتها** (تحقّقُ المالك على النسخة المنشورة ٢٠٢٦-١٢-٠٢): كانت القيمُ تُطبع بلا أسمائها
@@ -277,7 +279,9 @@ export function intensityOf(d: PlanSnapshot["devices"][number]): { items: Intens
     const v = String(proto[k] ?? "").trim();
     if (!v || NOT_INTENSITY.has(canon(k))) continue;
     const l = (DEVICE_PARAM_LABELS as Record<string, { ar: string; unit: string }>)[k];
-    const unit = l?.unit && /[0-9]/.test(v) && !v.includes(l.unit) ? l.unit : "";
+    //  مراجعةُ Codex على #866: الوحدةُ للقيمة الرقمية الصرفة (رقمٌ أو مدى) وحدها — نصٌّ شارحٌ فيه رقمٌ بوحدةٍ أخرى
+    //  («Low (trial: 640 kHz pulsed, 30 V)») يُطبع كما كُتب بلا وحدة الخانة.
+    const unit = l?.unit && PLAIN_NUMERIC.test(v) && !v.includes(l.unit) ? l.unit : "";
     //  مفتاحٌ خارج القائمة لا يُطبع رمزُه الإنكليزيّ للقارئ — «إعداد» بالعربية، والقيمةُ كما كُتبت.
     put({ key: k, labelAr: l?.ar ?? "إعداد", value: v, unit, ltr: !ARABIC_LETTER.test(v) });
   }
@@ -308,13 +312,40 @@ const TASHKEEL = /[\u064B-\u0652\u0670\u0640]/g;
 const CENTER_CLAUSE = /(المركز|جلس|زيار|العياد|clinic|session|visit)/i;
 const HOME_CLAUSE = /(البيت|المنزل|\bhome\b)/i;
 const FREQUENCY_CLAUSE = /(يوم|اسبوع|أسبوع|صباح|مساء|النوم|النهوض|الاستيقاظ|ساعه|ساعة|ساعات|\bdaily\b|a day|per day|\bweek|morning|evening|night|bedtime|\bhour)/i;
+/**
+ * مراجعةُ Codex على #866: جملةٌ تسمّي المركزَ والبيتَ معاً («١٥–٢٠ دقيقة في الجلسة ويومياً في البيت» — ترحيلُ ١٧٤) كانت تذهب كلُّها
+ * إلى البيت فتسقط جرعةُ الزيارة. تُقسم عند «و» العاطفة إلى أجزاءٍ ينتهي كلٌّ منها بمكانه، وما لا مكانَ له يلحق بما بعده.
+ */
+/** «و» العاطفة أوّلَ الجملة تُحذف — لا الواوُ من أصل الكلمة («وضعية» · «وقوف» · «وزن»): تُحذف قبل ما يبدأ به العطفُ عادةً وحده. */
+const CONJ_NEXT = /^و(?=(?:ال|في|يومي|يزيد|ينقص|يتدر|تدر|يستمر|يكرر|يُ|مر|مرّ|صباح|مساء|كل|كلّ|بعد|قبل|عند|حتى|ثم|ثمّ|اسبوع|أسبوع|[0-9٠-٩]))/;
+const dropConjunction = (x: string) => x.trim().replace(CONJ_NEXT, "").trim();
+function splitMixedClause(c: string): string[] {
+  const n = c.replace(TASHKEEL, "");
+  if (!(HOME_CLAUSE.test(n) && CENTER_CLAUSE.test(n))) return [c];
+  //  «في المركز والبيت» مكانان لجرعةٍ واحدة — لا تُقسم (العطفُ على مكانٍ وحده).
+  const parts = c.split(/\s+(?=و(?!(?:في\s+)?(?:ال)?(?:بيت|منزل|مركز|عياد))\S)/);
+  const out: string[] = [];
+  let cur = "";
+  for (const p of parts) {
+    cur = cur ? `${cur} ${p}` : p;
+    const m = cur.replace(TASHKEEL, "");
+    if (HOME_CLAUSE.test(m) || CENTER_CLAUSE.test(m)) { out.push(cur); cur = ""; }
+  }
+  if (cur) { if (out.length) out[out.length - 1] = `${out[out.length - 1]} ${cur}`; else out.push(cur); }
+  return out.map(dropConjunction).filter(Boolean);
+}
 export function splitDoseNote(note: string | null | undefined): { visit: string[]; center: string[]; home: string[]; frequency: string[] } {
   const out = { visit: [] as string[], center: [] as string[], home: [] as string[], frequency: [] as string[] };
   for (const raw of String(note ?? "").split(/[،,؛;]|\.(?![\d٠-٩])|\s+·\s+|\s+—\s+/)) {
-    const c = raw.trim().replace(/^و(?=\S)/, "").trim();
+    const c = dropConjunction(raw);
     if (!c) continue;
-    const n = c.replace(TASHKEEL, "");
-    (HOME_CLAUSE.test(n) ? out.home : CENTER_CLAUSE.test(n) ? out.center : FREQUENCY_CLAUSE.test(n) ? out.frequency : out.visit).push(c);
+    for (const part of splitMixedClause(c)) {
+      const n = part.replace(TASHKEEL, "");
+      const home = HOME_CLAUSE.test(n), center = CENTER_CLAUSE.test(n);
+      //  ما بقي يسمّي المكانين معاً بلا حرف عطفٍ يفصلهما يُطبع في الاثنين — لا يضيع من أحدهما.
+      if (home && center) { out.center.push(part); out.home.push(part); continue; }
+      (home ? out.home : center ? out.center : FREQUENCY_CLAUSE.test(n) ? out.frequency : out.visit).push(part);
+    }
   }
   return out;
 }

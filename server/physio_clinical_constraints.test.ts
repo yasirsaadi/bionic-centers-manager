@@ -666,6 +666,24 @@ async function main() {
     same("ك.١٠ **المساعدُ بلا شرط إعادة نظر يمنع الاعتماد** (٤٠٩ `adjunct_reassess_missing`) و«يُكمَل بعد الزيارات» للتيكار يُردّ ٤٠٠، وكتابةُ الشرط في التصحيح تُقبل والنسخةُ ١ تحمله",
       [ap10.status, (ap10.json?.blocking ?? []).map((b: any) => b.code), ab10.status, fx10.status, ap10b.status, v10?.devices?.find((d: any) => d.deviceCode === "tecar")?.reassessAr],
       [409, ["adjunct_reassess_missing"], 400, 200, 200, "يُعاد النظر بعد 6 جلسات: إن لم يخفّ التشنّج يُوقف"]);
+    //  مراجعةُ Codex على #867: المانعُ له بابُ تصحيحٍ في الواجهة — «جدول الأجهزة» يقرأ الموانعَ والأجهزةَ من الاقتراح، والإزالةُ منه لا ترفع «صُحِّح للقيود».
+    const K11 = planK([devLine("exercise", "core", 35), devLine("tecar", "adjunct", 15, { reason_ar: "مساعد", reassess_ar: null })], { sessions_per_week: 6 });
+    const p11 = await patient("رائد حميد");
+    await sign(p11, "ألم أسفل الظهر المزمن غير النوعي", plain());
+    resetModel(); for (let k = 0; k < 3; k++) queues.writer.push(msg([tu("submit_plan", K11)])); queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const pl11 = await planOfJob(Number((await jobsOf(p11))[0].id));
+    const sc11 = (await proposal(Number(pl11.id))).constraintCheck?.schedule;
+    const rm11 = await fix(Number(pl11.id), { deviceSchedule: [{ deviceCode: "tecar", remove: true }] });
+    const sc11b = (await proposal(Number(pl11.id))).constraintCheck?.schedule;
+    const res11 = (await q(`SELECT result FROM physio_agent_jobs WHERE id = (SELECT agent_job_id FROM physio_plans WHERE id = $1)`, [pl11.id]))[0]?.result;
+    let ap11 = await approve(Number(pl11.id));
+    if (ap11.json?.code === "proposal_changed") ap11 = await approve(Number(pl11.id));
+    const v11 = (await q(`SELECT snapshot FROM physio_plan_versions WHERE plan_id = $1 AND version = 1`, [pl11.id]))[0]?.snapshot;
+    same("ك.١١ **«جدول الأجهزة» في الاقتراح** يحمل مانعَي التيكار (السببُ والشرط) وأجهزتَه، وإزالتُه من «deviceSchedule» تُقبل فلا مانع، ولا تكتب «صُحِّح للقيود» بل «صُحِّح الجدول»، والنسخةُ ١ بلاه",
+      [(sc11?.issues ?? []).map((i: any) => i.code).sort(), (sc11?.devices ?? []).map((d: any) => d.deviceCode), rm11.status, (sc11b?.issues ?? []).length,
+        Boolean(res11?.final?.constraintFix), Boolean(res11?.final?.scheduleFix), ap11.status, (v11?.devices ?? []).map((d: any) => d.deviceCode)],
+      [["adjunct_reason_missing", "adjunct_reassess_missing"], ["tecar"], 200, 0, false, true, 200, ["exercise"]]);
     //  عرضُ التجربة (المسؤولُ وحده) يقرأ الجدولَ نفسَه: الأجهزةُ في ورقته كما في «الخطّة كاملة» للاقتراح نفسِه، وغيرُ قابلٍ للتنفيذ.
     const srcJ = (await q(`SELECT * FROM physio_agent_jobs WHERE id = $1`, [jK.id]))[0];
     const evalRow = (await q(`INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, kind, trigger, exam_fingerprint, status, finished_at, started_at, result)
