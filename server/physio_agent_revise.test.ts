@@ -220,6 +220,18 @@ async function main() {
       .map((x) => x.code).filter((x) => /^(exam_caution|exercise_)/.test(x)).sort();
     return [codes(mixed, "approval"), codes(structured, "approval"), codes(visitMixed, "approval"), codes(mixed, "direct_edit")];
   })(), [["exam_caution_inputs_missing", "exercise_dose_unstructured"], ["exam_caution_inputs_missing"], ["exam_caution_inputs_missing", "exercise_visit_dose_mixed"], ["exam_caution_inputs_missing"]]);
+  //  مراجعةُ Codex على #872: **تعديلُ Bionic AI بعد الاعتماد يُفحص فيما أدخله أو غيّره** — والجرعةُ المختلطة الموروثة كما هي لا تُمسّ.
+  same("P.7ic **التعديلُ والقبول: الجرعةُ المختلطة الجديدة أو المغيَّرة مانع، والموروثةُ كما هي تمرّ، والمنظّمةُ تمرّ**", (() => {
+    const legacy: PlanSnapshot = { ...baseSnap(), phases: baseSnap().phases.map((p, i) => (i === 0 ? { ...p, exercises: [{ ...p.exercises[0], doseNote: "مرّتان يومياً." }] } : p)) };
+    const withEx = (c: PlanSnapshot, patch: Record<string, unknown>) => ({ ...c, phases: c.phases.map((p, i) => (i === 0
+      ? { ...p, exercises: [{ ...p.exercises[0], ...patch }] } : p)) }) as PlanSnapshot;
+    const codes = (c: PlanSnapshot, policy: "opus_amend" | "accept" | "direct_edit") => applyEditGates(c, ectx(), policy, legacy).blocking
+      .map((x) => `${x.code}@${x.target}`).filter((x) => x.startsWith("exercise_dose") || x.startsWith("exercise_visit") || x.startsWith("exercise_home")).sort();
+    return [codes(legacy, "opus_amend"), codes(withEx(legacy, { doseNote: "ثلاث مرّات يومياً." }), "opus_amend"),
+      codes({ ...legacy, phases: legacy.phases.map((p, i) => (i === 1 ? { ...p, exercises: [{ ...p.exercises[0], doseNote: "في البيت مرّتين." }] } : p)) }, "accept"),
+      codes(withEx(legacy, { doseNote: null, doseStructured: true, visitNote: null, home: { timesPerDay: 3, daysPerWeek: 7, noteAr: null } }), "opus_amend"),
+      codes(withEx(legacy, { doseNote: "ثلاث مرّات يومياً." }), "direct_edit")];
+  })(), [[], ["exercise_dose_unstructured@exercise:1:1"], ["exercise_dose_unstructured@exercise:2:2"], [], []]);
   //  §4.hg — **ما خُزّن بأرقامٍ هنديّة يعود من الواجهة لاتينياً** (ردُّ الخادم يحوّله، والواجهةُ تعيده كما قرأته): التعديلُ الذي لم يمسّه ليس تعديلاً.
   const digitsSnap = (): PlanSnapshot => {
     const b = baseSnap();

@@ -333,6 +333,16 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   //  §4.ib — **جرعةُ الزيارة وتكرارُ البيت قرارٌ منظّم**: نصٌّ يجمعهما بلا قرار، أو ملاحظةُ زيارةٍ فيها تكرار، يمنع اعتمادَ الاقتراح حتى يُكتب القرار.
   //  ولا يمسّ تعديلَ نسخةٍ معتمَدة قديمة (كانت تُقرأ بالنصّ).
   if (policy === "approval") for (const i of exerciseDoseIssues(fixed.phases)) always(i.code, i.target, i.reasonAr);
+  //  وتعديلُ Bionic AI بعد الاعتماد (`opus_amend` · `accept`): ما أدخله التعديلُ أو غيّره من جرعة تمرينٍ يُفحص كالاقتراح الأوّل، وما بقي كما في النسخة
+  //  المعتمَدة لا يُمسّ (كان يُقرأ بالنصّ) — مراجعةُ Codex على #872.
+  if ((policy === "opus_amend" || policy === "accept") && base) {
+    const sig = (x: { doseNote: string | null; doseStructured?: boolean; visitNote?: string | null; home?: unknown }) =>
+      JSON.stringify([x.doseNote ?? null, Boolean(x.doseStructured), x.visitNote ?? null, x.home ?? null]);
+    const before = new Map(base.phases.flatMap((p) => p.exercises.map((x) => [`${p.position}:${x.exerciseId}`, sig(x)] as const)));
+    const touched = fixed.phases.map((p) => ({ position: p.position,
+      exercises: p.exercises.filter((x) => before.get(`${p.position}:${x.exerciseId}`) !== sig(x)) }));
+    for (const i of exerciseDoseIssues(touched)) always(i.code, i.target, i.reasonAr);
+  }
   //  نصُّ المعاملات يتغيّر مع قيمٍ تحذفها البوّابة — والمرشَّحُ الأصليّ في التعديل المباشر يبقى كما كُتب (لا تصحيحَ بصمت).
 
   // ── EG13c — المقاييس ──
