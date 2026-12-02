@@ -111,6 +111,7 @@ export interface PhysioRefundSessionRow {
   /** السعرُ الثابت لنوعه بفترة شرائه (`physioRefundPrices`) — `null` لنوعٍ لا سعرَ له. */ price?: number | null;
   /** قيمةُ المحضور بالسعر الثابت محسوبةً بدفعات الشراء (القديمُ بسعره والجديدُ بسعره) — وبدونها `done × price`. */ doneValue?: number;
   /** جلساتٌ مُهداة معروفة من سطر «مجاني» — يُلغى نوعُها آخراً. */ freeKnown?: number;
+  /** دفعاتُ الشراء الباقية (غيرُ المحضورة ولا المُرجَعة) بأسعارها، الأحدثُ أوّلاً — وما زاد عليها بـ`price`. */ lots?: readonly { n: number; price: number }[];
 }
 export interface PhysioRefundGuide {
   /** صافي ما دفعه في القسم الآن. */ netPaid: number;
@@ -176,6 +177,24 @@ const priceOf = (rows: readonly PhysioRefundSessionRow[], t: string, g: PhysioRe
   const p = rows.find((r) => r.treatmentType === t)?.price;
   return p != null && p > 0 ? p : (g.fallbackPrice ?? 0);
 };
+/**
+ * **سعرُ كلّ جلسةٍ باقية** (مراجعتا Codex على #834 و#835): دفعاتُ الشراء الباقية بأسعارها الأحدثُ أوّلاً، ثمّ ما زاد عليها (هديةٌ
+ * أو خطّة) بسعر النوع — والقيمةُ تُجمع جلسةً جلسة فلا يضيع دينارٌ بتقريب متوسّط. `count` يمدّ القائمةَ بسعر النوع لما فوق الباقي.
+ */
+function sessionPrices(rows: readonly PhysioRefundSessionRow[], r: PhysioRefundSessionRow | undefined, t: string, g: PhysioRefundGuide, count: number): number[] {
+  const p = priceOf(rows, t, g);
+  const out: number[] = [];
+  for (const lot of r?.lots ?? []) for (let i = 0; i < lot.n && out.length < count; i++) out.push(lot.price);
+  while (out.length < count) out.push(p);
+  return out;
+}
+/** قيمةُ `k` جلساتٍ تُرجَع من نوعٍ بعد ما عُلّق منه في طلباتٍ أخرى. */
+function askedValueOf(rows: readonly PhysioRefundSessionRow[], t: string, k: number, g: PhysioRefundGuide): number {
+  const r = rows.find((x) => x.treatmentType === t);
+  const pend = Math.max(0, Math.floor(Number(r?.pending) || 0));
+  const n = Math.max(0, Math.floor(k));
+  return sessionPrices(rows, r, t, g, pend + n).slice(pend).reduce((s, v) => s + v, 0);
+}
 
 /**
  * **أسبابُ المنع** — نصٌّ واحد للنافذة والبطاقة والخادم، وفارغةٌ حين يجوز الطلب. ثلاثةٌ:
@@ -198,7 +217,7 @@ export function physioRefundErrors(amount: number, list: readonly ReturnedSessio
   for (const x of sessionsOverRemaining(list, all)) {
     out.push(`طُلب إرجاع ${x.asked} ${x.treatmentType} والباقي ${x.available}` + (x.pending > 0 ? ` (بعد ${x.pending} معلَّقة في طلبٍ آخر)` : ""));
   }
-  const asked = (list ?? []).reduce((s, x) => s + Math.max(0, x.sessionCount) * priceOf(all, x.treatmentType, guide), 0);
+  const asked = (list ?? []).reduce((s, x) => s + askedValueOf(all, x.treatmentType, x.sessionCount, guide), 0);
   //  مَن يُرجع كلَّ ما بقي له من كلّ نوعٍ ذكره لا يأخذ هديةً — فلا يُمنع بالقيمة (خصمٌ حقيقيّ: دفع ٣٠٠ ألف لعشرٍ ويُرجعها كلَّها).
   const returnsAll = (list ?? []).length > 0 && (list ?? []).every((x) => x.sessionCount >= Math.max(0, Number(all.find((r) => r.treatmentType === x.treatmentType)?.available) || 0));
   if (asked > guide.available && !returnsAll) {
@@ -236,9 +255,10 @@ export function physioGiftCut(rows: readonly PhysioRefundSessionRow[] | null | u
     const rem = Math.max(0, Math.floor(Number(r.remaining) || 0));
     const a = Math.min(asked.get(r.treatmentType) ?? 0, rem);
     const rest = rem - a;
-    const price = priceOf(all, r.treatmentType, guide);
-    const keep = price > 0 ? Math.min(rest, Math.floor(left / price)) : rest;
-    left -= keep * price;
+    //  ما بقي بعد المطلوب: الدفعاتُ الباقية بأسعارها ثمّ ما زاد عليها — يبقى منه ما يغطّيه المالُ الباقي، بالترتيب.
+    const prices = sessionPrices(all, r, r.treatmentType, guide, rem).slice(a);
+    let keep = 0;
+    while (keep < rest && (prices[keep] <= 0 || prices[keep] <= left)) { left -= Math.max(0, prices[keep]); keep++; }
     const cut = rest - keep;
     if (a + cut > 0) out.push(cut > 0 ? { treatmentType: r.treatmentType, sessionCount: a + cut, giftCut: cut } : { treatmentType: r.treatmentType, sessionCount: a });
   }

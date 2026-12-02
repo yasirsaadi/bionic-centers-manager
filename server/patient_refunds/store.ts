@@ -78,6 +78,7 @@ export interface PhysioSessionState {
   price: number | null;
   /** قيمةُ المحضور بالسعر الثابت بدفعات الشراء (§4.hs). */ doneValue?: number;
   /** جلساتٌ مُهداة معروفة من سطر «مجاني». */ freeKnown?: number;
+  /** دفعاتُ الشراء الباقية بأسعارها، الأحدثُ أوّلاً (§4.hs التكملة). */ lots?: { n: number; price: number }[];
 }
 
 /**
@@ -109,6 +110,12 @@ export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: nu
   const lots: Record<string, { n: number; price: number }[]> = {};
   const freeKnown: Record<string, number> = {};
   for (const x of pays) {
+    //  **المُرجَعُ سابقاً** (المدفوعُ منه بلا المُهدى الملغى) يخرج من أحدث دفعةٍ كانت قائمةً يومَ استرجاعه (مراجعةُ Codex على #835).
+    for (const e of (Array.isArray(x.returned_sessions) ? x.returned_sessions : []) as ReturnedSessions[]) {
+      let back = Math.max(0, (Number(e?.sessionCount) || 0) - (Number(e?.giftCut) || 0));
+      const ls = e?.treatmentType ? lots[e.treatmentType] ?? [] : [];
+      for (let i = ls.length - 1; i >= 0 && back > 0; i--) { const k = Math.min(back, ls[i].n); ls[i].n -= k; back -= k; }
+    }
     const t = String(x.payment_treatment_type ?? "").trim();
     const n = Math.max(0, Math.floor(Number(x.session_count) || 0));
     if (!t || n <= 0) continue;
@@ -152,16 +159,16 @@ export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: nu
     if (r.price == null || r.price <= 0) r.price = pricedBought.length ? Math.max(...pricedBought) : (Number.isFinite(tableMin) ? tableMin : null);
     let d = Math.max(0, r.done);
     let v = 0;
-    let leftN = 0, leftV = 0;
+    const left: { n: number; price: number }[] = [];
     for (const lot of lots[r.treatmentType] ?? []) {
       const k = Math.min(d, lot.n); v += k * lot.price; d -= k;
-      leftN += lot.n - k; leftV += (lot.n - k) * lot.price;
+      if (lot.n - k > 0) left.push({ n: lot.n - k, price: lot.price });
     }
     r.doneValue = v + d * (r.price ?? 0);
     r.freeKnown = freeKnown[r.treatmentType] ?? 0;
-    //  **الباقي بسعر دفعاته غير المستهلكة** (مراجعةُ Codex على #834): من اشترى عشراً بـ٢٥ ألفاً وعشراً بـ٣٥ وحضر ثماني عشرة
-    //  فالجلستان الباقيتان من دفعة ٣٥ — لا بسعر أوّل دفعة. وإن بقي من دفعتين فمتوسّطُهما، وبلا دفعةٍ باقية سعرُ القسم كما كان.
-    if (leftN > 0) r.price = Math.round(leftV / leftN);
+    //  **الباقي بسعر دفعاته غير المستهلكة** (مراجعتا Codex على #834 و#835): من اشترى عشراً بـ٢٥ ألفاً وعشراً بـ٣٥ وحضر ثماني عشرة
+    //  فالجلستان الباقيتان من دفعة ٣٥ — لا بسعر أوّل دفعة ولا بمتوسّطٍ مقرَّب. المُرجَعُ سابقاً خرج من دفعاته أعلاه، والمحضورُ من الأقدم، وما بقي يُعطى دفعاتٍ بأسعارها الأحدثُ أوّلاً؛ وما زاد على الدفعات (هديةٌ أو خطّة) بسعر القسم كما كان.
+    r.lots = left.reverse();
   }
   return { state, hasPlan: bought.source === "plan", source: bought.source };
 }
