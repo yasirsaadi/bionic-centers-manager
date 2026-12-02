@@ -204,17 +204,31 @@ const SESSION_FORMS: CountForms = { one: "جلسة واحدة", two: "جلستي
  * و`null` حين لا هديةَ تُقال (يبقى النصُّ العامّ).
  */
 function consumedPaidText(rows: readonly PhysioRefundSessionRow[], guide: PhysioRefundGuide): string | null {
-  const bought = rows.reduce((s, r) => s + Math.max(0, Math.floor(Number(r.bought) || 0)), 0);
+  const nOf = (v: unknown) => Math.max(0, Math.floor(Number(v) || 0));
+  const bought = rows.reduce((s, r) => s + nOf(r.bought), 0);
   if (bought <= 0) return null;
-  const free = rows.reduce((s, r) => s + Math.max(0, Math.floor(Number(r.freeKnown) || 0)), 0);
-  const value = rows.reduce((s, r) => s + Math.max(0, Math.floor(Number(r.bought) || 0)) * priceOf(rows, r.treatmentType, guide), 0);
-  const paid = free > 0 ? Math.max(0, bought - free)
-    : value > 0 ? Math.min(bought, Math.floor(guide.netPaid / (value / bought))) : bought;
+  const free = rows.reduce((s, r) => s + Math.min(nOf(r.bought), nOf(r.freeKnown)), 0);
+  let paid: number;
+  let used: number | null;
+  if (free > 0) {
+    //  **لكلّ نوعٍ وحده** (مراجعةُ Codex على #838): المدفوعُ من النوع يُحضَر قبل هديته، فجلساتُ الروبوت المُهداة لا تُغطّيها جلساتُ الأجهزة المدفوعة.
+    paid = 0; used = 0;
+    for (const r of rows) {
+      const b = nOf(r.bought); const g = Math.min(b, nOf(r.freeKnown)); const p = b - g;
+      paid += p; used += Math.max(0, Math.min(g, nOf(r.done) - p));
+    }
+  } else {
+    const value = rows.reduce((s, r) => s + nOf(r.bought) * priceOf(rows, r.treatmentType, guide), 0);
+    paid = value > 0 ? Math.min(bought, Math.floor(guide.netPaid / (value / bought))) : bought;
+    //  بلا سطور «مجاني» لا يُعرف أيُّ نوعٍ هو المُهدى — فالمستهلَكُ منه يُقال لنوعٍ واحد وحده.
+    const kinds = rows.filter((r) => nOf(r.bought) > 0).length;
+    used = kinds === 1 ? Math.max(0, guide.done - paid) : null;
+  }
   const gift = bought - paid;
   if (paid <= 0 || gift <= 0) return null;
-  const used = Math.max(0, Math.min(gift, guide.done - paid));
+  const u = used == null ? 0 : Math.min(gift, used);
   return `استهلك المريض ما دفعه ${fmt(guide.netPaid)} لـ ${countPhrase(paid, SESSION_FORMS)}، والبقية (${countPhrase(gift, SESSION_FORMS)}) مهداة من قبل الدكتور ياسر لا تُسترجع`
-    + (used > 0 ? `، علماً أنه استهلك منها ${countPhrase(used, SESSION_FORMS)}` : "");
+    + (u > 0 ? `، علماً أنه استهلك منها ${countPhrase(u, SESSION_FORMS)}` : "");
 }
 
 /**
