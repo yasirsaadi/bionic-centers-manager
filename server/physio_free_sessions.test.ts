@@ -2354,6 +2354,21 @@ async function state(pid: number) {
         "عه١٣ج. **طلبُ عددٍ معلَّق ثمّ هديةٌ مباشرة** ⟵ الاعتمادُ ٤٠٩ متقادماً، والدفعةُ ١٠ والعدّادُ ١٤ (كان ١٢ + ٤ = ١٦)",
         `${rqN.status} ${dirH.status} ${apN.status} ${JSON.stringify(apN.body)} ${JSON.stringify(hr)}`);
 
+      //  **واللقطةُ القديمة بلا `giftSplitRowId`** (مراجعةُ Codex على #845): طلبٌ قُدّم قبل هذه المقارنة لا يحمل المفتاح — لا يُقرأ `null`.
+      const lg = await seed("طلب-قديم-والهدية-قبله", false, 10);
+      await edit(S, lg.payId, { sessionCount: 14, giftCount: 4 });
+      const rqL = await edit(withG, lg.payId, { sessionCount: 11, reason: "تصحيح العدد" });
+      await q(`UPDATE financial_correction_requests SET before_snapshot = before_snapshot - 'giftSplitRowId' WHERE id=$1`, [Number(rqL.body?.request?.id)]);
+      const apL = await http("POST", `/api/admin/payment-corrections/${Number(rqL.body?.request?.id)}/approve`, S, {});
+      const lg2 = await seed("طلب-قديم-والهدية-بعده", false, 10);
+      const rqL2 = await edit(withG, lg2.payId, { sessionCount: 12, reason: "تصحيح العدد" });
+      await q(`UPDATE financial_correction_requests SET before_snapshot = before_snapshot - 'giftSplitRowId' WHERE id=$1`, [Number(rqL2.body?.request?.id)]);
+      await edit(S, lg2.payId, { sessionCount: 14, giftCount: 4 });
+      const apL2 = await http("POST", `/api/admin/payment-corrections/${Number(rqL2.body?.request?.id)}/approve`, S, {});
+      check(rqL.status === 202 && apL.status === 200 && (await state(lg.pid)).sessions === 15 && rqL2.status === 202 && apL2.status === 409,
+        "عه١٣د. **طلبٌ قديمٌ بلا مفتاح الهدية** ⟵ يُعتمد ما دامت الهديةُ قبله (١١ + ٤ = ١٥)، ويُردّ ٤٠٩ إن مُنحت بعده",
+        `${rqL.status} ${apL.status} ${JSON.stringify(apL.body)} ${(await state(lg.pid)).sessions} ${rqL2.status} ${apL2.status}`);
+
       //  **وقارئٌ واحد للعدد**: `true` لا يتخطّى حارسَ «اعتماد الخصم» ثمّ يُقرأ هديةً.
       const f = await seed("هدية-غير-عدد", false, 10);
       const bad = await edit(noG, f.payId, { sessionCount: 14, giftCount: true, reason: "x" });

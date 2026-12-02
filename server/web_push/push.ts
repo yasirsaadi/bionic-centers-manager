@@ -66,8 +66,17 @@ export function setPushSenderForTest(s: PushSender | null): void { sender = s ??
 
 /** يرسل كلَّ إشعارٍ إلى أجهزة صاحبه. يُرجع عددَ الإرسالات الناجحة. لا يرمي. */
 export async function sendPushes(items: { userId: number; payload: PushPayload }[]): Promise<number> {
-  if (!items.length) return 0;
+  return (await sendPushesDetailed(items)).ok;
+}
+
+/**
+ * مثلُ `sendPushes` ومعه **عددُ ما فشل فشلاً عابراً** (`failed` — خطأُ شبكةٍ أو خادمِ الدفع؛ لا الجهازُ الميّت ٤٠٤/٤١٠ فذاك محوٌ لا إعادة،
+ * وتعثّرُ الدفعة كلِّها فشلٌ واحدٌ على الأقلّ) — لمن يعيد ما لم يصل (§4.hu).
+ */
+export async function sendPushesDetailed(items: { userId: number; payload: PushPayload }[]): Promise<{ ok: number; failed: number }> {
+  if (!items.length) return { ok: 0, failed: 0 };
   let ok = 0;
+  let failed = 0;
   try {
     const users = Array.from(new Set(items.map((i) => i.userId)));
     const subs = await db.execute(sql`
@@ -80,7 +89,7 @@ export async function sendPushes(items: { userId: number; payload: PushPayload }
       byUser.set(Number(r.user_id), list);
     }
     const jobs: (() => Promise<void>)[] = [];
-    if (!byUser.size) return 0;
+    if (!byUser.size) return { ok: 0, failed: 0 };
     const vapid = await getVapidKeys();
     for (const it of items) {
       for (const t of byUser.get(it.userId) ?? []) {
@@ -96,6 +105,7 @@ export async function sendPushes(items: { userId: number; payload: PushPayload }
             if (code === 404 || code === 410) {
               await db.execute(sql`DELETE FROM staff_push_subscriptions WHERE id = ${t.id}`).catch(() => undefined);
             } else {
+              failed++;
               await db.execute(sql`
                 DELETE FROM staff_push_subscriptions WHERE id = ${t.id} AND failures + 1 >= ${MAX_FAILURES}`).catch(() => undefined);
               await db.execute(sql`UPDATE staff_push_subscriptions SET failures = failures + 1 WHERE id = ${t.id}`).catch(() => undefined);
@@ -110,9 +120,10 @@ export async function sendPushes(items: { userId: number; payload: PushPayload }
       while (next < jobs.length) await jobs[next++]();
     }));
   } catch {
+    failed = Math.max(failed, 1);
     console.error("[web-push] batch failed");
   }
-  return ok;
+  return { ok, failed };
 }
 
 // ══ الاشتراك — لصاحب الجلسة وحده ═══════════════════════════════════════════════════════════════════

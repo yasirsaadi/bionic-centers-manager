@@ -13,7 +13,12 @@ export function registerLiveIncomeRoutes(app: Express, isAuthenticated: RequestH
   app.get("/api/live-income-push", isAuthenticated, async (req: any, res) => {
     const uid = adminId(req);
     if (!uid) return res.status(403).json({ message: "غير مصرح" });
-    res.json({ enabled: await liveIncomeEnabledFor(uid) });
+    //  **وتعثّرُ القاعدة ٥٠٠ لا طلبٌ معلَّق** (مراجعةُ Codex على #845): رفضٌ بلا `next` في Express 4 يترك الزرَّ ينتظر بلا نهاية.
+    try {
+      res.json({ enabled: await liveIncomeEnabledFor(uid) });
+    } catch {
+      res.status(500).json({ message: "تعذّرت القراءة — أعد المحاولة" });
+    }
   });
 
   app.put("/api/live-income-push", isAuthenticated, async (req: any, res) => {
