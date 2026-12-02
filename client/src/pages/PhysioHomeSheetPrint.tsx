@@ -206,7 +206,9 @@ export default function PhysioHomeSheetPrint() {
     const e = l.exercise as any;
     const dose = doseLine(mergeDose(e, l), Boolean(e.perSide), "ar");
     const imgs = (e.images ?? []).filter((i: any) => i.url).slice(0, 2);
-    const steps = [...(e.startPosition ? [`ابدأ هكذا: ${String(e.startPosition).trim()}`] : []), ...stepLines(e.steps)];
+    //  واقعةُ ٣٢٩٠ — التعليماتُ المعدَّلة لقيدٍ في المعاينة تحلّ محلَّ وضعية البطاقة وخطواتها.
+    const adapted = typeof (l as any).adaptedAr === "string" && (l as any).adaptedAr.trim() ? String((l as any).adaptedAr) : null;
+    const steps = adapted ? stepLines(adapted) : [...(e.startPosition ? [`ابدأ هكذا: ${String(e.startPosition).trim()}`] : []), ...stepLines(e.steps)];
     return (
       <article key={l.exerciseId} className="hs-ex" data-testid={`hs-ex-${l.exerciseId}`}>
         <div className="hs-ex-text">

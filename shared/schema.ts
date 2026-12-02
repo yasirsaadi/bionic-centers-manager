@@ -3434,6 +3434,8 @@ export const physioPlanPhaseExercises = pgTable("physio_plan_phase_exercises", {
   restSeconds: integer("rest_seconds"),
   doseNote: text("dose_note"), doseNoteEn: text("dose_note_en"),
   note: text("note"), noteEn: text("note_en"),
+  //  ترحيل ٢١٩ — تعليماتٌ معدَّلة لقيدٍ في المعاينة تحلّ محلَّ تعليمات البطاقة لهذا المريض (وتُطبع بدلها).
+  adaptedAr: text("adapted_ar"),
 }, (t) => ({
   uqPlanPhaseExercise: unique("physio_plan_phase_exercises_phase_id_exercise_id_key").on(t.phaseId, t.exerciseId),
   byExercise: index("idx_physio_plan_phase_exercises_exercise").on(t.exerciseId),

@@ -12,6 +12,7 @@ import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_a
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText } from "./physio_agent_gates";
 import { canonicalJson, clone, editFromSnapshot, type PlanEdit, type PlanSnapshot, type SnapForbidden } from "./physio_plan_versions";
+import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, type ConstraintCardTexts, type ExamConstraint } from "./physio_constraint_gate";
 
 export type EditGatePolicy = "approval" | "direct_edit" | "opus_amend" | "accept";
 
@@ -35,6 +36,10 @@ export interface EditGateContext {
   examConfirm?: ExamConfirmInput | null;
   /** مراجعةُ الفرع — **الاحتياطاتُ الإلزامية من أحدث معاينة** (`examPrecautions`): تُكتب في كلّ نسخةٍ كما في الكتابة الأولى (G15). */
   examPrecautions?: readonly { key: string; deviceCode: string | null; ar: string; en: string }[];
+  /** **قيودُ المعاينة الصريحة** (الانحناءُ والالتواءُ والرفعُ والتحمّل — `shared/physio_constraint_gate.ts`): بندٌ يخالفها أو لم يُتحقَّق منه مانعٌ في كلّ سياسة. */
+  constraints?: readonly ExamConstraint[];
+  /** نصوصُ البطاقات كاملةً من المكتبة لفحص القيود. */
+  constraintCards?: ReadonlyMap<number, ConstraintCardTexts>;
 }
 
 export interface EditGateResult {
@@ -354,6 +359,16 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
       if (!hasAr) fixed.texts.precautionsAr = [fixed.texts.precautionsAr, pr0.ar].filter(Boolean).join("\n");
       if (!hasEn) fixed.texts.precautionsEn = [fixed.texts.precautionsEn, pr0.en].filter(Boolean).join("\n");
       info("exam_precaution_added", target, GATE_REASONS.exam_precaution_added);
+    }
+  }
+
+  //  ══ **قيودُ المعاينة الصريحة** (واقعةُ ٣٢٩٠) — آخرَ البوّابات، على الخطّة بعد تصحيحاتها: المخالفةُ مانعةٌ في كلّ سياسة ولا يرفعها إقرار،
+  //  و«لم يُتحقَّق» مانعةٌ حتى يراجعها المعتمِد — إلّا في جولات Bionic AI (`opus_amend`): ليست ممّا يصلحه النموذج، فتبقى للمعتمِد عند القبول.
+  if (ctx.constraints?.length) {
+    const v = constraintVerdict(fixed, ctx.constraints, ctx.constraintCards ?? new Map());
+    for (const f of v.findings) {
+      if (f.kind === "unverified" && policy === "opus_amend") continue;
+      always(f.kind === "violation" ? CONSTRAINT_VIOLATION_CODE : CONSTRAINT_UNVERIFIED_CODE, f.target, `${f.reasonAr} — التصحيح: ${f.fixAr}`);
     }
   }
 
