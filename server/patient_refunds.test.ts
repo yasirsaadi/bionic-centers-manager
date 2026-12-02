@@ -648,7 +648,7 @@ async function main() {
         [g23.consumedValue, g23.refundable, g23.available, g12.consumedValue, g12.refundable, g12p.available],
         [805_000, 0, 0, 420_000, 280_000, 180_000]);
       same("م١ب. **أسبابُ المنع**: فوق ما يجوز ⟵ «استهلك ما دفعه» أو «أكثر ما يجوز»، والجلساتُ فوق قيمتها ⟵ «مُهداة لا تُرجَع»، وعلى الحدّ لا شيء",
-        [sr.physioRefundErrors(1_000, [], [row(23, 7)], g23).some((e) => e.startsWith("استهلك المريض ما دفعه: دفع 700,000 وحضر 23 جلسات قيمتها 805,000")),
+        [sr.physioRefundErrors(1_000, [], [row(23, 7)], g23).some((e) => e === "استهلك المريض ما دفعه 700,000 لـ 20 جلسة، والبقية (10 جلسات) مهداة من قبل الدكتور ياسر لا تُسترجع، علماً أنه استهلك منها 3 جلسات"),
          sr.physioRefundErrors(300_000, [{ treatmentType: DEV, sessionCount: 8 }], [row(12, 18)], g12).some((e) => e.includes("أكثر ما يجوز استرجاعه 280,000")),
          sr.physioRefundErrors(280_000, [{ treatmentType: DEV, sessionCount: 10 }], [row(12, 18)], g12).some((e) => e.includes("قيمتها 350,000") && e.includes("مُهداة")),
          sr.physioRefundErrors(280_000, [{ treatmentType: DEV, sessionCount: 8 }], [row(12, 18)], g12)],
