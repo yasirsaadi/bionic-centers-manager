@@ -23,7 +23,7 @@ import { createPlanFromAgentTx, opusStaleness, replaceAwaitingPlanFromAgentTx } 
 import { amendCandidate, amendGate, buildRevisionInput, createAmendProposalTx, snapshotFromGatedTx, type RevisionInput } from "./versions";
 import { diffSnapshots } from "@shared/physio_plan_versions";
 import { redactDeep } from "@shared/physio_agent_privacy";
-import { isOpusAwaiting } from "@shared/physio_agent";
+import { examConfirmDetail, isOpusAwaiting } from "@shared/physio_agent";
 
 export type Outcome =
   | { kind: "questions"; questions: AgentQuestion[]; result: Record<string, any> }
@@ -288,7 +288,7 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
         const examinerFix = g.blocking.filter((b) => b.code === "exam_text_safety_conflict" || (rev && EXAM_CONFIRM_CODES.has(b.code) && b.code !== "library_protocol_outside_group"));
         if (examinerFix.length || (final && g.blocking.length && g.blocking.every((b) => EXAM_CONFIRM_CODES.has(b.code)))) {
           const list = examinerFix.length ? examinerFix : g.blocking;
-          return { kind: "done", outcome: { kind: "failed", code: "exam_confirmation_needed", detail: list.map((b) => b.target ?? b.code).join(","), result: resultOf() } };
+          return { kind: "done", outcome: { kind: "failed", code: "exam_confirmation_needed", detail: examConfirmDetail(list), result: resultOf() } };
         }
         if (g.blocking.length) {
           if (!final) return { kind: "continue", isError: false, content: JSON.stringify({ status: "revise", round, blockingGateIssues: g.blocking, reviewerIssues: [], auditorIssues: [], gateLog: g.log }) };

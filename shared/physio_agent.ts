@@ -6,6 +6,7 @@ import { digitText } from "./digits";
 import { arabicPluralCategory, type CountForms } from "./staff_greeting";
 import { canApproveProtocols, type ProtocolSessionLike, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
 import { canReadPlans, planVisibleTo } from "./physio_plans";
+import { TEXT_SAFETY_TERMS } from "./physio_exam_text_safety";
 import { askedFieldNotNeeded, canBeUnknown, conditionOf, EXAM_UNKNOWN_VALUE, examV2MissingLabel, isNeverAskable, moduleOf, V2_MODULES, type V2Value } from "./physio_exam_v2";
 
 export const OPUS_MODEL_ID = "claude-opus-5-5";
@@ -209,6 +210,16 @@ export const JOB_ERROR_TEXTS: Record<string, string> = {
   exam_confirmation_needed: "يحتاج Bionic AI تأكيدَ خاناتٍ في المعاينة قبل الخطّة — أكمل مجموعةَ التشخيص وما تحتاجه في المعاينة",
 };
 
+/** بادئةُ تناقض النصّ وورقة السلامة في تفصيل `exam_confirmation_needed` — تميّزه من خانةٍ ناقصة. */
+export const TEXT_CONFLICT_PREFIX = "text:";
+export const TEXT_CONFLICT_TEXT = "نصُّ المعاينة أو أجوبتُك لـ Bionic AI تذكر ما يخالف «لا» في ورقة السلامة";
+export const TEXT_CONFLICT_FIX = "الخانةُ مجابة؛ صحّح الورقة إن كان النصُّ صحيحاً، أو علّم «راجعتُها — ورقةُ السلامة صحيحة» تحت التشخيص ثمّ أعِده";
+/** **تفصيلُ `exam_confirmation_needed`** من البوّابات المانعة — تناقضُ النصّ بمفاتيحه مسبوقةً بـ`text:`، والباقي بهدفه. */
+export function examConfirmDetail(blocking: readonly { code: string; target: string | null }[]): string {
+  return blocking.flatMap((b) => b.code === "exam_text_safety_conflict" && b.target
+    ? b.target.split(",").filter(Boolean).map((k) => `${TEXT_CONFLICT_PREFIX}${k}`) : [b.target ?? b.code]).join(",");
+}
+
 /** **سببُ الإخفاق مفصَّلاً للمعتمِد** (C3) — الرموزُ في `error_detail` بأسبابها العربية حيث تُعرف، وإلّا نصُّ الإخفاق وحده. */
 export function jobErrorDetailAr(code: string | null, detail: string | null, reasons: Record<string, string> = {}): string | null {
   if (!code) return null;
@@ -217,8 +228,17 @@ export function jobErrorDetailAr(code: string | null, detail: string | null, rea
   const parts = detail.split(",").map((c) => c.trim()).filter(Boolean);
   //  §4.hd — الخاناتُ التي يكملها الفاحصُ في المعاينة بأسمائها.
   if (code === "exam_confirmation_needed") {
-    const labels = Array.from(new Set(parts.filter((k) => /^(core|module|redFlags)\./.test(k)).map(examFieldLabelAnyGroup)));
-    return labels.length ? `${base}: ${labels.join("، ")}` : base;
+    //  **تناقضُ النصّ وورقةِ السلامة ليس خانةً بلا جواب** (واقعةُ المعاينة الاختبارية ٣٢٩٠): الخانةُ مجابةٌ «لا» والنصُّ يذكر ما يخالفها — كانت تُسمّى
+    //  «علامةٌ حمراء بلا جواب» فيعيد الفاحصُ «لا» ولا يتغيّر شيء. فـ`text:` (`examConfirmDetail`) تُقال تناقضاً بطريق حلّه؛ والقديمُ بلا البادئة:
+    //  علامةٌ حمراء في التفصيل لا تأتي إلّا من التناقض (لا تُطلب قبل الخطّة ولا هي من مدخلات البوّابات).
+    const isText = (k: string) => k.startsWith(TEXT_CONFLICT_PREFIX) || k.startsWith("redFlags.");
+    const textKeys = parts.filter(isText).map((k) => k.replace(TEXT_CONFLICT_PREFIX, ""));
+    const labels = Array.from(new Set(parts.filter((k) => !isText(k) && /^(core|module)\./.test(k)).map(examFieldLabelAnyGroup)));
+    const textLabels = Array.from(new Set(textKeys.map((k) => TEXT_SAFETY_TERMS.find((t) => t.key === k)?.labelAr ?? examFieldLabelAnyGroup(k))));
+    const out: string[] = [];
+    if (labels.length) out.push(`${base}: ${labels.join("، ")}`);
+    if (textLabels.length) out.push(`${TEXT_CONFLICT_TEXT}: ${textLabels.join("، ")} — ${TEXT_CONFLICT_FIX}`);
+    return out.length ? out.join(". ") : base;
   }
   const named = parts.map((c) => reasons[c]).filter(Boolean);
   if (named.length && named.length === parts.length) return `${base}: ${Array.from(new Set(named)).join("؛ ")}`;

@@ -1160,10 +1160,39 @@ async function main() {
     await q(`UPDATE physio_protocols SET code = 'lbp-chronic-adult' WHERE code = 'lbp-chronic-adult--seeded'`);
     const j14 = (await jobsOf(p14))[0];
     same("س.١٣ **النصُّ «على الوارفارين» والورقةُ «لا مضادَّ تخثّر» ⟵ الوظيفةُ `exam_confirmation_needed` بالخانة** (لا خطّة، والفاحصُ يصحّح أو يؤكّد)",
-      [j14.status, j14.error_code, j14.error_detail, await planOfJob(Number(j14.id))], ["failed", "exam_confirmation_needed", "core.anticoagulant", null]);
+      [j14.status, j14.error_code, j14.error_detail, await planOfJob(Number(j14.id))], ["failed", "exam_confirmation_needed", "text:core.anticoagulant", null]);
+    await park();
+    //  واقعةُ المعاينة الاختبارية ٣٢٩٠ — **اليومُ الثاني بعد فكّ الضغط القطنيّ**: النصُّ ينفي أعراضَ ذيل الفرس وألمَ الصدر بقائمة ⟵ تُكتب الخطّة؛
+    //  والنصُّ يذكر احتباسَ البول حقاً ⟵ لا خطّة، والتفصيلُ تناقضٌ لا «بلا جواب» ويصل الفاحصَ بأسمائه.
+    const postOp = (dx: string) => ({ diagnosis: dx, assessment: minimalExamV3({ core: { group: "lumbar", side: "right", diabetes: "no", fasting: "no" },
+      module: { condition: "nonspecific" }, redFlags: { cauda_equina: "no", cardiac: "no" } }) });
+    const runLib = async () => {
+      await q(`UPDATE physio_protocols SET code = 'lbp-chronic-adult--seeded' WHERE code = 'lbp-chronic-adult'`);
+      await q(`UPDATE physio_protocols SET code = 'lbp-chronic-adult' WHERE id = $1`, [P]);
+      resetModel();
+      queues.writer.push(msg([tu("submit_plan", libFor())])); queues.reviewer.push(pass()); queues.auditor.push(auditMsg("pass"));
+      await runAgentOnce({ skipReconcile: true });
+      await q(`UPDATE physio_protocols SET code = 'TEST-OPUS-LIB' WHERE id = $1`, [P]);
+      await q(`UPDATE physio_protocols SET code = 'lbp-chronic-adult' WHERE code = 'lbp-chronic-adult--seeded'`);
+    };
+    const p15 = await patient("بعد فك الضغط منفيّ");
+    await sign(p15, postOp("اليوم الثاني بعد جراحة فك الضغط القطني. لا يوجد خدر حول الشرج أو سلس أو احتباس بول ولا ألم صدر"));
+    await waitJobs(p15, 1);
+    await runLib();
+    const j15 = (await jobsOf(p15))[0];
+    const p16 = await patient("بعد فك الضغط احتباس");
+    await sign(p16, postOp("اليوم الثاني بعد جراحة فك الضغط القطني، احتباس بول بعد رفع القسطرة"));
+    await waitJobs(p16, 1);
+    await runLib();
+    const j16 = (await jobsOf(p16))[0];
+    const v16 = (await call("GET", `/api/physio/exams/${j16.exam_id}/opus-job`, S.spec)).json?.job;
+    same("س.١٣ب **النفيُ بقائمة ⟵ خطّة** (لا `exam_confirmation_needed`)، **والاحتباسُ الحقيقيّ ⟵ لا خطّة** بتفصيل `text:` يصل الفاحصَ بلا «بلا جواب»",
+      [j15.status, j15.error_code ?? null, Boolean(await planOfJob(Number(j15.id))), j16.status, j16.error_code, j16.error_detail, await planOfJob(Number(j16.id)),
+        typeof v16?.errorDetailAr === "string" && v16.errorDetailAr.includes("أعراضُ ذيل الفرس") && !v16.errorDetailAr.includes("بلا جواب")],
+      ["succeeded", null, true, "failed", "exam_confirmation_needed", "text:redFlags.cauda_equina", null, true]);
     await park();
     //  خارجَ مرشّحي المصالِح الدوريّ في سيناريوهاته اللاحقة (N.6 يمسح بحدٍّ واحد).
-    for (const pid of [p8, p9, p10, p11, p12, p13, p14]) {
+    for (const pid of [p8, p9, p10, p11, p12, p13, p14, p15, p16]) {
       await softDeletePatient({ patientId: pid, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
     }
     }

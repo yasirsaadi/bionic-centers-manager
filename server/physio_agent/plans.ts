@@ -9,7 +9,7 @@ import { logAudit } from "../accounting/ledger";
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
 import { examAgentGate } from "../physio_exam_reviews/store";
 import { applyPlanGates, EXAM_CONFIRM_CODES, type GateLogEntry, type GatedPlan } from "@shared/physio_agent_gates";
-import { isOpusAwaiting, JOB_ERROR_TEXTS, type Issue, type SubmittedPlan } from "@shared/physio_agent";
+import { examConfirmDetail, isOpusAwaiting, JOB_ERROR_TEXTS, type Issue, type SubmittedPlan } from "@shared/physio_agent";
 import { normalizeDose } from "@shared/physio_protocols";
 import { buildGateContext, fingerprintOf, loadExam, newestAgentExamId, forbiddenOf, approverConstraints, patientIds } from "./context";
 import { AgentStop } from "./model";
@@ -78,7 +78,7 @@ export async function createPlanFromAgentTx(job: JobRecord, me: string, submitte
         : g.blocking.every((b) => EXAM_CONFIRM_CODES.has(b.code)) ? "exam_confirmation_needed" : "gates_blocking";
       //  بوّابةٌ تغلق عند الحفظ (جهازٌ صار ممنوعاً أو غيرَ متوفّرٍ بعد المراجعة): الوظيفةُ تفشل هنا في المعاملة — **ويُنبَّه المعتمِدون والفاحصُ هنا**،
       //  فالعاملُ بعدها لا يجد وظيفةً عاملة يُنهيها ولا يرسل شيئاً.
-      const detail = g.blocking.map((b) => (c === "exam_confirmation_needed" ? b.target ?? b.code : b.code)).join(",");
+      const detail = c === "exam_confirmation_needed" ? examConfirmDetail(g.blocking) : g.blocking.map((b) => b.code).join(",");
       const failedJob = await finish("failed", c, JOB_ERROR_TEXTS[c], { gateLog, final: { submitted, gated: g.plan } }, detail);
       await notifyApproversTx(tx, failedJob, `⚠️ لم يكتب Bionic AI خطّة: ${JOB_ERROR_TEXTS[c]}`, `/patients/${job.patientId}`);
       await notifyExaminerTx(tx, failedJob, `⚠️ لم يكتب Bionic AI خطّة: ${JOB_ERROR_TEXTS[c]}`);
@@ -172,7 +172,7 @@ export async function replaceAwaitingPlanFromAgentTx(job: JobRecord, me: string,
     if (g.blocking.length) {
       const c = g.blocking.some((b) => b.code === "empty_plan") ? "empty_plan"
         : g.blocking.every((b) => EXAM_CONFIRM_CODES.has(b.code)) ? "exam_confirmation_needed" : "gates_blocking";
-      const detail = g.blocking.map((b) => (c === "exam_confirmation_needed" ? b.target ?? b.code : b.code)).join(",");
+      const detail = c === "exam_confirmation_needed" ? examConfirmDetail(g.blocking) : g.blocking.map((b) => b.code).join(",");
       const j = await finish("failed", c, { gateLog, final: { submitted, gated: g.plan } }, detail);
       await notifyApproversTx(tx, j, `⚠️ لم يُعد Bionic AI كتابةَ الخطّة: ${JOB_ERROR_TEXTS[c]} — الاقتراحُ السابق باقٍ`, `/physio/plans/${plan!.id}`);
       return { kind: "failed", code: c, detail, job: j };

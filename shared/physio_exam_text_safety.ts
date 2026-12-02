@@ -18,7 +18,54 @@ function negatedAt(text: string, index: number): boolean {
   const before = text.slice(Math.max(0, index - 40), index);
   const clause = before.split(/[.!؟?\n؛;،]/).pop() ?? "";
   const words = clause.trim().split(/\s+/).filter(Boolean).slice(-3).join(" ");
-  return NEGATION.test(` ${words} `);
+  return NEGATION.test(` ${words} `) || negatedByList(text, index);
+}
+//  ══ **النفيُ يسري على قائمةٍ معطوفة بـ«أو» و«ولا»** (واقعةُ المعاينة الاختبارية ٣٢٩٠، ٢٠٢٦-١٢-٠٢) ══
+//  «لا يوجد خدر حول الشرج أو سلس أو احتباس بول ولا ألم صدر» — كانت «سلس» و«احتباس» تُقرأ موجودةً (النفيُ أبعدُ من ثلاث كلمات) فيُغلق Bionic AI
+//  وورقةُ السلامة «لا» صحيحة. فالنفيُ يمتدّ إلى ما بعده **ما دام كلُّ ما بينهما بنودَ قائمةٍ قصيرة يفصلها حرفُ عطفٍ مستقلّ** («أو» · «ولا» · «و» · or · nor):
+//  بندٌ من كلمتين على الأكثر، وأربعةُ بنودٍ على الأكثر، **ولا فعلَ إثباتٍ ولا استدراكَ فيها** («لكن» · «يشكو» · «مع وجود»…) — فما أُثبت بعد النفي يُنبَّه.
+//  والخطأُ المتبقّي في الاتّجاه الآمن: قائمةٌ أطول أو بندٌ أطول يُنبَّه، والفاحصُ يؤكّده.
+/** **نفيُ الوجود الصريح وحده يسري على القائمة** (المراجعتان المستقلّتان): «لا» و«لم» و«ما» و"not" و"no" وحدها قد تنفي فعلاً («لا يستطيع المشي»، «ما زال»،
+ *  "not able to walk")، و«بدون»/«بلا» ظرفٌ لما بعدها («بدون علاج هسه سلس»)، و«نفي» مصدراً طلبُ استبعاد («يحتاج نفي جلطة») — فلا تمتدّ إلى عرَضٍ بعدها.
+ *  والاستدراكُ والحصرُ والزمنُ والفعلُ المثبت (`LIST_BREAK`: «غير» · «بس» · «هسه» · «صار» · "only"…) تقطع القائمة. كلمةٌ أو كلمتان (والنصُّ مطبَّع). */
+const LIST_NEGATOR_ONE = /^(ينفي|تنفي|denies|denied|nor)$/i;
+const LIST_NEGATOR_TWO = /^(و?لا (يوجد|توجد)|ما (عنده|عندها)|ليس (لديه|لديها|عنده|عندها)|negative for)$/i;
+/** حرفا العطف المستقلّان وحدهما — لا «و» ولا "and" (تعطف جملةً مثبتة: «لا يستطيع المشي و سلس»). */
+const LIST_JOIN = /^(او|أو|ولا|or|nor)$/i;
+/** ما يُثبت بعد النفي أو يستدرك — يقطع القائمة. (والنصُّ مطبَّع: «لكن» «الا».) */
+const LIST_BREAK = /^(و|ف)?(لكن|بل|الا|عدا|سوى|غير|بس|فقط|هسه|هسا|الان|حاليا|صار|صارت|يزيد|تزيد|زاد|زادت|يشكو|تشكو|يعاني|تعاني|يوجد|توجد|عنده|عندها|لديه|لديها|ظهر|ظهرت|حصل|حدث|مع|but|except|only|now|currently|worse|worsens|worsened|increases|became|has|have|had|reports|complains|with)$/i;
+function negatedByList(text: string, index: number): boolean {
+  //  حرفُ العطف كلمةٌ مستقلّة لا سابقةٌ ملاصقة: «لا يوجد تنميل وحرقة» تبقى تُنبَّه (ث.٢٦هـ — النفيُ للتنميل والحرقةُ بلا تفسير).
+  if (index > 0 && /\S/.test(text[index - 1])) return false;
+  const before = text.slice(Math.max(0, index - 120), index);
+  const clause = before.split(/[.!؟?\n؛;،]/).pop() ?? "";
+  const words = clause.trim().split(/\s+/).filter(Boolean);
+  let i = words.length - 1;
+  //  الموضعُ بندٌ تالٍ في القائمة: يسبقه حرفُ عطفٍ مستقلّ مباشرةً.
+  if (i < 0 || !LIST_JOIN.test(words[i])) return false;
+  for (let items = 0; items < 4; items++) {
+    if (i < 0 || !LIST_JOIN.test(words[i])) return false;
+    //  «ولا» و"nor" نفيٌ بذاتهما: «… ولا ألم صدر».
+    if (/^(ولا|nor)$/i.test(words[i])) return true;
+    i--;
+    //  البندُ السابق: كلماتٌ حتى حرف العطف السابق أو أوّل الجملة.
+    const item: string[] = [];
+    while (i >= 0 && !LIST_JOIN.test(words[i])) { item.unshift(words[i]); i--; }
+    if (!item.length) return false;
+    //  أوّلُ البنود يبدأ بنفي الوجود («لا يوجد خدر حول الشرج» · «نفى المريض أيّ سلس»): بعده ثلاثُ كلماتٍ على الأكثر؛ وغيرُه كلمتان.
+    //  «المريض ينفي أيّ …» — الفاعلُ قبل النفي.
+    const lead = /^(المريض|المريضه|المراجع|patient|the)$/i.test(item[0]) && item.length > 1 ? 1 : 0;
+    let body = item;
+    if (item.length >= lead + 2 && LIST_NEGATOR_TWO.test(`${item[lead]} ${item[lead + 1]}`)) body = item.slice(lead + 2);
+    else if (LIST_NEGATOR_ONE.test(item[lead])) body = item.slice(lead + 1);
+    const opens = body !== item;
+    //  «نفى المريض أيّ …» — الفاعلُ و«أيّ» تتمّةُ النفي.
+    if (opens) while (body.length && /^(المريض|المريضه|المراجع|اي|any)$/i.test(body[0])) body = body.slice(1);
+    if (!body.length || body.length > (opens ? 3 : 2) || body.some((w) => LIST_BREAK.test(w))) return false;
+    if (opens) return true;
+    if (i < 0) return false;
+  }
+  return false;
 }
 /** أوّلُ تطابقٍ غيرِ منفيّ لنمطٍ في النصّ المطبَّع — أو `null`. */
 function firstPositive(text: string, pattern: RegExp): string | null {

@@ -537,6 +537,34 @@ async function main() {
     [hitKeys("ألم في السلسلة الظهرية"), hitKeys("احتباس السوائل بالساقين"), hitKeys("saddle height adjusted"),
       hitKeys("سلس بول جديد"), hitKeys("احتباس بول منذ أمس"), hitKeys("saddle anaesthesia")],
     [[], [], [], ["redFlags.cauda_equina"], ["redFlags.cauda_equina"], ["redFlags.cauda_equina"]]);
+  //  واقعةُ المعاينة الاختبارية ٣٢٩٠ — **النفيُ يسري على قائمةٍ معطوفة**، وما أُثبت بعده أو استُدرك يبقى مانعاً.
+  const flagsNo = minimalExamV3({ redFlags: { cauda_equina: "no", cardiac: "no", dvt_pe: "no" } });
+  const fk = (t: string) => textSafetyHitsOf(flagsNo, [t]).map((h) => h.key).filter((k) => k.startsWith("redFlags."));
+  same("ث.٢٩ب **«لا يوجد خدر حول الشرج أو سلس أو احتباس بول ولا ألم صدر» منفيّةٌ كلُّها** — و«ما عنده» و«ينفي» والإنكليزية",
+    ["لا يوجد خدر حول الشرج أو سلس أو احتباس بول ولا ألم صدر", "لا يوجد حمى او احتباس بول", "ما عنده تعب او ألم صدر", "لا خدر في العجان ولا سلس ولا احتباس، ولا ألم في الصدر",
+      "denies saddle anaesthesia or incontinence or chest pain", "المريض ينفي اي سلس او احتباس"].map(fk), [[], [], [], [], [], []]);
+  same("ث.٢٩ج **وما أُثبت يبقى مانعاً**: بعد «لكن» و«يشكو» و«يعاني»، وبعد فاصلة، وقائمةٌ أطول من أربعة بنود، وذكرٌ بلا نفي",
+    ["لا يوجد ألم صدر لكن يوجد احتباس بول", "لا ألم صدر ويشكو من احتباس بول", "لا يوجد ألم صدر ويعاني سلس", "لا حمى، احتباس بول منذ أمس",
+      "لا يوجد حمى او قيء او ورم او نزيف او تورم او احتباس", "احتباس بول بعد العملية", "ألم في الصدر عند المشي"].map(fk),
+    [["redFlags.cauda_equina"], ["redFlags.cauda_equina"], ["redFlags.cauda_equina"], ["redFlags.cauda_equina"], ["redFlags.cauda_equina"], ["redFlags.cauda_equina"], ["redFlags.cardiac"]]);
+  //  (المراجعة المستقلّة) — **نفيُ فعلٍ لا يمتدّ إلى عرَضٍ بعده**، و«ما زال» و«ما بين» ليستا نفياً، و«و» و"and" و"no" وحدها لا تفتح قائمة.
+  same("ث.٢٩هـ **ما يبقى مانعاً بعد نفي فعل**: «لا يستطيع المشي و سلس»، «لا يتحكم بالبراز و احتباس»، «ما زال الألم و سلس»، «ما بين الكتفين أو ألم بالصدر»، «not able to walk and …»",
+    ["لا يستطيع المشي و سلس بول منذ أمس", "لا يتحكم بالبراز و احتباس بول", "لا يستطيع المشي او سلس", "لم يتحسن الألم أو احتباس البول منذ العملية",
+      "ما زال الألم و سلس البول مستمر", "ألم ما بين الكتفين أو ألم بالصدر عند الجهد", "لا ينام بالليل أو ألم صدر", "not able to walk and chest pain since yesterday",
+      "patient not able to walk and incontinent of urine", "no saddle anesthesia or urinary retention",
+      "لا يوجد حمى و احتباس بول منذ أمس", "ما عنده غير ألم صدر أو إغماء", "ما عنده بس سلس أو احتباس بول", "بدون علاج هسه سلس او احتباس",
+      "بدون مسكن الألم يزيد او اغماء", "صعب نفي احتباس البول", "يحتاج نفي جلطة في الساق", "لا يوجد علاج هسه سلس او احتباس", "بدون علاج منذ يومين او سلس بول"].map((t) => fk(t).length > 0), Array(19).fill(true));
+  same("ث.٢٩و **والحملُ كذلك**: «not on any medication and pregnant 12 weeks» مانع", textSafetyHitsOf(minimalExamV3({ core: { pregnant: "no" } }), ["not on any medication and pregnant 12 weeks"]).map((h) => h.key), ["core.pregnant"]);
+  {
+    const { jobErrorDetailAr, examConfirmDetail } = await import("@shared/physio_agent");
+    const d = examConfirmDetail([{ code: "exam_text_safety_conflict", target: "redFlags.cauda_equina,redFlags.cardiac" }]);
+    const t = jobErrorDetailAr("exam_confirmation_needed", d) ?? "";
+    const legacy = jobErrorDetailAr("exam_confirmation_needed", "redFlags.cauda_equina,redFlags.cardiac") ?? "";
+    same("ث.٢٩د **التناقضُ لا يُسمّى «بلا جواب»**: «text:» بمفتاحه، والرسالةُ تسمّي الخانةَ وطريقَ حلّها — والتفصيلُ القديم بلا البادئة كذلك",
+      [d, t.includes("بلا جواب"), t.includes("أعراضُ ذيل الفرس") && t.includes("ألمُ الصدر أو الإغماء") && t.includes("راجعتُها"),
+        legacy.includes("بلا جواب"), legacy.includes("أعراضُ ذيل الفرس")],
+      ["text:redFlags.cauda_equina,text:redFlags.cardiac", false, true, false, true]);
+  }
   same("ث.٣٠ الخثرة: **نقصُ الصفيحات وحالُّ الخثرة والجلطةُ الانصماميّة الدماغية ليست خثرةَ ساقٍ أو رئة** — والخثارُ والانصمامُ الرئويّ يبقيان",
     [hitKeys("thrombocytopenia"), hitKeys("received thrombolysis"), hitKeys("cardioembolic stroke"), hitKeys("embolic stroke 2024"),
       hitKeys("pulmonary embolism"), hitKeys("thrombosis left calf")],
