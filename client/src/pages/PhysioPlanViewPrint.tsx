@@ -87,7 +87,13 @@ export default function PhysioPlanViewPrint() {
         <span><b>{d.nameAr}</b>{d.alternates.length ? <span className="pv-alt" data-testid={`pv-alt-${d.deviceCode}`}> أحدهما فقط — يتناوب مع {d.alternates.join(" و")}</span> : null}{flagOf(d.target)}</span>
         <span>{d.frequency}<span className="pv-muted"> · {d.count}</span></span>
         <span>{d.minutes ?? "—"}</span>
-        <span>{d.intensity ?? (d.intensityMissing ? <b className="pv-red" data-testid={`pv-int-missing-${d.deviceCode}`}>يحتاج ضبطاً قبل التنفيذ</b> : "—")}</span>
+        <span data-testid={`pv-int-${d.deviceCode}`}>
+          {(d.intensityItems ?? []).map((it) => (
+            <span key={it.key} className="pv-line" data-testid={`pv-int-${d.deviceCode}-${it.key}`}>{it.labelAr}: {it.ltr ? <bdi dir="ltr">{it.value}{it.unit ? ` ${it.unit}` : ""}</bdi> : <>{it.value}{it.unit ? ` ${it.unit}` : ""}</>}</span>
+          ))}
+          {(d.intensityNeeds ?? []).map((n, k) => <b key={k} className="pv-red pv-line" data-testid={`pv-int-missing-${d.deviceCode}`}>{n}</b>)}
+          {!(d.intensityItems ?? []).length && !(d.intensityNeeds ?? []).length ? "—" : null}
+        </span>
         <span className="pv-red">{d.stop ?? ""}</span>
       </div>
     ) });
@@ -99,16 +105,19 @@ export default function PhysioPlanViewPrint() {
     ) });
     let lastGroup = "";
     for (const x of e.exercises) {
-      const head = x.group !== lastGroup ? <div className="pv-subh" data-testid={`pv-ex-group-${x.group}`}>{x.group === "center" ? "في المركز" : "في البيت"}</div> : null;
+      const head = x.group !== lastGroup ? <div className="pv-subh" data-testid={`pv-ex-group-${x.group}`}>
+        {x.group === "center" ? "في المركز — جرعةُ كلّ زيارة" : "في البيت — بين الزيارات"}
+        {x.group === "home" && e.homeProgram ? <span className="pv-small pv-line" data-testid="pv-home-program" style={{ fontWeight: 400 }}>{e.homeProgram}</span> : null}
+      </div> : null;
       lastGroup = x.group;
       out.push({ key: `ex-${x.group}-${x.target}`, node: (
         <div>{head}
           <div className="pv-trow pv-ex" data-testid={`pv-ex-${x.group}-${x.target}`}>
             <span><b>{x.nameAr}</b>{x.adapted ? <span className="pv-adapted"> — تعليماتٌ معدَّلة لقيود المعاينة</span> : null}
               {x.steps.length > 0 && <span className="pv-small pv-block">{x.steps.slice(0, 3).join(" · ")}</span>}
-              {x.stopIf && <span className="pv-small pv-red pv-block">يتوقّف إذا: {x.stopIf}</span>}{flagOf(x.target)}</span>
+              {x.stopIf && <span className="pv-small pv-red pv-block">يتوقّف إذا: {x.stopIf}</span>}{(x.targets ?? [x.target]).map((t) => <span key={t}>{flagOf(t)}</span>)}</span>
             <span>{x.image ? <img src={x.image.url} alt={x.nameAr} className="pv-img" data-testid={`pv-img-${x.target}`} /> : <span className="pv-noimg" data-testid={`pv-noimg-${x.target}`}>لا صورة معتمدة</span>}</span>
-            <span className="pv-dose">{x.dose}</span>
+            <span className="pv-dose">{x.dose}{(x.needs ?? []).map((n, k) => <b key={k} className="pv-red pv-line" data-testid={`pv-need-${x.group}-${x.target}`}>{n}</b>)}</span>
             <span>{x.when}</span>
           </div>
         </div>
@@ -316,6 +325,7 @@ const PV_CSS = `
 .pv-dose { color:#065f46; font-weight:700; }
 .pv-sec { display:flex; flex-direction:column; gap:1mm; }
 .pv-dxline { font-weight:700; font-size:13px; color:#0f172a; }
+.pv-line { display:block; }
 .pv-block-red { border:2px solid #b91c1c; background:#fef2f2; color:#7f1d1d; border-radius:6px; padding:1.5mm 2.5mm; font-size:11px; }
 .pv-trow { display:grid; gap:2mm; border:1px solid #cbd5e1; border-top:none; padding:1.5mm 2mm; align-items:start; overflow-wrap:anywhere; font-size:11px; }
 .pv-thead { border-top:1px solid #cbd5e1; background:var(--pv-tint); font-weight:700; border-radius:6px 6px 0 0; }

@@ -214,6 +214,7 @@ export function doctorSummary(i: SummaryInput): SummaryPoint[] {
 //   توصياتٌ قصيرة للمريض. كلُّ رقمٍ فيها من الجدول الفعليّ (`planSchedule`) — المصدرُ نفسُه للشاشة والطباعة وملخّص التجربة.
 import { blockingScheduleIssues, deviceCountAr, deviceFrequencyAr, planSchedule, sessionsText, type PlanSchedule } from "./physio_plan_schedule";
 import { DEVICE_REQUIRED_SETTINGS } from "./physio_device_settings";
+import { DEVICE_PARAM_FIELDS, DEVICE_PARAM_LABELS } from "./physio_exercises";
 import { EXERCISE_DEVICE_CODE, SHOCKWAVE_DEVICE_CODE, isOffOnShockwaveDay } from "./physio_plans";
 import { btlModelById, unitAr } from "./btl_devices";
 
@@ -221,18 +222,26 @@ export interface ExecDeviceRow {
   deviceCode: string; target: string; nameAr: string;
   /** أيّامُ الاستخدام أو التباعد — من الجدول الفعليّ. */ frequency: string;
   /** عددُ مرّاته في الخطّة كلِّها (ومعه ما بعد الزيارات). */ count: string;
-  minutes: number | null; intensity: string | null; intensityMissing: boolean; stop: string | null;
+  minutes: number | null;
+  /** الشدّةُ وطريقةُ الضبط بأسمائها ووحداتها (بلا الدقائق ولا عدد الجلسات — لهما عمودان) — `intensity` نصُّها المجموع للنسخ والاختبار. */
+  intensityItems: IntensityItem[]; intensity: string | null;
+  /** ما يلزم ولم يُكتب: «تحتاج ضبطاً قبل التنفيذ: …» — ولا رقمَ يُفترض. */ intensityNeeds: string[]; intensityMissing: boolean; stop: string | null;
   /** بديلان يتناوبان — «أحدهما فقط» في الزيارة. */ alternates: string[];
 }
+export interface IntensityItem { key: string; labelAr: string; value: string; unit: string; ltr: boolean }
 export interface ExecImage { key: string; url: string; credit: string | null }
 export interface ExecExerciseRow {
   target: string; group: "center" | "home"; phase: number | null; nameAr: string; image: ExecImage | null; imageMissing: boolean;
-  dose: string; when: string; adapted: boolean; steps: string[]; stopIf: string | null;
+  /** جرعةُ الزيارة في المركز (مجموعاتٌ وتكرارٌ وثباتٌ وراحة) — أو جرعةُ المرّة الواحدة في البيت؛ **ولا تكرارَ يوميّاً فيها**. */ dose: string;
+  when: string; adapted: boolean; steps: string[]; stopIf: string | null;
+  /** كلُّ بنود الخطّة التي جُمعت في هذا الصفّ (المراحلُ بالجرعة والمكان والتوقّف نفسِها) — لعلامات القيود. */ targets: string[]; phases: number[];
+  /** ما يحتاج تحديداً قبل التنفيذ — لا يُملأ من عند الشيفرة. */ needs: string[];
 }
 export interface ExecSheet {
   diagnosis: { line: string | null; blockers: string[] };
   devices: ExecDeviceRow[]; noDevices: boolean;
   exercises: ExecExerciseRow[]; missingImages: number;
+  /** البرنامجُ المنزليّ للخطّة كما كُتب — مرّةً تحت عنوان «في البيت». */ homeProgram: string | null;
   tips: string[];
   schedule: PlanSchedule; sessionLines: string[];
 }
@@ -242,17 +251,85 @@ export interface ExecSheetInput {
   /** رابطُ صورة البطاقة من رمزها — `null` إن لم يكن ملفُّها في المكتبة. */ imageUrl: (key: string) => ExecImage | null;
 }
 
-/** الشدّةُ كما كُتبت: البرنامجُ أو القيمُ الاحتياطية من موديل الجهاز، أو إعداداتُ البروتوكول — ولا تُخترع. */
-function intensityOf(d: PlanSnapshot["devices"][number]): { text: string | null; missing: boolean } {
-  const bits: string[] = [];
-  if (d.btl?.program) bits.push(`البرنامج: ${d.btl.program}`);
+/** القيمةُ بلا حرفٍ عربيّ («CAP → RES» · «20–40 %» · «0.35 mJ/mm²») تُعزل باتّجاهها داخل السطر العربيّ فلا ينقلب ترتيبُها. */
+const ARABIC_LETTER = /[\u0621-\u064A]/;
+export const ltrIsolate = (t: string): string => (ARABIC_LETTER.test(t) ? t : `\u2066${t}\u2069`);
+/** مفتاحُ الموديل (BTL) بمفتاح خانة البروتوكول — لتُستبدل القيمةُ الفردية بالمرجعية لا أن تُكرَّر. */
+const BTL_KEY_ALIAS: Record<string, string> = { shocks: "impulses", energy_flux_mj_mm2: "energymj", pressure_bar: "pressurebar", frequency_hz: "frequencyhz" };
+const canon = (k: string) => BTL_KEY_ALIAS[k] ?? k.replace(/_/g, "").toLowerCase();
+/** ما له عمودُه: الدقائقُ في «دقائق»، وعددُ الجلسات وتباعدُها في «الأيام أو الفاصل». */
+const NOT_INTENSITY = new Set(["durationmin", "sessions"]);
+
+/**
+ * **الشدّةُ وطريقةُ ضبطها بأسمائها ووحداتها** (تحقّقُ المالك على النسخة المنشورة ٢٠٢٦-١٢-٠٢): كانت القيمُ تُطبع بلا أسمائها
+ * («CAP → RES · 20–40 · 10–15» — النمطُ والقدرةُ والدقائق)، وقيمةُ الموديل تُسقط إعداداتِ البروتوكول كلَّها (فبقي «عدد النبضات» وحده
+ * للموجات). صارت: خاناتُ البروتوكول المعتمدة في الخطّة باسم كلٍّ ووحدتِه، وقيمةُ الموديل الفردية تحلّ محلَّ نظيرتها وحدها، والدقائقُ
+ * وعددُ الجلسات خارجها، **والخانةُ اللازمة الغائبة «تحتاج ضبطاً قبل التنفيذ»** بقاعدة الأجهزة القائمة (`DEVICE_REQUIRED_SETTINGS`) —
+ * لا رقمَ ولا وحدةَ تُفترض، ولا قاعدةَ تتغيّر.
+ */
+export function intensityOf(d: PlanSnapshot["devices"][number]): { items: IntensityItem[]; text: string | null; needs: string[]; missing: boolean } {
+  const items: IntensityItem[] = [];
+  const put = (it: IntensityItem) => { const k = canon(it.key); const at = items.findIndex((x) => canon(x.key) === k); if (at >= 0) items[at] = it; else items.push(it); };
+  const proto = (d.protocolParams ?? {}) as Record<string, unknown>;
+  const order = (DEVICE_PARAM_FIELDS[d.deviceCode] ?? []) as string[];
+  const keys = [...order.filter((k) => k in proto), ...Object.keys(proto).filter((k) => !order.includes(k))];
+  for (const k of keys) {
+    const v = String(proto[k] ?? "").trim();
+    if (!v || NOT_INTENSITY.has(canon(k))) continue;
+    const l = (DEVICE_PARAM_LABELS as Record<string, { ar: string; unit: string }>)[k];
+    const unit = l?.unit && /[0-9]/.test(v) && !v.includes(l.unit) ? l.unit : "";
+    //  مفتاحٌ خارج القائمة لا يُطبع رمزُه الإنكليزيّ للقارئ — «إعداد» بالعربية، والقيمةُ كما كُتبت.
+    put({ key: k, labelAr: l?.ar ?? "إعداد", value: v, unit, ltr: !ARABIC_LETTER.test(v) });
+  }
   const model = d.btl ? btlModelById(d.btl.modelId) : null;
-  for (const f of d.btl?.fallback ?? []) bits.push(`${f.labelAr ?? model?.params.find((p) => p.key === f.key)?.labelAr ?? f.key} ${f.value} ${unitAr(f.unit)}`);
-  const proto = Object.entries(d.protocolParams ?? {}).filter(([, v]) => String(v ?? "").trim()).map(([, v]) => String(v).trim());
-  if (!bits.length && proto.length) bits.push(...proto.slice(0, 3));
-  if (bits.length) return { text: bits.join(" · "), missing: false };
-  const needs = (DEVICE_REQUIRED_SETTINGS[d.deviceCode] ?? []).length > 0 || (model?.params.length ?? 0) > 0;
-  return { text: null, missing: needs };
+  for (const f of d.btl?.fallback ?? []) {
+    if (NOT_INTENSITY.has(canon(f.key))) continue;
+    const v = String(f.value ?? "").trim();
+    if (!v) continue;
+    put({ key: f.key, labelAr: f.labelAr ?? model?.params.find((p) => p.key === f.key)?.labelAr
+      ?? Object.entries(DEVICE_PARAM_LABELS).find(([k]) => canon(k) === canon(f.key))?.[1].ar ?? "إعداد", value: v, unit: unitAr(f.unit) ?? "", ltr: !ARABIC_LETTER.test(`${v}${unitAr(f.unit) ?? ""}`) });
+  }
+  if (d.btl?.program) items.unshift({ key: "program", labelAr: "البرنامج", value: d.btl.program, unit: "", ltr: !ARABIC_LETTER.test(d.btl.program) });
+  //  اللازمُ بقاعدة الجهاز: الموديلُ المختار يحدّد نوعَ الموجات (شعاعيّ/مركّز)، وكلُّ قاعدةٍ تُستوفى بأيٍّ من مفاتيحها.
+  const have = new Set(items.map((x) => canon(x.key)));
+  if (model) have.add("mode");
+  const needs = (DEVICE_REQUIRED_SETTINGS[d.deviceCode] ?? []).filter((r) => !r.keys.some((k) => have.has(canon(k)))).map((r) => `تحتاج ضبطاً قبل التنفيذ: ${r.ar}`);
+  if (!items.length && !needs.length && (model?.params.length ?? 0) > 0) needs.push("تحتاج ضبطاً قبل التنفيذ: إعداداتُ الجهاز");
+  const text = items.length ? items.map((x) => `${x.labelAr}: ${x.ltr ? ltrIsolate(`${x.value}${x.unit ? ` ${x.unit}` : ""}`) : `${x.value}${x.unit ? ` ${x.unit}` : ""}`}`).join(" · ") : null;
+  return { items, text, needs, missing: needs.length > 0 };
+}
+
+/**
+ * **نصُّ الجرعة يُقسم جملاً بمكانها** (تحقّقُ المالك ٢٠٢٦-١٢-٠٢): الجملةُ التي تسمّي المركزَ أو الجلسةَ أو الزيارة للمركز
+ * («يوماً بعد يوم في المركز» · «وفي كلّ جلسة»)، والتي تسمّي البيتَ للبيت، والتي تقول **متى يُكرَّر** بلا مكان (يومياً، صباحاً، قبل
+ * النوم، في الأسبوع) تكرارٌ خارج الزيارة — لا يُنقل إلى جرعة الزيارة؛ وما بقي (عددٌ، مدّة، تدرّج) جرعةُ المرّة الواحدة أينما كانت.
+ */
+const TASHKEEL = /[\u064B-\u0652\u0670\u0640]/g;
+const CENTER_CLAUSE = /(المركز|جلس|زيار|العياد|clinic|session|visit)/i;
+const HOME_CLAUSE = /(البيت|المنزل|\bhome\b)/i;
+const FREQUENCY_CLAUSE = /(يوم|اسبوع|أسبوع|صباح|مساء|النوم|النهوض|الاستيقاظ|ساعه|ساعة|ساعات|\bdaily\b|a day|per day|\bweek|morning|evening|night|bedtime|\bhour)/i;
+export function splitDoseNote(note: string | null | undefined): { visit: string[]; center: string[]; home: string[]; frequency: string[] } {
+  const out = { visit: [] as string[], center: [] as string[], home: [] as string[], frequency: [] as string[] };
+  for (const raw of String(note ?? "").split(/[،,؛;]|\.(?![\d٠-٩])|\s+·\s+|\s+—\s+/)) {
+    const c = raw.trim().replace(/^و(?=\S)/, "").trim();
+    if (!c) continue;
+    const n = c.replace(TASHKEEL, "");
+    (HOME_CLAUSE.test(n) ? out.home : CENTER_CLAUSE.test(n) ? out.center : FREQUENCY_CLAUSE.test(n) ? out.frequency : out.visit).push(c);
+  }
+  return out;
+}
+type DoseSrc = { sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null; doseNote: string | null };
+/** جرعةُ المرّة الواحدة (المجموعاتُ والتكرارُ والثباتُ والراحة وما في الملاحظة ممّا ليس تكراراً ولا مكاناً) — وجملُ المركز والبيت
+ *  والتكرارِ بلا مكان منفصلةً. */
+export function splitDose(x: DoseSrc, card?: (DoseSrc & { perSide?: boolean }) | null): { units: string; center: string[]; home: string[]; frequency: string[] } {
+  const sets = x.sets ?? card?.sets ?? null, reps = x.reps ?? card?.reps ?? null, hold = x.holdSeconds ?? card?.holdSeconds ?? null, rest = x.restSeconds ?? card?.restSeconds ?? null;
+  const side = card?.perSide ? " لكلّ جانب" : "";
+  const note = splitDoseNote(x.doseNote ?? card?.doseNote ?? null);
+  const bits = [
+    sets && reps ? `${ar(sets)} مجموعات × ${ar(reps)} تكرار${side}` : sets ? `${ar(sets)} مجموعات` : reps ? `${ar(reps)} تكرار${side}` : null,
+    hold ? `ثبات ${ar(hold)} ثانية` : null, rest ? `راحة ${ar(rest)} ثانية` : null, ...note.visit,
+  ].filter(Boolean) as string[];
+  return { units: bits.join(" · "), center: note.center, home: note.home, frequency: note.frequency };
 }
 
 export function buildExecSheet(i: ExecSheetInput): ExecSheet {
@@ -267,29 +344,60 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
     const stop = d.deviceCode === SHOCKWAVE_DEVICE_CODE ? "لا جهازَ حراريّ ولا أمواجَ فوق صوتية في يومها"
       : hasShock && isOffOnShockwaveDay(d.deviceCode) ? "لا يُعطى يومَ الموجات الصادمة" : null;
     return { deviceCode: d.deviceCode, target: `device:${d.deviceCode}`, nameAr: d.nameAr, frequency: deviceFrequencyAr(d.deviceCode, sch, { after: false }), count,
-      minutes: d.minutes, intensity: it.text, intensityMissing: it.missing, stop,
+      minutes: d.minutes, intensityItems: it.items, intensity: it.text, intensityNeeds: it.needs, intensityMissing: it.missing, stop,
       alternates: rot && rotationNames.length > 1 ? rotationNames.filter((n) => n !== rot.nameAr) : [] };
   });
   //  التمارين: في المركز بمراحلها، ثمّ ما يصلح للبيت مرّةً واحدة — بصورة البطاقة المعتمدة أو نقصِها صراحةً.
-  const perWeek = s.sessionsPerWeek;
   const imageOf = (x: PlanSnapshot["phases"][number]["exercises"][number]): ExecImage | null => {
     for (const im of (x.card?.images ?? []) as any[]) { const k = typeof im?.key === "string" ? im.key : null; const r = k ? i.imageUrl(k) : null; if (r) return r; }
     return null;
   };
   const exRows: ExecExerciseRow[] = [];
+  const homeProgram = (s.texts.homeProgramAr ?? "").trim() || null;
   const phases = s.phases.slice().sort((a, b) => a.position - b.position);
+  const rangeOf = (ph: (typeof phases)[number]) => (ph.sessionFrom && ph.sessionTo ? [ph.sessionFrom, ph.sessionTo] as const : null);
+  //  **في المركز: جرعةُ الزيارة وحدها** (تحقّقُ المالك ٢٠٢٦-١٢-٠٢ — «مرّتان يومياً» كانت تُطبع جرعةً بجانب «في المركز ٥ مرّات في
+  //  الأسبوع»). والتكرارُ اليوميّ من البطاقة لا يُنقل إلى الزيارة: يذهب إلى صفّ البيت إن صلح التمرينُ للبيت، وإلّا «يحتاج تحديداً».
+  //  والمراحلُ التي يتطابق فيها التمرينُ جرعةً ومكاناً وتوقّفاً وتعليماتٍ تُجمع صفّاً واحداً، وما اختلف يبقى صفّاً مستقلّاً.
+  type Acc = ExecExerciseRow & { _key: string; _ranges: (readonly [number, number])[] };
+  const center: Acc[] = [];
   for (const ph of phases) {
-    const range = ph.sessionFrom && ph.sessionTo ? `الجلسات ${ph.sessionFrom}–${ph.sessionTo}` : ph.timeframe ?? `المرحلة ${ph.position}`;
     for (const x of ph.exercises) {
       const c = i.cards.get(x.exerciseId) ?? null;
       const adapted = Boolean(x.adaptedAr && x.adaptedAr.trim());
       const image = adapted ? null : imageOf(x);
-      exRows.push({ target: `exercise:${ph.position}:${x.exerciseId}`, group: "center", phase: ph.position, nameAr: x.nameAr, image,
-        imageMissing: !image, dose: doseText(x, x.card?.dose ?? null),
-        when: `المرحلة ${ph.position} · ${range} · في المركز${perWeek ? ` (${perWeek} مرّات في الأسبوع)` : ""}`, adapted,
-        steps: adapted ? lines(x.adaptedAr) : [], stopIf: snapStopIf(x.card, c?.stopIf ?? null) });
+      const d = splitDose(x, x.card?.dose ?? null);
+      const needs: string[] = [];
+      const visitDose = [d.units, ...d.center].filter(Boolean).join(" · ");
+      if (!d.units) needs.push("جرعةُ الزيارة تحتاج تحديداً قبل التنفيذ");
+      const outside = [...d.frequency, ...(c?.homeSuitable ? [] : d.home)];
+      if (outside.length && !c?.homeSuitable) needs.push(`«${outside.join("، ")}» تكرارٌ خارج الزيارة وليس جرعتَها — يحتاج تحديداً قبل التنفيذ`);
+      const stopIf = snapStopIf(x.card, c?.stopIf ?? null);
+      const steps = adapted ? lines(x.adaptedAr) : [];
+      const key = [x.exerciseId, visitDose, stopIf ?? "", steps.join("|"), image?.key ?? "", needs.join("|")].join("¦");
+      const target = `exercise:${ph.position}:${x.exerciseId}`;
+      const prev = center.find((r) => r._key === key);
+      if (prev) { prev.targets.push(target); prev.phases.push(ph.position); const r = rangeOf(ph); if (r) prev._ranges.push(r); continue; }
+      const r = rangeOf(ph);
+      center.push({ _key: key, _ranges: r ? [r] : [], target, targets: [target], group: "center", phase: ph.position, phases: [ph.position], nameAr: x.nameAr, image,
+        imageMissing: !image, dose: visitDose || "—", when: "", adapted, steps, stopIf, needs });
     }
   }
+  for (const r of center) {
+    const ph = r.phases.length > 1 ? `المراحل ${r.phases.join("، ")}` : `المرحلة ${r.phases[0]}`;
+    //  نطاقاتٌ متّصلة تُدمج («1–6» و«7–16» ⟵ «1–16»).
+    const merged: [number, number][] = [];
+    for (const [a, b] of r._ranges.slice().sort((p, q) => p[0] - q[0])) {
+      const last = merged[merged.length - 1];
+      if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b); else merged.push([a, b]);
+    }
+    const sessions = merged.length ? ` · الجلسات ${merged.map(([a, b]) => `${a}–${b}`).join("، ")}` : "";
+    r.when = `${ph}${sessions} · في كلّ زيارة`;
+    const { _key, _ranges, ...row } = r;
+    exRows.push(row);
+  }
+  //  **في البيت**: التمرينُ الصالحُ للبيت مرّةً واحدة (من آخر مرحلةٍ هو فيها)، بجرعة المرّة وتكرارِه كما كُتب في البطاقة أو الخطّة —
+  //  وبلا تكرارٍ مكتوب: البرنامجُ المنزليّ للخطّة إن كُتب، وإلّا «يحتاج تحديداً».
   const seenHome = new Set<number>();
   for (const ph of phases.slice().reverse()) {
     for (const x of ph.exercises) {
@@ -297,8 +405,15 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
       seenHome.add(x.exerciseId);
       const adapted = Boolean(x.adaptedAr && x.adaptedAr.trim());
       const image = adapted ? null : imageOf(x);
-      exRows.push({ target: `exercise:${ph.position}:${x.exerciseId}`, group: "home", phase: null, nameAr: x.nameAr, image, imageMissing: !image,
-        dose: doseText(x, x.card?.dose ?? null), when: "في البيت بين الزيارات", adapted, steps: adapted ? lines(x.adaptedAr) : [], stopIf: null });
+      const d = splitDose(x, x.card?.dose ?? null);
+      const needs: string[] = [];
+      const homeFreq = [...d.home, ...d.frequency];
+      const when = homeFreq.length ? `في البيت — ${homeFreq.join("، ")}` : homeProgram ? "في البيت — بحسب البرنامج المنزليّ أعلاه" : "في البيت";
+      if (!homeFreq.length && !homeProgram) needs.push("تكرارُ البيت يحتاج تحديداً قبل التنفيذ");
+      if (!d.units) needs.push("جرعةُ المرّة تحتاج تحديداً قبل التنفيذ");
+      const target = `exercise:${ph.position}:${x.exerciseId}`;
+      exRows.push({ target, targets: [target], group: "home", phase: null, phases: [], nameAr: x.nameAr, image, imageMissing: !image,
+        dose: d.units || "—", when, adapted, steps: adapted ? lines(x.adaptedAr) : [], stopIf: null, needs });
     }
   }
   //  ما يمنع البدء: الجدولُ وقيودُ المعاينة وما يمرّره الخادم (علامةُ خطرٍ تنتظر قراراً، سؤالٌ ينتظر جواباً).
@@ -312,7 +427,7 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
     ...lines(s.texts.stopRulesAr).slice(0, 4).map((l) => `أوقف واطلب المساعدة إذا: ${l.replace(/^(?:توقّف|أوقف)\s*(?:إذا|عند)?\s*/, "")}`),
     ...lines(s.texts.precautionsAr).slice(0, 4),
   ];
-  return { diagnosis: { line: i.diagnosisLine, blockers }, devices, noDevices: devices.length === 0, exercises: exRows,
+  return { diagnosis: { line: i.diagnosisLine, blockers }, devices, noDevices: devices.length === 0, exercises: exRows, homeProgram,
     missingImages: exRows.filter((r) => r.imageMissing).length, tips, schedule: sch,
     sessionLines: sch.templates.map((t) => `${sessionsText(t.sessions).replace(/^/, "الجلسات ")}: ${t.items.map((x) => `${x.nameAr} ${x.minutes ?? "؟"}`).join(" + ")} = ${t.minutes} دقيقة${t.over ? ` — أكثرُ من ${s.sessionMinutes}` : ""}`) };
 }
