@@ -43,7 +43,8 @@ function DashboardContent() {
   const { canViewPayments, canViewReports, canViewLivePhysioIncome } = usePermissions();
   const { t } = useTranslation();
   //  **عينُ الخصوصية** (طلبُ المالك ٢٠٢٦-١٠-١٠) — للمسؤول العام وحده: تُخفي كلَّ رقمٍ في اللوحة وأسماءَ آخر المرضى برموزٍ كما في البنوك.
-  const privacy = useDashboardPrivacy(isAdmin ? branchSession?.userId : null);
+  //  §4.df — العينُ للمسؤول ولصاحب «الوارد المباشر للعلاج الطبيعي» (طلبُ المالك لسليم ٢٠٢٦-١٢-٠٢): يُخفي الواردَ والأرقامَ كلَّها على جهازه.
+  const privacy = useDashboardPrivacy(isAdmin || canViewLivePhysioIncome ? branchSession?.userId : null);
   const hide = privacy.hidden;
   const num = (v: number) => masked(hide, v);
   const money = (v: number) => masked(hide, v.toLocaleString("en-US"), t.dashboard.currencyIQD);
@@ -169,7 +170,7 @@ function DashboardContent() {
           refuses everyone else, this keeps it off their dashboard). */}
       {isAdmin && <LiveRevenueBoard privacy={privacy} />}
       {/* §4.hw — والعلاجُ الطبيعيّ وحده لمن أشعل له المالكُ مفتاحَه (سليم). */}
-      {!isAdmin && canViewLivePhysioIncome && <LiveRevenueBoard variant="physio" />}
+      {!isAdmin && canViewLivePhysioIncome && <LiveRevenueBoard variant="physio" privacy={privacy} />}
       <div className="flex flex-col gap-4">
         <div>
           <h2 className="text-2xl md:text-3xl font-display font-bold text-slate-800">{t.dashboard.overview}</h2>
