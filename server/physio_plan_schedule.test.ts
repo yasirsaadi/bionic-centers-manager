@@ -1,6 +1,6 @@
 // §4.ia — **الجدولُ الفعليّ** (`shared/physio_plan_schedule.ts`) صرفاً بلا قاعدة: التجربتان ٢٨ و٢٩ بأرقامهما، والتناوبُ، والدوريُّ وما بعد الزيارات،
 // ويومُ الموجات، والجرعةُ الفردية داخل المرجعية (`individualSchedule`)، والنصُّ الواحد للتكرار.
-import { deviceCountAr, deviceFrequencyAr, planSchedule } from "@shared/physio_plan_schedule";
+import { adjunctMetadataIssues, deviceCountAr, deviceFrequencyAr, planSchedule } from "@shared/physio_plan_schedule";
 import { individualSchedule } from "@shared/physio_agent_gates";
 import { intensityOf, splitDose } from "@shared/physio_plan_view";
 
@@ -48,6 +48,16 @@ same("ص.٨ب العددُ مرّةً واحدة: التكرارُ بلا «وي
   [false, "4 في الخطّة — ويبقى 6 لا تتّسع لها", "10 مرّات (4 في الخطّة + 6 بعدها)", "9 زيارات"]);
 same("ص.٩ دقائقُ مجهولة ⟵ تنبيهٌ لا مانع", planSchedule({ totalSessions: 6, sessionsPerWeek: 3, sessionMinutes: 50, devices: [d("exercise", "core", null)] }).issues.map((i) => [i.code, i.kind]),
   [["device_minutes_unknown", "warning"]]);
+
+//  مراجعةُ Codex على #863: الإكمالُ بعد الزيارات للموجات الصادمة وحدها، والمساعدُ بسببٍ خاصٍّ وشرطِ إعادة نظر.
+const needle = planSchedule({ totalSessions: 12, sessionsPerWeek: 6, sessionMinutes: 50, devices: [d("exercise", "core", 30),
+  d("needle", "adjunct", 10, { everyDays: 7, times: 6, protocolEveryDays: 7, protocolTimes: 6, afterBlock: true })] });
+same("ص.١٠ **«يُكمَل بعد الزيارات» لغير الموجات لا يرفع المانع** (الإبرُ كلَّ ٧ × ٦ في ١٢ زيارة) ولا يُقترح في النصّ، والبرنامجُ لا يطول به",
+  [blocking(needle), needle.periodic[0].afterBlockAllowed, /للموجات الصادمة وحدها/.test(needle.issues[0]?.reasonAr ?? ""), needle.programDays], [["periodic_exceeds_block"], false, true, needle.blockDays]);
+same("ص.١١ `adjunctMetadataIssues`: بلا سببٍ خاصّ وبلا شرط ⟵ مانعان، والأساسيُّ والتمرينُ خارجها",
+  [adjunctMetadataIssues([{ deviceCode: "tecar", use: "adjunct", reasonAr: "للألم", reassessAr: null }, { deviceCode: "electro", use: "core", reasonAr: null },
+    { deviceCode: "megnatik", use: "adjunct", reasonAr: "تشنّجٌ عضليّ موضعيّ عند الفحص", reassessAr: "بعد 6 جلسات" }]).map((i) => i.code)],
+  [["adjunct_reason_missing", "adjunct_reassess_missing"]]);
 
 // ══ ش. الورقةُ المختصرة — تحقّقُ المالك على النسخة المنشورة (٢٠٢٦-١٢-٠٢) ══
 const dev = (deviceCode: string, protocolParams: Record<string, string>, btl: unknown = null) => ({ deviceCode, nameAr: deviceCode, use: "adjunct", minutes: 15,

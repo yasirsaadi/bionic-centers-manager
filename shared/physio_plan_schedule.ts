@@ -94,7 +94,9 @@ export function planSchedule(p: SchedulePlan): PlanSchedule {
     }
     dueAt.set(d.deviceCode, set);
     const remaining = d.times != null ? Math.max(0, d.times - set.size) : 0;
-    const allowed = d.afterBlock === true;
+    //  مراجعةُ Codex على #863: «يُكمَل بعد الزيارات» ينفّذه التنفيذُ للموجات الصادمة وحدها (`shockwaveRemaining` · `afterBlockOffDevices`) —
+    //  فلغيرها وعدٌ بزياراتٍ لا تقع: لا يرفع المانع، ويُقال ذلك.
+    const allowed = d.afterBlock === true && d.deviceCode === SHOCKWAVE_DEVICE_CODE;
     out.periodic.push({ deviceCode: d.deviceCode, nameAr: nameOf(d), everyDays: every, times: d.times, protocolEveryDays: d.protocolEveryDays ?? null,
       protocolTimes: d.protocolTimes ?? null, inBlock: Array.from(set).sort((a, b) => a - b), afterBlock: remaining, afterBlockAllowed: allowed });
     if (remaining > 0) {
@@ -103,7 +105,9 @@ export function planSchedule(p: SchedulePlan): PlanSchedule {
       else {
         issues.push({ code: "periodic_exceeds_block", kind: "blocking", target: `device:${d.deviceCode}`,
           reasonAr: `${nameOf(d)} كلَّ ${every} أيّام × ${d.times}: ${total} زيارة × ${perWeek} في الأسبوع (نحو ${lastDay + 1} يوماً) تتّسع لـ${set.size} مرّات بالتباعد نفسِه ويبقى ${remaining}`
-            + ` — حدّد: عدداً فرديّاً لا يتجاوز ${set.size}، أو «يُكمَل بعد الزيارات» (${remaining} زيارات له وحده، والبرنامجُ نحو ${end + 1} يوماً)، أو عدّل عددَ الزيارات` });
+            + (d.deviceCode === SHOCKWAVE_DEVICE_CODE
+              ? ` — حدّد: عدداً فرديّاً لا يتجاوز ${set.size}، أو «يُكمَل بعد الزيارات» (${remaining} زيارات له وحده، والبرنامجُ نحو ${end + 1} يوماً)، أو عدّل عددَ الزيارات`
+              : ` — حدّد: عدداً فرديّاً لا يتجاوز ${set.size}، أو عدّل عددَ الزيارات («يُكمَل بعد الزيارات» للموجات الصادمة وحدها في التنفيذ)`) });
       }
     }
   }
@@ -182,3 +186,23 @@ export function templateLinesAr(sch: PlanSchedule): string[] {
 }
 export const blockingScheduleIssues = (sch: PlanSchedule) => sch.issues.filter((i) => i.kind === "blocking");
 export { ar as scheduleNum };
+
+/**
+ * **ما يلزم الجهازَ المساعد لهذا المريض** (طلبُ المالك: «لا تملأ الخطّة بالأجهزة المساعدة لمجرّد أنّها متاحة»): سببٌ خاصٌّ به وشرطٌ يُعاد
+ * عنده النظر. مانعٌ في جولات الكاتب **وعند اعتماد الاقتراح** (مراجعةُ Codex على #863 — كان يُكتب «يمنع الاعتماد» ولا يمنعه).
+ */
+export const ADJUNCT_REASON_MIN = 12;
+export function adjunctMetadataIssues(devices: readonly { deviceCode: string; use: string; reasonAr?: string | null; reassessAr?: string | null; nameAr?: string | null }[]): ScheduleIssue[] {
+  const out: ScheduleIssue[] = [];
+  for (const d of devices) {
+    if (d.use !== "adjunct" || d.deviceCode === "exercise") continue;
+    const name = d.nameAr || d.deviceCode;
+    if ((d.reasonAr ?? "").trim().length < ADJUNCT_REASON_MIN) {
+      out.push({ code: "adjunct_reason_missing", kind: "blocking", target: `device:${d.deviceCode}`, reasonAr: `${name}: جهازٌ مساعد بلا سببٍ خاصٍّ بهذا المريض — اكتبه أو أزل الجهاز` });
+    }
+    if (!(d.reassessAr ?? "").trim()) {
+      out.push({ code: "adjunct_reassess_missing", kind: "blocking", target: `device:${d.deviceCode}`, reasonAr: `${name}: متى يُعاد النظرُ فيه — اكتبه أو أزل الجهاز` });
+    }
+  }
+  return out;
+}
