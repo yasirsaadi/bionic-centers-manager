@@ -2160,6 +2160,26 @@ async function state(pid: number) {
       const lpSt = (await rs.physioSessionStateTx((await import("./db")).db as any, lp, lpCase)).state.find((x: any) => x.treatmentType === "روبوت");
       check(lpSt?.freeKnown === 3, "عع٩و. **والاسترجاعُ يعرف الهديةَ اللاحقة كاملةً**: ٣ (كانت ٣ − ٢ = ١)", JSON.stringify(lpSt));
 
+      //  **وتصحيحُ تاريخ الهدية عبر استرجاعٍ يحرّك الخطّة** (مراجعةُ Codex على #841): هديةٌ قبل الاسترجاع ألغاها (الخطّةُ ١٠)، ثمّ صُحّح
+      //  تاريخُها إلى ما بعده ⟵ لم يعد الإلغاءُ يأكلها، فالخطّةُ ١٤ كما يقرؤها الاسترجاع؛ وإعادتُه قبله ⟵ ١٠ ثانيةً.
+      const dp2 = await mk("هدية-يعبر-تاريخها-استرجاعاً", false);
+      await http("POST", `/api/patients/${dp2}/price-physio`, S,
+        { entries: [{ treatmentType: "روبوت", sessionCount: 10 }, { treatmentType: "روبوت", sessionCount: 4, isFree: true }] });
+      const dp2Case = (await q(`SELECT id FROM patient_cases WHERE patient_id=$1 AND case_type='physiotherapy'`, [dp2])).rows[0].id;
+      const dp2Gift = (await q(`SELECT id FROM payments WHERE patient_id=$1 AND is_free_sessions`, [dp2])).rows[0].id;
+      await q(`UPDATE payments SET date = now() - interval '5 day' WHERE id=$1`, [dp2Gift]);
+      await q(`INSERT INTO patient_refund_requests (patient_id, case_id, case_type, branch_id, amount, reason, detail, status, sessions_returned, decided_at)
+               VALUES ($1,$2,'physiotherapy',$3,$4,'stopped_treatment','تجربة','approved',$5::jsonb, now() - interval '3 day')`,
+        [dp2, dp2Case, BR, 0, JSON.stringify([{ treatmentType: "روبوت", sessionCount: 4, giftCut: 4 }])]);
+      await q(`UPDATE patients SET physio_plan = '[{"treatmentType":"روبوت","sessionCount":10}]'::jsonb WHERE id=$1`, [dp2]);
+      const ymd = (d: number) => new Date(Date.now() + 3 * 3600_000 - d * 86400_000).toISOString().slice(0, 10);
+      const mv1 = await http("PATCH", `/api/payments/${dp2Gift}`, S, { customDate: ymd(0), reason: "تصحيح التاريخ" });
+      const dpA = await state(dp2);
+      const mv2 = await http("PATCH", `/api/payments/${dp2Gift}`, S, { customDate: ymd(6), reason: "تصحيح التاريخ" });
+      const dpB = await state(dp2);
+      check(mv1.status < 300 && mv2.status < 300 && dpA.sessions === 14 && dpB.sessions === 10,
+        "عع٩ز. **تاريخُ الهدية يعبر الاسترجاع**: بعده ⟵ ١٤، وقبله ثانيةً ⟵ ١٠ (كانت تبقى ١٠ في الحالين)", `${mv1.status} ${mv2.status} ${JSON.stringify([dpA, dpB, mv1.body])}`);
+
       //  **الاسترجاعُ يعرف الهدية باسمها** — فيُلغيها ولا يُرجع مالَها.
       const caseOf = async (pid: number) => (await q(`SELECT id FROM patient_cases WHERE patient_id=$1 AND case_type='physiotherapy'`, [pid])).rows[0].id;
       const st = await rs.physioSessionStateTx((await import("./db")).db as any, np, await caseOf(np));
