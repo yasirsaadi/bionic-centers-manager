@@ -649,6 +649,23 @@ async function main() {
       { deviceCode: "tecar", use: "adjunct", minutes: 15, everyDays: null, times: null }, { deviceCode: "megnatik", use: "adjunct", minutes: 15, everyDays: null, times: null }] });
     same("ك.٧ **«يُكمَل بعد الزيارات» قرارٌ صريح يُقبل**: ٤ في الخطّة ثمّ ٦ زياراتٍ وحدها، والبرنامجُ نحو ٤٦ يوماً، بلا مانع",
       [sch.periodic[0].inBlock.length, sch.periodic[0].afterBlock, sch.programDays, sch.issues.filter((i) => i.kind === "blocking").length], [4, 6, 46, 0]);
+    //  مراجعةُ Codex على #863: (١) مساعدٌ بلا شرط إعادة نظر يمنع الاعتمادَ فعلاً (لا تنبيهاً)، والتصحيحُ بكتابته يُقبل؛
+    //  (٢) «يُكمَل بعد الزيارات» لغير الموجات الصادمة يُردّ في التصحيح (التنفيذُ لا ينفّذه لغيرها).
+    const K10 = planK([devLine("exercise", "core", 35), devLine("tecar", "adjunct", 15, { reassess_ar: null })], { sessions_per_week: 6 });
+    const p10 = await patient("ماجد سالم");
+    await sign(p10, "ألم أسفل الظهر المزمن غير النوعي", plain());
+    resetModel(); for (let k = 0; k < 3; k++) queues.writer.push(msg([tu("submit_plan", K10)])); queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const pl10 = await planOfJob(Number((await jobsOf(p10))[0].id));
+    const ap10 = await approve(Number(pl10.id));
+    const ab10 = await fix(Number(pl10.id), { deviceSchedule: [{ deviceCode: "tecar", afterBlock: true }] });
+    const fx10 = await fix(Number(pl10.id), { deviceSchedule: [{ deviceCode: "tecar", reassessAr: "يُعاد النظر بعد 6 جلسات: إن لم يخفّ التشنّج يُوقف" }] });
+    let ap10b = await approve(Number(pl10.id));
+    if (ap10b.json?.code === "proposal_changed") ap10b = await approve(Number(pl10.id));
+    const v10 = (await q(`SELECT snapshot FROM physio_plan_versions WHERE plan_id = $1 AND version = 1`, [pl10.id]))[0]?.snapshot;
+    same("ك.١٠ **المساعدُ بلا شرط إعادة نظر يمنع الاعتماد** (٤٠٩ `adjunct_reassess_missing`) و«يُكمَل بعد الزيارات» للتيكار يُردّ ٤٠٠، وكتابةُ الشرط في التصحيح تُقبل والنسخةُ ١ تحمله",
+      [ap10.status, (ap10.json?.blocking ?? []).map((b: any) => b.code), ab10.status, fx10.status, ap10b.status, v10?.devices?.find((d: any) => d.deviceCode === "tecar")?.reassessAr],
+      [409, ["adjunct_reassess_missing"], 400, 200, 200, "يُعاد النظر بعد 6 جلسات: إن لم يخفّ التشنّج يُوقف"]);
     //  عرضُ التجربة (المسؤولُ وحده) يقرأ الجدولَ نفسَه: الأجهزةُ في ورقته كما في «الخطّة كاملة» للاقتراح نفسِه، وغيرُ قابلٍ للتنفيذ.
     const srcJ = (await q(`SELECT * FROM physio_agent_jobs WHERE id = $1`, [jK.id]))[0];
     const evalRow = (await q(`INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, kind, trigger, exam_fingerprint, status, finished_at, started_at, result)

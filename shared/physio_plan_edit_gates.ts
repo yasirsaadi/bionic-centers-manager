@@ -11,7 +11,7 @@ import { BTL_TO_PROTOCOL_KEY, individualSchedule, examConfirmIssues, protocolNum
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_agent";
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText } from "./physio_agent_gates";
-import { planSchedule } from "./physio_plan_schedule";
+import { adjunctMetadataIssues, planSchedule } from "./physio_plan_schedule";
 import { canonicalJson, clone, editFromSnapshot, type PlanEdit, type PlanSnapshot, type SnapForbidden } from "./physio_plan_versions";
 import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, type ConstraintCardTexts, type ExamConstraint } from "./physio_constraint_gate";
 
@@ -325,6 +325,9 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   // ── EG17 — §4.ia: **الجدولُ الفعليّ** (التناوبُ والدوريُّ ويومُ الموجات): زمنُ الزيارة لا يتجاوز مدّةَ الجلسة، والدوريُّ يتّسع للزيارات أو يُكتب
   //    «يُكمَل بعدها»، والجرعةُ الفردية لا تتجاوز المرجعية — مانعٌ في كلّ سياسة، كقيود المعاينة.
   for (const i of planSchedule(fixed).issues) (i.kind === "blocking" ? always : warn)(i.code, i.target, i.reasonAr);
+  //  ولاعتماد الاقتراح: الجهازُ المساعد بسببٍ خاصٍّ بالمريض وشرطِ إعادة نظر (مراجعةُ Codex على #863) — والتصحيحُ قبل الاعتماد
+  //  (`deviceSchedule` بالسبب والشرط، أو إزالةُ الجهاز). لا يُطبَّق على تعديل نسخةٍ معتمَدة قديمة لم يكن فيها الحقلان.
+  if (policy === "approval") for (const i of adjunctMetadataIssues(fixed.devices)) always(i.code, i.target, i.reasonAr);
   //  نصُّ المعاملات يتغيّر مع قيمٍ تحذفها البوّابة — والمرشَّحُ الأصليّ في التعديل المباشر يبقى كما كُتب (لا تصحيحَ بصمت).
 
   // ── EG13c — المقاييس ──

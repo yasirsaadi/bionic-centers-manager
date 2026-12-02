@@ -56,8 +56,8 @@ HARD RULES
    session (exercise line + the adjunct whose turn it is + any periodic line due; heat and ultrasound are skipped on a shockwave day) must not
    exceed session_minutes — the code rejects the plan otherwise. Periodic lines: every_days is the protocol's interval (never shorter); times may
    be lower than the protocol's for this patient. If the protocol's times do not fit in total_sessions at sessions_per_week, either set a lower
-   times that fits, or set continues_after_block = true (the remaining applications become stand-alone visits after the last session — centre
-   rule), or change the number of sessions; the code rejects an unfitted schedule. Exercise and education are the core of the plan: add an
+   times that fits, or set continues_after_block = true (shockwaves only: the remaining applications become stand-alone visits after the last session — centre
+   rule; other periodic devices must fit the visits), or change the number of sessions; the code rejects an unfitted schedule. Exercise and education are the core of the plan: add an
    adjunct only for a reason specific to THIS patient (reason_ar) and say in reassess_ar when it is reviewed or stopped (e.g. "يُعاد النظر بعد
    6 جلسات إن لم ينقص الألم نقطتين"); do not add adjuncts just because the protocol allows them. Explain the visit count and weekly frequency
    for this patient in dose.why_en.

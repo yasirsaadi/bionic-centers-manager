@@ -606,7 +606,16 @@ export async function correctProposalConstraints(planId: number, body: any, acto
       if ("times" in sd) { const t = int(sd.times, 1, 100); if (t === undefined) return refused(400, "correction_invalid", "عددُ المرّات رقمٌ صحيح"); d.times = t; }
       if ("afterBlock" in sd) {
         if (sd.afterBlock !== null && typeof sd.afterBlock !== "boolean") return refused(400, "correction_invalid", "«يُكمَل بعد الزيارات» نعم أو لا");
+        //  مراجعةُ Codex على #863: الإكمالُ بعد الزيارات ينفّذه التنفيذُ للموجات الصادمة وحدها.
+        if (sd.afterBlock && d.deviceCode !== "shockwaves") return refused(400, "correction_invalid", "«يُكمَل بعد الزيارات» للموجات الصادمة وحدها — لغيرها عددٌ يتّسع للزيارات");
         if (sd.afterBlock) d.afterBlock = true; else delete d.afterBlock;
+      }
+      //  سببُ الجهاز المساعد لهذا المريض وشرطُ إعادة النظر — يكتبهما المعتمِدُ إن غابا عن الاقتراح (أو يزيل الجهاز).
+      for (const k of ["reasonAr", "reassessAr"] as const) {
+        if (!(k in sd)) continue;
+        const t = typeof sd[k] === "string" ? String(sd[k]).trim().slice(0, 500) : null;
+        if (!t) return refused(400, "correction_invalid", k === "reasonAr" ? "سببُ الجهاز نصٌّ" : "شرطُ إعادة النظر نصٌّ");
+        (d as any)[k] = t;
       }
     }
     for (const pt of phaseTextsIn) {
