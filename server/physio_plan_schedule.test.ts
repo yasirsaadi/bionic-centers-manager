@@ -1,7 +1,8 @@
 // §4.ia — **الجدولُ الفعليّ** (`shared/physio_plan_schedule.ts`) صرفاً بلا قاعدة: التجربتان ٢٨ و٢٩ بأرقامهما، والتناوبُ، والدوريُّ وما بعد الزيارات،
 // ويومُ الموجات، والجرعةُ الفردية داخل المرجعية (`individualSchedule`)، والنصُّ الواحد للتكرار.
 import { adjunctMetadataIssues, deviceCountAr, deviceFrequencyAr, planSchedule } from "@shared/physio_plan_schedule";
-import { sessionAdjuncts } from "@shared/physio_plans";
+import { defaultOffTurn, sessionAdjuncts } from "@shared/physio_plans";
+import { readFileSync } from "fs";
 import { individualSchedule } from "@shared/physio_agent_gates";
 import { intensityOf, splitDose } from "@shared/physio_plan_view";
 
@@ -142,6 +143,16 @@ for (let s = 1; s <= 20; s++) {
 const out7 = sessionAdjuncts(exLines, 6).outOfRange;
 same("ن.٦ **التنفيذُ والورقةُ من القاعدة نفسِها** زيارةً زيارة (٢٠ من ٢٠)، والتيكارُ في الزيارة ٧ خارج نطاقه بملاحظةٍ تقوله",
   [mism, out7.map((o) => o.deviceId), plainText(out7.find((o) => o.deviceId === 2)?.note ?? "")], [[], [2], "خارج نطاق استعماله في الخطّة (الزيارات 1–6)"]);
+
+//  مراجعةُ Codex على #869: (١) الدوريُّ الذي حان خارجَ نطاقه لا يُعلَّم «نُفّذ» افتراضاً؛ (٢) عبورُ حدّ النطاق بجلسةٍ سجّلها زميل يعيد العلامات.
+const off = (o: Partial<Parameters<typeof defaultOffTurn>[0]>) => defaultOffTurn({ outOfRange: false, scheduled: false, due: false, afterBlock: false, adjunct: false, isTurn: false, ...o });
+same("ن.٧ **خارجَ النطاق «ليس دورَه» ولو حان الدوريّ**، وداخلَه الدوريُّ بموعده والمساعدُ بدوره والأساسيُّ «نُفّذ» كما كان",
+  [off({ outOfRange: true, scheduled: true, due: true }), off({ scheduled: true, due: true }), off({ scheduled: true, due: false }), off({ adjunct: true, isTurn: true }),
+    off({ adjunct: true }), off({}), off({ afterBlock: true }), off({ outOfRange: true })],
+  [true, false, true, false, true, false, true, true]);
+const execSrc = readFileSync(new URL("../client/src/components/physio/ExecuteSession.tsx", import.meta.url), "utf8");
+same("ن.٨ **وشاشةُ التنفيذ تعيد العلاماتِ حين يعبر عددُ الجلسات حدَّ نطاق جهاز** (النطاقُ في مفاتيح الحساب) وتأخذ القاعدةَ من المصدر المشترك",
+  [/outOfRangeFor\(q\.data\)\.keys\(\)/.test(execSrc), /defaultOffTurn\(\{ outOfRange: out\.has/.test(execSrc)], [true, true]);
 
 console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);
 process.exit(failures ? 1 : 0);

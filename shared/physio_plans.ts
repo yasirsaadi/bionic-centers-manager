@@ -446,6 +446,15 @@ export function sessionAdjuncts(
   const turnDeviceId = adjunctTurn(adj, sessionsSoFar);
   return { turnDeviceId, offTurnDeviceIds: [...adj.filter((d) => d !== turnDeviceId), ...outOfRange.map((x) => x.deviceId)], outOfRange };
 }
+/**
+ * **العلامةُ الافتراضية لبند الجلسة: «ليس دورَه»؟** — خارجَ نطاق الاستعمال دائماً (ولو حان موعدُ الدوريّ — مراجعةُ Codex على #869)،
+ * ثمّ الدوريُّ بموعده، ثمّ زياراتُ ما بعد الخطّة، ثمّ المساعدُ الذي ليس دورَه. والمعالجُ يعلّم ما شاء بعدها كما كان.
+ */
+export function defaultOffTurn(x: { outOfRange: boolean; scheduled: boolean; due: boolean; afterBlock: boolean; adjunct: boolean; isTurn: boolean }): boolean {
+  if (x.outOfRange) return true;
+  if (x.scheduled) return !x.due;
+  return x.afterBlock || (x.adjunct && !x.isTurn);
+}
 /** ملاحظةُ الجهاز خارج نطاق استعماله — تُكتب مع الجلسة بدل «سبب عدم التنفيذ». */
 export const deviceRangeOffNote = (from: number | null, to: number | null) =>
   `خارج نطاق استعماله في الخطّة (الزيارات ${to == null ? `من ${from ?? 1} إلى آخر الخطّة` : `\u2066${from ?? 1}–${to}\u2069`})`;
