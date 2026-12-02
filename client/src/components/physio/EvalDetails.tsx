@@ -8,7 +8,7 @@ export const evalPrintHref = (jobId: number) => `/physio-plan/print?eval=${jobId
 
 export interface EvalMeta {
   jobId: number; fastPath: boolean; outcome: string; status: string; createdAt: string; finishedAt: string | null; costUsd: number | null;
-  examChangedSince: boolean; markAr: string;
+  examChangedSince: boolean; markAr: string; executable?: false; scheduleIssues?: { code: string; kind: string; target: string; reasonAr: string }[];
   timing: { totalMs: number | null; queueMs: number | null; processingMs: number | null; segments: { stage: string; stageAr: string; ms: number }[]; noteAr: string };
   turns: { role: string; roleAr: string; turn: number; toolsAr: string[]; stop: string | null }[]; turnsNoteAr: string;
   dose: {
@@ -19,7 +19,7 @@ export interface EvalMeta {
     sourceAr: { totalSessions: string; sessionsPerWeek: string; sessionMinutes: string };
   };
   devices: { code: string; nameAr: string; use: string; useAr: string; protocolUseAr: string | null; evidenceAr: string | null; minutes: number | null;
-    everyDays: number | null; times: number | null; reasonAr: string | null; reasonEn: string | null; gateNotesAr: string[] }[];
+    everyDays: number | null; times: number | null; reasonAr: string | null; reasonEn: string | null; gateNotesAr: string[]; frequencyAr?: string; countAr?: string; reassessAr?: string | null }[];
   omittedDevices: { code: string; nameAr: string; protocolUseAr: string; evidenceAr: string | null; reasonAr: string | null; byAr: string }[];
   rationaleAr: string | null; rationaleEn: string | null; assumptions: string[];
   gateLog: { code: string; kind: string; target: string | null; reasonAr: string }[];
@@ -41,6 +41,11 @@ export function EvalDetails({ meta: m }: { meta: EvalMeta }) {
         مقترحُ التجربة رقم <b dir="ltr">{m.jobId}</b>{m.fastPath ? " — المسارُ السريع" : " — المسارُ الكامل"} كما حُفظ لحظةَ انتهائها. للقراءة وحدها:
         لا ينشئ خطّةً ولا نسخةً ولا اعتماداً ولا تنبيهاً.
       </p>
+      <div className="rounded border border-red-300 bg-red-50 text-red-900 p-2 space-y-0.5" data-testid="eval-not-executable">
+        <b>غيرُ قابلٍ للتنفيذ</b> — مقترحُ تجربة محفوظٌ كما صدر.
+        {(m.scheduleIssues ?? []).filter((x) => x.kind === "blocking").length > 0 && <div>ولو كان خطّةً لمنع اعتمادَه:</div>}
+        {(m.scheduleIssues ?? []).filter((x) => x.kind === "blocking").map((x, i) => <div key={i} data-testid={`eval-issue-${x.code}`}>• {x.reasonAr}</div>)}
+      </div>
       {m.examChangedSince && <p className="m-0 text-amber-800" data-testid="eval-exam-changed">تغيّرت المعاينةُ بعد هذه التجربة — الخلاصةُ تقرأ المعاينةَ كما هي الآن.</p>}
 
       <section className="space-y-1" data-testid="eval-timing">
@@ -89,7 +94,9 @@ export function EvalDetails({ meta: m }: { meta: EvalMeta }) {
           {m.devices.map((x) => (
             <li key={x.code} className="rounded border border-slate-200 p-1.5" data-testid={`eval-device-${x.code}`}>
               <div><b>{x.nameAr}</b> — {x.useAr}{x.protocolUseAr ? ` (البروتوكول: ${x.protocolUseAr}${x.evidenceAr ? ` · الدليل: ${x.evidenceAr}` : ""})` : " (ليس في البروتوكول)"}
-                {x.minutes ? ` · ${x.minutes} دقيقة` : ""}{x.everyDays ? ` · كلَّ ${x.everyDays} أيّام${x.times ? ` × ${x.times}` : ""}` : ""}</div>
+                {x.minutes ? ` · ${x.minutes} دقيقة` : ""}</div>
+              <div>التكرار: {x.frequencyAr ?? (x.everyDays ? `كلَّ ${x.everyDays} أيّام${x.times ? ` × ${x.times}` : ""}` : "—")}{x.countAr ? ` — العدد: ${x.countAr}` : ""}</div>
+              {x.reassessAr && <div>يُعاد النظر فيه: {x.reassessAr}</div>}
               <div>السبب: {x.reasonAr || (x.reasonEn ? "" : "لم يكتب النموذج سبباً")}</div>
               <En text={x.reasonEn && !x.reasonAr ? x.reasonEn : null} />
               {x.gateNotesAr.length > 0 && <div className="text-slate-600">البوّابة: {x.gateNotesAr.join("؛ ")}</div>}

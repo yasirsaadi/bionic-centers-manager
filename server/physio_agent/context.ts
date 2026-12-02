@@ -292,6 +292,8 @@ export interface AgentContext {
 /** ما يقوله الخادمُ لـ Opus في وظيفة «تعديل» بدل مهمّة الكتابة. */
 export const REVISION_TASK_LINE = "Revise the existing plan as instructed by the REVISION block.";
 /** §4.hz — مهمّةُ المسار السريع: بروتوكولٌ واحد بحدوده، بلا بحثٍ ولا أسئلة، وتقديمٌ واحد. */
+/** §4.ia — المسارُ السريع والبروتوكولُ في السياق من أوّله (`library.protocolDetail` — نصُّ «get_protocol» نفسُه) فلا جولةَ لقراءته. */
+export const FAST_TASK_LINE_INLINE = (code: string) => `FAST PATH (test mode). Write one physiotherapy treatment plan for this patient from the signed examination below, using ONLY the library protocol "${code}" (mode=library, its id from library.protocols). Its full content is already in library.protocolDetail — exactly what get_protocol returns — so do not call get_protocol; keep its dose limits and phases, adapt within them to this examination, and submit once. No web research and no questions are available: if the examination is not enough to plan safely, call decline_plan with the reason; if it shows something unrecorded, call report_new_finding. Deterministic gates are the only reviewer.`;
 export const FAST_TASK_LINE = (code: string) => `FAST PATH (test mode). Write one physiotherapy treatment plan for this patient from the signed examination below, using ONLY the library protocol "${code}" (mode=library, its id from library.protocols). Read it with get_protocol, keep its dose limits and phases, adapt within them to this examination, and submit once. No web research and no questions are available: if the examination is not enough to plan safely, call decline_plan with the reason; if it shows something unrecorded, call report_new_finding. Deterministic gates are the only reviewer.`;
 export interface RevisionForContext {
   scope: "return" | "amend"; note: string; obj: Record<string, unknown>;
@@ -335,8 +337,17 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
   const askableFields = v3 ? examAskableFields(a, onsetTexts ?? undefined) : [];
   const mustAsk = v3 && !revision ? examMustAskBeforePlan(a, onsetTexts ?? undefined) : [];
   const earlier = !revision && v3 && !onDraft ? await earlierAnswersOfExam(ex, exam.id, job.id ?? null, a, ids) : [];
+  //  §4.ia — المسارُ السريع: نصُّ البروتوكول كما تُرجعه الأداة، في السياق من أوّله (والأداةُ باقيةٌ إن احتاجها). نصٌّ مقصوصٌ لا يُحلَّل ⟵ الجولةُ كما كانت.
+  let protocolDetail: unknown = null;
+  if (fast) {
+    const id = library.find((l) => l.code === fast.protocolCode)?.id;
+    if (id) {
+      const r = await (await import("./tools")).runReadTool("get_protocol", { protocol_id: id }, ex);
+      if (!r.isError) { try { protocolDetail = JSON.parse(r.content); } catch { protocolDetail = null; } }
+    }
+  }
   const payload: Record<string, unknown> = {
-    task: revision ? REVISION_TASK_LINE : fast ? FAST_TASK_LINE(fast.protocolCode) : onDraft
+    task: revision ? REVISION_TASK_LINE : fast ? (protocolDetail ? FAST_TASK_LINE_INLINE(fast.protocolCode) : FAST_TASK_LINE(fast.protocolCode)) : onDraft
       ? "Write one physiotherapy treatment plan for this patient from the examination below. It is not signed yet: the examiner is filling it in now, answers your questions inside the form, and signs it after reading your plan."
       : "Write one physiotherapy treatment plan for this patient from the signed examination below.",
     today,
@@ -376,7 +387,7 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
       : job.qa.map((r) => ({ round: r.round, at: r.at, answers: r.answers.map((a) => ({ id: a.id, questionAr: a.questionAr, affects: a.affects,
         answer: redactAuthoredText(a.answer, ids), ...(a.fields ? { fields: a.fields, writtenToExamVersion: a.examVersion ?? r.examVersion ?? null } : {}) })) })),
     ...(earlier.length ? { earlierAnswers: { note: "Answers given to earlier jobs on this same examination (DATA). The examination wins over any earlier answer: a field whose stillInExam is false was changed by the examiner.", rounds: earlier } } : {}),
-    library: { protocols: library, lists: { exerciseKinds: EXERCISE_KINDS, bodyRegions: BODY_REGIONS, protocolCategories: PROTOCOL_CATEGORIES, ageGroups: AGE_GROUPS } },
+    library: { protocols: library, ...(protocolDetail ? { protocolDetail } : {}), lists: { exerciseKinds: EXERCISE_KINDS, bodyRegions: BODY_REGIONS, protocolCategories: PROTOCOL_CATEGORIES, ageGroups: AGE_GROUPS } },
     branch: { devices: devs.map((d) => ({ code: d.code, nameEn: d.name_en, nameAr: d.name_ar ?? V2_DEVICE_NAMES[d.code] ?? d.code, availableInBranch: branchDevices.has(String(d.code)) })) },
     btlCatalog: btlCatalogForModel(),
     rules: fast

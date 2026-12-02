@@ -26,6 +26,8 @@ export interface SnapDevice {
   use: "core" | "adjunct"; minutes: number | null; everyDays: number | null; times: number | null;
   parameters: string | null; parametersEn: string | null; note: string | null; noteEn: string | null;
   evidence: string | null; reasonAr: string; reasonEn: string; btl: BtlLine | null; protocolParams: Record<string, string>;
+  /** §4.ia — الجرعةُ المرجعية في البروتوكول؛ والفرديةُ المنفَّذة `everyDays`/`times`. وقرارُ «يُكمَل بعد الزيارات» وشرطُ إعادة النظر. غائبةٌ في النسخ الأقدم. */
+  protocolEveryDays?: number | null; protocolTimes?: number | null; afterBlock?: boolean | null; reassessAr?: string | null;
 }
 export interface SnapExercise {
   exerciseId: number; nameAr: string; nameEn: string;
@@ -148,6 +150,7 @@ export const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 export interface PlanEditDevice {
   deviceCode: string; use: "core" | "adjunct"; minutes: number | null; everyDays: number | null; times: number | null; noteAr: string | null;
   btlModelId: string | null; program: string | null; fallback: { key: string; value: number; source: string }[];
+  /** §4.ia — اختياريّ: «يُكمَل بعد الزيارات» للجهاز الدوريّ (غيابُ المفتاح يُبقي ما في الأساس). */ afterBlock?: boolean | null;
 }
 export interface PlanEditExercise { exerciseId: number; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null; doseNote: string | null;
   /** اختياريّ: التعليماتُ المعدَّلة لقيدٍ في المعاينة (`null` يمحوها، وغيابُ المفتاح يُبقي ما في الأساس). */ adaptedAr?: string | null }
@@ -169,7 +172,7 @@ export interface PlanEdit {
 }
 
 const EDIT_KEYS = ["totalSessions", "sessionsPerWeek", "sessionMinutes", "startingPhase", "devices", "phases", "exerciseReasons", "texts", "measures", "keepSourceUrls", "addSources"];
-const DEVICE_KEYS = ["deviceCode", "use", "minutes", "everyDays", "times", "noteAr", "btlModelId", "program", "fallback"];
+const DEVICE_KEYS = ["deviceCode", "use", "minutes", "everyDays", "times", "noteAr", "btlModelId", "program", "fallback", "afterBlock"];
 const FALLBACK_KEYS = ["key", "value", "source"];
 const PHASE_KEYS = ["position", "nameAr", "sessionFrom", "sessionTo", "goals", "progressCriteria", "education", "notes", "exercises"];
 const EXERCISE_KEYS = ["exerciseId", "sets", "reps", "holdSeconds", "restSeconds", "doseNote"];
@@ -185,7 +188,8 @@ export function parsePlanEdit(raw: unknown): { ok: true; value: PlanEdit } | { o
   const keysOk = (o: Record<string, unknown>, allowed: string[], where: string): string | null => {
     const extra = Object.keys(o).filter((k) => !allowed.includes(k));
     if (extra.length) return `مفتاحٌ غيرُ معروف في ${where}: ${extra.join("، ")}`;
-    const missing = allowed.filter((k) => !(k in o));
+    //  §4.ia — `afterBlock` اختياريّ (جسمُ تعديلٍ قبله بلا المفتاح يبقى صالحاً).
+    const missing = allowed.filter((k) => !(k in o) && k !== "afterBlock");
     if (missing.length) return `مفتاحٌ ناقص في ${where}: ${missing.join("، ")}`;
     return null;
   };
@@ -221,7 +225,8 @@ export function parsePlanEdit(raw: unknown): { ok: true; value: PlanEdit } | { o
       }
       fallback.push({ key: f.key.trim().slice(0, 60), value: f.value, source: f.source.trim().slice(0, 1000) });
     }
-    devices.push({ deviceCode: code, use: d.use, minutes, everyDays, times, noteAr, btlModelId, program, fallback });
+    if ("afterBlock" in d && d.afterBlock !== null && typeof d.afterBlock !== "boolean") return bad(`«يُكمَل بعد الزيارات» للجهاز ${code} نعم أو لا`);
+    devices.push({ deviceCode: code, use: d.use, minutes, everyDays, times, noteAr, btlModelId, program, fallback, ...("afterBlock" in d ? { afterBlock: (d.afterBlock as boolean | null) ?? null } : {}) });
   }
   if (!Array.isArray(raw.phases) || raw.phases.length > 20) return bad("المراحلُ غيرُ صالحة");
   const phases: PlanEditPhase[] = [];
@@ -298,7 +303,8 @@ export function editFromSnapshot(s: PlanSnapshot): PlanEdit {
   return {
     totalSessions: s.totalSessions, sessionsPerWeek: s.sessionsPerWeek, sessionMinutes: s.sessionMinutes, startingPhase: s.startingPhase,
     devices: s.devices.map((d) => ({ deviceCode: d.deviceCode, use: d.use, minutes: d.minutes, everyDays: d.everyDays, times: d.times, noteAr: d.note,
-      btlModelId: d.btl?.modelId ?? null, program: d.btl?.program ?? null, fallback: (d.btl?.fallback ?? []).map((f) => ({ key: f.key, value: f.value, source: f.source })) })),
+      btlModelId: d.btl?.modelId ?? null, program: d.btl?.program ?? null, fallback: (d.btl?.fallback ?? []).map((f) => ({ key: f.key, value: f.value, source: f.source })),
+      ...(d.afterBlock != null ? { afterBlock: d.afterBlock } : {}) })),
     phases: s.phases.map((p) => ({ position: p.position, nameAr: p.nameAr, sessionFrom: p.sessionFrom, sessionTo: p.sessionTo, goals: p.goals,
       progressCriteria: p.progressCriteria, education: p.education, notes: p.notes,
       exercises: p.exercises.map((x) => ({ exerciseId: x.exerciseId, sets: x.sets, reps: x.reps, holdSeconds: x.holdSeconds, restSeconds: x.restSeconds, doseNote: x.doseNote })) })),
@@ -360,6 +366,7 @@ export function applyPlanEdit(base: PlanSnapshot, e: PlanEdit, x: SnapLookups): 
       note: b ? storedOr(b.note, d.noteAr) : d.noteAr, noteEn: b && sameStored(b.note, d.noteAr) ? b.noteEn : null,
       evidence: proto?.evidence ?? b?.evidence ?? null, reasonAr: b?.reasonAr ?? "أضافه المعتمِد", reasonEn: b?.reasonEn ?? "",
       btl: keepBtl ? b!.btl : btl, protocolParams: proto?.params ?? b?.protocolParams ?? {},
+      ...withScheduleExtras(b, "afterBlock" in d ? d.afterBlock ?? null : undefined),
     };
   });
   c.phases = e.phases.map((p) => {
@@ -427,7 +434,19 @@ function deviceFromSubmitted(d: SubmittedPlan["devices"][number], b: SnapDevice 
     evidence: proto?.evidence ?? b?.evidence ?? d.evidence, reasonAr: b ? storedOr(b.reasonAr, d.reasonAr) ?? d.reasonAr : d.reasonAr,
     reasonEn: b && sameStored(b.reasonAr, d.reasonAr) ? (b.reasonEn ?? d.reasonEn) : d.reasonEn, btl: keepBtl ? b!.btl : btl,
     protocolParams: proto?.params ?? b?.protocolParams ?? {},
+    ...withScheduleExtras(b, d.afterBlock ?? undefined, d.reassessAr),
   };
+}
+
+/** §4.ia — حقولُ الجدول الاختيارية تتبع الأساسَ ما لم تُكتب (`undefined` يُبقي، و`null` يمحو)؛ والمرجعيُّ تكتبه البوّاباتُ وحدها. */
+function withScheduleExtras(b: SnapDevice | null, afterBlock: boolean | null | undefined, reassessAr?: string | null): Partial<SnapDevice> {
+  const out: Partial<SnapDevice> = {};
+  if (b?.protocolEveryDays != null) { out.protocolEveryDays = b.protocolEveryDays; out.protocolTimes = b.protocolTimes ?? null; }
+  const ab = afterBlock === undefined ? b?.afterBlock : afterBlock;
+  if (ab != null) out.afterBlock = ab;
+  const ra = reassessAr === undefined || reassessAr === null ? b?.reassessAr : reassessAr;
+  if (ra) out.reassessAr = ra;
+  return out;
 }
 
 function textsFromSubmitted(base: SnapTexts, s: SubmittedPlan): SnapTexts {

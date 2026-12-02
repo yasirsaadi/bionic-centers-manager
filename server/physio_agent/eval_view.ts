@@ -12,6 +12,7 @@ import { loadExam } from "./context";
 import { snapshotFromGatedTx, deviceLabels } from "./versions";
 import { planViewPayload, type PlanViewPayload } from "../physio_plans/plan_view";
 import { getJob } from "./store";
+import { deviceCountAr, deviceFrequencyAr, planSchedule, type ScheduleIssue } from "@shared/physio_plan_schedule";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 export const EVAL_MARK = "تجربة — لا تُنفّذ";
@@ -37,6 +38,7 @@ export interface EvalTiming {
 export interface EvalMeta {
   jobId: number; fastPath: boolean; outcome: string; status: string; createdAt: string; finishedAt: string | null; costUsd: number | null;
   examChangedSince: boolean; markAr: string;
+  /** §4.ia — مقترحُ التجربة لا يُنفَّذ أبداً؛ وما يمنعه لو كان خطّةً من الجدول الفعليّ نفسِه. */ executable: false; scheduleIssues: ScheduleIssue[];
   timing: EvalTiming;
   /** كلُّ جولةٍ للنموذج: مَن وبماذا انتهت — من `result.trace` المحفوظ. */
   turns: { role: string; roleAr: string; turn: number; toolsAr: string[]; stop: string | null }[];
@@ -49,7 +51,7 @@ export interface EvalMeta {
     sourceAr: { totalSessions: string; sessionsPerWeek: string; sessionMinutes: string };
   };
   devices: { code: string; nameAr: string; use: string; useAr: string; protocolUseAr: string | null; evidenceAr: string | null; minutes: number | null;
-    everyDays: number | null; times: number | null; reasonAr: string | null; reasonEn: string | null; gateNotesAr: string[] }[];
+    everyDays: number | null; times: number | null; reasonAr: string | null; reasonEn: string | null; gateNotesAr: string[]; frequencyAr: string; countAr: string; reassessAr: string | null }[];
   omittedDevices: { code: string; nameAr: string; protocolUseAr: string; evidenceAr: string | null; reasonAr: string | null; byAr: string }[];
   rationaleAr: string | null; rationaleEn: string | null; assumptions: string[];
   gateLog: { code: string; kind: string; target: string | null; reasonAr: string }[];
@@ -116,11 +118,13 @@ export async function evalPlanView(jobId: number, ex: any = db): Promise<PlanVie
     return fin == null ? "—" : "غيرُ معروف من المحفوظ";
   };
   const devGate = (code: string) => log.filter((e) => e.target === `device:${code}`).map((e) => e.reasonAr);
+  const sch = planSchedule(snapshot);
   const devices = g.devices.map((d) => {
     const l = lineOf.get(d.deviceCode);
     return { code: d.deviceCode, nameAr: nameOf(d.deviceCode), use: d.use, useAr: USE_AR[d.use] ?? d.use,
       protocolUseAr: l ? CENTRE_USE_AR[String(l.centre_use)] ?? String(l.centre_use) : null, evidenceAr: l ? EVIDENCE_AR[String(l.evidence)] ?? String(l.evidence ?? "") : null,
-      minutes: d.minutes, everyDays: d.everyDays, times: d.times, reasonAr: d.reasonAr ?? null, reasonEn: d.reasonEn ?? null, gateNotesAr: Array.from(new Set(devGate(d.deviceCode))) };
+      minutes: d.minutes, everyDays: d.everyDays, times: d.times, reasonAr: d.reasonAr ?? null, reasonEn: d.reasonEn ?? null, gateNotesAr: Array.from(new Set(devGate(d.deviceCode))),
+      frequencyAr: deviceFrequencyAr(d.deviceCode, sch, { after: false }), countAr: deviceCountAr(d.deviceCode, sch), reassessAr: d.reassessAr ?? null };
   });
   const chosen = new Set(g.devices.map((d) => d.deviceCode));
   const removedBy = new Map((g.removed ?? []).map((r) => [r.deviceCode, r]));
@@ -145,6 +149,7 @@ export async function evalPlanView(jobId: number, ex: any = db): Promise<PlanVie
     jobId: job.id, fastPath: job.fastPath, outcome: String(job.result?.eval?.outcome ?? job.status), status: job.status,
     createdAt: new Date(job.createdAt).toISOString(), finishedAt: job.finishedAt ? new Date(job.finishedAt).toISOString() : null, costUsd,
     examChangedSince: Boolean(examNow && job.examFingerprint && examNow !== job.examFingerprint), markAr: EVAL_MARK,
+    executable: false, scheduleIssues: sch.issues,
     timing: evalTiming(job),
     turns, turnsNoteAr,
     dose: {

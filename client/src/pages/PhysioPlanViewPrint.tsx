@@ -54,82 +54,70 @@ export default function PhysioPlanViewPrint() {
 
   //  بنودُ فحص القيود (§4.hx) تُعلَّم في الورقة نفسِها — المسوّدةُ قد تحمل ما يخالف القيدَ قبل تصحيحه.
   const flag = useMemo(() => new Map((data?.findings ?? []).map((f) => [f.target, f.kind])), [data]);
+  //  §4.ia — **ورقةُ التنفيذ المختصرة** (توجيهُ المالك ٢٠٢٦-١٢-٠٢): أربعةُ أقسامٍ بالترتيب — التشخيصُ وما يمنع البدء · الأجهزة · التمارين بصورها ·
+  //  توصياتٌ للمريض. كلُّ رقمٍ فيها من الجدول الفعليّ في الخادم (`exec`)؛ وتفاصيلُ الطبيب تحت «تفاصيل الطبيب» على الشاشة وحدها.
   const rows: { key: string; node: React.ReactNode }[] = useMemo(() => {
-    if (!v) return [];
+    const e = data?.exec;
+    if (!v || !e) return [];
     const out: { key: string; node: React.ReactNode }[] = [];
-    if (v.urgentReferral.length || v.stopRules.length || v.forbidden.length) out.push({ key: "urgent", node: (
-      <div className="pv-stop" data-testid="pv-urgent">
-        {v.stopRules.length > 0 && <><div className="pv-stop-t">أوقف الجلسة فوراً وأبلغ الأخصائيّ إذا:</div>{v.stopRules.map((l, i) => <div key={`s${i}`}>• {l}</div>)}</>}
-        {v.forbidden.length > 0 && <div className="pv-forbid">ممنوعٌ لهذا المريض: {v.forbidden.join("؛ ")}</div>}
-        {v.urgentReferral.length > 0 && <><div className="pv-stop-t pv-mt">إحالةٌ عاجلة إلى الطبيب (اليوم أو الطوارئ) إذا ظهر:</div>
-          {v.urgentReferral.slice(0, 8).map((l, i) => <div key={`u${i}`} className="pv-small">• {l}</div>)}</>}
+    const flagOf = (target: string) => flag.get(target) ? (
+      <div className="pv-flag" data-testid={`pv-flag-${target}`}>{flag.get(target) === "violation" ? "⚠ يخالف قيدَ المعاينة — لا يُنفَّذ حتى يُصحَّح" : "⚠ لم يُتحقَّق من توافقه مع قيود المعاينة"}</div>
+    ) : null;
+    out.push({ key: "dx", node: (
+      <div className="pv-sec" data-testid="pv-dx">
+        <div className="pv-h">1. التشخيص</div>
+        <div className="pv-dxline" data-testid="pv-dx-line">{e.diagnosis.line ?? "لا تشخيصَ موثّقاً في المعاينة"}</div>
+        <div className="pv-small">عددُ الزيارات <b>{v.dose.totalSessions ?? "—"}</b> · <b>{v.dose.sessionsPerWeek ?? "—"}</b> في الأسبوع · مدّةُ الجلسة <b>{v.dose.sessionMinutes ?? "—"}</b> دقيقة
+          {e.schedule.programDays && e.schedule.blockDays && e.schedule.programDays > e.schedule.blockDays ? <> · البرنامجُ كلُّه نحو <b>{e.schedule.programDays}</b> يوماً</> : null}</div>
+        {e.diagnosis.blockers.length > 0 && (
+          <div className="pv-block-red" data-testid="pv-blockers"><b>لا يبدأ التنفيذ قبل تصحيح:</b>{e.diagnosis.blockers.map((b, i) => <div key={i}>• {b}</div>)}</div>
+        )}
       </div>
     ) });
-    if (v.precautions.length || v.constraints.length) out.push({ key: "prec", node: (
-      <div className="pv-block pv-prec" data-testid="pv-precautions">
-        <div className="pv-h">الاحتياطاتُ وقيودُ المعاينة</div>
-        {v.constraints.length > 0 && <div><b>قيودٌ صريحة: </b>{v.constraints.join("؛ ")}</div>}
-        {v.precautions.map((l, i) => <div key={i}>• {l}</div>)}
+    out.push({ key: "dev-h", node: (
+      <div className="pv-sec" data-testid="pv-devices">
+        <div className="pv-h">2. الأجهزة</div>
+        {e.noDevices ? <div className="pv-small" data-testid="pv-no-devices">لا أجهزة لهذه الخطة</div> : (
+          <div className="pv-trow pv-thead pv-dev"><span>الجهاز</span><span>الأيام أو الفاصل — وعددُ المرّات</span><span>دقائق</span><span>الشدّة أو طريقةُ ضبطها</span><span>إيقاف</span></div>
+        )}
       </div>
     ) });
-    out.push({ key: "dose", node: (
-      <div className="pv-facts" data-testid="pv-dose">
-        <span>عددُ الجلسات: <b>{v.dose.totalSessions ? arText(v.dose.totalSessions) : "—"}</b></span>
-        <span>في الأسبوع: <b>{v.dose.sessionsPerWeek ? arText(v.dose.sessionsPerWeek) : "—"}</b></span>
-        <span>مدّةُ الجلسة: <b>{v.dose.sessionMinutes ? `${arText(v.dose.sessionMinutes)} دقيقة` : "—"}</b></span>
-        {v.dose.weeks ? <span>نحو <b>{arText(v.dose.weeks)}</b> أسابيع</span> : null}
-        {v.reassessAt && <span>أوّلُ إعادة تقييم: <b>{dayOf(v.reassessAt)}</b></span>}
+    for (const d of e.devices) out.push({ key: `dev-${d.deviceCode}`, node: (
+      <div className="pv-trow pv-dev" data-testid={`pv-dev-${d.deviceCode}`}>
+        <span><b>{d.nameAr}</b>{d.alternates.length ? <span className="pv-alt" data-testid={`pv-alt-${d.deviceCode}`}> أحدهما فقط — يتناوب مع {d.alternates.join(" و")}</span> : null}{flagOf(d.target)}</span>
+        <span>{d.frequency}<span className="pv-muted"> · {d.count}</span></span>
+        <span>{d.minutes ?? "—"}</span>
+        <span>{d.intensity ?? (d.intensityMissing ? <b className="pv-red" data-testid={`pv-int-missing-${d.deviceCode}`}>يحتاج ضبطاً قبل التنفيذ</b> : "—")}</span>
+        <span className="pv-red">{d.stop ?? ""}</span>
       </div>
     ) });
-    for (const ph of v.phases) {
-      const head = (
-        <div className="pv-phead" data-testid={`pv-phase-${ph.position}`}>
-          <div className="pv-h">المرحلة {arText(ph.position)}: {ph.nameAr}{ph.sessions ? <span className="pv-muted"> — {ph.sessions}</span> : null}</div>
-          <div className="pv-small"><b>الهدفُ القابل للقياس: </b>{ph.goal || "لم يُكتب — يحدّده الأخصائيّ قبل البدء"}</div>
-          {ph.progressWhen && <div className="pv-small"><b>ينتقل إلى التالية حين: </b>{ph.progressWhen}</div>}
-          {ph.reassessAt && <div className="pv-small"><b>إعادةُ التقييم: </b>نحو {dayOf(ph.reassessAt)} (آخرَ المرحلة)</div>}
-          {ph.education && <div className="pv-small"><b>تعليمُ المريض: </b>{ph.education}</div>}
-        </div>
-      );
-      //  عنوانُ المرحلة لا يبقى وحده آخرَ الصفحة — يُلصق بأوّل بنودها في صفٍّ واحد.
-      if (!ph.items.length) out.push({ key: `ph-${ph.position}`, node: head });
-      ph.items.forEach((it, idx) => out.push({ key: `it-${ph.position}-${it.kind}-${it.order}`, node: idx === 0 ? <div className="pv-list">{head}{item(it, ph.position)}</div> : item(it, ph.position) }));
-    }
-    function item(it: PlanView["phases"][number]["items"][number], phasePos: number) {
-      return (
-        <div className="pv-item" data-testid={`pv-item-${phasePos}-${it.order}`}>
-          <span className="pv-ord">{arText(it.order)}</span>
-          <div className="pv-main">
-            <div><b className="pv-name">{it.nameAr}</b>{it.kind === "device" ? <span className="pv-muted"> — جهاز</span> : null}
-              {it.adapted ? <span className="pv-adapted"> — تعليماتٌ معدَّلة لقيود المعاينة</span> : null}</div>
-            {flag.get(it.target) && <div className="pv-flag" data-testid={`pv-flag-${it.target}`}>{flag.get(it.target) === "violation"
-              ? "⚠ يخالف قيدَ المعاينة — لا يُنفَّذ حتى يُصحَّح" : "⚠ لم يُتحقَّق من توافقه مع قيود المعاينة — يُراجَع قبل التنفيذ"}</div>}
-            {(it.position || it.equipment || it.assistance) && (
-              <div className="pv-small">{[it.position ? `الوضعية: ${it.position}` : null, it.equipment ? `الأداة: ${it.equipment}` : null,
-                it.assistance ? `أسهل (عند الحاجة لمساعدة): ${it.assistance}` : null].filter(Boolean).join(" · ")}</div>
-            )}
-            {it.steps.length > 0 && <div className="pv-small">{it.steps.slice(0, 5).join(" · ")}</div>}
-            {it.note && <div className="pv-small pv-note">{it.note}</div>}
-            <div className="pv-dose"><b>الجرعة: </b>{it.dose}</div>
-            {it.progression && <div className="pv-small"><b>يتدرّج إلى: </b>{it.progression}</div>}
-            {it.stopIf && <div className="pv-small pv-red"><b>يتوقّف إذا: </b>{it.stopIf}</div>}
+    out.push({ key: "ex-h", node: (
+      <div className="pv-sec" data-testid="pv-exercises">
+        <div className="pv-h">3. التمارين{e.missingImages > 0 ? <span className="pv-red pv-small" data-testid="pv-missing-images"> — {e.missingImages} بلا صورةٍ معتمدة</span> : null}</div>
+        <div className="pv-trow pv-thead pv-ex"><span>التمرين</span><span>الصورة</span><span>الجرعة</span><span>متى وأين</span></div>
+      </div>
+    ) });
+    let lastGroup = "";
+    for (const x of e.exercises) {
+      const head = x.group !== lastGroup ? <div className="pv-subh" data-testid={`pv-ex-group-${x.group}`}>{x.group === "center" ? "في المركز" : "في البيت"}</div> : null;
+      lastGroup = x.group;
+      out.push({ key: `ex-${x.group}-${x.target}`, node: (
+        <div>{head}
+          <div className="pv-trow pv-ex" data-testid={`pv-ex-${x.group}-${x.target}`}>
+            <span><b>{x.nameAr}</b>{x.adapted ? <span className="pv-adapted"> — تعليماتٌ معدَّلة لقيود المعاينة</span> : null}
+              {x.steps.length > 0 && <span className="pv-small pv-block">{x.steps.slice(0, 3).join(" · ")}</span>}
+              {x.stopIf && <span className="pv-small pv-red pv-block">يتوقّف إذا: {x.stopIf}</span>}{flagOf(x.target)}</span>
+            <span>{x.image ? <img src={x.image.url} alt={x.nameAr} className="pv-img" data-testid={`pv-img-${x.target}`} /> : <span className="pv-noimg" data-testid={`pv-noimg-${x.target}`}>لا صورة معتمدة</span>}</span>
+            <span className="pv-dose">{x.dose}</span>
+            <span>{x.when}</span>
           </div>
         </div>
-      );
+      ) });
     }
-    if (v.home.text || v.home.exercises.length) out.push({ key: "home", node: (
-      <div className="pv-block pv-home" data-testid="pv-home">
-        <div className="pv-h">البرنامجُ المنزليّ (منفصلٌ عن بنود المركز)</div>
-        {flag.get("texts:home_program") && <div className="pv-flag" data-testid="pv-flag-home">{flag.get("texts:home_program") === "violation"
-          ? "⚠ يخالف قيدَ المعاينة — لا يُعطى للمريض حتى يُصحَّح" : "⚠ لم يُتحقَّق من توافقه مع قيود المعاينة — يُراجَع قبل إعطائه"}</div>}
-        {v.home.text && <div className="pv-pre">{v.home.text}</div>}
-        {v.home.exercises.length > 0 && <div className="pv-small">{v.home.exercises.map((x) => `${x.nameAr}: ${x.dose}`).join(" · ")}</div>}
-      </div>
-    ) });
-    if (v.measures.length) out.push({ key: "meas", node: (
-      <div className="pv-block" data-testid="pv-measures">
-        <div className="pv-h">ما يُقاس عند إعادة التقييم</div>
-        <div className="pv-small">{v.measures.map((m) => `${m.nameAr}${m.unitAr ? ` (${m.unitAr})` : ""}`).join(" · ")}</div>
+    out.push({ key: "tips", node: (
+      <div className="pv-sec" data-testid="pv-tips">
+        <div className="pv-h">4. توصيات للمريض</div>
+        {(e.tips.length ? e.tips : ["اتّبع تعليمات معالجك، وأوقف التمرين واطلب المساعدة إن زاد الألم بوضوح."]).map((t, i) => <div key={i} className="pv-tip">• {t}</div>)}
       </div>
     ) });
     out.push({ key: "sign", node: (
@@ -140,7 +128,7 @@ export default function PhysioPlanViewPrint() {
       </div>
     ) });
     return out;
-  }, [v, draft, flag, evalId]);
+  }, [v, data, draft, flag, evalId]);
 
   const [counts, setCounts] = useState<number[] | null>(null);
   const measureRef = useRef<HTMLDivElement>(null);
@@ -224,8 +212,33 @@ export default function PhysioPlanViewPrint() {
         </div>
         {data?.stale && <p className="m-0 text-xs text-amber-800">تغيّرت المعاينةُ بعد أن كتب Bionic AI هذا الاقتراح — راجِعه قبل الاعتماد.</p>}
       </div>
-      {data?.summary && <div className="no-print mx-auto my-3 px-3" style={{ maxWidth: "210mm" }}><DoctorSummary summary={data.summary} doseChecks={data.doseChecks} /></div>}
-      {data?.evalMeta && <div className="no-print mx-auto my-3 px-3" style={{ maxWidth: "210mm" }}><EvalDetails meta={data.evalMeta} /></div>}
+      {/*  §4.ia — **تفاصيلُ الطبيب** تُفتح عمداً: الخلاصةُ وزمنُ كلّ زيارة والمراحلُ بأهدافها والإحالةُ العاجلة والمقاييس — ولا تُطبع. */}
+      {data && v && (data.summary || data.evalMeta || data.exec) && (
+        <details className="no-print mx-auto my-3 px-3" style={{ maxWidth: "210mm" }} data-testid="pv-doctor-details">
+          <summary className="cursor-pointer text-sm font-semibold text-slate-800 py-1">تفاصيلُ الطبيب — الاستدلالُ والتدقيقُ وزمنُ كلّ زيارة</summary>
+          <div className="space-y-2 pt-2">
+            {data.summary && <DoctorSummary summary={data.summary} doseChecks={data.doseChecks} />}
+            {data.exec && (
+              <div className="rounded-md border border-slate-300 bg-white p-2.5 text-xs space-y-1" data-testid="pv-session-lines">
+                <div className="text-sm font-bold">زمنُ كلّ زيارة كما سيُنفَّذ</div>
+                {data.exec.sessionLines.map((l, i) => <div key={i}>{l}</div>)}
+              </div>
+            )}
+            <div className="rounded-md border border-slate-300 bg-white p-2.5 text-xs space-y-1.5">
+              <div className="text-sm font-bold">المراحل</div>
+              {v.phases.map((ph) => (
+                <div key={ph.position}><b>المرحلة {ph.position}: {ph.nameAr}</b> — {ph.sessions}
+                  {ph.goal && <div>الهدف: {ph.goal}</div>}{ph.progressWhen && <div>ينتقل حين: {ph.progressWhen}</div>}{ph.education && <div>التعليم: {ph.education}</div>}</div>
+              ))}
+              {v.constraints.length > 0 && <div><b>قيودُ المعاينة:</b> {v.constraints.join("؛ ")}</div>}
+              {v.forbidden.length > 0 && <div><b>ممنوع:</b> {v.forbidden.join("؛ ")}</div>}
+              {v.urgentReferral.length > 0 && <div><b>إحالةٌ عاجلة إذا ظهر:</b>{v.urgentReferral.map((l, i) => <div key={i}>• {l}</div>)}</div>}
+              {v.measures.length > 0 && <div><b>ما يُقاس:</b> {v.measures.map((m) => m.nameAr).join(" · ")}</div>}
+            </div>
+            {data.evalMeta && <EvalDetails meta={data.evalMeta} />}
+          </div>
+        </details>
+      )}
       {isLoading && <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>}
       {!isLoading && (error || !data) && <p className="text-center text-sm text-red-700 py-20" data-testid="pv-missing">{error ? errText(error) : "تعذّر تحميل الخطّة"}</p>}
       {data && rows.length > 0 && !counts && (
@@ -301,6 +314,19 @@ const PV_CSS = `
 .pv-main { min-width:0; display:flex; flex-direction:column; gap:0.6mm; }
 .pv-name { font-size:12.5px; }
 .pv-dose { color:#065f46; font-weight:700; }
+.pv-sec { display:flex; flex-direction:column; gap:1mm; }
+.pv-dxline { font-weight:700; font-size:13px; color:#0f172a; }
+.pv-block-red { border:2px solid #b91c1c; background:#fef2f2; color:#7f1d1d; border-radius:6px; padding:1.5mm 2.5mm; font-size:11px; }
+.pv-trow { display:grid; gap:2mm; border:1px solid #cbd5e1; border-top:none; padding:1.5mm 2mm; align-items:start; overflow-wrap:anywhere; font-size:11px; }
+.pv-thead { border-top:1px solid #cbd5e1; background:var(--pv-tint); font-weight:700; border-radius:6px 6px 0 0; }
+.pv-dev { grid-template-columns: 1.3fr 1.9fr 0.5fr 1.6fr 1.1fr; }
+.pv-ex { grid-template-columns: 1.5fr 26mm 1.3fr 1.4fr; }
+.pv-subh { font-weight:700; color:var(--pv-accent); background:#f8fafc; border:1px solid #cbd5e1; border-top:none; padding:0.8mm 2mm; font-size:11px; }
+.pv-img { width:24mm; height:24mm; object-fit:contain; border:1px solid #e2e8f0; border-radius:3px; background:#fff; }
+.pv-noimg { display:inline-block; font-size:10px; color:#b91c1c; border:1px dashed #b91c1c; border-radius:3px; padding:2mm 1mm; text-align:center; width:24mm; }
+.pv-alt { display:block; color:#b45309; font-weight:700; font-size:10.5px; }
+.pv-tip { font-size:11.5px; }
+.pv-block { display:block; }
 .pv-sign { display:flex; flex-direction:column; gap:5mm; padding-top:4mm; font-size:12px; }
 .pv-grow { flex:1; }
 .pv-foot { display:flex; justify-content:space-between; gap:3mm; font-size:10px; color:#64748b; border-top:1px solid #cbd5e1; padding-top:1.5mm; }

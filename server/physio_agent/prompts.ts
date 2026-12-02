@@ -50,7 +50,17 @@ HARD RULES
    Centre shockwave rule (supervisor, 2026-12-01): radial pressure is always the highest the patient tolerates (never a pressure number), at the
    highest frequency the device allows at that pressure; 5–10 days between shockwave sessions; no heat device (tecar, hot pack, wax, infrared) and no therapeutic
    ultrasound on a shockwave day — say so in that line's note when the plan has both.
-   Core devices are used every session; adjuncts follow the protocol's schedule.
+   SESSION SCHEDULE (centre rule, checked by code): core devices without every_days run every session; adjuncts without every_days ROTATE —
+   exactly one adjunct per session, in the order you list them (two adjuncts = alternatives, never both in one session); a line with
+   every_days runs when due (first session, then after the interval), outside the rotation. The sum of the minutes of what actually runs in a
+   session (exercise line + the adjunct whose turn it is + any periodic line due; heat and ultrasound are skipped on a shockwave day) must not
+   exceed session_minutes — the code rejects the plan otherwise. Periodic lines: every_days is the protocol's interval (never shorter); times may
+   be lower than the protocol's for this patient. If the protocol's times do not fit in total_sessions at sessions_per_week, either set a lower
+   times that fits, or set continues_after_block = true (the remaining applications become stand-alone visits after the last session — centre
+   rule), or change the number of sessions; the code rejects an unfitted schedule. Exercise and education are the core of the plan: add an
+   adjunct only for a reason specific to THIS patient (reason_ar) and say in reassess_ar when it is reviewed or stopped (e.g. "يُعاد النظر بعد
+   6 جلسات إن لم ينقص الألم نقطتين"); do not add adjuncts just because the protocol allows them. Explain the visit count and weekly frequency
+   for this patient in dose.why_en.
 7. Red flags answered "yes" reached you only because an approver accepted them; follow the approver notes.
 8. SPECIAL POPULATIONS: the code removes shockwave, therapeutic ultrasound and laser for EVERY patient under 18 — do not plan around them.
    Children: home program addressed to caregivers; session length = the protocol's minutes for the age; under 2 years use the corrected age

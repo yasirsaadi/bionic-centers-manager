@@ -74,7 +74,8 @@ const pass = () => msg([tu("submit_review", { verdict: "pass", summary_ar: "سل
 const NICE = "https://www.nice.org.uk/guidance/ng59";
 
 const dev = (code: string, over: Record<string, unknown> = {}) => ({ device_code: code, use: "core", minutes: 15, every_days: null, times: null, btl_model_id: null,
-  program: null, fallback: [], evidence: null, reason_ar: `سبب ${code}`, reason_en: "why", ...over });
+  //  §4.ia — الجهازُ المساعد بسببٍ خاصٍّ بالمريض وشرطِ إعادة النظر (يُعاد إلى الكاتب بدونهما).
+  program: null, fallback: [], evidence: null, reason_ar: `سبب ${code} لهذا المريض تحديداً`, reason_en: "why", reassess_ar: "يُعاد النظر بعد 6 جلسات", ...over });
 
 async function main() {
   // ══ ق. الصرفة ══════════════════════════════════════════════════════════════════════════════════════

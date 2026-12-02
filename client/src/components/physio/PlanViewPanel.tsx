@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
-import type { DoseCheck, PlanView, SummaryPoint } from "@shared/physio_plan_view";
+import type { DoseCheck, ExecSheet, PlanView, SummaryPoint } from "@shared/physio_plan_view";
 
 export const DRAFT_MARK = "مسودة — لا تُنفّذ";
 export const planPrintHref = (p: { planId?: number | null; draftId?: number | null }) =>
@@ -11,6 +11,7 @@ export const planPrintHref = (p: { planId?: number | null; draftId?: number | nu
 
 export interface PlanViewResponse {
   view: PlanView; summary: SummaryPoint[] | null; doseChecks: DoseCheck[] | null;
+  /** §4.ia — ورقةُ التنفيذ المختصرة من الجدول الفعليّ. */ exec?: ExecSheet;
   findings: { target: string; kind: string; itemLabelAr: string }[];
   patient: { id: number; name: string | null; code: string | null }; branchName: string | null;
   exam: { diagnosis: string | null; chiefComplaint: string | null; signedAt: string | null; doctorName: string | null } | null;

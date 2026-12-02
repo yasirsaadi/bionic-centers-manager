@@ -16,6 +16,7 @@ delete process.env.ANTHROPIC_API_KEY;
 delete process.env.RENDER;
 for (const k of ["STAFF_TELEGRAM_BOT_TOKEN", "STAFF_TELEGRAM_BOT_USERNAME", "STAFF_TELEGRAM_WEBHOOK_SECRET"]) delete process.env[k];
 
+import { runReadTool } from "./physio_agent/tools";
 import express from "express";
 import { createServer } from "http";
 import { randomUUID } from "crypto";
@@ -241,6 +242,12 @@ async function main() {
       tools.some((n: string) => /web_search|web_fetch/.test(n)), tools.includes("ask_questions"), tools.includes("request_out_of_library_research"),
       (w[0]?.body as any)?.output_config?.effort, (first.library?.protocols ?? []).map((p: any) => p.code), /FAST PATH/.test(first.task ?? ""), first.rules?.questionsAvailable],
       [false, false, false, "medium", [FAST_PATH_PROTOCOLS.knee_oa], true, false]);
+    //  §4.ia — **البروتوكولُ في السياق من أوّله** (لا جولةَ لقراءته): نصُّه = ما تُرجعه الأداةُ بعينها، والتعليمةُ تقول ذلك، والقفلُ باقٍ (أ.٣).
+    const toolOut = JSON.parse((await runReadTool("get_protocol", { protocol_id: P })).content);
+    same("أ.٢ب **البروتوكولُ كاملاً في الرسالة الأولى = ما تُرجعه get_protocol**، والتعليمةُ «لا تستدعِها»، والمراحلُ والأجهزةُ كلُّها فيه",
+      [JSON.stringify(first.library?.protocolDetail) === JSON.stringify(toolOut), /do not call get_protocol/.test(first.task ?? ""),
+        (first.library?.protocolDetail?.phases ?? []).length === (toolOut.phases ?? []).length && (toolOut.phases ?? []).length > 0,
+        (first.library?.protocolDetail?.devices ?? []).length === (toolOut.devices ?? []).length], [true, true, true, true]);
     same("أ.٣ **بروتوكولٌ غيرُه يُردّ ويُصحَّح** (لا يُحسب تقديماً)، والخطّةُ على بروتوكوله", [other ? w.length : 2, j1?.result?.proposal?.accepted?.protocolId], [2, P]);
     same("أ.٤ **النتيجةُ موسومة**: محلّيٌّ بنموذجٍ مزيّف، والمسارُ ببروتوكوله", [j1?.result?.runEnv, j1?.result?.simulated, j1?.result?.fastPath?.protocolCode, j1?.result?.fastPath?.eligible],
       ["local", true, FAST_PATH_PROTOCOLS.knee_oa, true]);

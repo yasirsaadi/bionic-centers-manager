@@ -5,6 +5,7 @@
 //   (ب) ورقةُ الأجهزة — شريطُ التوقّف الأحمر وجدولُ الأجهزة بموديل BTL وبرنامجه وقيمه ومربّعاتُ الجلسات ١..ن؛
 //   (ج) ورقةُ التمارين — التمارينُ مرحلةً مرحلة بجرعتها و«توقّف إذا» ومربّعاتها، والصورُ في الصفحات التالية.
 // **والطباعةُ تُسجَّل** بنسختها (`…/printed`) — وطباعةُ حامل الجزء ورقتَه إقرارٌ بالنسخة يُطفئ لافتتَه. والتقطيعُ بالقياس (`packRowsIntoPages`).
+import { deviceFrequencyAr, planSchedule } from "@shared/physio_plan_schedule";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Loader2, Printer } from "lucide-react";
@@ -60,7 +61,8 @@ const doseOf = (raw: SheetExercise): string => {
     x.holdSeconds ? `ثبات ${arText(x.holdSeconds)} ث` : null, x.restSeconds ? `راحة ${arText(x.restSeconds)} ث` : null, x.doseNote];
   return bits.filter(Boolean).join(" · ") || "—";
 };
-const schedOf = (d: SnapDevice) => (d.everyDays ? `${d.everyDays === 1 ? "كلّ يوم" : `كلّ ${arText(d.everyDays)} أيّام`}${d.times ? ` × ${arText(d.times)}` : ""}` : "كلّ جلسة");
+//  §4.ia — الموعدُ من الجدول الفعليّ (التناوبُ والدوريُّ وما بعد الزيارات) — النصُّ نفسُه في «الخطّة كاملة» وملخّص التجربة.
+const schedOf = (d: SnapDevice, s: PlanSnapshot) => deviceFrequencyAr(d.deviceCode, planSchedule(s));
 const btlOf = (d: SnapDevice): string | null => {
   if (!d.btl) return null;
   const model = d.btl.modelNameAr ?? btlModelById(d.btl.modelId)?.nameAr ?? d.btl.modelNameEn ?? "";
@@ -138,7 +140,7 @@ export default function PhysioPlanSheetPrint() {
                   <td><b>{d.nameAr}</b>{!brief && d.note ? <div className="ps-small">{d.note}</div> : null}</td>
                   <td className="ps-nw">{USE_AR[d.use] ?? d.use}</td>
                   <td className="ps-nw">{d.minutes ? arText(d.minutes) : "—"}</td>
-                  <td className="ps-nw">{schedOf(d)}</td>
+                  <td>{schedOf(d, s)}</td>
                   {!brief && <td className="ps-small">{btlOf(d) ?? (d.parameters || "—")}</td>}
                 </tr>
               ))}

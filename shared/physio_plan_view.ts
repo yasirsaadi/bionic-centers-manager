@@ -208,3 +208,111 @@ export function doctorSummary(i: SummaryInput): SummaryPoint[] {
   pt("next", "القرارُ التالي", next, "system");
   return pts.slice(0, 5);
 }
+
+// ══ ورقةُ التنفيذ المختصرة (§4.ia — توجيهُ المالك ٢٠٢٦-١٢-٠٢) ═══════════════════════════════════════════════
+//   أربعةُ أقسامٍ بالترتيب يقرؤها الطبيبُ والمعالجُ فوراً: التشخيصُ وما يمنع البدء · جدولُ الأجهزة بجرعتها الفردية المنفَّذة · جدولُ التمارين بصورها ·
+//   توصياتٌ قصيرة للمريض. كلُّ رقمٍ فيها من الجدول الفعليّ (`planSchedule`) — المصدرُ نفسُه للشاشة والطباعة وملخّص التجربة.
+import { blockingScheduleIssues, deviceCountAr, deviceFrequencyAr, planSchedule, sessionsText, type PlanSchedule } from "./physio_plan_schedule";
+import { DEVICE_REQUIRED_SETTINGS } from "./physio_device_settings";
+import { EXERCISE_DEVICE_CODE, SHOCKWAVE_DEVICE_CODE, isOffOnShockwaveDay } from "./physio_plans";
+import { btlModelById, unitAr } from "./btl_devices";
+
+export interface ExecDeviceRow {
+  deviceCode: string; target: string; nameAr: string;
+  /** أيّامُ الاستخدام أو التباعد — من الجدول الفعليّ. */ frequency: string;
+  /** عددُ مرّاته في الخطّة كلِّها (ومعه ما بعد الزيارات). */ count: string;
+  minutes: number | null; intensity: string | null; intensityMissing: boolean; stop: string | null;
+  /** بديلان يتناوبان — «أحدهما فقط» في الزيارة. */ alternates: string[];
+}
+export interface ExecImage { key: string; url: string; credit: string | null }
+export interface ExecExerciseRow {
+  target: string; group: "center" | "home"; phase: number | null; nameAr: string; image: ExecImage | null; imageMissing: boolean;
+  dose: string; when: string; adapted: boolean; steps: string[]; stopIf: string | null;
+}
+export interface ExecSheet {
+  diagnosis: { line: string | null; blockers: string[] };
+  devices: ExecDeviceRow[]; noDevices: boolean;
+  exercises: ExecExerciseRow[]; missingImages: number;
+  tips: string[];
+  schedule: PlanSchedule; sessionLines: string[];
+}
+export interface ExecSheetInput {
+  snapshot: PlanSnapshot; cards: PlanViewInput["cards"]; diagnosisLine: string | null; extraBlockers?: readonly string[];
+  findings: readonly { target: string; kind: string; itemLabelAr: string }[];
+  /** رابطُ صورة البطاقة من رمزها — `null` إن لم يكن ملفُّها في المكتبة. */ imageUrl: (key: string) => ExecImage | null;
+}
+
+/** الشدّةُ كما كُتبت: البرنامجُ أو القيمُ الاحتياطية من موديل الجهاز، أو إعداداتُ البروتوكول — ولا تُخترع. */
+function intensityOf(d: PlanSnapshot["devices"][number]): { text: string | null; missing: boolean } {
+  const bits: string[] = [];
+  if (d.btl?.program) bits.push(`البرنامج: ${d.btl.program}`);
+  const model = d.btl ? btlModelById(d.btl.modelId) : null;
+  for (const f of d.btl?.fallback ?? []) bits.push(`${f.labelAr ?? model?.params.find((p) => p.key === f.key)?.labelAr ?? f.key} ${f.value} ${unitAr(f.unit)}`);
+  const proto = Object.entries(d.protocolParams ?? {}).filter(([, v]) => String(v ?? "").trim()).map(([, v]) => String(v).trim());
+  if (!bits.length && proto.length) bits.push(...proto.slice(0, 3));
+  if (bits.length) return { text: bits.join(" · "), missing: false };
+  const needs = (DEVICE_REQUIRED_SETTINGS[d.deviceCode] ?? []).length > 0 || (model?.params.length ?? 0) > 0;
+  return { text: null, missing: needs };
+}
+
+export function buildExecSheet(i: ExecSheetInput): ExecSheet {
+  const s = i.snapshot;
+  const sch = planSchedule(s);
+  const hasShock = s.devices.some((d) => d.deviceCode === SHOCKWAVE_DEVICE_CODE);
+  const rotationNames = sch.rotation.map((r) => r.nameAr);
+  const devices: ExecDeviceRow[] = s.devices.filter((d) => d.deviceCode !== EXERCISE_DEVICE_CODE).map((d) => {
+    const rot = sch.rotation.find((x) => x.deviceCode === d.deviceCode);
+    const count = deviceCountAr(d.deviceCode, sch);
+    const it = intensityOf(d);
+    const stop = d.deviceCode === SHOCKWAVE_DEVICE_CODE ? "لا جهازَ حراريّ ولا أمواجَ فوق صوتية في يومها"
+      : hasShock && isOffOnShockwaveDay(d.deviceCode) ? "لا يُعطى يومَ الموجات الصادمة" : null;
+    return { deviceCode: d.deviceCode, target: `device:${d.deviceCode}`, nameAr: d.nameAr, frequency: deviceFrequencyAr(d.deviceCode, sch, { after: false }), count,
+      minutes: d.minutes, intensity: it.text, intensityMissing: it.missing, stop,
+      alternates: rot && rotationNames.length > 1 ? rotationNames.filter((n) => n !== rot.nameAr) : [] };
+  });
+  //  التمارين: في المركز بمراحلها، ثمّ ما يصلح للبيت مرّةً واحدة — بصورة البطاقة المعتمدة أو نقصِها صراحةً.
+  const perWeek = s.sessionsPerWeek;
+  const imageOf = (x: PlanSnapshot["phases"][number]["exercises"][number]): ExecImage | null => {
+    for (const im of (x.card?.images ?? []) as any[]) { const k = typeof im?.key === "string" ? im.key : null; const r = k ? i.imageUrl(k) : null; if (r) return r; }
+    return null;
+  };
+  const exRows: ExecExerciseRow[] = [];
+  const phases = s.phases.slice().sort((a, b) => a.position - b.position);
+  for (const ph of phases) {
+    const range = ph.sessionFrom && ph.sessionTo ? `الجلسات ${ph.sessionFrom}–${ph.sessionTo}` : ph.timeframe ?? `المرحلة ${ph.position}`;
+    for (const x of ph.exercises) {
+      const c = i.cards.get(x.exerciseId) ?? null;
+      const adapted = Boolean(x.adaptedAr && x.adaptedAr.trim());
+      const image = adapted ? null : imageOf(x);
+      exRows.push({ target: `exercise:${ph.position}:${x.exerciseId}`, group: "center", phase: ph.position, nameAr: x.nameAr, image,
+        imageMissing: !image, dose: doseText(x, x.card?.dose ?? null),
+        when: `المرحلة ${ph.position} · ${range} · في المركز${perWeek ? ` (${perWeek} مرّات في الأسبوع)` : ""}`, adapted,
+        steps: adapted ? lines(x.adaptedAr) : [], stopIf: snapStopIf(x.card, c?.stopIf ?? null) });
+    }
+  }
+  const seenHome = new Set<number>();
+  for (const ph of phases.slice().reverse()) {
+    for (const x of ph.exercises) {
+      if (seenHome.has(x.exerciseId) || !i.cards.get(x.exerciseId)?.homeSuitable) continue;
+      seenHome.add(x.exerciseId);
+      const adapted = Boolean(x.adaptedAr && x.adaptedAr.trim());
+      const image = adapted ? null : imageOf(x);
+      exRows.push({ target: `exercise:${ph.position}:${x.exerciseId}`, group: "home", phase: null, nameAr: x.nameAr, image, imageMissing: !image,
+        dose: doseText(x, x.card?.dose ?? null), when: "في البيت بين الزيارات", adapted, steps: adapted ? lines(x.adaptedAr) : [], stopIf: null });
+    }
+  }
+  //  ما يمنع البدء: الجدولُ وقيودُ المعاينة وما يمرّره الخادم (علامةُ خطرٍ تنتظر قراراً، سؤالٌ ينتظر جواباً).
+  const blockers = [
+    ...blockingScheduleIssues(sch).map((x) => x.reasonAr),
+    ...i.findings.filter((f) => f.kind === "violation").map((f) => `يخالف قيدَ المعاينة: ${f.itemLabelAr}`),
+    ...(i.findings.some((f) => f.kind === "unverified") ? [`بنودٌ لم يُتحقَّق من توافقها مع قيود المعاينة: ${i.findings.filter((f) => f.kind === "unverified").length}`] : []),
+    ...(i.extraBlockers ?? []),
+  ];
+  const tips = [
+    ...lines(s.texts.stopRulesAr).slice(0, 4).map((l) => `أوقف واطلب المساعدة إذا: ${l.replace(/^(?:توقّف|أوقف)\s*(?:إذا|عند)?\s*/, "")}`),
+    ...lines(s.texts.precautionsAr).slice(0, 4),
+  ];
+  return { diagnosis: { line: i.diagnosisLine, blockers }, devices, noDevices: devices.length === 0, exercises: exRows,
+    missingImages: exRows.filter((r) => r.imageMissing).length, tips, schedule: sch,
+    sessionLines: sch.templates.map((t) => `${sessionsText(t.sessions).replace(/^/, "الجلسات ")}: ${t.items.map((x) => `${x.nameAr} ${x.minutes ?? "؟"}`).join(" + ")} = ${t.minutes} دقيقة${t.over ? ` — أكثرُ من ${s.sessionMinutes}` : ""}`) };
+}

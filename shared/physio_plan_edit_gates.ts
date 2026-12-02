@@ -7,10 +7,11 @@
 // وما يمنع في كلّ حال: البوّابةُ مغلقة أو لا معاينةَ حيّة، والعددُ دون ما نُفّذ، والجرعةُ غيرُ صالحة، والخطّةُ الفارغة، والمراحلُ خارجَ بنية البروتوكول.
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr } from "./btl_devices";
-import { BTL_TO_PROTOCOL_KEY, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
+import { BTL_TO_PROTOCOL_KEY, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_agent";
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText } from "./physio_agent_gates";
+import { planSchedule } from "./physio_plan_schedule";
 import { canonicalJson, clone, editFromSnapshot, type PlanEdit, type PlanSnapshot, type SnapForbidden } from "./physio_plan_versions";
 import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, type ConstraintCardTexts, type ExamConstraint } from "./physio_constraint_gate";
 
@@ -236,10 +237,13 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
     }
     //  EG6 — الموعدُ الدوريّ.
     if (line) {
-      if (d.everyDays !== line.everyDays || d.times !== line.times) {
-        fix("schedule_from_protocol", "clamped", target, GATE_REASONS.schedule_from_protocol, { everyDays: d.everyDays, times: d.times }, { everyDays: line.everyDays, times: line.times }, untouched);
-        d.everyDays = line.everyDays; d.times = line.times;
+      //  §4.ia — الجرعةُ الفردية داخل المرجعية (`individualSchedule` — قاعدةُ الكتابة نفسُها): التباعدُ من البروتوكول، والمرّاتُ لا تزيد عليه.
+      const ind = individualSchedule({ everyDays: d.everyDays, times: d.times }, line);
+      if (ind.entry && ind.entry.code === "schedule_from_protocol") {
+        fix("schedule_from_protocol", "clamped", target, GATE_REASONS.schedule_from_protocol, { everyDays: d.everyDays, times: d.times }, { everyDays: ind.everyDays, times: ind.times }, untouched);
       }
+      d.everyDays = ind.everyDays; d.times = ind.times;
+      //  المرجعيُّ لا يُكتب هنا: نسخةٌ قديمة بلاه لا «تتغيّر» بالفحص — والتباعدُ والمرّاتُ محكومان أعلاه.
     } else {
       const okE = d.everyDays === null || (d.everyDays >= 1 && d.everyDays <= 60);
       const okT = d.times === null || (d.times >= 1 && d.times <= 30 && d.everyDays !== null);
@@ -318,6 +322,9 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
     kept.push(d);
   }
   fixed.devices = kept;
+  // ── EG17 — §4.ia: **الجدولُ الفعليّ** (التناوبُ والدوريُّ ويومُ الموجات): زمنُ الزيارة لا يتجاوز مدّةَ الجلسة، والدوريُّ يتّسع للزيارات أو يُكتب
+  //    «يُكمَل بعدها»، والجرعةُ الفردية لا تتجاوز المرجعية — مانعٌ في كلّ سياسة، كقيود المعاينة.
+  for (const i of planSchedule(fixed).issues) (i.kind === "blocking" ? always : warn)(i.code, i.target, i.reasonAr);
   //  نصُّ المعاملات يتغيّر مع قيمٍ تحذفها البوّابة — والمرشَّحُ الأصليّ في التعديل المباشر يبقى كما كُتب (لا تصحيحَ بصمت).
 
   // ── EG13c — المقاييس ──
