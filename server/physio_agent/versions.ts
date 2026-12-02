@@ -529,6 +529,21 @@ export async function proposalConstraintCheck(planId: number) {
       exercises: p.exercises.map((x) => ({ exerciseId: x.exerciseId, nameAr: x.nameAr, steps: x.card?.steps ?? null, adaptedAr: x.adaptedAr ?? null,
         sets: x.sets, reps: x.reps, holdSeconds: x.holdSeconds, doseNote: x.doseNote })) })),
     homeProgramAr: candidate.texts.homeProgramAr,
+    schedule: proposalScheduleCheck(applyEditGates(serverDerived(candidate, g, await protocolRowOf(db, candidate)), g.ctx, "approval", null)),
+  };
+}
+
+/** مراجعةُ Codex على #867: **موانعُ الجدول والجهاز المساعد قبل الاعتماد** بالبوّابات نفسِها التي يطبّقها الاعتماد — ومعها ما يكتبه المعتمِدُ
+ *  لتصحيحها في «جدول الأجهزة» (الدقائقُ والعددُ و«يُكمَل بعد الزيارات» للموجات والسببُ والشرطُ أو الإزالة). */
+export const SCHEDULE_FIX_CODES = new Set(["periodic_exceeds_block", "session_minutes_exceeded", "periodic_interval_below_protocol", "periodic_times_above_protocol",
+  "adjunct_reason_missing", "adjunct_reassess_missing"]);
+function proposalScheduleCheck(res: EditGateResult) {
+  const issues = res.blocking.filter((b) => SCHEDULE_FIX_CODES.has(b.code)).map((b) => ({ code: b.code, target: b.target, reasonAr: b.reasonAr }));
+  return {
+    issues,
+    devices: res.snapshot.devices.filter((d) => d.deviceCode !== "exercise").map((d) => ({ deviceCode: d.deviceCode, nameAr: d.nameAr, use: d.use,
+      minutes: d.minutes ?? null, everyDays: d.everyDays ?? null, times: d.times ?? null, afterBlock: d.afterBlock === true,
+      reasonAr: d.reasonAr || null, reassessAr: d.reassessAr ?? null })),
   };
 }
 
@@ -601,6 +616,12 @@ export async function correctProposalConstraints(planId: number, body: any, acto
     for (const sd of schedIn) {
       const d = c.devices.find((x) => x.deviceCode === String(sd?.deviceCode ?? ""));
       if (!d) return refused(400, "correction_invalid", "جهازٌ ليس في الخطّة — أعد تحميلها");
+      //  إزالةُ الجهاز من «جدول الأجهزة» (مراجعةُ Codex على #867): بديلُ كتابة السبب والشرط أو جدولٍ يتّسع.
+      if (sd.remove === true) {
+        c.devices = c.devices.filter((x) => x.deviceCode !== d.deviceCode);
+        c.removed.push({ deviceCode: d.deviceCode, reasonAr: "أزاله المعتمِدُ لتصحيح جدول الأجهزة", by: "approver", code: "schedule_fix" });
+        continue;
+      }
       const int = (v: unknown, lo: number, hi: number) => (Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi ? (v as number) : undefined);
       if ("minutes" in sd) { const m = int(sd.minutes, 1, 120); if (m === undefined) return refused(400, "correction_invalid", "دقائقُ الجهاز 1–120"); d.minutes = m; }
       if ("times" in sd) { const t = int(sd.times, 1, 100); if (t === undefined) return refused(400, "correction_invalid", "عددُ المرّات رقمٌ صحيح"); d.times = t; }
@@ -635,8 +656,11 @@ export async function correctProposalConstraints(planId: number, body: any, acto
     c = reviewed.snapshot;
     const res = applyEditGates(c, g.ctx, "approval", null);
     const at = new Date().toISOString();
+    //  تصحيحُ الجدول وحده (الدقائقُ والعددُ والسببُ والشرط) لا يرفع ملاحظةً عن قيدٍ طبّيّ — علامةُ «صُحِّح للقيود» لما مسّ بنودَ القيود.
+    const touchedConstraints = removes.length > 0 || adapts.length > 0 || removeDevices.length > 0 || reviewTargets.length > 0 || hasHome || phaseTextsIn.length > 0;
+    const stamp = { at, byName: actor.name, byUserId: actor.userId };
     const next = { ...result, final: { ...result.final, regated: { snapshot: res.snapshot, gateLog: res.log, at, gated },
-      constraintFix: { at, byName: actor.name, byUserId: actor.userId } } };
+      ...(touchedConstraints ? { constraintFix: stamp } : {}), ...(schedIn.length ? { scheduleFix: stamp } : {}) } };
     await tx.execute(sql`UPDATE physio_agent_jobs SET result = ${JSON.stringify(next)}::jsonb, updated_at = now() WHERE id = ${job.id}`);
     const v = constraintVerdict(res.snapshot, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map());
     await logAudit({ entityType: "physio_plan", entityId: planId, action: "proposal_constraint_fix", userId: actor.userId, userName: actor.name, branchId: plan.branch_id,

@@ -22,6 +22,7 @@ import { ar, arText, opusGet, opusPost, opusProposalKey, OPUS_PLANS_KEY, type Op
 import { CancelRevisionButton, ReturnToOpusDialog, RevisionStages, revisionOutcome, TONE } from "@/components/physio/OpusAmend";
 import { PlanDiffView, when } from "@/components/physio/OpusVersions";
 import { OpusConstraintPanel, constraintsBlockApproval, type ConstraintCheck } from "@/components/physio/OpusConstraintPanel";
+import { OpusSchedulePanel, scheduleBlocksApproval, type ScheduleCheck } from "@/components/physio/OpusSchedulePanel";
 import { PlanViewPanel } from "@/components/physio/PlanViewPanel";
 
 const SEVERITY_AR: Record<string, string> = { critical: "حرجة", major: "كبيرة", minor: "صغيرة" };
@@ -114,7 +115,8 @@ export function OpusProposalView({ planId }: { planId: number }) {
   const ackable = p.majorsToAcknowledge;
   const missingAcks = ackable.filter((id) => !acks.has(id));
   const revising = p.activeRevision ?? null;
-  const canApprove = !p.examStale && missingAcks.length === 0 && Boolean(f) && !revising && !constraintsBlockApproval(constraintCheck);
+  const scheduleCheck = ((constraintCheck as any)?.schedule ?? null) as ScheduleCheck | null;
+  const canApprove = !p.examStale && missingAcks.length === 0 && Boolean(f) && !revising && !constraintsBlockApproval(constraintCheck) && !scheduleBlocksApproval(scheduleCheck);
   //  «أعِده إلى Opus» يُتاح لخطّةٍ طازجة (أو قدُمت بممنوعٍ الآن وحده) وما من إعادةٍ جارية — والخادمُ يحكم.
   const canReturn = !revising && (!p.examStale || p.staleReason === "forbidden_now");
   const rounds = p.returnRounds ?? [];
@@ -319,6 +321,10 @@ export function OpusProposalView({ planId }: { planId: number }) {
         <OpusConstraintPanel planId={planId} check={constraintCheck} agentJobId={p.agentJobId ?? null} proposalHash={p.proposalHash ?? null}
           onChanged={() => refresh(p.plan.patientId)} />
       )}
+      {scheduleCheck && (
+        <OpusSchedulePanel planId={planId} check={scheduleCheck} agentJobId={p.agentJobId ?? null} proposalHash={p.proposalHash ?? null}
+          onChanged={() => refresh(p.plan.patientId)} />
+      )}
 
       {ackable.length > 0 && (
         <div className="rounded-md border border-amber-300 bg-amber-50 p-2 space-y-1.5" data-testid="opus-proposal-acks">
@@ -418,6 +424,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
           </>
         )}
         {!canApprove && !p.examStale && !revising && missingAcks.length > 0 && <span className="text-xs text-amber-900">أقرّ بالملاحظات الكبيرة أعلاه أوّلاً.</span>}
+        {!p.examStale && !revising && scheduleBlocksApproval(scheduleCheck) && <span className="text-xs text-red-800" data-testid="opus-approve-schedule-blocked">لا يُعتمد: جدولُ الأجهزة لا يُنفَّذ كما كُتب — صحّحه في «جدول الأجهزة» أعلاه.</span>}
         {!p.examStale && !revising && constraintsBlockApproval(constraintCheck) && <span className="text-xs text-red-800" data-testid="opus-approve-constraint-blocked">لا يُعتمد: بندٌ يخالف قيداً في المعاينة أو لم يُراجَع — صحّحه في «قيود المعاينة» أعلاه.</span>}
       </div>
       <ReturnToOpusDialog planId={planId} patientId={p.plan.patientId} open={returnOpen} onClose={() => setReturnOpen(false)} />

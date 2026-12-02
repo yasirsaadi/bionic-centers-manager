@@ -89,5 +89,15 @@ same("ش.٦ **الجملةُ بمكانها**: «في كلّ جلسة» للمر
   [sts.center, sts.home, dl.center, dl.home, dl.frequency, bike.center, bike.units, splitDose({ sets: null, reps: null, holdSeconds: null, restSeconds: null, doseNote: "ثقل 2.5 كغم" }, null).units],
   [["في كلّ جلسة"], ["يوماً بعد يوم في البيت"], ["يوماً بعد يوم في المركز"], ["في البيت مرّتين أو ثلاثاً في الأسبوع"], ["لا يومين متتاليين"], ["١٠ دقائق إحماءً في كلّ جلسة"], "يزيد حتى ٢٠–٣٠ دقيقة", "ثقل 2.5 كغم"]);
 
+//  مراجعةُ Codex على #866: (١) جملةُ المكانين (ترحيلُ ١٧٤ — باركنسون) تُقسم بمكانها ولا تُسقط جرعةَ الزيارة؛ و«في المركز والبيت» جرعةٌ للاثنين؛
+//  و«وضعية» لا تفقد واوَها. (٢) الوحدةُ للرقم الصرف وحده — نصُّ ترحيل ١٥٥ الشارح لا يُطبع «٪».
+const pd = splitDose({ sets: null, reps: null, holdSeconds: null, restSeconds: null, doseNote: "١٥–٢٠ دقيقة في الجلسة ويومياً في البيت" }, null);
+const both = splitDose({ sets: null, reps: null, holdSeconds: null, restSeconds: null, doseNote: "وضعية الجلوس في المركز والبيت" }, null);
+same("ش.٧ **المكانان في جملةٍ واحدة**: «١٥–٢٠ دقيقة في الجلسة» للمركز و«يومياً في البيت» للبيت، و«في المركز والبيت» للاثنين بواوِ «وضعية»",
+  [pd.center, pd.home, both.center, both.home], [["١٥–٢٠ دقيقة في الجلسة"], ["يومياً في البيت"], ["وضعية الجلوس في المركز والبيت"], ["وضعية الجلوس في المركز والبيت"]]);
+same("ش.٨ **الوحدةُ للرقم الصرف وحده**: «Low (trial: 640 kHz pulsed, 30 V)» بلا «%»، و«20–40» و«≤ 30» بها",
+  [items(intensityOf(dev("tecar", { powerPct: "Low (trial: 640 kHz pulsed, 30 V)" }))), items(intensityOf(dev("tecar", { powerPct: "20–40" }))), items(intensityOf(dev("tecar", { powerPct: "≤ 30" })))],
+  [["القدرة: Low (trial: 640 kHz pulsed, 30 V)"], ["القدرة: 20–40 %"], ["القدرة: ≤ 30 %"]]);
+
 console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);
 process.exit(failures ? 1 : 0);
