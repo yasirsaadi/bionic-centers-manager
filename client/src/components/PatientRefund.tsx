@@ -18,7 +18,7 @@ import { amountInArabicWords } from "@shared/reserve_withdrawals";
 import {
   REFUND_COMPANION_MAX, REFUND_DETAIL_MAX, REFUND_DETAIL_MIN, REFUND_NATIONAL_ID_MAX, REFUND_PRINT_PENDING_MESSAGE, REFUND_REASONS,
   defaultReduceCost, suggestReturnedSessions, type ReturnedSessions,
-  physioRefundWarnings, type PhysioRefundGuide,
+  physioRefundErrors, physioRefundGuide, type PhysioRefundGuide,
 } from "@shared/patient_refunds";
 import {
   AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -37,20 +37,20 @@ export interface RefundRow {
   requestedBy: number | null; requestedByName: string | null; requestedAt: string;
   decidedByName: string | null; decidedAt: string | null; decisionNote: string | null; paymentId: number | null;
   sessionsReturned: ReturnedSessions[] | null; sessionsLine: string | null; sessionsNow: SessionState[] | null;
-  /** تنبيهاتُ العلاج الطبيعي الحمراء للمعلَّق (§4.gj) — لا تمنع الاعتماد. */
+  /** ما يمنع اعتمادَ المعلَّق في العلاج الطبيعي (§4.hs) — «اعتماد» معطَّلٌ ما دام فيه شيء. */
   physioWarnings?: string[];
+  physioBlocked?: boolean;
   /** «استمارة استرداد مبلغ» (ترحيل ١٩٥، §4.gi) — غيرُ إلزاميَّين. */
   companionName: string | null; nationalId: string | null;
 }
 interface SessionState {
   treatmentType: string; bought: number; done: number; remaining: number; pending: number; available: number; price: number | null;
+  doneValue?: number; freeKnown?: number;
 }
 interface CaseOption {
   caseId: number; caseType: string; label: string; cost: number; netPaid: number; refundedBefore: number; pending: number; available: number;
   suggestDeductHospital: boolean | null; sessions: SessionState[] | null;
   physioGuide?: PhysioRefundGuide | null;
-  /** المُهدى بلا مال — يُطرح من قسمة سعر الجلسة (§4.gj). */
-  freeSessions?: number;
 }
 
 const money = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toLocaleString("en-US"));
@@ -169,15 +169,16 @@ export function RequestRefundDialog({ patientId, patientName, open, onClose }: {
     //  الاقتراحُ لنوعٍ واحدٍ له سعر: المبلغ ÷ السعر — ولأكثر من نوع يكتبه الموظّف.
     const priced = sessionRows.filter((r) => r.available > 0 && r.price);
     const next: Record<string, string> = {};
-    //  سعرُ الجلسة ممّا دفعه المريض (§4.gj) — وسعرُ النظام حين لا جلسات مشتراة يُحسب منها.
-    if (priced.length === 1) next[priced[0].treatmentType] = String(suggestReturnedSessions(n, c?.physioGuide?.perSession ?? priced[0].price, priced[0].available));
+    //  بالسعر الثابت (§4.hs) — فلا يُقترح عددٌ قيمتُه فوق ما يجوز استرجاعُه.
+    if (priced.length === 1) next[priced[0].treatmentType] = String(suggestReturnedSessions(n, priced[0].price, priced[0].available));
     setSessions(next);
   }, [n, c?.caseId, sessionsTouched]);
   const sessionsList: ReturnedSessions[] = sessionRows
     .map((r) => ({ treatmentType: r.treatmentType, sessionCount: Number(sessions[r.treatmentType] || 0) }))
     .filter((x) => x.sessionCount > 0);
-  //  **تنبيهٌ أحمر لا منع** (قرارُ المالك ٢٠٢٦-١١-١١، §4.gj): المبلغُ فوق قيمة الجلسات الباقية بسعر ما دفعه، والجلساتُ فوق الباقي.
-  const physioWarnings = physio && c && n > 0 ? physioRefundWarnings(n, sessionsList, c.sessions ?? [], c.netPaid, c.freeSessions ?? 0) : [];
+  //  **منعٌ لا تنبيه** (قرارُ المالك ٢٠٢٦-١٢-٠٢، §4.hs): ما حضره يُخصم ممّا دفعه بالسعر الثابت، وما فوق الباقي لا يُرسل — والخادمُ يردّه أيضاً.
+  const guide = physio && c ? (c.physioGuide ?? physioRefundGuide(c.netPaid, c.sessions ?? [], c.pending, c.cost)) : null;
+  const physioBlockers = physio && c && guide && n > 0 ? physioRefundErrors(n, sessionsList, c.sessions ?? [], guide) : [];
   const send = useMutation({
     mutationFn: async () => (await apiRequest("POST", "/api/patient-refunds", {
       patientId, caseId, amount: n, reason, detail: detail.trim(),
@@ -193,7 +194,7 @@ export function RequestRefundDialog({ patientId, patientName, open, onClose }: {
     },
     onError: (e: any) => { invalidate(qc, patientId); toast({ title: "تعذّر الإرسال", description: errText(e), variant: "destructive" }); },
   });
-  const ready = c && n > 0 && !tooMuch && reason && detail.trim().length >= REFUND_DETAIL_MIN
+  const ready = c && n > 0 && !tooMuch && physioBlockers.length === 0 && reason && detail.trim().length >= REFUND_DETAIL_MIN
     && !(isAdmin && opts.data?.askHospital && deduct === null);
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
@@ -248,7 +249,7 @@ export function RequestRefundDialog({ patientId, patientName, open, onClose }: {
                   <div className="rounded-md bg-muted px-3 py-2 space-y-0.5" data-testid="refund-case-money">
                     <p>دفع في هذا القسم: <b><Num n={c.netPaid + c.refundedBefore} /></b></p>
                     <p>استُرجع منه سابقاً: <b><Num n={c.refundedBefore} /></b>{c.pending > 0 && <> — ومعلَّقٌ بانتظار المسؤول: <b><Num n={c.pending} /></b></>}</p>
-                    <p>الحدّ الأعلى للاسترجاع: <b><Num n={c.available} /></b></p>
+                    <p>الحدّ الأعلى للاسترجاع: <b data-testid="refund-max"><Num n={guide ? Math.min(c.available, guide.available) : c.available} /></b></p>
                   </div>
                 )}
                 <FormRow icon={BadgeDollarSign} label="المبلغ المُسترد" testid="refund-form-amount">
@@ -282,18 +283,19 @@ export function RequestRefundDialog({ patientId, patientName, open, onClose }: {
                     })}
                   </div>
                 )}
-                {physio && c?.physioGuide && (
+                {physio && guide && (
                   <p className="rounded-md bg-muted px-3 py-2 text-xs" data-testid="refund-physio-guide">
-                    حدّ الاسترجاع المعتاد: قيمة الجلسات الباقية{" "}
-                    {c.physioGuide.bought > 0
-                      ? <>— <b><Num n={c.physioGuide.available} /></b> {c.physioGuide.available === 1 ? "جلسة" : "جلسات"} × <b><Num n={c.physioGuide.perSession} /></b> (سعر الجلسة ممّا دفعه: <Num n={c.physioGuide.netPaid} /> ÷ <Num n={c.physioGuide.bought} />) = <b><Num n={c.physioGuide.limit} /></b> دينار</>
-                      : <>— لا جلسات مشتراة في هذا القسم</>}
+                    يجوز استرجاعه: <b><Num n={guide.netPaid} /></b> دفعها − <b>{guide.done}</b> {guide.done === 1 ? "جلسة" : "جلسات"} حضرها بالسعر الثابت
+                    {" "}<b><Num n={guide.consumedValue} /></b>
+                    {guide.pendingMoney > 0 && <> − <b><Num n={guide.pendingMoney} /></b> معلَّقة في طلبٍ آخر</>}
+                    {" "}= <b data-testid="refund-physio-limit"><Num n={guide.available} /></b> دينار.
+                    <span className="block text-muted-foreground mt-0.5">الجلساتُ المهداة (البكج) لا تُسترجع، وما بقي منها يُلغى مع الاسترجاع.</span>
                   </p>
                 )}
-                {physioWarnings.length > 0 && (
+                {physioBlockers.length > 0 && (
                   <div className="rounded-md bg-red-600 text-white px-3 py-2 text-sm font-semibold space-y-1" data-testid="refund-physio-warning">
-                    {physioWarnings.map((w) => <p key={w} className="flex items-start gap-2"><AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />{w}</p>)}
-                    <p className="text-xs font-normal opacity-90">يمكنك الإرسال، ويظهر هذا التنبيه للمسؤول عند الاعتماد.</p>
+                    {physioBlockers.map((w) => <p key={w} className="flex items-start gap-2"><AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />{w}</p>)}
+                    <p className="text-xs font-normal opacity-90">لا يُرسل الطلب حتى يُصحَّح.</p>
                   </div>
                 )}
                 <FormRow icon={FileText} label="سبب الاسترجاع" testid="refund-form-reason">
@@ -441,7 +443,7 @@ export function RefundCard({ r, isAdmin }: { r: RefundRow; isAdmin: boolean }) {
           <>
             <Button size="sm" variant="outline" className="border-red-400 text-red-700" disabled={decide.isPending}
               onClick={() => { setNote(""); setDialog("reject"); }} data-testid={`refund-reject-${r.id}`}>رفض بسبب</Button>
-            <Button size="sm" disabled={decide.isPending || r.exceeds} onClick={() => { setNote(""); setDialog("approve"); }}
+            <Button size="sm" disabled={decide.isPending || r.exceeds || Boolean(r.physioBlocked)} onClick={() => { setNote(""); setDialog("approve"); }}
               data-testid={`refund-approve-${r.id}`}>اعتماد</Button>
           </>
         )}

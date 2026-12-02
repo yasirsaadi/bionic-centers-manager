@@ -86,7 +86,7 @@ ask the examiner to confirm it (you may add suggestions, for core.group and modu
 recorded safety answer, do NOT ask and do NOT ignore it — call report_new_finding (the examiner revises the examination). report_new_finding is
 for contradictions only; anything merely not recorded is asked. A textSafetyHits entry that is only a negation ("no pacemaker") needs nothing.
 ONSET CONTRADICTION (the single exception to the contradiction rule): when exam.onsetTextConflict is true, the safety sheet records the symptom
-onset as "unknown" while the diagnosis or chief complaint states a duration ("منذ ٦ أشهر", "for 2 years"). Ask it in your question round with
+onset as "unknown" while the diagnosis or chief complaint states a duration ("منذ 6 أشهر", "for 2 years"). Ask it in your question round with
 affects = "exam_field" and exam_fields = ["core.onsetKind"] (quote the duration the text states); when the examiner answers "date" the panel
 asks the date in the same answer. The answer is written into the examination. Do not plan around the contradiction and do not report it.
 NEVER WRITE TO THE EXAMINER: every plan text (precautions, rationale, notes, assumptions…) is approved and printed for the therapists. Never

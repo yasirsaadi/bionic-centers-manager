@@ -1,3 +1,4 @@
+import { PHYSIO_PACKAGE_HINT, physioPackageHintApplies } from "@shared/patient_refunds";
 import { useForm } from "react-hook-form";
 import { PatientVisibleBadge } from "@/components/patient/PatientVisibleBadge";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -406,6 +407,12 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
     ?? (resolvedCase === "physiotherapy" || (showTreatmentSection && treatmentEntries.some((e) => e.treatmentType)) ? "physiotherapy" : null);
   const watchedAmount = Number(form.watch("amount")) || 0;
   const settleError = settleMode && watchedAmount > 0 ? settleAmountError(watchedAmount, physioRemaining, (n) => formatMoney(n)) : null;
+  //  **تنبيهُ البكج** (§4.hs): المسؤولُ وحده يكتب المبلغ بيده هنا — فإن نزل تحت قيمة الجلسات المدفوعة بسعرها الثابت فلعلّه بكجٌ يُسجَّل هديةً.
+  const paidFixedValue = showTreatmentSection && !hasManualType && !settleMode
+    ? treatmentEntries.filter((e) => !e.isFree && e.treatmentType && TREATMENT_PRICES[e.treatmentType] !== undefined)
+      .reduce((s, e) => s + TREATMENT_PRICES[e.treatmentType] * (e.sessionCount || 0), 0)
+    : 0;
+  const showPackageHint = isAdmin && manualCostOverride && physioPackageHintApplies(watchedAmount, paidFixedValue);
 
   return (
     <>
@@ -663,6 +670,11 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
                       }}
                     />
                   </FormControl>
+                  {showPackageHint && (
+                    <p className="rounded-md border border-sky-400 bg-sky-50 px-2 py-1.5 text-xs text-sky-900" data-testid="payment-package-hint">
+                      {PHYSIO_PACKAGE_HINT}
+                    </p>
+                  )}
                   {settleMode && (
                     <p className={`text-xs ${settleError ? "text-destructive font-medium" : "text-muted-foreground"}`} data-testid="text-settle-hint">
                       {settleError ?? `يُطرح من المتبقي على العلاج الطبيعي — الحدّ الأعلى ${formatMoney(physioRemaining)}، ولا تُضاف جلسات.`}

@@ -9,11 +9,11 @@ import { recordRefundPaymentTx } from "../accounting/refund_payment";
 import { CLOSURE_PAYMENT_TAG, type ClosureServiceType } from "@shared/case_closure";
 import { PATIENT_IN_TRASH_ERROR } from "@shared/patient_trash";
 import {
-  REFUND_CASE_LABELS, REFUND_EXCEEDS_ERROR, REFUND_SESSIONS_REQUIRED_ERROR, refundReasonLabel, clampReturnedSessions, returnedSessionsTotal, physioRefundGuide,
-  returnedSessionsLine, type ReturnedSessions,
+  REFUND_CASE_LABELS, REFUND_EXCEEDS_ERROR, REFUND_SESSIONS_REQUIRED_ERROR, refundReasonLabel, physioRefundGuide, physioRefundErrors,
+  physioGiftCut, physioRefundPrices, returnedSessionsLine, type ReturnedSessions, type PhysioRefundGuide,
 } from "@shared/patient_refunds";
 import {
-  PHYSIO_KNOWN_TREATMENT_PRICES, describePhysioPlan, physioPlanKeyForPayment, resolvePurchasedSessions, type PhysioPlanEntry,
+  PHYSIO_KNOWN_TREATMENT_PRICES, PHYSIO_PRICES_BEFORE_2026_11, describePhysioPlan, physioPlanKeyForPayment, resolvePurchasedSessions, type PhysioPlanEntry,
 } from "@shared/pricing";
 import { physioSessionRows } from "@shared/physio_sheet_view";
 
@@ -76,6 +76,8 @@ export interface PhysioSessionState {
   /** ما يجوز إرجاعُه الآن: الباقي غيرُ المحضور ناقصاً المعلَّق. */
   available: number;
   price: number | null;
+  /** قيمةُ المحضور بالسعر الثابت بدفعات الشراء (§4.hs). */ doneValue?: number;
+  /** جلساتٌ مُهداة معروفة من سطر «مجاني». */ freeKnown?: number;
 }
 
 /**
@@ -89,13 +91,33 @@ export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: nu
   const [pt] = await rows<{ physio_plan: unknown; treatment_type: string | null; total_cost: number | null }>(ex, sql`
     SELECT physio_plan, treatment_type, total_cost FROM patients WHERE id = ${patientId}`);
   const [c] = await rows<{ cost: number | null }>(ex, sql`SELECT cost FROM patient_cases WHERE id = ${caseId}`);
-  const pays = await rows<{ payment_treatment_type: string | null; session_count: number | null; is_free_sessions: boolean | null; returned_sessions: unknown }>(ex, sql`
-    SELECT payment_treatment_type, session_count, is_free_sessions, returned_sessions FROM payments
-     WHERE patient_id = ${patientId} AND case_id = ${caseId}`);
+  const pays = await rows<{ payment_treatment_type: string | null; session_count: number | null; is_free_sessions: boolean | null; returned_sessions: unknown;
+    amount: number | null; day: string | null }>(ex, sql`
+    SELECT payment_treatment_type, session_count, is_free_sessions, returned_sessions, amount,
+           ((date + interval '3 hours')::date)::text AS day FROM payments
+     WHERE patient_id = ${patientId} AND case_id = ${caseId} ORDER BY date, id`);
   const visits = await rows<{ treatment_type: string | null; details: string | null; notes: string | null }>(ex, sql`
     SELECT treatment_type, details, notes FROM visits
      WHERE patient_id = ${patientId} AND deleted_at IS NULL AND device_episode_id IS NULL
        AND (case_id = ${caseId} OR case_id IS NULL)`);
+  //  **السعرُ الثابت بفترة الشراء** (§4.hs): أوّلُ دفعةٍ موجبة للقسم قبل تبدّل الأسعار ⟵ أسعارُ ما قبله.
+  const [first] = await rows<{ day: string | null }>(ex, sql`
+    SELECT MIN((date + interval '3 hours')::date)::text AS day FROM payments WHERE case_id = ${caseId} AND amount > 0`);
+  const prices = physioRefundPrices(first?.day ?? null, PHYSIO_KNOWN_TREATMENT_PRICES, PHYSIO_PRICES_BEFORE_2026_11);
+  //  **دفعاتُ الشراء بأسعار أيّامها** (مراجعةُ §4.hs): ما اشتُري في تشرين الأول بخمسةٍ وعشرين وفي تشرين الثاني بخمسةٍ وثلاثين — المحضورُ يُقيَّم
+  //  بالأقدم أوّلاً، وما زاد على الدفعات (خطّةٌ أو كلفة) بسعر القسم. وسطرٌ بنوعين معاً لا يُقسم فلا يُعدّ دفعة.
+  const lots: Record<string, { n: number; price: number }[]> = {};
+  const freeKnown: Record<string, number> = {};
+  for (const x of pays) {
+    const t = String(x.payment_treatment_type ?? "").trim();
+    const n = Math.max(0, Math.floor(Number(x.session_count) || 0));
+    if (!t || n <= 0) continue;
+    if (x.is_free_sessions === true) { freeKnown[t] = (freeKnown[t] ?? 0) + n; continue; }
+    if (Number(x.amount) <= 0) continue;
+    const table = physioRefundPrices(x.day, PHYSIO_KNOWN_TREATMENT_PRICES, PHYSIO_PRICES_BEFORE_2026_11);
+    if (table[t] == null) continue;
+    (lots[t] ??= []).push({ n, price: table[t] });
+  }
   const plan = Array.isArray(pt?.physio_plan) ? (pt!.physio_plan as any[]) : null;
   const bought = resolvePurchasedSessions({
     plan, treatmentTypeText: pt?.treatment_type ?? null,
@@ -120,24 +142,37 @@ export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: nu
       const remaining = Math.max(0, r.remaining);
       const pending = pendingBy[r.type] ?? 0;
       return { treatmentType: r.type, bought: r.bought, done: r.done, remaining, pending,
-        available: Math.max(0, remaining - pending), price: PHYSIO_KNOWN_TREATMENT_PRICES[r.type] ?? null };
+        available: Math.max(0, remaining - pending), price: prices[r.type] ?? null } as PhysioSessionState;
     });
-  //  **المُهدى بلا مال** (مراجعةُ §4.gj): يُطرح من المشترى حين يُحسب سعرُ الجلسة ممّا دفعه، وإلّا خفّض السعرَ ونبّه بلا سبب.
-  const freeSessions = pays.reduce((n, x) => n + (x.is_free_sessions === true ? Math.max(0, Number(x.session_count) || 0) : 0), 0);
-  return { state, hasPlan: bought.source === "plan", source: bought.source, freeSessions };
+  //  **نوعٌ بلا سعرٍ ثابت** («غير محدد» وما لا يُعرف) يأخذ أعلى سعرٍ ثابت بين أنواع القسم المشتراة، أو أدنى سعرٍ في الجدول —
+  //  لا ما دفعه ÷ ما اشتراه (المشترى يضمّ الهدية فيُخفّض السعرَ ويفتح الاسترجاع).
+  const pricedBought = state.filter((r) => r.price != null && r.price > 0 && r.bought > 0).map((r) => r.price as number);
+  const tableMin = Math.min(...Object.values(prices).filter((v) => v > 0));
+  for (const r of state) {
+    if (r.price == null || r.price <= 0) r.price = pricedBought.length ? Math.max(...pricedBought) : (Number.isFinite(tableMin) ? tableMin : null);
+    let d = Math.max(0, r.done);
+    let v = 0;
+    for (const lot of lots[r.treatmentType] ?? []) { if (d <= 0) break; const k = Math.min(d, lot.n); v += k * lot.price; d -= k; }
+    r.doneValue = v + d * (r.price ?? 0);
+    r.freeKnown = freeKnown[r.treatmentType] ?? 0;
+  }
+  return { state, hasPlan: bought.source === "plan", source: bought.source };
 }
 
 /**
- * **فحصُ الجلسات المُرجَعة** — لقسم العلاج الطبيعي مصفوفةٌ إلزامية (والفارغةُ «لا جلسات»)، ولغيره لا شيء.
- * كلُّ نوعٍ من أنواع الحالة. **وأكثرُ من الباقي لا يُمنع** (قرارُ المالك ٢٠٢٦-١١-١١، §4.gj) — تنبيهٌ أحمر للموظّف والمسؤول؛
- * و`applied` ما يُطرح فعلاً من العدّاد عند الاعتماد: الأقلُّ من المطلوب والباقي، فلا ينزل تحت الصفر.
+ * **فحصُ الاسترجاع في قسم العلاج الطبيعي — منعٌ لا تنبيه** (قرارُ المالك ٢٠٢٦-١٢-٠٢، §4.hs): لقسم العلاج الطبيعي مصفوفةٌ إلزامية
+ * (والفارغةُ «لا جلسات»)، ولغيره لا شيء. وكلُّ نوعٍ من أنواع الحالة، **والمبلغُ لا يتجاوز صافي ما دفعه ناقصاً قيمةَ ما حضره بالسعر الثابت**،
+ * والجلساتُ لا تتجاوز الباقي ولا تتجاوز قيمتُها الحدّ — وإلّا ٤٠٩ بأسبابه.
+ * عند الطلب يُطرح المعلَّقُ في طلباتٍ أخرى (مالاً وجلسات)؛ وعند الاعتماد لا (`atApproval`): كلُّ اعتمادٍ يُنقص الصافيَ فيُفحص الذي بعده عليه.
  */
 export async function checkReturnedSessionsTx(ex: Tx, p: {
   patientId: number; caseId: number; caseType: string; list: ReturnedSessions[] | null; exceptRequestId?: number;
-}): Promise<{ list: ReturnedSessions[] | null; applied: ReturnedSessions[] | null; hasPlan: boolean; source: string; state: PhysioSessionState[] }> {
+  amount: number; net: number; pendingMoney: number; atApproval?: boolean;
+  /** كلفةُ القسم — ما فوقها دفعٌ زائد يُسترجع بلا جلسات. */ caseCost: number | null;
+}): Promise<{ list: ReturnedSessions[] | null; hasPlan: boolean; source: string; state: PhysioSessionState[]; guide: PhysioRefundGuide | null }> {
   if (p.caseType !== "physiotherapy") {
     if (p.list && p.list.length) throw new RefundError(400, "الجلساتُ تُرجَع مع قسم العلاج الطبيعي وحده");
-    return { list: null, applied: null, hasPlan: false, source: "none", state: [] };
+    return { list: null, hasPlan: false, source: "none", state: [], guide: null };
   }
   if (!p.list) throw new RefundError(400, REFUND_SESSIONS_REQUIRED_ERROR);
   const { state, hasPlan, source } = await physioSessionStateTx(ex, p.patientId, p.caseId, p.exceptRequestId);
@@ -146,7 +181,11 @@ export async function checkReturnedSessionsTx(ex: Tx, p: {
       throw new RefundError(409, `لا جلساتِ «${x.treatmentType}» في هذا القسم — لم يتغيّر شيء`);
     }
   }
-  return { list: p.list, applied: clampReturnedSessions(p.list, state), hasPlan, source, state };
+  const rowsNow = p.atApproval ? state.map((r) => ({ ...r, pending: 0, available: r.remaining })) : state;
+  const guide = physioRefundGuide(p.net, rowsNow, p.atApproval ? 0 : p.pendingMoney, p.caseCost);
+  const errors = physioRefundErrors(p.amount, p.list, rowsNow, guide);
+  if (errors.length) throw new RefundError(409, errors.join(" — ") + " — لم يتغيّر شيء");
+  return { list: p.list, hasPlan, source, state: rowsNow, guide };
 }
 
 /**
@@ -230,11 +269,9 @@ export async function refundOptions(patientId: number) {
       available: Math.max(0, m.net - pending),
       sessions: physioState ? physioState.state : null,
     });
-    const freeOf = physioState?.freeSessions ?? 0;
     const last = out[out.length - 1];
-    //  **قيمةُ الجلسات الباقية بسعر ما دفعه** (§4.gj) — سطرٌ هادئ في النافذة، وما فوقه تنبيهٌ أحمر لا منع.
-    (last as any).physioGuide = last.sessions ? physioRefundGuide(m.net, last.sessions, freeOf) : null;
-    (last as any).freeSessions = freeOf;
+    //  **ما يجوز استرجاعُه** (§4.hs): صافي ما دفعه − ما حضره بالسعر الثابت − المعلَّق — والنافذةُ تمنع ما فوقه.
+    (last as any).physioGuide = last.sessions ? physioRefundGuide(m.net, last.sessions, pending, Number(c.cost ?? 0)) : null;
   }
   return out;
 }
@@ -274,7 +311,8 @@ export async function create(p: {
        WHERE case_id = ${p.caseId} AND status = 'pending' AND amount = ${p.amount} AND detail = ${p.detail}
          AND requested_by IS NOT DISTINCT FROM ${p.userId}`);
     if (dup) throw new RefundError(409, `طلبٌ بالمبلغ والتفصيل نفسيهما معلَّقٌ قبلُ (رقم ${dup.id}) — بانتظار المسؤول`);
-    const sessions = await checkReturnedSessionsTx(tx, { patientId: p.patientId, caseId: p.caseId, caseType: c.case_type, list: p.sessionsReturned });
+    const sessions = await checkReturnedSessionsTx(tx, { patientId: p.patientId, caseId: p.caseId, caseType: c.case_type, list: p.sessionsReturned,
+      amount: p.amount, net: m.net, pendingMoney: pending, caseCost: c.cost == null ? null : Number(c.cost) });
     const [ins] = await rows<{ id: number }>(tx, sql`
       INSERT INTO patient_refund_requests
         (patient_id, case_id, case_type, branch_id, amount, reason, detail, net_paid_at_request, requested_by, requested_by_name,
@@ -372,10 +410,11 @@ export async function approveTx(tx: Tx, id: number, p: ApproveInput, after: Afte
   if (plan) {
     throw new RefundError(409, "لهذه الحالة خطّةُ أقساطٍ نشطة — عدّلها أو ألغِها من «الأقساط» أوّلاً، ثمّ اعتمد الاسترجاع");
   }
-  //  **الجلساتُ المُرجَعة تُعاد فحصاً تحت القفل** — زيارةٌ سُجّلت بعد الطلب تُنقص الباقي، فلا يُرجَع ما حُضر.
+  //  **الجلساتُ المُرجَعة تُعاد فحصاً تحت القفل** — زيارةٌ سُجّلت بعد الطلب تُنقص ما يجوز استرجاعُه، فيُردّ الاعتمادُ (§4.hs).
   const sessions = await checkReturnedSessionsTx(tx, {
     patientId: cur.patientId, caseId: cur.caseId, caseType: c.case_type,
     list: c.case_type === "physiotherapy" ? (cur.sessionsReturned ?? []) : null, exceptRequestId: cur.id,
+    amount: cur.amount, net: m.net, pendingMoney: 0, atApproval: true, caseCost: c.cost == null ? null : Number(c.cost),
   });
   let costBefore: number | null = null;
   let costAfter: number | null = null;
@@ -398,21 +437,23 @@ export async function approveTx(tx: Tx, id: number, p: ApproveInput, after: Afte
                 ${`تخفيض كلفة الحالة مع الاسترجاع — سند ${cur.id}`})`);
     }
   }
+  //  **والهديةُ تُلغى مع الاسترجاع** (§4.hs): حين تُرجَع جلساتٌ يبقى للمريض من كلّ أنواع القسم ما يغطّيه الصافي بعد الاسترجاع بالسعر الثابت
+  //  (والدَّينُ قبله لمن اشترى بالدَّين) — والزائدُ جلساتٌ مُهداة تُطرح معه. والدفعُ الزائد بلا جلساتٍ لا يمسّ العدّاد.
+  const applied = sessions.guide
+    ? physioGiftCut(sessions.state, sessions.list, (m.net - cur.amount) - sessions.guide.consumedValue + Math.max(0, Number(c.cost ?? 0) - m.net), sessions.guide)
+    : [];
   const service = c.case_type as ClosureServiceType;
   const written = await recordRefundPaymentTx(tx, {
     patientId: cur.patientId, branchId: cur.branchId, caseId: cur.caseId, amount: cur.amount,
     paymentTreatmentType: CLOSURE_PAYMENT_TAG[service] ?? null,
     //  «سند ن — السبب: التفصيل» — والدفترُ يكتب قبلها «استرجاع: الاسم»، وجدولُ الدفعات يسمها «استرجاع» بالأحمر.
     notes: `سند ${cur.id} — ${refundReasonLabel(cur.reason)}: ${cur.detail}`
-      + (sessions.applied && sessions.applied.length ? ` — أُرجع ${returnedSessionsLine(sessions.applied)}` : "")
-      + (sessions.list && returnedSessionsTotal(sessions.list) > returnedSessionsTotal(sessions.applied)
-        ? ` (طُلب ${returnedSessionsLine(sessions.list)} — أكثر من الباقي)` : ""),
+      + (applied.length ? ` — أُرجع ${returnedSessionsLine(applied)}` : ""),
     actorUserId: p.userId,
   });
   //  **والعدّادُ ينقص بما أُرجع** بحسب مصدره: الخطّةُ تُنقَص (والعدّادُ يقرؤها وحدها فلا يُطرح مرّتين)، والمشتقُّ من الكلفة يُجمَّد
   //  خطّةً بـ«قبل − المُرجَع» (فلا يُسقطه تخفيضُ الكلفة ولا يُطرح فوقه)، والدفعاتُ يُكتب على صفّ الاسترجاع فيطرحه `resolvePurchasedSessions`.
-  //  **وما يُطرح هو `applied`** (§4.gj): المطلوبُ فوق الباقي لا يُنزل العدّادَ تحت الصفر.
-  const applied = sessions.applied ?? [];
+  //  **وما يُطرح هو `applied`**: المطلوبُ والهديةُ الملغاة معاً (§4.hs).
   if (applied.length) {
     if (sessions.hasPlan) {
       await returnFromPlanTx(tx, cur.patientId, applied);
@@ -423,9 +464,8 @@ export async function approveTx(tx: Tx, id: number, p: ApproveInput, after: Afte
       await tx.execute(sql`UPDATE payments SET returned_sessions = ${JSON.stringify(applied)}::jsonb WHERE id = ${written.paymentId}`);
     }
   }
-  //  **والطلبُ يحمل ما أُرجع فعلاً** (مراجعةُ §4.gj): المطلوبُ فوق الباقي لا يُطرح، فالاستمارةُ التي يوقّعها المريض والبطاقةُ والتدقيقُ
-  //  تقول ما نقص من العدّاد — والمطلوبُ باقٍ في سطر تدقيق الطلب وفي ملاحظة الدفعة «(طُلب …)».
-  const appliedJson = sessions.list === null ? null : JSON.stringify(sessions.applied ?? []);
+  //  **والطلبُ يحمل ما نقص من العدّاد** — المطلوبُ والهديةُ الملغاة منفصلةً (`giftCut`)، فالاستمارةُ والبطاقةُ تقولانهما.
+  const appliedJson = sessions.list === null ? null : JSON.stringify(applied);
   await tx.execute(sql`
     UPDATE patient_refund_requests SET payment_id = ${written.paymentId}, deduct_hospital = ${p.deductHospital},
            reduce_cost = ${p.reduceCost}, cost_before = ${costBefore}, cost_after = ${costAfter},

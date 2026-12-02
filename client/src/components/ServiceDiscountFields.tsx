@@ -6,6 +6,7 @@ import {
   computeServiceDiscount, DISCOUNT_REASONS, DISCOUNT_REASON_LABELS,
   FREE_DONATION_LABEL, type DiscountReason,
 } from "@shared/discount";
+import { PHYSIO_PACKAGE_HINT, physioPackageHintApplies } from "@shared/patient_refunds";
 import {
   EMPTY_DISCOUNT, discountBlocked, discountPayload, hasDiscount, paymentEntryRequired,
   type DiscountDraft,
@@ -30,8 +31,10 @@ export type { DiscountDraft };
 // وآخرُ في الخادم ينحرفان يوماً.
 
 export function ServiceDiscountFields({
-  originalPrice, value, onChange, disabled, testIdPrefix = "discount",
+  originalPrice, value, onChange, disabled, testIdPrefix = "discount", physioPackageHint = false,
 }: {
+  /** جلساتُ علاجٍ طبيعيّ: خصمٌ عليها قد يكون بكجاً — فيُنبَّه أن يُسجَّل هديةً (§4.hs). */
+  physioPackageHint?: boolean;
   /** السعرُ قبل الخصم — يحسبه صاحبُ الشاشة، والخادمُ يعيد حسابه. */
   originalPrice: number;
   value: DiscountDraft;
@@ -84,6 +87,12 @@ export function ServiceDiscountFields({
           <p className="text-xs text-muted-foreground">
             اتركه كما هو إن لم يكن هناك خصم — يمضي البيع مباشرةً بلا اعتماد.
           </p>
+        </div>
+      )}
+
+      {active && physioPackageHint && !value.isFree && calc.ok && physioPackageHintApplies(calc.finalPrice, originalPrice) && (
+        <div className="rounded-md border border-sky-400 bg-sky-50 px-3 py-2 text-sm text-sky-900" data-testid={`${testIdPrefix}-package-hint`}>
+          {PHYSIO_PACKAGE_HINT}
         </div>
       )}
 

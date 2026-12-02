@@ -63,7 +63,11 @@ export function defaultReduceCost(reason: string | null | undefined): boolean {
 // ══ **جلساتُ العلاج الطبيعي المُرجَعة** (ترحيل ١٩٣ — واقعةُ كرار ناصر ٢٠٢٦-١١-٠٧) ══════════════════════════════════════════════════
 // استرجاعُ قسم العلاج الطبيعي يسأل «كم جلسةً تُرجَع من كلّ نوع» — صفرٌ مقبولٌ (دفعٌ زائد)، والحدُّ الباقي غيرُ المحضور لكلّ نوع ناقصاً
 // المعلَّقَ في طلباتٍ أخرى. والاعتمادُ يطرحها من العدّاد: على صفّ الاسترجاع (`payments.returned_sessions`) أو من الخطّة لصاحبها.
-export interface ReturnedSessions { treatmentType: string; sessionCount: number }
+export interface ReturnedSessions {
+  treatmentType: string; sessionCount: number;
+  /** منها جلساتٌ مُهداة أُلغيت مع الاسترجاع (§4.hs) — داخلَ `sessionCount` فالعدّادُ يُطرح بالمجموع، والسطرُ يقولها منفصلة. */
+  giftCut?: number;
+}
 export const REFUND_SESSIONS_REQUIRED_ERROR = "اكتب كم جلسةً تُرجَع من كلّ نوع — صفرٌ إن لم تُرجَع جلسة";
 
 /** يقرأ المُرسَل: مصفوفةٌ بأنواعٍ مكتوبة وأعدادٍ صحيحة غير سالبة، والصفرُ يُحذف — و`null` لغير المصفوفة. */
@@ -83,41 +87,79 @@ export function returnedSessionsTotal(list: readonly ReturnedSessions[] | null |
   return (list ?? []).reduce((s, x) => s + (Number(x?.sessionCount) || 0), 0);
 }
 
-/** «٩ جلسات أجهزة علاج طبيعي · ٢ إبر صينية» — للبطاقة والسند وسجلّ التدقيق. */
+const sessionsWord = (n: number) => (n === 1 ? "جلسة" : "جلسات");
+/** «٩ جلسات أجهزة علاج طبيعي · ٢ إبر صينية» — للبطاقة والسند وسجلّ التدقيق، والهديةُ الملغاة منفصلة: «٤ جلسات … (وأُلغيت ١٠ مُهداة)». */
 export function returnedSessionsLine(list: readonly ReturnedSessions[] | null | undefined): string {
-  const parts = (list ?? []).filter((x) => x.sessionCount > 0).map((x) => `${x.sessionCount} ${x.sessionCount === 1 ? "جلسة" : "جلسات"} ${x.treatmentType}`);
+  const parts = (list ?? []).filter((x) => x.sessionCount > 0).map((x) => {
+    const cut = Math.max(0, Math.min(x.sessionCount, Math.floor(Number(x.giftCut) || 0)));
+    const paid = x.sessionCount - cut;
+    if (cut === 0) return `${paid} ${sessionsWord(paid)} ${x.treatmentType}`;
+    return paid > 0 ? `${paid} ${sessionsWord(paid)} ${x.treatmentType} (وأُلغيت ${cut} مُهداة)` : `أُلغيت ${cut} ${sessionsWord(cut)} ${x.treatmentType} مُهداة`;
+  });
   return parts.length ? parts.join(" · ") : "لا جلسات";
 }
 
-// ══ **تنبيهاتُ العلاج الطبيعي — لا منع** (قرارُ المالك ٢٠٢٦-١١-١١، §4.gj) ══════════════════════════════════════════════════════════
-// المنعُ الوحيد: لا يُرجَع أكثرُ ممّا دفعه المريض. وما سواه **تنبيهٌ أحمر** للموظّف وللمسؤول، والاعتمادُ قرارُه:
-//   • المبلغُ أكثرُ من قيمة الجلسات الباقية — وسعرُ الجلسة **ممّا دفعه المريض** (صافي ما دُفع ÷ ما اشتراه من جلسات)، لا سعرُ النظام.
-//   • عددُ الجلسات المُرجَعة أكثرُ من الباقي — والعدّادُ عند الاعتماد ينقص بالباقي وحده فلا ينزل تحت الصفر.
-export interface PhysioRefundSessionRow { treatmentType: string; bought: number; remaining: number; pending: number; available: number }
+// ══ **العلاجُ الطبيعي: ما حضره يُخصم ممّا دفعه بالسعر الثابت، والهديةُ لا تُسترجع** (قرارُ المالك ٢٠٢٦-١٢-٠٢، §4.hs) ══════════════════════
+// «سعرُ الجلسة ثابتٌ لا يتغيّر … والبكجاتُ هديةٌ مجانية من الدكتور ياسر: مريضٌ دفع ٧٠٠ ألف لعشرين جلسة وأُهدي عشراً ثمّ توقّف بعد ٢٣ —
+// استنفد العشرين التي دفعها، فلا شيء له». فكلُّ جلسةٍ محضورة تُقيَّم **بالسعر الثابت لنوعها** وتُخصم ممّا دفعه، والباقي وحده يُسترجع —
+// **منعٌ لا تنبيه** (كان تنبيهاً بقرار ٢٠٢٦-١١-١١، §4.gj، ونقضه المالك): فوقه يُردّ الطلبُ ويُردّ الاعتماد.
+// والقاعدةُ بالمال لا بسطر «مجاني» وحده لأنّ الهديةَ تُسجَّل في ثلاثة أبواب: سطرٌ مجانيّ في الدفعة، وسطرٌ مجانيّ في «الكلفة والجلسات»
+// (لا صفَّ دفعةٍ له)، وخصمٌ على السعر — والمالُ وحده يعرفها كلَّها.
+export interface PhysioRefundSessionRow {
+  treatmentType: string; bought: number; remaining: number; pending: number; available: number;
+  /** المحضور — وما لم يُذكر صفر. */ done?: number;
+  /** السعرُ الثابت لنوعه بفترة شرائه (`physioRefundPrices`) — `null` لنوعٍ لا سعرَ له. */ price?: number | null;
+  /** قيمةُ المحضور بالسعر الثابت محسوبةً بدفعات الشراء (القديمُ بسعره والجديدُ بسعره) — وبدونها `done × price`. */ doneValue?: number;
+  /** جلساتٌ مُهداة معروفة من سطر «مجاني» — يُلغى نوعُها آخراً. */ freeKnown?: number;
+}
 export interface PhysioRefundGuide {
   /** صافي ما دفعه في القسم الآن. */ netPaid: number;
-  /** ما اشتراه من جلسات (بعد ما أُرجع قبلُ). */ bought: number;
-  /** الباقي غيرُ المحضور، بعد المعلَّق في طلباتٍ أخرى. */ available: number;
-  /** سعرُ الجلسة ممّا دفعه — `null` حين لا جلسات مشتراة. */ perSession: number | null;
-  /** قيمةُ الجلسات الباقية بسعر ما دفعه — الحدُّ الذي يُنبَّه فوقه. */ limit: number;
+  /** الجلساتُ المحضورة كلُّها. */ done: number;
+  /** قيمتُها بالسعر الثابت. */ consumedValue: number;
+  /** ما يجوز استرجاعُه: صافي ما دفعه ناقصاً قيمةَ ما حضره، ولا ينزل تحت الصفر. */ refundable: number;
+  /** المعلَّقُ في طلباتٍ أخرى على القسم. */ pendingMoney: number;
+  /** ما يجوز استرجاعُه الآن بعد المعلَّق — **الحدّ**. */ available: number;
+  /** الحدُّ نفسُه — اسمُه القديم في الواجهة والبطاقة. */ limit: number;
+  /** سعرُ نوعٍ بلا سعرٍ ثابت: ما دفعه ÷ ما اشتراه — و`null` بلا مشترى. */ fallbackPrice: number | null;
+  /** الدفعُ الزائد الحقيقيّ: صافي ما دفعه فوق كلفة القسم — يُسترجع بلا جلسات. */ overpay: number;
 }
+
+/** يومُ تبدّل الأسعار (§4.fu) — ما اشتُري قبله بأسعاره. */
+export const PHYSIO_PRICE_SWITCH_DAY = "2026-11-01";
+/**
+ * **جدولُ السعر الثابت لقسمٍ بعينه**: أوّلُ دفعةٍ موجبة له قبل ٢٠٢٦-١١-٠١ ⟵ أسعارُ ما قبله (من دفع ٢٥ ألفاً للجلسة لا تُقيَّم جلستُه
+ * بخمسةٍ وثلاثين فيُحرم ما بقي له)، وما بعده ⟵ الحاليّ؛ والنوعُ الذي لم يكن قبله يأخذ الحاليّ.
+ */
+export function physioRefundPrices(firstPaidDay: string | null | undefined,
+  current: Readonly<Record<string, number>>, before: Readonly<Record<string, number>>): Record<string, number> {
+  return firstPaidDay && firstPaidDay < PHYSIO_PRICE_SWITCH_DAY ? { ...current, ...before } : { ...current };
+}
+
 export function physioRefundGuide(netPaid: number, rows: readonly PhysioRefundSessionRow[] | null | undefined,
-  /** الجلساتُ المُهداة — بلا مال، فلا تدخل في قسمة سعر الجلسة (مراجعةُ §4.gj). */ freeSessions = 0): PhysioRefundGuide {
+  /** المعلَّقُ في طلباتٍ أخرى — يُطرح من الحدّ عند الطلب، وصفرٌ عند الاعتماد (كلُّ اعتمادٍ يُنقص الصافيَ فيُفحص الذي بعده عليه). */
+  pendingMoney = 0,
+  /** كلفةُ القسم — ما فوقها من الصافي دفعٌ زائد يُسترجع بلا جلسات؛ و`null` لا دفعَ زائداً. */
+  caseCost: number | null = null): PhysioRefundGuide {
   const list = rows ?? [];
-  const all = list.reduce((s, r) => s + Math.max(0, Number(r.bought) || 0), 0);
-  const free = Math.max(0, Math.floor(Number(freeSessions) || 0));
-  //  المشترى بالمال وحده؛ وإن أكلت الهدايا العددَ كلَّه (بياناتٌ قديمة) يُقسم على الكلّ.
-  const bought = all - free > 0 ? all - free : all;
-  const available = list.reduce((s, r) => s + Math.max(0, Number(r.available) || 0), 0);
   const net = Math.max(0, Number(netPaid) || 0);
-  const perSession = bought > 0 ? Math.round(net / bought) : null;
-  //  الحدُّ = الباقي × سعرُ الجلسة كما يُعرض (فالمعادلةُ تجمع)، ولا يتجاوز ما دفعه.
-  const limit = perSession != null ? Math.min(net, available * perSession) : 0;
-  return { netPaid: net, bought, available, perSession, limit };
+  const bought = list.reduce((s, r) => s + Math.max(0, Number(r.bought) || 0), 0);
+  const fallbackPrice = bought > 0 ? Math.round(net / bought) : null;
+  let done = 0;
+  let consumedValue = 0;
+  for (const r of list) {
+    const d = Math.max(0, Math.floor(Number(r.done) || 0));
+    done += d;
+    consumedValue += r.doneValue != null ? Math.max(0, Math.round(r.doneValue)) : d * (r.price != null && r.price > 0 ? r.price : (fallbackPrice ?? 0));
+  }
+  const refundable = Math.max(0, net - consumedValue);
+  const pending = Math.max(0, Math.round(Number(pendingMoney) || 0));
+  const available = Math.max(0, refundable - pending);
+  const overpay = caseCost == null ? 0 : Math.max(0, net - Math.max(0, Number(caseCost) || 0));
+  return { netPaid: net, done, consumedValue, refundable, pendingMoney: pending, available, limit: available, fallbackPrice, overpay };
 }
-/** المبلغُ فوق قيمة الجلسات الباقية؟ — وبكم. */
+/** بكم فوق الحدّ. */
 export function refundOverSessionsValue(amount: number, guide: PhysioRefundGuide): number {
-  return Math.max(0, Math.round(Number(amount) || 0) - guide.limit);
+  return Math.max(0, Math.round(Number(amount) || 0) - guide.available);
 }
 /** الأنواعُ التي طُلب إرجاعُ أكثرَ من الباقي منها — بالعدد المطلوب والباقي. */
 export function sessionsOverRemaining(list: readonly ReturnedSessions[] | null | undefined,
@@ -130,33 +172,91 @@ export function sessionsOverRemaining(list: readonly ReturnedSessions[] | null |
   }
   return out;
 }
-/** ما يُطرح فعلاً من العدّاد: لكلّ نوعٍ الأقلُّ من المطلوب والباقي — فلا ينزل العدّادُ تحت الصفر. */
-export function clampReturnedSessions(list: readonly ReturnedSessions[] | null | undefined,
-  rows: readonly { treatmentType: string; remaining: number }[] | null | undefined): ReturnedSessions[] {
-  return (list ?? []).map((x) => {
-    const remaining = Math.max(0, Number((rows ?? []).find((r) => r.treatmentType === x.treatmentType)?.remaining) || 0);
-    return { treatmentType: x.treatmentType, sessionCount: Math.min(x.sessionCount, remaining) };
-  }).filter((x) => x.sessionCount > 0);
-}
+const priceOf = (rows: readonly PhysioRefundSessionRow[], t: string, g: PhysioRefundGuide) => {
+  const p = rows.find((r) => r.treatmentType === t)?.price;
+  return p != null && p > 0 ? p : (g.fallbackPrice ?? 0);
+};
 
-/** نصُّ التنبيهات الحمراء — للنافذة والبطاقة وتلغرام بحرفٍ واحد. فارغةٌ حين لا تجاوز. */
-export function physioRefundWarnings(amount: number, list: readonly ReturnedSessions[] | null | undefined,
-  rows: readonly PhysioRefundSessionRow[] | null | undefined, netPaid: number, freeSessions = 0): string[] {
+/**
+ * **أسبابُ المنع** — نصٌّ واحد للنافذة والبطاقة والخادم، وفارغةٌ حين يجوز الطلب. ثلاثةٌ:
+ *   • المبلغُ فوق ما يجوز استرجاعُه (صافي ما دفعه − قيمةُ ما حضره بالسعر الثابت − المعلَّق).
+ *   • جلساتُ نوعٍ فوق الباقي منه.
+ *   • قيمةُ الجلسات المُرجَعة بالسعر الثابت فوق ما يجوز استرجاعُه — الزائدُ جلساتٌ مُهداة.
+ */
+export function physioRefundErrors(amount: number, list: readonly ReturnedSessions[] | null | undefined,
+  rows: readonly PhysioRefundSessionRow[] | null | undefined, guide: PhysioRefundGuide): string[] {
   const out: string[] = [];
-  const g = physioRefundGuide(netPaid, rows, freeSessions);
-  const over = refundOverSessionsValue(amount, g);
-  if (over > 0) {
-    out.push(g.bought > 0 && g.available > 0
-      ? `المبلغ ${fmt(amount)} أكثر من قيمة الجلسات الباقية (${g.available} ${g.available === 1 ? "جلسة" : "جلسات"} × ${fmt(g.perSession ?? 0)} = ${fmt(g.limit)}) بـ${fmt(over)}`
-      : `المبلغ ${fmt(amount)} ولا جلسات باقية غير محضورة للمريض`);
+  const all = rows ?? [];
+  const a = Math.max(0, Math.round(Number(amount) || 0));
+  const doneText = `${guide.done} ${guide.done === 1 ? "جلسة" : "جلسات"}`;
+  if (a > guide.available) {
+    out.push(guide.refundable <= 0
+      ? `استهلك المريض ما دفعه: دفع ${fmt(guide.netPaid)} وحضر ${doneText} قيمتها ${fmt(guide.consumedValue)} بالسعر الثابت — ما بقي له جلساتٌ مُهداة لا تُسترجع`
+      : `أكثر ما يجوز استرجاعه ${fmt(guide.available)} (دفع ${fmt(guide.netPaid)} − ${doneText} محضورة بالسعر الثابت ${fmt(guide.consumedValue)}`
+        + (guide.pendingMoney > 0 ? ` − ${fmt(guide.pendingMoney)} معلَّقة في طلبٍ آخر` : "") + `) والمطلوب ${fmt(a)}`);
   }
-  for (const x of sessionsOverRemaining(list, rows)) {
-    out.push(`طُلب إرجاع ${x.asked} ${x.treatmentType} والباقي ${x.available}`
-      + (x.pending > 0 ? ` (بعد ${x.pending} معلَّقة في طلبٍ آخر)` : "") + " — العدّاد ينقص بالباقي وحده");
+  for (const x of sessionsOverRemaining(list, all)) {
+    out.push(`طُلب إرجاع ${x.asked} ${x.treatmentType} والباقي ${x.available}` + (x.pending > 0 ? ` (بعد ${x.pending} معلَّقة في طلبٍ آخر)` : ""));
+  }
+  const asked = (list ?? []).reduce((s, x) => s + Math.max(0, x.sessionCount) * priceOf(all, x.treatmentType, guide), 0);
+  //  مَن يُرجع كلَّ ما بقي له من كلّ نوعٍ ذكره لا يأخذ هديةً — فلا يُمنع بالقيمة (خصمٌ حقيقيّ: دفع ٣٠٠ ألف لعشرٍ ويُرجعها كلَّها).
+  const returnsAll = (list ?? []).length > 0 && (list ?? []).every((x) => x.sessionCount >= Math.max(0, Number(all.find((r) => r.treatmentType === x.treatmentType)?.available) || 0));
+  if (asked > guide.available && !returnsAll) {
+    out.push(`الجلسات المُرجَعة (${returnedSessionsLine(list)}) قيمتها ${fmt(asked)} بالسعر الثابت — أكثر ممّا يجوز استرجاعه ${fmt(guide.available)}، والزائد جلساتٌ مُهداة لا تُرجَع`);
+  }
+  //  **المالُ يقابله جلسات** (مراجعةُ §4.hs): ما فوق الدفع الزائد الحقيقيّ يُرجَع بجلساته — وإلّا استرجع المريضُ مالَه وبقيت جلساتُه كلُّها في العدّاد.
+  const left = all.reduce((s, r) => s + Math.max(0, Number(r.available) || 0), 0);
+  if (left > 0 && a > asked + guide.overpay) {
+    out.push(`المبلغ ${fmt(a)} أكثر من قيمة الجلسات المُرجَعة بالسعر الثابت (${fmt(asked)}`
+      + (guide.overpay > 0 ? ` + دفعٌ زائد ${fmt(guide.overpay)}` : "") + `) — اكتب كم جلسةً تُرجَع`);
   }
   return out;
 }
+
+/**
+ * **الهديةُ تُلغى مع الاسترجاع** (قرارُ المالك ٢٠٢٦-١٢-٠٢): من كلّ أنواع القسم يبقى للمريض ما يغطّيه **ما بقي له بعد
+ * الاسترجاع** بالسعر الثابت — والزائدُ جلساتٌ مُهداة تُلغى معه. `budget` = الصافي بعد الاسترجاع − قيمةُ ما حضره + الدَّينُ قبله
+ * (الكلفةُ − الصافي): فلا تُلغى جلسةٌ اشتراها بالدَّين ولم يدفعها بعد، ولا يُبقي تركُ الكلفة بلا تخفيضٍ هديةً.
+ * الناتجُ ما يُطرح من العدّاد: `sessionCount` المطلوبُ والملغى معاً، و`giftCut` الملغى منها.
+ */
+export function physioGiftCut(rows: readonly PhysioRefundSessionRow[] | null | undefined, list: readonly ReturnedSessions[] | null | undefined,
+  budget: number, guide: PhysioRefundGuide): ReturnedSessions[] {
+  const all = rows ?? [];
+  //  الدفعُ الزائد بلا جلساتٍ لا يمسّ العدّاد — المريضُ يكمل وهديتُه باقية.
+  if (!(list ?? []).some((x) => x.sessionCount > 0)) return [];
+  const asked = new Map((list ?? []).map((x) => [x.treatmentType, Math.max(0, x.sessionCount)]));
+  //  **كلُّ أنواع القسم** (مراجعةُ §4.hs) لا المذكورةُ وحدها — والمبلغُ الباقي يُبقي أوّلاً ما لا هديةَ معروفةً في نوعه ثمّ ما ذُكر.
+  const order = all.filter((r) => Math.max(0, Number(r.remaining) || 0) > 0 || asked.has(r.treatmentType))
+    .map((r, i) => ({ r, i }))
+    .sort((x, y) => ((x.r.freeKnown ?? 0) > 0 ? 1 : 0) - ((y.r.freeKnown ?? 0) > 0 ? 1 : 0)
+      || (asked.has(x.r.treatmentType) ? 0 : 1) - (asked.has(y.r.treatmentType) ? 0 : 1) || x.i - y.i);
+  let left = Math.max(0, Math.round(Number(budget) || 0));
+  const out: ReturnedSessions[] = [];
+  for (const { r } of order) {
+    const rem = Math.max(0, Math.floor(Number(r.remaining) || 0));
+    const a = Math.min(asked.get(r.treatmentType) ?? 0, rem);
+    const rest = rem - a;
+    const price = priceOf(all, r.treatmentType, guide);
+    const keep = price > 0 ? Math.min(rest, Math.floor(left / price)) : rest;
+    left -= keep * price;
+    const cut = rest - keep;
+    if (a + cut > 0) out.push(cut > 0 ? { treatmentType: r.treatmentType, sessionCount: a + cut, giftCut: cut } : { treatmentType: r.treatmentType, sessionCount: a });
+  }
+  //  بترتيب ما أُرسل ثمّ الباقي — فالسطرُ يبدأ بما طلبه الموظّف.
+  return out.sort((x, y) => (asked.has(x.treatmentType) ? 0 : 1) - (asked.has(y.treatmentType) ? 0 : 1));
+}
 const fmt = (n: number) => Math.round(Number(n) || 0).toLocaleString("en-US");
+
+/**
+ * **تنبيهُ البكج** (قرارُ المالك ٢٠٢٦-١٢-٠٢، §4.hs) — تنبيهٌ لا منع، حين ينزل سعرُ جلسات العلاج الطبيعي المدفوعة تحت سعرها الثابت:
+ * البكجُ هديةٌ من الدكتور ياسر لا خصم، فيُسجَّل سطراً «مجاني» مستقلّاً بجانب الجلسات المدفوعة بسعرها.
+ */
+export const PHYSIO_PACKAGE_HINT = "هل هذا بكج (ادفع 10 واحصل على 4)؟ لا تسجّله خصماً: اكتب الجلسات المدفوعة بسعرها الثابت، وأضف الجلسات المهداة سطراً «مجاني» مستقلّاً. وإن كان خصماً حقيقياً فتابع.";
+/** أينبغي التنبيه؟ مبلغُ الجلسات المدفوعة أقلُّ من قيمتها بالسعر الثابت. */
+export function physioPackageHintApplies(paidAmount: number, fixedValue: number): boolean {
+  const a = Number(paidAmount), v = Number(fixedValue);
+  return Number.isFinite(a) && Number.isFinite(v) && v > 0 && a >= 0 && a < v;
+}
 
 /** الاقتراحُ في النافذة: المبلغ ÷ سعرِ النوع، مقرَّباً للأسفل، ولا يتجاوز الباقي. */
 export function suggestReturnedSessions(amount: number, price: number | null | undefined, remaining: number): number {
