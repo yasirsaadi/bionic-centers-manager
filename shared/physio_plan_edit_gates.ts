@@ -366,8 +366,12 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   //  و«لم يُتحقَّق» مانعةٌ حتى يراجعها المعتمِد — إلّا في جولات Bionic AI (`opus_amend`): ليست ممّا يصلحه النموذج، فتبقى للمعتمِد عند القبول.
   if (ctx.constraints?.length) {
     const v = constraintVerdict(fixed, ctx.constraints, ctx.constraintCards ?? new Map());
+    //  بندٌ «لم يُتحقَّق» لم يتغيّر عن النسخة النافذة (البصمةُ نفسُها) لا يمنع تعديلاً لا يمسّه — تنبيهٌ يبقى؛ والمخالفةُ تمنع دائماً.
+    const baseFp = base && (policy === "direct_edit" || policy === "accept")
+      ? new Map(constraintVerdict(base, ctx.constraints, ctx.constraintCards ?? new Map()).findings.map((f) => [f.target, f.fingerprint])) : null;
     for (const f of v.findings) {
       if (f.kind === "unverified" && policy === "opus_amend") continue;
+      if (f.kind === "unverified" && baseFp?.get(f.target) === f.fingerprint) { warn(CONSTRAINT_UNVERIFIED_CODE, f.target, `${f.reasonAr} — لم يتغيّر في هذا التعديل`); continue; }
       always(f.kind === "violation" ? CONSTRAINT_VIOLATION_CODE : CONSTRAINT_UNVERIFIED_CODE, f.target, `${f.reasonAr} — التصحيح: ${f.fixAr}`);
     }
   }

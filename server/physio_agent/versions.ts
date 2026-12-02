@@ -22,7 +22,7 @@ import {
 } from "@shared/physio_plan_versions";
 import { applyEditGates, reasonOf, type EditGateContext, type EditGatePolicy, type EditGateResult } from "@shared/physio_plan_edit_gates";
 import {
-  approverConstraints, branchDeviceCodes, exerciseMap, fingerprintOf, knownDeviceCodes, loadExam, loadGateProtocol, newestAgentExamId, newestV2ExamId, patientIds, type ExamRow,
+  approverConstraints, branchDeviceCodes, exerciseMap, fingerprintOf, knownDeviceCodes, loadExam, loadGateProtocol, newestAgentExamId, newestPhysioExamId, newestV2ExamId, patientIds, type ExamRow,
 } from "./context";
 import { AgentJobError, cancelActiveJobsTx, enqueueReviseTx, jobOf, lockPatientAgent, notifyApproversTx, type Actor, type JobRecord } from "./store";
 import { AgentStop } from "./model";
@@ -304,10 +304,21 @@ export async function buildEditGateContext(ex: any, plan: Record<string, any>, b
       baseVersion: plan.opus_version ?? null, examConfirm: examConfirmOf(live),
       examPrecautions: live ? examPrecautions(readStoredAssessment(live.assessment)) : [],
       //  واقعةُ ٣٢٩٠ — قيودُ المعاينة الصريحة ونصوصُ البطاقات كاملةً: كلُّ نسخةٍ تُفحص بها (الاعتمادُ والتصحيحُ والتعديلُ وقبولُ اقتراح Bionic AI).
-      constraints: examConstraintsOfRow(live, await planJobQa(ex, plan)), constraintCards: await constraintCards(ex, exIds) },
+      constraints: await planConstraints(ex, patientId, live, plan), constraintCards: await constraintCards(ex, exIds) },
     exam: live, protocol,
     basis: await basisOf(ex, patientId, live, gate?.code ?? null, Number(plan.branch_id), candidate.mode === "library" ? candidate.protocolId : null),
   };
+}
+/** §4.hx — **قيودُ الخطّة**: معاينةُ الإصدار الثاني أو الثالث للبوّابة واتّحادُها بأحدث معاينة علاجٍ طبيعيّ بأيّ استمارة (قد تكون الأولى بنصٍّ يمنع الانحناء). */
+async function planConstraints(ex: any, patientId: number, live: ExamRow | null, plan: Record<string, any>) {
+  const qa = await planJobQa(ex, plan);
+  const out = examConstraintsOfRow(live, qa);
+  const newestAny = await newestPhysioExamId(ex, patientId);
+  if (newestAny && newestAny !== live?.id) {
+    const other = await loadExam(ex, newestAny);
+    for (const c of examConstraintsOfRow(other, [])) if (!out.some((x) => x.key === c.key)) out.push(c);
+  }
+  return out;
 }
 /** §4.hd (المراجعة) — معاينةُ الإصدار الثالث الحيّة للبوّابات (وغيرُها `null`): المخزَّنةُ ونصوصُها الحرّة. */
 function examConfirmOf(live: ExamRow | null): EditGateContext["examConfirm"] {
@@ -501,7 +512,7 @@ export async function proposalConstraintCheck(planId: number) {
   const v = constraintVerdict(candidate, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map());
   return {
     constraints: v.constraints, findings: v.findings, reviewedTargets: v.reviewedTargets,
-    constraintIssueIds: unresolvedMajorsOf(result).filter(isConstraintIssue).map((i) => i.id),
+    constraintIssueIds: (g.ctx.constraints?.length ?? 0) > 0 ? unresolvedMajorsOf(result).filter(isConstraintIssue).map((i) => i.id) : [],
     corrected: result?.final?.constraintFix ?? null,
     items: candidate.phases.map((p) => ({ position: p.position, nameAr: p.nameAr, education: p.education, notes: p.notes,
       exercises: p.exercises.map((x) => ({ exerciseId: x.exerciseId, nameAr: x.nameAr, steps: x.card?.steps ?? null, adaptedAr: x.adaptedAr ?? null,
@@ -537,6 +548,14 @@ export async function correctProposalConstraints(planId: number, body: any, acto
     const has = (ph: number, id: number) => c.phases.some((p) => p.position === ph && p.exercises.some((x) => x.exerciseId === id));
     const removes = Array.isArray(body?.removeExercises) ? body.removeExercises : [];
     const adapts = Array.isArray(body?.adapt) ? body.adapt : [];
+    const removeDevices = Array.isArray(body?.removeDevices) ? body.removeDevices.map(String).slice(0, 40) : [];
+    const reviewTargets = Array.isArray(body?.reviewTargets) ? body.reviewTargets.map(String).slice(0, 200) : [];
+    const hasHome = Boolean(body?.texts && typeof body.texts === "object" && "homeProgramAr" in body.texts);
+    const phaseTextsIn = Array.isArray(body?.phaseTexts) ? body.phaseTexts.slice(0, 20) : [];
+    //  تصحيحٌ فارغ لا يُقبل — وإلّا رفع علامةَ «صُحِّح» بلا تصحيح.
+    if (!removes.length && !adapts.length && !removeDevices.length && !reviewTargets.length && !hasHome && !phaseTextsIn.length) {
+      return refused(400, "correction_empty", "لا تصحيحَ في الطلب — أزل بنداً أو عدّله أو راجِعه");
+    }
     if (removes.length > 100 || adapts.length > 100) return refused(400, "correction_invalid", "التصحيحُ أطولُ من المسموح");
     for (const r of [...removes, ...adapts]) if (!has(Number(r?.phase), Number(r?.exerciseId))) return refused(400, "correction_invalid", "تمرينٌ ليس في الخطّة — أعد تحميلها");
     const removeSet = new Set(removes.map(key));
@@ -554,25 +573,31 @@ export async function correctProposalConstraints(planId: number, body: any, acto
         c.exerciseChanges.push({ kind: "remove", phase: ph.position, fromId: Number(x.exerciseId), toId: null, reasonAr: "أزاله المعتمِدُ لقيدٍ في المعاينة", by: "approver" });
       }
     }
-    if (body?.texts && typeof body.texts === "object" && "homeProgramAr" in body.texts) {
+    if (hasHome) {
       const t = txt(body.texts.homeProgramAr, PROTOCOL_TEXT_MAX);
       if (t === undefined) return refused(400, "correction_invalid", "البرنامجُ المنزليّ نصٌّ");
-      //  العربيُّ ما كتبه المعتمِد، والإنكليزيُّ القديم يُمحى (كان يحمل المخالفة نفسَها).
-      if (t !== c.texts.homeProgramAr) { c.texts.homeProgramAr = t; c.texts.homeProgramEn = null; }
+      //  العربيُّ ما كتبه المعتمِد، والإنكليزيُّ القديم يُمحى دائماً (قد يحمل المخالفةَ وحده).
+      c.texts.homeProgramAr = t; c.texts.homeProgramEn = null;
     }
-    for (const pt of Array.isArray(body?.phaseTexts) ? body.phaseTexts.slice(0, 20) : []) {
+    for (const code of removeDevices) {
+      const d = c.devices.find((x) => x.deviceCode === code);
+      if (!d) return refused(400, "correction_invalid", "جهازٌ ليس في الخطّة — أعد تحميلها");
+      c.devices = c.devices.filter((x) => x.deviceCode !== code);
+      c.removed.push({ deviceCode: code, reasonAr: "أزاله المعتمِدُ لقيدٍ في المعاينة", by: "approver", code: "constraint_fix" });
+    }
+    for (const pt of phaseTextsIn) {
       const ph = c.phases.find((p) => p.position === Number(pt?.phase));
       if (!ph) return refused(400, "correction_invalid", "مرحلةٌ ليست في الخطّة");
       for (const k of ["education", "notes"] as const) {
         if (!(k in pt)) continue;
         const t = txt(pt[k], PROTOCOL_TEXT_MAX);
         if (t === undefined) return refused(400, "correction_invalid", "نصُّ المرحلة غيرُ صالح");
-        if (t !== ph[k]) { ph[k] = t; ph[k === "education" ? "educationEn" : "notesEn"] = null; }
+        ph[k] = t; ph[k === "education" ? "educationEn" : "notesEn"] = null;
       }
     }
     const g = await buildEditGateContext(tx, plan, null, c, { fetched: new Set((result.fetchedUrls ?? []) as string[]), examId: exam?.id ?? null });
     c = serverDerived(c, g, await protocolRowOf(tx, c));
-    const reviewed = withConstraintReviews(c, g.ctx, Array.isArray(body?.reviewTargets) ? body.reviewTargets.map(String).slice(0, 200) : undefined, actor.name);
+    const reviewed = withConstraintReviews(c, g.ctx, reviewTargets, actor.name);
     if (!reviewed.ok) return reviewed;
     c = reviewed.snapshot;
     const res = applyEditGates(c, g.ctx, "approval", null);
@@ -582,7 +607,7 @@ export async function correctProposalConstraints(planId: number, body: any, acto
     await tx.execute(sql`UPDATE physio_agent_jobs SET result = ${JSON.stringify(next)}::jsonb, updated_at = now() WHERE id = ${job.id}`);
     const v = constraintVerdict(res.snapshot, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map());
     await logAudit({ entityType: "physio_plan", entityId: planId, action: "proposal_constraint_fix", userId: actor.userId, userName: actor.name, branchId: plan.branch_id,
-      newValues: { jobId: Number(job.id), removed: removes.map(key), adapted: adapts.map(key), reviewed: body?.reviewTargets ?? [], remaining: v.findings.map((f) => `${f.kind}:${f.target}`) },
+      newValues: { jobId: Number(job.id), removed: removes.map(key), removedDevices: removeDevices, adapted: adapts.map(key), reviewed: reviewTargets, remaining: v.findings.map((f) => `${f.kind}:${f.target}`) },
       notes: "صحّح المعتمِدُ اقتراحَ Bionic AI لقيود المعاينة قبل الاعتماد — والاقتراحُ الأصليّ محفوظ", ipAddress: actor.ip ?? null, userAgent: actor.userAgent ?? null, tx });
     return { ok: true as const, proposalHash: proposalHashOf(Number(job.id), next), blocking: res.blocking, findings: v.findings };
   });
@@ -619,13 +644,7 @@ export async function approveOpusPlanVersioned(planId: number, body: any, actor:
     if (await deps.hasActivePlan(tx, Number(plan.patient_id))) return refused(409, "patient_has_active_plan", "للمريض خطّةٌ معتمَدة قائمة — أوقفها أوّلاً");
     const majors = unresolvedMajorsOf(result);
     const acks = new Set<string>(Array.isArray(body?.acknowledgedIssueIds) ? body.acknowledgedIssueIds.map(String) : []);
-    //  واقعةُ ٣٢٩٠ — **ملاحظةٌ عن قيدٍ طبّيٍّ صريح لا يرفعها إقرار**: تُحلّ بتصحيح الاقتراح (`correctProposalConstraints`) ثمّ بفحص القيود الحتميّ أدناه.
-    const constraintIssues = majors.filter(isConstraintIssue);
-    if (constraintIssues.length && !result?.final?.constraintFix) {
-      return refused(409, "opus_constraint_issue", `ملاحظةٌ عن قيدٍ طبّيّ صريح لا يرفعها الإقرار: ${constraintIssues.map((i) => i.problemAr).join("؛ ")} — `
-        + "صحّح البندَ المخالف أو راجِع البنودَ من «قيود المعاينة» ثمّ اعتمد", { issues: constraintIssues });
-    }
-    if (majors.some((m) => !isConstraintIssue(m) && !acks.has(m.id))) return refused(400, "opus_ack_required", "أقرّ بكلّ ملاحظةٍ كبيرة لم تُحلّ قبل الاعتماد");
+    if (majors.some((m) => !acks.has(m.id))) return refused(400, "opus_ack_required", "أقرّ بكلّ ملاحظةٍ كبيرة لم تُحلّ قبل الاعتماد");
     const gated = result?.final?.gated as GatedPlan | undefined;
     if (!gated) return refused(409, "no_proposal", "لا اقتراحَ محفوظ لهذه الخطّة");
     const exam = plan.source_exam_id ? await loadExam(tx, Number(plan.source_exam_id)) : null;
@@ -634,6 +653,13 @@ export async function approveOpusPlanVersioned(planId: number, body: any, actor:
       ?? await snapshotFromGatedTx(tx, gated, { patientId: Number(plan.patient_id), branchId: Number(plan.branch_id), exam, forbidden: [], gateCode: null,
         sources: { fetchedInJob: Number(job.id) } });
     const g = await buildEditGateContext(tx, plan, null, candidate, { fetched: new Set((result.fetchedUrls ?? []) as string[]), examId: exam?.id ?? null });
+    //  واقعةُ ٣٢٩٠ — **ملاحظةٌ عن قيدٍ طبّيٍّ صريح لا يرفعها إقرارٌ وحده** (والمعاينةُ فيها قيد): تُحلّ بتصحيح الاقتراح (`correctProposalConstraints`،
+    //  تصحيحٌ فعليّ لا فارغ) ثمّ بفحص القيود الحتميّ أدناه — والإقرارُ مطلوبٌ معهما.
+    const constraintIssues = (g.ctx.constraints?.length ?? 0) > 0 ? majors.filter(isConstraintIssue) : [];
+    if (constraintIssues.length && !result?.final?.constraintFix) {
+      return refused(409, "opus_constraint_issue", `ملاحظةٌ عن قيدٍ طبّيّ صريح لا يرفعها الإقرار: ${constraintIssues.map((i) => i.problemAr).join("؛ ")} — `
+        + "صحّح البندَ المخالف أو راجِع البنودَ من «قيود المعاينة» ثمّ اعتمد", { issues: constraintIssues });
+    }
     candidate = serverDerived(candidate, g, await protocolRowOf(tx, candidate));
     const res = applyEditGates(candidate, g.ctx, "approval", null);
     if (res.blocking.length) {
@@ -891,12 +917,14 @@ export async function acceptProposal(jobId: number, body: any, actor: Actor): Pr
     if (res.blocking.length && res.blocking.every((b) => CONSTRAINT_CODES.has(b.code))) {
       return refused(409, "proposal_constraints_blocking", `لا يُحفظ الآن: ${res.blocking.map((b) => b.reasonAr).join("؛ ")}`, { blocking: res.blocking, constraintBlocking: true });
     }
-    if (majors.some(isConstraintIssue)) {
+    if ((g.ctx.constraints?.length ?? 0) > 0 && majors.some(isConstraintIssue)) {
       return refused(409, "opus_constraint_issue", `ملاحظةٌ عن قيدٍ طبّيّ صريح لا يرفعها الإقرار: ${majors.filter(isConstraintIssue).map((i) => i.problemAr).join("؛ ")} — `
         + "تجاهل الاقتراح وعدّل الخطّةَ مباشرةً، أو أعِده إلى Bionic AI بملاحظة", { issues: majors.filter(isConstraintIssue) });
     }
     if (res.blocking.length) return stale("gates_blocking", "proposal_gates_blocking", `لا يُحفظ الآن: ${res.blocking.map((b) => b.reasonAr).join("؛ ")}`, { blocking: res.blocking });
-    if (res.changed || hashOf(res.snapshot) !== rev.proposalHash) {
+    //  §4.hx — مراجعةُ البنود تضيف إلى اللقطة ولا تغيّر الاقتراح: الفرقُ يُقاس بلاها (وإلّا احتاج كلُّ قبولٍ بمراجعةٍ جولتين).
+    const noReviews = (x: PlanSnapshot) => hashOf({ ...x, constraintReviews: undefined } as PlanSnapshot);
+    if (res.changed || (candidate.constraintReviews === stored.constraintReviews ? hashOf(res.snapshot) !== rev.proposalHash : noReviews(res.snapshot) !== noReviews(stored))) {
       const diff = diffSnapshots(base.snapshot, res.snapshot, [...(rev.gateLog ?? []), ...res.log], "writer");
       const next = { ...rev, snapshot: res.snapshot, gateLog: [...(rev.gateLog ?? []), ...res.log], diff, diffSummaryAr: diffSummaryAr(diff), proposalHash: hashOf(res.snapshot),
         regatedAt: new Date().toISOString() };

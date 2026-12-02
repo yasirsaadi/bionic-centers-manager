@@ -106,6 +106,20 @@ async function main() {
     hit("قرفصاء", "احمل كيساً ثقيلاً وانزل"), hit("تقوية", "مع دمبل ٢ كغم"), hit("Rotation", "rotate your trunk to each side"),
     itemRequirementHits([{ field: "steps", labelAr: "s", text: "قف واقفاً وامشِ خطوات" }], examConstraints({ module: { weightBearing: "non" } }, [])).map((h) => h.constraint)],
     [["no_lifting"], ["no_lifting"], ["no_trunk_twist"], ["non_weight_bearing"]]);
+  const ALLC = examConstraints({ core: { movementRestrictions: ["no_trunk_flexion", "no_trunk_twist", "no_lifting"] }, module: { weightBearing: "non" } }, []);
+  const hits2 = (t: string) => Array.from(new Set(itemRequirementHits([{ field: "s", labelAr: "s", text: t }], ALLC).map((h) => h.constraint)));
+  same("ق.٥ب **من المراجعة المستقلّة — قيودُ النصّ الشائعة**: NWB · «بدون تحميل» · \"must not bend\" · «لا يرفع أكثر من ٢ كغم» · «يُمنع من الانحناء» · \"spinal precautions\"",
+    ["Non-weight bearing for 6 weeks", "بدون تحميل على الساق اليسرى", "TTWB right", "PWB 50% with crutches", "Patient must not bend forward", "لا يرفع أكثر من ٢ كغم",
+      "يُمنع من الانحناء", "ممنوع عليه رفع أي شيء ثقيل", "spinal precautions"].map((t) => examConstraints({}, [t]).length > 0), Array(9).fill(true));
+  same("ق.٥ج **ونتائجُ الفحص والأطرافُ الأخرى ليست قيداً**: \"no flexion contracture\" · \"no twisting injury\" · \"no flexion of the knee beyond 90\" · \"avoid lifting the arm\" · «لا ألم عند الانحناء»",
+    ["no flexion contracture", "No twisting injury reported", "fell without twisting the knee", "no flexion of the knee beyond 90", "avoid lifting the arm above shoulder",
+      "لا ألم عند الانحناء", "No pain on bending", "يستطيع الانحناء"].map((t) => examConstraints({}, [t]).length), Array(8).fill(0));
+  same("ق.٥د **بنودٌ مخالفة كانت تفوت**: الالتقاطُ من الأرض · لبسُ الجوارب · «اتحنى لقدام» · hip hinge · «التف بجذعك» · carry groceries · \"calf raises\" لبلا تحمّل · «لا بأس بالانحناء» إذنٌ لا نفي",
+    ["التقط الأغراض من الأرض", "البس الجوراب بنفسك", "اتحنى لقدام", "Perform a hip hinge", "التف بجذعك نحو اليمين", "Carry groceries", "Calf raises", "لا بأس بالانحناء للأمام حتى تلمس قدميك"].map((t) => hits2(t).length > 0),
+    Array(8).fill(true));
+  same("ق.٥هـ **ومتوافقٌ كان يُحسب مخالفاً**: «٩٠ درجة» · «وقف إذا…» · المشيُ دون تحميل · يدُ المعالج على القدم · المطّاطُ تحت القدم لتمرين المرفق · تدويرُ الكتفين · وزنُ المريض",
+    ["اثنِ الركبة حتى ٩٠ درجة وأنت مستلق", "وقف إذا حسيت بدوخة", "المشي بالعكازين دون تحميل على الساق المصابة", "Non-weight-bearing gait with crutches",
+      "The therapist places hands on the foot", "امسك المطاط بيدك وثبّت طرفه تحت قدمك ثم اثنِ المرفق", "تدوير الكتفين للخلف", "وزن المريض ٧٠ كغم"].map((t) => hits2(t).length), Array(8).fill(0));
   const view = (adapted: string | null, reviews: ConstraintSnapshotView["constraintReviews"] = []): ConstraintSnapshotView => ({
     devices: [], texts: { homeProgramAr: null, homeProgramEn: null }, constraintReviews: reviews,
     phases: [{ position: 1, nameAr: "المرحلة ١", education: null, educationEn: null, notes: null, notesEn: null, exercises: [
@@ -255,6 +269,10 @@ async function main() {
     const unver = cc.findings.filter((f: any) => f.kind === "unverified").map((f: any) => f.target);
     const r0 = await fix(Number(pl1.id), { reviewTargets: [`exercise:1:${C123}`] });
     same("أ.٤ **المخالفُ لا يُراجَع «متوافقاً»**: ٤٠٠ `constraint_review_violation` بطريق تصحيحه", [r0.status, r0.json?.code, /أزل التمرين/.test(r0.json?.error ?? "")], [400, "constraint_review_violation", true]);
+    const rEmpty = await fix(Number(pl1.id), {});
+    same("أ.٤ب **تصحيحٌ فارغ لا يُقبل** (وإلّا رفع علامةَ «صُحِّح» بلا تصحيح): ٤٠٠ `correction_empty`، ولا علامةَ على الاقتراح",
+      [rEmpty.status, rEmpty.json?.code, Boolean((await q(`SELECT result FROM physio_agent_jobs WHERE id = $1`, [j1.id]))[0].result.final.constraintFix)], [400, "correction_empty", false]);
+    same("أ.٤ج **والجهازُ بند**: «لم يُتحقَّق» حتى يُراجَع", unver.includes("device:electro"), true);
     const r1 = await fix(Number(pl1.id), { reviewTargets: unver });
     const a2 = await approve(Number(pl1.id), ["c1"]);
     same("أ.٥ **وبعد مراجعة المتوافق والإقرار يبقى الاعتمادُ محجوباً من الخادم**: ٤٠٩ `proposal_gates_blocking` بالبنود المخالفة نفسِها",
@@ -277,18 +295,22 @@ async function main() {
     same("ب.١ **التصحيحُ يزيل المساعدةَ الذاتية**: ١٢٣ و٧٥ بتعليماتٍ معدَّلة و٦٥ (ومعه تمرينُ الثقل في المرحلة الثانية) أُزيل والبرنامجُ المنزليّ عُدّل — فلا مخالفة، وما تغيّر نصُّه «لم يُتحقَّق» حتى يُراجَع (والمراجعةُ السابقةُ للباقي تبقى)",
       [r3.status, left.filter((f: any) => f.kind === "violation").length, left.map((f: any) => f.target).sort()],
       [200, 0, [`exercise:1:${C123}`, `exercise:1:${C75}`, "texts:home_program"].sort()]);
-    const a3 = await approve(Number(pl1.id), []);
+    const a3 = await approve(Number(pl1.id), ["c1"]);
     same("ب.٢ وقبل مراجعة ما عُدّل ⟵ ٤٠٩ (`exam_constraint_unverified`)", [a3.status, (a3.json?.blocking ?? []).map((b: any) => b.code)],
       [409, ["exam_constraint_unverified", "exam_constraint_unverified", "exam_constraint_unverified"]]);
     const r4 = await fix(Number(pl1.id), { reviewTargets: left.map((f: any) => f.target) });
-    const a4 = await approve(Number(pl1.id), []);
+    const a4 = await approve(Number(pl1.id), ["c1"]);
     const v1row = (await q(`SELECT snapshot FROM physio_plan_versions WHERE plan_id = $1 AND version = 1`, [pl1.id]))[0];
     const ph1Snap = v1row?.snapshot?.phases?.find((p: any) => p.position === 1);
     const live = await q(`SELECT ppe.exercise_id, ppe.adapted_ar FROM physio_plan_phase_exercises ppe JOIN physio_plan_phases pp ON pp.id = ppe.phase_id WHERE pp.plan_id = $1 AND pp.position = 1 ORDER BY ppe.position`, [pl1.id]);
-    same("ب.٣ **بعد المراجعة يُعتمد** (النسخةُ ١ بلا إقرار): اللقطةُ بلا ٦٥ وبالتعليمات المعدَّلة وبرنامجٍ منزليّ مصحَّح، والصفوفُ الحيّة تحمل التعليماتِ للطباعة",
+    same("ب.٣ **بعد المراجعة يُعتمد** (النسخةُ ١ — والإقرارُ بالملاحظة مع التصحيح): اللقطةُ بلا ٦٥ وبالتعليمات المعدَّلة وبرنامجٍ منزليّ مصحَّح، والصفوفُ الحيّة تحمل التعليماتِ للطباعة",
       [r4.json?.findings?.length, a4.status, a4.json?.opusVersion, ph1Snap?.exercises?.map((x: any) => x.exerciseId), ph1Snap?.exercises?.find((x: any) => x.exerciseId === C123)?.adaptedAr,
         v1row?.snapshot?.texts?.homeProgramAr, live.map((r) => [Number(r.exercise_id), r.adapted_ar])],
       [0, 200, 1, [C123, C75, CBR, CTA], ADAPT123, HOME_OK, [[C123, ADAPT123], [C75, ADAPT75], [CBR, null], [CTA, null]]]);
+    const planGet = (await call("GET", `/api/physio/plans/${pl1.id}`, S.sup)).json;
+    const ph1Live = (planGet?.phases ?? []).find((p: any) => p.position === 1);
+    same("ب.٣ب **ورقةُ البيت تأخذ التعليماتِ المعدَّلة**: الخطّةُ كما يقرؤها `getPlanPhases` تحمل `adaptedAr` لكلّ تمرينٍ معدَّل",
+      (ph1Live?.exercises ?? []).filter((x: any) => x.adaptedAr).map((x: any) => x.exerciseId).sort(), [C123, C75].sort());
     const jAfter = (await q(`SELECT result FROM physio_agent_jobs WHERE id = $1`, [j1.id]))[0].result;
     same("ب.٤ **الاقتراحُ الأصليّ محفوظ كما كتبه Bionic AI** (البطاقاتُ الثلاث فيه) ومعه وقتُ التصحيح ومَن صحّحه، وسطرُ تدقيقٍ لكلّ تصحيح",
       [jAfter.final.gated.phases[0].exercises.map((x: any) => x.exerciseId), Boolean(jAfter.final.constraintFix?.at),
@@ -352,6 +374,21 @@ async function main() {
     const a5 = await approve(Number(pl4.id), []);
     same("و.١ **بلا قيدٍ في المعاينة لا حكمَ ولا حجب**: البطاقاتُ نفسُها تُكتب من الجولة الأولى وتُعتمد كما كانت",
       [j4.status, calls.filter((c) => c.role === "writer").length, pr4.constraintCheck.constraints.length, pr4.constraintCheck.findings.length, a5.status], ["succeeded", 1, 0, 0, 200]);
+
+    //  وملاحظةٌ تشبه القيدَ بكلماتها («تحمّل المريض للألم») والمعاينةُ بلا قيد ⟵ إقرارٌ عاديّ كما كان (المراجعةُ المستقلّة).
+    const p6 = await patient("ملاحظة بلا قيد");
+    await sign(p6, "ألم أسفل الظهر المزمن منذ سنة", minimalExamV3({ core: { group: "lumbar", side: "axial", diabetes: "no", fasting: "no" }, module: { condition: "nonspecific" } }));
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", plan(HOME_OK))]));
+    queues.reviewer.push(msg([tu("submit_review", { verdict: "revise", summary_ar: "x", issues: [{ id: "t1", severity: "major", area: "contraindication",
+      problem_en: "dose may exceed the patient's pain tolerance", problem_ar: "الجرعةُ قد تتجاوز تحمّلَ المريض للألم", fix_en: "x" }], checked: [] })]));
+    for (let i = 0; i < 2; i++) { queues.writer.push(msg([tu("submit_plan", plan(HOME_OK))])); queues.reviewer.push(msg([tu("submit_review", { verdict: "revise", summary_ar: "x", issues: [{ id: "t1", severity: "major", area: "contraindication",
+      problem_en: "dose may exceed the patient's pain tolerance", problem_ar: "الجرعةُ قد تتجاوز تحمّلَ المريض للألم", fix_en: "x" }], checked: [] })])); }
+    await runAgentOnce({ skipReconcile: true });
+    const pl6 = await planOfJob(Number((await jobsOf(p6))[0].id));
+    const pr6 = await proposal(Number(pl6.id));
+    const a6 = await approve(Number(pl6.id), ["t1"]);
+    same("و.٢ **بلا قيدٍ في المعاينة تبقى الملاحظةُ الكبيرة إقراراً** (لا `opus_constraint_issue` ولا لوحُ قيود)", [pr6.constraintCheck.constraintIssueIds, a6.status], [[], 200]);
 
     // ══ ز. المعالجُ لا يطبع اقتراحاً غيرَ معتمَد ════════════════════════════════════════════════════════
     console.log("\n── ز. الطباعة ──");

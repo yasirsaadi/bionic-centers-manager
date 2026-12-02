@@ -35,15 +35,26 @@ export const MOVEMENT_RESTRICTION_OPTIONS: readonly { value: string; en: string;
 export interface ExamConstraint { key: ConstraintKey; labelAr: string; source: "exam_field" | "exam_text"; evidenceAr: string }
 
 const norm = (t: string) => normalizeArabicForSearch(t).replace(/\s+/g, " ");
-/** نصُّ القيد في المعاينة — منعٌ صريح قبل الحركة («لا انحناء» · «ممنوع رفع الأثقال» · "no bending" · "avoid lifting"). */
-const RESTRICT = String.raw`(?:^|[\s،,.;:(\-])(?:و?لا|ممنوع|يمنع|منع|عدم|تجنب|يتجنب|ابتعد عن|no|avoid|nor|without|restrict(?:ed|ion)?(?: from)?|not? allowed to)\s+`;
-const TEXT_RESTRICTIONS: readonly { key: ConstraintKey; re: RegExp }[] = [
-  { key: "no_trunk_flexion", re: new RegExp(`${RESTRICT}(?:ال)?(?:انحناء|انحناءه|الانحناء|ينحني|تنحني|انثناء|ثني (?:ال)?(?:جذع|ظهر|عمود)|انحناءات|bend(?:ing)?|flexion|forward bend(?:ing)?|stoop(?:ing)?)`, "i") },
-  { key: "no_trunk_twist", re: new RegExp(`${RESTRICT}(?:ال)?(?:التواء|التواءات|لف (?:ال)?(?:جذع|ظهر)|تدوير (?:ال)?(?:جذع|ظهر)|دوران (?:ال)?(?:جذع|ظهر)|twist(?:ing)?|rotation)`, "i") },
-  { key: "no_lifting", re: new RegExp(`${RESTRICT}(?:ال)?(?:رفع|حمل)\\s*(?:ال)?(?:احمال|حمل|اثقال|ثقل|اوزان|وزن|اغراض|شي ثقيل|ثقيل)|${RESTRICT}(?:ال)?(?:احمال|اثقال)|${RESTRICT}lift(?:ing)?`, "i") },
-  //  "BLT" اختصارُ الجرّاحين للثلاثة معاً (bend · lift · twist).
+/** نصُّ القيد في المعاينة — منعٌ صريح قبل الحركة («لا انحناء» · «يُمنع من الانحناء» · «ممنوع عليه رفع» · "no bending" · "must not bend" · "no heavy lifting"):
+ *  أداةُ المنع ثمّ كلمتان على الأكثر ثمّ الحركة. و"without" ليست منعاً (تصف آليةَ الإصابة: "fell without twisting"). */
+const RESTRICT = String.raw`(?:^|[\s،,.;:(\-])(?:و?لا|و?ممنوع|و?يمنع|منع|عدم|تجنب|يتجنب|ابتعد عن|لا يجوز|no|avoid|nor|restrict(?:ed|ion)?(?: from)?|not? allowed to|do not|don't|dont|should not|shouldn't|must not|mustn't|cannot|can't|may not)\s+(?:\S+\s+){0,2}?`;
+const RESTRICTION_TERMS: readonly { key: ConstraintKey; re: RegExp }[] = [
+  { key: "no_trunk_flexion", re: new RegExp(`${RESTRICT}(?:ال|بال)?(?:انحناء|انحناءه|انحناءات|ينحني|تنحني|ينحن|انحن|حني|يحني|ثني (?:ال)?(?:جذع|ظهر|عمود)|bend(?:ing)?(?: forward| over| down)?|forward bend(?:ing)?|stoop(?:ing)?|trunk flexion|spinal flexion|lumbar flexion)`, "i") },
+  { key: "no_trunk_twist", re: new RegExp(`${RESTRICT}(?:ال|بال)?(?:التواء|التواءات|يلتوي|لف (?:ال)?(?:جذع|ظهر)|تدوير (?:ال)?(?:جذع|ظهر)|دوران (?:ال)?(?:جذع|ظهر)|twist(?:ing)?|trunk rotation|spinal rotation)`, "i") },
+  { key: "no_lifting", re: new RegExp(`${RESTRICT}(?:ال|بال)?(?:رفع|حمل|يرفع|ترفع|يحمل|يشيل|تشيل|شيل|lift(?:ing)?|carry(?:ing)?)(?:\\s+(?:\\S+\\s+){0,2}?(?:ال)?(?:احمال|حمل|اثقال|ثقل|ثقيل|ثقيله|اوزان|وزن|اغراض|شي|اي شي|اكثر من|weights?|loads?|heavy|objects?|anything|more than|over|>))?`, "i") },
+  { key: "no_lifting", re: new RegExp(`${RESTRICT}(?:ال)?(?:احمال|اثقال|heavy lifting)`, "i") },
+  { key: "no_lifting", re: /(?:lifting restriction|max(?:imum)? lift|lift(?:ing)? limit|حد الرفع|لا يرفع اكثر من|لا ترفع اكثر من)/i },
 ];
-const BLT = /(^|[^a-z])(blt|b\.l\.t)([^a-z]|$)|bend(ing)?\s*[,/،]?\s*lift(ing)?\s*[,/،]?\s*(and|or|&|,)?\s*twist(ing)?/i;
+//  ما بعد الحركة يجعلها «نتيجةَ فحص» أو «عضواً آخر» لا قيداً على الجذع: "no flexion contracture" · "no twisting injury" · "no bending of the knee" · "avoid lifting the arm".
+const NOT_A_RESTRICTION_AFTER = /^\s*(?:\S+\s+){0,2}?(?:contracture|deformity|deficit|injury|weakness|limitation|sign|pain|tenderness|test|تشوه|ثابت|اصابه|نقص|محدود|الم|وجع|of the (?:knee|elbow|wrist|fingers?|neck|arm|leg|hip)|(?:the |your )?(?:knee|elbow|wrist|fingers?|arm|arms|leg|legs|shoulder)|الركبه|المرفق|الرسغ|الاصابع|الذراع|اليد|الساق|الكتف|الرقبه)/i;
+//  التحمّلُ في النصّ («بدون تحميل» · NWB · TTWB · PWB) — والسابقُ «لا» عليها نفيٌ للمنع لا منع («لا حاجة لعدم التحميل» نادر؛ يُقرأ قيداً، والخطأُ آمن).
+const WB_TEXT: readonly { key: ConstraintKey; re: RegExp }[] = [
+  { key: "non_weight_bearing", re: /\bnwb\b|non[- ]?weight[- ]?bearing|(?:بدون|بلا|دون|عدم) (?:ال)?تحميل|لا (?:يتحمل|يحمل|يضع) (?:ال)?وزن/i },
+  { key: "touch_weight_bearing", re: /\b(?:ttwb|tdwb|twb)\b|toe[- ]?touch(?:ing)?(?: weight[- ]?bearing)?|touch[- ]?down weight|تحميل (?:بال)?لمس|باللمس فقط/i },
+  { key: "partial_weight_bearing", re: /\bpwb\b|partial weight[- ]?bearing|(?:تحميل|حمل) جزئي|تحميل (?:بنسبه|\d+ ?%)/i },
+];
+const SYMPTOM_BETWEEN = /(?:^|\s)(?:الم|وجع|صعوبه|عند|اثناء|مع|pain|ache|discomfort|difficulty|tenderness|on|during|with|when)(?:\s|$)/i;
+const BLT = /(^|[^a-z])(blt|b\.l\.t)([^a-z]|$)|bend(ing)?\s*[,/،]?\s*lift(ing)?\s*[,/،]?\s*(and|or|&|,)?\s*twist(ing)?|spinal precautions|back precautions|احتياطات (?:ال)?(?:عمود|ظهر)/i;
 
 /** **قيودُ المعاينة** — الخانةُ أوّلاً، ثمّ التحمّلُ في وحدة المفاصل، ثمّ ما يقوله النصُّ صراحةً. */
 export function examConstraints(assessment: unknown, texts: readonly (string | null | undefined)[]): ExamConstraint[] {
@@ -60,7 +71,17 @@ export function examConstraints(assessment: unknown, texts: readonly (string | n
     if (!raw || !raw.trim()) continue;
     const t = ` ${norm(raw)} `;
     const quote = raw.trim().length > 120 ? `${raw.trim().slice(0, 117)}…` : raw.trim();
-    for (const r of TEXT_RESTRICTIONS) if (r.re.test(t)) add(r.key, "exam_text", `نصُّ المعاينة: «${quote}»`);
+    for (const r of RESTRICTION_TERMS) {
+      const re = new RegExp(r.re.source, r.re.flags.includes("g") ? r.re.flags : `${r.re.flags}g`);
+      for (const m of Array.from(t.matchAll(re))) {
+        if (NOT_A_RESTRICTION_AFTER.test(t.slice((m.index ?? 0) + m[0].length))) continue;
+        //  «لا ألم عند الانحناء» و"no pain on bending" عَرَضٌ منفيّ لا منع — ما بين أداة المنع والحركة.
+        if (SYMPTOM_BETWEEN.test(m[0])) continue;
+        add(r.key, "exam_text", `نصُّ المعاينة: «${quote}»`);
+        break;
+      }
+    }
+    for (const r of WB_TEXT) if (r.re.test(t)) add(r.key, "exam_text", `نصُّ المعاينة: «${quote}»`);
     if (BLT.test(t)) for (const k of ["no_trunk_flexion", "no_lifting", "no_trunk_twist"] as const) add(k, "exam_text", `نصُّ المعاينة: «${quote}»`);
   }
   return Array.from(out.values());
@@ -71,48 +92,61 @@ const AR = "[\\u0621-\\u064A\\u066E-\\u06D3]";
 /** كلمةٌ عربيةٌ كاملة بسوابقها الشائعة (و · ف · ب · ل · ال) — لا جزءٌ من كلمة أخرى. */
 const w = (stems: string) => `(?<!${AR})(?:و|ف)?(?:ب|ل|لل)?(?:ال)?(?:${stems})(?:ه|ها|هم|ك|ي|ين|ان|ات|ا)?(?!${AR})`;
 const HAND = w("يد|يدي|يديه|يدين|يدان|كف|كفين|ايدي|اصابع اليد");
-const BELOW_KNEE = w("قدم|قدمين|قدمه|اقدام|كاحل|ساق|ساقين|اصابع القدم|ابهام القدم|الحذاء|حذاء|جورب|جوارب|كعب|مشط");
+const BELOW_KNEE = w("قدم|قدمين|قدمه|اقدام|كاحل|ساق|ساقين|اصابع القدم|ابهام القدم|الحذاء|حذاء|جورب|جوارب|كعب|مشط|اصابع رجل|اصابع رجلك|رجل|رجلك|رجليك");
 const EN_BELOW_KNEE = /\b(foot|feet|toes?|ankles?|shins?|heels?|sock|socks|shoes?)\b/i;
 
 interface Pattern { re: RegExp; label: string }
-//  **أنماطٌ ضيّقة عمداً**: «ثني الركبة» و"bend the knee" و«رفع الساق» و"lift the leg" و«الخطوات» عنواناً ليست انحناءً ولا رفعَ حِملٍ ولا مشياً —
+//  **أنماطٌ ضيّقة عمداً**: «ثني الركبة» و"bend the knee" و«رفع الساق» و"lift the leg" و«٩٠ درجة» و«وقف التمرين» ليست انحناءً ولا رفعَ حِملٍ ولا وقوفاً —
 //  فلا تُحسب. وما فات الأنماطَ لا يمرّ متوافقاً: يبقى «لم يُتحقَّق» حتى يراجعه المعتمِد.
 const REQ_PATTERNS: Record<"flexion" | "twist" | "lift" | "standing" | "impact", readonly Pattern[]> = {
   flexion: [
-    { re: new RegExp(w("انحن\\S*|ينحني|تنحني|انحناء")), label: "انحناء" },
+    { re: new RegExp(w("انحن\\S*|ينحني|تنحني|انحناء|اتحني|اتحنى|تحنى|يتحنى|حني")), label: "انحناء" },
     { re: new RegExp(`${w("ثني|اثن|يثني|تثني")}\\s+${w("جذع|ظهر|عمود فقري|عمود|خصر")}`), label: "ثنيُ الجذع" },
-    { re: /(?:يميل|تميل|امل|ميل|مل)\S*\s+(?:\S+\s+){0,2}(?:للامام|الى الامام|نحو الامام)/, label: "ميلُ الجذع إلى الأمام" },
-    { re: new RegExp(`${w("لمس|المس|يلمس|تلمس|وصول|الوصول|مد|يمد|تمد|امدد|اوصل|يصل|تصل")}\\s+(?:\\S+\\s+){0,2}${BELOW_KNEE}`), label: "مدُّ اليد إلى القدم" },
+    { re: /(?:يميل|تميل|امل|ميل|مل|اتكي|اتكئ)\S*\s+(?:\S+\s+){0,3}(?:للامام|الى الامام|نحو الامام|لقدام|لكدام|قدام)/, label: "ميلُ الجذع إلى الأمام" },
+    { re: /نزل\S*\s+(?:\S+\s+){0,2}(?:راس|ظهر)\S*\s+(?:\S+\s+){0,2}(?:لتحت|للاسفل|الى الاسفل|لجوه)/, label: "إنزالُ الرأس والظهر" },
+    { re: new RegExp(`${w("لمس|المس|يلمس|تلمس|وصول|الوصول|مد|يمد|تمد|امدد|اوصل|يصل|تصل|توصل|يوصل")}\\s+(?:\\S+\\s+){0,2}${BELOW_KNEE}`), label: "مدُّ اليد إلى القدم" },
     { re: new RegExp(`${w("ركبه|ركبتين|ركبتيك|ركبتيه")}\\s+(?:\\S+\\s+){0,1}(?:الى|نحو|ل)\\s*${w("صدر")}`), label: "الركبةُ إلى الصدر" },
     { re: new RegExp(`${w("نزول|انزل|ينزل|تنزل|وصول|الوصول|مد|يمد")}\\s+(?:\\S+\\s+){0,1}(?:الى|نحو)\\s+${w("ارض")}`), label: "النزولُ إلى الأرض" },
-    { re: /\b(bend(ing|s)? (forward|over|down)|forward bend(ing)?|bend(ing)? at the (waist|hips?)|stoop(ing)?|trunk flexion|spinal flexion|lumbar flexion|toe[- ]touch(es)?|touch(ing)? (your |the )?toes|knees? to (the )?chest|reach(ing)? (down |forward )?(to|for|toward|towards) (the |your )?(floor|ground|foot|feet|toes|ankles?|shins?))\b/i, label: "bending / reaching to the foot" },
+    { re: new RegExp(`(?:${w("التقط|يلتقط|تلتقط|شيل|يشيل|تشيل|ارفع|يرفع|ترفع|اجمع|خذ")})\\s+(?:\\S+\\s+){0,3}(?:من|عن)\\s+${w("ارض|قاع|الكاع|كاع")}`), label: "الالتقاطُ من الأرض" },
+    { re: new RegExp(`${w("لبس|البس|يلبس|تلبس")}\\s+(?:\\S+\\s+){0,1}${w("جورب|جوارب|جواريب|جوراب|حذاء|قندره")}|${w("ربط|اربط|يربط|تربط")}\\s+(?:\\S+\\s+){0,1}${w("حذاء|حذائك|قندره|شريط الحذاء")}`), label: "لبسُ الجوارب أو ربطُ الحذاء" },
+    { re: /\b(bend(ing|s)? (forward|over|down)|forward bend(ing)?|bend(ing)? at the (waist|hips?)|stoop(ing)?|trunk flexion|spinal flexion|lumbar flexion|toe[- ]touch(es)?|touch(ing)? (your |the )?toes|knees? to (the )?chest|reach(ing)? (down |forward )?(to|for|toward|towards) (the |your )?(floor|ground|foot|feet|toes|ankles?|shins?)|pick(ing)? up \S+( \S+){0,3} (from|off) the (floor|ground)|put(ting)? on (your )?(socks?|shoes?)|sock aid|tie (your )?shoe(lace)?s?|lean(ing)? forward|hip hinge|good mornings?)\b/i, label: "bending / reaching to the foot" },
   ],
   twist: [
     { re: new RegExp(w("التواء|التوي|يلتوي|تلتوي")), label: "التواء" },
-    { re: new RegExp(`${w("تدوير|دوران|لف|ادر|يدير|تدير")}\\s+${w("جذع|ظهر|جسم|حوض|كتفين|عمود")}`), label: "تدويرُ الجذع" },
-    { re: /\b(twist(ing|s)?|trunk rotation|spinal rotation|torso rotation|rotate (the |your )?(trunk|torso|spine|upper body))\b/i, label: "twisting" },
+    { re: new RegExp(`${w("تدوير|دوران|لف|ادر|يدير|تدير|التف|يلتف|تلتف")}\\s+(?:ب)?${w("جذع|جذعك|ظهر|جسم|حوض|عمود")}`), label: "تدويرُ الجذع" },
+    { re: /\b(twist(ing)? (your |the )?(trunk|torso|spine|body|back|upper body)|trunk rotation|spinal rotation|torso rotation|rotate (the |your )?(trunk|torso|spine|upper body)|turn (your )?(upper body|trunk|torso))\b/i, label: "twisting" },
   ],
   lift: [
-    { re: new RegExp(`${w("رفع|ارفع|يرفع|ترفع|حمل|احمل|يحمل")}\\s+(?:\\S+\\s+){0,1}${w("ثقل|اثقال|وزن خارجي|اوزان|احمال|كيس|صندوق|غرض|اغراض|دمبل|دامبل|كتله|قنينه")}`), label: "رفعُ ثقل" },
-    { re: new RegExp(w("دمبل|دامبل|دمبلز|اثقال|ثقل حر|كيتل بل|كيتلبل|باربل|كيس رمل")), label: "أثقال" },
-    { re: /(?:\d|[٠-٩])+(?:[.,٫](?:\d|[٠-٩])+)?\s*(?:كغم|كغ|كيلو|kg)(?![a-z])/i, label: "حِملٌ بالكيلوغرام" },
-    { re: /\b(lift(ing|s)? (a |the |your )?(weights?|loads?|box(es)?|bags?|objects?|dumbbells?|kettlebells?)|carry(ing)? (a |the )?(loads?|bags?|box(es)?|weights?|objects?)|dumbbells?|kettlebells?|barbells?|free weights?|deadlifts?|ankle weights?|(\d+(\.\d+)?)\s?kg)\b/i, label: "lifting / load" },
+    { re: new RegExp(`${w("رفع|ارفع|يرفع|ترفع|حمل|احمل|يحمل|شيل|يشيل|تشيل")}\\s+(?:\\S+\\s+){0,1}${w("ثقل|اثقال|وزن خارجي|اوزان|احمال|كيس|صندوق|غرض|اغراض|غراض|دمبل|دامبل|كتله|قنينه|طفل|طفلك|سطل|جليكان")}`), label: "رفعُ ثقل" },
+    { re: new RegExp(w("دمبل|دامبل|دمبلز|اثقال|ثقل حر|كيتل بل|كيتلبل|باربل|كيس رمل|كره طبيه")), label: "أثقال" },
+    { re: /(?:ثقل|دمبل|دامبل|كيس|احمل|ارفع|يرفع|بوزن|وزنه)\S*\s+(?:\S+\s+){0,2}(?:\d|[٠-٩])+(?:[.,٫](?:\d|[٠-٩])+)?\s*(?:كغم|كغ|كيلو)/, label: "حِملٌ بالكيلوغرام" },
+    { re: /\b(lift(ing|s)? (a |the |your )?(weights?|loads?|box(es)?|bags?|objects?|dumbbells?|kettlebells?|child|baby)|carry(ing)? (a |the |your )?(\w+ )?(loads?|bags?|box(es)?|weights?|objects?|groceries|shopping|child|baby)|dumbbells?|kettlebells?|barbells?|medicine balls?|free weights?|deadlifts?|ankle weights?|(hold|holding|lift|lifting|carry|carrying|with) (a )?\d+(\.\d+)?\s?(kg|lbs?|pounds?))\b/i, label: "lifting / load" },
   ],
   standing: [
-    { re: new RegExp(w("واقف|واقفا|وقوف|قف|يقف|تقف|قرفصاء|قرفصه|مشي|امش|يمشي|تمشي|درج|سلم")), label: "وقوفٌ أو مشيٌ على الساق" },
-    { re: /\b(stand(ing|s)?|squat(s|ting)?|walk(ing|s)?|step[- ]ups?|stepping|stairs?|lunges?|gait|weight[- ]shift(ing)?|sit[- ]to[- ]stand)\b/i, label: "standing / walking" },
+    { re: new RegExp(w("واقف|واقفا|وقوف|الوقوف|يقف|تقف|قرفصاء|قرفصه|مشي|امش|امشي|يمشي|تمشي|اوكف|وكوف|يوكف")), label: "وقوفٌ أو مشيٌ على الساق" },
+    { re: /(?<![ء-ي])قف\s+(?:على|بجانب|امام|مستقيما|منتصبا|مستندا)/, label: "الوقوف" },
+    { re: /(?:صعود|نزول|اصعد|انزل|يصعد|ينزل)\s+(?:ال)?(?:درج|سلم|سلالم)/, label: "صعودُ الدرج" },
+    { re: /\b(stand(ing|s)?|squat(s|ting)?|walk(ing|s)?|step[- ]ups?|stepping|stairs?|lunges?|gait|weight[- ]shift(ing)?|sit[- ]to[- ]stand|march(ing)?( in place)?|(calf|heel) raises?|bear(ing)? (full |partial )?weight)\b/i, label: "standing / walking" },
   ],
   impact: [
-    { re: new RegExp(w("قفز|اقفز|يقفز|جري|اجر|ركض|اركض")), label: "قفزٌ أو جري" },
+    { re: new RegExp(w("قفز|اقفز|يقفز|جري|اجر|ركض|اركض|نط|نطه")), label: "قفزٌ أو جري" },
     { re: /(?:على|فوق)\s+(?:ساق|رجل|قدم)\s+واحده/, label: "الوقوفُ على ساقٍ واحدة" },
-    { re: /\b(hop(s|ping)?|jump(s|ing)?|run(s|ning)?|jog(ging)?|single[- ]leg (stance|squat|stand|balance)|one[- ]leg(ged)? (stance|stand|squat)|bound(ing)?|plyometrics?)\b/i, label: "hopping / jumping / single leg" },
+    { re: /\b(hop(s|ping)?|jump(s|ing)?|running|run in place|jog(ging)?|sprint(s|ing)?|skip(ping)?( rope)?|single[- ]leg (stance|squat|stand|balance)|one[- ]leg(ged)? (stance|stand|squat)|bound(ing)?|plyometrics?)\b/i, label: "hopping / jumping / single leg" },
   ],
 };
 //  **اليدُ تساعد القدمَ أو تدفعها** (البطاقاتُ ١٢٣ و٧٥ و٦٥ في واقعة ٣٢٩٠): فعلُ مساعدةٍ أو مقاومةٍ أو إمساكٍ قبل اليد بثلاث كلماتٍ على الأكثر، أو اليدُ بحرف ملامسةٍ
-//  قبل ما تحت الركبة — في بندٍ يخصّ القدمَ أو الكاحل أو الساق. «حرّك اليد» وحدها في تمرين الرسغ ليست مدّاً إلى القدم.
+//  قبل ما تحت الركبة — في بندٍ يخصّ القدمَ أو الكاحل أو الساق. «حرّك اليد» وحدها في تمرين الرسغ ليست مدّاً إلى القدم، ولا يدُ المعالج على قدم المريض،
+//  ولا تمرينٌ للمرفق أو الكتف يُثبَّت فيه المطّاطُ تحت القدم.
 const HAND_ASSIST = new RegExp(`${w("مساعده|بمساعده|يساعد|تساعد|ساعد|ضد|دفع|ادفع|يدفع|اسحب|يسحب|سحب|امسك|يمسك|مسك|بقبضه|شد|يشد")}\\s+(?:\\S+\\s+){0,2}${HAND}`);
 const HAND_CONTACT = new RegExp(`${HAND}\\s+(?:\\S+\\s+){0,1}(?:على|تحت|حول|خلف|الى|نحو|عند|فوق)\\s+(?:\\S+\\s+){0,1}${BELOW_KNEE}`);
 const EN_HAND_ASSIST = /\b((assist(ed|ing)?|help(ed|ing)?|push(ing)?|pull(ing)?|hold(ing)?|grab(bing)?|press(ing)?)( it| the foot| your foot)? (with|using|against) (your |the |his |her )?hands?|against (your |the )?hands?|hands? (on|under|around|behind|to|against) (the |your )?(foot|feet|toes?|ankles?|shins?))\b/i;
+/** يدُ المعالج لا يدُ المريض («يضع المعالجُ يدَه على القدم» · "the therapist places hands on the foot"). */
+const THERAPIST_HAND = /(?:المعالج|المعالجه|المساعد|therapist|clinician|physio)\S*\s+(?:\S+\s+){0,2}?(?:يضع|تضع|يمسك|تمسك|يثبت|تثبت|places?|puts?|holds?|keeps?)?\s*(?:\S+\s+){0,1}?(?:يد|يده|يديه|يدها|hands?|his hands?|her hands?)/i;
+/** تمرينٌ للطرف العلويّ (المرفق والكتف والرسغ) — اليدُ فيه تمسك المطّاط أو الأداة لا القدم. */
+const UPPER_LIMB = /(?:مرفق|ذراع|كتف|عضله الذراع|elbow|biceps|triceps|shoulder|forearm|wrist)/i;
+/** قيدٌ في الجملة نفسِها يجعل المشيَ متوافقاً مع قيد التحمّل («المشي بالعكازين دون تحميل على الساق المصابة» · "NWB gait with crutches"). */
+const WB_QUALIFIER = /(?:(?:بدون|بلا|دون|عدم|من غير) (?:ال)?تحميل|\bnwb\b|non[- ]?weight[- ]?bearing|\b(?:ttwb|tdwb)\b|toe[- ]?touch|باللمس|without (?:putting |bearing )?weight)/i;
+const PARTIAL_QUALIFIER = /(?:\bpwb\b|partial weight|تحميل جزئي|بالعكاز|بالعكازين|crutch|walker|مشايه)/i;
 
 /** القيدُ ⟵ ما يمنعه من المتطلّبات. */
 const BLOCKS: Record<ConstraintKey, readonly (keyof typeof REQ_PATTERNS)[]> = {
@@ -128,10 +162,19 @@ export const WEIGHT_BEARING_DEVICES: ReadonlySet<string> = new Set(["robotik"]);
 
 /** نفيٌ قريبٌ قبل المتطلَّب («بلا انحناء» «دون ثني الجذع» «avoid bending» «do not lift») — لا يُحسب. */
 const NEG_BEFORE = /(?:^|[\s،,.;:(])(?:و?لا|بلا|بدون|دون|من غير|عدم|تجنب|تجنبي|ابتعد عن|ممنوع|يمنع|no|not|avoid|without|never|don't|do not)\s+(?:\S+\s+){0,1}$/i;
+/** **إذنٌ لا نفي** («لا بأس بالانحناء» · «لا مانع من» · "no problem" · "don't hesitate to") — ما بعده مطلوبٌ لا ممنوع. */
+const PERMISSIVE = /(?:^|[\s،,.;:(])(?:و?لا (?:باس|مانع|مشكله|حرج|خوف)|ما (?:بيها|فيها) (?:شي|مشكله)|no (?:problem|worries|need to (?:worry|fear|avoid))|not afraid|don't hesitate|do not hesitate|nothing wrong)\s/i;
 function negatedBefore(t: string, index: number): boolean {
   const before = t.slice(Math.max(0, index - 40), index);
   const clause = before.split(/[.!؟?\n؛;،]/).pop() ?? "";
+  if (PERMISSIVE.test(` ${clause}`)) return false;
   return NEG_BEFORE.test(clause);
+}
+/** الجملةُ حول الموضع (بين نقطتين أو سطرين — والفاصلةُ لا تقطعها). */
+function sentenceAround(t: string, from: number, to: number): string {
+  const a = Math.max(t.lastIndexOf(".", from), t.lastIndexOf("\n", from), t.lastIndexOf("؛", from), t.lastIndexOf("!", from), t.lastIndexOf("؟", from));
+  const ends = [".", "\n", "؛", "!", "؟"].map((c) => t.indexOf(c, to)).filter((i) => i >= 0);
+  return t.slice(a + 1, ends.length ? Math.min(...ends) : t.length);
 }
 
 export interface ItemPart { field: string; labelAr: string; text: string | null | undefined }
@@ -173,21 +216,40 @@ export function itemRequirementHits(parts: readonly ItemPart[], constraints: rea
           const re = new RegExp(pat.re.source, pat.re.flags.includes("g") ? pat.re.flags : `${pat.re.flags}g`);
           for (const m of Array.from(t.matchAll(re))) {
             if (negatedBefore(t, m.index ?? 0)) continue;
+            //  قيدُ التحمّل: المشيُ «دون تحميل» أو «باللمس» في الجملة نفسِها متوافق (والجزئيُّ بالعكّاز لقيد الجزئيّ).
+            if (req === "standing") {
+              const sent = sentenceAround(t, m.index ?? 0, (m.index ?? 0) + m[0].length);
+              if (WB_QUALIFIER.test(sent) || (key === "partial_weight_bearing" && PARTIAL_QUALIFIER.test(sent))) continue;
+            }
             hits.push({ constraint: key, field: p.field, fieldLabelAr: p.labelAr, term: pat.label, excerpt: cut(m.index ?? 0, m[0].length) });
             break;
           }
         }
       }
       if (key === "no_trunk_flexion" && itemTouchesFoot) {
+        //  يدُ المريض وحدها، وفي بندٍ ليس للطرف العلويّ: يدُ المعالج على القدم متوافقة، والمطّاطُ تحت القدم لتمرين المرفق متوافق.
+        const handOk = (txt: string, idx: number, len: number) => {
+          const sent = sentenceAround(txt, idx, idx + len);
+          const th = THERAPIST_HAND.exec(sent);
+          const handInSent = idx - (txt.indexOf(sent) >= 0 ? txt.indexOf(sent) : 0);
+          if (th && th.index <= handInSent + len && th.index + th[0].length >= handInSent) return true;
+          return UPPER_LIMB.test(sent);
+        };
         for (const re of [HAND_ASSIST, HAND_CONTACT]) {
-          const m = new RegExp(re.source, "g").exec(t);
-          if (m && !negatedBefore(t, m.index)) {
-            hits.push({ constraint: key, field: p.field, fieldLabelAr: p.labelAr, term: "مساعدةُ اليد للقدم (مدُّ اليد إلى ما تحت الركبة)", excerpt: cut(m.index, m[0].length) });
-            break;
+          let found = false;
+          for (const m of Array.from(t.matchAll(new RegExp(re.source, "g")))) {
+            if (negatedBefore(t, m.index ?? 0) || handOk(t, m.index ?? 0, m[0].length)) continue;
+            hits.push({ constraint: key, field: p.field, fieldLabelAr: p.labelAr, term: "مساعدةُ اليد للقدم (مدُّ اليد إلى ما تحت الركبة)", excerpt: cut(m.index ?? 0, m[0].length) });
+            found = true; break;
           }
+          if (found) break;
         }
-        const e = EN_HAND_ASSIST.exec(raw);
-        if (e && !negatedBefore(raw.toLowerCase(), e.index)) hits.push({ constraint: key, field: p.field, fieldLabelAr: p.labelAr, term: "hand assisting the foot", excerpt: excerptAt(raw, e.index, e.index + e[0].length) });
+        const low = raw.toLowerCase();
+        for (const e of Array.from(raw.matchAll(new RegExp(EN_HAND_ASSIST.source, "gi")))) {
+          if (negatedBefore(low, e.index ?? 0) || handOk(low, e.index ?? 0, e[0].length)) continue;
+          hits.push({ constraint: key, field: p.field, fieldLabelAr: p.labelAr, term: "hand assisting the foot", excerpt: excerptAt(raw, e.index ?? 0, (e.index ?? 0) + e[0].length) });
+          break;
+        }
       }
     }
   }
@@ -202,13 +264,14 @@ export interface ConstraintCardTexts {
   nameAr: string | null; nameEn: string | null; startPosition: string | null; startPositionEn: string | null; steps: string | null; stepsEn: string | null;
   cues: string | null; cuesEn: string | null; easier: string | null; easierEn: string | null; harder: string | null; harderEn: string | null;
   equipment: string | null; equipmentEn: string | null; doseNote: string | null; doseNoteEn: string | null;
+  stopIf?: string | null; stopIfEn?: string | null;
 }
 /** ما يحتاجه الحكمُ من اللقطة — بنيةٌ دنيا لا تستورد `physio_plan_versions` (يستورد هذا الملفّ). */
 export interface ConstraintSnapshotView {
-  devices: readonly { deviceCode: string; nameAr: string }[];
+  devices: readonly { deviceCode: string; nameAr: string; parameters?: string | null; parametersEn?: string | null; note?: string | null; noteEn?: string | null; reasonAr?: string | null }[];
   phases: readonly { position: number; nameAr: string; education: string | null; educationEn: string | null; notes: string | null; notesEn: string | null;
     exercises: readonly { exerciseId: number; nameAr: string; nameEn: string; doseNote: string | null; doseNoteEn: string | null; note: string | null; noteEn: string | null;
-      adaptedAr?: string | null; card: { steps: string | null; stepsEn: string | null } | null }[] }[];
+      adaptedAr?: string | null; card: { steps: string | null; stepsEn: string | null; stopIf?: string | null; stopIfEn?: string | null } | null }[] }[];
   texts: { homeProgramAr: string | null; homeProgramEn: string | null };
   constraintReviews?: readonly ConstraintReview[];
 }
@@ -249,6 +312,9 @@ function itemsOf(s: ConstraintSnapshotView, cards: ReadonlyMap<number, Constrain
           { field: "cues", labelAr: "التلميحات", text: c?.cues }, { field: "cuesEn", labelAr: "التلميحات (إنكليزية)", text: c?.cuesEn },
           { field: "easier", labelAr: "الأسهل (البديل)", text: c?.easier }, { field: "easierEn", labelAr: "الأسهل (إنكليزية)", text: c?.easierEn },
           { field: "harder", labelAr: "الأصعب (التدرّج)", text: c?.harder }, { field: "harderEn", labelAr: "الأصعب (إنكليزية)", text: c?.harderEn },
+          //  نصُّ البطاقة المحفوظ في النسخة (ما تطبعه ورقةُ المنفّذ) إن خالف نصَّ المكتبة الآن — يُفحص الاثنان.
+          ...(c && x.card && (x.card.steps ?? "") !== (c.steps ?? "") ? [{ field: "stepsVersion", labelAr: "الخطوات (كما في النسخة)", text: x.card.steps }] : []),
+          ...(c && x.card && (x.card.stepsEn ?? "") !== (c.stepsEn ?? "") ? [{ field: "stepsVersionEn", labelAr: "الخطوات (كما في النسخة، إنكليزية)", text: x.card.stepsEn }] : []),
         ];
       out.push({
         target: exerciseTarget(ph.position, x.exerciseId), labelAr: `${ph.nameAr} — ${x.nameAr}`, freeText: false,
@@ -258,6 +324,8 @@ function itemsOf(s: ConstraintSnapshotView, cards: ReadonlyMap<number, Constrain
           { field: "equipment", labelAr: "الأداة", text: c?.equipment }, { field: "equipmentEn", labelAr: "الأداة (إنكليزية)", text: c?.equipmentEn },
           { field: "doseNote", labelAr: "ملاحظةُ الجرعة", text: x.doseNote ?? c?.doseNote }, { field: "doseNoteEn", labelAr: "ملاحظةُ الجرعة (إنكليزية)", text: x.doseNoteEn ?? c?.doseNoteEn },
           { field: "note", labelAr: "ملاحظةُ البند", text: x.note }, { field: "noteEn", labelAr: "ملاحظةُ البند (إنكليزية)", text: x.noteEn },
+          //  «توقّف إذا» يُطبع في ورقة البيت — يُفحص (من المكتبة ومن النسخة).
+          { field: "stopIf", labelAr: "توقّف إذا", text: c?.stopIf ?? x.card?.stopIf }, { field: "stopIfEn", labelAr: "توقّف إذا (إنكليزية)", text: c?.stopIfEn ?? x.card?.stopIfEn },
         ],
       });
     }
@@ -266,6 +334,12 @@ function itemsOf(s: ConstraintSnapshotView, cards: ReadonlyMap<number, Constrain
       { field: "notes", labelAr: "ملاحظاتُ المرحلة", text: ph.notes }, { field: "notesEn", labelAr: "ملاحظاتُ المرحلة (إنكليزية)", text: ph.notesEn },
     ];
     if (phaseParts.some((p) => p.text && p.text.trim())) out.push({ target: phaseTextTarget(ph.position), labelAr: `${ph.nameAr} — التعليمُ والملاحظات`, parts: phaseParts, freeText: true });
+  }
+  //  الأجهزةُ بنصوصها (الإعداداتُ والملاحظةُ والسبب) — وضعيةُ الجلسة قد تُكتب فيها («واقفاً منحنياً على الطاولة»).
+  for (const d of s.devices) {
+    out.push({ target: deviceTarget(d.deviceCode), labelAr: d.nameAr, freeText: true, parts: [
+      { field: "deviceName", labelAr: "الجهاز", text: d.nameAr }, { field: "parameters", labelAr: "الإعدادات", text: d.parameters }, { field: "parametersEn", labelAr: "الإعدادات (إنكليزية)", text: d.parametersEn },
+      { field: "deviceNote", labelAr: "ملاحظةُ الجهاز", text: d.note }, { field: "deviceNoteEn", labelAr: "ملاحظةُ الجهاز (إنكليزية)", text: d.noteEn }, { field: "reasonAr", labelAr: "سببُ الجهاز", text: d.reasonAr }] });
   }
   if ((s.texts.homeProgramAr ?? "").trim() || (s.texts.homeProgramEn ?? "").trim()) {
     out.push({ target: HOME_TARGET, labelAr: "البرنامجُ المنزليّ", freeText: true, parts: [
@@ -292,7 +366,9 @@ export function constraintVerdict(s: ConstraintSnapshotView, constraints: readon
       const ks = Array.from(new Set(hits.map((h) => h.constraint)));
       findings.push({ target: it.target, itemLabelAr: it.labelAr, kind: "violation", constraints: ks, hits, fingerprint,
         reasonAr: `«${it.labelAr}» يخالف قيداً صريحاً في المعاينة (${labels(ks)}): ${hits.map((h) => `${h.fieldLabelAr} — ${h.term}: «${h.excerpt}»`).join("؛ ")}`,
-        fixAr: it.freeText
+        fixAr: it.target.startsWith("device:")
+          ? "أزل الجهازَ من الخطّة — ثمّ يُعاد الفحص"
+          : it.freeText
           ? "عدّل النصَّ فيُزال منه ما يخالف القيد، ثمّ يُعاد الفحص"
           : "أزل التمرين، أو اكتب تعليماتٍ معدَّلة تحلّ محلَّ تعليمات البطاقة بلا ما يخالف القيد (مثل «يساعد المعالجُ وحده — لا تمتدّ يدُ المريض إلى قدمه»)، أو استبدله ببطاقةٍ متوافقة — ولا يرفع المنعَ إقرارٌ ولا مراجعة" });
       continue;
@@ -307,6 +383,8 @@ export function constraintVerdict(s: ConstraintSnapshotView, constraints: readon
   if (wbKeys.length) {
     for (const d of s.devices) {
       if (!WEIGHT_BEARING_DEVICES.has(d.deviceCode)) continue;
+      //  الروبوتُ مخالفةٌ دائماً — تحلّ محلَّ «لم يُتحقَّق» لبنده.
+      for (let i = findings.length - 1; i >= 0; i--) if (findings[i].target === deviceTarget(d.deviceCode)) findings.splice(i, 1);
       findings.push({ target: deviceTarget(d.deviceCode), itemLabelAr: d.nameAr, kind: "violation", constraints: wbKeys, hits: [], fingerprint: stableFingerprint({ keys, d: d.deviceCode }),
         reasonAr: `«${d.nameAr}» يحمّل الساقَ وقيدُ المعاينة: ${labels(wbKeys)}`, fixAr: "أزل الجهازَ من الخطّة" });
     }

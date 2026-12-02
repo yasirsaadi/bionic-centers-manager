@@ -381,6 +381,8 @@ export async function getPlanPhases(planId: number, ex: any = db) {
       exerciseId: l.exercise.id,
       sets: l.link.sets, reps: l.link.reps, holdSeconds: l.link.holdSeconds, restSeconds: l.link.restSeconds,
       doseNote: l.link.doseNote, doseNoteEn: l.link.doseNoteEn, note: l.link.note, noteEn: l.link.noteEn,
+      //  §4.hx — تعليماتٌ معدَّلة لقيدٍ في المعاينة تحلّ محلَّ تعليمات البطاقة (ورقةُ البيت وPDF تلغرام منها).
+      adaptedAr: l.link.adaptedAr ?? null,
       exercise: { ...l.exercise, images: withImageUrls(l.exercise.images) },
     })),
   }));

@@ -41,16 +41,20 @@ export function OpusConstraintPanel({ planId, check, agentJobId, proposalHash, o
   const [remove, setRemove] = useState<Set<string>>(new Set());
   const [reviewed, setReviewed] = useState<Set<string>>(new Set());
   const [home, setHome] = useState<string | null>(null);
+  const [phaseTexts, setPhaseTexts] = useState<Record<number, { education?: string; notes?: string }>>({});
+  const [removeDevices, setRemoveDevices] = useState<Set<string>>(new Set());
   const fix = useMutation({
     mutationFn: () => opusPost<{ findings: ConstraintFinding[] }>(`/api/physio/plans/${planId}/opus-proposal/constraint-fix`, {
       agentJobId, proposalHash,
       removeExercises: Array.from(remove).map(parseTarget).filter(Boolean),
       adapt: Object.entries(adapt).map(([t, v]) => ({ ...parseTarget(t)!, adaptedAr: v })).filter((x) => x.phase),
       ...(home !== null ? { texts: { homeProgramAr: home } } : {}),
+      phaseTexts: Object.entries(phaseTexts).map(([ph, v]) => ({ phase: Number(ph), ...v })),
+      removeDevices: Array.from(removeDevices),
       reviewTargets: Array.from(reviewed),
     }),
     onSuccess: (r) => {
-      setAdapt({}); setRemove(new Set()); setReviewed(new Set()); setHome(null);
+      setAdapt({}); setRemove(new Set()); setReviewed(new Set()); setHome(null); setPhaseTexts({}); setRemoveDevices(new Set());
       onChanged();
       toast({ title: "حُفظ التصحيح وأُعيد الفحص", description: r.findings.length ? `بقي ${r.findings.length} بنداً يمنع الاعتماد` : "لا بندَ يخالف القيود — راجِع الخطّةَ ثمّ اعتمد" });
     },
@@ -59,7 +63,7 @@ export function OpusConstraintPanel({ planId, check, agentJobId, proposalHash, o
   if (!check.constraints.length && !check.constraintIssueIds.length) return null;
   const violations = check.findings.filter((f) => f.kind === "violation");
   const unverified = check.findings.filter((f) => f.kind === "unverified");
-  const dirty = Object.keys(adapt).length > 0 || remove.size > 0 || reviewed.size > 0 || home !== null;
+  const dirty = Object.keys(adapt).length > 0 || remove.size > 0 || reviewed.size > 0 || home !== null || Object.keys(phaseTexts).length > 0 || removeDevices.size > 0;
   const exOf = (t: string) => { const k = parseTarget(t); if (!k) return null; return check.items.find((p) => p.position === k.phase)?.exercises.find((x) => x.exerciseId === k.exerciseId) ?? null; };
 
   return (
@@ -80,6 +84,9 @@ export function OpusConstraintPanel({ planId, check, agentJobId, proposalHash, o
       {violations.map((f) => {
         const x = exOf(f.target);
         const isHome = f.target === "texts:home_program";
+        const phaseNo = /^phase_text:(\d+)$/.exec(f.target)?.[1];
+        const devCode = /^device:(.+)$/.exec(f.target)?.[1];
+        const ph = phaseNo ? check.items.find((p) => p.position === Number(phaseNo)) : null;
         return (
           <div key={f.target} className="rounded border border-red-300 bg-white p-2 space-y-1.5 min-w-0" data-testid={`opus-constraint-violation-${f.target}`}>
             <div className="text-sm font-semibold text-red-900">مخالفة: {f.itemLabelAr}</div>
@@ -100,6 +107,21 @@ export function OpusConstraintPanel({ planId, check, agentJobId, proposalHash, o
                     value={adapt[f.target] ?? x.adaptedAr ?? ""} onChange={(e) => setAdapt((s) => ({ ...s, [f.target]: e.target.value }))} />
                 )}
               </div>
+            )}
+            {ph && (["education", "notes"] as const).map((k) => (
+              <div key={k} className="space-y-0.5">
+                <div className="text-xs text-slate-600">{k === "education" ? "تعليمُ المرحلة" : "ملاحظاتُ المرحلة"}</div>
+                <Textarea dir="rtl" rows={3} className="text-sm" data-testid={`opus-constraint-phase-${phaseNo}-${k}`}
+                  value={phaseTexts[ph.position]?.[k] ?? ph[k] ?? ""}
+                  onChange={(e) => setPhaseTexts((s) => ({ ...s, [ph.position]: { ...s[ph.position], [k]: e.target.value } }))} />
+              </div>
+            ))}
+            {devCode && (
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <Checkbox checked={removeDevices.has(devCode)} data-testid={`opus-constraint-remove-device-${devCode}`}
+                  onCheckedChange={(v) => setRemoveDevices((s) => { const n = new Set(s); if (v) n.add(devCode); else n.delete(devCode); return n; })} />
+                أزِل هذا الجهاز من الخطّة
+              </label>
             )}
             {isHome && (
               <Textarea dir="rtl" rows={4} className="text-sm" data-testid="opus-constraint-home"

@@ -29,12 +29,12 @@ export async function constraintCards(ex: any, ids: readonly number[]): Promise<
   const uniq = Array.from(new Set(ids.filter((n) => Number.isInteger(n) && n > 0)));
   if (!uniq.length) return out;
   for (const r of rows(await ex.execute(sql`SELECT id, name_ar, name_en, start_position, start_position_en, steps, steps_en, cues, cues_en, easier, easier_en,
-      harder, harder_en, equipment, equipment_en, dose_note, dose_note_en FROM physio_exercises WHERE id IN (${sql.join(uniq.map((i) => sql`${i}`), sql`, `)})`))) {
+      harder, harder_en, equipment, equipment_en, dose_note, dose_note_en, stop_if, stop_if_en FROM physio_exercises WHERE id IN (${sql.join(uniq.map((i) => sql`${i}`), sql`, `)})`))) {
     out.set(Number(r.id), {
       nameAr: r.name_ar ?? null, nameEn: r.name_en ?? null, startPosition: r.start_position ?? null, startPositionEn: r.start_position_en ?? null,
       steps: r.steps ?? null, stepsEn: r.steps_en ?? null, cues: r.cues ?? null, cuesEn: r.cues_en ?? null, easier: r.easier ?? null, easierEn: r.easier_en ?? null,
       harder: r.harder ?? null, harderEn: r.harder_en ?? null, equipment: r.equipment ?? null, equipmentEn: r.equipment_en ?? null,
-      doseNote: r.dose_note ?? null, doseNoteEn: r.dose_note_en ?? null,
+      doseNote: r.dose_note ?? null, doseNoteEn: r.dose_note_en ?? null, stopIf: r.stop_if ?? null, stopIfEn: r.stop_if_en ?? null,
     });
   }
   return out;

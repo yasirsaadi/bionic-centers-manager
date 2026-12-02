@@ -107,10 +107,10 @@ export function OpusProposalView({ planId }: { planId: number }) {
   const devName = (code: string) => p.deviceNames[code]?.nameAr ?? code;
   const exName = (id: number | null) => (id === null ? "—" : p.exerciseNames[id]?.nameAr ?? `تمرين رقم ${ar(id)}`);
   const fetched = new Set(p.fetchedUrls.map(normalizeSourceUrl));
-  //  واقعةُ ٣٢٩٠ — ملاحظةٌ عن قيدٍ طبّيّ لا تُقرّ (تُحلّ في «قيود المعاينة»)، وبندٌ يخالف القيدَ أو لم يُراجَع يمنع «اعتماد».
+  //  واقعةُ ٣٢٩٠ — ملاحظةٌ عن قيدٍ طبّيّ لا يرفعها الإقرارُ وحده (تُحلّ في «قيود المعاينة»)، وبندٌ يخالف القيدَ أو لم يُراجَع يمنع «اعتماد».
   const constraintCheck = ((p as any).constraintCheck ?? null) as ConstraintCheck | null;
-  const constraintIssueIds = new Set(constraintCheck?.constraintIssueIds ?? []);
-  const ackable = p.majorsToAcknowledge.filter((id) => !constraintIssueIds.has(id));
+  //  والإقرارُ مطلوبٌ للملاحظات كلِّها — والتي عن قيدٍ لا يكفيها، فيُشترط معه تصحيحُها في «قيود المعاينة».
+  const ackable = p.majorsToAcknowledge;
   const missingAcks = ackable.filter((id) => !acks.has(id));
   const revising = p.activeRevision ?? null;
   const canApprove = !p.examStale && missingAcks.length === 0 && Boolean(f) && !revising && !constraintsBlockApproval(constraintCheck);
