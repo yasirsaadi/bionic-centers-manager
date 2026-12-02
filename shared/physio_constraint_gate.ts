@@ -70,7 +70,9 @@ const LIST_END = /^(?:حتى|حتي|لحين|الى|الي|الا|لكن|ثم|ب
 //  ومعه **الحدُّ الرقميّ** («أكثر من 5 كغم» · "over 5 kg" · "heavier than 10 lbs") — كان يوقف القائمة فيسقط ما عُطف بعده (مراجعةُ Codex على #860).
 const LIST_OBJECT = /^(?:(?:ال)?(?:احمال|اثقال|ثقيل\S*|اغراض|اوزان|وزن|شي|اي|اكثر|اثقل|من|فوق|عن|يزيد|تزيد|يتجاوز|تتجاوز)|weights?|loads?|heavy|heavier|objects?|anything|more|than|over|above|exceeding|the|any|>|[\d٠-٩][\d٠-٩.,٫]*\s*(?:كغم|كغ|كيلو\S*|kgs?|lbs?|pounds?)?|كغم|كغ|كيلو\S*|غرام|kgs?|lbs?|pounds?|g)$/i;
 export function coordinatedRestrictions(tail: string): ConstraintKey[] {
-  const clause = tail.split(/[.!؟?\n؛;:]/)[0] ?? "";
+  //  مراجعةُ Codex على #861: الكسرُ العشريّ («2.5 كغم» · "2,5 kg") جزءٌ من الرقم — كانت النقطةُ تقطع الجملة والفاصلةُ تقسم الرقم قبل أن يُقرأ،
+  //  فيضيع المعطوفُ بعده (الانحناءُ والالتواء). يُحفظ بالفاصلة العشرية العربية «٫» (لا تقطع ولا تفصل، و`LIST_OBJECT` يقبلها) قبل القطع.
+  const clause = tail.replace(/([\d٠-٩])[.,٫]([\d٠-٩])/g, "$1\u066B$2").split(/[.!؟?\n؛;:]/)[0] ?? "";
   const toks = clause.replace(/[،,/]/g, " , ").split(/\s+/).filter(Boolean).slice(0, 16);
   const out: ConstraintKey[] = [];
   let i = 0, sawSep = false;

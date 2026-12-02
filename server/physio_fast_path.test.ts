@@ -325,7 +325,7 @@ async function main() {
     same("د.٤ **كلُّ إصدارٍ من النموذج سطرٌ مستقلّ** بتسميةٍ بلا اسم النموذج", [fastGroups.map((x: any) => x.total.n).sort(), fastGroups.map((x: any) => x.modelLabel).sort(),
       JSON.stringify(lat2.json).includes("other-model-x")], [[1, 4], ["الإصدار 1", "الإصدار 2"], false]);
     //  مراجعةُ Codex على #859: تجربةٌ موسومةٌ بلا نموذجٍ مسجَّل (قبل #859) مع إصدارٍ واحدٍ مسجَّل — سطران مسمّيان لا سطران بلا تسمية.
-    await q(`UPDATE physio_agent_jobs SET result = jsonb_set(result, '{model}', (SELECT result->'model' FROM physio_agent_jobs WHERE id = (SELECT min(id) FROM physio_agent_jobs WHERE kind = 'eval' AND fast_path AND patient_id = $1 AND result->'eval'->>'outcome' = 'plan'))) WHERE kind = 'eval' AND result ? 'model'`, [pk]);
+    await q(`UPDATE physio_agent_jobs SET result = jsonb_set(result, '{model}', (SELECT result->'model' FROM physio_agent_jobs WHERE id = (SELECT min(id) FROM physio_agent_jobs WHERE kind = 'eval' AND fast_path AND patient_id = $1 AND result->'eval'->>'outcome' = 'plan'))) WHERE kind = 'eval' AND patient_id = $1 AND result ? 'model'`, [pk]);
     await q(`UPDATE physio_agent_jobs SET result = result - 'model' WHERE id = (SELECT max(id) FROM physio_agent_jobs WHERE kind = 'eval' AND fast_path AND patient_id = $1 AND result->'eval'->>'outcome' = 'plan')`, [pk]);
     const lat3 = await call("GET", `/api/physio/fast-path/latency`, S.admin);
     const fg3 = (lat3.json?.groups ?? []).filter((x: any) => x.env === "local" && x.simulated && x.mode === "fast" && x.total.n > 0);
