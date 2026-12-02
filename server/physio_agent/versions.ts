@@ -987,6 +987,28 @@ export async function enqueueReturn(planId: number, body: any, actor: Actor, opu
   }
 }
 
+/**
+ * **قيودُ المعاينة على اقتراح التعديل** (مراجعةُ Codex على #852): ما يردّه «احفظ النسخة» بالبوّابة نفسِها (`accept`) يُعرض قبل الضغط — المخالفُ بسببه،
+ * وما لم يُتحقَّق منه ببصمته ليراجعه المعتمِدُ بنداً بنداً (`constraintReviewTargets`)، وملاحظةُ القيد التي لا يرفعها الإقرار. قراءةٌ لا تكتب.
+ */
+async function amendConstraintCheck(plan: Record<string, any>, job: JobRecord, baseSnap: PlanSnapshot, stored: PlanSnapshot) {
+  try {
+    const g = await buildEditGateContext(db, plan, baseSnap, stored, { fetched: new Set((job.result?.final?.revision?.fetchedUrls ?? job.result?.fetchedUrls ?? []) as string[]),
+      examId: job.examId });
+    if (!(g.ctx.constraints?.length)) return null;
+    const res = applyEditGates(serverDerived(stored, g, await protocolRowOf(db, stored)), g.ctx, "accept", baseSnap);
+    const pick = (code: string) => res.blocking.filter((b) => b.code === code).map((b) => ({ target: b.target ?? null, reasonAr: b.reasonAr }));
+    return {
+      constraints: g.ctx.constraints.map((c) => ({ key: c.key, labelAr: c.labelAr, evidenceAr: c.evidenceAr })),
+      violations: pick(CONSTRAINT_VIOLATION_CODE), unverified: pick(CONSTRAINT_UNVERIFIED_CODE),
+      constraintIssueIds: unresolvedMajorsOf(job.result).filter(isConstraintIssue).map((i) => i.id),
+    };
+  } catch (e) {
+    console.error("[physio-agent] amend constraint check failed:", e);
+    return null;
+  }
+}
+
 /** **حالُ التعديل للمعتمِد** — الوظيفةُ النشطة، وآخرُ الطلبات، والاقتراحُ المنتظر بفرقه. */
 export async function opusRevisionView(planId: number) {
   const plan = rows(await db.execute(sql`SELECT * FROM physio_plans WHERE id = ${planId}`))[0];
@@ -1002,7 +1024,8 @@ export async function opusRevisionView(planId: number) {
     proposal = { jobId: pending.id, baseVersion: pending.baseVersion, currentVersion: current?.version ?? null, stale: staleBase,
       staleText: staleBase ? JOB_ERROR_TEXTS.base_version_changed : null, request: pending.reviseNote, snapshot: rev.snapshot ?? null, gateLog: rev.gateLog ?? [],
       diff: rev.diff ?? null, diffSummaryAr: rev.diffSummaryAr ?? null, proposalHash: rev.proposalHash ?? null, reviews: pending.result?.reviews ?? [], audits: pending.result?.audits ?? [],
-      unresolved: pending.result?.unresolved ?? { reviewer: [], auditor: [] }, majorsToAcknowledge: unresolvedMajorsOf(pending.result).map((i) => i.id), usage: pending.result?.usage ?? null };
+      unresolved: pending.result?.unresolved ?? { reviewer: [], auditor: [] }, majorsToAcknowledge: unresolvedMajorsOf(pending.result).map((i) => i.id), usage: pending.result?.usage ?? null,
+      constraintCheck: !staleBase && current && rev.snapshot ? await amendConstraintCheck(plan, pending, current.snapshot, rev.snapshot as PlanSnapshot) : null };
   }
   const view = (j: JobRecord) => ({ id: j.id, scope: j.reviseScope, status: j.status, stage: j.stage, stages: j.stages, note: j.reviseNote, requestedByName: j.requestedByName,
     createdAt: j.createdAt, finishedAt: j.finishedAt, errorCode: j.errorCode, error: j.error, proposalStatus: j.proposalStatus, proposalReason: j.proposalReason,

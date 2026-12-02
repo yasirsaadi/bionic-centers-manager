@@ -39,16 +39,33 @@ export async function liveIncomeEnabledFor(userId: number): Promise<boolean> {
 
 /** يشغّله لصاحبه أو يطفئه — قراءةٌ وكتابةٌ في معاملةٍ واحدة بقفل الصفّ، فمسؤولان معاً لا يمحو أحدُهما الآخر. */
 export async function setLiveIncomeFor(userId: number, enabled: boolean): Promise<void> {
+  let wasEmpty = false;
   await db.transaction(async (tx) => {
     await tx.execute(sql`
       INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${SETTING_KEY}, '[]', NOW())
       ON CONFLICT (setting_key) DO NOTHING`);
     const r = await tx.execute(sql`SELECT setting_value FROM system_settings WHERE setting_key = ${SETTING_KEY} FOR UPDATE`);
     const set = new Set(parseUsers((r.rows[0] as any)?.setting_value ?? null));
+    wasEmpty = set.size === 0;
     if (enabled) set.add(userId); else set.delete(userId);
     await tx.execute(sql`
       UPDATE system_settings SET setting_value = ${JSON.stringify(Array.from(set))}, updated_at = NOW() WHERE setting_key = ${SETTING_KEY}`);
   });
+  //  **أوّلُ مَن شغّله بعد فترةٍ بلا أحد** (مراجعةُ Codex على #853): الأساسُ لم يتحرّك فيها، فما قُبض أثناءها كان سيُقرأ «وارداً جديداً» مع أوّل كتابة — يُجدَّد الأساسُ الآن.
+  if (enabled && wasEmpty) await seedLiveIncomeBaseline();
+}
+
+/** يحفظ أرقامَ الآن أساساً بلا إرسال — بالتسلسل نفسِه مع الإرسال. */
+export function seedLiveIncomeBaseline(): Promise<unknown> {
+  const run = chain.then(async () => {
+    const snap = await computeLiveIncome();
+    const amounts = Object.fromEntries(snap.branches.map((b) => [String(b.id), Math.round(Number(b.today) || 0)]));
+    const v = JSON.stringify({ sig: liveIncomeSignature(snap), date: snap.date, amounts });
+    await db.execute(sql`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${LAST_KEY}, ${v}, NOW())
+      ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`);
+  });
+  chain = run.catch(() => 0);
+  return run;
 }
 
 /**
@@ -93,18 +110,28 @@ async function claimLast(prevRaw: string | null, next: LastSent): Promise<boolea
 //  في التطبيق ما دام جهازٌ واحد يتعثّر، فيرنّ الهاتفُ بلا دفعة. والإرسالُ الجديد يُلغي الإعادةَ المعلَّقة (يحمل الأحدث إلى الأجهزة كلِّها).
 const RETRY_DELAYS_MS = [60_000, 300_000];
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+//  **جيلُ الإرسال** (مراجعةُ Codex على #853): إعادةٌ من إرسالٍ أقدم لا تُرسل بعد أن بدأ أحدث — وإلّا حلّت أرقامُه القديمة محلَّ الجديدة بالوسم نفسِه.
+let generation = 0;
 function clearRetry() { if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } }
-function scheduleRetry(items: { userId: number; payload: PushPayload }[], subIds: number[], attempt: number) {
+/** `subIds` `null` ⟵ تعثّرت الدفعةُ كلُّها قبل الأجهزة (قراءةُ الاشتراكات أو المفتاحان) فتُعاد للجميع. */
+function scheduleRetry(items: { userId: number; payload: PushPayload }[], subIds: number[] | null, attempt: number, gen: number) {
+  if (gen !== generation) return;
   clearRetry();
-  if (!subIds.length || attempt >= RETRY_DELAYS_MS.length) return;
+  if ((subIds && !subIds.length) || attempt >= RETRY_DELAYS_MS.length) return;
   retryTimer = setTimeout(() => {
     retryTimer = null;
     chain = chain.then(async () => {
-      const r = await sendPushesDetailed(items, { onlySubIds: new Set(subIds) });
-      scheduleRetry(items, r.failedSubIds, attempt + 1);
+      if (gen !== generation) return;
+      //  ومَن أطفأه في الانتظار لا يصله (مراجعةُ Codex على #853).
+      const now = new Set(await liveIncomeRecipients());
+      const still = items.filter((i) => now.has(i.userId));
+      if (!still.length) return;
+      const r = await sendPushesDetailed(still, subIds ? { onlySubIds: new Set(subIds) } : {});
+      scheduleRetry(still, retrySet(r), attempt + 1, gen);
     }).catch(() => 0);
   }, retryDelayForTest ?? RETRY_DELAYS_MS[attempt]);
 }
+const retrySet = (r: { failed: number; failedSubIds: number[] }): number[] | null => (r.failed > 0 && !r.failedSubIds.length ? null : r.failedSubIds);
 let retryDelayForTest: number | null = null;
 
 async function pushOnce(opts: { force?: boolean; onlyUser?: number }): Promise<number> {
@@ -118,16 +145,19 @@ async function pushOnce(opts: { force?: boolean; onlyUser?: number }): Promise<n
     let change: ReturnType<typeof liveIncomeChange> | null = null;
     if (opts.onlyUser == null) {
       if (!opts.force && last?.sig === sig) return 0;
+      //  **لا أساسَ بعد** (أوّلُ نشرٍ لهذا الإصلاح — مراجعةُ Codex على #853): كلُّ ما قُبض اليوم كان سيُقرأ «وارداً جديداً» مع أوّل كتابة. فيُحفظ أساساً ولا يُرسل.
+      if (!opts.force && !last) { await claimLast(raw, { sig, date: snap.date, amounts }); return 0; }
       change = liveIncomeChange(last, snap);
       //  يومٌ جديد بلا وارد (الأصفارُ وحدها تغيّرت بتاريخها) — يُحفظ ولا يُرسل: لا إشعارَ بلا مال.
       if (!opts.force && !change.length) { await claimLast(raw, { sig, date: snap.date, amounts }); return 0; }
       if (!(await claimLast(raw, { sig, date: snap.date, amounts })) && !opts.force) return 0;
       clearRetry();
+      generation++;
     }
     const { title, body } = liveIncomePushText(snap, snap.asOf, change);
     const items = users.map((userId) => ({ userId, payload: { id: 0, title, body, url: "/", tag: LIVE_INCOME_PUSH_TAG, alert: true } as PushPayload }));
     const r = await sendPushesDetailed(items);
-    if (opts.onlyUser == null) scheduleRetry(items, r.failedSubIds, 0);
+    if (opts.onlyUser == null) scheduleRetry(items, retrySet(r), 0, generation);
     return r.ok;
   } catch (e) {
     console.error("[live-income] push failed:", e);
@@ -160,6 +190,7 @@ export async function resetLiveIncomeForTest(): Promise<void> {
   clearRetry(); if (timer) { clearTimeout(timer); timer = null; }
   await db.execute(sql`DELETE FROM system_settings WHERE setting_key = ${LAST_KEY}`);
 }
+export const retrySetForTest = retrySet;
 export function setLiveIncomeRetryDelayForTest(ms: number | null): void { retryDelayForTest = ms; }
 export async function flushLiveIncomeForTest(): Promise<void> {
   if (timer) { clearTimeout(timer); timer = null; await pushLiveIncome(); }

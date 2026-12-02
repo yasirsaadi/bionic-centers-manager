@@ -136,6 +136,7 @@ async function main() {
     // ══ ج ══
     console.log("\n── ج. بعد كلّ كتابةٍ ناجحة ──");
     await live.resetLiveIncomeForTest();
+    await live.seedLiveIncomeBaseline();
     live.setLiveIncomeRetryDelayForTest(150);
     const pid = (await q(`INSERT INTO patients (patient_code,name,branch_id,referral_source,age,medical_condition,is_physiotherapy,total_cost)
       VALUES ($1,'وارد-مباشر',$2,'مراجعة',40,'ألم',true,500000) RETURNING id`, [`WB-9${String(Date.now() % 100000).padStart(5, "0")}`, BR]))[0].id;
@@ -149,6 +150,16 @@ async function main() {
       [pay.status, mine.map((c) => c.endpoint), String(mine[0]?.payload.body ?? "").startsWith(`الوارد المباشر اليوم: ${(live2.body.total).toLocaleString("en-US")} د.ع`),
        live2.body.total - live1.body.total],
       [201, ["https://web.push.apple.com/owner-iphone"], true, 125000]);
+    //  **بلا أساسٍ محفوظ** (أوّلُ نشر — مراجعةُ Codex على #853): المقبوضُ اليوم ١٢٥٬٠٠٠ ولا أساس ⟵ أوّلُ كتابةٍ تحفظه ولا ترسل.
+    const mineSaved = mine.slice();
+    await live.resetLiveIncomeForTest();
+    live.setLiveIncomeRetryDelayForTest(150);
+    calls.length = 0;
+    await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
+    await settle();
+    same("ج٠. **بلا أساسٍ محفوظ ⟵ يُحفظ ولا يُرسل** (ما قُبض قبل النشر ليس وارداً جديداً)",
+      [calls.filter((c) => c.payload.tag === "live-income").length, (await q(`SELECT 1 FROM system_settings WHERE setting_key='live_income_push_last'`)).length], [0, 1]);
+    void mineSaved;
     same("ج١ب. **والرأسُ يقول ما الذي دخل وفي أيّ فرع** — لا يوهم بدفعةٍ لم تأتِ", /^وارد جديد: \+125,000 د\.ع · /.test(String(mine[0]?.payload.title ?? "")), true);
     calls.length = 0;
     await live.pushLiveIncome();
@@ -204,8 +215,53 @@ async function main() {
       [partial, calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint).sort()],
       [["https://web.push.apple.com/admin2"], ["https://web.push.apple.com/owner-iphone"]]);
     pushMod.setPushSenderForTest(async (t, payload) => { calls.push({ endpoint: t.endpoint, payload: JSON.parse(payload) }); return { statusCode: 201 }; });
+    //  **إعادةٌ من إرسالٍ أقدم لا تُرسل بعد أحدث** (مراجعةُ Codex على #853): الإرسالُ بطيء، يفشل الهاتفُ في الأوّل فتُطلب إعادتُه فوراً،
+    //  وقد بدأ الأحدثُ قبلها في الطابور — فإن أُرسلت بعده حلّت أرقامُها القديمة محلَّ الجديدة.
+    live.setLiveIncomeRetryDelayForTest(0);
+    pushMod.setPushSenderForTest(async (t, payload) => {
+      const pl = JSON.parse(payload);
+      const fail = failNext;
+      await new Promise((r) => setTimeout(r, 2500));
+      if (fail && pl.tag === "live-income" && t.endpoint.endsWith("/owner-iphone")) throw Object.assign(new Error("server"), { statusCode: 503 });
+      calls.push({ endpoint: t.endpoint, payload: pl }); return { statusCode: 201 };
+    });
+    failNext = true;
+    calls.length = 0;
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 1000, paymentMethod: "cash" });
+    await new Promise((r) => setTimeout(r, 50));
+    const firstPush = live.flushLiveIncomeForTest();
+    await new Promise((r) => setTimeout(r, 50));
+    failNext = false;
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 2000, paymentMethod: "cash" });
+    await new Promise((r) => setTimeout(r, 50));
+    const secondPush = live.flushLiveIncomeForTest();
+    await firstPush; await secondPush;
+    await new Promise((r) => setTimeout(r, 3500));
+    const iph = calls.filter((c) => c.payload.tag === "live-income" && c.endpoint.endsWith("/owner-iphone"));
+    same("ج٢هـ. **الإعادةُ القديمة تسقط بإرسالٍ أحدث** — آخرُ ما يصل الهاتفَ الأرقامُ الأحدث، مرّةً واحدة",
+      [iph.length, /\+2,000/.test(String(iph[iph.length - 1]?.payload.title ?? ""))], [1, true]);
+    live.setLiveIncomeRetryDelayForTest(150);
+    pushMod.setPushSenderForTest(async (t, payload) => {
+      const pl = JSON.parse(payload);
+      if (failNext && pl.tag === "live-income" && t.endpoint.endsWith("/owner-iphone")) throw Object.assign(new Error("server"), { statusCode: 503 });
+      calls.push({ endpoint: t.endpoint, payload: pl }); return { statusCode: 201 };
+    });
+    //  **ومَن أطفأه قبل موعد الإعادة لا تصله** (مراجعةُ Codex على #853).
+    failNext = true;
+    calls.length = 0;
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 1500, paymentMethod: "cash" });
+    await settle();
+    await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: false });
+    failNext = false;
+    await new Promise((r) => setTimeout(r, 400));
+    same("ج٢و. **الإطفاءُ قبل موعد الإعادة يُسقطها** — لا يصل هاتفَ مَن أطفأه شيء", calls.filter((c) => c.payload.tag === "live-income" && c.endpoint.endsWith("/owner-iphone")).length, 0);
+    await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: true });
+    same("ج٢ز. **والدفعةُ المتعثّرة كلُّها قبل الأجهزة تُعاد للجميع** (`retrySet`)", [live.retrySetForTest({ failed: 1, failedSubIds: [] }), live.retrySetForTest({ failed: 1, failedSubIds: [7] }),
+      live.retrySetForTest({ failed: 0, failedSubIds: [] })], [null, [7], []]);
+    pushMod.setPushSenderForTest(async (t, payload) => { calls.push({ endpoint: t.endpoint, payload: JSON.parse(payload) }); return { statusCode: 201 }; });
     calls.length = 0;
     await live.resetLiveIncomeForTest();
+    await live.seedLiveIncomeBaseline();
     await q(`UPDATE system_users SET is_active=false WHERE id=$1`, [ADMIN2]);
     await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 5000, paymentMethod: "cash" });
     await settle();
@@ -219,6 +275,17 @@ async function main() {
     await settle();
     same("ج٤. **والإطفاءُ يوقفه**: دفعةٌ بعده ⟵ لا إشعار «الوارد المباشر»", [calls.filter((c) => c.payload.tag === "live-income").length,
       (await http("GET", "/api/live-income-push", sess(ADMIN, true))).body], [0, { enabled: false }]);
+
+    //  **فترةٌ بلا أحد ثمّ تشغيل** (مراجعةُ Codex على #853): ما قُبض أثناءها لا يُقرأ وارداً جديداً — التشغيلُ يجدّد الأساس.
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 9000, paymentMethod: "cash" });
+    await settle();
+    await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: true });
+    calls.length = 0;
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 800, paymentMethod: "cash" });
+    await settle();
+    same("ج٤ب. **التشغيلُ بعد فترةٍ بلا أحد يجدّد الأساس** — الدفعةُ التالية بمبلغها وحدها لا بما قُبض في الفترة",
+      calls.filter((c) => c.payload.tag === "live-income").map((c) => /^وارد جديد: \+800 د\.ع/.test(String(c.payload.title))), [true]);
+    await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: false });
 
     //  **بالتسلسل**: إرسالان متقاربان ⟵ الثاني لا يبدأ قبل انتهاء الأوّل (فلا يصل مجموعٌ أقدم بعد أحدث).
     await http("PUT", "/api/live-income-push", sess(ADMIN, true), { enabled: true });

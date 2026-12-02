@@ -91,6 +91,14 @@ export interface AmendProposal {
   jobId: number; baseVersion: number; currentVersion: number | null; stale: boolean; staleText: string | null; request: string | null;
   snapshot: PlanSnapshot | null; gateLog: GateLogEntry[]; diff: PlanDiff | null; diffSummaryAr: string | null; proposalHash: string | null;
   reviews: OpusReview[]; audits: OpusAudit[]; unresolved: { reviewer: Issue[]; auditor: Issue[] }; majorsToAcknowledge: string[];
+  /** قيودُ المعاينة على الاقتراح (مراجعةُ Codex على #852) — `null` بلا قيدٍ صريح. */
+  constraintCheck?: AmendConstraintCheck | null;
+}
+export interface AmendConstraintCheck {
+  constraints: { key: string; labelAr: string; evidenceAr: string }[];
+  violations: { target: string | null; reasonAr: string }[];
+  unverified: { target: string | null; reasonAr: string }[];
+  constraintIssueIds: string[];
 }
 export interface OpusRevisionResponse { activeJob: RevisionJobView | null; latest: RevisionJobView[]; proposal: AmendProposal | null; currentVersion: number | null }
 
