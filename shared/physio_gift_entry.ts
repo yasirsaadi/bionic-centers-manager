@@ -84,14 +84,19 @@ export function sessionsWord(k: number): string {
  * **السطرُ تحت الخانتين** حين فيه هدية: «للمريض 10 جلسات مدفوعة × 35,000 = 350,000» و«و4 جلسات هدية من الدكتور ياسر — بلا مبلغ،
  * ولا تُسترجع». و`null` بلا هدية (يبقى عرضُ الكلفة المعتاد) أو بلا نوع. `price` سعرُ الجلسة الذي يعرضه الباب.
  */
-export function physioGiftSummary(row: PhysioGiftRow, price?: number): { paid: string; gift: string } | null {
+export function physioGiftSummary(row: PhysioGiftRow, price?: number, amount?: number): { paid: string; gift: string } | null {
   if (!physioGiftAllowed(row.treatmentType) || physioGiftError(row)) return null;
   const gift = n0(row.giftCount);
   if (gift <= 0) return null;
   const paid = physioPaidCount(row);
   const p = price ?? PHYSIO_TREATMENT_PRICES[row.treatmentType] ?? 0;
+  //  **ودفعةٌ قائمة بمبلغها لا بسعرٍ مقسوم** («تعديل الدفعة» — المراجعةُ المستقلّة): الدفعةُ قد تكون جزءاً من الثمن (٢٧٥٬٠٠٠ من ٣٥٠٬٠٠٠)،
+  //  فقسمتُها على الجلسات تُظهر سعراً لا وجودَ له.
+  const paidLine = amount !== undefined
+    ? `للمريض ${sessionsWord(paid)} مدفوعة — مبلغ هذه الدفعة ${fmt(amount)}`
+    : `للمريض ${sessionsWord(paid)} مدفوعة × ${fmt(p)} = ${fmt(paid * p)}`;
   return {
-    paid: paid > 0 ? `للمريض ${sessionsWord(paid)} مدفوعة × ${fmt(p)} = ${fmt(paid * p)}` : "لا جلسات مدفوعة في هذا السطر",
+    paid: paid > 0 ? paidLine : "لا جلسات مدفوعة في هذا السطر",
     gift: `و${sessionsWord(gift)} هدية من الدكتور ياسر — بلا مبلغ، ولا تُسترجع`,
   };
 }

@@ -681,7 +681,11 @@ export default function PatientDetails() {
   // حرفياً (المبلغ · التاريخ الماليّ · نوع العلاج المدفوع · الجلسات
   // المجانية). الملاحظاتُ وعددُ الجلسات لا يدخلان هذه المقارنة أبداً.
   //  **الخانةُ لمن يمنح الهدية** (المسؤول أو «اعتماد الخصم» — كـ«إضافة دفعة»)، **لدفعةٍ غير مجانية بنوع علاجٍ طبيعيّ واحد**.
-  const editPaymentGiftActive = Boolean(editingPayment) && Boolean(patient?.isPhysiotherapy) && !editPaymentFreeSessions
+  //  **ودفعةٌ لها هديةٌ مسجّلة لا تُكتب لها ثانية** (ترحيل ٢١٧): عددُها المعروض مدفوعُها وحده، فـ«الكلّيّ» هنا كان يكتب هديةً فوق هدية.
+  const editPaymentExistingGift = editingPayment
+    ? ((patient?.payments ?? []) as any[]).find((p) => Number(p.giftOfPaymentId) === editingPayment.id) ?? null
+    : null;
+  const editPaymentGiftActive = Boolean(editingPayment) && Boolean(patient?.isPhysiotherapy) && !editPaymentFreeSessions && !editPaymentExistingGift
     && (isAdmin || permissions.canApproveDiscount === true) && physioGiftAllowed(editPaymentTreatmentType);
   const editPaymentGiftRow = {
     treatmentType: editPaymentTreatmentType,
@@ -2589,6 +2593,11 @@ export default function PatientDetails() {
                   onChange={(e) => setEditPaymentSessionCount(e.target.value)}
                   data-testid="input-edit-payment-session-count"
                 />
+                {editPaymentExistingGift && (
+                  <p className="text-xs text-green-800 bg-green-50 border border-green-200 rounded-md px-2 py-1.5" data-testid="edit-payment-existing-gift">
+                    {`لهذه الدفعة هديةٌ مسجّلة: ${editPaymentExistingGift.sessionCount} جلسة (صفٌّ مستقلّ في الجدول) — العددُ هنا المدفوعُ وحده، وتعديلُ الهدية من صفّها`}
+                  </p>
+                )}
                 {editPaymentGiftActive && (
                   <div className="flex flex-col gap-1.5" data-testid="edit-payment-gift">
                     <PhysioGiftInput row={editPaymentGiftRow} onChange={setEditPaymentGiftCount} testId="input-edit-payment-gift-count" />
@@ -2597,9 +2606,7 @@ export default function PatientDetails() {
                         الجلساتُ كلُّها مهداة والدفعةُ تحمل مبلغاً — اجعل المهداة أقلّ من العدد الكلّي، أو علِّم «جلسات مجانية»
                       </p>
                     ) : (
-                      <PhysioGiftSummary row={editPaymentGiftRow} price={editPaymentGiftRow.sessionCount > editPaymentGiftCount
-                        ? Math.round((Number(editPaymentAmount) || 0) / (editPaymentGiftRow.sessionCount - editPaymentGiftCount)) : undefined}
-                        testId="edit-payment-gift-summary" />
+                      <PhysioGiftSummary row={editPaymentGiftRow} amount={Number(editPaymentAmount) || 0} testId="edit-payment-gift-summary" />
                     )}
                   </div>
                 )}

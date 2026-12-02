@@ -175,7 +175,7 @@ import { paymentEditMode, paymentDeleteMode, caseCostEditMode } from "@shared/pa
 import { paymentCountsOnCase, isUnattributedPayment, unattributedTotals } from "@shared/payment_case";
 import { registerDailyReviewRoutes } from "./daily_review/routes";
 import {
-  requestPaymentCorrection, applyPaymentCorrectionDirect, diffPaymentPatch, rehomePaymentDirect,
+  requestPaymentCorrection, applyPaymentCorrectionDirect, diffPaymentPatch, parseGiftCount, rehomePaymentDirect,
   assertDeviceAttributionCompatible, CorrectionError, pendingCorrectionsForPatient,
 } from "./payments/correction_store";
 import { applyCaseCostEditTx, requestCaseCostChange, pendingCaseCostRequestsForPatient } from "./payments/case_cost_request";
@@ -5485,7 +5485,11 @@ export async function registerRoutes(
     if (!beforeEdit) return res.status(404).json({ message: "الدفعة غير موجودة" });
     if (!(await refundPaymentGuard(id, res))) return;
     //  **«منها مهداة» على التعديل بصلاحية الهدية نفسِها** (§4.ht التكملة ٣) — «اعتماد الخصم» أو المسؤول العام، كما في «إضافة دفعة».
-    const wantsGift = Number(toEnglishDigits(String(giftCount ?? ""))) > 0;
+    //  قارئٌ واحد مع `diffPaymentPatch` (`parseGiftCount`) — فلا يتخطّى `true` أو غيرُ العدد هذا الحارسَ ثمّ يُقرأ هناك هدية.
+    let wantsGift = false;
+    try { wantsGift = (parseGiftCount(giftCount) ?? 0) > 0; } catch (e: any) {
+      return res.status(e?.status ?? 400).json({ message: e?.message ?? "«منها مهداة» عددٌ صحيح غير سالب" });
+    }
     if (wantsGift && !(isAdmin || permissions?.canApproveDiscount === true)) {
       return res.status(403).json({ message: "الجلسات المهداة تحتاج صلاحية «اعتماد الخصم» — اطلبها من المسؤول" });
     }

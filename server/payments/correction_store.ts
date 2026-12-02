@@ -133,6 +133,22 @@ function toBaghdadYMD(d: Date): string {
 }
 
 /**
+ * **«منها مهداة» عددٌ أو نصُّ أرقامٍ لا غير** (§4.ht التكملة ٣ — المراجعةُ المستقلّة): قارئٌ واحد للنقطة ولـ`diffPaymentPatch`، فلا يقرأ أحدُهما
+ * `true` صفراً (فيتخطّى حارسَ «اعتماد الخصم») ويقرؤه الآخرُ واحداً. الفراغُ `null`، وغيرُ العدد ٤٠٠.
+ */
+export function parseGiftCount(raw: unknown): number | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === "string") {
+    const t = toEnglishDigits(raw).trim();
+    if (t === "") return null;
+    if (!/^\d+$/.test(t)) throw new CorrectionError("«منها مهداة» عددٌ صحيح غير سالب", 400);
+    return Number(t);
+  }
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) return raw;
+  throw new CorrectionError("«منها مهداة» عددٌ صحيح غير سالب", 400);
+}
+
+/**
  * يقارن الحقيبةَ الخام بالمخزَّن **مطبَّعةً**، ويُرجع فقط ما تغيّر فعلاً.
  *
  * «التاريخ الماليّ» يُقارَن بدقّة اليوم ببغداد — إعادةُ إرسال نفس اليوم لا
@@ -206,9 +222,8 @@ export function diffPaymentPatch(before: Payment, raw: RawPaymentPatch): {
   //  المسؤولُ غيّر جلساتِ دفعةٍ من ٨ إلى ١٤ يقصد ١٠ مدفوعة و٤ هدية، والنافذةُ لا تعرف الهدية فحُفظت الأربعَ عشرةَ مدفوعة — فيسعّر الاسترجاعُ
   //  الجلسةَ ٢٥٬٠٠٠ لا ٣٥٬٠٠٠ ولا يعرف ما يُلغى. فالكلّيُّ يُكتب في «عدد الجلسات» و«منها مهداة» بجانبه: **الدفعةُ تبقى بالمدفوع، والهديةُ
   //  صفٌّ مستقلّ** بالنوع نفسِه وتاريخها بلا مبلغ — كما تكتبها أبوابُ الإدخال الثلاثة. ولا مالَ يتحرّك فلا قيدَ يُعاد.
-  if (raw.giftCount !== undefined && raw.giftCount !== null && String(raw.giftCount).trim() !== "") {
-    const gift = Number(typeof raw.giftCount === "string" ? toEnglishDigits(raw.giftCount) : raw.giftCount);
-    if (!Number.isInteger(gift) || gift < 0) throw new CorrectionError("«منها مهداة» عددٌ صحيح غير سالب", 400);
+  const gift = parseGiftCount(raw.giftCount);
+  if (gift !== null) {
     if (gift > 0) {
       const total = changed.sessionCount !== undefined ? changed.sessionCount : (raw.sessionCount !== undefined
         ? (raw.sessionCount === null || raw.sessionCount === "" ? null
@@ -296,7 +311,9 @@ function isStale(current: Payment, snapshot: Record<string, unknown>): boolean {
  * أو «انسبها»، أو تصحيحٌ — §4.hh) لم تتقادم: النسبةُ تصحيحٌ للإسناد لا للمال، وردُّ الطلب بها كان يُلزم الموظّفَ بطلبٍ ثانٍ لما لم يتغيّر.
  * وكلُّ حقلٍ آخر يُقارَن كما كان. قاعدةٌ واحدة للاعتماد ولإسقاط المتقادم عند طلبٍ جديد.
  */
-async function requestIsStaleTx(tx: any, current: Payment, beforeSnapshot: unknown): Promise<boolean> {
+async function requestIsStaleTx(tx: any, current: Payment, beforeSnapshot: unknown, requestedPatch?: unknown): Promise<boolean> {
+  //  **وطلبُ «منها مهداة» يتقادم بهديةٍ كُتبت بعده** (ترحيل ٢١٧): الهديةُ لا تمسّ صفَّ الدفعة، فلقطتُه وحدها لا تراها.
+  if (Number((requestedPatch as any)?.giftSplit) > 0 && await existingGiftSplitTx(tx, current.id)) return true;
   const snapshot = { ...((beforeSnapshot ?? {}) as Record<string, unknown>) };
   if (snapshot.caseId == null && current.caseId != null && (await paymentHomeTx(tx, current.id))?.homed) {
     delete snapshot.caseId;
@@ -356,18 +373,30 @@ export function correctionSideNotes(r: CorrectionWriteResult): string {
  * المستدعي قبل صفّ الدفعة (`lockPatientForPaymentWriteTx`)، فلا جمودَ مع هديةٍ متزامنة. وبلا مالٍ فلا قيدَ ولا تنبيهَ مبلغ.
  */
 async function writeGiftSplitRowTx(tx: any, paid: Payment, gift: number): Promise<Payment> {
+  //  **هديةٌ واحدة لكلّ دفعة** (ترحيل ٢١٧): تعديلٌ مكرَّر، أو اعتمادُ طلبٍ بعد تعديلٍ مباشرٍ بالهدية نفسِها، كان يكتب صفّاً ثانياً (١٤ ⟵ ١٨).
+  const existing = await existingGiftSplitTx(tx, paid.id);
+  if (existing) throw new CorrectionError(GIFT_SPLIT_EXISTS(existing), 409);
   const tag = String(paid.paymentTreatmentType ?? "").trim();
+  //  **وتاريخُها يومُ منحها لا تاريخُ الدفعة** (المراجعةُ المستقلّة): الخطّةُ ترتفع بها الآن، والاسترجاعُ يُلغي الهدايا بترتيب الزمن (§4.ht التكملة ١)
+  //  — فصفٌّ بتاريخٍ قديم كان يأكله إلغاءُ استرجاعٍ سبق منحَه.
   const inserted = await storage.createPayment({
     patientId: paid.patientId, branchId: paid.branchId, caseId: paid.caseId ?? null,
-    amount: 0, isFreeSessions: true, paymentTreatmentType: tag, sessionCount: gift,
+    amount: 0, isFreeSessions: true, paymentTreatmentType: tag, sessionCount: gift, giftOfPaymentId: paid.id,
     notes: `${tag} (${gift} جلسة هدية) — منها مهداة من دفعة #${paid.id}`,
   } as any, tx);
-  //  تاريخُها تاريخُ الدفعة بعينه — لا «الآن»: الاسترجاعُ يُلغي الهدايا بترتيب الزمن (§4.ht التكملة ١).
-  const [dated] = await tx.update(payments).set({ date: paid.date ?? new Date() }).where(eq(payments.id, inserted.id)).returning();
-  await storage.creditGiftToPlanTx(tx, dated ?? inserted);
+  await storage.creditGiftToPlanTx(tx, inserted);
   const [fresh] = await tx.select().from(payments).where(eq(payments.id, inserted.id));
-  return (fresh ?? dated ?? inserted) as Payment;
+  return (fresh ?? inserted) as Payment;
 }
+
+/** صفُّ «منها مهداة» القائم لهذه الدفعة إن وُجد (ترحيل ٢١٧). */
+async function existingGiftSplitTx(tx: any, paymentId: number): Promise<{ id: number; n: number } | null> {
+  const [row] = (await tx.execute(sql`SELECT id, session_count FROM payments WHERE gift_of_payment_id = ${paymentId} ORDER BY id LIMIT 1`)).rows as any[];
+  return row ? { id: Number(row.id), n: Number(row.session_count) || 0 } : null;
+}
+
+const GIFT_SPLIT_EXISTS = (g: { id: number; n: number }) =>
+  `لهذه الدفعة هديةٌ مسجّلة (${g.n} جلسة — الصفّ #${g.id}) — عدّل صفَّ الهدية نفسَه أو احذفه، ولا تُكتب هديةٌ ثانية`;
 
 /**
  * الكتابةُ الوحيدة على صفّ الدفعة — تحت معاملة المستدعي دائماً.
@@ -560,6 +589,10 @@ export async function requestPaymentCorrection(params: {
         throw new CorrectionError("لا يوجد تغييرٌ في حقلٍ محميّ يستدعي تصحيحاً", 400);
       }
       changed = diff.changed;
+      if (changed.giftSplit) {
+        const g = await existingGiftSplitTx(tx, before.id);
+        if (g) throw new CorrectionError(GIFT_SPLIT_EXISTS(g), 409);
+      }
     }
 
     const [dup] = await tx.select()
@@ -572,7 +605,7 @@ export async function requestPaymentCorrection(params: {
     //  ══ **والمعلَّقُ المتقادم لا يحبس الدفعة** (تحقّقُ الفرع ٢٠٢٦-١١-٢٩) ══
     //  طلبٌ تغيّرت دفعتُه بعده (تعديلٌ مباشر من المدير أو المسؤول) لا يُعتمد أبداً — الاعتمادُ يردّه ٤٠٩ — وكان يبقى معلَّقاً فيردّ كلَّ طلبٍ
     //  جديد على الدفعة حتى يرفضه المسؤولُ بيده. فيسقط هنا، تحت قفل الدفعة نفسِه، **بسببٍ مكتوب وردٍّ لطالبه**، ويُقدَّم الجديدُ على حالها الآن.
-    if (dup && await requestIsStaleTx(tx, before, dup.beforeSnapshot)) {
+    if (dup && await requestIsStaleTx(tx, before, dup.beforeSnapshot, dup.requestedPatch)) {
       await lapseStaleRequestTx(tx, dup, STALE_REQUEST_LAPSE_NOTE);
     } else if (dup) {
       //  **طلبٌ معلَّقٌ واحد للدفعة** (فهرسُ ٠٧١ الجزئيّ حارسٌ ثانٍ) — والرسالةُ تقول مَن ينتظر ومتى يُفتح البابُ ثانية.
@@ -695,7 +728,7 @@ export async function approveCorrection(params: {
 
     //  **والتبنّي ليس تقادماً** (`requestIsStaleTx` — §4.hh). والمتقادمُ يُردّ ٤٠٩ ويبقى معلَّقاً للمسؤول (يرفضه بسببه)، ويُسقطه تلقائياً
     //  أوّلُ طلبٍ جديد على الدفعة (`requestPaymentCorrection`) — فلا يحبسها.
-    if (await requestIsStaleTx(tx, current, reqRow.beforeSnapshot)) {
+    if (await requestIsStaleTx(tx, current, reqRow.beforeSnapshot, reqRow.requestedPatch)) {
       throw new CorrectionError(
         "تغيّرت بيانات الدفعة منذ تقديم الطلب — أُلغي الاعتماد. راجِع الطلب من جديد.",
         409,
