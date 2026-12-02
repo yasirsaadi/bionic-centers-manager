@@ -12,6 +12,7 @@ export const REASSESS_DAYS = 28;
 
 export interface PlanViewItem {
   kind: "device" | "exercise"; order: number; nameAr: string; nameEn: string | null;
+  /** هدفُ البند في فحص القيود (`exercise:<مرحلة>:<رقم>` · `device:<رمز>`) — لتعليم المخالف في الورقة. */ target: string;
   position: string | null; equipment: string | null; assistance: string | null; steps: string[]; adapted: boolean;
   dose: string; progression: string | null; stopIf: string | null; note: string | null;
 }
@@ -64,7 +65,7 @@ export function buildPlanView(i: PlanViewInput): PlanView {
   //  إعادةُ التقييم: كلَّ ٢٨ يوماً (`REASSESS_EVERY_DAYS`)، وفي آخر كلّ مرحلة بعدد أسابيعها حين يُعرف العدد في الأسبوع.
   const phaseEndDay = (to: number | null) => (to && perWeek ? addDays(i.startDay, Math.ceil((to / perWeek) * 7)) : null);
   const devices: PlanViewItem[] = s.devices.map((d, k) => ({
-    kind: "device", order: k + 1, nameAr: d.nameAr, nameEn: d.nameEn ?? null, position: null, equipment: null, assistance: null,
+    kind: "device", order: k + 1, target: `device:${d.deviceCode}`, nameAr: d.nameAr, nameEn: d.nameEn ?? null, position: null, equipment: null, assistance: null,
     steps: lines(d.parameters), adapted: false,
     dose: [d.minutes ? `${ar(d.minutes)} دقيقة` : null, d.everyDays ? `كلّ ${ar(d.everyDays)} ${d.everyDays === 1 ? "يوم" : "أيّام"}${d.times ? ` × ${ar(d.times)} مرّات` : ""}` : "كلّ جلسة",
       d.use === "adjunct" ? "مساعد" : "أساسيّ"].filter(Boolean).join(" · "),
@@ -75,7 +76,7 @@ export function buildPlanView(i: PlanViewInput): PlanView {
       const c = i.cards.get(x.exerciseId) ?? null;
       const adapted = Boolean(x.adaptedAr && x.adaptedAr.trim());
       return {
-        kind: "exercise", order: devices.length + k + 1, nameAr: x.nameAr, nameEn: x.nameEn ?? null,
+        kind: "exercise", order: devices.length + k + 1, target: `exercise:${ph.position}:${x.exerciseId}`, nameAr: x.nameAr, nameEn: x.nameEn ?? null,
         position: adapted ? null : (c?.startPosition ?? null), equipment: c?.equipment ?? null,
         //  مستوى المساعدة: الأسهلُ من البطاقة (يخفَّف إليه)، والأصعبُ للتدرّج.
         assistance: adapted ? null : (c?.easier ?? null),

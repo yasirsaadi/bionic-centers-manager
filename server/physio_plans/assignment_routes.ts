@@ -26,6 +26,9 @@ import { canClosePlan } from "@shared/physio_plan_assignment";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import type { Actor } from "./store";
+import { isOpusAwaiting } from "@shared/physio_agent";
+import { baghdadTodayYmd } from "@shared/visit_date";
+import { planViewPayload } from "./plan_view";
 
 interface Deps {
   loadPlan: (req: any, res: any, id: number | null) => Promise<{ s: any; row: any } | null>;
@@ -277,6 +280,44 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
         holder: x.holder,
         prints: view.prints,
       });
+    } catch (e) { d.fail(res, e); }
+  });
+
+  // ══ §4.hy — الخطّةُ كاملةً للطبيب والمعالج ════════════════════════════════════════════════════════════
+  //  **المنتظرةُ للمعتمِد وحده** ومسوّدةٌ («مسودة — لا تُنفّذ») بخلاصة الطبيب؛ **والمعتمَدةُ بنسختها وتاريخها** للمعتمِد والأخصائيّ وحاملي جزئها اليوم،
+  //  والخلاصةُ لمن يقرّر (المعتمِدُ والأخصائيّ) لا لورقة المعالج. **فلا يطبع المعالجُ مسوّدةً ولا يرى غيرَ المعتمَد.**
+  app.get("/api/physio/plans/:id/plan-view", isAuthenticated, async (req: any, res) => {
+    try {
+      const l = await d.loadPlan(req, res, d.idOf(req.params.id));
+      if (!l) return;
+      const approver = canApproveProtocols(l.s);
+      const versions = await import("../physio_agent/versions");
+      const { loadExam } = await import("../physio_agent/context");
+      const { planJobQa } = await import("../physio_agent/constraints");
+      if (l.row.origin === "opus" && isOpusAwaiting(l.row)) {
+        if (!approver) return res.status(403).json({ error: "الخطّةُ المقترحة قبل اعتمادها للمسؤول والمشرف العام", code: "draft_approver_only" });
+        const pc = await versions.proposalCandidate(l.row.id);
+        if (!pc) return res.status(409).json({ error: "لا اقتراحَ محفوظ لهذه الخطّة", code: "no_proposal" });
+        const payload = await planViewPayload(db, { snapshot: pc.candidate, draft: true, version: null, versionAt: null, versionBy: null, exam: pc.exam,
+          qa: await planJobQa(db, pc.plan), patientId: l.row.patientId, branchId: l.row.branchId, startDay: baghdadTodayYmd(), forDoctor: true,
+          assumptions: Array.isArray(pc.gated?.assumptions) ? pc.gated.assumptions : [] });
+        return res.json({ ...payload, planId: l.row.id });
+      }
+      if (!opusLive(res, l.row)) return;
+      const canClose = canClosePlan(l.s, l.row, d.scopeOf(req, l.s));
+      const holder = (await sheets.sheetAccess(l.row.id, "devices", { userId: l.s.userId ?? null, approver: false, canClose: false })).ok
+        || (await sheets.sheetAccess(l.row.id, "exercises", { userId: l.s.userId ?? null, approver: false, canClose: false })).ok;
+      if (!approver && !canClose && !holder) return res.status(403).json({ error: "الخطّةُ للمعتمِد والأخصائيّ وحاملي أجزائها", code: "plan_view_forbidden" });
+      const v = await sheets.versionRowTx(db, l.row.id, Number(l.row.opusVersion));
+      if (!v) return res.status(409).json({ error: "النسخةُ النافذة غير موجودة", code: "version_missing" });
+      const snap = v.snapshot as any;
+      const examId = Number(snap?.basis?.examId) || null;
+      const exam = examId ? await loadExam(db, examId) : null;
+      const at = v.createdAt ? new Date(new Date(v.createdAt).getTime() + 3 * 3600_000).toISOString().slice(0, 10) : baghdadTodayYmd();
+      const planRaw = ((await db.execute(sql`SELECT * FROM physio_plans WHERE id = ${l.row.id}`)) as any).rows?.[0] ?? {};
+      const payload = await planViewPayload(db, { snapshot: snap, draft: false, version: v.version, versionAt: v.createdAt ?? null, versionBy: v.createdByName ?? null,
+        exam, qa: await planJobQa(db, planRaw), patientId: l.row.patientId, branchId: l.row.branchId, startDay: at, forDoctor: approver || canClose });
+      res.json({ ...payload, planId: l.row.id });
     } catch (e) { d.fail(res, e); }
   });
 

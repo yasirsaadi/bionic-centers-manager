@@ -97,6 +97,12 @@ export function PlanSheetsRow({ planId, sheets, prints, currentVersion }: {
     <div className="space-y-1.5 print:hidden" data-testid="plan-sheets">
       <div className="text-xs font-semibold flex items-center gap-1"><FileText className="w-3.5 h-3.5" /> الأوراق المطبوعة</div>
       <div className="flex flex-wrap gap-2">
+        <a href={`/physio-plan/print?plan=${planId}`} target="_blank" rel="noopener noreferrer" className="min-w-0" data-testid="link-plan-full">
+          <span className="inline-flex flex-col rounded-md border border-emerald-400 bg-white px-2.5 py-1.5 text-xs hover:bg-slate-50">
+            <span className="font-semibold flex items-center gap-1"><Printer className="w-3.5 h-3.5" /> الخطّةُ كاملةً للمعالج</span>
+            <span className="text-[11px] text-muted-foreground">بالمراحل وتسلسل الجلسة — النسخةُ النافذة{currentVersion ? ` ${arText(currentVersion)}` : ""}</span>
+          </span>
+        </a>
         {open.map((s) => {
           const last = prints.find((p) => p.sheet === s);
           const stale = last && currentVersion && last.version < currentVersion;

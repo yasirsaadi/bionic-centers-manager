@@ -22,6 +22,7 @@ import { ar, arText, opusGet, opusPost, opusProposalKey, OPUS_PLANS_KEY, type Op
 import { CancelRevisionButton, ReturnToOpusDialog, RevisionStages, revisionOutcome, TONE } from "@/components/physio/OpusAmend";
 import { PlanDiffView, when } from "@/components/physio/OpusVersions";
 import { OpusConstraintPanel, constraintsBlockApproval, type ConstraintCheck } from "@/components/physio/OpusConstraintPanel";
+import { PlanViewPanel } from "@/components/physio/PlanViewPanel";
 
 const SEVERITY_AR: Record<string, string> = { critical: "حرجة", major: "كبيرة", minor: "صغيرة" };
 const KIND_AR: Record<GateKind, { t: string; c: string }> = {
@@ -313,6 +314,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </div>
       )}
 
+      <PlanViewPanel planId={planId} refreshKey={p.proposalHash ?? null} testId="opus-plan-view" />
       {constraintCheck && (
         <OpusConstraintPanel planId={planId} check={constraintCheck} agentJobId={p.agentJobId ?? null} proposalHash={p.proposalHash ?? null}
           onChanged={() => refresh(p.plan.patientId)} />

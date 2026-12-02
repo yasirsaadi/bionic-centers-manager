@@ -498,7 +498,8 @@ function withConstraintReviews(c: PlanSnapshot, ctx: EditGateContext, targets: r
 const CONSTRAINT_CODES = new Set([CONSTRAINT_VIOLATION_CODE, CONSTRAINT_UNVERIFIED_CODE]);
 
 /** **فحصُ القيود لما يُعرض في «الخطّة المقترحة»** — المرشَّحُ نفسُه الذي يُعتمد (المصحَّحُ إن كان)، بالحال الآن. */
-export async function proposalConstraintCheck(planId: number) {
+/** **المرشَّحُ الذي يُعتمد** لخطّة Bionic AI المنتظرة — المصحَّحُ إن صُحِّح، وإلّا لقطةُ الاقتراح. */
+export async function proposalCandidate(planId: number) {
   const plan = rows(await db.execute(sql`SELECT * FROM physio_plans WHERE id = ${planId}`))[0];
   if (!plan || plan.origin !== "opus" || !plan.agent_job_id) return null;
   const job = rows(await db.execute(sql`SELECT * FROM physio_agent_jobs WHERE id = ${plan.agent_job_id}`))[0];
@@ -508,6 +509,13 @@ export async function proposalConstraintCheck(planId: number) {
   const exam = plan.source_exam_id ? await loadExam(db, Number(plan.source_exam_id)) : null;
   const candidate: PlanSnapshot = result?.final?.regated?.snapshot
     ?? await snapshotFromGatedTx(db, gated, { patientId: Number(plan.patient_id), branchId: Number(plan.branch_id), exam, forbidden: [], gateCode: null, sources: { fetchedInJob: Number(job.id) } });
+  return { plan, job, result, exam, candidate, gated };
+}
+
+export async function proposalConstraintCheck(planId: number) {
+  const pc = await proposalCandidate(planId);
+  if (!pc) return null;
+  const { plan, result, exam, candidate } = pc;
   const g = await buildEditGateContext(db, plan, null, candidate, { examId: exam?.id ?? null });
   const v = constraintVerdict(candidate, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map());
   return {
