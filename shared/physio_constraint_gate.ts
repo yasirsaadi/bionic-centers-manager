@@ -67,7 +67,8 @@ const LIST_ITEM_TERMS: readonly { key: ConstraintKey; re: RegExp }[] = [
 ];
 //  بالشكل المطبَّع أيضاً («حتى» ⟵ «حتي»، «إلى» ⟵ «الي»).
 const LIST_END = /^(?:حتى|حتي|لحين|الى|الي|الا|لكن|ثم|بعد|لمده|خلال|until|for|unless|but|except|then|after|during)$/i;
-const LIST_OBJECT = /^(?:ال)?(?:احمال|اثقال|ثقيل\S*|اغراض|اوزان|وزن|شي|اي|اكثر|من|weights?|loads?|heavy|objects?|anything|more|than|over|the|any)$/i;
+//  ومعه **الحدُّ الرقميّ** («أكثر من 5 كغم» · "over 5 kg" · "heavier than 10 lbs") — كان يوقف القائمة فيسقط ما عُطف بعده (مراجعةُ Codex على #860).
+const LIST_OBJECT = /^(?:(?:ال)?(?:احمال|اثقال|ثقيل\S*|اغراض|اوزان|وزن|شي|اي|اكثر|اثقل|من|فوق|عن|يزيد|تزيد|يتجاوز|تتجاوز)|weights?|loads?|heavy|heavier|objects?|anything|more|than|over|above|exceeding|the|any|>|[\d٠-٩][\d٠-٩.,٫]*\s*(?:كغم|كغ|كيلو\S*|kgs?|lbs?|pounds?)?|كغم|كغ|كيلو\S*|غرام|kgs?|lbs?|pounds?|g)$/i;
 export function coordinatedRestrictions(tail: string): ConstraintKey[] {
   const clause = tail.split(/[.!؟?\n؛;:]/)[0] ?? "";
   const toks = clause.replace(/[،,/]/g, " , ").split(/\s+/).filter(Boolean).slice(0, 16);

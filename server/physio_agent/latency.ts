@@ -27,8 +27,11 @@ export async function latencyReport(ex: any = db): Promise<LatencyReport> {
            result->>'runEnv' AS env, result->>'simulated' AS simulated, result->'eval'->>'outcome' AS outcome, result->>'model' AS model
       FROM physio_agent_jobs WHERE kind = 'eval' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT ${WINDOW}`));
   //  الإصداراتُ بترتيب أوّل ظهورها (الأقدمُ أوّلاً) — رقمٌ ثابتٌ ما بقي الإصدارُ الأقدم في النافذة.
-  const models = Array.from(new Set(r.slice().reverse().map((x) => String(x.model ?? "")))).filter(Boolean);
-  const modelLabel = (m: string) => (models.length <= 1 ? "" : m ? `الإصدار ${models.indexOf(m) + 1}` : "إصدارٌ غير مسجَّل");
+  //  و**التجربةُ بلا نموذجٍ مسجَّل** (قبل #859) فئةٌ مستقلّة: مع إصدارٍ واحدٍ مسجَّل تُسمّى الفئتان — كانتا سطرين بلا تسمية (مراجعةُ Codex على #859).
+  const labeled = r.filter((x) => x.env === "deployed" || x.env === "local");
+  const models = Array.from(new Set(labeled.slice().reverse().map((x) => String(x.model ?? "")))).filter(Boolean);
+  const hasUnrecorded = labeled.some((x) => !x.model);
+  const modelLabel = (m: string) => (models.length + (hasUnrecorded ? 1 : 0) <= 1 ? "" : m ? `الإصدار ${models.indexOf(m) + 1}` : "إصدارٌ غير مسجَّل");
   const map = new Map<string, { env: RunEnv; mode: "fast" | "full"; simulated: boolean; modelLabel: string; recent: LatencyGroup["recent"]; total: number[]; processing: number[]; outcomes: Record<string, number>; exits: Record<string, number> }>();
   let unlabeled = 0;
   for (const x of r) {

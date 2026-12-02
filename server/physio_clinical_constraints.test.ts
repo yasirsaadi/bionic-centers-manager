@@ -519,6 +519,11 @@ async function main() {
     same("ط.١ **والعطفُ لا يتجاوز ما ليس منعاً**: «لا رفع الأحمال والمشي يومياً» رفعٌ وحده · «يمشي دون التواء» و«لا ألم عند الانحناء» ليسا قيداً · «avoid lifting the arm» ليس قيداً على الجذع",
       [examConstraints({}, ["لا رفع الأحمال والمشي يومياً مسموح"]).map((c) => c.key), examConstraints({}, ["يمشي دون التواء"]).length, examConstraints({}, ["لا ألم عند الانحناء"]).length,
         examConstraints({}, ["avoid lifting the arm and bending the elbow"]).length], [["no_lifting"], 0, 0, 0]);
+    //  مراجعةُ Codex على #860: الحدُّ الرقميّ قبل العطف لا يوقف القائمة.
+    same("ط.٥ **الحدُّ الرقميّ لا يُسقط المعطوف**: «أكثر من 5 كغم، والانحناء والالتواء» و«over 5 kg, bending and twisting» قيودٌ ثلاثة — و«لا رفع أكثر من 5 كغم والمشي مسموح» رفعٌ وحده",
+      [...["تجنب رفع أكثر من 5 كغم، والانحناء والالتواء", "تجنب رفع أكثر من ٥ كيلو والانحناء والالتواء", "avoid lifting weights over 5 kg, bending and twisting", "no lifting heavier than 10 lbs, bending or twisting"]
+        .map((t) => examConstraints({}, [t]).map((c) => c.key).sort().join(",")), examConstraints({}, ["لا رفع أكثر من 5 كغم والمشي مسموح"]).map((c) => c.key)],
+      [...Array(4).fill("no_lifting,no_trunk_flexion,no_trunk_twist"), ["no_lifting"]]);
     const CX = examConstraints({}, [EXACT]);
     const hitsOf = (t: string) => Array.from(new Set(itemRequirementHits([{ field: "steps", labelAr: "s", text: t }], CX).map((h) => h.constraint))).sort();
     same("ط.٢ **كلُّ قيدٍ يحجب ما يخالفه وحده**، و«دون التواء» و«بلا رفع أثقال» وصفٌ آمن لا مخالفة",
