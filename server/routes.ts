@@ -5480,14 +5480,19 @@ export async function registerRoutes(
         return res.status(403).json({ message: "لا يمكنك تعديل دفعة من فرع آخر" });
       }
     }
-    const { amount, notes, sessionCount, paymentTreatmentType, customDate, isFreeSessions, reason } = req.body;
+    const { amount, notes, sessionCount, paymentTreatmentType, customDate, isFreeSessions, reason, giftCount } = req.body;
     const [beforeEdit] = await db.select().from(payments).where(eq(payments.id, id));
     if (!beforeEdit) return res.status(404).json({ message: "الدفعة غير موجودة" });
     if (!(await refundPaymentGuard(id, res))) return;
+    //  **«منها مهداة» على التعديل بصلاحية الهدية نفسِها** (§4.ht التكملة ٣) — «اعتماد الخصم» أو المسؤول العام، كما في «إضافة دفعة».
+    const wantsGift = Number(toEnglishDigits(String(giftCount ?? ""))) > 0;
+    if (wantsGift && !(isAdmin || permissions?.canApproveDiscount === true)) {
+      return res.status(403).json({ message: "الجلسات المهداة تحتاج صلاحية «اعتماد الخصم» — اطلبها من المسؤول" });
+    }
 
     try {
       const diff = diffPaymentPatch(beforeEdit, {
-        amount, customDate, paymentTreatmentType, isFreeSessions, notes, sessionCount,
+        amount, customDate, paymentTreatmentType, isFreeSessions, notes, sessionCount, giftCount,
       });
       // نفسُ حارس إسناد الجهاز القائم — يُفحَص دائماً، محمياً كان التغييرُ
       // أم لا (بلا أثرٍ إن لم يُلمَس `paymentTreatmentType` فعلاً).
@@ -5511,7 +5516,7 @@ export async function registerRoutes(
         }
         const result = await requestPaymentCorrection({
           paymentId: id, action: "update",
-          rawPatch: { amount, customDate, paymentTreatmentType, isFreeSessions, notes, sessionCount },
+          rawPatch: { amount, customDate, paymentTreatmentType, isFreeSessions, notes, sessionCount, giftCount },
           reason: requestReason, actor: { userId, userName, role: branchSession?.role ?? null },
           accessibleBranches: allowedBranches, allFields: true,
         });
@@ -5523,7 +5528,7 @@ export async function registerRoutes(
         return res.status(403).json({ message: "ليس لديك صلاحية لتعديل المدفوعات" });
       }
 
-      if (!diff.touchesProtected) {
+      if (!diff.touchesProtected && !diff.changed.giftSplit) {
         // ══ مباشرٌ وفوريّ للمسؤول — بلا سببٍ، بلا طلب، وبلا لمسِ القيد إطلاقاً ═════
         const updateData: any = {};
         if (diff.changed.notes !== undefined) updateData.notes = diff.changed.notes;
@@ -5543,14 +5548,16 @@ export async function registerRoutes(
         return res.json(updated);
       }
 
-      const correctionReason = strOrNull(reason);
+      //  و«منها مهداة» وحدها (بلا مالٍ يتغيّر) لا تطلب سبباً من المسؤول — كتعديل عدد الجلسات؛ والسطرُ يقولها (§4.ht التكملة ٣).
+      const correctionReason = strOrNull(reason)
+        ?? (!diff.touchesProtected && diff.changed.giftSplit ? `منها مهداة: ${diff.changed.giftSplit} جلسة هدية` : null);
       if (!correctionReason) {
         return res.status(400).json({
           message: "سبب التصحيح مطلوب لتعديل المبلغ أو التاريخ المالي أو نوع العلاج أو علم الجلسات المجانية",
         });
       }
       const actor = { userId, userName, role: branchSession?.role ?? null };
-      const rawPatch = { amount, customDate, paymentTreatmentType, isFreeSessions, notes, sessionCount };
+      const rawPatch = { amount, customDate, paymentTreatmentType, isFreeSessions, notes, sessionCount, giftCount };
 
       const result = await applyPaymentCorrectionDirect({
         paymentId: id, action: "update", rawPatch, reason: correctionReason, actor,
