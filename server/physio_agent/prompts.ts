@@ -61,6 +61,10 @@ HARD RULES
    adjunct only for a reason specific to THIS patient (reason_ar) and say in reassess_ar when it is reviewed or stopped (e.g. "يُعاد النظر بعد
    6 جلسات إن لم ينقص الألم نقطتين"); do not add adjuncts just because the protocol allows them. Explain the visit count and weekly frequency
    for this patient in dose.why_en.
+   DEVICE VISIT RANGE (checked by code): a device runs in every visit of the plan unless you set visits_from / visits_to (1-based visit
+   numbers, inclusive; use the phase session_from / session_to when you mean a phase). If reason_ar, reason_en or the rationale say a device
+   is for a phase or for some visits ("في المرحلة الأولى", "first 6 visits"), set exactly that range; if they say "every session", leave the
+   range empty. The code rejects a plan whose device text and range disagree, or whose text limits the device without saying which visits.
 7. Red flags answered "yes" reached you only because an approver accepted them; follow the approver notes.
 8. SPECIAL POPULATIONS: the code removes shockwave, therapeutic ultrasound and laser for EVERY patient under 18 — do not plan around them.
    Children: home program addressed to caregivers; session length = the protocol's minutes for the age; under 2 years use the corrected age

@@ -203,6 +203,8 @@ export interface BuiltDevice {
   /** §4.ia — الجرعةُ المرجعية في البروتوكول (التباعدُ والمرّات)؛ و`everyDays`/`times` الجرعةُ الفردية المنفَّذة. */
   protocolEveryDays?: number | null; protocolTimes?: number | null;
   afterBlock?: boolean | null; reassessAr?: string | null;
+  /** نطاقُ الاستعمال بالزيارات (التجربة ٣١) — كما كتبه الكاتب، والجدولُ يفحصه ولا يصحّحه. */
+  visitsFrom?: number | null; visitsTo?: number | null;
 }
 export interface BuiltPhaseExercise {
   exerciseId: number | null; proposedKey: string | null; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
@@ -591,6 +593,7 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
       note: [line?.note, d.reasonAr].filter(Boolean).join("\n") || null, noteEn: [line?.noteEn, d.reasonEn].filter(Boolean).join("\n") || null,
       evidence: line ? line.evidence : d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: b.btl, protocolParams: line?.params ?? {},
       protocolEveryDays: line?.everyDays ?? null, protocolTimes: line?.times ?? null, afterBlock: d.afterBlock ?? null, reassessAr: d.reassessAr ?? null,
+      visitsFrom: d.visitsFrom ?? null, visitsTo: d.visitsTo ?? null,
     });
     //  G9c — **جهازٌ بلا ما يُضبط**: للموديل قيمٌ رقمية ولا برنامجَ ولا قيمةً احتياطيةً بقيت ولا إعداداتٍ كتبها البروتوكول — المعالجُ لا يجد ما يضعه
     //  في الجهاز. تنبيهٌ للمعتمِد لا منع (أجهزةُ الحرارة والشمع بلا قيمٍ رقمية أصلاً فلا تُنبَّه).

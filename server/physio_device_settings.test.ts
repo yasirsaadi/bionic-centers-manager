@@ -93,7 +93,7 @@ async function main() {
   same("ق.٧ **والدوريُّ خارجَ تناوب المساعدين** — لا يأخذ دوراً ولا يُعدّ «ليس دورَه»",
     sessionAdjuncts([{ deviceId: 1, centreUse: "core", displayOrder: 0 }, { deviceId: 2, centreUse: "adjunct", displayOrder: 1, everyDays: 7 },
       { deviceId: 3, centreUse: "adjunct", displayOrder: 2 }, { deviceId: 4, centreUse: "adjunct", displayOrder: 3 }], 0),
-    { turnDeviceId: 3, offTurnDeviceIds: [4] });
+    { turnDeviceId: 3, offTurnDeviceIds: [4], outOfRange: [] });
 
   //  §4.hr — قرارُ سليم: يومَ الموجات الصادمة لا جهازَ حراريّ.
   const HL = [{ deviceId: 1, code: "shockwaves" }, { deviceId: 2, code: "tecar" }, { deviceId: 3, code: "hot_pack" }, { deviceId: 4, code: "ultrasound" },

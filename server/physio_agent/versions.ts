@@ -122,7 +122,8 @@ export async function snapshotFromGatedTx(ex: any, gated: GatedPlan, p: { patien
       evidence: d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: d.btl, protocolParams: d.protocolParams,
       //  §4.ia — المرجعيُّ والفرديُّ و«يُكمَل بعد الزيارات» وشرطُ إعادة النظر.
       ...(d.protocolEveryDays != null ? { protocolEveryDays: d.protocolEveryDays, protocolTimes: d.protocolTimes ?? null } : {}),
-      ...(d.afterBlock != null ? { afterBlock: d.afterBlock } : {}), ...(d.reassessAr ? { reassessAr: d.reassessAr } : {}) })),
+      ...(d.afterBlock != null ? { afterBlock: d.afterBlock } : {}), ...(d.reassessAr ? { reassessAr: d.reassessAr } : {}),
+      ...(d.visitsFrom != null ? { visitsFrom: d.visitsFrom } : {}), ...(d.visitsTo != null ? { visitsTo: d.visitsTo } : {}) })),
     phases: gated.phases.map((ph) => ({ position: ph.position, nameAr: ph.nameAr, nameEn: ph.nameEn, sessionFrom: ph.sessionFrom, sessionTo: ph.sessionTo,
       timeframe: ph.timeframe, timeframeEn: ph.timeframeEn, goals: ph.goals, goalsEn: ph.goalsEn, education: ph.education, educationEn: ph.educationEn,
       progressCriteria: ph.progressCriteria, progressCriteriaEn: ph.progressCriteriaEn, notes: ph.notes, notesEn: ph.notesEn,
@@ -165,7 +166,8 @@ export async function snapshotFromLiveRowsTx(ex: any, plan: Record<string, any>,
       minutes: l.minutes ?? null, everyDays: l.every_days ?? null, times: l.times ?? null, parameters: l.parameters ?? null, parametersEn: l.parameters_en ?? null,
       note: l.note ?? null, noteEn: l.note_en ?? null, evidence: gated?.devices.find((d) => d.deviceCode === String(l.code))?.evidence ?? null,
       reasonAr: gated?.devices.find((d) => d.deviceCode === String(l.code))?.reasonAr ?? "", reasonEn: gated?.devices.find((d) => d.deviceCode === String(l.code))?.reasonEn ?? "",
-      btl: l.btl ?? null, protocolParams: gated?.devices.find((d) => d.deviceCode === String(l.code))?.protocolParams ?? {} })),
+      btl: l.btl ?? null, protocolParams: gated?.devices.find((d) => d.deviceCode === String(l.code))?.protocolParams ?? {},
+      ...(l.visits_from != null ? { visitsFrom: Number(l.visits_from) } : {}), ...(l.visits_to != null ? { visitsTo: Number(l.visits_to) } : {}) })),
     phases: phases.map((ph) => ({ position: Number(ph.position), nameAr: ph.name_ar, nameEn: ph.name_en ?? "", sessionFrom: ph.session_from ?? null, sessionTo: ph.session_to ?? null,
       timeframe: ph.timeframe ?? null, timeframeEn: ph.timeframe_en ?? null, goals: ph.goals ?? null, goalsEn: ph.goals_en ?? null, education: ph.education ?? null,
       educationEn: ph.education_en ?? null, progressCriteria: ph.progress_criteria ?? null, progressCriteriaEn: ph.progress_criteria_en ?? null, notes: ph.notes ?? null, notesEn: ph.notes_en ?? null,
@@ -190,7 +192,7 @@ export async function snapshotFromLiveRowsTx(ex: any, plan: Record<string, any>,
 function materialView(s: PlanSnapshot) {
   const c = composePlanColumns(s);
   return { c: { goals: c.goals, exercises: c.exercises, precautions: c.precautions, notes: c.notes, total: c.totalSessions, spw: c.sessionsPerWeek, min: c.sessionMinutes },
-    d: s.devices.map((d) => [d.deviceCode, d.use, d.minutes, d.everyDays, d.times, d.btl ? { m: d.btl.modelId, p: d.btl.program, f: d.btl.fallback.map((f) => [f.key, f.value]) } : null]),
+    d: s.devices.map((d) => [d.deviceCode, d.use, d.minutes, d.everyDays, d.times, d.visitsFrom ?? null, d.visitsTo ?? null, d.btl ? { m: d.btl.modelId, p: d.btl.program, f: d.btl.fallback.map((f) => [f.key, f.value]) } : null]),
     p: s.phases.map((p) => [p.position, p.sessionFrom, p.sessionTo, p.exercises.filter((x) => x.exerciseId > 0).map((x) => [x.exerciseId, x.sets, x.reps, x.holdSeconds, x.restSeconds])]),
     m: s.measuresOwn ? s.measures.map((m) => [m.code, m.min, m.max]) : [] };
 }
@@ -203,9 +205,10 @@ export async function writeChildRowsTx(tx: any, planId: number, s: PlanSnapshot)
   for (const [i, d] of Array.from(s.devices.entries())) {
     const id = labels.get(d.deviceCode)?.id;
     if (!id) continue;
-    await tx.execute(sql`INSERT INTO physio_plan_devices (plan_id, device_id, minutes, parameters, parameters_en, note, note_en, centre_use, every_days, times, btl, display_order)
+    await tx.execute(sql`INSERT INTO physio_plan_devices (plan_id, device_id, minutes, parameters, parameters_en, note, note_en, centre_use, every_days, times, btl, display_order,
+        visits_from, visits_to)
       VALUES (${planId}, ${id}, ${d.minutes}, ${d.parameters}, ${d.parametersEn}, ${d.note}, ${d.noteEn}, ${d.use}, ${d.everyDays}, ${d.times},
-        ${d.btl ? JSON.stringify(d.btl) : null}::jsonb, ${i})`);
+        ${d.btl ? JSON.stringify(d.btl) : null}::jsonb, ${i}, ${d.visitsFrom ?? null}, ${d.visitsTo ?? null})`);
   }
   await tx.execute(sql`DELETE FROM physio_plan_phases WHERE plan_id = ${planId}`);
   for (const ph of s.phases) {
@@ -536,14 +539,16 @@ export async function proposalConstraintCheck(planId: number) {
 /** مراجعةُ Codex على #867: **موانعُ الجدول والجهاز المساعد قبل الاعتماد** بالبوّابات نفسِها التي يطبّقها الاعتماد — ومعها ما يكتبه المعتمِدُ
  *  لتصحيحها في «جدول الأجهزة» (الدقائقُ والعددُ و«يُكمَل بعد الزيارات» للموجات والسببُ والشرطُ أو الإزالة). */
 export const SCHEDULE_FIX_CODES = new Set(["periodic_exceeds_block", "session_minutes_exceeded", "periodic_interval_below_protocol", "periodic_times_above_protocol",
-  "adjunct_reason_missing", "adjunct_reassess_missing"]);
+  "adjunct_reason_missing", "adjunct_reassess_missing", "device_range_invalid", "device_range_conflict", "device_range_unresolved"]);
 function proposalScheduleCheck(res: EditGateResult) {
   const issues = res.blocking.filter((b) => SCHEDULE_FIX_CODES.has(b.code)).map((b) => ({ code: b.code, target: b.target, reasonAr: b.reasonAr }));
   return {
     issues,
     devices: res.snapshot.devices.filter((d) => d.deviceCode !== "exercise").map((d) => ({ deviceCode: d.deviceCode, nameAr: d.nameAr, use: d.use,
       minutes: d.minutes ?? null, everyDays: d.everyDays ?? null, times: d.times ?? null, afterBlock: d.afterBlock === true,
-      reasonAr: d.reasonAr || null, reassessAr: d.reassessAr ?? null })),
+      reasonAr: d.reasonAr || null, reassessAr: d.reassessAr ?? null, visitsFrom: d.visitsFrom ?? null, visitsTo: d.visitsTo ?? null })),
+    totalSessions: res.snapshot.totalSessions ?? null,
+    phases: res.snapshot.phases.map((p) => ({ position: p.position, nameAr: p.nameAr, sessionFrom: p.sessionFrom, sessionTo: p.sessionTo })),
   };
 }
 
@@ -631,11 +636,25 @@ export async function correctProposalConstraints(planId: number, body: any, acto
         if (sd.afterBlock && d.deviceCode !== "shockwaves") return refused(400, "correction_invalid", "«يُكمَل بعد الزيارات» للموجات الصادمة وحدها — لغيرها عددٌ يتّسع للزيارات");
         if (sd.afterBlock) d.afterBlock = true; else delete d.afterBlock;
       }
+      //  §4.ia التكملة ٤ — نطاقُ الاستعمال بالزيارات يكتبه المعتمِدُ صريحاً (`null` يمحوه = الخطّةُ كلُّها)؛ والجدولُ يفحصه بعدها.
+      for (const k of ["visitsFrom", "visitsTo"] as const) {
+        if (!(k in sd)) continue;
+        if (sd[k] === null) { delete (d as any)[k]; continue; }
+        const v = int(sd[k], 1, 400);
+        if (v === undefined) return refused(400, "correction_invalid", "نطاقُ الزيارات رقمٌ صحيح");
+        d[k] = v;
+      }
       //  سببُ الجهاز المساعد لهذا المريض وشرطُ إعادة النظر — يكتبهما المعتمِدُ إن غابا عن الاقتراح (أو يزيل الجهاز).
       for (const k of ["reasonAr", "reassessAr"] as const) {
         if (!(k in sd)) continue;
         const t = typeof sd[k] === "string" ? String(sd[k]).trim().slice(0, 500) : null;
         if (!t) return refused(400, "correction_invalid", k === "reasonAr" ? "سببُ الجهاز نصٌّ" : "شرطُ إعادة النظر نصٌّ");
+        //  ملاحظةُ الجهاز (ملاحظةُ البروتوكول + السبب) تتبع السببَ المصحَّح — وإلّا بقي النصُّ القديم في شاشة التنفيذ؛ والإنكليزيُّ القديم يُمحى.
+        if (k === "reasonAr" && t !== d.reasonAr) {
+          const old = (d.reasonAr ?? "").trim();
+          d.note = old && d.note?.includes(old) ? d.note.replace(old, t) : [d.note, t].filter(Boolean).join("\n") || t;
+          d.reasonEn = ""; if (d.noteEn) d.noteEn = null;
+        }
         (d as any)[k] = t;
       }
     }

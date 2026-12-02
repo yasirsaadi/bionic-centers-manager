@@ -3404,6 +3404,9 @@ export const physioPlanDevices = pgTable("physio_plan_devices", {
   //  ترحيل ١٩٩ (§4.ha) — موديلُ BTL وبرنامجُه وقيمُه الاحتياطية بمصدرها (`null` لما قبله والخططِ اليدوية).
   btl: jsonb("btl").$type<Record<string, unknown> | null>(),
   displayOrder: integer("display_order").notNull().default(0),
+  //  ترحيل ٢٢١ — نطاقُ استعمال الجهاز بالزيارات (التجربة ٣١)؛ `NULL` = من أوّل الخطّة / إلى آخرها.
+  visitsFrom: integer("visits_from"),
+  visitsTo: integer("visits_to"),
 }, (t) => ({ uqPlanDevice: unique("physio_plan_devices_plan_id_device_id_key").on(t.planId, t.deviceId) }));
 
 // ══ نسخةُ المريض من مراحل البروتوكول وتمارينها (ترحيل ١٢٣، §4.dd) ══════════════════════════

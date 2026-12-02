@@ -432,11 +432,20 @@ export function parseModelJson(text: string): Record<string, any> | null {
  * **والبندُ الدوريّ** (§4.dn) لا يدخل التناوب — يحكمه موعدُه.
  */
 export function sessionAdjuncts(
-  lines: readonly { deviceId: number; centreUse?: unknown; displayOrder?: number | null; everyDays?: number | null }[], sessionsSoFar: number,
-): { turnDeviceId: number | null; offTurnDeviceIds: number[] } {
+  lines: readonly { deviceId: number; centreUse?: unknown; displayOrder?: number | null; everyDays?: number | null; visitsFrom?: number | null; visitsTo?: number | null }[],
+  sessionsSoFar: number,
+): { turnDeviceId: number | null; offTurnDeviceIds: number[]; outOfRange: { deviceId: number; note: string }[] } {
+  //  §4.ia التكملة ٤ (التجربة ٣١) — **نطاقُ الاستعمال بالزيارات**: الجهازُ خارج نطاقه في هذه الزيارة (رقمُها ما قبلها + ١) «ليس دورَه» بملاحظةٍ تقوله،
+  //  والمساعدون في نطاقهم وحدهم يتناوبون — بالقاعدة نفسِها التي يحسب بها `planSchedule` الورقة.
+  const visit = Math.max(0, Math.trunc(sessionsSoFar)) + 1;
+  const inRange = (l: (typeof lines)[number]) => (l.visitsFrom == null || visit >= l.visitsFrom) && (l.visitsTo == null || visit <= l.visitsTo);
+  const outOfRange = lines.filter((l) => !inRange(l)).map((l) => ({ deviceId: Number(l.deviceId), note: deviceRangeOffNote(l.visitsFrom ?? null, l.visitsTo ?? null) }));
   //  §4.dn — **البندُ الدوريّ خارجَ التناوب**: له موعدُه (`scheduleState`)، فلا يأخذ دوراً ولا يُحسب «ليس دورَه».
-  const adj = lines.filter((l) => planLineUse(l.centreUse) === "adjunct" && !isScheduled(l))
+  const adj = lines.filter((l) => planLineUse(l.centreUse) === "adjunct" && !isScheduled(l) && inRange(l))
     .slice().sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)).map((l) => Number(l.deviceId));
   const turnDeviceId = adjunctTurn(adj, sessionsSoFar);
-  return { turnDeviceId, offTurnDeviceIds: adj.filter((d) => d !== turnDeviceId) };
+  return { turnDeviceId, offTurnDeviceIds: [...adj.filter((d) => d !== turnDeviceId), ...outOfRange.map((x) => x.deviceId)], outOfRange };
 }
+/** ملاحظةُ الجهاز خارج نطاق استعماله — تُكتب مع الجلسة بدل «سبب عدم التنفيذ». */
+export const deviceRangeOffNote = (from: number | null, to: number | null) =>
+  `خارج نطاق استعماله في الخطّة (الزيارات ${to == null ? `من ${from ?? 1} إلى آخر الخطّة` : `\u2066${from ?? 1}–${to}\u2069`})`;

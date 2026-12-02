@@ -161,6 +161,7 @@ export async function getPlan(id: number) {
     parameters: physioPlanDevices.parameters, parametersEn: physioPlanDevices.parametersEn,
     note: physioPlanDevices.note, noteEn: physioPlanDevices.noteEn, displayOrder: physioPlanDevices.displayOrder,
     centreUse: physioPlanDevices.centreUse, everyDays: physioPlanDevices.everyDays, times: physioPlanDevices.times,
+    visitsFrom: physioPlanDevices.visitsFrom, visitsTo: physioPlanDevices.visitsTo,
     code: devices.code, nameAr: devices.nameAr, nameEn: devices.nameEn,
   }).from(physioPlanDevices).innerJoin(devices, eq(devices.id, physioPlanDevices.deviceId))
     .where(eq(physioPlanDevices.planId, id)).orderBy(asc(physioPlanDevices.displayOrder), asc(devices.displayOrder));

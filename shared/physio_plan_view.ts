@@ -212,7 +212,7 @@ export function doctorSummary(i: SummaryInput): SummaryPoint[] {
 // ══ ورقةُ التنفيذ المختصرة (§4.ia — توجيهُ المالك ٢٠٢٦-١٢-٠٢) ═══════════════════════════════════════════════
 //   أربعةُ أقسامٍ بالترتيب يقرؤها الطبيبُ والمعالجُ فوراً: التشخيصُ وما يمنع البدء · جدولُ الأجهزة بجرعتها الفردية المنفَّذة · جدولُ التمارين بصورها ·
 //   توصياتٌ قصيرة للمريض. كلُّ رقمٍ فيها من الجدول الفعليّ (`planSchedule`) — المصدرُ نفسُه للشاشة والطباعة وملخّص التجربة.
-import { blockingScheduleIssues, deviceCountAr, deviceFrequencyAr, planSchedule, sessionsText, type PlanSchedule } from "./physio_plan_schedule";
+import { blockingScheduleIssues, deviceAlternates, deviceCountAr, deviceFrequencyAr, planSchedule, sessionsText, type PlanSchedule } from "./physio_plan_schedule";
 import { DEVICE_REQUIRED_SETTINGS } from "./physio_device_settings";
 import { DEVICE_PARAM_FIELDS, DEVICE_PARAM_LABELS } from "./physio_exercises";
 import { EXERCISE_DEVICE_CODE, SHOCKWAVE_DEVICE_CODE, isOffOnShockwaveDay } from "./physio_plans";
@@ -367,16 +367,14 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
   const s = i.snapshot;
   const sch = planSchedule(s);
   const hasShock = s.devices.some((d) => d.deviceCode === SHOCKWAVE_DEVICE_CODE);
-  const rotationNames = sch.rotation.map((r) => r.nameAr);
   const devices: ExecDeviceRow[] = s.devices.filter((d) => d.deviceCode !== EXERCISE_DEVICE_CODE).map((d) => {
-    const rot = sch.rotation.find((x) => x.deviceCode === d.deviceCode);
     const count = deviceCountAr(d.deviceCode, sch);
     const it = intensityOf(d);
     const stop = d.deviceCode === SHOCKWAVE_DEVICE_CODE ? "لا جهازَ حراريّ ولا أمواجَ فوق صوتية في يومها"
       : hasShock && isOffOnShockwaveDay(d.deviceCode) ? "لا يُعطى يومَ الموجات الصادمة" : null;
     return { deviceCode: d.deviceCode, target: `device:${d.deviceCode}`, nameAr: d.nameAr, frequency: deviceFrequencyAr(d.deviceCode, sch, { after: false }), count,
       minutes: d.minutes, intensityItems: it.items, intensity: it.text, intensityNeeds: it.needs, intensityMissing: it.missing, stop,
-      alternates: rot && rotationNames.length > 1 ? rotationNames.filter((n) => n !== rot.nameAr) : [] };
+      alternates: deviceAlternates(d.deviceCode, sch) };
   });
   //  التمارين: في المركز بمراحلها، ثمّ ما يصلح للبيت مرّةً واحدة — بصورة البطاقة المعتمدة أو نقصِها صراحةً.
   const imageOf = (x: PlanSnapshot["phases"][number]["exercises"][number]): ExecImage | null => {
