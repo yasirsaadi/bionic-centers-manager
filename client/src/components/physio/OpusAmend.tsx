@@ -212,6 +212,7 @@ export function OpusAmendReview({ planId, patientId, p, onEdit }: { planId: numb
   const { toast } = useToast();
   const qc = useQueryClient();
   const [acks, setAcks] = useState<Set<string>>(new Set());
+  const [reviewed, setReviewed] = useState<Set<string>>(new Set());
   const [note, setNote] = useState("");
   const [askDiscard, setAskDiscard] = useState(false);
   const refresh = () => invalidateOpusPlan(qc, planId, patientId);
@@ -224,7 +225,7 @@ export function OpusAmendReview({ planId, patientId, p, onEdit }: { planId: numb
   }, [p]);
   const save = useMutation({
     mutationFn: () => opusPost<{ version: number; needsAssignment?: string[] }>(`/api/physio/opus-jobs/${p.jobId}/proposal/save`,
-      { proposalHash: p.proposalHash, acknowledgedIssueIds: Array.from(acks), ...(note.trim() ? { note: note.trim() } : {}) }),
+      { proposalHash: p.proposalHash, acknowledgedIssueIds: Array.from(acks), constraintReviewTargets: Array.from(reviewed), ...(note.trim() ? { note: note.trim() } : {}) }),
     onSuccess: (r) => {
       refresh();
       const unassigned = (r.needsAssignment ?? []).length > 0;
@@ -246,7 +247,11 @@ export function OpusAmendReview({ planId, patientId, p, onEdit }: { planId: numb
   const devName = (code: string) => p.snapshot?.devices.find((d) => d.deviceCode === code)?.nameAr ?? code;
   const exName = (id: number | null) => (id === null ? "—" : p.snapshot?.phases.flatMap((x) => x.exercises).find((x) => x.exerciseId === id)?.nameAr ?? `تمرين رقم ${ar(id)}`);
   const missing = p.majorsToAcknowledge.filter((id) => !acks.has(id));
-  const canSave = !p.stale && missing.length === 0 && Boolean(p.proposalHash);
+  //  مراجعةُ Codex على #852 — قيودُ المعاينة: المخالفُ وملاحظةُ القيد يمنعان الحفظ (تجاهلٌ ثمّ تعديلٌ باليد أو «أعِده»)، وما لم يُتحقَّق منه يُراجَع بنداً بنداً.
+  const cc = p.constraintCheck ?? null;
+  const unreviewed = (cc?.unverified ?? []).filter((u) => u.target && !reviewed.has(u.target));
+  const constraintBlocked = Boolean(cc && (cc.violations.length > 0 || cc.constraintIssueIds.length > 0 || unreviewed.length > 0));
+  const canSave = !p.stale && missing.length === 0 && Boolean(p.proposalHash) && !constraintBlocked;
   const nextVersion = (p.currentVersion ?? p.baseVersion) + 1;
   return (
     <Card dir="rtl" className="p-3 space-y-3 min-w-0 border-violet-300" style={{ boxShadow: "inset 0 3px 0 rgb(109 40 217)" }} data-testid="opus-amend-review">
@@ -300,6 +305,36 @@ export function OpusAmendReview({ planId, patientId, p, onEdit }: { planId: numb
           ); })}
         </div>
       )}
+      {!p.stale && cc && (
+        <section className="rounded-md border-2 border-red-400 bg-red-50/60 p-2.5 space-y-2 min-w-0" data-testid="opus-amend-constraints">
+          <h4 className="m-0 text-sm font-bold text-red-950">قيود المعاينة — لا يرفعها إقرار</h4>
+          <ul className="m-0 ps-4 text-sm text-red-950 space-y-0.5">
+            {cc.constraints.map((c) => <li key={c.key}><b>{c.labelAr}</b> <span className="text-xs text-red-900/80">— {c.evidenceAr}</span></li>)}
+          </ul>
+          {cc.violations.length > 0 && (
+            <div className="space-y-1" data-testid="opus-amend-constraint-violations">
+              <div className="text-sm font-semibold text-red-900">بنودٌ تخالف القيد — لا يُحفظ الاقتراح بها:</div>
+              <ul className="m-0 ps-4 text-xs text-slate-800 space-y-0.5">{cc.violations.map((v, i) => <li key={i} dir="auto">{v.reasonAr}</li>)}</ul>
+              <div className="text-xs text-slate-700">تجاهل الاقتراح ثمّ «أعدّلها بيدي» أو أعِده إلى Bionic AI بملاحظةٍ تذكر القيد.</div>
+            </div>
+          )}
+          {cc.constraintIssueIds.length > 0 && (
+            <div className="text-xs text-red-900" data-testid="opus-amend-constraint-issue">ملاحظةُ المراجع أو المدقّق عن قيدٍ طبّيّ لا تُقرّ — تجاهل الاقتراح وعدّل الخطّةَ بيدك أو أعِده بملاحظة.</div>
+          )}
+          {cc.unverified.length > 0 && (
+            <div className="rounded border border-amber-300 bg-white p-2 space-y-1" data-testid="opus-amend-constraint-unverified">
+              <div className="text-sm font-semibold text-amber-950">لم يُتحقَّق من توافقها مع القيود — راجِع نصَّ كلٍّ منها</div>
+              {cc.unverified.map((u, i) => u.target ? (
+                <label key={u.target} className="flex items-start gap-2 text-sm cursor-pointer min-w-0">
+                  <Checkbox checked={reviewed.has(u.target)} className="mt-0.5" data-testid={`opus-amend-constraint-review-${u.target}`}
+                    onCheckedChange={(v) => setReviewed((s) => { const n = new Set(s); if (v) n.add(u.target!); else n.delete(u.target!); return n; })} />
+                  <span className="min-w-0" dir="auto">راجعتُه: متوافق — {u.reasonAr}</span>
+                </label>
+              ) : <div key={i} className="text-xs" dir="auto">{u.reasonAr}</div>)}
+            </div>
+          )}
+        </section>
+      )}
       {!p.stale && (
         <label className="grid gap-1 text-xs">ملاحظةٌ مع الحفظ (اختيارية — تظهر في سجلّ النسخ)
           <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} className="bg-white text-sm" data-testid="input-opus-amend-note" />
@@ -322,6 +357,7 @@ export function OpusAmendReview({ planId, patientId, p, onEdit }: { planId: numb
         )}
         {onEdit && !p.stale && <Button variant="ghost" className="gap-1 text-xs" onClick={onEdit}><Undo2 className="w-3.5 h-3.5" /> أعدّلها بيدي بدلاً منه</Button>}
         {!canSave && !p.stale && missing.length > 0 && <span className="text-xs text-amber-900">أقرّ بالملاحظات الكبيرة أعلاه أوّلاً.</span>}
+        {!p.stale && constraintBlocked && <span className="text-xs text-red-900" data-testid="opus-amend-constraint-blocked">قيودُ المعاينة أعلاه تمنع الحفظ حتى تُراجَع أو يُعدَّل الاقتراح.</span>}
       </div>
     </Card>
   );

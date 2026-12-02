@@ -340,6 +340,30 @@ async function main() {
       [(pv2.json?.preview?.blocking ?? pv2.json?.blocking ?? []).map((b: any) => [b.code, b.target]), sv2.status, sv2.json?.version ?? sv2.json?.opusVersion ?? null],
       [[["exam_constraint_unverified", `exercise:1:${CBR}`]], 200, 2]);
 
+    //  ج.٣ (مراجعةُ Codex على #852) — **اقتراحُ تعديلٍ من Bionic AI** يغيّر نصَّ بندٍ مع قيدٍ صريح: يُعرض «لم يُتحقَّق» قبل الحفظ ببصمته،
+    //  والحفظُ بلا مراجعته ٤٠٩، وبمراجعته في الحفظ نفسِه تُحفظ النسخةُ ٣.
+    const v2 = (await q(`SELECT snapshot FROM physio_plan_versions WHERE plan_id = $1 AND version = 2`, [pl1.id]))[0].snapshot;
+    const amendSnap = JSON.parse(JSON.stringify(v2));
+    amendSnap.phases[0].exercises.find((x: any) => x.exerciseId === CBR).doseNote = "عشر دقائق";
+    const src = (await q(`SELECT * FROM physio_agent_jobs WHERE id = $1`, [j1.id]))[0];
+    const amendHash = `amend-test-${Date.now()}`;
+    const amendResult = { ...src.result, reviews: [], audits: [], unresolved: { reviewer: [], auditor: [] },
+      final: { ...(src.result?.final ?? {}), revision: { baseVersion: 2, snapshot: amendSnap, gateLog: [], diff: null, diffSummaryAr: "مدّة التنفّس", proposalHash: amendHash, fetchedUrls: [] } } };
+    const over: Record<string, unknown> = { kind: "revise", revise_scope: "amend", status: "succeeded", proposal_status: "pending", base_version: 2, plan_id: pl1.id, result: amendResult,
+      revise_note: "اجعل التنفّس عشر دقائق", trigger: "approver_request", finished_at: new Date().toISOString() };
+    const skip = new Set(["id", "proposal_decided_by", "proposal_decided_by_name", "proposal_decided_at", "proposal_reason", "saved_version", "error", "error_code"]);
+    const cols = Object.keys(src).filter((k) => !skip.has(k));
+    const vals = cols.map((k) => (k in over ? over[k] : src[k])).map((v) => (v && typeof v === "object" && !(v instanceof Date) ? JSON.stringify(v) : v));
+    const amendJob = Number((await q(`INSERT INTO physio_agent_jobs (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")}) RETURNING id`, vals))[0].id);
+    const rv = (await call("GET", `/api/physio/plans/${pl1.id}/opus-revision`, S.sup)).json;
+    const amendCc = rv?.proposal?.constraintCheck;
+    const svNo = await call("POST", `/api/physio/opus-jobs/${amendJob}/proposal/save`, S.sup, { proposalHash: rv?.proposal?.proposalHash, acknowledgedIssueIds: [] });
+    const svYes = await call("POST", `/api/physio/opus-jobs/${amendJob}/proposal/save`, S.sup, { proposalHash: rv?.proposal?.proposalHash, acknowledgedIssueIds: [],
+      constraintReviewTargets: [`exercise:1:${CBR}`] });
+    same("ج.٣ **اقتراحُ التعديل يُظهر «لم يُتحقَّق» قبل الحفظ** ببنده، والحفظُ بلا مراجعته ٤٠٩ وبها تُحفظ النسخةُ ٣",
+      [(amendCc?.unverified ?? []).map((u: any) => u.target), (amendCc?.violations ?? []).length, (amendCc?.constraints ?? []).length > 0, svNo.status, svNo.json?.code, svYes.status, svYes.json?.version],
+      [[`exercise:1:${CBR}`], 0, true, 409, "proposal_constraints_blocking", 200, 3]);
+
     // ══ د. علامةٌ حمراء موجبة محجوبة عن العلاج ═════════════════════════════════════════════════════════
     console.log("\n── د. العلامةُ الحمراء الموجبة ──");
     const p2 = await patient("ذيل الفرس موجب");
