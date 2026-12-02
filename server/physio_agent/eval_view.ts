@@ -109,10 +109,13 @@ export async function evalPlanView(jobId: number, ex: any = db): Promise<PlanVie
   const doseEntries = log.filter((e) => typeof e.target === "string" && e.target.startsWith("dose"));
   const lastFor = (t: string) => [...doseEntries].reverse().find((e) => e.target === t) ?? null;
   const sd = submitted?.dose ?? null;
+  const sameNum = (a: unknown, b: unknown) => a != null && b != null && Number(a) === Number(b);
   const srcOf = (field: "totalSessions" | "sessionsPerWeek" | "sessionMinutes", target: string, protoVal: number | null): string => {
     const clamp = lastFor(target);
     const fin = (g as any)[field] as number | null;
-    if (clamp && clamp.after === fin) return `قدّمه النموذج ${clamp.before} فقصّته البوّابةُ إلى ${clamp.after} — حدُّ البروتوكول`;
+    //  مراجعةُ Codex على #862: السجلُّ يجمع الجولات كلَّها بلا رقم جولة — فقصٌّ في جولةٍ سابقة لا يُنسب إلى الجولة المقبولة إلّا إن كان ما قدّمته
+    //  هي (`accepted`) هو نفسُه ما قُصّ («قبل»). قدّمت الأخيرةُ الرقمَ مباشرةً ⟵ اختيارُ النموذج لا قصّ.
+    if (clamp && clamp.after === fin && (!sd || sd[field] == null || sameNum(sd[field], clamp.before))) return `قدّمه النموذج ${clamp.before} فقصّته البوّابةُ إلى ${clamp.after} — حدُّ البروتوكول`;
     if (sd && sd[field] != null) return sd[field] === protoVal ? `اختيارُ النموذج — يساوي رقمَ البروتوكول (${protoVal})` : `اختيارُ النموذج داخل حدود البروتوكول${protoVal != null ? ` (البروتوكول ${protoVal})` : ""}`;
     if (sd && sd[field] == null && fin != null) return "لم يكتبه النموذج — أُخذ من البروتوكول";
     return fin == null ? "—" : "غيرُ معروف من المحفوظ";
@@ -128,13 +131,18 @@ export async function evalPlanView(jobId: number, ex: any = db): Promise<PlanVie
   });
   const chosen = new Set(g.devices.map((d) => d.deviceCode));
   const removedBy = new Map((g.removed ?? []).map((r) => [r.deviceCode, r]));
+  //  مراجعةُ Codex على #862: سطرُ البروتوكول **الآن** قد يكون أُضيف بعد التجربة — فلا يُنسب إلى النموذج تركُه إلّا بأثرٍ في سجلّ تلك التجربة نفسِها
+  //  (`protocol_device_omitted` — البوّابةُ تكتبه لكلّ جهازٍ في البروتوكول لم يُختر)؛ وبلا أثر ⟵ «حالتُه وقتَ التجربة غيرُ معروفة».
+  const omittedThen = new Set(log.filter((e) => e.code === "protocol_device_omitted" && typeof e.target === "string").map((e) => String(e.target).replace(/^device:/, "")));
   const omittedDevices = lines.filter((l) => !chosen.has(String(l.code))).map((l) => {
     const r = removedBy.get(String(l.code));
     const notUsed = l.centre_use === "not_used";
+    const unknownThen = !r && !notUsed && !omittedThen.has(String(l.code));
     return { code: String(l.code), nameAr: nameOf(String(l.code)), protocolUseAr: CENTRE_USE_AR[String(l.centre_use)] ?? String(l.centre_use),
       evidenceAr: EVIDENCE_AR[String(l.evidence)] ?? null,
       reasonAr: r?.reasonAr ?? (notUsed ? "البروتوكولُ يقول «لا يُستخدم» في المركز" : null),
-      byAr: r ? (r.by === "gate" ? "البوّابات" : "النموذج") : notUsed ? "البروتوكول" : "النموذج — لم يكتب سبباً" };
+      byAr: r ? (r.by === "gate" ? "البوّابات" : "النموذج") : notUsed ? "البروتوكول"
+        : unknownThen ? "لا أثرَ له في سجلّ هذه التجربة — ربّما أُضيف إلى البروتوكول بعدها، فحالتُه وقتَها غيرُ معروفة" : "النموذج — لم يكتب سبباً" };
   });
   const trace: any[] = Array.isArray(job.result?.trace) ? job.result.trace : [];
   const turns = trace.map((t) => ({ role: String(t.role), roleAr: t.role === "writer" ? "الكاتب" : t.role === "reviewer" ? "المراجع" : t.role === "auditor" ? "المدقّق" : String(t.role),
