@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { useBranchSession } from "@/components/BranchGate";
+import { evalPrintHref } from "@/components/physio/EvalDetails";
 import { cn, formatDateIraq, formatTimeIraq } from "@/lib/utils";
 import { JOB_ERROR_TEXTS, JOB_STATUS_LABELS, isActiveJobStatus, jobOutcomeLabel, type JobStatus } from "@shared/physio_agent";
 import { V2_DEVICE_NAMES } from "@shared/physio_exam_v2";
@@ -79,12 +80,16 @@ function LatencyCard() {
                 {g.recent && g.recent.length > 0 && (
                   <div className="mt-1 flex flex-wrap gap-1 text-[11px]" data-testid={`ai-latency-recent-${g.env}-${g.mode}${g.simulated ? "-sim" : ""}`}>
                     <span className="text-slate-600">كلُّ تجربة:</span>
-                    {g.recent.map((t) => (
-                      <span key={t.jobId} className={cn("rounded px-1.5 py-0.5 border", t.ms == null ? "border-slate-200 text-slate-500"
-                        : t.ms <= 60_000 ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900")}>
-                        <span dir="ltr">#{t.jobId}</span> {t.ms == null ? (t.code ? (JOB_ERROR_TEXTS[t.code] ?? t.code).slice(0, 40) : t.outcome) : <><b dir="ltr">{(t.ms / 1000).toFixed(t.ms < 10_000 ? 1 : 0)}</b> ث</>}
-                      </span>
-                    ))}
+                    {g.recent.map((t) => {
+                      const cls = cn("rounded px-1.5 py-0.5 border", t.ms == null ? "border-slate-200 text-slate-500"
+                        : t.ms <= 60_000 ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900");
+                      const body = <><span dir="ltr">#{t.jobId}</span> {t.ms == null ? (t.code ? (JOB_ERROR_TEXTS[t.code] ?? t.code).slice(0, 40) : t.outcome) : <><b dir="ltr">{(t.ms / 1000).toFixed(t.ms < 10_000 ? 1 : 0)}</b> ث</>}</>;
+                      //  §4.hz التكملة ٤ — التجربةُ التي انتهت بخطّة تُفتح كاملةً للقراءة بوسم «تجربة — لا تُنفّذ».
+                      return t.outcome === "plan" ? (
+                        <a key={t.jobId} href={evalPrintHref(t.jobId)} target="_blank" rel="noopener noreferrer" className={cn(cls, "underline-offset-2 hover:underline")}
+                          data-testid={`ai-latency-open-${t.jobId}`} title="اعرض المقترح كاملاً">{body} <span className="font-semibold">· اعرض المقترح</span></a>
+                      ) : <span key={t.jobId} className={cls}>{body}</span>;
+                    })}
                   </div>
                 )}
                 <div className="text-[11px] font-semibold text-slate-800 mt-1" data-testid={`ai-latency-verdict-${g.env}-${g.mode}${g.simulated ? "-sim" : ""}`}>

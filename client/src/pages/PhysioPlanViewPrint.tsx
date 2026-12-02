@@ -1,6 +1,7 @@
 // **الخطّةُ للمعالج — عرضُ طباعةٍ عربيّ على A4** (§4.hy — طلبُ المالك ٢٠٢٦-١٢-٠٢ «مساعدُ قرارٍ سريريّ سريع»).
 //   `/physio-plan/print?plan=<id>` — المنتظرةُ (للمعتمِد وحده) مسوّدةٌ، والمعتمَدةُ بنسختها وتاريخها (للمعتمِد والأخصائيّ وحاملي أجزائها).
 //   `/physio-plan/print?draft=<id>` — اقتراحُ Bionic AI على مسوّدة معاينةٍ لم تُوقَّع — مسوّدةٌ دائماً.
+//   `/physio-plan/print?eval=<jobId>` — مقترحُ **تجربة** (§4.hz التكملة ٤، للمسؤول وحده) بوسم «تجربة — لا تُنفّذ» ومصدرِ كلّ رقمٍ فيه فوق الصفحات.
 // **المسوّدةُ** تحمل في كلّ صفحة عبارةً بارزة «مسودة — لا تُنفّذ» (عنصرٌ في الصفحة نفسِها لا خلفيةُ CSS — فتخرج في ملفّ الآيفون المصوَّر أيضاً).
 // مرتّبةٌ بالمراحل وتسلسل الجلسة: لكلّ مرحلةٍ هدفُها ونطاقُ جلساتها وموعدُ إعادة التقييم، والبنودُ بالترتيب بوضعيتها وأداتها ومستوى المساعدة وجرعتها
 // ومتى تتدرّج أو تُخفَّف أو تتوقّف؛ والبرنامجُ المنزليّ وحده، والاحتياطاتُ والإحالةُ العاجلة أوّلَ الورقة. **بلا تقارير النماذج ولا سجلّات التدقيق.**
@@ -16,6 +17,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { intakeHeader } from "@shared/intake_sheet";
 import { packRowsIntoPages } from "@shared/print_pages";
 import { DoctorSummary, DRAFT_MARK, planViewUrl, type PlanViewResponse } from "@/components/physio/PlanViewPanel";
+import { EVAL_MARK, EvalDetails, evalPlanViewUrl, type EvalMeta } from "@/components/physio/EvalDetails";
 import type { PlanView } from "@shared/physio_plan_view";
 import { arText } from "@/lib/opus_agent";
 import bionicLogo from "@/assets/intake/bionic.jpg";
@@ -35,16 +37,19 @@ export default function PhysioPlanViewPrint() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const planId = Number(params.get("plan") ?? 0) || null;
   const draftId = Number(params.get("draft") ?? 0) || null;
-  const url = planViewUrl({ planId, draftId });
-  const { data, isLoading, error } = useQuery<PlanViewResponse>({
-    queryKey: [url], queryFn: async () => (await apiRequest("GET", url)).json(), enabled: Boolean(planId || draftId), retry: false,
+  const evalId = Number(params.get("eval") ?? 0) || null;
+  const url = evalId ? evalPlanViewUrl(evalId) : planViewUrl({ planId, draftId });
+  const { data, isLoading, error } = useQuery<PlanViewResponse & { evalMeta?: EvalMeta }>({
+    queryKey: [url], queryFn: async () => (await apiRequest("GET", url)).json(), enabled: Boolean(planId || draftId || evalId), retry: false,
   });
   const v = data?.view;
   const draft = v?.draft !== false;
+  //  التجربةُ مسوّدةٌ لا تُنفّذ — بوسمها هي («تجربة — لا تُنفّذ») في كلّ صفحة.
+  const MARK = evalId ? EVAL_MARK : DRAFT_MARK;
   const goBack = () => {
     if (window.opener && !window.opener.closed) { window.close(); return; }
     if (window.history.length > 1) { window.history.back(); return; }
-    navigate(planId ? `/physio/plans/${planId}` : "/");
+    navigate(planId ? `/physio/plans/${planId}` : evalId ? "/physio-ai-cost" : "/");
   };
 
   //  بنودُ فحص القيود (§4.hx) تُعلَّم في الورقة نفسِها — المسوّدةُ قد تحمل ما يخالف القيدَ قبل تصحيحه.
@@ -129,12 +134,13 @@ export default function PhysioPlanViewPrint() {
     ) });
     out.push({ key: "sign", node: (
       <div className="pv-sign">
-        <div>{draft ? "مراجعةُ الطبيب: ................................" : "المعتمِد: ................................ التوقيع: ............"}</div>
-        <div>أخصائيّ العلاج الطبيعي: ................. التوقيع: ............</div>
+        {evalId ? <div>تجربةٌ لقياس Bionic AI — لا تُوقَّع ولا تُعطى لمريض.</div> : <>
+          <div>{draft ? "مراجعةُ الطبيب: ................................" : "المعتمِد: ................................ التوقيع: ............"}</div>
+          <div>أخصائيّ العلاج الطبيعي: ................. التوقيع: ............</div></>}
       </div>
     ) });
     return out;
-  }, [v, draft, flag]);
+  }, [v, draft, flag, evalId]);
 
   const [counts, setCounts] = useState<number[] | null>(null);
   const measureRef = useRef<HTMLDivElement>(null);
@@ -170,18 +176,18 @@ export default function PhysioPlanViewPrint() {
   }, []);
   const collect = () => Array.from(document.querySelectorAll<HTMLElement>(".pv-pages .pv-page"));
   const printer = usePrintAction({ ready: Boolean(counts) && rows.length > 0, collect,
-    fileName: `${data?.patient.code ?? planId ?? draftId}-plan-${draft ? "draft" : `v${v?.version ?? ""}`}.pdf` });
+    fileName: `${data?.patient.code ?? planId ?? draftId ?? evalId}-plan-${evalId ? `eval-${evalId}` : draft ? "draft" : `v${v?.version ?? ""}`}.pdf` });
 
   const hd = intakeHeader(data?.branchName ?? null);
   const today = useMemo(() => stamp(new Date()), []);
-  const verLine = v && (draft ? DRAFT_MARK : `النسخة المعتمدة ${arText(v.version ?? 0)} — ${dayOf(v.versionAt)}${v.versionBy ? ` — ${v.versionBy}` : ""}`);
-  const wmBar = draft ? <div className="pv-wmbar" data-testid="pv-draft-bar">{DRAFT_MARK}</div> : null;
+  const verLine = v && (draft ? MARK : `النسخة المعتمدة ${arText(v.version ?? 0)} — ${dayOf(v.versionAt)}${v.versionBy ? ` — ${v.versionBy}` : ""}`);
+  const wmBar = draft ? <div className="pv-wmbar" data-testid="pv-draft-bar">{MARK}</div> : null;
   const firstBlock = data && v && (
     <div className="pv-first">
       <div className="pv-head" data-brand={hd.brand}>
         <div className="pv-center"><div className="n">{hd.centerName}</div>{hd.city && <div className="c">{hd.city}</div>}</div>
         <img src={hd.brand === "warith" ? warithLogo : bionicLogo} alt={hd.brand === "warith" ? "شعار الوارث" : "شعار بايونك"} className="pv-logo" />
-        <div className="pv-title">خطّةُ العلاج الطبيعيّ للمعالج</div>
+        <div className="pv-title">{evalId ? `مقترحُ تجربة Bionic AI رقم ${evalId}` : "خطّةُ العلاج الطبيعيّ للمعالج"}</div>
       </div>
       <div className="pv-info" data-testid="pv-info">
         <span>الاسم: <b>{data.patient.name ?? "—"}</b></span>
@@ -199,7 +205,7 @@ export default function PhysioPlanViewPrint() {
   );
   const foot = (i: number, total: number) => (
     <footer className="pv-foot">
-      <span>{draft ? "مسوّدةٌ للمراجعة — لا يُنفَّذ منها شيءٌ قبل اعتمادها" : "لا تُنفَّذ إلّا من النسخة المعتمدة النافذة — إن عُدّلت الخطّة فاطبع النسخة الجديدة"}</span>
+      <span>{evalId ? "تجربةٌ لقياس Bionic AI — لا تُنفَّذ ولا تُعطى لمريض، ولا خطّةَ ولا اعتمادَ منها" : draft ? "مسوّدةٌ للمراجعة — لا يُنفَّذ منها شيءٌ قبل اعتمادها" : "لا تُنفَّذ إلّا من النسخة المعتمدة النافذة — إن عُدّلت الخطّة فاطبع النسخة الجديدة"}</span>
       <span data-testid={`pv-page-no-${i + 1}`}>صفحة {arText(i + 1)} من {arText(total)}</span>
     </footer>
   );
@@ -219,6 +225,7 @@ export default function PhysioPlanViewPrint() {
         {data?.stale && <p className="m-0 text-xs text-amber-800">تغيّرت المعاينةُ بعد أن كتب Bionic AI هذا الاقتراح — راجِعه قبل الاعتماد.</p>}
       </div>
       {data?.summary && <div className="no-print mx-auto my-3 px-3" style={{ maxWidth: "210mm" }}><DoctorSummary summary={data.summary} doseChecks={data.doseChecks} /></div>}
+      {data?.evalMeta && <div className="no-print mx-auto my-3 px-3" style={{ maxWidth: "210mm" }}><EvalDetails meta={data.evalMeta} /></div>}
       {isLoading && <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>}
       {!isLoading && (error || !data) && <p className="text-center text-sm text-red-700 py-20" data-testid="pv-missing">{error ? errText(error) : "تعذّر تحميل الخطّة"}</p>}
       {data && rows.length > 0 && !counts && (
@@ -233,7 +240,7 @@ export default function PhysioPlanViewPrint() {
             start += n;
             return (
               <section key={i} className="pv-page" data-testid={`pv-page-${i + 1}`}>
-                {draft && <div className="pv-wm" aria-hidden="true" data-testid={`pv-watermark-${i + 1}`}>{DRAFT_MARK}</div>}
+                {draft && <div className="pv-wm" aria-hidden="true" data-testid={`pv-watermark-${i + 1}`}>{MARK}</div>}
                 {wmBar}
                 {i === 0 ? firstBlock : contBlock}
                 <div className="pv-list">{slice.map((r) => <div key={r.key} className="pv-row">{r.node}</div>)}</div>
