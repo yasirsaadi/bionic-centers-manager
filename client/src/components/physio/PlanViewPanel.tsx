@@ -31,6 +31,12 @@ export function DoctorSummary({ summary, doseChecks, testId = "doctor-summary" }
           <li key={p.key} data-testid={`${testId}-${p.key}`} className="min-w-0">
             <b>{p.titleAr}: </b><span dir="auto">{p.textAr}</span>
             <span className={`ms-1.5 inline-block rounded-full px-1.5 text-[11px] font-semibold ${tone[p.source]}`}>{p.sourceAr}</span>
+            {p.also && (
+              <span className="block" data-testid={`${testId}-${p.key}-also`}>
+                <span dir="auto">{p.also.textAr}</span>
+                <span className={`ms-1.5 inline-block rounded-full px-1.5 text-[11px] font-semibold ${tone[p.also.source]}`}>{p.also.sourceAr}</span>
+              </span>
+            )}
           </li>
         ))}
       </ol>
