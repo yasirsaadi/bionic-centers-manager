@@ -170,7 +170,7 @@ export function PhysioPricingDialog({ patient, open, onOpenChange }: {
 
           {total > 0 && (
             <ServiceDiscountFields originalPrice={total} value={discount}
-              onChange={setDiscount} testIdPrefix="physio-discount" />
+              onChange={setDiscount} testIdPrefix="physio-discount" physioPackageHint />
           )}
         </div>
         <DialogFooter className="gap-2 mt-4">

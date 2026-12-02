@@ -531,6 +531,7 @@ export function NewServiceModal({
                 onChange={setDiscount}
                 disabled={isPending}
                 testIdPrefix="new-service-discount"
+                physioPackageHint
               />
             )}
 

@@ -471,23 +471,25 @@ async function main() {
        (await q(`SELECT count(*)::int n FROM patient_refund_requests WHERE patient_id = $1`, [K.id]))[0].n],
       [400, 409, 400, 400, 0]);
     const kr = await ask(mgr, { ...kb, sessionsReturned: [{ treatmentType: DEV, sessionCount: 9 }] });
-    //  طلبٌ ثانٍ بجلسةٍ والتسعُ معلَّقة: **يُرسل بتنبيهٍ أحمر** (§4.gj) — والمسؤولُ يراه في البطاقة وتلغرام، ثمّ يُرفض هنا ليمضي الاختبار.
+    //  طلبٌ ثانٍ بجلسةٍ والتسعُ معلَّقة: **يُردّ ٤٠٩** (قرارُ المالك ٢٠٢٦-١٢-٠٢، §4.hs — كان تنبيهاً في §4.gj)، ولا يصل المسؤولَ شيء.
+    const outBefore = (await outbox("refund_request_pending")).length;
     const k2 = await ask(mgr, { ...kb, amount: 1000, detail: "طلبٌ ثانٍ", sessionsReturned: [{ treatmentType: DEV, sessionCount: 1 }] });
-    const k2card = await http("GET", `/api/patient-refunds/${k2.body?.id}`, S.admin);
-    same("ي٥. **الطلبُ بتسع جلسات ⟵ ٢٠١** بلا تنبيه، وطلبٌ آخر بجلسةٍ والتسعُ معلَّقة ⟵ ٢٠١ **بتنبيهٍ أحمر** في البطاقة وتلغرام",
+    same("ي٥. **الطلبُ بتسع جلسات ⟵ ٢٠١** بلا مانع، وطلبٌ آخر بجلسةٍ والتسعُ معلَّقة ⟵ **٤٠٩** بالسببين ولا تنبيهَ للمسؤول",
       [kr.status, kr.body?.sessionsLine, (kr.body?.sessionsReturned ?? []).map((x: any) => [x.treatmentType, x.sessionCount]), kr.body?.physioWarnings,
-       k2.status, (k2card.body?.physioWarnings ?? []).some((w: string) => w.includes(`طُلب إرجاع 1 ${DEV} والباقي 0 (بعد 9 معلَّقة في طلبٍ آخر)`)),
-       (await outbox("refund_request_pending")).some((r: any) => r.text.includes("🔴 تنبيه: طُلب إرجاع 1"))],
-      [201, `9 جلسات ${DEV}`, [[DEV, 9]], [], 201, true, true]);
-    await http("POST", `/api/patient-refunds/${k2.body?.id}/reject`, S.admin, { note: "مكرّر" });
-    //  زيارةٌ بعد الطلب: الباقي ٨ — **والاعتمادُ لا يُمنع**، والبطاقةُ تنبّه بالأحمر (والاعتمادُ نفسُه في ي١٦ على مريضٍ آخر).
+       k2.status, String(k2.body?.error ?? "").includes(`طُلب إرجاع 1 ${DEV} والباقي 0 (بعد 9 معلَّقة في طلبٍ آخر)`),
+       String(k2.body?.error ?? "").includes("315,000 معلَّقة في طلبٍ آخر"), (await outbox("refund_request_pending")).length === outBefore],
+      [201, `9 جلسات ${DEV}`, [[DEV, 9]], [], 409, true, true, true]);
+    //  زيارةٌ بعد الطلب: ما يجوز ٢٨٠ ألفاً — **والاعتمادُ يُردّ**، والبطاقةُ تقول السببَ وتعطّل «اعتماد».
     const [lateVisit] = await q<{ id: number }>(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date)
       VALUES ($1,$2,$3,$4, now()) RETURNING id`, [K.id, BG, K.cases.physiotherapy, DEV]);
     const card = await http("GET", `/api/patient-refunds/${kr.body.id}`, S.admin);
-    same("ي٦. **حضر بعد الطلب ⟵ البطاقةُ تنبّه بالأحمر**: الممكن الآن ٨، و«طُلب ٩ والباقي ٨»، والمبلغُ فوق قيمة الثماني",
-      [card.body?.sessionsNow?.[0]?.available, card.body?.sessionsOverRemaining,
-       (card.body?.physioWarnings ?? []).length, card.body?.overSessionsValue],
-      [8, [{ treatmentType: DEV, asked: 9, available: 8, pending: 0 }], 2, 35_000]);
+    const lateApprove = await http("POST", `/api/patient-refunds/${kr.body.id}/approve`, S.admin, { reduceCost: true });
+    same("ي٦. **حضر بعد الطلب ⟵ الاعتمادُ يُردّ ٤٠٩**: البطاقةُ معطَّلة وتقول «أكثر ما يجوز ٢٨٠ ألفاً» و«طُلب ٩ والباقي ٨»، والطلبُ معلَّقٌ ولا دفعة",
+      [card.body?.sessionsNow?.[0]?.available, card.body?.sessionsOverRemaining, card.body?.physioBlocked,
+       (card.body?.physioWarnings ?? []).some((w: string) => w.includes("أكثر ما يجوز استرجاعه 280,000")), card.body?.overSessionsValue,
+       lateApprove.status, (await q(`SELECT status FROM patient_refund_requests WHERE id=$1`, [kr.body.id]))[0].status,
+       (await q(`SELECT count(*)::int n FROM payments WHERE patient_id=$1 AND amount<0`, [K.id]))[0].n],
+      [8, [{ treatmentType: DEV, asked: 9, available: 8, pending: 0 }], true, true, 35_000, 409, "pending", 0]);
     await q(`DELETE FROM visits WHERE id=$1`, [lateVisit.id]);
     const kap = await http("POST", `/api/patient-refunds/${kr.body.id}/approve`, S.admin, { reduceCost: true });
     const kpay = (await q(`SELECT returned_sessions, notes FROM payments WHERE patient_id=$1 AND amount<0`, [K.id]))[0];
@@ -634,59 +636,129 @@ async function main() {
 
     // ══ م. تنبيهاتُ العلاج الطبيعي — لا منع (قرارُ المالك ٢٠٢٦-١١-١١، §4.gj) ══════════════════════════════════════════════════════
     //  المنعُ الوحيد: فوق ما دفعه. والمبلغُ فوق قيمة الجلسات الباقية **بسعر ما دفعه** والجلساتُ فوق الباقي تنبيهٌ أحمر، والعدّادُ لا ينزل تحت الصفر.
-    console.log("\n── م. تنبيهاتُ العلاج الطبيعي ──");
+    console.log("\n── م. ما حضره يُخصم بالسعر الثابت، والهديةُ لا تُسترجع (§4.hs) ──");
     {
-      const { physioRefundGuide, refundOverSessionsValue, clampReturnedSessions, sessionsOverRemaining } = await import("@shared/patient_refunds");
-      const g = physioRefundGuide(300_000, [{ treatmentType: DEV, bought: 10, remaining: 9, pending: 0, available: 9 }]);
-      same("م١. **سعرُ الجلسة ممّا دفعه** (٣٠٠ ألف ÷ ١٠ = ٣٠ ألفاً لا ٣٥ النظام) والحدُّ ٩ × ٣٠ = ٢٧٠ ألفاً، وفوقه بكم، وبلا جلساتٍ مشتراة صفر، والعدّادُ يُطرح بالباقي وحده",
-        [g.perSession, g.limit, refundOverSessionsValue(290_000, g), refundOverSessionsValue(270_000, g),
-         physioRefundGuide(100_000, []).limit, clampReturnedSessions([{ treatmentType: DEV, sessionCount: 9 }], [{ treatmentType: DEV, remaining: 8 }]),
-         sessionsOverRemaining([{ treatmentType: DEV, sessionCount: 9 }], [{ treatmentType: DEV, available: 8 }])],
-        [30_000, 270_000, 20_000, 0, 0, [{ treatmentType: DEV, sessionCount: 8 }], [{ treatmentType: DEV, asked: 9, available: 8, pending: 0 }]]);
-      //  مراجعةُ §4.gj: المُهدى بلا مال لا يُخفّض السعر، والمعادلةُ تجمع بالسعر المعروض، والحدُّ لا يتجاوز ما دفعه.
-      const gGift = physioRefundGuide(300_000, [{ treatmentType: DEV, bought: 12, remaining: 9, pending: 0, available: 9 }], 2);
-      const gOdd = physioRefundGuide(100_000, [{ treatmentType: DEV, bought: 11, remaining: 10, pending: 0, available: 10 }]);
-      const gCap = physioRefundGuide(200_000, [{ treatmentType: DEV, bought: 3, remaining: 3, pending: 0, available: 3 }]);
-      same("م١ب. **الهديةُ خارج القسمة** (٣٠٠ ألف ÷ ١٠ مدفوعة = ٣٠ ألفاً لا ٢٥)، و١٠ × ٩٬٠٩١ = ٩٠٬٩١٠ تجمع، والحدُّ ٢٠٠ ألف لا ٢٠٠٬٠٠١ (٣ × ٦٦٬٦٦٧)",
-        [gGift.perSession, gGift.limit, gOdd.perSession, gOdd.limit === gOdd.available * (gOdd.perSession ?? 0), gCap.limit],
-        [30_000, 270_000, 9_091, true, 200_000]);
+      const sr = await import("@shared/patient_refunds");
+      const P35 = 35_000;
+      const row = (done: number, remaining: number, extra: any = {}) => ({ treatmentType: DEV, bought: done + remaining, done, remaining, pending: 0, available: remaining, price: P35, ...extra });
+      const g23 = sr.physioRefundGuide(700_000, [row(23, 7)]);
+      const g12 = sr.physioRefundGuide(700_000, [row(12, 18)]);
+      const g12p = sr.physioRefundGuide(700_000, [row(12, 18)], 100_000);
+      same("م١. **مثالُ المالك**: دفع ٧٠٠ ألف وحضر ٢٣ ⟵ ٨٠٥ ألفاً بالسعر الثابت فلا شيء؛ وحضر ١٢ ⟵ ٢٨٠ ألفاً؛ والمعلَّقُ يُطرح",
+        [g23.consumedValue, g23.refundable, g23.available, g12.consumedValue, g12.refundable, g12p.available],
+        [805_000, 0, 0, 420_000, 280_000, 180_000]);
+      same("م١ب. **أسبابُ المنع**: فوق ما يجوز ⟵ «استهلك ما دفعه» أو «أكثر ما يجوز»، والجلساتُ فوق قيمتها ⟵ «مُهداة لا تُرجَع»، وعلى الحدّ لا شيء",
+        [sr.physioRefundErrors(1_000, [], [row(23, 7)], g23).some((e) => e.startsWith("استهلك المريض ما دفعه: دفع 700,000 وحضر 23 جلسات قيمتها 805,000")),
+         sr.physioRefundErrors(300_000, [{ treatmentType: DEV, sessionCount: 8 }], [row(12, 18)], g12).some((e) => e.includes("أكثر ما يجوز استرجاعه 280,000")),
+         sr.physioRefundErrors(280_000, [{ treatmentType: DEV, sessionCount: 10 }], [row(12, 18)], g12).some((e) => e.includes("قيمتها 350,000") && e.includes("مُهداة")),
+         sr.physioRefundErrors(280_000, [{ treatmentType: DEV, sessionCount: 8 }], [row(12, 18)], g12)],
+        [true, true, true, []]);
+      same("م١ج. **الهديةُ تُلغى**: كلُّ ما بقي ⟵ ٨ + ١٠ مُهداة، وأربعٌ من ثمانٍ ⟵ يبقى أربعٌ مدفوعة وتُلغى العشر، والسطرُ يقولها",
+        [sr.physioGiftCut([row(12, 18)], [{ treatmentType: DEV, sessionCount: 8 }], 0, g12),
+         sr.physioGiftCut([row(12, 18)], [{ treatmentType: DEV, sessionCount: 4 }], 140_000, g12),
+         sr.physioGiftCut([row(12, 18)], [], 0, g12),
+         sr.returnedSessionsLine([{ treatmentType: DEV, sessionCount: 18, giftCut: 10 }]),
+         sr.returnedSessionsLine([{ treatmentType: DEV, sessionCount: 10, giftCut: 10 }])],
+        [[{ treatmentType: DEV, sessionCount: 18, giftCut: 10 }], [{ treatmentType: DEV, sessionCount: 14, giftCut: 10 }], [],
+         `8 جلسات ${DEV} (وأُلغيت 10 مُهداة)`, `أُلغيت 10 جلسات ${DEV} مُهداة`]);
+      const gUnknown = sr.physioRefundGuide(300_000, [{ treatmentType: "غير محدد", bought: 10, done: 2, remaining: 8, pending: 0, available: 8, price: null }]);
+      same("م١د. **السعرُ بفترة الشراء** (قبل ٢٠٢٦-١١-٠١ بأسعاره) والنوعُ بلا سعر ⟵ ما دفعه ÷ ما اشتراه، وتنبيهُ البكج حين ينزل السعر",
+        [sr.physioRefundPrices("2026-10-15", { [DEV]: 35_000, x: 1 }, { [DEV]: 25_000 })[DEV], sr.physioRefundPrices("2026-11-01", { [DEV]: 35_000 }, { [DEV]: 25_000 })[DEV],
+         sr.physioRefundPrices(null, { [DEV]: 35_000 }, { [DEV]: 25_000 })[DEV], gUnknown.fallbackPrice, gUnknown.refundable,
+         sr.physioPackageHintApplies(700_000, 1_050_000), sr.physioPackageHintApplies(1_050_000, 1_050_000), sr.physioPackageHintApplies(0, 0)],
+        [25_000, 35_000, 35_000, 30_000, 240_000, true, false, false]);
 
-      const W = await mkPatient("تنبيه الجلسات", [{ type: "physiotherapy", cost: 300_000 }], BG);
-      await q(`UPDATE patients SET is_physiotherapy = true, treatment_type = $2 WHERE id = $1`, [W.id, `${DEV} (10 جلسات)`]);
+      //  **مثالُ المالك حيّاً**: ٢٠ جلسة بـ٧٠٠ ألف وعشرٌ هدية (سطرٌ «مجاني»)، ثمّ ٢٣ زيارة.
+      async function pkg(label: string, visits: number, day = "now() - interval '20 day'") {
+        const X = await mkPatient(label, [{ type: "physiotherapy", cost: 700_000 }], BG);
+        await q(`UPDATE patients SET is_physiotherapy = true WHERE id = $1`, [X.id]);
+        await q(`INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, session_count, notes, date)
+                 VALUES ($1,$2,700000,$3,$4,20,$5, ${day})`, [X.id, BG, X.cases.physiotherapy, DEV, MARK]);
+        await q(`INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, session_count, is_free_sessions, notes, date)
+                 VALUES ($1,$2,0,$3,$4,10,true,$5, ${day})`, [X.id, BG, X.cases.physiotherapy, DEV, MARK]);
+        await q(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date)
+                 SELECT $1,$2,$3,$4, now() - (g || ' hour')::interval FROM generate_series(1, $5::int) g`, [X.id, BG, X.cases.physiotherapy, DEV, visits]);
+        return X;
+      }
+      const G = await pkg("بكج ٢٣", 23);
+      const go = await http("GET", `/api/patients/${G.id}/refund-options`, mgr);
+      const gs = go.body?.cases?.[0];
+      const gReq = await ask(mgr, { patientId: G.id, caseId: G.cases.physiotherapy, amount: 35_000, reason: "stopped_treatment", detail: "توقّف بعد ٢٣", sessionsReturned: [] });
+      const gAdmin = await ask(S.admin, { patientId: G.id, caseId: G.cases.physiotherapy, amount: 35_000, reason: "stopped_treatment", detail: "المسؤول", sessionsReturned: [], reduceCost: true });
+      same("م٢. **حضر ٢٣ من ٢٠ مدفوعة و١٠ هدية ⟵ لا استرجاع**: النافذةُ تقول ٠، والطلبُ ٤٠٩ «استهلك ما دفعه»، **والمسؤولُ أيضاً** ٤٠٩، ولا دفعةَ سالبة",
+        [gs?.sessions?.[0]?.bought, gs?.sessions?.[0]?.done, gs?.physioGuide?.consumedValue, gs?.physioGuide?.available,
+         gReq.status, String(gReq.body?.error ?? "").includes("استهلك المريض ما دفعه"), gAdmin.status,
+         (await q(`SELECT count(*)::int n FROM payments WHERE patient_id=$1 AND amount<0`, [G.id]))[0].n],
+        [30, 23, 805_000, 0, 409, true, 409, 0]);
+
+      const H = await pkg("بكج ١٢", 12);
+      const hOver = await ask(mgr, { patientId: H.id, caseId: H.cases.physiotherapy, amount: 280_000, reason: "stopped_treatment", detail: "عشرٌ تُرجَع", sessionsReturned: [{ treatmentType: DEV, sessionCount: 10 }] });
+      const hr = await ask(mgr, { patientId: H.id, caseId: H.cases.physiotherapy, amount: 280_000, reason: "stopped_treatment", detail: "ثمانٍ تُرجَع", sessionsReturned: [{ treatmentType: DEV, sessionCount: 8 }] });
+      const hap = await http("POST", `/api/patient-refunds/${hr.body?.id}/approve`, S.admin, { reduceCost: true });
+      const hst = await refundStore.physioSessionStateTx(db as any, H.id, H.cases.physiotherapy);
+      const hpay = (await q(`SELECT returned_sessions, notes FROM payments WHERE patient_id=$1 AND amount<0`, [H.id]))[0];
+      same("م٣. **حضر ١٢ ⟵ يُرجع ٢٨٠ ألفاً وثماني جلسات**، وعشرٌ ⟵ ٤٠٩، والاعتمادُ **يُلغي العشر المُهداة**: الباقي ٠، والاستمارةُ والدفعةُ تقولانها",
+        [hOver.status, hr.status, hap.status, hap.body?.sessionsLine, (hpay?.returned_sessions ?? []).map((x: any) => [x.sessionCount, x.giftCut ?? 0]),
+         hpay?.notes?.includes(`أُرجع 8 جلسات ${DEV} (وأُلغيت 10 مُهداة)`), hst.state[0]?.remaining],
+        [409, 201, 200, `8 جلسات ${DEV} (وأُلغيت 10 مُهداة)`, [[18, 10]], true, 0]);
+
+      const J = await pkg("بكج جزئي", 12);
+      const jr = await ask(S.admin, { patientId: J.id, caseId: J.cases.physiotherapy, amount: 140_000, reason: "stopped_treatment", detail: "أربعٌ ويكمل أربعاً", sessionsReturned: [{ treatmentType: DEV, sessionCount: 4 }], reduceCost: true });
+      same("م٤. **أربعٌ من ثمانٍ مدفوعة**: تبقى له الأربعُ المدفوعة وتُلغى العشرُ المُهداة",
+        [jr.status, (await refundStore.physioSessionStateTx(db as any, J.id, J.cases.physiotherapy)).state[0]?.remaining, jr.body?.sessionsLine],
+        [201, 4, `4 جلسات ${DEV} (وأُلغيت 10 مُهداة)`]);
+
+      const O = await pkg("قبل الأسعار", 12, "'2026-10-15 09:00:00'::timestamp");
+      await q(`UPDATE payments SET amount = 500000 WHERE patient_id = $1 AND amount = 700000`, [O.id]);
+      const oo = await http("GET", `/api/patients/${O.id}/refund-options`, mgr);
+      same("م٥. **اشترى قبل ٢٠٢٦-١١-٠١** (٢٥ ألفاً للجلسة): حضر ١٢ ⟵ ٥٠٠ − ٣٠٠ = ٢٠٠ ألف، لا ٥٠٠ − ٤٢٠",
+        [oo.body?.cases?.[0]?.sessions?.[0]?.price, oo.body?.cases?.[0]?.physioGuide?.available], [25_000, 200_000]);
+      // ══ مراجعةُ §4.hs المستقلّة ══
+      same("م٧. **المالُ يقابله جلسات**: ٢٨٠ ألفاً بلا جلسات ⟵ ٤٠٩ «اكتب كم جلسةً تُرجَع» (كان يُسترجع المالُ وتبقى الجلساتُ كلُّها)",
+        await (async () => { const X = await pkg("بلا جلسات", 12);
+          const r = await ask(mgr, { patientId: X.id, caseId: X.cases.physiotherapy, amount: 280_000, reason: "stopped_treatment", detail: "بلا جلسات", sessionsReturned: [] });
+          return [r.status, String(r.body?.error ?? "").includes("اكتب كم جلسةً تُرجَع")]; })(), [409, true]);
+      const OV = await pkg("دفعٌ زائد", 5);
+      await q(`UPDATE payments SET amount = 750000 WHERE patient_id = $1 AND amount = 700000`, [OV.id]);
+      const ovr = await ask(S.admin, { patientId: OV.id, caseId: OV.cases.physiotherapy, amount: 50_000, reason: "overpaid", detail: "زائد", sessionsReturned: [], reduceCost: false });
+      same("م٨. **الدفعُ الزائد الحقيقيّ** (٧٥٠ والكلفة ٧٠٠) يُسترجع بلا جلسات، **ولا يمسّ العدّاد** — المريضُ يكمل وهديتُه باقية",
+        [ovr.status, (await refundStore.physioSessionStateTx(db as any, OV.id, OV.cases.physiotherapy)).state[0]?.remaining], [201, 25]);
+      const NE = "أبر صينية";
+      const MX = await mkPatient("نوعان", [{ type: "physiotherapy", cost: 700_000 }], BG);
+      await q(`UPDATE patients SET is_physiotherapy = true WHERE id = $1`, [MX.id]);
+      await q(`INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, session_count, is_free_sessions, notes, date)
+               VALUES ($1,$2,700000,$3,$4,20,false,$6, now() - interval '20 day'), ($1,$2,0,$3,$5,5,true,$6, now() - interval '20 day')`,
+        [MX.id, BG, MX.cases.physiotherapy, DEV, NE, MARK]);
+      await q(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date)
+               SELECT $1,$2,$3,$4, now() - (g || ' hour')::interval FROM generate_series(1, 10) g`, [MX.id, BG, MX.cases.physiotherapy, DEV]);
+      const mxr = await ask(S.admin, { patientId: MX.id, caseId: MX.cases.physiotherapy, amount: 35_000, reason: "stopped_treatment", detail: "جلسةُ أجهزة", sessionsReturned: [{ treatmentType: DEV, sessionCount: 1 }], reduceCost: true });
+      const mxs = (await refundStore.physioSessionStateTx(db as any, MX.id, MX.cases.physiotherapy)).state;
+      same("م٩. **الهديةُ في نوعٍ آخر تُلغى أيضاً**: أُرجعت جلسةُ أجهزة فبقيت تسعٌ مدفوعة، وأُلغيت الإبرُ الخمس المُهداة",
+        [mxr.status, mxs.find((r) => r.treatmentType === DEV)?.remaining, mxs.find((r) => r.treatmentType === NE)?.remaining ?? 0, mxr.body?.sessionsLine],
+        [201, 9, 0, `1 جلسة ${DEV} · أُلغيت 5 جلسات ${NE} مُهداة`]);
+      const LT = await mkPatient("دفعتان بسعرين", [{ type: "physiotherapy", cost: 600_000 }], BG);
+      await q(`UPDATE patients SET is_physiotherapy = true WHERE id = $1`, [LT.id]);
       await q(`INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, session_count, notes, date)
-               VALUES ($1,$2,300000,$3,$4,10,$5, now() - interval '3 day')`, [W.id, BG, W.cases.physiotherapy, DEV, MARK]);
-      await q(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date) VALUES ($1,$2,$3,$4, now() - interval '2 day')`,
-        [W.id, BG, W.cases.physiotherapy, DEV]);
-      const wo = await http("GET", `/api/patients/${W.id}/refund-options`, mgr);
-      same("م٢. **النافذةُ تعرض الحدَّ المعتاد**: ٩ جلسات × ٣٠ ألفاً (ممّا دفعه) = ٢٧٠ ألفاً",
-        [wo.status, wo.body?.cases?.[0]?.physioGuide], [200, { netPaid: 300_000, bought: 10, available: 9, perSession: 30_000, limit: 270_000 }]);
-
-      const wb = { patientId: W.id, caseId: W.cases.physiotherapy, reason: "stopped_treatment" };
-      const wr = await ask(mgr, { ...wb, amount: 290_000, detail: "أكثر من الباقي", sessionsReturned: [{ treatmentType: DEV, sessionCount: 9 }] });
-      const wcard = await http("GET", `/api/patient-refunds/${wr.body?.id}`, S.admin);
-      same("م٣. **فوق قيمة الجلسات ⟵ يُرسل (٢٠١)** وتنبيهٌ أحمر بالفرق ٢٠ ألفاً في البطاقة وتلغرام",
-        [wr.status, wcard.body?.overSessionsValue, (wcard.body?.physioWarnings ?? []).some((w: string) => w.includes("بـ20,000")),
-         (await outbox("refund_request_pending")).some((r: any) => r.text.includes("🔴 تنبيه: المبلغ 290,000 أكثر من قيمة الجلسات الباقية"))],
-        [201, 20_000, true, true]);
-
-      //  حضر بعد الطلب: الباقي ٨ — **والاعتمادُ يمرّ** والعدّادُ ينقص بثمانٍ لا تسع.
-      await q(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date) VALUES ($1,$2,$3,$4, now())`,
-        [W.id, BG, W.cases.physiotherapy, DEV]);
-      const wap = await http("POST", `/api/patient-refunds/${wr.body?.id}/approve`, S.admin, { reduceCost: false });
-      const wpay = (await q(`SELECT returned_sessions, notes FROM payments WHERE patient_id=$1 AND amount<0`, [W.id]))[0];
-      const wstate = await refundStore.physioSessionStateTx(db as any, W.id, W.cases.physiotherapy);
-      same("م٤. **الجلساتُ فوق الباقي لا تمنع الاعتماد** (٢٠٠): يُطرح ٨ لا ٩، والملاحظةُ تقول «طُلب ٩»، والعدّادُ ٢ · حضر ٢ · باقي ٠ لا سالب",
-        [wap.status, (wpay?.returned_sessions ?? []).map((x: any) => [x.treatmentType, x.sessionCount]),
-         Boolean(wpay?.notes?.includes(`أُرجع 8 جلسات ${DEV}`) && wpay?.notes?.includes(`طُلب 9 جلسات ${DEV}`)),
-         wstate.state[0]?.bought, wstate.state[0]?.done, wstate.state[0]?.remaining],
-        [200, [[DEV, 8]], true, 2, 2, 0]);
-      const wdone = await http("GET", `/api/patient-refunds/${wr.body?.id}`, S.admin);
-      same("م٤ب. **والاستمارةُ والبطاقةُ بعد الاعتماد تقول ما أُرجع فعلاً** (٨ لا ٩)، والمطلوبُ باقٍ في سطر تدقيق الطلب",
-        [wdone.body?.sessionsLine, (await q(`SELECT new_values FROM audit_log WHERE entity_type='patient_refund_request' AND entity_id=$1 AND action='create'`, [wr.body?.id]))
-          .map((r: any) => (typeof r.new_values === "string" ? JSON.parse(r.new_values) : r.new_values)?.sessionsReturned?.[0]?.sessionCount)[0]],
-        [`8 جلسات ${DEV}`, 9]);
-      same("م٥. **والمنعُ الوحيد باقٍ**: فوق صافي ما دفعه (١٠ آلاف) ⟵ ٤٠٩",
-        (await ask(mgr, { ...wb, amount: 20_000, detail: "فوق المدفوع", sessionsReturned: [] })).status, 409);
+               VALUES ($1,$2,250000,$3,$4,10,$5,'2026-10-10 09:00'::timestamp), ($1,$2,350000,$3,$4,10,$5, now() - interval '5 day')`, [LT.id, BG, LT.cases.physiotherapy, DEV, MARK]);
+      await q(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date)
+               SELECT $1,$2,$3,$4, now() - (g || ' hour')::interval FROM generate_series(1, 18) g`, [LT.id, BG, LT.cases.physiotherapy, DEV]);
+      const lto = await http("GET", `/api/patients/${LT.id}/refund-options`, mgr);
+      same("م١٠. **كلُّ دفعةٍ بسعر يومها**: عشرٌ بـ٢٥ ألفاً ثمّ عشرٌ بـ٣٥، حضر ١٨ ⟵ ٢٥٠ + ٢٨٠ = ٥٣٠ فيجوز ٧٠ ألفاً لا ١٥٠",
+        [lto.body?.cases?.[0]?.physioGuide?.consumedValue, lto.body?.cases?.[0]?.physioGuide?.available], [530_000, 70_000]);
+      const UN = await pkg("زياراتٌ بلا نوع", 0);
+      await q(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date)
+               SELECT $1,$2,$3,NULL, now() - (g || ' hour')::interval FROM generate_series(1, 23) g`, [UN.id, BG, UN.cases.physiotherapy]);
+      const uno = await http("GET", `/api/patients/${UN.id}/refund-options`, mgr);
+      same("م١١. **زياراتٌ بلا نوع** تُقيَّم بالسعر الثابت (٣٥ ألفاً) لا بما دفعه ÷ ما اشتراه مع الهدية ⟵ ٢٣ × ٣٥ فلا شيء",
+        [uno.body?.cases?.[0]?.physioGuide?.consumedValue, uno.body?.cases?.[0]?.physioGuide?.available], [805_000, 0]);
+      const DS = await mkPatient("خصمٌ حقيقيّ", [{ type: "physiotherapy", cost: 300_000 }], BG);
+      await q(`UPDATE patients SET is_physiotherapy = true WHERE id = $1`, [DS.id]);
+      await q(`INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, session_count, notes, date)
+               VALUES ($1,$2,300000,$3,$4,10,$5, now() - interval '3 day')`, [DS.id, BG, DS.cases.physiotherapy, DEV, MARK]);
+      same("م١٢. **خصمٌ حقيقيّ ولم يحضر**: يُرجع ٣٠٠ ألف وعشرَ جلساته كلَّها (قيمتُها بالسعر الثابت ٣٥٠ لا تمنع من يُرجع كلَّ ما بقي)",
+        (await ask(mgr, { patientId: DS.id, caseId: DS.cases.physiotherapy, amount: 300_000, reason: "stopped_treatment", detail: "كلُّها", sessionsReturned: [{ treatmentType: DEV, sessionCount: 10 }] })).status, 201);
+      same("م٦. **والمنعُ فوق صافي ما دفعه باقٍ**",
+        (await ask(mgr, { patientId: O.id, caseId: O.cases.physiotherapy, amount: 600_000, reason: "overpaid", detail: "فوق المدفوع", sessionsReturned: [] })).status, 409);
     }
 
   } finally {

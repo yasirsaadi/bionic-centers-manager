@@ -28,7 +28,7 @@ import {
   REFUND_CASE_LABELS, REFUND_DETAIL_ERROR, REFUND_DETAIL_MAX, REFUND_DETAIL_MIN, REFUND_STATUS_LABELS,
   canRequestRefund, defaultReduceCost, parseReturnedSessions, refundReasonLabel, refundReasonOf, refundVoucherNo, returnedSessionsLine,
   REFUND_COMPANION_MAX, REFUND_NATIONAL_ID_MAX, REFUND_FORM_FIELD_ERROR, optionalFormText,
-  physioRefundGuide, refundOverSessionsValue, sessionsOverRemaining, physioRefundWarnings,
+  physioRefundGuide, refundOverSessionsValue, sessionsOverRemaining, physioRefundErrors,
   type RefundStatus,
 } from "@shared/patient_refunds";
 import * as store from "./store";
@@ -72,7 +72,10 @@ async function present(row: store.RequestRow) {
   const physioNow = pending && row.caseType === "physiotherapy"
     ? await store.physioSessionStateTx(db as any, row.patientId, row.caseId, row.id) : null;
   const sessionsNow = physioNow?.state ?? null;
-  const guide = sessionsNow && netNow != null ? physioRefundGuide(netNow, sessionsNow, physioNow!.freeSessions) : null;
+  //  **البطاقةُ تقرأ ما سيقرؤه الاعتماد** (§4.hs): بلا المعلَّق في طلباتٍ أخرى — كلُّ اعتمادٍ يُنقص الصافيَ فيُفحص الذي بعده عليه.
+  const rowsNow = sessionsNow ? sessionsNow.map((r) => ({ ...r, pending: 0, available: r.remaining })) : null;
+  const guide = rowsNow && netNow != null ? physioRefundGuide(netNow, rowsNow, 0, kase ? Number(kase.cost ?? 0) : null) : null;
+  const blockers = rowsNow && guide ? physioRefundErrors(row.amount, row.sessionsReturned, rowsNow, guide) : [];
   return {
     id: row.id, voucherNo: refundVoucherNo(row.id),
     patientId: row.patientId, patientName: row.patientName ?? "", patientCode: row.patientCode ?? "",
@@ -95,11 +98,12 @@ async function present(row: store.RequestRow) {
     sessionsReturned: row.sessionsReturned ?? null,
     sessionsLine: row.caseType === "physiotherapy" ? returnedSessionsLine(row.sessionsReturned) : null,
     sessionsNow,
-    //  **تنبيهاتُ العلاج الطبيعي** (§4.gj) — حيّةً للمعلَّق: قيمةُ الجلسات الباقية بسعر ما دفعه، وما فوقها، والجلساتُ فوق الباقي.
+    //  **ما يمنع اعتمادَه** (§4.hs) — حيّاً للمعلَّق: ما حضره بعد الطلب يُنقص ما يجوز استرجاعُه، فيُعطَّل «اعتماد» ويقول السبب.
     physioGuide: guide,
     overSessionsValue: guide ? refundOverSessionsValue(row.amount, guide) : 0,
-    sessionsOverRemaining: sessionsNow ? sessionsOverRemaining(row.sessionsReturned, sessionsNow) : [],
-    physioWarnings: sessionsNow && netNow != null ? physioRefundWarnings(row.amount, row.sessionsReturned, sessionsNow, netNow, physioNow!.freeSessions) : [],
+    sessionsOverRemaining: rowsNow ? sessionsOverRemaining(row.sessionsReturned, rowsNow) : [],
+    physioWarnings: blockers,
+    physioBlocked: blockers.length > 0,
   };
 }
 
@@ -214,10 +218,9 @@ export function registerPatientRefundRoutes(app: Express, isAuthenticated: any) 
             + (m.caseType === "physiotherapy" ? ` — يُرجع ${returnedSessionsLine(r.sessionsReturned)}` : "") });
         //  المسؤولُ يسترجع مباشرةً: لا تنبيهَ له بطلبه هو.
         if (!s.isAdmin) {
-          const ps = m.caseType === "physiotherapy" ? await store.physioSessionStateTx(tx, r.patientId, caseId, r.id) : null;
-          const warnings = ps ? physioRefundWarnings(amount, r.sessionsReturned, ps.state, m.net, ps.freeSessions) : [];
+          //  ما يتجاوز الحدَّ رُدّ قبل هذا (§4.hs) — فلا تنبيهَ أحمر يصل المسؤول.
           await notifyRefundPending(tx, {
-            warnings,
+            warnings: [],
             patientId: r.patientId, branchId, caseLabel: REFUND_CASE_LABELS[m.caseType] ?? m.caseType,
             amountText: money(amount), amountWords: amountInArabicWords(amount), netPaidText: money(m.net),
             refundedBeforeText: money(m.refunded), reason: refundReasonLabel(reason),
