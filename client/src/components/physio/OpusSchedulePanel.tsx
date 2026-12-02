@@ -19,7 +19,11 @@ export interface ScheduleCheck {
   /** §4.ia التكملة ٤ — عددُ الزيارات ونطاقُ كلّ مرحلة، ليكتب المعتمِدُ نطاقَ الجهاز بالزيارات. */
   totalSessions?: number | null;
   phases?: { position: number; nameAr: string; sessionFrom: number | null; sessionTo: number | null }[];
+  /** §4.ib — تمارينُ المانع بجرعتها كما هي ونصُّ البطاقة للعلم — يكتب المعتمِدُ جرعةَ الزيارة وتكرارَ البيت منفصلين. */
+  exercises?: { phase: number; exerciseId: number; nameAr: string; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
+    doseText: string | null; visitNote: string | null; home: { timesPerDay: number | null; daysPerWeek: number | null; noteAr: string | null } | null }[];
 }
+type ExDraft = { sets?: string; reps?: string; hold?: string; rest?: string; visitNote?: string; noHome?: boolean; times?: string; days?: string; homeNote?: string };
 const RANGE_CODES = ["device_range_conflict", "device_range_unresolved", "device_range_invalid"];
 
 export const scheduleBlocksApproval = (s: ScheduleCheck | null | undefined): boolean => Boolean(s && s.issues.length > 0);
@@ -34,6 +38,9 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
   const { toast } = useToast();
   const [draft, setDraft] = useState<Record<string, Draft>>({});
   const set = (code: string, patch: Draft) => setDraft((s) => ({ ...s, [code]: { ...s[code], ...patch } }));
+  const [exDraft, setExDraft] = useState<Record<string, ExDraft>>({});
+  const setEx = (key: string, patch: ExDraft) => setExDraft((s) => ({ ...s, [key]: { ...s[key], ...patch } }));
+  const exKey = (x: { phase: number; exerciseId: number }) => `${x.phase}:${x.exerciseId}`;
   const fix = useMutation({
     mutationFn: () => opusPost<{ blocking: { code: string }[] }>(`/api/physio/plans/${planId}/opus-proposal/constraint-fix`, {
       agentJobId, proposalHash,
@@ -49,8 +56,16 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
         if (d.reassessAr !== undefined && d.reassessAr.trim()) o.reassessAr = d.reassessAr;
         return o;
       }).filter((o) => Object.keys(o).length > 1),
+      //  §4.ib — القرارُ المنظّم كاملاً لكلّ تمرينٍ لُمس: الأرقامُ (فارغٌ = رقمُ البطاقة) وملاحظةُ الزيارة، والبيتُ أو «لا بيت».
+      exerciseDose: (check.exercises ?? []).filter((x) => exDraft[exKey(x)]).map((x) => {
+        const d = exDraft[exKey(x)];
+        const num = (v: string | undefined, cur: number | null) => (v === undefined ? cur : intOrNull(v));
+        return { phase: x.phase, exerciseId: x.exerciseId, sets: num(d.sets, x.sets), reps: num(d.reps, x.reps), holdSeconds: num(d.hold, x.holdSeconds),
+          restSeconds: num(d.rest, x.restSeconds), visitNote: d.visitNote ?? x.visitNote ?? null,
+          home: d.noHome ? null : { timesPerDay: num(d.times, x.home?.timesPerDay ?? null), daysPerWeek: num(d.days, x.home?.daysPerWeek ?? null), noteAr: d.homeNote ?? x.home?.noteAr ?? null } };
+      }),
     }),
-    onSuccess: () => { setDraft({}); onChanged(); toast({ title: "حُفظ تصحيحُ الجدول وأُعيد الفحص" }); },
+    onSuccess: () => { setDraft({}); setExDraft({}); onChanged(); toast({ title: "حُفظ تصحيحُ الجدول وأُعيد الفحص" }); },
     onError: (e: any) => { onChanged(); toast({ title: "لم يُحفظ التصحيح", description: e.message, variant: "destructive" }); },
   });
   if (!check.issues.length) return null;
@@ -58,16 +73,19 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
   const general: string[] = [];
   for (const i of check.issues) {
     const code = /^device:(.+)$/.exec(i.target ?? "")?.[1];
-    if (code) byDevice.set(code, [...(byDevice.get(code) ?? []), i.code]); else general.push(i.reasonAr);
+    if (code) byDevice.set(code, [...(byDevice.get(code) ?? []), i.code]);
+    //  §4.ib — مانعُ جرعة التمرين يُصحَّح في محرّره أدناه، لا بدقائق كلّ جهاز.
+    else if (!/^exercise:/.test(i.target ?? "")) general.push(i.reasonAr);
   }
   //  زيارةٌ أطولُ من الجلسة: الدقائقُ لكلّ جهاز؛ وإلّا الأجهزةُ المعنيّة وحدها.
   const minutesFor = general.length > 0;
   const shown = check.devices.filter((d) => byDevice.has(d.deviceCode) || minutesFor);
-  const dirty = Object.values(draft).some((d) => Object.keys(d).length > 0);
+  const dirty = Object.values(draft).some((d) => Object.keys(d).length > 0) || Object.values(exDraft).some((d) => Object.keys(d).length > 0);
+  const exercises = check.exercises ?? [];
 
   return (
     <section className="rounded-md border-2 border-red-400 bg-red-50/60 p-2.5 space-y-2.5 min-w-0" data-testid="opus-schedule">
-      <h3 className="m-0 text-sm font-bold text-red-950 flex items-center gap-1.5"><CalendarClock className="w-4 h-4" /> جدول الأجهزة — يمنع الاعتمادَ حتى يُصحَّح</h3>
+      <h3 className="m-0 text-sm font-bold text-red-950 flex items-center gap-1.5"><CalendarClock className="w-4 h-4" /> جدول الأجهزة وجرعة التمارين — يمنع الاعتمادَ حتى يُصحَّح</h3>
       <ul className="m-0 ps-4 text-sm text-red-950 space-y-0.5" data-testid="opus-schedule-issues">
         {check.issues.map((i, k) => <li key={k}>{i.reasonAr}</li>)}
       </ul>
@@ -137,6 +155,48 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
                       value={dr.reassessAr ?? d.reassessAr ?? ""} onChange={(e) => set(d.deviceCode, { reassessAr: e.target.value })} />
                   </label>
                 )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {exercises.map((x) => {
+        const k = exKey(x); const d = exDraft[k] ?? {};
+        const noHome = d.noHome ?? false;
+        const field = (label: string, key: keyof ExDraft, cur: number | null, id: string) => (
+          <label className="text-xs text-slate-700 space-y-0.5">
+            <span>{label}</span>
+            <Input inputMode="numeric" className="h-8 text-sm" data-testid={`opus-dose-${id}-${k}`} value={(d[key] as string | undefined) ?? (cur == null ? "" : String(cur))}
+              onChange={(e) => setEx(k, { [key]: e.target.value } as ExDraft)} />
+          </label>
+        );
+        return (
+          <div key={k} className="rounded border border-red-300 bg-white p-2 space-y-1.5 min-w-0" data-testid={`opus-dose-exercise-${k}`}>
+            <div className="text-sm font-semibold text-red-900">{x.nameAr} — المرحلة {x.phase}</div>
+            {check.issues.filter((i) => i.target === `exercise:${x.phase}:${x.exerciseId}`).map((i, n) => (
+              <div key={n} className="text-xs text-red-800" data-testid={`opus-dose-reason-${k}`}>{i.reasonAr}</div>
+            ))}
+            {x.doseText && <div className="text-xs text-slate-600" dir="auto">نصُّ الجرعة الآن: «{x.doseText}»</div>}
+            <div className="text-xs font-semibold text-slate-800">جرعةُ الزيارة في المركز</div>
+            <div className="grid gap-1.5 grid-cols-2 sm:grid-cols-4">
+              {field("المجموعات", "sets", x.sets, "sets")}{field("التكرار", "reps", x.reps, "reps")}{field("الثبات (ث)", "hold", x.holdSeconds, "hold")}{field("الراحة (ث)", "rest", x.restSeconds, "rest")}
+            </div>
+            <label className="text-xs text-slate-700 space-y-0.5 block">
+              <span>ملاحظةُ الزيارة (بلا «يومياً» ولا «في البيت»)</span>
+              <Input className="h-8 text-sm" data-testid={`opus-dose-visit-note-${k}`} value={d.visitNote ?? x.visitNote ?? ""} onChange={(e) => setEx(k, { visitNote: e.target.value })} />
+            </label>
+            <div className="text-xs font-semibold text-slate-800">تكرارُه في البيت</div>
+            <label className="flex items-center gap-2 text-sm cursor-pointer">
+              <Checkbox checked={noHome} data-testid={`opus-dose-no-home-${k}`} onCheckedChange={(v) => setEx(k, { noHome: Boolean(v) })} />
+              لا بيتَ لهذا التمرين
+            </label>
+            {!noHome && (
+              <div className="grid gap-1.5 grid-cols-2 sm:grid-cols-3">
+                {field("مرّات في اليوم", "times", x.home?.timesPerDay ?? null, "times")}{field("أيّام في الأسبوع", "days", x.home?.daysPerWeek ?? null, "days")}
+                <label className="text-xs text-slate-700 space-y-0.5 col-span-2 sm:col-span-1">
+                  <span>ملاحظةُ البيت</span>
+                  <Input className="h-8 text-sm" data-testid={`opus-dose-home-note-${k}`} value={d.homeNote ?? x.home?.noteAr ?? ""} onChange={(e) => setEx(k, { homeNote: e.target.value })} />
+                </label>
               </div>
             )}
           </div>

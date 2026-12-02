@@ -47,11 +47,13 @@ export const MODEL_OPUS = "claude-opus-5-5";
  */
 export async function streamOpusMessage(
   body: Anthropic.MessageCreateParamsNonStreaming,
-  opts: { signal: AbortSignal },
+  opts: { signal: AbortSignal; onFirstToken?: () => void },
 ): Promise<Anthropic.Message> {
   const client = getClient();
   if (!client) throw new AiUnavailableError("ANTHROPIC_API_KEY is not configured");
   const stream = client.messages.stream(body, { signal: opts.signal, timeout: 60 * 60_000, maxRetries: 0 });
+  //  §4.ib — زمنُ أوّل حدثٍ من البثّ للقياس وحده؛ لا يُقرأ محتواه.
+  if (opts.onFirstToken) { const f = opts.onFirstToken; let fired = false; stream.on("streamEvent", () => { if (!fired) { fired = true; f(); } }); }
   return await stream.finalMessage();
 }
 

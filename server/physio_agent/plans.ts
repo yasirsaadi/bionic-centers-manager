@@ -3,6 +3,7 @@
 //    ثمّ البوّاباتُ الحتمية مرّةً أخيرة (`final`) — وما تغيّر ⟵ تُلغى الوظيفةُ ولا صفَّ خطّة. والخطّةُ «بانتظار الاعتماد»، **كاتبُها الفاحص**.
 //  • الاعتمادُ للمعتمِد من «الخطّة المقترحة» وحدها (`fromProposal`)، وبإقرارٍ بكلّ ملاحظةٍ كبيرة لم تُحلّ، ولا على خطّةٍ قدُمت أو لمريضٍ له خطّةٌ قائمة؛
 //    و«خارج المكتبة» يصير معها **بروتوكولاً مسوّدة** من نصوصه العامّة (لا من مبرّراته لهذا المريض) وبطاقاتٍ مسوّدة.
+import { structuredRow } from "@shared/physio_exercise_dose";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { logAudit } from "../accounting/ledger";
@@ -211,8 +212,11 @@ async function writeBuiltPhases(tx: any, planId: number, plan: GatedPlan, cardId
       const id = x.exerciseId ?? (x.proposedKey && cardIds ? cardIds.get(x.proposedKey) ?? null : null);
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      await tx.execute(sql`INSERT INTO physio_plan_phase_exercises (phase_id, exercise_id, position, sets, reps, hold_seconds, rest_seconds, dose_note, dose_note_en, note, note_en)
-        VALUES (${r.id}, ${id}, ${j}, ${x.sets}, ${x.reps}, ${x.holdSeconds}, ${x.restSeconds}, ${x.doseNote}, ${x.doseNoteEn}, ${x.note}, ${x.noteEn})`);
+      const sd = structuredRow(x);
+      await tx.execute(sql`INSERT INTO physio_plan_phase_exercises (phase_id, exercise_id, position, sets, reps, hold_seconds, rest_seconds, dose_note, dose_note_en, note, note_en,
+          dose_structured, visit_note, home_times_per_day, home_days_per_week, home_note)
+        VALUES (${r.id}, ${id}, ${j}, ${x.sets}, ${x.reps}, ${x.holdSeconds}, ${x.restSeconds}, ${x.doseNote}, ${x.doseNoteEn}, ${x.note}, ${x.noteEn},
+          ${sd.structured}, ${sd.visitNote}, ${sd.timesPerDay}, ${sd.daysPerWeek}, ${sd.homeNote})`);
     }
   }
 }

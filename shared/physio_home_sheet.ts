@@ -28,8 +28,9 @@ export function homeSheetDefaultPhase(
 }
 
 /** **تمارينُ الورقة افتراضاً**: ما يصلح للبيت من تمارين المرحلة، بترتيبها فيها. */
-export function homeSheetDefaultExercises(exercises: readonly { exerciseId: number; exercise: { homeSuitable: boolean } }[]): number[] {
-  return exercises.filter((e) => e.exercise.homeSuitable).map((e) => e.exerciseId);
+export function homeSheetDefaultExercises(exercises: readonly { exerciseId: number; exercise: { homeSuitable: boolean }; doseStructured?: boolean; home?: unknown }[]): number[] {
+  //  §4.ib — القرارُ المنظّم يحكم: تكرارُ بيتٍ مكتوب ⟵ في الورقة، و«لا بيت» ⟵ خارجها (والمعالجُ يضيف ما شاء كما كان).
+  return exercises.filter((e) => (e.doseStructured ? Boolean(e.home) : e.exercise.homeSuitable)).map((e) => e.exerciseId);
 }
 
 /** **فحصُ ما يُرسَل**: تمارينُ من المرحلة نفسِها، بلا تكرار، وواحدٌ على الأقلّ. */

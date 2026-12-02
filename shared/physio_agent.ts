@@ -2,6 +2,7 @@
 // حالاتُ الوظيفة ومراحلُها بالعربية، وأشكالُ ما يرسله النموذجُ (مخطّطاتُ الأدوات) ومحلّلاتُها التي **تعيد التحقّق من كلّ شيء** —
 // فالمخطّطُ على السلك بلا حدودٍ رقمية (`STRICT_TOOLS` = false)، والحدودُ هنا وفي البوّابات (`physio_agent_gates.ts`).
 // ومَن يرى خطّةَ Opus المنتظرة (`planAccessFor`): المعتمِدُ كاملةً، وغيرُه سطراً واحداً «خطّة Opus بانتظار الاعتماد».
+import { parseExerciseDose, type ExerciseDoseInput } from "./physio_exercise_dose";
 import { digitText } from "./digits";
 import { arabicPluralCategory, type CountForms } from "./staff_greeting";
 import { canApproveProtocols, type ProtocolSessionLike, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
@@ -428,6 +429,8 @@ export interface SubmittedPlan {
   phaseNotes: { phase: number; noteAr: string; noteEn: string | null }[];
   phases: SubmittedPhase[];
   devices: SubmittedDevice[];
+  /** §4.ib — **قرارُ جرعة كلّ تمرين** (المركزُ والبيتُ منفصلان) بالمرحلة ورقم التمرين — للمكتبة وخارجها. */
+  exerciseDoses: ExerciseDoseInput[];
   removedDevices: { deviceCode: string; reasonAr: string; reasonEn: string | null }[];
   exerciseChanges: ExerciseChange[];
   proposedCards: ProposedCard[];
@@ -562,6 +565,8 @@ export function parseSubmittedPlan(input: unknown, amend: AmendLock | null = nul
     phaseNotes: arr(o.phase_notes).map((raw) => { const n = obj(raw); return { phase: intOrNull(n.phase) ?? 0, noteAr: str(n.note_ar, D), noteEn: strOrNull(n.note_en, D) }; })
       .filter((n) => n.phase > 0 && n.noteAr),
     phases, devices,
+    //  مدخلٌ لا يُقرأ يُعاد إلى الكاتب بسببه (لا يُسقَط صامتاً ولا يُخمَّن).
+    exerciseDoses: arr(o.exercise_doses).slice(0, 200).flatMap((raw, i) => { const r = parseExerciseDose(raw); if (!r.ok) errors.push(`exercise_doses[${i}]: ${r.errorAr}`); return r.ok ? [r.dose] : []; }),
     removedDevices: arr(o.removed_devices).map((raw) => { const r = obj(raw); return { deviceCode: str(r.device_code, 40), reasonAr: str(r.reason_ar, D), reasonEn: strOrNull(r.reason_en, D) }; })
       .filter((r) => r.deviceCode),
     exerciseChanges: arr(o.exercise_changes).map((raw) => { const c = obj(raw); return { phase: intOrNull(c.phase) ?? 0, fromExerciseId: intOrNull(c.from_exercise_id),
@@ -701,6 +706,8 @@ export const SUBMIT_PLAN_SCHEMA: Js = O({
     reason_ar: S(), reason_en: S(), continues_after_block: nul(B()), reassess_ar: nul(S()),
     visits_from: nul(I()), visits_to: nul(I()) })),
   removed_devices: A(O({ device_code: S(), reason_ar: S(), reason_en: nul(S()) })),
+  exercise_doses: A(O({ phase: I(), exercise_id: I(), sets: nul(I()), reps: nul(I()), hold_seconds: nul(I()), rest_seconds: nul(I()), visit_note_ar: nul(S()),
+    home: nul(O({ times_per_day: nul(I()), days_per_week: nul(I()), note_ar: nul(S()) })) })),
   exercise_changes: A(O({ phase: I(), from_exercise_id: nul(I()), to_exercise_id: nul(I()), reason_ar: S() })),
   proposed_cards: A(O({ key: S(), name_ar: S(), name_en: S(), kind: S(), region: S(), purpose_en: nul(S()), steps_ar: nul(S()), steps_en: nul(S()),
     stop_if_ar: nul(S()), stop_if_en: nul(S()), sets: nul(I()), reps: nul(I()), hold_seconds: nul(I()), source_url: S() })),

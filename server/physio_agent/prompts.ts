@@ -65,6 +65,11 @@ HARD RULES
    numbers, inclusive; use the phase session_from / session_to when you mean a phase). If reason_ar, reason_en or the rationale say a device
    is for a phase or for some visits ("في المرحلة الأولى", "first 6 visits"), set exactly that range; if they say "every session", leave the
    range empty. The code rejects a plan whose device text and range disagree, or whose text limits the device without saying which visits.
+   EXERCISE DOSE (checked by code): the centre visit dose and the home repetition are separate data. For every exercise whose phase or card
+   dose text mixes a daily/weekly frequency or "at home" into the visit dose (e.g. "مرّتان يومياً", "twice daily", "في البيت"), give an
+   exercise_doses entry {phase, exercise_id, sets, reps, hold_seconds, rest_seconds, visit_note_ar, home}: the numbers are what the therapist
+   does in ONE visit (null = the card's number); visit_note_ar has no frequency or home words; home = {times_per_day, days_per_week, note_ar}
+   or null when the exercise is not done at home. The code blocks approval of an exercise whose dose stays mixed.
 7. Red flags answered "yes" reached you only because an approver accepted them; follow the approver notes.
 8. SPECIAL POPULATIONS: the code removes shockwave, therapeutic ultrasound and laser for EVERY patient under 18 — do not plan around them.
    Children: home program addressed to caregivers; session length = the protocol's minutes for the age; under 2 years use the corrected age

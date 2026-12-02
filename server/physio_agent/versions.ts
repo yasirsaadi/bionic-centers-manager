@@ -5,6 +5,8 @@
 //  • **ترتيبُ الأقفال** (D13): قفلُ المريض الاستشاريّ ⟵ صفُّ الخطّة ⟵ صفُّ الوظيفة — في كلّ معاملةٍ تمسّ خطّةَ Opus ووظيفتَها معاً.
 //  • **يُلتزم ثمّ ٤٠٩** (D14): ما يجب حفظُه مع الردّ ٤٠٩ (اقتراحٌ صُحّح · قدُم) يُكتب ويُعاد نتيجةً `{ ok: false, code }` — لا كتابةَ ثمّ رميٌ في معاملةٍ واحدة.
 //  • الممنوعُ لكلّ ما بعد الاعتماد (D10): مصفوفةُ أحدث معاينةٍ حيّة ∪ ما منعه المعتمِدون في **كلّ** اعتمادٍ حيّ للمريض ∪ ما منعه المعتمِدُ في النسخة النافذة.
+import { applyExerciseDose, EXERCISE_DOSE_CODES, parseExerciseDose, structuredFromRow, structuredRow } from "@shared/physio_exercise_dose";
+import { structuredOf } from "@shared/physio_plan_versions";
 import { createHash } from "crypto";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
@@ -132,7 +134,7 @@ export async function snapshotFromGatedTx(ex: any, gated: GatedPlan, p: { patien
         if (id === null) return [];
         const c = id > 0 ? cards.get(id) ?? null : proposed(id);
         return [{ exerciseId: id, nameAr: c?.nameAr ?? `#${id}`, nameEn: c?.nameEn ?? `#${id}`, sets: x.sets, reps: x.reps, holdSeconds: x.holdSeconds,
-          restSeconds: x.restSeconds, doseNote: x.doseNote, doseNoteEn: x.doseNoteEn, note: x.note, noteEn: x.noteEn, card: c?.card ?? null }];
+          restSeconds: x.restSeconds, doseNote: x.doseNote, doseNoteEn: x.doseNoteEn, note: x.note, noteEn: x.noteEn, card: c?.card ?? null, ...structuredOf(x) }];
       }) })),
     exerciseChanges: gated.exerciseChanges.map((c) => ({ kind: c.fromExerciseId !== null && c.toExerciseId !== null ? "substitute" : c.fromExerciseId !== null ? "remove" : "add",
       phase: c.phase, fromId: c.fromExerciseId, toId: c.toExerciseId, reasonAr: c.reasonAr, by: "opus" as const })),
@@ -174,7 +176,7 @@ export async function snapshotFromLiveRowsTx(ex: any, plan: Record<string, any>,
       exercises: links.filter((l) => Number(l.phase_id) === Number(ph.id)).map((l) => { const c = cards.get(Number(l.exercise_id));
         return { exerciseId: Number(l.exercise_id), nameAr: c?.nameAr ?? `#${l.exercise_id}`, nameEn: c?.nameEn ?? `#${l.exercise_id}`, sets: l.sets ?? null, reps: l.reps ?? null,
           holdSeconds: l.hold_seconds ?? null, restSeconds: l.rest_seconds ?? null, doseNote: l.dose_note ?? null, doseNoteEn: l.dose_note_en ?? null, note: l.note ?? null,
-          noteEn: l.note_en ?? null, card: c?.card ?? null }; }) })),
+          noteEn: l.note_en ?? null, card: c?.card ?? null, ...structuredFromRow(l) }; }) })),
     exerciseChanges: (gated?.exerciseChanges ?? []).map((c) => ({ kind: c.fromExerciseId !== null && c.toExerciseId !== null ? "substitute" : c.fromExerciseId !== null ? "remove" : "add",
       phase: c.phase, fromId: c.fromExerciseId, toId: c.toExerciseId, reasonAr: c.reasonAr, by: "opus" as const })),
     phaseNotes: gated?.phaseNotes ?? [],
@@ -193,7 +195,8 @@ function materialView(s: PlanSnapshot) {
   const c = composePlanColumns(s);
   return { c: { goals: c.goals, exercises: c.exercises, precautions: c.precautions, notes: c.notes, total: c.totalSessions, spw: c.sessionsPerWeek, min: c.sessionMinutes },
     d: s.devices.map((d) => [d.deviceCode, d.use, d.minutes, d.everyDays, d.times, d.visitsFrom ?? null, d.visitsTo ?? null, d.btl ? { m: d.btl.modelId, p: d.btl.program, f: d.btl.fallback.map((f) => [f.key, f.value]) } : null]),
-    p: s.phases.map((p) => [p.position, p.sessionFrom, p.sessionTo, p.exercises.filter((x) => x.exerciseId > 0).map((x) => [x.exerciseId, x.sets, x.reps, x.holdSeconds, x.restSeconds])]),
+    p: s.phases.map((p) => [p.position, p.sessionFrom, p.sessionTo, p.exercises.filter((x) => x.exerciseId > 0).map((x) => [x.exerciseId, x.sets, x.reps, x.holdSeconds, x.restSeconds,
+      ...(x.doseStructured ? [x.visitNote ?? null, x.home ? [x.home.timesPerDay, x.home.daysPerWeek, x.home.noteAr] : null] : [])])]),
     m: s.measuresOwn ? s.measures.map((m) => [m.code, m.min, m.max]) : [] };
 }
 
@@ -220,8 +223,11 @@ export async function writeChildRowsTx(tx: any, planId: number, s: PlanSnapshot)
     for (const [j, x] of Array.from(ph.exercises.entries())) {
       if (x.exerciseId <= 0 || seen.has(x.exerciseId)) continue;
       seen.add(x.exerciseId);
-      await tx.execute(sql`INSERT INTO physio_plan_phase_exercises (phase_id, exercise_id, position, sets, reps, hold_seconds, rest_seconds, dose_note, dose_note_en, note, note_en, adapted_ar)
-        VALUES (${r.id}, ${x.exerciseId}, ${j}, ${x.sets}, ${x.reps}, ${x.holdSeconds}, ${x.restSeconds}, ${x.doseNote}, ${x.doseNoteEn}, ${x.note}, ${x.noteEn}, ${x.adaptedAr ?? null})`);
+      const sd = structuredRow(x);
+      await tx.execute(sql`INSERT INTO physio_plan_phase_exercises (phase_id, exercise_id, position, sets, reps, hold_seconds, rest_seconds, dose_note, dose_note_en, note, note_en, adapted_ar,
+          dose_structured, visit_note, home_times_per_day, home_days_per_week, home_note)
+        VALUES (${r.id}, ${x.exerciseId}, ${j}, ${x.sets}, ${x.reps}, ${x.holdSeconds}, ${x.restSeconds}, ${x.doseNote}, ${x.doseNoteEn}, ${x.note}, ${x.noteEn}, ${x.adaptedAr ?? null},
+          ${sd.structured}, ${sd.visitNote}, ${sd.timesPerDay}, ${sd.daysPerWeek}, ${sd.homeNote})`);
     }
   }
   await tx.execute(sql`DELETE FROM physio_plan_measures WHERE plan_id = ${planId}`);
@@ -539,7 +545,8 @@ export async function proposalConstraintCheck(planId: number) {
 /** مراجعةُ Codex على #867: **موانعُ الجدول والجهاز المساعد قبل الاعتماد** بالبوّابات نفسِها التي يطبّقها الاعتماد — ومعها ما يكتبه المعتمِدُ
  *  لتصحيحها في «جدول الأجهزة» (الدقائقُ والعددُ و«يُكمَل بعد الزيارات» للموجات والسببُ والشرطُ أو الإزالة). */
 export const SCHEDULE_FIX_CODES = new Set(["periodic_exceeds_block", "session_minutes_exceeded", "periodic_interval_below_protocol", "periodic_times_above_protocol",
-  "adjunct_reason_missing", "adjunct_reassess_missing", "device_range_invalid", "device_range_conflict", "device_range_unresolved"]);
+  "adjunct_reason_missing", "adjunct_reassess_missing", "device_range_invalid", "device_range_conflict", "device_range_unresolved",
+  ...Array.from(EXERCISE_DOSE_CODES)]);
 function proposalScheduleCheck(res: EditGateResult) {
   const issues = res.blocking.filter((b) => SCHEDULE_FIX_CODES.has(b.code)).map((b) => ({ code: b.code, target: b.target, reasonAr: b.reasonAr }));
   return {
@@ -548,6 +555,11 @@ function proposalScheduleCheck(res: EditGateResult) {
       minutes: d.minutes ?? null, everyDays: d.everyDays ?? null, times: d.times ?? null, afterBlock: d.afterBlock === true,
       reasonAr: d.reasonAr || null, reassessAr: d.reassessAr ?? null, visitsFrom: d.visitsFrom ?? null, visitsTo: d.visitsTo ?? null })),
     totalSessions: res.snapshot.totalSessions ?? null,
+    //  §4.ib — تمارينُ المانع بجرعتها كما هي (نصُّ البطاقة للعلم) ليكتب المعتمِدُ القرارَ المنظّم.
+    exercises: res.snapshot.phases.flatMap((p) => p.exercises.filter((x) => issues.some((i) => i.target === `exercise:${p.position}:${x.exerciseId}`)).map((x) => ({
+      phase: p.position, exerciseId: x.exerciseId, nameAr: x.nameAr, sets: x.sets ?? x.card?.dose?.sets ?? null, reps: x.reps ?? x.card?.dose?.reps ?? null,
+      holdSeconds: x.holdSeconds ?? x.card?.dose?.holdSeconds ?? null, restSeconds: x.restSeconds ?? x.card?.dose?.restSeconds ?? null,
+      doseText: x.doseNote ?? x.card?.dose?.doseNote ?? null, visitNote: x.visitNote ?? null, home: x.home ?? null }))),
     phases: res.snapshot.phases.map((p) => ({ position: p.position, nameAr: p.nameAr, sessionFrom: p.sessionFrom, sessionTo: p.sessionTo })),
   };
 }
@@ -585,8 +597,10 @@ export async function correctProposalConstraints(planId: number, body: any, acto
     const phaseTextsIn = Array.isArray(body?.phaseTexts) ? body.phaseTexts.slice(0, 20) : [];
     //  §4.ia — **تصحيحُ الجدول**: دقائقُ الجهاز، وعددُ مرّاته الفرديّ، و«يُكمَل بعد الزيارات» — والبوّاباتُ تحكم ما يُقبل منها (التباعدُ من البروتوكول).
     const schedIn = Array.isArray(body?.deviceSchedule) ? body.deviceSchedule.slice(0, 40) : [];
+    //  §4.ib — **قرارُ جرعة التمرين** (الزيارةُ والبيتُ منفصلان) يكتبه المعتمِدُ لتمرينٍ في المرحلة.
+    const doseIn = Array.isArray(body?.exerciseDose) ? body.exerciseDose.slice(0, 100) : [];
     //  تصحيحٌ فارغ لا يُقبل — وإلّا رفع علامةَ «صُحِّح» بلا تصحيح.
-    if (!removes.length && !adapts.length && !removeDevices.length && !reviewTargets.length && !hasHome && !phaseTextsIn.length && !schedIn.length) {
+    if (!removes.length && !adapts.length && !removeDevices.length && !reviewTargets.length && !hasHome && !phaseTextsIn.length && !schedIn.length && !doseIn.length) {
       return refused(400, "correction_empty", "لا تصحيحَ في الطلب — أزل بنداً أو عدّله أو راجِعه");
     }
     if (removes.length > 100 || adapts.length > 100) return refused(400, "correction_invalid", "التصحيحُ أطولُ من المسموح");
@@ -658,6 +672,13 @@ export async function correctProposalConstraints(planId: number, body: any, acto
         (d as any)[k] = t;
       }
     }
+    for (const raw of doseIn) {
+      const r = parseExerciseDose(raw);
+      if (!r.ok) return refused(400, "correction_invalid", r.errorAr);
+      const x = c.phases.find((p) => p.position === r.dose.phase)?.exercises.find((e) => e.exerciseId === r.dose.exerciseId);
+      if (!x) return refused(400, "correction_invalid", "تمرينٌ ليس في هذه المرحلة — أعد تحميل الخطّة");
+      applyExerciseDose(x, r.dose);
+    }
     for (const pt of phaseTextsIn) {
       const ph = c.phases.find((p) => p.position === Number(pt?.phase));
       if (!ph) return refused(400, "correction_invalid", "مرحلةٌ ليست في الخطّة");
@@ -679,12 +700,12 @@ export async function correctProposalConstraints(planId: number, body: any, acto
     const touchedConstraints = removes.length > 0 || adapts.length > 0 || removeDevices.length > 0 || reviewTargets.length > 0 || hasHome || phaseTextsIn.length > 0;
     const stamp = { at, byName: actor.name, byUserId: actor.userId };
     const next = { ...result, final: { ...result.final, regated: { snapshot: res.snapshot, gateLog: res.log, at, gated },
-      ...(touchedConstraints ? { constraintFix: stamp } : {}), ...(schedIn.length ? { scheduleFix: stamp } : {}) } };
+      ...(touchedConstraints ? { constraintFix: stamp } : {}), ...(schedIn.length || doseIn.length ? { scheduleFix: stamp } : {}) } };
     await tx.execute(sql`UPDATE physio_agent_jobs SET result = ${JSON.stringify(next)}::jsonb, updated_at = now() WHERE id = ${job.id}`);
     const v = constraintVerdict(res.snapshot, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map());
     await logAudit({ entityType: "physio_plan", entityId: planId, action: "proposal_constraint_fix", userId: actor.userId, userName: actor.name, branchId: plan.branch_id,
       newValues: { jobId: Number(job.id), removed: removes.map(key), removedDevices: removeDevices, adapted: adapts.map(key), reviewed: reviewTargets, remaining: v.findings.map((f) => `${f.kind}:${f.target}`),
-        ...(schedIn.length ? { deviceSchedule: schedIn } : {}) },
+        ...(schedIn.length ? { deviceSchedule: schedIn } : {}), ...(doseIn.length ? { exerciseDose: doseIn } : {}) },
       notes: "صحّح المعتمِدُ اقتراحَ Bionic AI لقيود المعاينة قبل الاعتماد — والاقتراحُ الأصليّ محفوظ", ipAddress: actor.ip ?? null, userAgent: actor.userAgent ?? null, tx });
     return { ok: true as const, proposalHash: proposalHashOf(Number(job.id), next), blocking: res.blocking, findings: v.findings };
   });

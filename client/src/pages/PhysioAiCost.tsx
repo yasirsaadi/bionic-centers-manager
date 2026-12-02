@@ -38,7 +38,10 @@ interface CompareItem { jobId: number; kind: string; status: JobStatus; at: stri
 
 interface LatencyGroup { env: "deployed" | "local"; envAr: string; mode: "fast" | "full"; simulated: boolean; modelLabel: string; total: LatencyStats; processing: LatencyStats;
   outcomes: Record<string, number>; exits: Record<string, number>; verdictAr?: string;
-  recent?: { jobId: number; at: string; ms: number | null; outcome: string; code: string | null }[] }
+  recent?: { jobId: number; at: string; ms: number | null; outcome: string; code: string | null }[];
+  breakdown?: { writerModel: LatencyStats; writerFirstToken: LatencyStats; reviewModel: LatencyStats; gates: LatencyStats; server: LatencyStats } | null }
+/** §4.ib — الوسيطُ بالثواني، و«—» دون حدّ العيّنة. */
+const medSec = (s: LatencyStats): string => (s.medianMs == null ? "—" : (s.medianMs / 1000).toFixed(s.medianMs < 10_000 ? 1 : 0));
 interface LatencyReport { targetMs: number; groups: LatencyGroup[]; unlabeled: number; window: number }
 
 /** **زمنُ الخطّة** (§4.hz): لكلّ بيئةٍ ومسارٍ ونموذج سطرٌ مستقلّ — لا يُخلط المنشورُ بالمحلّيّ ولا Opus بالمزيّف، ولا وسيطَ ولا مئينَ دون عيّنته. */
@@ -90,6 +93,12 @@ function LatencyCard() {
                           data-testid={`ai-latency-open-${t.jobId}`} title="اعرض المقترح كاملاً">{body} <span className="font-semibold">· اعرض المقترح</span></a>
                       ) : <span key={t.jobId} className={cls}>{body}</span>;
                     })}
+                  </div>
+                )}
+                {g.breakdown && (
+                  //  §4.ib — وسيطُ أجزاء الزمن للخطط التي حُفظ تفصيلُها (بعد الترحيل 223).
+                  <div className="mt-1 text-[11px] text-slate-700" data-testid={`ai-latency-breakdown-${g.env}-${g.mode}${g.simulated ? "-sim" : ""}`}>
+                    وسيطُ الأجزاء: الكاتب <b dir="ltr">{medSec(g.breakdown.writerModel)}</b> ث (أوّلُ رمز <b dir="ltr">{medSec(g.breakdown.writerFirstToken)}</b> ث) · المراجعةُ والتدقيق <b dir="ltr">{medSec(g.breakdown.reviewModel)}</b> ث · البوّابات <b dir="ltr">{medSec(g.breakdown.gates)}</b> ث · خطواتُ الخادم كلُّها <b dir="ltr">{medSec(g.breakdown.server)}</b> ث
                   </div>
                 )}
                 <div className="text-[11px] font-semibold text-slate-800 mt-1" data-testid={`ai-latency-verdict-${g.env}-${g.mode}${g.simulated ? "-sim" : ""}`}>

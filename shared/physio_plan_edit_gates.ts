@@ -12,6 +12,7 @@ import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_a
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText } from "./physio_agent_gates";
 import { adjunctMetadataIssues, DEVICE_RANGE_TEXT_CODES, planSchedule } from "./physio_plan_schedule";
+import { exerciseDoseIssues } from "./physio_exercise_dose";
 import { canonicalJson, clone, editFromSnapshot, type PlanEdit, type PlanSnapshot, type SnapForbidden } from "./physio_plan_versions";
 import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, type ConstraintCardTexts, type ExamConstraint } from "./physio_constraint_gate";
 
@@ -329,6 +330,9 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   //  ولاعتماد الاقتراح: الجهازُ المساعد بسببٍ خاصٍّ بالمريض وشرطِ إعادة نظر (مراجعةُ Codex على #863) — والتصحيحُ قبل الاعتماد
   //  (`deviceSchedule` بالسبب والشرط، أو إزالةُ الجهاز). لا يُطبَّق على تعديل نسخةٍ معتمَدة قديمة لم يكن فيها الحقلان.
   if (policy === "approval") for (const i of adjunctMetadataIssues(fixed.devices)) always(i.code, i.target, i.reasonAr);
+  //  §4.ib — **جرعةُ الزيارة وتكرارُ البيت قرارٌ منظّم**: نصٌّ يجمعهما بلا قرار، أو ملاحظةُ زيارةٍ فيها تكرار، يمنع اعتمادَ الاقتراح حتى يُكتب القرار.
+  //  ولا يمسّ تعديلَ نسخةٍ معتمَدة قديمة (كانت تُقرأ بالنصّ).
+  if (policy === "approval") for (const i of exerciseDoseIssues(fixed.phases)) always(i.code, i.target, i.reasonAr);
   //  نصُّ المعاملات يتغيّر مع قيمٍ تحذفها البوّابة — والمرشَّحُ الأصليّ في التعديل المباشر يبقى كما كُتب (لا تصحيحَ بصمت).
 
   // ── EG13c — المقاييس ──

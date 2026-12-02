@@ -4,6 +4,7 @@
 // **الخطّةُ تُبنى من البروتوكول نفسِه** (`buildLibraryPlan` — مراحلُه وتمارينُه وإعداداتُ أجهزته)، وما يختاره النموذجُ داخلَ حدوده وحدها
 // (العددُ حتى سقفه بالتمديد المكتوب، والدقائقُ والتواترُ لا فوقه، وأجهزتُه وحدها، والتمارينُ بطاقاتٌ معتمَدة بأرقامها). والبرنامجُ ليس في
 // الكتالوج ⟵ يُحذف، والقيمةُ الاحتياطية خارجَ نطاق الشركة أو بلا مصدرٍ فُتح ⟵ **تُحذف ولا تُقصّ**. وكلُّ حذفٍ أو قصٍّ سطرٌ في السجلّ يراه المعتمِد.
+import { applyExerciseDose, type StructuredDoseFields } from "./physio_exercise_dose";
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr, type BtlModel } from "./btl_devices";
 import { AGE_GROUPS, PROTOCOL_CATEGORIES, TOTAL_SESSIONS_MAX, doseError, normalizeDose, type CentreUse } from "./physio_protocols";
@@ -162,6 +163,7 @@ export const GATE_REASONS: Record<string, string> = {
   starting_phase_clamped: "مرحلةُ البدء خارجَ المراحل",
   exercise_missing: "تمرينٌ غيرُ موجود في المكتبة",
   exercise_archived: "تمرينٌ مؤرشف",
+  exercise_dose_unmatched: "قرارُ جرعةٍ لتمرينٍ ليس في هذه المرحلة — تُجوهل",
   exercise_dose_clamped: "جرعةُ التمرين خارجَ الحدّ",
   exercise_not_in_protocol: "تبديلٌ لا يطابق مرحلةَ البروتوكول",
   exercise_draft_substitute: "البديلُ بطاقةٌ غيرُ معتمَدة",
@@ -206,7 +208,7 @@ export interface BuiltDevice {
   /** نطاقُ الاستعمال بالزيارات (التجربة ٣١) — كما كتبه الكاتب، والجدولُ يفحصه ولا يصحّحه. */
   visitsFrom?: number | null; visitsTo?: number | null;
 }
-export interface BuiltPhaseExercise {
+export interface BuiltPhaseExercise extends StructuredDoseFields {
   exerciseId: number | null; proposedKey: string | null; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
   doseNote: string | null; doseNoteEn: string | null; note: string | null; noteEn: string | null;
 }
@@ -507,6 +509,14 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
       }
       seenM.add(m.code); plan.measures.push(m);
     }
+  }
+  //  G12d — §4.ib **قرارُ جرعة كلّ تمرين** (المركزُ والبيتُ منفصلان): يُطبَّق على تمرين المرحلة بعينه، ونصُّ الجرعة القديم يُمحى؛
+  //  وقرارٌ لتمرينٍ ليس في المرحلة يُسجَّل ويُتجاهل (لا يُنسب إلى غيره).
+  for (const d of s.exerciseDoses ?? []) {
+    const ph = plan.phases.find((p) => p.position === d.phase);
+    const x = ph?.exercises.find((e) => e.exerciseId === d.exerciseId);
+    if (!x) { add({ code: "exercise_dose_unmatched", kind: "removed", target: `exercise:${d.phase}:${d.exerciseId}`, reasonAr: GATE_REASONS.exercise_dose_unmatched, before: d }); continue; }
+    applyExerciseDose(x, d);
   }
   //  G12c — جرعةُ التمرين بحدود قيود القاعدة.
   for (const ph of plan.phases) for (const x of ph.exercises) {

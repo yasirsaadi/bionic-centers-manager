@@ -4,6 +4,7 @@
 // وما يصلح للبيت منها (`homeSheetDefaultPhase` · `homeSheetDefaultExercises`) — بصورها وجرعتها وخطواتها وما يُنتبه له ومتى يتوقّف، تحت
 // ترويسة الفرع وشعاره (`intakeHeader`). والمعالجُ يغيّر المرحلةَ ويضيف أو يحذف تمريناً قبل الطباعة. **و«إرسال عبر تلغرام» يرسل الصفحاتِ
 // المعروضة نفسَها ملفَّ PDF** (`elementsToPdf`) — فما يصل المريضَ هو ما يُطبع حرفاً. والتقطيعُ على صفحات A4 مرقّمة كبقيّة الأوراق (`packRowsIntoPages`).
+import { homeDoseAr } from "@shared/physio_exercise_dose";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ListChecks, Loader2, Printer, Send } from "lucide-react";
@@ -204,7 +205,11 @@ export default function PhysioHomeSheetPrint() {
   //  تبدأ بوضعية البداية، و«توقّف إذا» بالأحمر، وصفُّ أيّام الأسبوع يعلّمه المريض — بلا «انتبه» ولا «الأدوات» (تفاصيلُ المعالج لا المريض).
   const card = (l: PhaseExercise, no: number) => {
     const e = l.exercise as any;
-    const dose = doseLine(mergeDose(e, l), Boolean(e.perSide), "ar");
+    //  §4.ib — القرارُ المنظّم: جرعةُ المرّة أرقاماً ثمّ تكرارُ البيت (لا نصُّ البطاقة ولا ملاحظةُ الزيارة).
+    const lx = l as any;
+    const dose = lx.doseStructured
+      ? [doseLine(mergeDose({ ...e, doseNote: null, doseNoteEn: null }, { ...l, doseNote: null, doseNoteEn: null } as any), Boolean(e.perSide), "ar"), lx.home ? homeDoseAr(lx.home) : null].filter(Boolean).join(" — ")
+      : doseLine(mergeDose(e, l), Boolean(e.perSide), "ar");
     const imgs = (e.images ?? []).filter((i: any) => i.url).slice(0, 2);
     //  واقعةُ ٣٢٩٠ — التعليماتُ المعدَّلة لقيدٍ في المعاينة تحلّ محلَّ وضعية البطاقة وخطواتها.
     const adapted = typeof (l as any).adaptedAr === "string" && (l as any).adaptedAr.trim() ? String((l as any).adaptedAr) : null;

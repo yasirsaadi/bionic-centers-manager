@@ -7,7 +7,11 @@ import { findAuthoredLeaks, type IdentifierSet } from "@shared/physio_agent_priv
 import { JOB_ERROR_TEXTS } from "@shared/physio_agent";
 
 export type AgentRole = "writer" | "reviewer" | "auditor";
-export interface AgentModelCall { role: AgentRole; body: Anthropic.MessageCreateParamsNonStreaming; signal: AbortSignal }
+export interface AgentModelCall {
+  role: AgentRole; body: Anthropic.MessageCreateParamsNonStreaming; signal: AbortSignal;
+  /** §4.ib — أوّلُ حدثٍ من البثّ (زمنُ أوّل رمز). اختياريّ: النموذجُ المزيّف يناديه إن أراد قياسه. */
+  onFirstToken?: () => void;
+}
 export type AgentModel = (call: AgentModelCall) => Promise<Anthropic.Message>;
 
 let testModel: AgentModel | null = null;
@@ -51,5 +55,5 @@ export function authoredTextOf(body: Anthropic.MessageCreateParamsNonStreaming):
 export async function callModel(call: AgentModelCall, ids: IdentifierSet): Promise<Anthropic.Message> {
   const leaks = findAuthoredLeaks(authoredTextOf(call.body), ids);
   if (leaks.length) throw new AgentFatal("identifier_leak", undefined, leaks.join(","));
-  return testModel ? testModel(call) : streamOpusMessage(call.body, { signal: call.signal });
+  return testModel ? testModel(call) : streamOpusMessage(call.body, { signal: call.signal, onFirstToken: call.onFirstToken });
 }

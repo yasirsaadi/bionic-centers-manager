@@ -5,6 +5,7 @@
 // **قراءةٌ وحدها**: لا خطّةَ ولا نسخةَ ولا اعتمادَ ولا تنبيهَ ولا سطرَ تدقيق — وللمسؤول وحده كصفحة «تكلفة Bionic AI». وما لم يُحفظ لا يُخترع:
 //   تجربةٌ بلا اقتراحٍ محفوظ ⟵ ٤٠٩ `eval_no_proposal` بنصّه، ولا تُعاد كتابتُها من الملخّص.
 import { sql } from "drizzle-orm";
+import { summarizeTiming, type TimingSummary } from "@shared/physio_agent_timing";
 import { db } from "../db";
 import { baghdadDayOf } from "@shared/ai_pricing";
 import type { GatedPlan, GateLogEntry } from "@shared/physio_agent_gates";
@@ -33,6 +34,8 @@ export interface EvalTiming {
   totalMs: number | null; queueMs: number | null; processingMs: number | null;
   /** مراحلُ التشغيل بأزمنتها من `stages` — والنموذجُ داخل «الكاتب» وحده في المسار السريع. */
   segments: { stage: string; stageAr: string; ms: number }[];
+  /** §4.ib — تفصيلُ النداءات والخطوات (أرقامٌ وحدها)، أو `null` لتجربةٍ قبل الترحيل 223. */
+  breakdown: TimingSummary | null;
   noteAr: string;
 }
 export interface EvalMeta {
@@ -61,7 +64,7 @@ export interface EvalMeta {
 const num = (v: unknown): number | null => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 
 /** المراحلُ بأزمنتها — من الطلب إلى البدء طابورٌ، ثمّ كلُّ مرحلةٍ حتى التي تليها، والأخيرةُ حتى النهاية. */
-export function evalTiming(j: { createdAt: Date | string; startedAt: Date | string | null; finishedAt: Date | string | null; stages: { stage: string; at: string }[] }): EvalTiming {
+export function evalTiming(j: { createdAt: Date | string; startedAt: Date | string | null; finishedAt: Date | string | null; stages: { stage: string; at: string }[]; timing?: unknown }): EvalTiming {
   const t = (v: Date | string | null) => (v == null ? null : new Date(v).getTime());
   const c = t(j.createdAt), s = t(j.startedAt), f = t(j.finishedAt);
   const segs: EvalTiming["segments"] = [];
@@ -75,7 +78,10 @@ export function evalTiming(j: { createdAt: Date | string; startedAt: Date | stri
   return {
     totalMs: c != null && f != null ? f - c : null, queueMs: c != null && s != null ? s - c : null, processingMs: s != null && f != null ? f - s : null,
     segments: segs,
-    noteAr: "الانتظارُ من الطلب حتى أخذه العامل، ثمّ مراحلُ التشغيل بوقت بدء كلٍّ منها — زمنُ النموذج داخل «الكاتب» مع قراءة أدواته؛ ولا وقتَ محفوظاً لكلّ جولةٍ وحدها.",
+    breakdown: summarizeTiming(j.timing),
+    noteAr: summarizeTiming(j.timing)
+      ? "الانتظارُ من الطلب حتى أخذه العامل، ثمّ مراحلُ التشغيل بوقت بدء كلٍّ منها، ثمّ التفصيل: زمنُ نداءات النموذج لكلّ دور (وأوّلُ رمزٍ فيها) وزمنُ خطوات الخادم."
+      : "الانتظارُ من الطلب حتى أخذه العامل، ثمّ مراحلُ التشغيل بوقت بدء كلٍّ منها — لم يُحفظ تفصيلُ النداءات لهذه التجربة (قبل الترحيل 223).",
   };
 }
 
@@ -178,7 +184,7 @@ export async function evalPlanView(jobId: number, ex: any = db): Promise<PlanVie
       "الخطّةُ كما خرجت من البوّابات (المراحلُ والتمارينُ والجرعاتُ والأجهزةُ والنصوص) محفوظةٌ مع التجربة نفسِها.",
       sd ? "الجرعةُ كما قدّمها النموذج قبل البوّابات محفوظة، ومعها سببُه إن كتبه." : "الجرعةُ كما قدّمها النموذج قبل البوّابات غيرُ محفوظة لهذه التجربة.",
       "سببُ كلّ جهاز كما كتبه النموذج، وسجلُّ البوّابات، وجولاتُ النموذج بأدواتها، وأوقاتُ بدء المراحل.",
-      "لا يُحفظ زمنُ كلّ جولةٍ للنموذج وحدها، ولا ما بين الأدوات — فزمنُ «الكاتب» جولتاه معاً.",
+      "زمنُ كلّ نداءٍ للنموذج وأوّلُ رمزٍ فيه وزمنُ خطوات الخادم (السياقُ والبوّاباتُ والأدواتُ والحفظ) أرقاماً وحدها — للتجارب بعد الترحيل 223، ولا نصَّ سريريّاً فيها.",
       "بطاقاتُ التمارين وإعداداتُ البروتوكول تُقرأ كما هي الآن — إن عُدّلت بعد التجربة ظهر نصُّها الجديد.",
     ],
   };

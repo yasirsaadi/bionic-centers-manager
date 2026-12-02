@@ -3,6 +3,7 @@
 // بلا وسم يُعدّ وحده «غير موسوم» ولا يدخل رقماً. والوسيطُ والمئينُ ٩٥ لا يُذكران تحت حدّ عيّنتهما (`latencyStats`).
 import { sql } from "drizzle-orm";
 import { db } from "../db";
+import { summarizeTiming } from "@shared/physio_agent_timing";
 import { FAST_PATH_TARGET_MS, RUN_ENV_AR, latencyStats, latencyVerdictAr, type LatencyStats, type RunEnv } from "@shared/physio_fast_path";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
@@ -15,6 +16,8 @@ export interface LatencyGroup {
   /** من بدء التشغيل حتى النهاية — بلا انتظار الطابور. */ processing: LatencyStats;
   outcomes: Record<string, number>; exits: Record<string, number>;
   /** الحكمُ الإحصائيّ على هدف الدقيقة — منفصلٌ عن زمن كلّ تجربة. */ verdictAr: string;
+  /** §4.ib — وسيطُ أجزاء الزمن للخطط المكتملة التي حُفظ تفصيلُها: نداءاتُ الكاتب وأوّلُ رمزٍ فيها والمراجعُ والمدقّقُ وخطواتُ الخادم. */
+  breakdown: { writerModel: LatencyStats; writerFirstToken: LatencyStats; reviewModel: LatencyStats; gates: LatencyStats; server: LatencyStats } | null;
   /** آخرُ عشر تجارب بزمن كلٍّ منها (الأحدثُ أوّلاً) — `ms` للخطّة المكتملة وحدها. */
   recent: { jobId: number; at: string; ms: number | null; outcome: string; code: string | null }[];
 }
@@ -24,7 +27,7 @@ const WINDOW = 2000;
 export async function latencyReport(ex: any = db): Promise<LatencyReport> {
   const r = rows(await ex.execute(sql`
     SELECT id, fast_path, status, error_code, created_at, started_at, finished_at,
-           result->>'runEnv' AS env, result->>'simulated' AS simulated, result->'eval'->>'outcome' AS outcome, result->>'model' AS model
+           result->>'runEnv' AS env, result->>'simulated' AS simulated, result->'eval'->>'outcome' AS outcome, result->>'model' AS model, timing
       FROM physio_agent_jobs WHERE kind = 'eval' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT ${WINDOW}`));
   //  الإصداراتُ بترتيب أوّل ظهورها (الأقدمُ أوّلاً) — رقمٌ ثابتٌ ما بقي الإصدارُ الأقدم في النافذة.
   //  و**التجربةُ بلا نموذجٍ مسجَّل** (قبل #859) فئةٌ مستقلّة: مع إصدارٍ واحدٍ مسجَّل تُسمّى الفئتان — كانتا سطرين بلا تسمية (مراجعةُ Codex على #859).
@@ -32,7 +35,8 @@ export async function latencyReport(ex: any = db): Promise<LatencyReport> {
   const models = Array.from(new Set(labeled.slice().reverse().map((x) => String(x.model ?? "")))).filter(Boolean);
   const hasUnrecorded = labeled.some((x) => !x.model);
   const modelLabel = (m: string) => (models.length + (hasUnrecorded ? 1 : 0) <= 1 ? "" : m ? `الإصدار ${models.indexOf(m) + 1}` : "إصدارٌ غير مسجَّل");
-  const map = new Map<string, { env: RunEnv; mode: "fast" | "full"; simulated: boolean; modelLabel: string; recent: LatencyGroup["recent"]; total: number[]; processing: number[]; outcomes: Record<string, number>; exits: Record<string, number> }>();
+  type Parts = { writerModel: number[]; writerFirstToken: number[]; reviewModel: number[]; gates: number[]; server: number[] };
+  const map = new Map<string, { env: RunEnv; mode: "fast" | "full"; simulated: boolean; modelLabel: string; recent: LatencyGroup["recent"]; total: number[]; processing: number[]; parts: Parts; outcomes: Record<string, number>; exits: Record<string, number> }>();
   let unlabeled = 0;
   for (const x of r) {
     const env = x.env === "deployed" || x.env === "local" ? (x.env as RunEnv) : null;
@@ -41,7 +45,7 @@ export async function latencyReport(ex: any = db): Promise<LatencyReport> {
     const simulated = x.simulated === "true";
     const model = String(x.model ?? "");
     const key = `${env}|${mode}|${simulated}|${model}`;
-    const g = map.get(key) ?? { env, mode, simulated, modelLabel: modelLabel(model), recent: [], total: [], processing: [], outcomes: {}, exits: {} };
+    const g = map.get(key) ?? { env, mode, simulated, modelLabel: modelLabel(model), recent: [], total: [], processing: [], parts: { writerModel: [], writerFirstToken: [], reviewModel: [], gates: [], server: [] }, outcomes: {}, exits: {} };
     map.set(key, g);
     const outcome = String(x.outcome ?? x.status);
     g.outcomes[outcome] = (g.outcomes[outcome] ?? 0) + 1;
@@ -53,12 +57,20 @@ export async function latencyReport(ex: any = db): Promise<LatencyReport> {
     const fin = new Date(x.finished_at).getTime();
     g.total.push(fin - new Date(x.created_at).getTime());
     if (x.started_at) g.processing.push(fin - new Date(x.started_at).getTime());
+    const t = summarizeTiming(x.timing);
+    if (t) {
+      g.parts.writerModel.push(t.model.writer.ms); g.parts.reviewModel.push(t.model.reviewer.ms + t.model.auditor.ms);
+      if (t.model.writer.ttftMs > 0) g.parts.writerFirstToken.push(t.model.writer.ttftMs);
+      g.parts.gates.push(t.steps.gates.ms); g.parts.server.push(t.serverMs);
+    }
   }
   const order = (g: { env: RunEnv; mode: string; simulated: boolean }) => (g.env === "deployed" ? 0 : 2) + (g.simulated ? 4 : 0) + (g.mode === "fast" ? 0 : 1);
   const groups = Array.from(map.values()).sort((a, b) => order(a) - order(b)).map((g) => ({
     env: g.env, envAr: RUN_ENV_AR[g.env], mode: g.mode, simulated: g.simulated, modelLabel: g.modelLabel,
     total: latencyStats(g.total), processing: latencyStats(g.processing), outcomes: g.outcomes, exits: g.exits,
     verdictAr: latencyVerdictAr(latencyStats(g.total)), recent: g.recent,
+    breakdown: g.parts.writerModel.length ? { writerModel: latencyStats(g.parts.writerModel), writerFirstToken: latencyStats(g.parts.writerFirstToken),
+      reviewModel: latencyStats(g.parts.reviewModel), gates: latencyStats(g.parts.gates), server: latencyStats(g.parts.server) } : null,
   }));
   return { targetMs: FAST_PATH_TARGET_MS, groups, unlabeled, window: WINDOW };
 }

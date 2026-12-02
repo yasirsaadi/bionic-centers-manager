@@ -3439,6 +3439,12 @@ export const physioPlanPhaseExercises = pgTable("physio_plan_phase_exercises", {
   note: text("note"), noteEn: text("note_en"),
   //  ترحيل ٢١٩ — تعليماتٌ معدَّلة لقيدٍ في المعاينة تحلّ محلَّ تعليمات البطاقة لهذا المريض (وتُطبع بدلها).
   adaptedAr: text("adapted_ar"),
+  //  ترحيل ٢٢٢ (§4.ib) — جرعةُ الزيارة وتكرارُ البيت قرارٌ منظّم في الخطط الجديدة؛ `false` = يُقرأ بالنصّ كما كان.
+  doseStructured: boolean("dose_structured").notNull().default(false),
+  visitNote: text("visit_note"),
+  homeTimesPerDay: integer("home_times_per_day"),
+  homeDaysPerWeek: integer("home_days_per_week"),
+  homeNote: text("home_note"),
 }, (t) => ({
   uqPlanPhaseExercise: unique("physio_plan_phase_exercises_phase_id_exercise_id_key").on(t.phaseId, t.exerciseId),
   byExercise: index("idx_physio_plan_phase_exercises_exercise").on(t.exerciseId),
@@ -3569,6 +3575,8 @@ export const physioAgentJobs = pgTable("physio_agent_jobs", {
   costByMonth: jsonb("cost_by_month").$type<Record<string, number>>(),
   //  §4.he التكملة ٢ (ترحيل ٢٠٥) — كلفةُ كلّ يومِ بغداد `{"YYYY-MM-DD": usd}`؛ الدورةُ الشهرية مجموعُ أيّامها.
   costByDay: jsonb("cost_by_day").$type<Record<string, number>>(),
+  //  ترحيل ٢٢٣ (§4.ib) — زمنُ مراحل التوليد سطراً سطراً: أرقامٌ ورموزٌ ثابتة وحدها، بلا نصٍّ من المعاينة أو الخطّة.
+  timing: jsonb("timing").$type<Record<string, any>[]>(),
   branchId: integer("branch_id").notNull().references(() => branches.id),
   kind: text("kind").notNull().default("write"),
   trigger: text("trigger").notNull(),
