@@ -1,6 +1,7 @@
 // **تشغيلُ وظيفةٍ واحدة** (§4.ha الفقرة ٣.٥): يقرأ ⟵ يكتب (ويبحث) ⟵ البوّابات ⟵ المراجعُ المستقلّ ⟵ (خارج المكتبة: المدقّقُ المستقلّ) ⟵ يحفظ.
 // الكاتبُ يُصلح جولتين بعد المراجع؛ وبعدها تبقى الملاحظاتُ «لم تُحلّ»: الحرجةُ تُفشل الوظيفة، والكبيرةُ يُقرّ بها المعتمِد، والصغيرةُ للعلم.
 // ونقاطُ استئناف: بعد قبول الكاتب (والمراجع)، وقبل المدقّق، وقبل الحفظ — فإعادةُ النشر لا تُعيد الكاتب إن تجاوزه.
+import { scheduleGateEntries } from "./schedule_gate";
 import { constraintCards, constraintGateEntries, examConstraintsOfRow, verdictOf } from "./constraints";
 import { jobAuthBlocker } from "../physio_ai_access/auth";
 import { sql } from "drizzle-orm";
@@ -194,6 +195,15 @@ export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
           if (!final) { res.blocking.push(...entries); res.log.push(...entries); }
           else res.log.push(...entries.map((e) => ({ ...e, kind: "warning" as const, reasonAr: `يمنع الاعتمادَ حتى يُصحَّح: ${e.reasonAr}` })));
         }
+      }
+    }
+    //  §4.ia — **الجدولُ الفعليّ** (التناوبُ والدوريُّ ويومُ الموجات): زمنُ الزيارة ومدّةُ البرنامج، وسببُ كلّ جهازٍ مساعد وشرطُ إعادة النظر فيه.
+    //  في الجولات يُعاد إلى الكاتب ليصحّحه، وفي الأخيرة يبقى الاقتراحُ للتصحيح ويُكتب في سجلّه — والاعتمادُ يُحجب بالجدول نفسِه (`applyEditGates`).
+    {
+      const entries = scheduleGateEntries(res.plan);
+      if (entries.length) {
+        if (!final) { res.blocking.push(...entries); res.log.push(...entries); }
+        else res.log.push(...entries.map((e) => ({ ...e, kind: "warning" as const, reasonAr: `يمنع الاعتمادَ حتى يُصحَّح: ${e.reasonAr}` })));
       }
     }
     if (rev && rev.previousSnapshot) {

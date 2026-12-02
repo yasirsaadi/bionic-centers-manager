@@ -119,7 +119,10 @@ export async function snapshotFromGatedTx(ex: any, gated: GatedPlan, p: { patien
     forbidden: p.forbidden,
     devices: gated.devices.map((d) => ({ deviceCode: d.deviceCode, nameAr: labels.get(d.deviceCode)?.nameAr ?? d.deviceCode, nameEn: labels.get(d.deviceCode)?.nameEn ?? d.deviceCode,
       use: d.use, minutes: d.minutes, everyDays: d.everyDays, times: d.times, parameters: d.parameters, parametersEn: d.parametersEn, note: d.note, noteEn: d.noteEn,
-      evidence: d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: d.btl, protocolParams: d.protocolParams })),
+      evidence: d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: d.btl, protocolParams: d.protocolParams,
+      //  §4.ia — المرجعيُّ والفرديُّ و«يُكمَل بعد الزيارات» وشرطُ إعادة النظر.
+      ...(d.protocolEveryDays != null ? { protocolEveryDays: d.protocolEveryDays, protocolTimes: d.protocolTimes ?? null } : {}),
+      ...(d.afterBlock != null ? { afterBlock: d.afterBlock } : {}), ...(d.reassessAr ? { reassessAr: d.reassessAr } : {}) })),
     phases: gated.phases.map((ph) => ({ position: ph.position, nameAr: ph.nameAr, nameEn: ph.nameEn, sessionFrom: ph.sessionFrom, sessionTo: ph.sessionTo,
       timeframe: ph.timeframe, timeframeEn: ph.timeframeEn, goals: ph.goals, goalsEn: ph.goalsEn, education: ph.education, educationEn: ph.educationEn,
       progressCriteria: ph.progressCriteria, progressCriteriaEn: ph.progressCriteriaEn, notes: ph.notes, notesEn: ph.notesEn,
@@ -560,8 +563,10 @@ export async function correctProposalConstraints(planId: number, body: any, acto
     const reviewTargets = Array.isArray(body?.reviewTargets) ? body.reviewTargets.map(String).slice(0, 200) : [];
     const hasHome = Boolean(body?.texts && typeof body.texts === "object" && "homeProgramAr" in body.texts);
     const phaseTextsIn = Array.isArray(body?.phaseTexts) ? body.phaseTexts.slice(0, 20) : [];
+    //  §4.ia — **تصحيحُ الجدول**: دقائقُ الجهاز، وعددُ مرّاته الفرديّ، و«يُكمَل بعد الزيارات» — والبوّاباتُ تحكم ما يُقبل منها (التباعدُ من البروتوكول).
+    const schedIn = Array.isArray(body?.deviceSchedule) ? body.deviceSchedule.slice(0, 40) : [];
     //  تصحيحٌ فارغ لا يُقبل — وإلّا رفع علامةَ «صُحِّح» بلا تصحيح.
-    if (!removes.length && !adapts.length && !removeDevices.length && !reviewTargets.length && !hasHome && !phaseTextsIn.length) {
+    if (!removes.length && !adapts.length && !removeDevices.length && !reviewTargets.length && !hasHome && !phaseTextsIn.length && !schedIn.length) {
       return refused(400, "correction_empty", "لا تصحيحَ في الطلب — أزل بنداً أو عدّله أو راجِعه");
     }
     if (removes.length > 100 || adapts.length > 100) return refused(400, "correction_invalid", "التصحيحُ أطولُ من المسموح");
@@ -593,6 +598,17 @@ export async function correctProposalConstraints(planId: number, body: any, acto
       c.devices = c.devices.filter((x) => x.deviceCode !== code);
       c.removed.push({ deviceCode: code, reasonAr: "أزاله المعتمِدُ لقيدٍ في المعاينة", by: "approver", code: "constraint_fix" });
     }
+    for (const sd of schedIn) {
+      const d = c.devices.find((x) => x.deviceCode === String(sd?.deviceCode ?? ""));
+      if (!d) return refused(400, "correction_invalid", "جهازٌ ليس في الخطّة — أعد تحميلها");
+      const int = (v: unknown, lo: number, hi: number) => (Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi ? (v as number) : undefined);
+      if ("minutes" in sd) { const m = int(sd.minutes, 1, 120); if (m === undefined) return refused(400, "correction_invalid", "دقائقُ الجهاز 1–120"); d.minutes = m; }
+      if ("times" in sd) { const t = int(sd.times, 1, 100); if (t === undefined) return refused(400, "correction_invalid", "عددُ المرّات رقمٌ صحيح"); d.times = t; }
+      if ("afterBlock" in sd) {
+        if (sd.afterBlock !== null && typeof sd.afterBlock !== "boolean") return refused(400, "correction_invalid", "«يُكمَل بعد الزيارات» نعم أو لا");
+        if (sd.afterBlock) d.afterBlock = true; else delete d.afterBlock;
+      }
+    }
     for (const pt of phaseTextsIn) {
       const ph = c.phases.find((p) => p.position === Number(pt?.phase));
       if (!ph) return refused(400, "correction_invalid", "مرحلةٌ ليست في الخطّة");
@@ -615,7 +631,8 @@ export async function correctProposalConstraints(planId: number, body: any, acto
     await tx.execute(sql`UPDATE physio_agent_jobs SET result = ${JSON.stringify(next)}::jsonb, updated_at = now() WHERE id = ${job.id}`);
     const v = constraintVerdict(res.snapshot, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map());
     await logAudit({ entityType: "physio_plan", entityId: planId, action: "proposal_constraint_fix", userId: actor.userId, userName: actor.name, branchId: plan.branch_id,
-      newValues: { jobId: Number(job.id), removed: removes.map(key), removedDevices: removeDevices, adapted: adapts.map(key), reviewed: reviewTargets, remaining: v.findings.map((f) => `${f.kind}:${f.target}`) },
+      newValues: { jobId: Number(job.id), removed: removes.map(key), removedDevices: removeDevices, adapted: adapts.map(key), reviewed: reviewTargets, remaining: v.findings.map((f) => `${f.kind}:${f.target}`),
+        ...(schedIn.length ? { deviceSchedule: schedIn } : {}) },
       notes: "صحّح المعتمِدُ اقتراحَ Bionic AI لقيود المعاينة قبل الاعتماد — والاقتراحُ الأصليّ محفوظ", ipAddress: actor.ip ?? null, userAgent: actor.userAgent ?? null, tx });
     return { ok: true as const, proposalHash: proposalHashOf(Number(job.id), next), blocking: res.blocking, findings: v.findings };
   });

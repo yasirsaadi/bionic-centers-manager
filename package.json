@@ -327,6 +327,7 @@
     "test:print-layout": "tsx client/src/lib/print_layout.test.ts",
     "test:physio-clinical-constraints": "tsx server/physio_clinical_constraints.test.ts",
     "test:physio-fast-path": "tsx server/physio_fast_path.test.ts",
+    "test:physio-plan-schedule": "tsx server/physio_plan_schedule.test.ts",
     "test:dashboard-privacy": "tsx client/src/pages/dashboard_privacy_ui.test.ts",
     "test:physio-protocol-seed": "tsx server/physio_protocol_seed.test.ts",
     "test:physio-protocol-english": "tsx server/physio_protocol_english.test.ts",

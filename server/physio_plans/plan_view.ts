@@ -7,7 +7,8 @@ import {
   redFlagsOf, type V2Field,
 } from "@shared/physio_exam_v2";
 import { constraintVerdict } from "@shared/physio_constraint_gate";
-import { buildPlanView, doctorSummary, doseChecks, type PlanView, type SummaryPoint, type DoseCheck } from "@shared/physio_plan_view";
+import { buildExecSheet, buildPlanView, doctorSummary, doseChecks, shortWhole, type ExecSheet, type PlanView, type SummaryPoint, type DoseCheck } from "@shared/physio_plan_view";
+import { EXERCISE_IMAGE_FILES, exerciseImageUrl } from "@shared/physio_exercise_media";
 import type { PlanSnapshot } from "@shared/physio_plan_versions";
 import type { QaRound } from "@shared/physio_agent";
 import { constraintCards, examConstraintsOfRow } from "../physio_agent/constraints";
@@ -27,6 +28,7 @@ const MEASURED_CORE = ["painNow", "painWorstWeek", "irritability", "fac", "walki
 
 export interface PlanViewPayload {
   view: PlanView; summary: SummaryPoint[] | null; doseChecks: DoseCheck[] | null;
+  /** §4.ia — **ورقةُ التنفيذ المختصرة** (الأقسامُ الأربعة) من الجدول الفعليّ — والطباعةُ تعرضها وحدها. */ exec: ExecSheet;
   findings: { target: string; kind: string; itemLabelAr: string }[];
   patient: { id: number; name: string | null; code: string | null }; branchName: string | null;
   exam: { diagnosis: string | null; chiefComplaint: string | null; signedAt: string | null; doctorName: string | null } | null;
@@ -58,6 +60,20 @@ export async function planViewPayload(ex: any, a: {
     startDay: a.startDay, urgentReferral });
   const pt = rows(await ex.execute(sql`SELECT p.name, p.patient_code, b.name AS branch FROM patients p LEFT JOIN branches b ON b.id = ${a.branchId} WHERE p.id = ${a.patientId}`))[0];
   let summary: SummaryPoint[] | null = null, checks: DoseCheck[] | null = null;
+  //  §4.ia — سطرُ التشخيص المختصر للورقة: الحالةُ والجهةُ والمرحلةُ أو العمليةُ كما وثّقها الطبيب، ثمّ نصُّه الحرّ إن قصر.
+  const diagnosisLine = (() => {
+    const core = v2?.core ?? {}, mod = v2?.module ?? {};
+    const condAr = conditionOf(group, mod.condition)?.ar ?? moduleOf(group)?.ar ?? null;
+    const sideF = V2_CORE_FIELDS.find((f) => f.key === "side");
+    const side = sideF && core.side ? valueAr(sideF, core.side) : null;
+    const acuity = examV2Acuity(core, a.startDay);
+    const surg = core.surgery === "yes" ? (V2_SURGERY_TYPES.find((o) => o.code === core.surgeryType)?.ar ?? "عملية") : null;
+    const parts = [condAr, side ? `الجهة: ${side}` : null, surg ? `بعد ${surg}` : acuity?.ar ?? null].filter(Boolean);
+    return parts.length ? parts.join(" — ") : shortWhole(a.exam?.diagnosis) ?? shortWhole(a.exam?.chiefComplaint);
+  })();
+  const exec = buildExecSheet({ snapshot: s, cards, diagnosisLine, findings: verdict.findings,
+    extraBlockers: a.questionsPending ? [`${a.questionsPending} سؤالٌ من Bionic AI ينتظر الجواب`] : [],
+    imageUrl: (key) => { const url = EXERCISE_IMAGE_FILES[key] ? exerciseImageUrl(key) : null; return url ? { key, url, credit: EXERCISE_IMAGE_FILES[key]?.credit ?? null } : null; } });
   if (a.forDoctor) {
     const core = v2?.core ?? {}, mod = v2?.module ?? {};
     const measured: { labelAr: string; value: string }[] = [];
@@ -74,6 +90,8 @@ export async function planViewPayload(ex: any, a: {
     const diagnosisStructured = condAr ? [condAr, acuity && !surgAr ? acuity.ar : null,
       surgAr ? `العملية: ${surgAr}${surgDays == null || surgDays < 0 ? "" : surgDays === 0 ? " (أُجريت اليوم)" : ` (منذ ${surgDays} ${surgDays === 1 ? "يوم" : surgDays <= 10 ? "أيّام" : "يوماً"})`}` : null].filter(Boolean).join(" — ") : null;
     checks = doseChecks(s, { irritability: core.irritability ?? null, painNow: core.painNow ?? null, painWorstWeek: core.painWorstWeek ?? null, fac: core.fac ?? null });
+    //  §4.ia — ما يمنع الاعتمادَ من الجدول الفعليّ يصل خلاصةَ الطبيب بالنصّ نفسِه.
+    checks.unshift(...exec.schedule.issues.map((x) => ({ severity: "warning" as const, textAr: x.kind === "blocking" ? `يمنع الاعتماد: ${x.reasonAr}` : x.reasonAr })));
     summary = doctorSummary({
       diagnosis: a.exam?.diagnosis ?? null, chiefComplaint: a.exam?.chiefComplaint ?? null, diagnosisStructured, measured, protocolTitle, mode: s.mode,
       agentAssumptions: a.assumptions ?? [], missing: Array.from(new Set([...mustAsk, ...unknown])), redFlags: redFlagsOf(assessment),
@@ -81,7 +99,7 @@ export async function planViewPayload(ex: any, a: {
     });
   }
   return {
-    view, summary, doseChecks: checks,
+    view, summary, doseChecks: checks, exec,
     findings: verdict.findings.map((f) => ({ target: f.target, kind: f.kind, itemLabelAr: f.itemLabelAr })),
     patient: { id: a.patientId, name: pt?.name ?? null, code: pt?.patient_code ?? null }, branchName: pt?.branch ?? null,
     exam: a.exam ? { diagnosis: a.exam.diagnosis, chiefComplaint: a.exam.chiefComplaint, signedAt: a.exam.signedAt, doctorName: a.exam.doctorName || null } : null,

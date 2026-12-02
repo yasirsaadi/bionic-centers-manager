@@ -18,6 +18,7 @@ process.env.SESSION_SECRET ||= "physio-constraints-test-secret";
 delete process.env.ANTHROPIC_API_KEY;
 for (const k of ["STAFF_TELEGRAM_BOT_TOKEN", "STAFF_TELEGRAM_BOT_USERNAME", "STAFF_TELEGRAM_WEBHOOK_SECRET"]) delete process.env[k];
 
+import { planSchedule } from "@shared/physio_plan_schedule";
 import express from "express";
 import { createServer } from "http";
 import { randomUUID } from "crypto";
@@ -552,6 +553,97 @@ async function main() {
     same("ط.٤ **الاعتمادُ محجوبٌ بكلّ بندٍ مخالف** — والبرنامجُ المنزليّ منها — **وخلاصةُ الطبيب تذكر القيودَ الثلاثة منفصلة**",
       [ap9.status, ap9.json?.code, (ap9.json?.blocking ?? []).map((b: any) => b.target).includes("texts:home_program"), /انحناء/.test(sum9), /التواء/.test(sum9), /رفع/.test(sum9),
         (await planOfJob(Number((await jobsOf(p9))[0].id))).status], [409, "proposal_gates_blocking", true, true, true, true, "pending"]);
+
+    // ══ ك. الجدولُ الفعليّ (§4.ia — مراجعةُ المالك للتجربتين ٢٨ و٢٩): التناوبُ والدوريُّ وزمنُ الزيارة يمنعان الاعتماد، والمصحَّحُ يُقبل ══════
+    console.log("\n── ك. الجدولُ الفعليّ ──");
+    for (const c of ["shockwaves", "tecar", "megnatik", "exercise"]) {
+      if (devId[c]) await q(`INSERT INTO physio_device_branches (device_id, branch_id, available) VALUES ($1, $2, true) ON CONFLICT (device_id, branch_id) DO UPDATE SET available = true`, [devId[c], B1]);
+    }
+    await q(`INSERT INTO physio_protocol_devices (protocol_id, device_id, evidence, minutes, params, centre_use, every_days, times, display_order) VALUES
+      ($1, $2, 'recommended', 35, '{}'::jsonb, 'core', NULL, NULL, 1), ($1, $3, 'optional', 10, '{"pressure":"أعلى ما يتحمّله المريض"}'::jsonb, 'core', 5, 10, 2),
+      ($1, $4, 'optional', 15, '{}'::jsonb, 'adjunct', NULL, NULL, 3), ($1, $5, 'optional', 15, '{}'::jsonb, 'adjunct', NULL, NULL, 4)`,
+      [P, devId.exercise, devId.shockwaves, devId.tecar, devId.megnatik]);
+    const plain = () => minimalExamV3({ core: { group: "lumbar", side: "axial", diabetes: "no", fasting: "no", surgery: "no" }, module: { condition: "nonspecific" } });
+    const devLine = (code: string, use: string, minutes: number, extra: Record<string, unknown> = {}) => ({ device_code: code, use, minutes, every_days: null, times: null,
+      btl_model_id: code === "shockwaves" ? "rswt-elite" : code === "tecar" ? "tr-elite" : code === "megnatik" ? "sis-elite" : null, program: null, fallback: [], evidence: null,
+      reason_ar: `سببٌ خاصّ بهذا المريض لجهاز ${code}`, reason_en: "patient-specific", reassess_ar: "يُعاد النظر بعد 6 جلسات إن لم ينقص الألم", ...extra });
+    const planK = (devices: unknown[], dose: Record<string, unknown>) => ({ ...plan("امشِ عشرين دقيقة يومياً"), precautions_ar: "تدرّج بالألم", devices,
+      dose: { total_sessions: 18, sessions_per_week: 6, session_minutes: 50, why_en: "visits for this patient", ...dose } });
+    //  «٢٩»: الموجاتُ كلَّ ٥ أيّام × ١٠ في ١٨ × ٦ — لا تتّسع (٤ في الخطّة)، ويومَ الموجات ودورُ المغناطيس ٣٠ + ١٠ + ١٥ = ٥٥ > ٥٠.
+    const K29 = planK([devLine("exercise", "core", 30), devLine("shockwaves", "core", 10, { every_days: 5, times: 10 }), devLine("tecar", "adjunct", 15), devLine("megnatik", "adjunct", 15)], {});
+    const pK = await patient("فاضل جاسم");
+    await sign(pK, "ألم أسفل الظهر المزمن غير النوعي", plain());
+    resetModel();
+    for (let i = 0; i < 3; i++) queues.writer.push(msg([tu("submit_plan", K29)]));
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const jK = (await jobsOf(pK))[0];
+    const roundsK = calls.filter((c) => c.role === "writer").slice(1).map((c) => { const t = JSON.stringify(c.body); return [t.includes("periodic_exceeds_block"), t.includes("session_minutes_exceeded")]; });
+    const plK = await planOfJob(Number(jK.id));
+    same("ك.١ **«٢٩» حرفياً: الكاتبُ يُعاد إليه التعارضان في كلّ جولة** (الموجاتُ لا تتّسع، وزمنُ يوم الموجات ٥٥ > ٥٠)، والاقتراحُ يُحفظ للتصحيح",
+      [roundsK, jK.status, Boolean(plK)], [[[true, true], [true, true]], "succeeded", true]);
+    const apK = await approve(Number(plK.id));
+    same("ك.٢ **الاعتمادُ يُحجب بالتعارضين وحدهما** (٤٠٩ بالرمزين ونصّ «تتّسع لـ٤ مرّات»)",
+      [apK.status, apK.json?.code, (apK.json?.blocking ?? []).map((b: any) => b.code).sort(), /تتّسع لـ4 مرّات/.test(apK.json?.error ?? "")],
+      [409, "proposal_gates_blocking", ["periodic_exceeds_block", "session_minutes_exceeded"], true]);
+    const pvK = (await call("GET", `/api/physio/plans/${plK.id}/plan-view`, S.sup)).json;
+    same("ك.٣ **الورقةُ تقول الحقيقةَ نفسَها**: «لا يبدأ التنفيذ» بالتعارضين، والتيكارُ والمغناطيسُ «أحدهما فقط» بالتناوب، والموجاتُ 4 في الخطّة ويبقى 6 — مرّةً واحدة في عمود العدد لا في التكرار أيضاً",
+      [(pvK.exec?.diagnosis?.blockers ?? []).length >= 2, pvK.exec?.devices?.find((d: any) => d.deviceCode === "tecar")?.alternates?.length,
+        /بالتناوب/.test(pvK.exec?.devices?.find((d: any) => d.deviceCode === "megnatik")?.frequency ?? ""), pvK.exec?.devices?.find((d: any) => d.deviceCode === "shockwaves")?.count, /ويبقى/.test(pvK.exec?.devices?.find((d: any) => d.deviceCode === "shockwaves")?.frequency ?? ""),
+        (pvK.exec?.devices ?? []).some((d: any) => d.deviceCode === "exercise"), pvK.exec?.devices?.find((d: any) => d.deviceCode === "shockwaves")?.intensity],
+      [true, 1, true, "4 في الخطّة — ويبقى 6 لا تتّسع لها", false, false, "أعلى ما يتحمّله المريض"]);
+    //  التصحيحُ: عددٌ فرديّ يتّسع (٤ — والتباعدُ كما هو) ودقائقُ التمرين ٢٥ ⟵ يُقبل.
+    const fxK = await fix(Number(plK.id), { deviceSchedule: [{ deviceCode: "shockwaves", times: 4 }, { deviceCode: "exercise", minutes: 25 }] });
+    let apK2 = await approve(Number(plK.id));
+    if (apK2.json?.code === "proposal_changed") apK2 = await approve(Number(plK.id));
+    const vK = (await q(`SELECT snapshot FROM physio_plan_versions WHERE plan_id = $1 AND version = 1`, [plK.id]))[0]?.snapshot;
+    same("ك.٤ **والمصحَّحُ يُقبل**: بلا مانعٍ بعد التصحيح، والنسخةُ ١ بالعدد الفرديّ ٤ والتباعد ٥ ودقائق التمرين ٢٥",
+      [fxK.status, (fxK.json?.blocking ?? []).length, apK2.status, vK?.devices?.find((d: any) => d.deviceCode === "shockwaves")?.times,
+        vK?.devices?.find((d: any) => d.deviceCode === "shockwaves")?.everyDays, vK?.devices?.find((d: any) => d.deviceCode === "exercise")?.minutes],
+      [200, 0, 200, 4, 5, 25]);
+    //  «٢٨» حرفياً: ١٨ × ٥ والتمرين ٣٥ والتيكارُ والمغناطيسُ مساعدان ⟵ يتناوبان: ٥٠ دقيقة — والورقةُ لا تقول «كلّ جلسة» لكليهما.
+    const K28 = planK([devLine("exercise", "core", 35), devLine("tecar", "adjunct", 15), devLine("megnatik", "adjunct", 15)], { sessions_per_week: 5 });
+    const p28 = await patient("حسن كاظم");
+    await sign(p28, "ألم أسفل الظهر المزمن غير النوعي", plain());
+    resetModel(); queues.writer.push(msg([tu("submit_plan", K28)])); queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const pl28 = await planOfJob(Number((await jobsOf(p28))[0].id));
+    const pv28 = (await call("GET", `/api/physio/plans/${pl28.id}/plan-view`, S.sup)).json;
+    same("ك.٥ **«٢٨» حرفياً: البديلان لا يجتمعان** — زيارتان من ٥٠ دقيقة بالتناوب، بلا مانع، والجهازان «أحدهما فقط» لا «كلّ جلسة»",
+      [(pv28.exec?.schedule?.templates ?? []).map((t: any) => t.minutes), (pv28.exec?.diagnosis?.blockers ?? []).length,
+        (pv28.exec?.devices ?? []).map((d: any) => [d.deviceCode, d.alternates.length > 0, /كلّ جلسة/.test(d.frequency), d.count])],
+      [[50, 50], 0, [["tecar", true, false, "9 زيارات"], ["megnatik", true, false, "9 زيارات"]]]);
+    //  والاثنان «أساسيّ» في كلّ زيارة (البروتوكولُ يسمح بالأساسيّ لهما هنا) ⟵ ٦٥ > ٥٠ مانع.
+    await q(`UPDATE physio_protocol_devices SET centre_use = 'core' WHERE protocol_id = $1 AND device_id IN ($2, $3)`, [P, devId.tecar, devId.megnatik]);
+    const K28b = planK([devLine("exercise", "core", 35), devLine("tecar", "core", 15), devLine("megnatik", "core", 15)], { sessions_per_week: 5 });
+    const p28b = await patient("علي ناصر");
+    await sign(p28b, "ألم أسفل الظهر المزمن غير النوعي", plain());
+    resetModel(); for (let i = 0; i < 3; i++) queues.writer.push(msg([tu("submit_plan", K28b)])); queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const pl28b = await planOfJob(Number((await jobsOf(p28b))[0].id));
+    const ap28b = await approve(Number(pl28b.id));
+    same("ك.٦ **وجمعُ الجهازين في كلّ زيارة يتجاوز الدقائق** ⟵ ٤٠٩ «زمنُ الزيارة ٦٥ دقيقة»",
+      [ap28b.status, (ap28b.json?.blocking ?? []).map((b: any) => b.code), /65 دقيقة/.test(ap28b.json?.error ?? "")], [409, ["session_minutes_exceeded"], true]);
+    await q(`UPDATE physio_protocol_devices SET centre_use = 'adjunct' WHERE protocol_id = $1 AND device_id IN ($2, $3)`, [P, devId.tecar, devId.megnatik]);
+    //  «يُكمَل بعد الزيارات» صراحةً بدل العدد الفرديّ ⟵ يُقبل، والبرنامجُ أطولُ من الزيارات.
+    const sch = planSchedule({ totalSessions: 18, sessionsPerWeek: 6, sessionMinutes: 50, devices: [
+      { deviceCode: "exercise", use: "core", minutes: 25, everyDays: null, times: null },
+      { deviceCode: "shockwaves", use: "core", minutes: 10, everyDays: 5, times: 10, afterBlock: true, protocolEveryDays: 5, protocolTimes: 10 },
+      { deviceCode: "tecar", use: "adjunct", minutes: 15, everyDays: null, times: null }, { deviceCode: "megnatik", use: "adjunct", minutes: 15, everyDays: null, times: null }] });
+    same("ك.٧ **«يُكمَل بعد الزيارات» قرارٌ صريح يُقبل**: ٤ في الخطّة ثمّ ٦ زياراتٍ وحدها، والبرنامجُ نحو ٤٦ يوماً، بلا مانع",
+      [sch.periodic[0].inBlock.length, sch.periodic[0].afterBlock, sch.programDays, sch.issues.filter((i) => i.kind === "blocking").length], [4, 6, 46, 0]);
+    //  عرضُ التجربة (المسؤولُ وحده) يقرأ الجدولَ نفسَه: الأجهزةُ في ورقته كما في «الخطّة كاملة» للاقتراح نفسِه، وغيرُ قابلٍ للتنفيذ.
+    const srcJ = (await q(`SELECT * FROM physio_agent_jobs WHERE id = $1`, [jK.id]))[0];
+    const evalRow = (await q(`INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, kind, trigger, exam_fingerprint, status, finished_at, started_at, result)
+      VALUES ($1, $2, $3, 'eval', 'eval', $4, 'succeeded', now(), now(), $5::jsonb) RETURNING id`,
+      [pK, srcJ.exam_id, srcJ.branch_id, srcJ.exam_fingerprint, JSON.stringify({ eval: { outcome: "plan" }, proposal: { accepted: null, acceptedGated: srcJ.result?.final?.gated } })]))[0];
+    const ev = await call("GET", `/api/physio/opus-jobs/${evalRow.id}/eval-plan-view`, S.admin);
+    const evNo = await call("GET", `/api/physio/opus-jobs/${evalRow.id}/eval-plan-view`, S.sup);
+    same("ك.٨ **مصدرٌ واحد للشاشة والطباعة وملخّص التجربة**: أجهزةُ ورقة التجربة = أجهزةُ «الخطّة كاملة» للاقتراح نفسِه، وتكرارُ الملخّص منه، و«غيرُ قابلٍ للتنفيذ» بالتعارضين، ولغير المسؤول ٤٠٣",
+      [ev.status, JSON.stringify(ev.json?.exec?.devices) === JSON.stringify(pvK.exec?.devices),
+        (ev.json?.evalMeta?.devices ?? []).filter((d: any) => d.code !== "exercise").map((d: any) => d.frequencyAr + "#" + d.countAr).join("|") === (ev.json?.exec?.devices ?? []).map((d: any) => d.frequency + "#" + d.count).join("|"),
+        ev.json?.evalMeta?.executable, (ev.json?.evalMeta?.scheduleIssues ?? []).filter((x: any) => x.kind === "blocking").map((x: any) => x.code).sort(), evNo.status],
+      [200, true, true, false, ["periodic_exceeds_block", "session_minutes_exceeded"], 403]);
 
     console.log(`\n⏱️  مدّةُ سيناريو «أ» (بنموذجٍ مزيّف): ${((Date.now() - t0) / 1000).toFixed(1)} ث — لا تقيس زمنَ النموذج الحقيقيّ`);
   } finally {

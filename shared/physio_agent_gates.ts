@@ -102,7 +102,31 @@ export function examConfirmIssues(c: ExamConfirmInput, plan: { deviceCodes: read
 export type GateKind = "blocking" | "removed" | "clamped" | "info" | "warning";
 export interface GateLogEntry { code: string; kind: GateKind; target: string | null; reasonAr: string; before?: unknown; after?: unknown; at?: string }
 
+/**
+ * §4.ia — **الجرعةُ الفردية للجهاز الدوريّ** (طلبُ المالك بعد التجربة ٢٩): التباعدُ من البروتوكول دائماً — فترةُ التعافي لا تقصر ولا تُخترع —
+ * وعددُ المرّات ما كُتب للمريض إن كان بين ١ وعدد البروتوكول، وإلّا عددُ البروتوكول. والجهازُ غيرُ الدوريّ في البروتوكول لا يصير دوريّاً.
+ */
+export function individualSchedule(d: { everyDays: number | null; times: number | null }, line: { everyDays: number | null; times: number | null }):
+  { everyDays: number | null; times: number | null; entry: Omit<GateLogEntry, "target"> | null } {
+  if (!line.everyDays) {
+    const entry = d.everyDays !== null || d.times !== null
+      ? { code: "schedule_from_protocol", kind: "info" as const, reasonAr: GATE_REASONS.schedule_from_protocol, before: { everyDays: d.everyDays, times: d.times }, after: { everyDays: null, times: null } }
+      : null;
+    return { everyDays: null, times: null, entry };
+  }
+  const own = d.times !== null && Number.isInteger(d.times) && d.times >= 1 && line.times !== null && d.times <= line.times;
+  const times = own ? d.times : line.times;
+  const changed = d.everyDays !== line.everyDays || (d.times !== null && !own);
+  const entry = changed
+    ? { code: "schedule_from_protocol", kind: "info" as const, reasonAr: GATE_REASONS.schedule_from_protocol, before: { everyDays: d.everyDays, times: d.times }, after: { everyDays: line.everyDays, times } }
+    : own && d.times !== line.times
+      ? { code: "individual_times", kind: "info" as const, reasonAr: `${GATE_REASONS.individual_times} (${d.times} من ${line.times})`, before: line.times, after: d.times }
+      : null;
+  return { everyDays: line.everyDays, times, entry };
+}
+
 export const GATE_REASONS: Record<string, string> = {
+  individual_times: "عددُ مرّاتٍ فرديّ للمريض أقلُّ من البروتوكول — والتباعدُ كما هو",
   exam_precaution_added: "احتياطٌ إلزاميّ من المعاينة كُتب في الخطّة",
   gate_closed: "بوّابةُ الوكيل مغلقة",
   unknown_device: "جهازٌ غيرُ موجود في التطبيق",
@@ -176,6 +200,9 @@ export interface BuiltDevice {
   evidence: string | null; reasonAr: string; reasonEn: string; btl: BtlLine | null;
   /** إعداداتُ البروتوكول المكتوبة لهذا الجهاز (تُعرض للمعتمِد بجانب القيم الاحتياطية). */
   protocolParams: Record<string, string>;
+  /** §4.ia — الجرعةُ المرجعية في البروتوكول (التباعدُ والمرّات)؛ و`everyDays`/`times` الجرعةُ الفردية المنفَّذة. */
+  protocolEveryDays?: number | null; protocolTimes?: number | null;
+  afterBlock?: boolean | null; reassessAr?: string | null;
 }
 export interface BuiltPhaseExercise {
   exerciseId: number | null; proposedKey: string | null; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
@@ -545,10 +572,10 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
     //  G6 — الموعدُ الدوريّ.
     let everyDays = d.everyDays; let times = d.times;
     if (line) {
-      if (everyDays !== line.everyDays || times !== line.times) {
-        if (everyDays !== null || times !== null || line.everyDays !== null) add({ code: "schedule_from_protocol", kind: "info", target: `device:${d.deviceCode}`, reasonAr: GATE_REASONS.schedule_from_protocol, before: { everyDays, times }, after: { everyDays: line.everyDays, times: line.times } });
-      }
-      everyDays = line.everyDays; times = line.times;
+      //  §4.ia — **الجرعةُ الفردية داخل المرجعية**: التباعدُ من البروتوكول (فترةُ التعافي لا تُخترع ولا تقصر)، وعددُ المرّات للمريض لا يزيد عليه.
+      const ind = individualSchedule({ everyDays, times }, line);
+      if (ind.entry) add({ ...ind.entry, target: `device:${d.deviceCode}` });
+      everyDays = ind.everyDays; times = ind.times;
     } else {
       const okE = everyDays === null || (everyDays >= 1 && everyDays <= 60);
       const okT = times === null || (times >= 1 && times <= 30 && everyDays !== null);
@@ -563,6 +590,7 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
       parametersEn: [line?.parametersEn, btlLineText(b.btl, "en")].filter(Boolean).join("\n") || null,
       note: [line?.note, d.reasonAr].filter(Boolean).join("\n") || null, noteEn: [line?.noteEn, d.reasonEn].filter(Boolean).join("\n") || null,
       evidence: line ? line.evidence : d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: b.btl, protocolParams: line?.params ?? {},
+      protocolEveryDays: line?.everyDays ?? null, protocolTimes: line?.times ?? null, afterBlock: d.afterBlock ?? null, reassessAr: d.reassessAr ?? null,
     });
     //  G9c — **جهازٌ بلا ما يُضبط**: للموديل قيمٌ رقمية ولا برنامجَ ولا قيمةً احتياطيةً بقيت ولا إعداداتٍ كتبها البروتوكول — المعالجُ لا يجد ما يضعه
     //  في الجهاز. تنبيهٌ للمعتمِد لا منع (أجهزةُ الحرارة والشمع بلا قيمٍ رقمية أصلاً فلا تُنبَّه).
