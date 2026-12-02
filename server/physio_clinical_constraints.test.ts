@@ -169,6 +169,9 @@ async function main() {
   const CBR = await card("BR", "تنفّسٌ بطنيّ", "استلقِ على ظهرك وتنفّس ببطء من البطن.", "whole_body");
   const CTA = await card("TA", "انقباضُ عضلات البطن مستلقياً", "استلقِ والركبتان مثنيّتان، شدّ عضلات البطن بلا انحناء ١٠ ثوانٍ.", "lumbar");
   const CW = await card("W", "تمرينٌ بثقل", "قف واحمل ثقلاً خفيفاً.", "whole_body");
+  //  §4.ia التكملة: جرعةُ البطاقة كما في المكتبة — «مرّتان يومياً» تكرارٌ للبيت، و«يوماً بعد يوم في المركز» للمركز.
+  await q(`UPDATE physio_exercises SET dose_note = 'مرّتان يومياً.', home_suitable = true, hold_seconds = 3 WHERE id = $1`, [CTA]);
+  await q(`UPDATE physio_exercises SET dose_note = 'يوماً بعد يوم في المركز — مرّتان يومياً.', home_suitable = false WHERE id = $1`, [C65]);
   //  البروتوكولُ يأخذ رمزَ «ألم أسفل الظهر المزمن» مؤقّتاً (المجموعةُ القطنيةُ غيرُ النوعية تقبله — كما في `test:physio-agent`).
   await q(`UPDATE physio_protocols SET code = 'lbp-chronic-adult--cons' WHERE code = 'lbp-chronic-adult'`);
   const P = Number((await q(`INSERT INTO physio_protocols (code, title_ar, title_en, category, age_group, status, total_sessions, max_total_sessions, sessions_per_week, session_minutes)
@@ -595,8 +598,8 @@ async function main() {
     same("ك.٣ **الورقةُ تقول الحقيقةَ نفسَها**: «لا يبدأ التنفيذ» بالتعارضين، والتيكارُ والمغناطيسُ «أحدهما فقط» بالتناوب، والموجاتُ 4 في الخطّة ويبقى 6 — مرّةً واحدة في عمود العدد لا في التكرار أيضاً",
       [(pvK.exec?.diagnosis?.blockers ?? []).length >= 2, pvK.exec?.devices?.find((d: any) => d.deviceCode === "tecar")?.alternates?.length,
         /بالتناوب/.test(pvK.exec?.devices?.find((d: any) => d.deviceCode === "megnatik")?.frequency ?? ""), pvK.exec?.devices?.find((d: any) => d.deviceCode === "shockwaves")?.count, /ويبقى/.test(pvK.exec?.devices?.find((d: any) => d.deviceCode === "shockwaves")?.frequency ?? ""),
-        (pvK.exec?.devices ?? []).some((d: any) => d.deviceCode === "exercise"), pvK.exec?.devices?.find((d: any) => d.deviceCode === "shockwaves")?.intensity],
-      [true, 1, true, "4 في الخطّة — ويبقى 6 لا تتّسع لها", false, false, "أعلى ما يتحمّله المريض"]);
+        (pvK.exec?.devices ?? []).some((d: any) => d.deviceCode === "exercise"), /أعلى ما يتحمّله المريض/.test(pvK.exec?.devices?.find((d: any) => d.deviceCode === "shockwaves")?.intensity ?? "") && !/[a-z]{3,}:/i.test(pvK.exec?.devices?.find((d: any) => d.deviceCode === "shockwaves")?.intensity ?? "")],
+      [true, 1, true, "4 في الخطّة — ويبقى 6 لا تتّسع لها", false, false, true]);
     //  التصحيحُ: عددٌ فرديّ يتّسع (٤ — والتباعدُ كما هو) ودقائقُ التمرين ٢٥ ⟵ يُقبل.
     const fxK = await fix(Number(plK.id), { deviceSchedule: [{ deviceCode: "shockwaves", times: 4 }, { deviceCode: "exercise", minutes: 25 }] });
     let apK2 = await approve(Number(plK.id));
@@ -618,6 +621,15 @@ async function main() {
       [(pv28.exec?.schedule?.templates ?? []).map((t: any) => t.minutes), (pv28.exec?.diagnosis?.blockers ?? []).length,
         (pv28.exec?.devices ?? []).map((d: any) => [d.deviceCode, d.alternates.length > 0, /كلّ جلسة/.test(d.frequency), d.count])],
       [[50, 50], 0, [["tecar", true, false, "9 زيارات"], ["megnatik", true, false, "9 زيارات"]]]);
+    //  تحقّقُ المالك على النسخة المنشورة: جرعةُ المركز بلا تكرارٍ يوميّ، والتكرارُ للبيت، والمرحلتان المتطابقتان صفٌّ واحد.
+    const ex28 = (pv28.exec?.exercises ?? []) as any[];
+    const ctaC = ex28.filter((r) => r.group === "center" && r.nameAr === "انقباضُ عضلات البطن مستلقياً");
+    const ctaH = ex28.find((r) => r.group === "home" && r.nameAr === "انقباضُ عضلات البطن مستلقياً");
+    const c65 = ex28.find((r) => r.group === "center" && r.nameAr === "رفع مقدّمة القدم جالساً");
+    same("ك.٩ **جرعةُ الزيارة لا تحمل «يومياً»** — «انقباضُ البطن» في المركز صفٌّ واحد للمرحلتين (الجلسات 1–18 بعد إعادة توزيع المراحل على 18) بجرعة الزيارة، و«مرّتان يومياً» في صفّ البيت؛ و«يوماً بعد يوم في المركز» تبقى للمركز، و«مرّتان يومياً» لتمرينٍ لا يصلح للبيت «يحتاج تحديداً»",
+      [ctaC.length, ctaC[0]?.phases, /^المراحل 1، 2 · الجلسات 1–18 · في كلّ زيارة$/.test(ctaC[0]?.when ?? ""), /يومي/.test(ctaC[0]?.dose ?? ""), ctaC[0]?.targets?.length, ctaH?.when, /يومي/.test(ctaH?.dose ?? ""),
+        /يوماً بعد يوم في المركز/.test(c65?.dose ?? ""), (c65?.needs ?? []).some((n: string) => /مرّتان يومياً/.test(n) && /يحتاج تحديداً/.test(n)), pv28.exec?.homeProgram],
+      [1, [1, 2], true, false, 2, "في البيت — مرّتان يومياً", false, true, true, "امشِ عشرين دقيقة يومياً"]);
     //  والاثنان «أساسيّ» في كلّ زيارة (البروتوكولُ يسمح بالأساسيّ لهما هنا) ⟵ ٦٥ > ٥٠ مانع.
     await q(`UPDATE physio_protocol_devices SET centre_use = 'core' WHERE protocol_id = $1 AND device_id IN ($2, $3)`, [P, devId.tecar, devId.megnatik]);
     const K28b = planK([devLine("exercise", "core", 35), devLine("tecar", "core", 15), devLine("megnatik", "core", 15)], { sessions_per_week: 5 });

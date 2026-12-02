@@ -2,6 +2,7 @@
 // ويومُ الموجات، والجرعةُ الفردية داخل المرجعية (`individualSchedule`)، والنصُّ الواحد للتكرار.
 import { deviceCountAr, deviceFrequencyAr, planSchedule } from "@shared/physio_plan_schedule";
 import { individualSchedule } from "@shared/physio_agent_gates";
+import { intensityOf, splitDose } from "@shared/physio_plan_view";
 
 let failures = 0;
 function same(name: string, got: unknown, want: unknown) {
@@ -47,6 +48,36 @@ same("ص.٨ب العددُ مرّةً واحدة: التكرارُ بلا «وي
   [false, "4 في الخطّة — ويبقى 6 لا تتّسع لها", "10 مرّات (4 في الخطّة + 6 بعدها)", "9 زيارات"]);
 same("ص.٩ دقائقُ مجهولة ⟵ تنبيهٌ لا مانع", planSchedule({ totalSessions: 6, sessionsPerWeek: 3, sessionMinutes: 50, devices: [d("exercise", "core", null)] }).issues.map((i) => [i.code, i.kind]),
   [["device_minutes_unknown", "warning"]]);
+
+// ══ ش. الورقةُ المختصرة — تحقّقُ المالك على النسخة المنشورة (٢٠٢٦-١٢-٠٢) ══
+const dev = (deviceCode: string, protocolParams: Record<string, string>, btl: unknown = null) => ({ deviceCode, nameAr: deviceCode, use: "adjunct", minutes: 15,
+  everyDays: null, times: null, protocolParams, btl } as any);
+const items = (r: ReturnType<typeof intensityOf>) => r.items.map((x) => `${x.labelAr}: ${x.value}${x.unit ? ` ${x.unit}` : ""}`);
+same("ش.١ **التيكار بأسماء قيمه ووحداتها**: «النمط: CAP → RES» و«القدرة: 20–40 %» — والدقائقُ (10–15) خارجَ الشدّة، والاتّجاهُ معزول",
+  [items(intensityOf(dev("tecar", { mode: "CAP → RES", powerPct: "20–40", durationMin: "10–15" }))), intensityOf(dev("tecar", { mode: "CAP → RES", powerPct: "20–40" })).text?.includes("\u2066CAP → RES\u2069"),
+    intensityOf(dev("tecar", { mode: "CAP → RES", powerPct: "20–40", durationMin: "10–15" })).needs],
+  [["النمط: CAP → RES", "القدرة: 20–40 %"], true, []]);
+same("ش.٢ **المغناطيس**: «التردّد: 10–50 Hz» و«الشدّة المغناطيسية: 2–10 mT» بلا الدقائق (15–20)",
+  items(intensityOf(dev("megnatik", { durationMin: "15–20", frequencyHz: "10–50", intensityMt: "2–10" }))), ["التردّد: 10–50 Hz", "الشدّة المغناطيسية: 2–10 mT"]);
+const swBtl = { modelId: "rswt-elite", program: null, fallback: [{ key: "shocks", value: 2500, unit: "shocks" }], flags: [] };
+const swNone = intensityOf(dev("shockwaves", {}, swBtl));
+same("ش.٣ **الموجات بـ«عدد النبضات» وحده ⟵ ما يلزم ولم يُكتب «تحتاج ضبطاً قبل التنفيذ»** (الشدّةُ والتردّد) — لا رقمَ يُفترض",
+  [swNone.items.map((x) => x.labelAr), swNone.needs.map((n) => n.replace("تحتاج ضبطاً قبل التنفيذ: ", "")), swNone.missing],
+  [["عدد النبضات"], ["الشدّة (بالبار للشعاعيّ أو بالمللي جول/مم² للمركّز)", "التردّد"], true]);
+const swKnee = intensityOf(dev("shockwaves", { mode: "شعاعي أو مركّز", energyMj: "0.35", impulses: "2500", sessions: "الشعاعي 10 · المركّز 6", frequencyHz: "أعلى تردّد يسمح به الجهاز عند الشدّة المختارة", pressureBar: "أعلى ما يتحمّله المريض (الشعاعي)" }, swBtl));
+same("ش.٤ **وبإعدادات المشرف المعتمدة**: طريقةُ ضبط الشدّة منصوصةٌ فتُعرض («أعلى ما يتحمّله المريض» بلا وحدةٍ مفترضة، و0.35 mJ/mm²)، وعددُ الجلسات خارجها، وقيمةُ الموديل تحلّ محلَّ نظيرتها لا تتكرّر",
+  [items(swKnee), swKnee.needs, swKnee.items.find((x) => x.labelAr === "عدد النبضات")?.ltr, swKnee.items.find((x) => x.labelAr === "كثافة الطاقة")?.ltr], [["النمط: شعاعي أو مركّز", "الضغط: أعلى ما يتحمّله المريض (الشعاعي)", "كثافة الطاقة: 0.35 mJ/mm²", "عدد النبضات: 2500 نبضة", "التردّد: أعلى تردّد يسمح به الجهاز عند الشدّة المختارة"], [], false, true]);
+const pelvic = splitDose({ sets: null, reps: null, holdSeconds: null, restSeconds: null, doseNote: null }, { sets: 2, reps: 10, holdSeconds: 3, restSeconds: null, perSide: false, doseNote: "مرّتان يومياً." });
+const quad = splitDose({ sets: null, reps: null, holdSeconds: null, restSeconds: null, doseNote: null }, { sets: 2, reps: 10, holdSeconds: 5, restSeconds: 5, perSide: true, doseNote: "مرّتان أو ثلاثٌ يومياً." });
+same("ش.٥ **«إمالة الحوض» و«شدّ الفخذ»: جرعةُ الزيارة بلا «يومياً»**، والتكرارُ اليوميّ منفصلٌ للبيت",
+  [pelvic.units, pelvic.frequency, quad.units, quad.frequency],
+  ["2 مجموعات × 10 تكرار · ثبات 3 ثانية", ["مرّتان يومياً"], "2 مجموعات × 10 تكرار لكلّ جانب · ثبات 5 ثانية · راحة 5 ثانية", ["مرّتان أو ثلاثٌ يومياً"]]);
+const sts = splitDose({ sets: null, reps: null, holdSeconds: null, restSeconds: null, doseNote: null }, { sets: 3, reps: 10, holdSeconds: null, restSeconds: 60, doseNote: "يوماً بعد يوم في البيت، وفي كلّ جلسة." });
+const dl = splitDose({ sets: null, reps: null, holdSeconds: null, restSeconds: null, doseNote: "يوماً بعد يوم في المركز — لا يومين متتاليين؛ وفي البيت مرّتين أو ثلاثاً في الأسبوع." }, null);
+const bike = splitDose({ sets: null, reps: null, holdSeconds: null, restSeconds: null, doseNote: null }, { sets: null, reps: null, holdSeconds: null, restSeconds: null, doseNote: "١٠ دقائق إحماءً في كلّ جلسة، ويزيد حتى ٢٠–٣٠ دقيقة." });
+same("ش.٦ **الجملةُ بمكانها**: «في كلّ جلسة» للمركز و«في البيت» للبيت، و«يوماً بعد يوم في المركز» تبقى للمركز، والعشريُّ لا يقطع",
+  [sts.center, sts.home, dl.center, dl.home, dl.frequency, bike.center, bike.units, splitDose({ sets: null, reps: null, holdSeconds: null, restSeconds: null, doseNote: "ثقل 2.5 كغم" }, null).units],
+  [["في كلّ جلسة"], ["يوماً بعد يوم في البيت"], ["يوماً بعد يوم في المركز"], ["في البيت مرّتين أو ثلاثاً في الأسبوع"], ["لا يومين متتاليين"], ["١٠ دقائق إحماءً في كلّ جلسة"], "يزيد حتى ٢٠–٣٠ دقيقة", "ثقل 2.5 كغم"]);
 
 console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);
 process.exit(failures ? 1 : 0);
