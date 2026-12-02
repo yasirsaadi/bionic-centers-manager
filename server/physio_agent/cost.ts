@@ -282,7 +282,7 @@ export async function costReport(month?: string, ex: any = db) {
   if (month === undefined) month = current;
   const b = cycleBounds(month, day);
   if (!b) return null;
-  const list = (await cycleJobs(b, ex, sql`j.id, j.created_at, j.kind, j.trigger, j.status, j.error_code, j.exam_id, j.draft_id, j.base_job_id, j.cost_usd,
+  const list = (await cycleJobs(b, ex, sql`j.id, j.created_at, j.kind, j.trigger, j.status, j.error_code, j.exam_id, j.draft_id, j.base_job_id, j.cost_usd, j.fast_path, j.finished_at,
       j.cost_usage, j.cost_by_day, j.result, j.checkpoint,
       (SELECT p.patient_code FROM patients p WHERE p.id = j.patient_id) AS patient_code`)).sort((x, y) => Number(y.r.id) - Number(x.r.id));
   let total = 0;
@@ -306,7 +306,10 @@ export async function costReport(month?: string, ex: any = db) {
     const t = totalUsage(c.usage);
     return { jobId: Number(r.id), at: r.created_at, kind: r.kind, trigger: r.trigger, status: r.status, errorCode: r.error_code ?? null,
       patientCode: r.patient_code ?? null, examId: r.exam_id == null ? null : Number(r.exam_id), draftId: r.draft_id == null ? null : Number(r.draft_id),
-      baseJobId: r.base_job_id == null ? null : Number(r.base_job_id), usd: Math.round(monthUsd * 10000) / 10000, jobUsd: Math.round(c.usd * 10000) / 10000, estimated: c.estimated,
+      baseJobId: r.base_job_id == null ? null : Number(r.base_job_id),
+      //  §4.hz — المسارُ السريع وزمنُ الوظيفة من طلبها إلى نهايتها (ما ينتظره الطبيب).
+      fastPath: r.fast_path === true, durationMs: r.finished_at ? new Date(r.finished_at).getTime() - new Date(r.created_at).getTime() : null,
+      usd: Math.round(monthUsd * 10000) / 10000, jobUsd: Math.round(c.usd * 10000) / 10000, estimated: c.estimated,
       tokens: { in: t.in, out: t.out, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite5m + t.cacheWrite1h }, web: { searches: t.webSearches, fetches: t.webFetches },
       turns: t.turns, byRole: c.usage,
       //  ما انتهت إليه (لا حالتُها في الطابور: التجربةُ تنتهي `succeeded` أيّاً كانت نتيجتُها) — والجاريةُ `null`.

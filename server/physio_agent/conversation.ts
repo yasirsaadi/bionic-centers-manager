@@ -134,7 +134,7 @@ export function requestBody(role: AgentRole, messages: Anthropic.MessageParam[],
     model: MODEL_OPUS,
     max_tokens: role === "writer" ? 128000 : 64000 * (truncRetry ? 2 : 1),
     thinking: { type: "adaptive", display: "omitted" },
-    output_config: { effort: EFFORT[role] },
+    output_config: { effort: mode === "fast" && role === "writer" ? FAST_WRITER_EFFORT : EFFORT[role] },
     cache_control: { type: "ephemeral" },
     system: [{ type: "text", text: SYSTEM[role], cache_control: { type: "ephemeral", ttl: "1h" } }],
     tools: TOOLS_BY_MODE[mode][role],
@@ -144,6 +144,8 @@ export function requestBody(role: AgentRole, messages: Anthropic.MessageParam[],
 }
 /** عمقُ التفكير لكلّ دور (§4.he C2): المراجعُ `high` كالكاتب، والمدقّقُ (خارج المكتبة وحده) `xhigh`. */
 export const EFFORT: Record<AgentRole, "high" | "xhigh"> = { writer: "high", reviewer: "high", auditor: "xhigh" };
+/** §4.hz — كاتبُ المسار السريع بعمقٍ أقلّ: بروتوكولٌ واحد محدَّد والبوّاباتُ تراجع — والقياسُ على الخادم يقرّر إن كان يكفي. */
+export const FAST_WRITER_EFFORT = "medium" as const;
 
 /** «اختصر» في آخر رسالة مستخدمٍ لم يُجَب عنها بعد — لا يمسّ ما قبلها (ربطُ التفكير بما سبق باقٍ). وفي الرسالة الأولى **قبل «كتلة التعديل»**:
  *  هي آخرُ كتلة نصٍّ فيها وحدها، والتعليماتُ لا تعدّها أصيلةً في غير موضعها. */
@@ -214,7 +216,7 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
   //  §4.he (C1) — الأدواتُ والميزانيةُ بوضع المحادثة، **ثابتان طوالَها** (التخزينُ المؤقّت). المدقّقُ لخارج المكتبة دائماً.
   const mode: WebMode = role === "auditor" ? "out_of_library" : opts.mode ?? "out_of_library";
   const budget = webBudgetFor(role, mode);
-  const terminalsHere = TERMINALS[role].filter((n) => mode === "library" || n !== "request_out_of_library_research");
+  const terminalsHere = TERMINALS[role].filter((n) => (mode === "library" || n !== "request_out_of_library_research") && (mode !== "fast" || n !== "ask_questions"));
   //  §4.hb — «كتلةُ التعديل» من الخادم آخرَ كتلة نصٍّ في الرسالة الأولى وحدها (لا في JSON، ولا في رسالةٍ بعدها).
   let messages: Anthropic.MessageParam[] = [{ role: "user", content: [{ type: "text", text: initialUser }, ...finalBlocks.map((t) => ({ type: "text" as const, text: t }))] }];
   let pauses = 0, trunc = 0, nudges = 0, refusals = 0;
@@ -241,7 +243,8 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
       if (kinds.length) { await ctx.onPrivacyStop(kinds); throw new AgentFatal("identifier_in_query", undefined, kinds.join(",")); }
     }
     if (web.searches > webHardCapFor(budget.searches, mode) || web.fetches > webHardCapFor(budget.fetches, mode)) throw new AgentFatal("research_budget", undefined, `${role}:${mode}`);
-    const budgetReached = web.searches >= budget.searches || web.fetches >= budget.fetches || contextTokens >= CONTEXT_SOFT_LIMIT_TOKENS;
+    //  المسارُ السريع بلا أدوات بحثٍ أصلاً — فلا «اكتفِ بالبحث» مع كلّ نتيجة (ميزانيتُه صفر) إلّا للسياق الطويل.
+    const budgetReached = (mode !== "fast" && (web.searches >= budget.searches || web.fetches >= budget.fetches)) || contextTokens >= CONTEXT_SOFT_LIMIT_TOKENS;
 
     if (msg.stop_reason === "refusal") {
       //  المصنِّفُ قد يخطئ في النصّ الطبيّ — يُعاد الطلبُ نفسُه مرّةً، ثمّ نهائيّ بفئته.

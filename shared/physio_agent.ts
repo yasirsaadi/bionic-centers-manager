@@ -92,14 +92,17 @@ export const LIBRARY_WEB_BUDGET = { writer: { searches: 3, fetches: 3 }, reviewe
 export const OUT_OF_LIBRARY_WEB_BUDGET = { searches: WEB_SEARCH_BUDGET, fetches: WEB_FETCH_BUDGET } as const;
 /** ما يُقرأ من الصفحة الواحدة في وضع المكتبة (وخارجَه ١٢ ألفاً كما كان). */
 export const LIBRARY_FETCH_MAX_CONTENT_TOKENS = 6_000;
-export type WebMode = "library" | "out_of_library";
+/** §4.hz — «fast»: المسارُ السريع (تجربةٌ وحدها) — كاتبٌ واحد بلا بحثٍ ولا أسئلة على بروتوكولٍ واحد، والبوّاباتُ المراجع. */
+export type WebMode = "library" | "out_of_library" | "fast";
 export function webBudgetFor(role: "writer" | "reviewer" | "auditor", mode: WebMode): { searches: number; fetches: number } {
+  if (mode === "fast" && role !== "auditor") return { searches: 0, fetches: 0 };
   if (role === "auditor" || mode === "out_of_library") return { ...OUT_OF_LIBRARY_WEB_BUDGET };
   return { ...LIBRARY_WEB_BUDGET[role] };
 }
 /** الحدُّ الصلب الذي يُنهي الوظيفة (`research_budget`) — بعد ملاحظة «اكتفِ» عند الميزانية: خارجَ المكتبة مرّةٌ ونصف كما كان، وفي المكتبة ضعفُها واثنان
  *  (`max_uses` للطلب الواحد، فجولةٌ واحدة قد تتجاوز الميزانيةَ قليلاً قبل أن يقرأ الملاحظة — وإنهاءُ الوظيفة يضيّع ما دُفع). */
 export function webHardCapFor(budget: number, mode: WebMode): number {
+  if (mode === "fast") return 0;
   return mode === "out_of_library" ? budget * 1.5 : budget * 2 + 2;
 }
 
@@ -198,6 +201,9 @@ export const JOB_ERROR_TEXTS: Record<string, string> = {
   revision_declined: "يرى Bionic AI ألّا يُنفَّذ التعديلُ المطلوب",
   revision_no_change: "لم يغيّر Bionic AI شيئاً في الخطّة بعد البوّابات",
   questions_in_revision: "سأل Bionic AI مرّتين — الأسئلةُ غيرُ متاحة في التعديل",
+  //  §4.hz — المسارُ السريع (تجربةٌ وحدها).
+  fast_path_ineligible: "لا تصلح المعاينةُ للمسار السريع — تُكتب بالمسار الكامل",
+  fast_path_protocol_missing: "بروتوكولُ المسار السريع غيرُ موجود في المكتبة",
   patient_trashed: "المريضُ في السلّة",
   proposal_new_request: "حلّ محلَّه طلبٌ أحدث نجح",
   edited_directly: "عُدّلت الخطّةُ مباشرةً بعده",

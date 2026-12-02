@@ -12,7 +12,9 @@ import {
 } from "@shared/physio_agent";
 import { EDIT_GATE_REASONS } from "@shared/physio_plan_edit_gates";
 import { examAgentGate } from "../physio_exam_reviews/store";
-import { fingerprintOf, loadExam, newestAgentExamId } from "./context";
+import { examSafetyTexts, fingerprintOf, loadExam, newestAgentExamId } from "./context";
+import { fastPathEligibility } from "@shared/physio_fast_path";
+import { baghdadTodayYmd } from "@shared/visit_date";
 import { contentFingerprint } from "./fingerprint";
 import { costCapBlock, providerBlock } from "./cost";
 import { agentEnabled } from "./model";
@@ -46,6 +48,8 @@ export interface JobRecord {
   draftId: number | null; subjectSnapshot: Record<string, any> | null;
   //  ترحيل ٢٠٤ (§4.hf) — **مَن أذن لها**: مباشرٌ (`aiAuthUserId` وحده) أو طلبٌ معتمَد (`aiAuthRequestId` وطالبُه). يُعاد فحصُه عند التشغيل.
   aiAuthUserId: number | null; aiAuthRequestId: number | null;
+  //  ترحيل ٢٢٠ (§4.hz) — المسارُ السريع، للتجربة وحدها.
+  fastPath: boolean;
 }
 /** رقمُ معاينة الوظيفة — **ووظيفةُ المسوّدة لا معاينةَ لها**: كلُّ مسارٍ يقرأ المعاينةَ يتفرّع قبلها، ومَن نسي يسقط هنا بصوتٍ لا بصمت. */
 export function examIdOf(j: Pick<JobRecord, "examId" | "draftId" | "id">): number {
@@ -68,6 +72,7 @@ export function jobOf(r: Record<string, any>): JobRecord {
     proposalDecidedByName: r.proposal_decided_by_name ?? null, proposalDecidedAt: r.proposal_decided_at ?? null,
     draftId: r.draft_id == null ? null : Number(r.draft_id), subjectSnapshot: r.subject_snapshot ?? null,
     aiAuthUserId: r.ai_auth_user_id == null ? null : Number(r.ai_auth_user_id), aiAuthRequestId: r.ai_auth_request_id == null ? null : Number(r.ai_auth_request_id),
+    fastPath: r.fast_path === true,
   };
 }
 
@@ -331,7 +336,7 @@ async function enqueueInnerTx(tx: any, p: Parameters<typeof enqueueTx>[1]): Prom
  * **لا تكتب خطّةً ولا نسخةً ولا في المعاينة ولا تنبّه أحداً** (`finishEvalRun`)، وخارجَ «وظيفةٍ نشطةٍ واحدة للمريض» — فتجربةُ المالك لا تحجز مريضاً.
  * والبوّابةُ تبقى: علامةٌ حمراء لم تُعتمد لا تُتجاوز لتجربة. وتجربةٌ نشطةٌ واحدة لكلّ معاينة (`uq_paj_one_active_eval`).
  */
-export async function enqueueEvalTx(tx: any, p: { examId: number; baseJobId: number | null; actor: Actor }): Promise<JobRecord> {
+export async function enqueueEvalTx(tx: any, p: { examId: number; baseJobId: number | null; actor: Actor; fast?: boolean }): Promise<JobRecord> {
   if (!agentEnabled()) throw new AgentJobError(503, "وكيلُ Bionic AI غيرُ مفعّل (لا مفتاحَ لخدمة Bionic AI)", "disabled");
   const exam = await loadExam(tx, p.examId, true);
   if (!exam || exam.caseType !== "physiotherapy" || !isExamV2(readStoredAssessment(exam.assessment))) throw new AgentJobError(409, "ليست معاينةَ علاجٍ طبيعيّ على الاستمارة الإلزامية", "not_v2");
@@ -344,15 +349,20 @@ export async function enqueueEvalTx(tx: any, p: { examId: number; baseJobId: num
   const patient = rows(await tx.execute(sql`SELECT branch_id FROM patients WHERE id = ${exam.patientId}`))[0];
   const branchId = exam.branchId ?? (patient?.branch_id == null ? null : Number(patient.branch_id));
   if (!(await branchOk(tx, branchId))) throw new AgentJobError(409, "فرعُ المعاينة لا يقدّم العلاجَ الطبيعي أو مغلقٌ مؤقتاً", "branch_unavailable");
+  //  §4.hz — المسارُ السريع: الأهليةُ تُفحص هنا قبل أيّ نداءٍ للنموذج، وخروجُها بأسبابه (ويُعاد فحصُها عند التشغيل).
+  if (p.fast) {
+    const v = fastPathEligibility(readStoredAssessment(exam.assessment), { today: baghdadTodayYmd(), texts: examSafetyTexts(exam) });
+    if (!v.eligible) throw new AgentJobError(409, `لا تصلح للمسار السريع: ${v.exits.map((x) => x.ar).join(" · ")}`, "fast_path_ineligible", { exits: v.exits });
+  }
   const ins = rows(await tx.execute(sql`
-    INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, kind, trigger, exam_fingerprint, max_failures, requested_by, requested_by_name, base_job_id)
-    VALUES (${exam.patientId}, ${exam.id}, ${branchId}, 'eval', 'eval', ${fingerprintOf(exam)}, 1, ${p.actor.userId}, ${p.actor.name}, ${p.baseJobId})
+    INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, kind, trigger, exam_fingerprint, max_failures, requested_by, requested_by_name, base_job_id, fast_path)
+    VALUES (${exam.patientId}, ${exam.id}, ${branchId}, 'eval', 'eval', ${fingerprintOf(exam)}, 1, ${p.actor.userId}, ${p.actor.name}, ${p.baseJobId}, ${p.fast === true})
     RETURNING *`))[0];
   //  التجربةُ للمسؤول وحده — وإذنُها المسؤولُ نفسُه (يُعاد فحصُه عند التشغيل).
   await stampAuthTx(tx, Number(ins.id), { userId: p.actor.userId, requestId: null });
   const job = jobOf({ ...ins, ai_auth_user_id: p.actor.userId, ai_auth_request_id: null });
   await audit(tx, job.id, "enqueue_eval", p.actor, branchId, { examId: exam.id, baseJobId: p.baseJobId },
-    `تجربةُ Bionic AI بالإعدادات الحالية على المعاينة #${exam.id}${p.baseJobId ? ` (مقارنةً بالوظيفة #${p.baseJobId})` : ""} — بلا خطّةٍ ولا كتابة`);
+    `${p.fast ? "تجربةُ المسار السريع لـ Bionic AI" : "تجربةُ Bionic AI بالإعدادات الحالية"} على المعاينة #${exam.id}${p.baseJobId ? ` (مقارنةً بالوظيفة #${p.baseJobId})` : ""} — بلا خطّةٍ ولا كتابة`);
   return job;
 }
 

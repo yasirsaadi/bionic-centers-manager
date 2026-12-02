@@ -13,6 +13,10 @@ export type AgentModel = (call: AgentModelCall) => Promise<Anthropic.Message>;
 let testModel: AgentModel | null = null;
 export function setAgentModelForTests(m: AgentModel | null): void { testModel = m; }
 export const agentEnabled = (): boolean => Boolean(testModel) || isAiEnabled();
+/** §4.hz — القياسُ بنموذجٍ مزيّف (الاختبارات) لا يُخلط بقياس Opus الحقيقيّ. */
+export const agentModelIsSimulated = (): boolean => Boolean(testModel);
+/** §4.hz — أين يعمل الخادم: Render يضع `RENDER` — وما عداه بيئةُ تطوير، فلا يُخلط القياسان. */
+export const runEnvNow = (): "deployed" | "local" => (process.env.RENDER ? "deployed" : "local");
 
 /** إخفاقٌ نهائيّ لا يُعاد — بـ`code` من `JOB_ERROR_TEXTS` ونصٍّ عربيّ وتفصيلٍ للسجلّ. */
 export class AgentFatal extends Error {

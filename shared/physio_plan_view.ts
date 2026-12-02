@@ -117,7 +117,7 @@ export function doseChecks(s: PlanSnapshot, exam: { irritability?: string | null
     out.push({ severity: "warning", textAr: `التهيّجُ «عالٍ» في المعاينة، وفي المرحلة الأولى جرعةٌ عالية (${heavy.map((x) => x.nameAr).join("، ")}) — خفّفها أو أكّد أنّها مقصودة` });
   }
   if ((exam.painWorstWeek ?? exam.painNow ?? 0) >= 8 && (s.sessionMinutes ?? 0) > 60) {
-    out.push({ severity: "warning", textAr: "الألمُ ٨ من ١٠ فأكثر والجلسةُ أطولُ من ستّين دقيقة — راجِع مدّتها" });
+    out.push({ severity: "warning", textAr: "الألمُ 8 من 10 فأكثر والجلسةُ أطولُ من ستّين دقيقة — راجِع مدّتها" });
   }
   const fac = typeof exam.fac === "string" ? Number(exam.fac.replace(/\D/g, "")) : exam.fac ?? null;
   if (fac != null && Number.isFinite(fac) && fac <= 2) {
