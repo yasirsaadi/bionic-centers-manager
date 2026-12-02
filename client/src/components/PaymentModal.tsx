@@ -48,6 +48,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { InstallmentFields, emptyInstallmentDraft, draftToPayload, type InstallmentDraft } from "@/components/installments/InstallmentParts";
 import { z } from "zod";
 import { PHYSIO_TREATMENT_PRICES } from "@shared/pricing";
+import { physioGiftAllowed, physioGiftRowsBlocked, physioPaidCount } from "@shared/physio_gift_entry";
+import { PhysioGiftInput, PhysioGiftSummary } from "@/components/PhysioGiftFields";
 import { NewServiceModal } from "@/components/NewServiceModal";
 import { useQuery } from "@tanstack/react-query";
 import { formatMoney } from "@shared/digits";
@@ -74,9 +76,11 @@ interface PaymentModalProps {
 
 interface TreatmentEntry {
   treatmentType: string;
+  /** العددُ الكلّيّ — مدفوعٌ ومهدى معاً (§4.ht). */
   sessionCount: number;
   cost: number;
-  isFree?: boolean;
+  /** «منها مهداة» (§4.ht) — لمَن يملك «اعتماد الخصم» وحده. */
+  giftCount?: number;
 }
 
 const formSchema = insertPaymentSchema.extend({
@@ -262,10 +266,8 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
       if (entry.treatmentType === "استشارة طبية") {
         return { ...entry, sessionCount: 0, cost: 0 };
       }
-      if (entry.isFree) {
-        return { ...entry, cost: 0 };
-      }
-      return { ...entry, cost: price * (entry.sessionCount || 0) };
+      //  **الكلفةُ للمدفوع وحده** (§4.ht): «منها مهداة» بلا مبلغ.
+      return { ...entry, cost: price * physioPaidCount(entry) };
     });
 
     const hasChanged = updatedEntries.some((e, i) => e.cost !== treatmentEntries[i].cost || e.sessionCount !== treatmentEntries[i].sessionCount);
@@ -284,7 +286,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
       return;
     }
 
-    const totalCost = updatedEntries.filter(e => !e.isFree).reduce((sum, e) => sum + e.cost, 0);
+    const totalCost = updatedEntries.reduce((sum, e) => sum + e.cost, 0);
     form.setValue("amount", totalCost);
 
     const totalSessions = updatedEntries.reduce((sum, e) => sum + (e.sessionCount || 0), 0);
@@ -294,6 +296,8 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
   // Whether any selected entry is a manual-amount (أطراف/مساند) type — used to
   // keep the amount field editable and hide session inputs.
   const hasManualType = treatmentEntries.some(e => MANUAL_AMOUNT_TYPES.has(e.treatmentType));
+  //  **«منها مهداة» أكثرُ من الكلّيّ يمنع الحفظ** (§4.ht).
+  const giftBlocked = showTreatmentSection && physioGiftRowsBlocked(treatmentEntries);
 
   //  ══ **قفلُ المبلغ يتبع دفعةَ اليوم لا تاريخَ المريض كلَّه** ═══════════
   //  مريضٌ يحمل علاجاً طبيعياً **و**أطرافاً معاً كان يُقفَل حقلُ المبلغ في
@@ -330,7 +334,21 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
       submissionDate = `${submissionDate}T${hours}:${minutes}:${seconds}`;
     }
     
-    const validEntries = treatmentEntries.filter(e => e.treatmentType);
+    const typedEntries = treatmentEntries.filter(e => e.treatmentType);
+    //  **السطرُ سطران للحفظ** (§4.ht): المدفوعُ بكلفته، والمهدى بندٌ `isFree` بلا كلفة — صفُّ هديةٍ يعرفه العدّادُ والاسترجاع.
+    const validEntries = typedEntries.flatMap((e) => {
+      const { giftCount: _g, ...base } = e;
+      const gift = physioGiftAllowed(e.treatmentType) ? Math.min(Math.max(0, Math.floor(Number(e.giftCount) || 0)), e.sessionCount || 0) : 0;
+      if (gift <= 0) return [base];
+      const paid = (e.sessionCount || 0) - gift;
+      //  **سعرُ المدفوع من الجدول بعدده** — لا كلفةُ السطر كلِّه (مبلغٌ يدويٌّ سابق كان يحمّل الهديةَ مالاً).
+      const price = TREATMENT_PRICES[e.treatmentType];
+      const paidCost = price !== undefined ? price * paid : Math.round((e.cost || 0) * paid / Math.max(1, e.sessionCount || 0));
+      return [
+        ...(paid > 0 ? [{ ...base, sessionCount: paid, cost: paidCost }] : []),
+        { treatmentType: e.treatmentType, sessionCount: gift, cost: 0, isFree: true as const },
+      ];
+    });
     //  **الوسمُ من الحالة حين لا تُعرَض القائمة** — فكلُّ دفعةٍ تبقى موسومة
     //  كما كانت، والفرقُ أن الوسم صار مشتقّاً لا مختاراً بالعادة.
     const autoTag = resolvedCase === "prosthetic" || resolvedCase === "medical_support"
@@ -409,8 +427,8 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
   const settleError = settleMode && watchedAmount > 0 ? settleAmountError(watchedAmount, physioRemaining, (n) => formatMoney(n)) : null;
   //  **تنبيهُ البكج** (§4.hs): المسؤولُ وحده يكتب المبلغ بيده هنا — فإن نزل تحت قيمة الجلسات المدفوعة بسعرها الثابت فلعلّه بكجٌ يُسجَّل هديةً.
   const paidFixedValue = showTreatmentSection && !hasManualType && !settleMode
-    ? treatmentEntries.filter((e) => !e.isFree && e.treatmentType && TREATMENT_PRICES[e.treatmentType] !== undefined)
-      .reduce((s, e) => s + TREATMENT_PRICES[e.treatmentType] * (e.sessionCount || 0), 0)
+    ? treatmentEntries.filter((e) => e.treatmentType && TREATMENT_PRICES[e.treatmentType] !== undefined)
+      .reduce((s, e) => s + TREATMENT_PRICES[e.treatmentType] * physioPaidCount(e), 0)
     : 0;
   const showPackageHint = isAdmin && manualCostOverride && physioPackageHintApplies(watchedAmount, paidFixedValue);
 
@@ -528,7 +546,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
                           value={entry.treatmentType}
                           onValueChange={(val) => {
                             const updated = [...treatmentEntries];
-                            updated[index] = { ...updated[index], treatmentType: val, sessionCount: NON_SESSION_TYPES.has(val) ? 0 : updated[index].sessionCount, cost: 0 };
+                            updated[index] = { ...updated[index], treatmentType: val, sessionCount: NON_SESSION_TYPES.has(val) ? 0 : updated[index].sessionCount, giftCount: 0, cost: 0 };
                             setTreatmentEntries(updated);
                             // Manual types (أطراف/مساند): fully hand the amount to
                             // the staff — the auto-pricing effect backs off entirely
@@ -554,12 +572,6 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
                         </Select>
                       </div>
 
-                      {entry.isFree && (
-                        <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-medium">
-                          {t.modals.freeSessions}
-                        </span>
-                      )}
-
                       {entry.treatmentType && !NON_SESSION_TYPES.has(entry.treatmentType) && (
                         <div className="w-[80px]">
                           <Input
@@ -568,9 +580,9 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
                             placeholder={t.modals.sessionCount}
                             data-testid={`input-payment-session-count-${index}`}
                             value={entry.sessionCount === 0 ? "0" : entry.sessionCount || ""}
-                            min={entry.isFree || canEnterZeroSessions ? 0 : 1}
+                            min={canEnterZeroSessions ? 0 : 1}
                             onChange={(e) => {
-                              const minVal = entry.isFree || canEnterZeroSessions ? 0 : 1;
+                              const minVal = canEnterZeroSessions ? 0 : 1;
                               const val = Math.max(minVal, Number(e.target.value) || 0);
                               const updated = [...treatmentEntries];
                               updated[index] = { ...updated[index], sessionCount: val };
@@ -580,13 +592,24 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
                         </div>
                       )}
 
-                      {!entry.isFree && !MANUAL_AMOUNT_TYPES.has(entry.treatmentType) && (
+                      {canEnterZeroSessions && !NON_SESSION_TYPES.has(entry.treatmentType) && !MANUAL_AMOUNT_TYPES.has(entry.treatmentType) && (
+                        <PhysioGiftInput row={entry} testId={`input-payment-gift-count-${index}`}
+                          onChange={(gift) => {
+                            const updated = [...treatmentEntries];
+                            updated[index] = { ...updated[index], giftCount: gift };
+                            setTreatmentEntries(updated);
+                            //  **الهديةُ تعيد التسعير** — مبلغٌ كتبه المسؤولُ قبلها لا يبقى سعراً للجلسات المهداة (المراجعةُ المستقلّة).
+                            setManualCostOverride(false);
+                          }} />
+                      )}
+
+                      {!MANUAL_AMOUNT_TYPES.has(entry.treatmentType) && (
                         <div className="text-sm font-mono text-muted-foreground">
                           {entry.cost.toLocaleString("en-US")}
                         </div>
                       )}
 
-                      {treatmentEntries.length > 1 && (isAdmin || entry.isFree) && (
+                      {treatmentEntries.length > 1 && isAdmin && (
                         <Button
                           type="button"
                           variant="ghost"
@@ -601,6 +624,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
                         </Button>
                       )}
                     </div>
+                    <PhysioGiftSummary row={entry} price={TREATMENT_PRICES[entry.treatmentType]} testId={`payment-gift-summary-${index}`} />
                   </div>
                 ))}
                 <div className="flex flex-wrap gap-2">
@@ -614,18 +638,6 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
                     <Plus className="w-4 h-4" />
                     {t.modals.addTreatmentType}
                   </Button>
-                  {canEnterZeroSessions && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setTreatmentEntries([...treatmentEntries, { treatmentType: "", sessionCount: 0, cost: 0, isFree: true }])}
-                      className="gap-2 border-green-300 text-green-700 hover:bg-green-50"
-                      data-testid="button-add-free-treatment-entry"
-                    >
-                      <Plus className="w-4 h-4" />
-                      {t.modals.addFreeSessions}
-                    </Button>
-                  )}
                 </div>
               </div>
             )}
@@ -702,7 +714,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
             <InstallmentFields patientId={patientId} caseType={installmentCase} amount={watchedAmount}
               draft={installment} onChange={setInstallment} />
 
-            <Button type="submit" className="w-full h-11 text-base font-semibold" disabled={isPending}>
+            <Button type="submit" className="w-full h-11 text-base font-semibold" disabled={isPending || giftBlocked}>
               {isPending ? (
                 <>
                   <Loader2 className="ml-2 h-4 w-4 animate-spin" />

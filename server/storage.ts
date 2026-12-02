@@ -1712,7 +1712,8 @@ export class DatabaseStorage implements IStorage {
   // sessions), and tops up the physiotherapy case cost by the SAME amount so
   // sum(case costs) stays in step. One transaction.
   async pricePhysiotherapy(patientId: number, params: {
-    entries: { treatmentType: string; sessionCount: number; isFree?: boolean }[];
+    /** `giftLine`: سطرُ «منها مهداة» (§4.ht) — يُكتب له صفُّ هدية؛ لا تبرّعُ الخدمة كلِّها (`isFree` وحده). */
+    entries: { treatmentType: string; sessionCount: number; isFree?: boolean; giftLine?: boolean }[];
     totalCost: number;
     totalSessions: number;
     treatmentType: string;
@@ -1861,6 +1862,20 @@ export class DatabaseStorage implements IStorage {
       await tx.update(patientCases)
         .set({ cost: (physioCase.cost || 0) + params.totalCost, updatedAt: new Date() })
         .where(eq(patientCases.id, physioCase.id));
+      //  ══ **والهديةُ صفٌّ يُعرف** (§4.ht — «منها مهداة») ══════════════════════════════════════════════════════════════
+      //  الخطّةُ أعلاه تجمع المدفوعَ والمهدى في سطرٍ واحد فلا يُعرف بعدها أيُّها هدية — فيقدّر الاسترجاعُ الهديةَ بالمال وحده.
+      //  فكلُّ سطرٍ مُهدى يُكتب أيضاً صفَّ دفعةٍ بلا مبلغ موسوماً `is_free_sessions` **و`plan_credited`** (جلساتُه في الخطّة الآن
+      //  فلا تُضاف ثانية، وحذفُه أو تصحيحُه يُنقصها بـ`reconcileGiftPlanTx`) — كهدية «إضافة دفعة» و«خدمة جديدة» بحرفها.
+      for (const e of params.entries) {
+        //  **سطرُ «منها مهداة» وحده** — التبرّعُ بالخدمة كلِّها (خصمٌ «مجاني») سجلُّه طلبُ الخصم ولا صفَّ دفعةٍ له كما كان.
+        if (e.giftLine !== true || !physioSessionsEnterPlan(e.treatmentType, e.sessionCount)) continue;
+        await this.createPayment({
+          patientId, branchId: params.branchId ?? existing.branchId, caseId: physioCase.id,
+          amount: 0, isFreeSessions: true, planCredited: true,
+          paymentTreatmentType: e.treatmentType, sessionCount: e.sessionCount,
+          notes: `الكلفة والجلسات - ${e.treatmentType} (${e.sessionCount} جلسة هدية)`,
+        } as any, tx);
+      }
       return updated;
     };
     return params.tx ? await body(params.tx) : await db.transaction(body);
@@ -2200,10 +2215,34 @@ export class DatabaseStorage implements IStorage {
     }
     const patientId = Number(after?.patientId ?? before?.patientId);
     if (!Number.isInteger(patientId) || patientId <= 0) return;
+    //  ══ **والهديةُ التي ألغاها استرجاعٌ خرجت من الخطّة يومَها** (§4.ht — المراجعةُ المستقلّة) ══════════════════════════════
+    //  الاسترجاعُ المعتمَد يطرح المُهدى الملغى (`giftCut`) من الخطّة ولا يمسّ صفَّ الهدية. فحذفُ ذلك الصفّ بعده (أو إنقاصُه) كان يطرح
+    //  جلساته **ثانيةً** فيذهب بجلساتٍ مدفوعة: ١٤ منها ٤ ⟵ إرجاعُ ٤ يُلغي الأربع (٦) ⟵ حذفُ صفّ الهدية ⟵ ٢. فالطرحُ يُقاس بما بقي
+    //  من الهدايا **غيرَ ملغاة** لهذا النوع في القسم: ما في الخطّة منها = مجموعُ صفوف الهدية المقيَّدة − الملغى، قبل التعديل وبعده.
+    const giftKey = credited && giftOf(before) && b ? physioPlanKeyForPayment(b.type, 1) : null;
+    const caseOf = Number(before?.caseId);
+    let giftDelta: ((bN: number, aN: number) => number) | null = null;
+    if (giftKey && Number.isInteger(caseOf) && caseOf > 0) {
+      const others = (await tx.execute(sql`
+        SELECT payment_treatment_type t, session_count n FROM payments
+         WHERE case_id = ${caseOf} AND is_free_sessions = true AND plan_credited = true AND id <> ${Number(before.id) || 0}`)).rows as any[];
+      const otherGifts = others.filter((r) => physioPlanKeyForPayment(String(r.t ?? ""), 1) === giftKey)
+        .reduce((x, r) => x + Math.max(0, Number(r.n) || 0), 0);
+      const reqs = (await tx.execute(sql`
+        SELECT sessions_returned FROM patient_refund_requests
+         WHERE case_id = ${caseOf} AND status = 'approved' AND sessions_returned IS NOT NULL`)).rows as any[];
+      const cut = reqs.flatMap((r) => (Array.isArray(r.sessions_returned) ? r.sessions_returned : []))
+        .filter((e: any) => physioPlanKeyForPayment(String(e?.treatmentType ?? ""), 1) === giftKey)
+        .reduce((x: number, e: any) => x + Math.max(0, Math.floor(Number(e?.giftCut) || 0)), 0);
+      if (cut > 0) {
+        const live = (gifts: number) => Math.max(0, gifts - cut);
+        giftDelta = (bN, aN) => live(otherGifts + aN) - live(otherGifts + bN);
+      }
+    }
     const deltas = b && a && sameKey
-      ? [{ treatmentType: b.type, delta: a.n - b.n }]
+      ? [{ treatmentType: b.type, delta: giftDelta ? giftDelta(b.n, a.n) : a.n - b.n }]
       : [
-        ...(b ? [{ treatmentType: b.type, delta: -b.n }] : []),
+        ...(b ? [{ treatmentType: b.type, delta: giftDelta ? giftDelta(b.n, 0) : -b.n }] : []),
         ...(a ? [{ treatmentType: a.type, delta: a.n }] : []),
       ];
     await this.adjustPhysioPlanForGift(patientId, deltas, tx);

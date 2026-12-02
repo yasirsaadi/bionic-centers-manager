@@ -6,7 +6,9 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, X, Stethoscope } from "lucide-react";
-import { PHYSIO_RETIRED_TREATMENT_TYPES, PHYSIO_TREATMENT_TYPES, physioEntryCost, physioPriceListText, type PhysioEntry } from "@shared/pricing";
+import { PHYSIO_RETIRED_TREATMENT_TYPES, PHYSIO_TREATMENT_PRICES, PHYSIO_TREATMENT_TYPES, physioEntryCost, physioPriceListText, type PhysioEntry } from "@shared/pricing";
+import { expandPhysioGiftRows, physioGiftRowsBlocked, physioPaidCount } from "@shared/physio_gift_entry";
+import { PhysioGiftInput, PhysioGiftSummary } from "./PhysioGiftFields";
 import { api } from "@shared/routes";
 import { invalidatePatientData } from "@/lib/queryClient";
 import {
@@ -19,7 +21,8 @@ import {
 // the doctor's exam reception picks the treatment types + session counts here,
 // the cost auto-computes per session (روبوت 50k، أجهزة/تمارين/أبر 25k) and the
 // SERVER recomputes it authoritatively on save.
-type Row = PhysioEntry;
+//  **«منها مهداة»** (§4.ht): السطرُ عددٌ كلّيّ وكم منه هدية، ويُحفظ سطرين (مدفوعٌ ومهدى).
+type Row = PhysioEntry & { giftCount?: number };
 
 export function PhysioPricingDialog({ patient, open, onOpenChange }: {
   patient: { id: number; name: string } | null;
@@ -31,8 +34,9 @@ export function PhysioPricingDialog({ patient, open, onOpenChange }: {
   const [rows, setRows] = useState<Row[]>([{ treatmentType: "", sessionCount: 0 }]);
   const [discount, setDiscount] = useState<DiscountDraft>(EMPTY_DISCOUNT);
 
-  const total = rows.reduce((s, r) => s + physioEntryCost(r), 0);
+  const total = rows.reduce((s, r) => s + physioEntryCost({ treatmentType: r.treatmentType, sessionCount: physioPaidCount(r) }), 0);
   const validRows = rows.filter((r) => r.treatmentType && (r.sessionCount > 0 || r.treatmentType === "استشارة طبية"));
+  const giftBlocked = physioGiftRowsBlocked(rows);
 
   // The doctor prescribed the course; reception prices it. Seeding the rows
   // from the signed exam means the clerk confirms a clinical decision instead
@@ -77,7 +81,11 @@ export function PhysioPricingDialog({ patient, open, onOpenChange }: {
       const res = await fetch(`/api/patients/${patient!.id}/price-physio`, {
         method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
         body: JSON.stringify({
-          entries: validRows.map((r) => ({ ...r, sessionCount: r.treatmentType === "استشارة طبية" ? 1 : r.sessionCount })),
+          entries: expandPhysioGiftRows(validRows, (r) => ({
+            treatmentType: r.treatmentType,
+            sessionCount: r.treatmentType === "استشارة طبية" ? 1 : r.sessionCount,
+            ...(r.isFree ? { isFree: true } : {}),
+          })),
           //  **بلا خصمٍ لا يُرسَل الحقل أصلاً** — فالمسارُ الأغلب يمرّ كما كان
           //  تماماً، بلا صفٍّ ولا طابورٍ ولا انتظار.
           ...(hasDiscount(discount, total) ? { discount: discountPayload(discount) } : {}),
@@ -129,7 +137,7 @@ export function PhysioPricingDialog({ patient, open, onOpenChange }: {
             <div key={i} className="border rounded-lg p-3 bg-slate-50/50 space-y-2" data-testid={`physio-row-${i}`}>
               <div className="flex items-center gap-2 flex-wrap">
                 <div className="flex-1 min-w-[160px]">
-                  <Select value={r.treatmentType} onValueChange={(v) => setRow(i, { treatmentType: v, sessionCount: v === "استشارة طبية" ? 0 : r.sessionCount })}>
+                  <Select value={r.treatmentType} onValueChange={(v) => setRow(i, { treatmentType: v, sessionCount: v === "استشارة طبية" ? 0 : r.sessionCount, giftCount: 0 })}>
                     <SelectTrigger className="bg-white" data-testid={`physio-type-${i}`}><SelectValue placeholder="اختر نوع العلاج" /></SelectTrigger>
                     <SelectContent>
                       {PHYSIO_TREATMENT_TYPES.map((tOpt) => (<SelectItem key={tOpt} value={tOpt}>{tOpt}</SelectItem>))}
@@ -137,29 +145,30 @@ export function PhysioPricingDialog({ patient, open, onOpenChange }: {
                   </Select>
                 </div>
                 {r.treatmentType && r.treatmentType !== "استشارة طبية" && (
-                  <Input type="number" min={0} value={r.sessionCount || ""} placeholder="الجلسات"
-                    onChange={(e) => setRow(i, { sessionCount: Math.max(0, Number(e.target.value) || 0) })}
-                    className="w-[90px] bg-white text-left font-mono" data-testid={`physio-sessions-${i}`} />
+                  <label className="flex flex-col gap-0.5 w-[96px]">
+                    <span className="text-[11px] text-muted-foreground">عدد الجلسات الكلّي</span>
+                    <Input type="number" min={0} value={r.sessionCount || ""} placeholder="الجلسات"
+                      onChange={(e) => setRow(i, { sessionCount: Math.max(0, Number(e.target.value) || 0) })}
+                      className="bg-white text-left font-mono" data-testid={`physio-sessions-${i}`} />
+                  </label>
                 )}
-                {r.isFree && <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">مجاني</span>}
-                {!r.isFree && (
-                  <span className="text-sm font-mono text-muted-foreground">التكلفة: {physioEntryCost(r).toLocaleString("en-US")}</span>
-                )}
+                <PhysioGiftInput row={r} testId={`physio-gift-${i}`} onChange={(gift) => setRow(i, { giftCount: gift })} />
+                <span className="text-sm font-mono text-muted-foreground">
+                  التكلفة: {physioEntryCost({ treatmentType: r.treatmentType, sessionCount: physioPaidCount(r) }).toLocaleString("en-US")}
+                </span>
                 {rows.length > 1 && (
                   <Button type="button" variant="ghost" size="icon" onClick={() => setRows((rs) => rs.filter((_, idx) => idx !== i))}>
                     <X className="w-4 h-4 text-destructive" />
                   </Button>
                 )}
               </div>
+              <PhysioGiftSummary row={r} price={PHYSIO_TREATMENT_PRICES[r.treatmentType]} testId={`physio-gift-summary-${i}`} />
             </div>
           ))}
 
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" className="gap-2" onClick={() => setRows((rs) => [...rs, { treatmentType: "", sessionCount: 0 }])} data-testid="physio-add-row">
               <Plus className="w-4 h-4" /> إضافة نوع علاج
-            </Button>
-            <Button type="button" variant="outline" className="gap-2 border-green-300 text-green-700 hover:bg-green-50" onClick={() => setRows((rs) => [...rs, { treatmentType: "", sessionCount: 0, isFree: true }])} data-testid="physio-add-free">
-              <Plus className="w-4 h-4" /> إضافة جلسات مجانية
             </Button>
           </div>
 
@@ -176,7 +185,7 @@ export function PhysioPricingDialog({ patient, open, onOpenChange }: {
         <DialogFooter className="gap-2 mt-4">
           <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>
           <Button onClick={() => save.mutate()}
-            disabled={validRows.length === 0 || save.isPending || discountBlocked(discount, total)}
+            disabled={validRows.length === 0 || save.isPending || giftBlocked || discountBlocked(discount, total)}
             data-testid="physio-save">
             {save.isPending ? "جارٍ الحفظ…" : "حفظ الكلفة والجلسات"}
           </Button>

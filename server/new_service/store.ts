@@ -48,6 +48,8 @@ export interface NewServiceEntry {
   treatmentType: string | null;
   sessionCount: number;
   cost: number;
+  /** **سطرُ «منها مهداة»** (§4.ht): جلساتٌ هديةٌ بلا مبلغ — صفُّها `is_free_sessions` ويُعدّ في العدّاد ويُلغى مع الاسترجاع. */
+  isFree?: boolean;
 }
 
 export interface NewServiceResult {
@@ -88,6 +90,7 @@ export function normalizeEntries(raw: unknown): NewServiceEntry[] | null {
       treatmentType: typeof e?.treatmentType === "string" && e.treatmentType ? e.treatmentType : null,
       sessionCount: Math.max(0, Math.floor(Number(e?.sessionCount) || 0)),
       cost: Math.max(0, Math.round(Number(e?.cost) || 0)),
+      ...(e?.isFree === true ? { isFree: true } : {}),
     }))
     : null;
 }
@@ -302,7 +305,7 @@ export async function executeNewService(params: {
           caseId: nsCaseId!,
           treatmentType: entry.treatmentType,
           details: "خدمة جديدة",
-          notes: `${serviceLabel} - ${entry.treatmentType} (${entry.sessionCount} جلسة)`
+          notes: `${serviceLabel} - ${entry.treatmentType} (${entry.sessionCount} جلسة${entry.isFree === true ? " هدية" : ""})`
             + ` (تكلفة: ${entry.cost.toLocaleString("en-US")} د.ع)${notes ? ` - ${notes}` : ""}`,
         } as any, tx);
 
@@ -316,13 +319,15 @@ export async function executeNewService(params: {
         //  اشتُريت**. **والمبلغُ المكتوب حصّةُ هذا البند من المقبوض الفعليّ
         //  لا من كلفته** — فقد يُسجَّل صفراً على بندٍ كلفتُه موجبة، ولو لم
         //  يُقبَض شيءٌ الآن.
-        if (entry.cost > 0 || isFree || entry.sessionCount > 0) {
+        //  **وسطرُ «منها مهداة»** (§4.ht) صفُّ هديةٍ بلا مبلغ كتبرّع الخدمة كلِّها — فيعرفه الاسترجاع (`freeKnown`).
+        const entryFree = isFree || entry.isFree === true;
+        if (entry.cost > 0 || entryFree || entry.sessionCount > 0) {
           createdPayments.push(await storage.createPayment({
             patientId: params.patientId,
             branchId: opBranchId ?? patient.branchId,
             caseId: nsCaseId!,
-            amount: isFree ? 0 : (paymentShares[i] ?? 0),
-            isFreeSessions: isFree,
+            amount: entryFree ? 0 : (paymentShares[i] ?? 0),
+            isFreeSessions: entryFree,
             //  ══ **والمدفوعةُ تُوسَم كالمُهداة — `planPatch` رفعتهما معاً** ══
             //  الدمجُ أعلاه لا يسأل عن المجّانيّة إطلاقاً: كلُّ بندٍ يدخل
             //  `mergePhysioPlan`. فوسمُ الهديّة وحدها كان يُبقي صفَّ البند
@@ -335,7 +340,7 @@ export async function executeNewService(params: {
             //  مُهدىً كان أم مدفوعاً (مراجعةُ Codex الخامسة). فالوسمُ يتبع
             //  ما فعله `planPatch` لا وصفَ المال.
             planCredited: creditedToPlan(entry.treatmentType, entry.sessionCount),
-            notes: `${serviceLabel} - ${entry.treatmentType} (${entry.sessionCount} جلسة)${notes ? ` - ${notes}` : ""}`,
+            notes: `${serviceLabel} - ${entry.treatmentType} (${entry.sessionCount} جلسة${entry.isFree === true ? " هدية" : ""})${notes ? ` - ${notes}` : ""}`,
             paymentTreatmentType: entry.treatmentType,
             sessionCount: entry.sessionCount,
           } as any, tx));
@@ -374,6 +379,7 @@ export async function executeNewService(params: {
       }
     }
 
+    const giftSessions = (entries ?? []).filter((e) => e.isFree === true).reduce((s, e) => s + (e.sessionCount || 0), 0);
     await logAudit({
       entityType: "patient", entityId: params.patientId, action: "update",
       userId: params.actor.userId, userName: params.actor.userName,
@@ -382,6 +388,7 @@ export async function executeNewService(params: {
       userAgent: params.audit?.userAgent ?? null,
       notes: `خدمة جديدة (${serviceLabel}) بكلفة ${serviceCost.toLocaleString("en-US")} د.ع`
         + `${isFree ? " — مجّانية (تبرع معتمد)" : ""}`
+        + `${giftSessions > 0 ? ` — منها ${giftSessions} جلسة هدية من الدكتور ياسر` : ""}`
         + `${openedPhysioCase ? " — وفُتحت حالة علاج طبيعي للمريض" : ""}`
         + `${reopenedPhysioCase ? " — وأُعيد فتح حالة العلاج الطبيعي المغلقة" : ""}`,
       tx,

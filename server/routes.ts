@@ -3947,11 +3947,14 @@ export async function registerRoutes(
             .map((e) => ({
               treatmentType: e.treatmentType,
               sessionCount: e.sessionCount,
+              //  **سطرُ «منها مهداة»** (§4.ht): كلفتُه صفر من الجدول نفسِه، ويبقى عَلَمُه حتى صفّ الدفعة.
               cost: physioEntryCost({
-                treatmentType: e.treatmentType as string, sessionCount: e.sessionCount,
+                treatmentType: e.treatmentType as string, sessionCount: e.sessionCount, isFree: e.isFree === true,
               }),
+              ...(e.isFree === true ? { isFree: true } : {}),
             }))
-          : (entries ?? []).filter((e) => e.treatmentType);
+          //  «منها مهداة» لجلسات العلاج الطبيعي وحدها (§4.ht) — لا هديةَ سطرٍ في الاستشارة و«خدمة أخرى».
+          : (entries ?? []).filter((e) => e.treatmentType).map(({ isFree: _f, ...e }) => e);
         const validEntries = canonEntries;
         const stdPrice = isPhysioService
           ? canonEntries.reduce((s, e) => s + e.cost, 0)
@@ -4002,6 +4005,7 @@ export async function registerRoutes(
               kind: "new_service", serviceType,
               entries: validEntries.map((e) => ({
                 treatmentType: e.treatmentType, sessionCount: e.sessionCount,
+                ...((e as any).isFree === true ? { isFree: true } : {}),
               })),
               serviceNotes: notes ?? null,
               paymentTreatmentType: paymentTreatmentType ?? null,
@@ -4149,6 +4153,8 @@ export async function registerRoutes(
           treatmentType: String(e?.treatmentType || ""),
           sessionCount: Math.max(0, Math.floor(Number(e?.sessionCount) || 0)),
           isFree: Boolean(e?.isFree),
+          //  سطرُ «منها مهداة» (§4.ht) — يُكتب له صفُّ هديةٍ يعرفه الاسترجاع.
+          ...(e?.isFree === true ? { giftLine: true } : {}),
         }))
         .filter((e: any) => PHYSIO_TREATMENT_TYPES.includes(e.treatmentType) && e.sessionCount > 0);
       if (entries.length === 0) return res.status(400).json({ message: "أدخل نوع علاج وعدد جلسات صحيحاً" });
@@ -4893,6 +4899,11 @@ export async function registerRoutes(
     //  البنود كلِّها. **ونفسُ بوّابة الصلاحية للاثنين**: مَن لا يملك المنحَ
     //  المجّانيّ لا يصنعه من بابٍ خلفيّ، ويبقى بندُه بكلفته كما وصل.
     const entryIsFree = (e: any) => mayGrantFree && (e?.isFree === true || isFreeSessions);
+    //  **ولا هديةَ تسقط بصمت** (§4.ht): بندٌ «مهدى» ممّن لا يملك «اعتماد الخصم» كان يُتخطّى ويُردّ ٢٠١ — فيظنّ الموظّفُ أنّ جلساتِ
+    //  الهدية سُجّلت وهي لم تُسجَّل. فالطلبُ كلُّه يُردّ بسببه.
+    if (!mayGrantFree && Array.isArray(treatmentEntries) && treatmentEntries.some((e: any) => e?.isFree === true)) {
+      return res.status(403).json({ message: "الجلسات المهداة تحتاج صلاحية «اعتماد الخصم» — اطلبها من المسؤول" });
+    }
 
     // ══ **مَن يملك كتابة دفعة أصلاً؟** ═══════════════════════════════════
     // `isAuthenticated` وحدها تتحقّق من وجود جلسة، لا من الصلاحية — أيّ

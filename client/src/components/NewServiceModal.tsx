@@ -38,6 +38,8 @@ import { z } from "zod";
 import { useToast } from "@/hooks/use-toast";
 import { nextSubmissionToken, mintSubmissionToken } from "./patient_service_launcher_logic";
 import { PHYSIO_TREATMENT_PRICES } from "@shared/pricing";
+import { expandPhysioGiftRows, physioGiftRowsBlocked, physioGiftTotal, physioPaidCount } from "@shared/physio_gift_entry";
+import { PhysioGiftInput, PhysioGiftSummary } from "./PhysioGiftFields";
 import {
   ServiceDiscountFields, EMPTY_DISCOUNT, discountBlocked, discountPayload,
   hasDiscount, paymentEntryRequired, type DiscountDraft,
@@ -68,8 +70,11 @@ interface NewServiceModalProps {
 
 interface TreatmentEntry {
   treatmentType: string;
+  /** العددُ الكلّيّ — مدفوعٌ ومهدى معاً (§4.ht). */
   sessionCount: number;
   cost: number;
+  /** «منها مهداة» (§4.ht). */
+  giftCount?: number;
 }
 
 const formSchema = z.object({
@@ -215,9 +220,10 @@ export function NewServiceModal({
       const price = TREATMENT_PRICES[entry.treatmentType];
       if (price === undefined) return entry;
       if (entry.treatmentType === "استشارة طبية") {
-        return { ...entry, sessionCount: 0, cost: 0 };
+        return { ...entry, sessionCount: 0, cost: 0, giftCount: 0 };
       }
-      return { ...entry, cost: price * (entry.sessionCount || 0) };
+      //  **الكلفةُ للمدفوع وحده** (§4.ht): «منها مهداة» بلا مبلغ.
+      return { ...entry, cost: price * physioPaidCount(entry) };
     });
 
     const hasChanged = updatedEntries.some((e, i) => e.cost !== treatmentEntries[i].cost || e.sessionCount !== treatmentEntries[i].sessionCount);
@@ -238,8 +244,11 @@ export function NewServiceModal({
   //  يعيد حسابه بالجدول نفسه، فما يراه الموظّف هو ما يُحفَظ.
   const standardPrice = treatmentEntries.reduce((sum, e) => {
     const price = TREATMENT_PRICES[e.treatmentType];
-    return sum + (price === undefined ? 0 : price * (e.sessionCount || 0));
+    return sum + (price === undefined ? 0 : price * physioPaidCount(e));
   }, 0);
+  //  **«منها مهداة»** (§4.ht): هديةٌ أكثر من الكلّيّ تمنع الحفظ، وسطرٌ كلُّه هدية بيعٌ بلا مبلغ.
+  const giftBlocked = isPhysioService && physioGiftRowsBlocked(treatmentEntries);
+  const giftSessions = isPhysioService ? physioGiftTotal(treatmentEntries) : 0;
   const newTotal = currentTotalCost + serviceCostValue;
   const paidNowValue = Number(form.watch("paidNow")) || 0;
   const remainingAfter = Math.max(0, serviceCostValue - paidNowValue);
@@ -276,7 +285,17 @@ export function NewServiceModal({
       }
     }
     
-    const validEntries = treatmentEntries.filter(e => e.treatmentType);
+    if (giftBlocked) {
+      toast({ title: "المهداة أكثر من العدد الكلّي", description: "صحّح «منها مهداة» في السطر الأحمر.", variant: "destructive" });
+      return;
+    }
+    const typedEntries = treatmentEntries.filter(e => e.treatmentType);
+    //  **السطرُ سطران للحفظ** (§4.ht): المدفوعُ بكلفته والمهدى `isFree` بلا كلفة — صفُّ هديةٍ يعرفه العدّادُ والاسترجاع.
+    const validEntries = expandPhysioGiftRows(typedEntries, (r) => ({
+      treatmentType: r.treatmentType, sessionCount: r.sessionCount,
+      cost: r.isFree ? 0 : (TREATMENT_PRICES[r.treatmentType] ?? 0) * r.sessionCount,
+      ...(r.isFree ? { isFree: true as const } : {}),
+    }));
 
     //  **والصفرُ وحده لا يعني «مجّاناً»**: المجّانيّ يُختار صراحةً من سعرٍ
     //  أصليٍّ موجب فيمرّ بالاعتماد. ونفسُ قواعد الخادم معروضةً قبل الضغط.
@@ -298,7 +317,7 @@ export function NewServiceModal({
     }
 
     const hasMedicalConsultationOnly = isPhysioService && validEntries.length === 1 && validEntries[0].treatmentType === "استشارة طبية";
-    if (!hasMedicalConsultationOnly && !hasDiscount(discount, standardPrice) && serviceCost <= 0) {
+    if (!hasMedicalConsultationOnly && !(giftSessions > 0) && !hasDiscount(discount, standardPrice) && serviceCost <= 0) {
       toast({
         title: t.modals.costError,
         description: t.modals.costErrorDesc,
@@ -449,7 +468,7 @@ export function NewServiceModal({
                           value={entry.treatmentType}
                           onValueChange={(val) => {
                             const updated = [...treatmentEntries];
-                            updated[index] = { ...updated[index], treatmentType: val, sessionCount: val === "استشارة طبية" ? 0 : updated[index].sessionCount, cost: 0 };
+                            updated[index] = { ...updated[index], treatmentType: val, sessionCount: val === "استشارة طبية" ? 0 : updated[index].sessionCount, giftCount: 0, cost: 0 };
                             setTreatmentEntries(updated);
                             setManualCostOverride(false);
                           }}
@@ -468,7 +487,8 @@ export function NewServiceModal({
                       </div>
 
                       {entry.treatmentType && entry.treatmentType !== "استشارة طبية" && (
-                        <div className="w-[90px]">
+                        <label className="flex flex-col gap-0.5 w-[96px]">
+                          <span className="text-[11px] text-muted-foreground">عدد الجلسات الكلّي</span>
                           <Input
                             type="text"
                             inputMode="numeric"
@@ -484,8 +504,15 @@ export function NewServiceModal({
                             placeholder={t.modals.sessionCount}
                             data-testid={`input-service-session-count-${index}`}
                           />
-                        </div>
+                        </label>
                       )}
+
+                      <PhysioGiftInput row={entry} testId={`input-service-gift-count-${index}`}
+                        onChange={(gift) => {
+                          const updated = [...treatmentEntries];
+                          updated[index] = { ...updated[index], giftCount: gift };
+                          setTreatmentEntries(updated);
+                        }} />
 
                       <div className="text-sm font-mono text-muted-foreground">
                         {entry.cost.toLocaleString("en-US")}
@@ -506,6 +533,7 @@ export function NewServiceModal({
                         </Button>
                       )}
                     </div>
+                    <PhysioGiftSummary row={entry} price={TREATMENT_PRICES[entry.treatmentType]} testId={`service-gift-summary-${index}`} />
                   </div>
                 ))}
                 <Button
@@ -648,7 +676,7 @@ export function NewServiceModal({
             <Button 
               type="submit" 
               className="w-full h-11 text-base font-semibold" 
-              disabled={isPending}
+              disabled={isPending || giftBlocked}
               data-testid="button-submit-new-service"
             >
               {isPending ? (
