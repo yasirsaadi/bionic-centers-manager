@@ -35,7 +35,7 @@ interface Outcome { outcome: string; textAr?: string | null; questions?: (string
 interface CompareItem { jobId: number; kind: string; status: JobStatus; at: string; examId: number | null; sameExamContent: boolean | null; outcome: Outcome;
   usd: number; estimated: boolean; tokens: CostRow["tokens"]; web: CostRow["web"]; turns: number }
 
-interface LatencyGroup { env: "deployed" | "local"; envAr: string; mode: "fast" | "full"; simulated: boolean; total: LatencyStats; processing: LatencyStats;
+interface LatencyGroup { env: "deployed" | "local"; envAr: string; mode: "fast" | "full"; simulated: boolean; modelLabel: string; total: LatencyStats; processing: LatencyStats;
   outcomes: Record<string, number>; exits: Record<string, number> }
 interface LatencyReport { targetMs: number; groups: LatencyGroup[]; unlabeled: number; window: number }
 
@@ -64,9 +64,9 @@ function LatencyCard() {
             );
             const sec = (ms: number | null) => (ms == null ? "—" : (ms / 1000).toFixed(ms < 10_000 ? 1 : 0));
             return (
-              <li key={`${g.env}-${g.mode}-${g.simulated}`} className={cn("rounded-md border px-2.5 py-1.5 min-w-0", g.simulated ? "border-slate-200 bg-slate-50 text-slate-600" : "border-sky-200 bg-sky-50/50")}
+              <li key={`${g.env}-${g.mode}-${g.simulated}-${g.modelLabel}`} className={cn("rounded-md border px-2.5 py-1.5 min-w-0", g.simulated ? "border-slate-200 bg-slate-50 text-slate-600" : "border-sky-200 bg-sky-50/50")}
                 data-testid={`ai-latency-${g.env}-${g.mode}${g.simulated ? "-sim" : ""}`}>
-                <div className="text-xs font-semibold">{g.mode === "fast" ? "المسارُ السريع" : "المسارُ الكامل"} — {g.envAr}{g.simulated ? " · نموذجٌ مزيّف لا يمثّل زمنَ Bionic AI الحقيقيّ" : ""}</div>
+                <div className="text-xs font-semibold">{g.mode === "fast" ? "المسارُ السريع" : "المسارُ الكامل"} — {g.envAr}{g.modelLabel ? ` · ${g.modelLabel}` : ""}{g.simulated ? " · نموذجٌ مزيّف لا يمثّل زمنَ Bionic AI الحقيقيّ" : ""}</div>
                 <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
                   <M label="خطط" v={g.total.n} />
                   <M label="الوسيط" v={sec(g.total.medianMs)} unit={g.total.medianMs == null ? undefined : "ث"} />

@@ -37,6 +37,7 @@ import {
   constraintVerdict, examConstraints, isConstraintIssue, itemRequirementHits, stableFingerprint, type ConstraintSnapshotView,
 } from "@shared/physio_constraint_gate";
 import { parsePlanEdit } from "@shared/physio_plan_versions";
+import { buildPlanView } from "@shared/physio_plan_view";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -473,6 +474,18 @@ async function main() {
     const probe2 = (ap2.json?.view?.phases ?? []).flatMap((p: any) => p.items).find((it: any) => it.target === probe?.target);
     same("ح.٦ **تعديلُ البطاقة في المكتبة بعد الاعتماد لا يغيّر قاعدةَ التوقّف في الورقة المعتمَدة** — تُطبع من لقطة النسخة",
       [Boolean(probe), probe2?.stopIf === probe?.stopIf, probe2?.stopIf === "قاعدةٌ جديدة بعد الاعتماد"], [true, true, false]);
+    //  مراجعةُ Codex على #857: قاعدةٌ **فارغةٌ عمداً** في اللقطة (`null`) تبقى فارغة ولو اكتسبت البطاقةُ قاعدةً بعدها — والحيّةُ للّقطة التي لا تحمل الحقل.
+    const snapRow = (await q(`SELECT snapshot FROM physio_plan_versions WHERE plan_id = $1 ORDER BY version DESC LIMIT 1`, [pl1.id]))[0]?.snapshot;
+    const snapNull = JSON.parse(JSON.stringify(snapRow)), snapLegacy = JSON.parse(JSON.stringify(snapRow));
+    const ex0 = snapNull.phases[0].exercises[0], exL = snapLegacy.phases[0].exercises[0];
+    ex0.card = { ...(ex0.card ?? {}), stopIf: null };
+    if (exL.card) delete exL.card.stopIf;
+    const liveCards = new Map<number, any>([[Number(ex0.exerciseId), { stopIf: "قاعدةٌ أُضيفت بعد الاعتماد" }]]);
+    const viewOf = (snap: any) => buildPlanView({ snapshot: snap, draft: false, version: 1, versionAt: null, versionBy: null, protocolTitle: null, cards: liveCards,
+      constraints: [], startDay: today, urgentReferral: [] });
+    const firstEx = (v: any) => v.phases[0].items.find((it: any) => it.kind === "exercise" && it.target === `exercise:${snapRow.phases[0].position}:${ex0.exerciseId}`);
+    same("ح.٧ **الفارغةُ في اللقطة تبقى فارغة** (`null` محفوظٌ عمداً)، **واللقطةُ القديمة بلا الحقل تأخذ البطاقةَ الحيّة**",
+      [firstEx(viewOf(snapNull))?.stopIf ?? null, firstEx(viewOf(snapLegacy))?.stopIf ?? null], [null, "قاعدةٌ أُضيفت بعد الاعتماد"]);
 
     console.log(`\n⏱️  مدّةُ سيناريو «أ» (بنموذجٍ مزيّف): ${((Date.now() - t0) / 1000).toFixed(1)} ث — لا تقيس زمنَ النموذج الحقيقيّ`);
   } finally {

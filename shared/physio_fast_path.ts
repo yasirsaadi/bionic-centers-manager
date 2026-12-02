@@ -86,7 +86,8 @@ export function fastPathEligibility(a: unknown, opts: { today: string; texts: re
   if (core.irritability === "high") exits.push(X("high_irritability", "التهيّجُ عالٍ — الجرعةُ تحتاج حكماً فردياً"));
   const constraints = examConstraints(a, opts.texts);
   if (constraints.length) exits.push(X("explicit_restrictions", `قيودُ حركةٍ أو تحميلٍ صريحة: ${constraints.map((c) => c.labelAr).join(" · ")}`));
-  const fac = Number(core.fac);
+  //  الخانةُ الفارغة ليست FAC 0 (`Number(null)` = 0) — مراجعةُ Codex على #858.
+  const fac = core.fac == null || core.fac === "" ? NaN : Number(core.fac);
   if (Number.isFinite(fac) && fac <= 3) exits.push(X("low_fac", `مستوى المشي FAC ${fac} — يحتاج إشرافاً أو مساعدة`));
 
   //  ٥. ما يخصّ كلَّ مسار.
