@@ -2353,9 +2353,11 @@ async function state(pid: number) {
 
       //  والسطرُ تحت الخانتين يقول مبلغَ الدفعة لا سعراً مقسوماً (الدفعةُ جزءٌ من الثمن).
       const { physioGiftSummary } = await import("@shared/physio_gift_entry");
-      const sm = physioGiftSummary({ treatmentType: T, sessionCount: 14, giftCount: 4 }, undefined, 275000);
-      check(sm?.paid === "للمريض 10 جلسات مدفوعة — مبلغ هذه الدفعة 275,000",
-        "عه١٥. **وسطرُ «تعديل الدفعة»** بمبلغ الدفعة لا بسعرٍ مقسوم (٢٧٥٬٠٠٠ ÷ ١٠ كان يُظهر ٢٧٬٥٠٠)", JSON.stringify(sm));
+      const sm = physioGiftSummary({ treatmentType: T, sessionCount: 14, giftCount: 4 }, 35000, 275000);
+      const sm2 = physioGiftSummary({ treatmentType: T, sessionCount: 14, giftCount: 4 }, 35000, 350000);
+      check(sm?.paid === "للمريض 10 جلسات مدفوعة × 35,000 = 350,000 — ومبلغ هذه الدفعة 275,000"
+        && sm2?.paid === "للمريض 10 جلسات مدفوعة × 35,000 = 350,000",
+        "عه١٥. **وسطرُ «تعديل الدفعة»** بسعر الجلسة (١٠ × ٣٥٬٠٠٠ = ٣٥٠٬٠٠٠ — واقعةُ وفاء) ومبلغُ الدفعة بجانبه حين يختلف، لا بدله", JSON.stringify([sm, sm2]));
     }
 
     console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);
