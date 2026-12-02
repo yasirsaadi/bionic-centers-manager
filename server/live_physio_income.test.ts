@@ -96,6 +96,8 @@ async function main() {
       [200, [[B, 105000], [Z, 25000]].sort((a, b) => a[0] - b[0]), 130000]);
     const r2 = await get({ flag: true, branches: [K] });
     same("ب٢. **وفرعٌ خارج نطاقه لا يظهر**: صاحبُ كربلاء وحدها (بلا علاجٍ طبيعي) ⟵ لا فروع ومجموعٌ صفر", [r2.status, r2.body?.branches, r2.body?.total], [200, [], 0]);
+    same("ب٢أ. **ولا اختفاءَ صامت**: بلا فرعِ علاجٍ طبيعيّ يحمل الردُّ فروعَ حسابه بأسمائها ليقول اللوحُ السبب (واقعةُ سليم)", r2.body?.accountBranches, [{ id: K, name: "كربلاء اختبار-وارد" }]);
+    same("ب٢ب. ومَن له فرعُ علاجٍ طبيعيّ لا يحمل الحقل", "accountBranches" in (r.body ?? {}), false);
     const r3 = await get({ flag: true, branches: [Z] });
     same("ب٣. وذي قار وحدها ⟵ ذي قار وحدها", (r3.body?.branches ?? []).map((b: any) => [b.id, b.today]), [[Z, 25000]]);
 
@@ -114,6 +116,10 @@ async function main() {
     same("د٤. اللوحةُ لغير المسؤول بمفتاحه، والمفتاحُ في نافذة المستخدم، والنقطةُ موصوفةٌ للمساعد", [
       dash.includes(`{!isAdmin && canViewLivePhysioIncome && <LiveRevenueBoard variant="physio" />}`), admin.includes(`data-testid="switch-canViewLivePhysioIncome"`),
       catalog.includes(`"/api/dashboard/live-physio-revenue":`)], [true, true, true]);
+    const board = readFileSync("client/src/components/LiveRevenueBoard.tsx", "utf8");
+    same("د٥. لوحُ العلاج الطبيعي يقول السببَ بدل أن يختفي: بلا فروع، وعند الرفض أو التعثّر", [
+      board.includes(`testId="live-physio-revenue-empty"`), board.includes(`testId="live-physio-revenue-error"`),
+      /if \(physio && data\.branches\.length === 0\) return null;/.test(board)], [true, true, false]);
   } finally {
     await q(`UPDATE system_users SET is_active=false WHERE id=9881`).catch(() => undefined);
     httpServer.close();

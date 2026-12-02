@@ -3,7 +3,7 @@ import { Card } from "@/components/ui/card";
 import { Banknote, Eye, EyeOff, Radio, Smartphone } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { PRIVACY_MASK } from "@/lib/privacy_mask";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 interface BranchRow {
   id: number;
@@ -16,6 +16,8 @@ interface LiveRevenue {
   asOf: string;
   branches: BranchRow[];
   total: number;
+  /** لوحُ العلاج الطبيعي بلا فروع: فروعُ الحساب ليُقال السبب (§4.hw التكملة). */
+  accountBranches?: { id: number; name: string }[];
 }
 
 /**
@@ -104,6 +106,18 @@ function LockScreenToggle() {
   );
 }
 
+function PhysioBoardNotice({ testId, children }: { testId: string; children: ReactNode }) {
+  return (
+    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-1" data-testid={testId}>
+      <h3 className="font-bold text-slate-800 flex items-center gap-2">
+        <Radio className="w-5 h-5 text-amber-600" />
+        العلاج الطبيعي — الوارد المباشر اليوم
+      </h3>
+      <p className="text-sm text-slate-700 leading-relaxed">{children}</p>
+    </div>
+  );
+}
+
 /**
  * `variant="physio"` (§4.hw — طلبُ المالك لسليم): **العلاجُ الطبيعيّ وحده** لمن أشعل له المالكُ «الوارد المباشر للعلاج الطبيعي» — ما قُبض اليوم على حالات
  * العلاج الطبيعي في فروعه التي فيها علاجٌ طبيعيّ (`/api/dashboard/live-physio-revenue`)، بلا زرّ شاشة القفل (للمسؤول وحده).
@@ -114,11 +128,11 @@ export function LiveRevenueBoard({ privacy, variant = "all" }: { privacy?: { hid
   const endpoint = physio ? "/api/dashboard/live-physio-revenue" : "/api/dashboard/live-revenue";
   // Three seconds: fast enough that a payment lands while the patient is still
   // at the desk, cheap enough that it is one grouped SUM per tick.
-  const { data, isError } = useQuery<LiveRevenue>({
+  const { data, isError, error } = useQuery<LiveRevenue>({
     queryKey: [endpoint],
     queryFn: async () => {
       const res = await fetch(endpoint, { credentials: "include" });
-      if (!res.ok) throw new Error("forbidden");
+      if (!res.ok) throw new Error(String(res.status));
       return res.json();
     },
     refetchInterval: 3000,
@@ -127,8 +141,28 @@ export function LiveRevenueBoard({ privacy, variant = "all" }: { privacy?: { hid
     retry: false,
   });
 
+  //  **لوحُ العلاج الطبيعي لا يختفي صامتاً** (واقعةُ سليم ٢٠٢٦-١٢-٠٢): المفتاحُ مشغَّلٌ فاللوحُ يقول لماذا لا أرقام — المسؤولُ يرى الوارد كلَّه فيبقى كما كان.
+  if (physio && isError) {
+    const forbidden = (error as Error | null)?.message === "403";
+    return (
+      <PhysioBoardNotice testId="live-physio-revenue-error">
+        {forbidden
+          ? "«الوارد المباشر للعلاج الطبيعي» غيرُ مشغَّلٍ لحسابك بعد — أعد تحميل الصفحة، وإن بقي فاطلب من المسؤول تشغيلَه من «المستخدمين»."
+          : "تعذّرت قراءةُ الوارد المباشر للعلاج الطبيعي — يُعاد المحاولة تلقائياً."}
+      </PhysioBoardNotice>
+    );
+  }
   if (isError || !data) return null;
-  if (physio && data.branches.length === 0) return null;
+  if (physio && data.branches.length === 0) {
+    const names = (data.accountBranches ?? []).map((b) => b.name);
+    return (
+      <PhysioBoardNotice testId="live-physio-revenue-empty">
+        لا فرعَ في حسابك فيه علاجٌ طبيعيّ مفعَّل، فلا وارد يُعرض.
+        {names.length ? ` فروعُ حسابك: ${names.join("، ")}.` : " وحسابُك بلا فروع."}
+        {" "}يضيف المسؤولُ فرعَ العلاج الطبيعيّ إلى حسابك من «المستخدمين»، أو يفعّل أجهزةَ الفرع من مكتبة البروتوكولات.
+      </PhysioBoardNotice>
+    );
+  }
 
   return (
     <div className="space-y-3" data-testid={physio ? "live-physio-revenue-board" : "live-revenue-board"}>
