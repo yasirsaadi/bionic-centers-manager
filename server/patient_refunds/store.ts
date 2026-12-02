@@ -92,9 +92,9 @@ export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: nu
   const [pt] = await rows<{ physio_plan: unknown; treatment_type: string | null; total_cost: number | null }>(ex, sql`
     SELECT physio_plan, treatment_type, total_cost FROM patients WHERE id = ${patientId}`);
   const [c] = await rows<{ cost: number | null }>(ex, sql`SELECT cost FROM patient_cases WHERE id = ${caseId}`);
-  const pays = await rows<{ payment_treatment_type: string | null; session_count: number | null; is_free_sessions: boolean | null; returned_sessions: unknown;
+  const pays = await rows<{ id: number; payment_treatment_type: string | null; session_count: number | null; is_free_sessions: boolean | null; returned_sessions: unknown;
     amount: number | null; day: string | null }>(ex, sql`
-    SELECT payment_treatment_type, session_count, is_free_sessions, returned_sessions, amount,
+    SELECT id, payment_treatment_type, session_count, is_free_sessions, returned_sessions, amount,
            ((date + interval '3 hours')::date)::text AS day FROM payments
      WHERE patient_id = ${patientId} AND case_id = ${caseId} ORDER BY date, id`);
   const visits = await rows<{ treatment_type: string | null; details: string | null; notes: string | null }>(ex, sql`
@@ -109,9 +109,16 @@ export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: nu
   //  بالأقدم أوّلاً، وما زاد على الدفعات (خطّةٌ أو كلفة) بسعر القسم. وسطرٌ بنوعين معاً لا يُقسم فلا يُعدّ دفعة.
   const lots: Record<string, { n: number; price: number }[]> = {};
   const freeKnown: Record<string, number> = {};
+  //  **ما أُرجع بكلّ استرجاعٍ معتمَد** من طلبه (مراجعةُ Codex على #836): الاعتمادُ يكتب المُرجَعَ على صفّ الدفعة حين تحكم الدفعاتُ وحدها،
+  //  وعلى الخطّة حين تحكم الخطّةُ أو الكلفة — والطلبُ يحمله في الحالات كلِّها مربوطاً بدفعة الاسترجاع، فهو المصدرُ الواحد.
+  const approvedReturns = await rows<{ payment_id: number; sessions_returned: unknown }>(ex, sql`
+    SELECT payment_id, sessions_returned FROM patient_refund_requests
+     WHERE case_id = ${caseId} AND status = 'approved' AND payment_id IS NOT NULL AND sessions_returned IS NOT NULL`);
+  const returnedByPayment = new Map<number, unknown>(approvedReturns.map((r) => [Number(r.payment_id), r.sessions_returned]));
   for (const x of pays) {
     //  **المُرجَعُ سابقاً** (المدفوعُ منه بلا المُهدى الملغى) يخرج من أحدث دفعةٍ كانت قائمةً يومَ استرجاعه (مراجعةُ Codex على #835).
-    for (const e of (Array.isArray(x.returned_sessions) ? x.returned_sessions : []) as ReturnedSessions[]) {
+    const back0 = returnedByPayment.has(Number(x.id)) ? returnedByPayment.get(Number(x.id)) : x.returned_sessions;
+    for (const e of (Array.isArray(back0) ? back0 : []) as ReturnedSessions[]) {
       let back = Math.max(0, (Number(e?.sessionCount) || 0) - (Number(e?.giftCut) || 0));
       const ls = e?.treatmentType ? lots[e.treatmentType] ?? [] : [];
       for (let i = ls.length - 1; i >= 0 && back > 0; i--) { const k = Math.min(back, ls[i].n); ls[i].n -= k; back -= k; }
