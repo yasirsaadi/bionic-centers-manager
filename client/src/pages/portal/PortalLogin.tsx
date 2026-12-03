@@ -8,6 +8,8 @@ import { CENTER_CONTACTS } from "@shared/patient_card";
 import { PORTAL_NO_CODE_HINT } from "@shared/patient_portal";
 import { toEnglishDigits } from "@shared/digits";
 import { portalApi, PortalHttpError } from "./portal_api";
+import { pushSupport } from "@/lib/web_push";
+import { IosSteps } from "./PortalNotifications";
 
 const CODE_LEN = 5;
 
@@ -115,6 +117,15 @@ export function PortalLogin({ onLoggedIn }: { onLoggedIn: () => void }) {
           <p className="mt-1 text-sm text-teal-50">مجموعة مراكز د. ياسر الساعدي</p>
         </div>
 
+        {/* **الآيفون في Safari**: التطبيقُ المثبَّت على الشاشة الرئيسية له ملفّاتُه وحده — دخولٌ هنا يستهلك الكودَ ثمّ يفتح المثبَّتُ بلا دخول.
+            فالتثبيتُ أوّلاً، والدخولُ من الأيقونة. */}
+        {pushSupport() === "ios-home-screen" && (
+          <div className="mt-6 rounded-3xl bg-white shadow-2xl p-4 space-y-3 text-start" data-testid="portal-ios-before-login">
+            <p className="text-sm font-bold leading-6 text-slate-900">على الآيفون: أضِف «صفحة المريض» إلى الشاشة الرئيسية أوّلاً، وادخل منها.</p>
+            <IosSteps beforeLogin />
+            <p className="text-xs leading-5 text-slate-500">الكودُ يُستعمل مرّةً واحدة، والدخولُ من Safari لا ينتقل إلى الأيقونة.</p>
+          </div>
+        )}
         <form onSubmit={submit} className="mt-6 rounded-3xl bg-white shadow-2xl p-5 space-y-4" data-testid="portal-login-form">
           <div>
             <label htmlFor="portal-name" className="block text-sm font-semibold text-slate-700 mb-1.5">الاسم الكامل</label>

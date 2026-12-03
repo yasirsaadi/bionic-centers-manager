@@ -11,7 +11,9 @@ import { runAppointmentRemindersOnce } from "./patient_portal/notify";
 import { notePortalInvite, portalInviteMiddleware } from "./patient_portal/invite_notice";
 import { invalidateClosedBranches } from "./branches/closure";
 import { softDeletePatient } from "./patients/trash_store";
-import { physioPaidGiftSplit, physioPaidGiftTotals, physioPaidGiftLines } from "@shared/physio_paid_gift";
+import { physioPaidGiftSplit, physioPaidGiftTotals, physioPaidGiftLines, giftPhrase } from "@shared/physio_paid_gift";
+import { redactForLog } from "./log_redaction";
+import { reminderResetAfterReschedule } from "./patient_portal/notify";
 import {
   appointmentNoticeText, baghdadMoment, branchPhrase, normalizePortalCode, portalNameKey, PORTAL_LOGIN_FAILED_MESSAGE,
 } from "@shared/patient_portal";
@@ -34,6 +36,9 @@ const S = {
   mgr1: { userId: MGR1, role: "branch_manager", roles: ["branch_manager"], isAdmin: false, branchId: 1, accessibleBranches: [1, 2], displayName: "مدير بغداد", permissions: { canViewPatients: true } },
   ther: { userId: THER, role: "therapist", roles: ["therapist"], isAdmin: false, branchId: 1, accessibleBranches: [1], displayName: "معالج", permissions: { canViewPatients: true } },
   doc: { userId: DOC, role: "doctor", roles: ["doctor"], isAdmin: false, branchId: 1, accessibleBranches: [1], displayName: "طبيب", permissions: { canViewPatients: true } },
+  //  استقبالٌ بلا «عرض المرضى» — وحسابٌ يبيع بلا حراسة الملفّ (المحاسب، §4.go).
+  recvNoView: { userId: 9810, role: "reception", roles: ["reception"], isAdmin: false, branchId: 1, accessibleBranches: [1], displayName: "استقبال بلا عرض", permissions: { canViewPatients: false, canAddPatients: true } },
+  acct: { userId: 9808, role: "accountant", roles: ["accountant"], isAdmin: false, branchId: 1, accessibleBranches: [1], displayName: "محاسب", permissions: { canAddPayments: true } },
 };
 interface Res { status: number; body: any; headers: Headers; raw: string }
 async function http(method: string, path: string, opts: { session?: any; cookie?: string | null; body?: any } = {}): Promise<Res> {
@@ -52,7 +57,29 @@ const cookieOf = (r: Res): string | null => {
   return m && m[1] ? `bc_portal=${m[1]}` : null;
 };
 const login = (name: string, phone: string, code: string | null, cookie?: string) => http("POST", "/api/portal/login", { body: { name, phone, code }, cookie });
-const codeOf = async (pid: number) => (await staff("GET", `/api/patients/${pid}/portal`, S.admin)).body?.code as string;
+/** اتصالُ الإشارة الحيّة كما تفتحه شاشةُ موظّف — أسماءُ الأحداث وحدها. */
+async function openLive(session: any): Promise<{ events: string[]; close: () => void }> {
+  const ac = new AbortController();
+  const events: string[] = [];
+  const r = await fetch(`${BASE}/api/live/stream?origin=test-portal`, {
+    headers: { accept: "text/event-stream", "x-test-session-b64": Buffer.from(JSON.stringify(session), "utf8").toString("base64") }, signal: ac.signal,
+  });
+  if (r.ok && r.body) {
+    void (async () => {
+      const reader = r.body!.getReader();
+      const dec = new TextDecoder();
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          for (const m of dec.decode(value, { stream: true }).matchAll(/^event: (\S+)/gm)) events.push(m[1]);
+        }
+      } catch { /* أُغلق */ }
+    })();
+  }
+  return { events, close: () => ac.abort() };
+}
+const codeOf = async (pid: number) => (await staff("GET", `/api/patients/${pid}/portal`, S.admin)).body?.portalCode as string;
 
 //  الساعةُ محقونة: الخميس ٢٠٣٠-٠١-١٠ ١٢:٠٠ بتوقيت بغداد.
 let NOW = new Date("2030-01-10T09:00:00Z");
@@ -82,6 +109,13 @@ async function main() {
   same("أ٦. الاسمُ للمطابقة: الهمزات والتاء المربوطة والفراغات", [portalNameKey(" أحمد  علي   حسن "), portalNameKey("احمد علي حسن")], ["احمدعليحسن", "احمدعليحسن"]);
   same("أ٧. الكودُ بأرقامه العربية يُقبل، وأربعةُ أرقام لا", [normalizePortalCode("١٢٣٤٥"), normalizePortalCode("1234"), normalizePortalCode("12 345")], ["12345", null, "12345"]);
   same("أ٨. يومٌ لا وجودَ له يُردّ", [baghdadMoment("2030-02-31", "10:00"), baghdadMoment("2030-01-11", "10:30")?.toISOString()], [null, "2030-01-11T07:30:00.000Z"]);
+  same("أ٩. الهديةُ بعد «لديك» — المثنّى مرفوعٌ وصفتاه تتبعانه (مراجعةُ البوابة)",
+    [physioPaidGiftLines(physioPaidGiftTotals(physioPaidGiftSplit([{ treatmentType: "x", bought: 5, done: 0, freeKnown: 2 }]))).gift, giftPhrase(1), giftPhrase(3), giftPhrase(11)],
+    ["لديك جلستان مجانيتان مهداتان من الدكتور ياسر الساعدي", "جلسة واحدة مجانية مهداة", "3 جلسات مجانية مهداة", "11 جلسة مجانية مهداة"]);
+  //  الأربعاء ١٥ ٢٠:٠٠ بغداد: موعدُ الخميس ١٦ — فات «غداً» ولم يفُت «اليوم»؛ وموعدُ السبت ١٨ — لم يفُت شيء؛ وموعدُ اليوم ١٥ بعد الثامنة — فات الاثنان.
+  same("أ١٠. ما فات تذكيرُه بعد تغيير الوقت", [reminderResetAfterReschedule(new Date("2030-01-16T07:00:00Z"), new Date("2030-01-15T17:00:00Z")),
+    reminderResetAfterReschedule(new Date("2030-01-18T07:00:00Z"), new Date("2030-01-15T17:00:00Z")), reminderResetAfterReschedule(new Date("2030-01-15T18:00:00Z"), new Date("2030-01-15T17:00:00Z"))],
+    [{ dayBeforeServed: true, sameDayServed: false }, { dayBeforeServed: false, sameDayServed: false }, { dayBeforeServed: true, sameDayServed: true }]);
 
   //  ── الخادم ──
   await q(`INSERT INTO branches (id,name) VALUES (1,'بغداد'),(2,'كربلاء'),(3,'الموصل') ON CONFLICT DO NOTHING`);
@@ -89,6 +123,10 @@ async function main() {
     [THER, "therapist", 1, [1]], [DOC, "doctor", 1, [1]], [EXP, "prosthetics_expert", 1, [1]]] as any[]) {
     await q(`INSERT INTO system_users (id, username, password_hash, display_name, role, branch_id, branch_ids, is_active, can_view_patients, can_add_patients, can_add_payments)
              VALUES ($1,$2,'x',$3,$4,$5,$6::jsonb,true,true,true,true) ON CONFLICT (id) DO NOTHING`, [id, `portal_u${id}`, `مستخدم ${id}`, role, b, JSON.stringify(bs)]);
+  }
+  for (const [id, role] of [[9808, "accountant"], [9809, "accountant"], [9810, "reception"]] as any[]) {
+    await q(`INSERT INTO system_users (id, username, password_hash, display_name, role, branch_id, branch_ids, is_active, can_view_patients, can_add_patients, can_add_payments)
+             VALUES ($1,$2,'x',$3,$4,1,'[1]'::jsonb,true,false,$5,true) ON CONFLICT (id) DO NOTHING`, [id, `portal_u${id}`, `مستخدم ${id}`, role, role === "reception"]);
   }
   const app = express(); app.use(express.json());
   app.use((req: any, _res, next) => {
@@ -104,6 +142,11 @@ async function main() {
   //  ترويسةُ الدعوة على مسارٍ صغير — قبل `registerRoutes` فلا يحجبه شيء.
   const inviteApp = express();
   inviteApp.use(express.json());
+  inviteApp.use((req: any, _res, next) => {
+    const raw = req.headers["x-test-session-b64"];
+    req.session = raw ? { branchSession: JSON.parse(Buffer.from(String(raw), "base64").toString("utf8")) } : {};
+    next();
+  });
   inviteApp.use(portalInviteMiddleware);
   inviteApp.post("/t/:id/:status", (req, res) => { notePortalInvite(Number(req.params.id)); res.status(Number(req.params.status)).json(req.body ?? {}); });
   const inviteSrv = createServer(inviteApp); inviteSrv.listen(PORT + 1);
@@ -130,22 +173,31 @@ async function main() {
 
     console.log("\n── ب. الموظّف: الأهليةُ والكود ──");
     const s1 = await staff("GET", `/api/patients/${p1}/portal`, S.recv1);
-    same("ب١. استقبالُ الفرع يرى: مؤهَّل، وكودٌ بخمسة أرقام، ولا جهاز", [s1.status, s1.body?.eligible, /^\d{5}$/.test(s1.body?.code ?? ""), s1.body?.activeDevices, s1.body?.phone], [200, true, true, 0, PHONE]);
+    same("ب١. استقبالُ الفرع يرى: مؤهَّل، وكودٌ بخمسة أرقام، ولا جهاز", [s1.status, s1.body?.eligible, /^\d{5}$/.test(s1.body?.portalCode ?? ""), s1.body?.activeDevices, s1.body?.phone], [200, true, true, 0, PHONE]);
     same("ب٢. استقبالُ فرعٍ آخر ⟵ ٤٠٣، والطبيبُ ⟵ ٤٠٣، والمعالجُ ⟵ ٤٠٣",
       [(await staff("GET", `/api/patients/${p1}/portal`, S.recv2)).status, (await staff("GET", `/api/patients/${p1}/portal`, S.doc)).status, (await staff("GET", `/api/patients/${p1}/portal`, S.ther)).status], [403, 403, 403]);
     const s3 = await staff("GET", `/api/patients/${p3}/portal`, S.recv1);
-    same("ب٣. مَن لم يشترِ: غيرُ مؤهَّل ولا كود", [s3.body?.eligible, s3.body?.code], [false, null]);
+    same("ب٣. مَن لم يشترِ: غيرُ مؤهَّل ولا كود", [s3.body?.eligible, s3.body?.portalCode], [false, null]);
     same("ب٤. ولا «كود جديد» لغير المؤهَّل", (await staff("POST", `/api/patients/${p3}/portal/code`, S.recv1)).status, 409);
     const rot = await staff("POST", `/api/patients/${p1}/portal/code`, S.recv1);
-    same("ب٥. «كود جديد» يتبدّل ويُدقَّق بلا الكود", [rot.status, rot.body?.code !== s1.body?.code,
-      (await q(`SELECT count(*)::int n, bool_and(coalesce(new_values,'') NOT LIKE '%'||$2||'%') clean FROM audit_log WHERE entity_type='patient' AND entity_id=$1 AND action='portal_code_rotated'`, [p1, rot.body?.code]))[0]], [200, true, { n: 1, clean: true }]);
+    same("ب٥. «كود جديد» يتبدّل ويُدقَّق بلا الكود", [rot.status, rot.body?.portalCode !== s1.body?.portalCode,
+      (await q(`SELECT count(*)::int n, bool_and(coalesce(new_values,'') NOT LIKE '%'||$2||'%') clean FROM audit_log WHERE entity_type='patient' AND entity_id=$1 AND action='portal_code_rotated'`, [p1, rot.body?.portalCode]))[0]], [200, true, { n: 1, clean: true }]);
+    same("ب٦. الكودُ لا يُكتب في سجلّ الطلبات (`portalCode` محجوب) — والاسمُ والهاتفُ يبقيان",
+      [JSON.stringify(redactForLog(s1.body)).includes(s1.body.portalCode), JSON.stringify(redactForLog(rot.body)).includes(rot.body.portalCode),
+       JSON.stringify(redactForLog(s1.body)).includes(PHONE), "code" in (s1.body ?? {})], [false, false, true, false]);
 
     console.log("\n── ج. الدخول ──");
     const code1 = await codeOf(p1);
+    const live = await openLive(S.recv1);
+    await new Promise((r) => setTimeout(r, 1400)); //  إشاراتُ ما سبق (كود جديد) تُفرَّغ أوّلاً.
+    live.events.length = 0;
     const ok1 = await login("  احمد  علي حسن ", "+964 770 111 2233", code1.split("").map((d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]).join(""));
     const ck1 = cookieOf(ok1);
     const sc = ok1.headers.get("set-cookie") ?? "";
     same("ج١. الاسمُ بلا همزةٍ وبفراغات، والرقمُ دولياً، والكودُ بأرقامٍ عربية ⟵ يدخل", [ok1.status, ok1.body?.patientId], [200, p1]);
+    await new Promise((r) => setTimeout(r, 1400));
+    same("ج١ب. والدخولُ يُشير لشاشات الموظّفين (الكودُ في الملفّ المفتوح يتحدّث)", live.events.includes("changed"), true);
+    live.close();
     same("ج٢. الملفّ: HttpOnly وSameSite=Lax وسنةٌ كاملة", [/HttpOnly/i.test(sc), /SameSite=Lax/i.test(sc), /Max-Age=31536000/.test(sc), /Path=\//.test(sc)], [true, true, true, true]);
     const token1 = ck1!.split("=")[1];
     const dev1 = (await q(`SELECT id, token_hash FROM patient_portal_devices WHERE patient_id=$1`, [p1]))[0];
@@ -192,6 +244,35 @@ async function main() {
     for (let i = 0; i < 50; i++) last = await login("لا أحد", `0770${String(3000000 + i)}`, "00000");
     same("و١. خمسون محاولةً من عنوانٍ واحد بأرقامٍ مختلفة ⟵ ٤٢٩", [last?.status, last?.body?.error], [429, "portal_login_locked"]);
     same("و٢. وبعدها رقمٌ لم يُجرَّب ⟵ ٤٢٩", (await login("أحمد علي حسن", PHONE, await codeOf(p1))).status, 429);
+    await q(`DELETE FROM patient_portal_attempts`);
+
+    console.log("\n── وب. الحجزُ قبل الفحص — دفعةٌ متزامنة لا تتجاوز العشر ──");
+    const codeNow = await codeOf(p1);
+    const guesses = Array.from({ length: 40 }, (_, i) => String(20000 + i)).filter((c) => c !== codeNow).slice(0, 25);
+    const burst = await Promise.all(guesses.map((c) => login("أحمد علي حسن", PHONE, c)));
+    const st = burst.map((b) => b.status);
+    same("وب١. خمسٌ وعشرون محاولةً في اللحظة نفسِها ⟵ عشرٌ تُفحص وحدها (٩ × ٤٠١ ثمّ ٤٢٩)، والعدّادُ عشر",
+      [st.filter((x) => x === 401).length, st.filter((x) => x === 429).length,
+       (await q(`SELECT failures FROM patient_portal_attempts WHERE key=$1`, ["phone:+9647701112233"]))[0]?.failures], [9, 16, 10]);
+    same("وب٢. والكودُ الصحيحُ بعدها ⟵ ٤٢٩", (await login("أحمد علي حسن", PHONE, codeNow)).status, 429);
+    await q(`DELETE FROM patient_portal_attempts`);
+    for (const c of guesses.slice(0, 3)) await login("أحمد علي حسن", PHONE, c);
+    const okAfter = await login("أحمد علي حسن", PHONE, codeNow);
+    same("وب٣. النجاحُ يردّ حجزَه: الرقمُ من جديد، والعنوانُ ثلاثُ محاولاتٍ خاطئة لا أربع",
+      [okAfter.status, (await q(`SELECT count(*)::int n FROM patient_portal_attempts WHERE key LIKE 'phone:%'`))[0].n,
+       (await q(`SELECT failures FROM patient_portal_attempts WHERE key LIKE 'ip:%'`))[0]?.failures], [200, 0, 3]);
+    await q(`UPDATE patient_portal_devices SET revoked_at = now(), revoke_reason = 'test' WHERE id = (SELECT max(id) FROM patient_portal_devices WHERE patient_id = $1)`, [p1]);
+    await q(`DELETE FROM patient_portal_attempts`);
+
+    console.log("\n── وج. لا دخولَ من موقعٍ آخر ──");
+    const raw = async (headers: Record<string, string>, body: string) => (await fetch(BASE + "/api/portal/login", { method: "POST", headers, body })).status;
+    const jbody = JSON.stringify({ name: "لا أحد", phone: "07705550000", code: "12345" });
+    same("وج١. نموذجٌ عاديّ ⟵ ٤١٥، وأصلٌ آخر ⟵ ٤٠٣، و«cross-site» ⟵ ٤٠٣، والأصلُ نفسُه ⟵ يُفحص (٤٠١)",
+      [await raw({ "content-type": "application/x-www-form-urlencoded" }, "name=x&phone=07705550000&code=12345"),
+       await raw({ "content-type": "application/json", origin: "https://evil.example" }, jbody),
+       await raw({ "content-type": "application/json", "sec-fetch-site": "cross-site" }, jbody),
+       await raw({ "content-type": "application/json", origin: BASE, "sec-fetch-site": "same-origin" }, jbody)], [415, 403, 403, 401]);
+    same("وج٢. وكتابةُ البوابة الأخرى من موقعٍ آخر ⟵ ٤٠٣", (await fetch(BASE + "/api/portal/logout", { method: "POST", headers: { "content-type": "application/json", origin: "https://evil.example", cookie: ck1 ?? "" }, body: "{}" })).status, 403);
     await q(`DELETE FROM patient_portal_attempts`);
 
     console.log("\n── ز. العائلة ──");
@@ -252,10 +333,20 @@ async function main() {
     const endpoint = "https://fcm.googleapis.com/fcm/send/portal-test-1";
     const sub = await http("POST", "/api/portal/push/subscribe", { cookie: ck1b, body: { endpoint, keys: { p256dh: "B".repeat(87), auth: "C".repeat(22) } } });
     same("ي٠. المريضُ يفعّل إشعارات هاتفه", [sub.status, (await http("GET", "/api/portal/me", { cookie: ck1b })).body?.push?.subscribed], [200, true]);
+    const subBody = { endpoint, keys: { p256dh: "B".repeat(87), auth: "C".repeat(22) } };
+    const where = async () => [(await q(`SELECT count(*)::int n FROM staff_push_subscriptions WHERE endpoint=$1`, [endpoint]))[0].n,
+      (await q(`SELECT count(*)::int n FROM patient_push_subscriptions WHERE endpoint=$1`, [endpoint]))[0].n];
+    await staff("POST", "/api/push/subscribe", S.recv1, subBody);
+    const afterStaff = await where();
+    await http("POST", "/api/portal/push/subscribe", { cookie: ck1b, body: subBody });
+    same("ي٠ب. العنوانُ الواحد لهويّةٍ واحدة: الموظّفُ يأخذه من المريض، والمريضُ يأخذه من الموظّف", [afterStaff, await where()], [[1, 0], [0, 1]]);
     const bName = (await q(`SELECT name FROM branches WHERE id=1`))[0].name;
     pushes.length = 0;
     const body = { caseId: c1, branchId: 1, date: "2030-01-13", time: "10:30", kind: "physio_session", patientNote: "أحضر الحذاء الرياضي" };
     same("ي١. المعالجُ والطبيبُ لا يحدّدان ⟵ ٤٠٣", [(await staff("POST", `/api/patients/${p1}/appointments`, S.ther, body)).status, (await staff("POST", `/api/patients/${p1}/appointments`, S.doc, body)).status], [403, 403]);
+    same("ي١ب. والاستقبالُ بلا «عرض المرضى» ⟵ ٤٠٣ (لا تحديدَ ولا قائمةَ يومٍ بأسماء المرضى وهواتفهم)",
+      [(await staff("POST", `/api/patients/${p1}/appointments`, S.recvNoView, body)).status, (await staff("GET", `/api/appointments?branchId=1&date=2030-01-13`, S.recvNoView)).status,
+       (await staff("GET", `/api/patients/${p1}/appointments`, S.recvNoView)).status], [403, 403, 403]);
     same("ي٢. استقبالُ فرعٍ لا يرى المريض ⟵ ٤٠٣، وفرعٌ ليس من فروعه ⟵ ٤٠٣",
       [(await staff("POST", `/api/patients/${p1}/appointments`, S.recv2, { ...body, branchId: 3 })).status, (await staff("POST", `/api/patients/${p1}/appointments`, S.recv1, { ...body, branchId: 3 })).status], [403, 403]);
     await q(`UPDATE branches SET temporarily_closed = true WHERE id = 2`); invalidateClosedBranches();
@@ -278,12 +369,27 @@ async function main() {
       [[[apptId, "جلسة علاج طبيعي", "العلاج الطبيعي", "10:30 ص", "أحضر الحذاء الرياضي"]], false, 1]);
     const ckZ2 = cookieOf(await login("زينب أحمد علي", PHONE, await codeOf(p2)));
     same("ي١٠. وزينب (العائلة) ترى الصندوقَ نفسَه", (await http("GET", "/api/portal/inbox", { cookie: ckZ2 })).body?.items?.map((i: any) => [i.patientId, i.text]), [[p1, expected]]);
+    //  زينب تفعّل إشعاراتها، ثمّ يُلغى أمرُها (تخرج من الأهلية) ويُحدَّد لها موعد ⟵ لا إشعارَ لهاتفها ولا لعائلتها.
+    await http("POST", "/api/portal/push/subscribe", { cookie: ckZ2, body: { endpoint: "https://fcm.googleapis.com/fcm/send/portal-test-z", keys: { p256dh: "F".repeat(87), auth: "G".repeat(22) } } });
+    await q(`UPDATE prosthetic_work_orders SET status='cancelled' WHERE id=$1`, [wo2]);
+    pushes.length = 0;
+    const zAppt = await staff("POST", `/api/patients/${p2}/appointments`, S.admin, { branchId: 1, date: "2030-01-14", time: "10:00", kind: "fitting", department: "prosthetic" });
+    await new Promise((r) => setTimeout(r, 300));
+    same("ي١٠ب. موعدٌ لمن خرج من الأهلية ⟵ لا إشعارَ هاتفٍ له ولا لعائلته (والجهازُ القديم غيرُ مُخرَج)",
+      [zAppt.status, pushes.length, (await q(`SELECT count(*)::int n FROM patient_portal_devices WHERE patient_id=$1 AND revoked_at IS NULL`, [p2]))[0].n > 0], [201, 0, true]);
+    await staff("POST", `/api/appointments/${zAppt.body?.appointment?.id}/status`, S.admin, { status: "cancelled", reason: "اختبار" });
+    await q(`UPDATE prosthetic_work_orders SET status='active' WHERE id=$1`, [wo2]);
+    pushes.length = 0;
+    const zAppt2 = await staff("POST", `/api/patients/${p2}/appointments`, S.admin, { branchId: 1, date: "2030-01-14", time: "11:00", kind: "fitting", department: "prosthetic" });
+    await new Promise((r) => setTimeout(r, 300));
+    same("ي١٠ج. وعادت مؤهَّلة ⟵ يصل هاتفَها وهاتفَ أحمد", pushes.map((p) => p.endpoint).sort(), [endpoint, "https://fcm.googleapis.com/fcm/send/portal-test-z"].sort());
+    await staff("POST", `/api/appointments/${zAppt2.body?.appointment?.id}/status`, S.admin, { status: "cancelled", reason: "اختبار" });
     pushes.length = 0;
     const pt = await staff("PATCH", `/api/appointments/${apptId}`, S.recv1, { time: "12:00" });
     await new Promise((r) => setTimeout(r, 300));
     same("ي١١. تغييرُ الوقت ⟵ إشعارُ «تغيير» وسطرُ تدقيقٍ بالقديم والجديد", [pt.status, pushes.length, String(pushes[0]?.payload?.body ?? "").startsWith("تمّ تغيير موعد جلسة علاج طبيعي لـأحمد إلى يوم الأحد 13/01 الساعة 12:00 م"),
       (await q(`SELECT old_values::jsonb->>'scheduledAt' o, new_values::jsonb->>'scheduledAt' n FROM audit_log WHERE entity_type='appointment' AND entity_id=$1 AND action='update'`, [apptId]))[0]],
-      [200, 1, true, { o: "2030-01-13T07:30:00.000Z", n: "2030-01-13T09:00:00.000Z" }]);
+      [200, 2, true, { o: "2030-01-13T07:30:00.000Z", n: "2030-01-13T09:00:00.000Z" }]); // هاتفُه وهاتفُ زينب (العائلة)
     same("ي١٢. المعالجُ لا يعدّل ولا يغيّر الحالة ⟵ ٤٠٣", [(await staff("PATCH", `/api/appointments/${apptId}`, S.ther, { time: "13:00" })).status,
       (await staff("POST", `/api/appointments/${apptId}/status`, S.ther, { status: "attended" })).status], [403, 403]);
     same("ي١٣. القائمةُ اليومية للفرع", [(await staff("GET", `/api/appointments?branchId=1&date=2030-01-13`, S.recv1)).body?.appointments?.map((a: any) => [a.id, a.time]),
@@ -313,7 +419,7 @@ async function main() {
     const d1 = await runAppointmentRemindersOnce(new Date("2030-01-12T16:05:00Z"));
     await new Promise((r) => setTimeout(r, 300));
     same("ك٢. السابعةُ وخمسُ دقائق ⟵ «غداً» للمحدَّد وحده (لا الملغى، ولا ما حُدّد بعد السابعة)", d1.sent, [{ id: a1, kind: "day_before" }]);
-    same("ك٣. بنصّ «تذكير: غداً» وإشعار", [(await q(`SELECT text FROM patient_inbox WHERE appointment_id=$1 AND kind='appointment_day_before'`, [a1]))[0]?.text?.startsWith("تذكير: غداً موعد إعادة تقييم لـأحمد"), pushes.length], [true, 1]);
+    same("ك٣. بنصّ «تذكير: غداً» وإشعار", [(await q(`SELECT text FROM patient_inbox WHERE appointment_id=$1 AND kind='appointment_day_before'`, [a1]))[0]?.text?.startsWith("تذكير: غداً موعد إعادة تقييم لـأحمد"), pushes.length], [true, 2]); // هاتفُه وهاتفُ زينب
     same("ك٤. ومرّةً واحدة", (await runAppointmentRemindersOnce(new Date("2030-01-12T17:00:00Z"))).sent, []);
     const d2 = await runAppointmentRemindersOnce(new Date("2030-01-13T05:05:00Z"));
     same("ك٥. الثامنةُ صباحاً ⟵ «اليوم» للموعدين المحدَّدين", d2.sent.map((s) => s.id).sort(), [a1, a3].sort());
@@ -322,6 +428,25 @@ async function main() {
     const a4 = await mk("2030-01-13", "15:00");
     same("ك٧. موعدُ اليوم حُدّد بعد الثامنة ⟵ لا تذكيرَ «اليوم»", (await runAppointmentRemindersOnce(new Date("2030-01-13T06:00:00Z"))).sent.filter((s) => s.id === a4), []);
     same("ك٨. ولا تذكيرَ لموعدٍ مضى", (await runAppointmentRemindersOnce(new Date("2030-01-14T16:05:00Z"))).sent.filter((s) => s.id === a1 || s.id === a3), []);
+    //  تغييرُ الوقت بعد تذكيرٍ سبق ⟵ يُعاد التذكيرُ للوقت الجديد (ببصمةٍ جديدة لا تصطدم بالقديمة).
+    at("2030-01-14T06:00:00Z");
+    const b1 = await mk("2030-01-16", "10:00");
+    const b2 = await mk("2030-01-20", "11:00");
+    same("ك٩. «غداً» للموعد الأوّل", (await runAppointmentRemindersOnce(new Date("2030-01-15T16:05:00Z"))).sent.filter((x) => x.id === b1), [{ id: b1, kind: "day_before" }]);
+    at("2030-01-15T17:00:00Z");
+    await staff("PATCH", `/api/appointments/${b1}`, S.recv1, { date: "2030-01-18" });
+    pushes.length = 0;
+    const rb = await runAppointmentRemindersOnce(new Date("2030-01-17T16:05:00Z"));
+    await new Promise((r) => setTimeout(r, 300));
+    same("ك١٠. غُيّر إلى السبت ⟵ «غداً» يصل ثانيةً للوقت الجديد: صفٌّ جديد وإشعار",
+      [rb.sent.filter((x) => x.id === b1), (await q(`SELECT count(*)::int n FROM patient_inbox WHERE appointment_id=$1 AND kind='appointment_day_before'`, [b1]))[0].n, pushes.length > 0],
+      [[{ id: b1, kind: "day_before" }], 2, true]);
+    //  تغييرُ الوقت بعد ساعة تذكير الوقت الجديد ⟵ إشعارُ «التغيير» يكفي، ولا تذكيرَ «غداً» بعده بدقيقة؛ و«اليوم» يصل في موعده.
+    at("2030-01-17T17:00:00Z");
+    await staff("PATCH", `/api/appointments/${b2}`, S.recv1, { date: "2030-01-18" });
+    same("ك١١. غُيّر بعد السابعة إلى الغد ⟵ لا «غداً» بعد إشعار التغيير", (await runAppointmentRemindersOnce(new Date("2030-01-17T17:01:00Z"))).sent.filter((x) => x.id === b2), []);
+    same("ك١٢. و«اليوم» يصلهما صباحَ السبت", (await runAppointmentRemindersOnce(new Date("2030-01-18T05:05:00Z"))).sent.filter((x) => x.id === b1 || x.id === b2).map((x) => [x.id, x.kind]).sort(),
+      [[b1, "same_day"], [b2, "same_day"]].sort());
 
     console.log("\n── ل. الصندوق ──");
     const inb = await http("GET", "/api/portal/inbox", { cookie: ck1b });
@@ -350,6 +475,33 @@ async function main() {
     same("م٤. «إضافة دفعة» بجلساتٍ مدفوعة ⟵ ٢٠١ وترويسةُ رقم المريض", [pay.status, pay.headers.get("x-portal-invite")], [201, String(p7)]);
     const gift = await staff("POST", "/api/payments", S.admin, { patientId: p3, branchId: 1, amount: 0, paymentTreatmentType: "تمارين", sessionCount: 2, isFreeSessions: true });
     same("م٥. وهديةٌ وحدها ⟵ لا ترويسة", gift.headers.get("x-portal-invite"), null);
+    //  مَن حفظ الشراءَ ولا يحرس الملفّ (المحاسب) يرى النافذةَ — لهذا المريض وحده.
+    const p10 = await patient("كرار ماجد", "07744445555", 1);
+    await q(`INSERT INTO payments (patient_id, branch_id, amount, payment_treatment_type, session_count, date) VALUES ($1,1,100000,'تمارين',4,'2029-12-01 10:00')`, [p10]);
+    const acctBefore = (await staff("GET", `/api/patients/${p10}/portal`, S.acct)).status;
+    const ihAs = async (id: number, session: any) => (await fetch(`http://127.0.0.1:${PORT + 1}/t/${id}/200`, { method: "POST",
+      headers: { "content-type": "application/json", "x-test-session-b64": Buffer.from(JSON.stringify(session), "utf8").toString("base64") }, body: "{}" })).headers.get("x-portal-invite");
+    const hdr = await ihAs(p10, S.acct);
+    const acctAfter = await staff("GET", `/api/patients/${p10}/portal`, S.acct);
+    same("م٦. المحاسبُ بعد شرائه ⟵ يقرأ كودَ المريض للنافذة (وقبله ٤٠٣)، ومريضٌ آخر ⟵ ٤٠٣، وموظّفٌ آخر بلا إذن ⟵ ٤٠٣",
+      [acctBefore, hdr, acctAfter.status, /^\d{5}$/.test(acctAfter.body?.portalCode ?? ""), (await staff("GET", `/api/patients/${p6}/portal`, S.acct)).status,
+       (await staff("GET", `/api/patients/${p10}/portal`, { ...S.acct, userId: 9809 })).status], [403, String(p10), 200, true, 403, 403]);
+    //  تسعيرُ جلساتٍ كلُّها هدية ⟵ لا دعوةَ ولا أهلية؛ والخصمُ الجزئيّ شراءٌ ⟵ دعوة.
+    const p11 = await patient("هدى سالم", "07755556666", 1, { is_physiotherapy: true });
+    const giftOnly = await staff("POST", `/api/patients/${p11}/price-physio`, S.recv1, { entries: [{ treatmentType: "روبوت", sessionCount: 4, isFree: true }] });
+    if (giftOnly.status !== 200) console.log(giftOnly.raw);
+    same("م٧. تسعيرٌ كلُّه «منها مهداة» ⟵ لا ترويسة، والمريضُ غيرُ مؤهَّل (الخطّةُ بلا كلفة)",
+      [giftOnly.status, giftOnly.headers.get("x-portal-invite"), (await staff("GET", `/api/patients/${p11}/portal`, S.recv1)).body?.eligible], [200, null, false]);
+    const p12 = await patient("سلمى فاضل", "07766667777", 1, { is_physiotherapy: true });
+    const freeAll = await staff("POST", `/api/patients/${p12}/price-physio`, S.recv1, { entries: [{ treatmentType: "روبوت", sessionCount: 4 }], discount: { isFree: true } });
+    if (freeAll.status !== 200) console.log(freeAll.raw);
+    same("م٨. التبرّعُ بالجلسات كلِّها ⟵ لا ترويسة ولا أهلية", [freeAll.status, freeAll.headers.get("x-portal-invite"), (await staff("GET", `/api/patients/${p12}/portal`, S.recv1)).body?.eligible], [200, null, false]);
+    const p13 = await patient("مها عادل", "07777778888", 1, { is_physiotherapy: true });
+    const cut = await staff("POST", `/api/patients/${p13}/price-physio`, S.recv1, { entries: [{ treatmentType: "روبوت", sessionCount: 4 }], discount: { finalPrice: 200000, reason: "humanitarian" } });
+    if (cut.status !== 200) console.log(cut.raw);
+    same("م٩. خصمٌ جزئيّ بلا دفع الآن ⟵ ترويسةُ الدعوة، والمريضُ مؤهَّل", [cut.status, cut.headers.get("x-portal-invite"), (await staff("GET", `/api/patients/${p13}/portal`, S.recv1)).body?.eligible], [200, String(p13), true]);
+    const giftMore = await staff("POST", `/api/patients/${p13}/price-physio`, S.recv1, { entries: [{ treatmentType: "روبوت", sessionCount: 2, isFree: true }] });
+    same("م١٠. ثمّ هديةٌ وحدها لمؤهَّلٍ بلا جهاز ⟵ ليست شراءً فلا ترويسة", [giftMore.status, giftMore.headers.get("x-portal-invite")], [200, null]);
 
     console.log("\n── ن. الحذفُ والدمج ──");
     //  عليّ: كودٌ وجهازٌ واشتراكٌ وصندوقٌ وموعد ثمّ حذفٌ نهائيّ.

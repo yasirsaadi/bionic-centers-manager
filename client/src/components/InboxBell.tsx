@@ -216,6 +216,8 @@ export function InboxWatcher() {
     const onMsg = (e: MessageEvent) => {
       const url = e.data?.type === "OPEN_URL" ? String(e.data.url ?? "") : "";
       if (!url.startsWith("/") || url.startsWith("//")) return;
+      //  صفحةُ المريض (`/p`) تطبيقٌ آخر خارجَ موجّه الموظّفين — تُفتح بالعنوان لا بالموجّه (كانت تُظهر «غير موجودة»).
+      if (/^\/p(?:[/?#]|$)/.test(url)) { try { e.ports?.[0]?.postMessage("ok"); } catch { /* */ } window.location.assign(url); return; }
       navigate(url);
       try { e.ports?.[0]?.postMessage("ok"); } catch { /* */ }
     };

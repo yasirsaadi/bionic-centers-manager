@@ -36,11 +36,13 @@ import {
 import { familyOfTx, isPortalEligibleTx, loginCandidatesTx } from "./eligibility";
 import { clearPortalCookie, portalOf, requirePortalDevice, setPortalCookie } from "./auth";
 import {
-  createDeviceTx, deviceLabelFromUa, ensurePortalCodeTx, ipAttemptKey, listActiveDevices, lockedForSec, phoneAttemptKey,
-  portalNow, recordFailure, resetAttemptsTx, revokeDeviceTx, rotatePortalCodeTx,
+  createDeviceTx, deviceLabelFromUa, ensurePortalCodeTx, ipAttemptKey, listActiveDevices, phoneAttemptKey,
+  portalNow, refundAttemptSlotTx, reserveAttemptSlot, revokeDeviceTx, rotatePortalCodeTx,
 } from "./store";
 import { portalSelectedView, unreadCount } from "./view";
-import { appointmentNoticeTx, firePortalPush, type PendingPush } from "./notify";
+import { appointmentNoticeTx, firePortalPush, reminderResetAfterReschedule, type PendingPush } from "./notify";
+import { hasInviteGrant } from "./invite_notice";
+import { notifyChange } from "../live/updates";
 
 const rowsOf = async <T = any>(ex: { execute: (q: any) => Promise<any> }, q: any): Promise<T[]> => ((await ex.execute(q)).rows ?? []) as T[];
 const sessionOf = (req: Request): any => (req.session as any)?.branchSession ?? null;
@@ -60,7 +62,22 @@ export const portalUrl = (): string => `${publicBaseUrl() ?? ""}${PORTAL_PATH}`;
 export function mayManageAppointments(s: any): boolean {
   if (!s) return false;
   if (s.isAdmin) return true;
-  return hasRole(s, "branch_manager") || hasRole(s, "reception");
+  //  **وحارسُ ملفّ المريض نفسُه** (`mayManageCommunication`): الاستقبالُ بلا «عرض المرضى» لا يرى أسماءَ المرضى وهواتفَهم من باب المواعيد.
+  return hasRole(s, "branch_manager") || (hasRole(s, "reception") && s.permissions?.canViewPatients === true);
+}
+
+/**
+ * **لا دخولَ للبوابة من موقعٍ آخر** (مراجعةُ البوابة — CSRF الدخول): نموذجٌ عابرُ المواقع كان يُدخل متصفّحَ الضحيّة بحساب المهاجم.
+ * فكتاباتُ `/api/portal/*` تُردّ إن قال المتصفّحُ «cross-site» أو جاء أصلٌ غيرُ أصل الخادم.
+ */
+export function portalCrossSite(req: Request): boolean {
+  if (String(req.get("sec-fetch-site") ?? "").toLowerCase() === "cross-site") return true;
+  const origin = req.get("origin");
+  if (!origin || origin === "null") return origin === "null";
+  let host: string;
+  try { host = new URL(origin).host.toLowerCase(); } catch { return true; }
+  const own = [req.get("host"), req.get("x-forwarded-host")].filter(Boolean).flatMap((h) => String(h).split(",")).map((h) => h.trim().toLowerCase());
+  return !own.includes(host);
 }
 const branchesOf = (s: any): number[] =>
   Array.isArray(s?.accessibleBranches) && s.accessibleBranches.length ? s.accessibleBranches.map(Number) : (s?.branchId ? [Number(s.branchId)] : []);
@@ -127,8 +144,17 @@ const auditBase = (req: Request) => {
 
 export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) {
   // ══════════════════════════════════════ للمريض ══════════════════════════════════════
+  app.use("/api/portal", (req: Request, res: Response, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD" && portalCrossSite(req)) {
+      return res.status(403).json({ error: "cross_site", message: "طلبٌ من موقعٍ آخر" });
+    }
+    next();
+  });
+
   app.post("/api/portal/login", async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
+    //  JSON وحده — نموذجُ HTML من موقعٍ آخر (بلا طلبٍ تمهيديّ) لا يصل.
+    if (!req.is("application/json")) return res.status(415).json({ error: "json_required", message: "طلبٌ غير صالح" });
     try {
       const now = portalNow();
       const body = req.body ?? {};
@@ -136,8 +162,9 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
       const e164 = phone.ok ? phone.e164 : null;
       const phoneKey = phoneAttemptKey(e164 ?? `raw:${digitsOnly(String(body.phone ?? "")).slice(0, 20)}`);
       const ipKey = ipAttemptKey(String(req.ip ?? "unknown"));
-      const wait = await lockedForSec([phoneKey, ipKey], now);
-      if (wait > 0) return res.status(429).json({ error: "portal_login_locked", message: PORTAL_LOGIN_LOCKED_MESSAGE, retryAfterSec: wait });
+      //  **المحاولةُ تُحجز قبل فحص الكود** (ذرّياً) — دفعةُ طلباتٍ متزامنة لا تتجاوز الحدَّ، والنجاحُ يردّها.
+      const slot = await reserveAttemptSlot({ phone: phoneKey, ip: ipKey }, now);
+      if ("waitSec" in slot) return res.status(429).json({ error: "portal_login_locked", message: PORTAL_LOGIN_LOCKED_MESSAGE, retryAfterSec: slot.waitSec });
 
       const code = normalizePortalCode(body.code);
       const nameKey = portalNameKey(typeof body.name === "string" ? body.name : "");
@@ -154,7 +181,7 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
             await rotatePortalCodeTx(tx as any, m.id, null);
             const label = deviceLabelFromUa(req.get("user-agent"));
             const dev = await createDeviceTx(tx as any, m.id, label);
-            await resetAttemptsTx(tx as any, phoneKey);
+            await refundAttemptSlotTx(tx as any, { phone: phoneKey, ip: ipKey });
             await logAudit({
               tx, entityType: "patient", entityId: m.id, action: "portal_login", userId: null, userName: null,
               newValues: { deviceId: dev.id, label }, ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
@@ -166,17 +193,17 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
       }
       if (done) {
         setPortalCookie(res, done.token);
+        //  الكودُ تبدّل وجهازٌ دخل: ملفُّ المريض المفتوح عند الاستقبال يتحدّث (وإلّا قرأ للعائلة كوداً مستعمَلاً).
+        notifyChange(null);
         return res.json({ ok: true, patientId: done.patientId });
       }
       //  **رسالةٌ واحدة** لا تقول أيَّ حقلٍ أخطأ — والمحاولاتُ الباقيةُ على هذا الرقم.
-      const ph = await recordFailure(phoneKey, now);
-      const ip = await recordFailure(ipKey, now);
-      const lockedUntil = [ph.lockedUntil, ip.lockedUntil].filter(Boolean).map((d) => (d as Date).getTime());
-      if (lockedUntil.length) {
+      //  الفشلُ عُدَّ عند الحجز؛ وإن بلغ الحدَّ بهذه المحاولة فالإيقافُ من الآن.
+      if (slot.lockedUntil) {
         return res.status(429).json({ error: "portal_login_locked", message: PORTAL_LOGIN_LOCKED_MESSAGE,
-          retryAfterSec: Math.ceil((Math.max(...lockedUntil) - now.getTime()) / 1000) });
+          retryAfterSec: Math.ceil((slot.lockedUntil.getTime() - now.getTime()) / 1000) });
       }
-      return res.status(401).json({ error: "portal_login_failed", message: PORTAL_LOGIN_FAILED_MESSAGE, attemptsLeft: ph.left });
+      return res.status(401).json({ error: "portal_login_failed", message: PORTAL_LOGIN_FAILED_MESSAGE, attemptsLeft: slot.phone.left });
     } catch {
       console.error("[portal] login failed");
       return res.status(500).json({ error: "failed", message: "تعذّر الدخول — حاول بعد قليل" });
@@ -264,6 +291,8 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
         INSERT INTO patient_push_subscriptions (device_id, endpoint, p256dh, auth, created_at)
         VALUES (${deviceId}, ${s.endpoint}, ${s.keys.p256dh}, ${s.keys.auth}, ${portalNow()})
         ON CONFLICT (endpoint) DO UPDATE SET device_id = EXCLUDED.device_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, failures = 0`);
+      //  **والعنوانُ يترك حسابَ الموظّف على المتصفّح نفسِه** (العاملُ والمفتاحُ واحدان): الأحدثُ تفعيلاً يأخذه.
+      await tx.execute(sql`DELETE FROM staff_push_subscriptions WHERE endpoint = ${s.endpoint}`);
       //  الجهازُ متصفّحٌ واحد: اشتراكٌ واحد له.
       await tx.execute(sql`DELETE FROM patient_push_subscriptions WHERE device_id = ${deviceId} AND endpoint <> ${s.endpoint}`);
     });
@@ -288,7 +317,16 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
   // ══════════════════════════════════════ للموظّف ══════════════════════════════════════
   app.get("/api/patients/:patientId/portal", isAuthenticated, async (req: Request, res: Response) => {
     try {
-      const patient = await resolvePatient(req as any, res);
+      //  مَن حفظ الشراءَ للتوّ يرى نافذةَ «نزّل التطبيق للمريض» ولو لم يكن من حرّاس الملفّ (المحاسبُ يبيع الجزء — §4.go):
+      //  إذنٌ قصير لهذا الموظّف وهذا المريض وحدهما، يكتبه الخادمُ مع ترويسة الدعوة.
+      const sx = sessionOf(req);
+      const pidParam = idParam(req.params.patientId);
+      let patient: { id: number; branchId: number } | null = null;
+      if (pidParam != null && hasInviteGrant(sx?.userId, pidParam)) {
+        const gp: any = await storage.getPatient(pidParam);
+        if (gp && !gp.deletedAt) patient = { id: gp.id, branchId: gp.branchId };
+      }
+      if (!patient) patient = await resolvePatient(req as any, res);
       if (!patient) return;
       const p: any = await storage.getPatient(patient.id);
       const eligible = !p?.deletedAt && (await isPortalEligibleTx(null, patient.id));
@@ -296,7 +334,8 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
       const code = eligible ? await ensurePortalCodeTx(null, patient.id, s?.userId ?? null) : null;
       const devices = eligible ? await listActiveDevices(patient.id) : [];
       return res.json({
-        eligible, code, url: portalUrl(), name: p?.name ?? null, phone: p?.phone ?? null,
+        //  **`portalCode` لا `code`**: الاسمُ في `REDACTED_LOG_KEYS` فلا يُكتب الكودُ في سجلّ الطلبات.
+        eligible, portalCode: code, url: portalUrl(), name: p?.name ?? null, phone: p?.phone ?? null,
         devices, activeDevices: devices.length,
       });
     } catch {
@@ -316,7 +355,7 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
         await logAudit({ tx, entityType: "patient", entityId: patient.id, action: "portal_code_rotated", branchId: patient.branchId, ...auditBase(req) });
         return c;
       });
-      return res.json({ code });
+      return res.json({ portalCode: code });
     } catch {
       return res.status(500).json({ message: "تعذّر إصدار كود جديد" });
     }
@@ -415,11 +454,16 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
         const [locked] = await rowsOf(tx as any, sql`SELECT * FROM patient_appointments WHERE id = ${id} FOR UPDATE`);
         if (locked.status !== "scheduled") return { error: "لا يُعدَّل إلّا الموعدُ المحدَّد" };
         const now = portalNow();
+        //  الوقتُ تغيّر ⟵ التذكيرُ يُعاد تسليحُه — إلّا ما فات موعدُ تذكيره للوقت الجديد: إشعارُ «التغيير» يصل الآن فيكفي
+        //  (كقاعدة الموعد الذي حُدّد بعد ساعة تذكيره).
+        const moved = new Date(locked.scheduled_at).getTime() !== v.scheduledAt.getTime();
+        const re = reminderResetAfterReschedule(v.scheduledAt, now);
+        const dayBefore = moved ? (re.dayBeforeServed ? now : null) : (locked.reminded_day_before_at ?? null);
+        const sameDay = moved ? (re.sameDayServed ? now : null) : (locked.reminded_same_day_at ?? null);
         await tx.execute(sql`
           UPDATE patient_appointments SET branch_id = ${v.branchId}, kind = ${v.kind}, kind_note = ${v.kindNote}, scheduled_at = ${v.scheduledAt},
                  patient_note = ${v.patientNote}, updated_by = ${s.userId}, updated_at = ${now},
-                 reminded_day_before_at = CASE WHEN scheduled_at = ${v.scheduledAt} THEN reminded_day_before_at ELSE NULL END,
-                 reminded_same_day_at = CASE WHEN scheduled_at = ${v.scheduledAt} THEN reminded_same_day_at ELSE NULL END
+                 reminded_day_before_at = ${dayBefore}, reminded_same_day_at = ${sameDay}
            WHERE id = ${id}`);
         const before = { branchId: Number(locked.branch_id), kind: locked.kind, kindNote: locked.kind_note, scheduledAt: new Date(locked.scheduled_at).toISOString(), patientNote: locked.patient_note };
         const after = { branchId: v.branchId, kind: v.kind, kindNote: v.kindNote, scheduledAt: v.scheduledAt.toISOString(), patientNote: v.patientNote };

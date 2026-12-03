@@ -61,10 +61,21 @@ export function sessionsPhrase(n: number): string {
   return `${k} جلسة`;
 }
 
+/**
+ * العددُ مع الصفتين بعد «لديك» (مرفوعٌ): «جلسة واحدة مجانية مهداة» · «جلستان مجانيتان مهداتان» · «3 جلسات مجانية مهداة» · «11 جلسة مجانية مهداة».
+ * (`sessionsPhrase` منصوبةٌ لـ«دفعتَ ثمن…»؛ والمثنّى بعد «لديك» يُرفع وتتبعه الصفتان.)
+ */
+export function giftPhrase(n: number): string {
+  const k = n0(n);
+  if (k === 1) return "جلسة واحدة مجانية مهداة";
+  if (k === 2) return "جلستان مجانيتان مهداتان";
+  return `${sessionsPhrase(k)} مجانية مهداة`;
+}
+
 /** سطرا المالك بحرفه — والهديةُ لا تُقال إن لم تُعرف. */
 export function physioPaidGiftLines(t: PhysioPaidGiftTotals): { paid: string | null; gift: string | null } {
   return {
     paid: t.paid > 0 ? `دفعتَ ثمن ${sessionsPhrase(t.paid)}` : null,
-    gift: t.gifted > 0 ? `لديك ${sessionsPhrase(t.gifted)} مجانية مهداة من الدكتور ياسر الساعدي` : null,
+    gift: t.gifted > 0 ? `لديك ${giftPhrase(t.gifted)} من الدكتور ياسر الساعدي` : null,
   };
 }

@@ -85,6 +85,8 @@ function NextAppointment({ a, onAll }: { a: PortalAppointment | undefined; onAll
 export function PhysioBlock({ physio }: { physio: PortalPhysio }) {
   const t = physio.totals;
   const hasGift = t.gifted > 0;
+  //  مَن جلساتُه كلُّها هدية لا يرى «الباقي من المدفوعة 0 — حضرتَ 0 من 0» كأنه دفع شيئاً.
+  const hasPaid = t.paid > 0 || !hasGift;
   return (
     <section className={`${panel} p-4 space-y-3`} data-testid="portal-physio">
       <SectionTitle icon={Activity}>جلسات العلاج الطبيعي</SectionTitle>
@@ -98,12 +100,14 @@ export function PhysioBlock({ physio }: { physio: PortalPhysio }) {
           <Gift className="w-5 h-5 shrink-0" /><span className="font-semibold leading-6">{physio.lines.gift}</span>
         </div>
       )}
-      <div className={`grid gap-2 ${hasGift ? "grid-cols-2" : "grid-cols-1"}`}>
-        <div className="rounded-2xl border border-slate-100 p-3 text-center" data-testid="portal-physio-paid-remaining">
-          <div className="text-xs text-slate-500">الباقي من المدفوعة</div>
-          <div className="mt-1 text-3xl font-extrabold text-slate-900">{t.paidRemaining}</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">حضرتَ {t.paidDone} من {t.paid}</div>
-        </div>
+      <div className={`grid gap-2 ${hasGift && hasPaid ? "grid-cols-2" : "grid-cols-1"}`}>
+        {hasPaid && (
+          <div className="rounded-2xl border border-slate-100 p-3 text-center" data-testid="portal-physio-paid-remaining">
+            <div className="text-xs text-slate-500">الباقي من المدفوعة</div>
+            <div className="mt-1 text-3xl font-extrabold text-slate-900">{t.paidRemaining}</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">حضرتَ {t.paidDone} من {t.paid}</div>
+          </div>
+        )}
         {hasGift && (
           <div className="rounded-2xl border border-rose-100 bg-rose-50/40 p-3 text-center" data-testid="portal-physio-gift-remaining">
             <div className="text-xs text-rose-700">الباقي من المهداة</div>
@@ -112,7 +116,7 @@ export function PhysioBlock({ physio }: { physio: PortalPhysio }) {
           </div>
         )}
       </div>
-      {hasGift && <p className="text-xs text-slate-500 leading-5">تُحسب جلساتك المدفوعة أوّلاً، ثمّ الجلسات المهداة.</p>}
+      {hasGift && hasPaid && <p className="text-xs text-slate-500 leading-5">تُحسب جلساتك المدفوعة أوّلاً، ثمّ الجلسات المهداة.</p>}
       {physio.byType.length > 1 && (
         <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-100 text-sm">
           {physio.byType.map((r) => (

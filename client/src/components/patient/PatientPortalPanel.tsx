@@ -15,7 +15,7 @@ import {
 } from "@/components/appointments/AppointmentDialog";
 
 export interface PortalInfo {
-  eligible: boolean; code: string | null; url: string; name: string | null; phone: string | null;
+  eligible: boolean; portalCode: string | null; url: string; name: string | null; phone: string | null;
   devices: { id: number; label: string | null; createdAt: string; lastUsedAt: string; push: boolean }[];
   activeDevices: number;
 }
@@ -99,12 +99,12 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
 
   return (
     <div className="rounded-xl border border-teal-100 bg-teal-50/40 p-3 space-y-3 print:hidden" data-testid="patient-portal-panel">
-      {data && (data.eligible && data.code ? (
+      {data && (data.eligible && data.portalCode ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <div className="flex flex-wrap items-center gap-2" data-testid="portal-code-box">
             <KeyRound className="w-4 h-4 text-teal-700" />
             <span className="text-sm font-semibold text-slate-800 whitespace-nowrap">كود دخول التطبيق:</span>
-            <PortalCodeDigits code={data.code} />
+            <PortalCodeDigits code={data.portalCode} />
             <Button size="sm" variant="outline" className="h-8 gap-1" disabled={rotate.isPending} onClick={() => rotate.mutate()} data-testid="portal-code-rotate">
               {rotate.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}كود جديد
             </Button>

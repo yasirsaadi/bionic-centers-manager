@@ -2,7 +2,7 @@
 //
 //   أ. جهازٌ بِيع: حلقةٌ دخلت التصنيع أو سُلّمت (والجاهزُ يُسلَّم ببيعه)، غيرُ مُبطَلةٍ بتصحيحٍ إداريّ.
 //   ب. أمرُ عملٍ قائم (بناءٌ أو صيانة) غيرُ ملغى ولا مُبطَل — والصيانةُ وحدها شراء.
-//   ج. جلساتُ علاجٍ طبيعيّ اشتُريت: خطّةٌ محفوظة بجلسات، أو دفعةٌ موجبة بجلساتٍ غيرِ مُهداة.
+//   ج. جلساتُ علاجٍ طبيعيّ اشتُريت: خطّةٌ محفوظة بجلسات وقسمُها بكلفة (لا الهديةُ وحدها ولا التبرّعُ كلُّه)، أو دفعةٌ موجبة بجلساتٍ غيرِ مُهداة.
 // **والمريضُ في السلّة خارجها** دائماً. (الدفعةُ الموجبة وحدها بلا شيءٍ ممّا سبق — ملفّاتٌ قديمة — ليست شراءً بهذا التعريف.)
 //
 // والعائلةُ (البند ٦): مَن يحمل الرقمَ نفسَه (`phone_e164`) ومَن ربطه الاستقبالُ بهذا الملفّ «قريبٌ يستعمل الرقم نفسه» (§4.ef) في الاتّجاهين —
@@ -22,8 +22,10 @@ export function eligiblePatientSql(alias = "p"): SQL {
                AND de.status IN ('in_manufacturing', 'delivered'))
     OR EXISTS (SELECT 1 FROM prosthetic_work_orders wo
                 WHERE wo.patient_id = ${p}.id AND wo.status <> 'cancelled' AND wo.admin_void_reversal_id IS NULL)
-    OR EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${p}.physio_plan) = 'array' THEN ${p}.physio_plan ELSE '[]'::jsonb END) e
-                WHERE COALESCE(NULLIF(e->>'sessionCount', '')::numeric, 0) > 0)
+    OR (EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${p}.physio_plan) = 'array' THEN ${p}.physio_plan ELSE '[]'::jsonb END) e
+                 WHERE COALESCE(NULLIF(e->>'sessionCount', '')::numeric, 0) > 0)
+        --  الخطّةُ تجمع المدفوعَ والمهدى بلا علَم: جلساتٌ كلُّها هديةٌ أو تبرّعٌ «مجاني» لا تُكلّف القسمَ شيئاً — فالشراءُ كلفةٌ عليه.
+        AND EXISTS (SELECT 1 FROM patient_cases pc WHERE pc.patient_id = ${p}.id AND pc.case_type = 'physiotherapy' AND pc.cost > 0))
     OR EXISTS (SELECT 1 FROM payments pay
                 WHERE pay.patient_id = ${p}.id AND COALESCE(pay.session_count, 0) > 0
                   AND COALESCE(pay.is_free_sessions, false) = false AND pay.amount > 0)

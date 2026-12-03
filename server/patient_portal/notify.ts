@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { sendPatientPushes } from "../web_push/push";
 import { appointmentNoticeText, baghdadParts, PORTAL_PATH, type AppointmentNoticeKind } from "@shared/patient_portal";
-import { familyOfTx } from "./eligibility";
+import { familyOfTx, isPortalEligibleTx } from "./eligibility";
 import { insertInboxTx, portalNow } from "./store";
 
 type Ex = { execute: (q: any) => Promise<any> };
@@ -34,9 +34,15 @@ export async function appointmentNoticeTx(ex: Ex, appointmentId: number, kind: A
     patientName: String(a.patient_name), kind: String(a.kind), kindNote: a.kind_note, scheduledAt: new Date(a.scheduled_at),
     branchName: a.branch_name ?? null, department: String(a.department),
   });
-  const dedupeKey = kind === "day_before" || kind === "same_day" ? `appt:${appointmentId}:${kind}` : `appt:${appointmentId}:${kind}:${stamp}`;
+  //  **التذكيرُ ببصمة وقت الموعد** (مراجعةُ البوابة): موعدٌ غُيّر وقتُه يُعاد تسليحُ تذكيره (`reminded_*` ⟵ NULL) — ببصمةٍ ثابتة كان
+  //  يصطدم بتذكير الوقت القديم فيسقط صامتاً.
+  const reminder = kind === "day_before" || kind === "same_day";
+  const dedupeKey = reminder ? `appt:${appointmentId}:${kind}:${new Date(a.scheduled_at).getTime()}` : `appt:${appointmentId}:${kind}:${stamp}`;
   const inboxId = await insertInboxTx(ex, { patientId: Number(a.patient_id), kind: `appointment_${kind}`, text, appointmentId, dedupeKey });
   if (inboxId == null) return null;
+  //  **ولا إشعارَ هاتفٍ لمن خرج من الأهلية** (إبطالُ بيعه الوحيد مثلاً): أجهزتُه القديمة يردّها الخادمُ بـ٤٠١، ولا تصلها نصوصُه —
+  //  ولا تصل عائلتَه عن ملفٍّ لا تراه. (صفُّ الصندوق يُكتب كما كان: لا يقرؤه أحدٌ ما دام غيرَ مؤهَّل.)
+  if (!(await isPortalEligibleTx(ex, Number(a.patient_id)))) return null;
   const family = await familyOfTx(ex, Number(a.patient_id));
   const ids = Array.from(new Set([Number(a.patient_id), ...family.map((f) => f.id)]));
   return { patientIds: ids, inboxId, text, tag: `portal-appt-${appointmentId}` };
@@ -60,6 +66,16 @@ const baghdadAt = (ymd: string, hour: number): Date => {
   return new Date(Date.UTC(y, m - 1, d, hour - 3, 0));
 };
 const nextYmd = (ymd: string): string => baghdadParts(new Date(baghdadAt(ymd, 12).getTime() + 24 * 3600_000)).ymd;
+
+/**
+ * **بعد تغيير وقت الموعد**: أيُّ التذكيرين فات موعدُه للوقت الجديد — فإشعارُ «التغيير» الذي يصل الآن يغني عنه
+ * (القاعدةُ نفسُها للموعد الذي حُدّد بعد ساعة تذكيره: `created_at < j.at`). وما لم يفُت يُعاد تسليحُه.
+ */
+export function reminderResetAfterReschedule(scheduledAt: Date, now: Date): { dayBeforeServed: boolean; sameDayServed: boolean } {
+  const day = baghdadParts(scheduledAt).ymd;
+  const dayBeforeAt = new Date(baghdadAt(day, DAY_BEFORE_HOUR).getTime() - 24 * 3600_000);
+  return { dayBeforeServed: now.getTime() >= dayBeforeAt.getTime(), sameDayServed: now.getTime() >= baghdadAt(day, SAME_DAY_HOUR).getTime() };
+}
 
 export interface AppointmentReminderResult { sent: { id: number; kind: "day_before" | "same_day" }[] }
 
@@ -89,7 +105,8 @@ export async function runAppointmentRemindersOnce(now: Date = portalNow()): Prom
           return appointmentNoticeTx(tx as any, Number(d.id), j.kind, "");
         });
         if (push === undefined) continue;
-        sent.push({ id: Number(d.id), kind: j.kind });
+        //  `null`: لا صفَّ جديد (سبق بالبصمة) أو لا إشعارَ لغير المؤهَّل — يُحسب «أُرسل» ما كُتب صفُّه وحده.
+        if (push !== null) sent.push({ id: Number(d.id), kind: j.kind });
         firePortalPush(push);
       } catch {
         console.error("[portal] reminder failed");

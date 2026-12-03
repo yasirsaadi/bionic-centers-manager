@@ -46,6 +46,9 @@ export const REDACTED_LOG_KEYS = new Set([
   "question",
   "answer",
   "reply",
+  //  ══ كودُ دخول بوابة المريض (ترحيل ٢٢٤) ═══════════════════════════════
+  //  `GET /api/patients/:id/portal` و«كود جديد» يُعيدانه للاستقبال، ومعه الاسمُ والهاتف في السطر نفسِه — فهو بيانُ دخولٍ صالح.
+  "portalCode",
 ]);
 
 export const REDACTION_MASK = "[محجوب]";

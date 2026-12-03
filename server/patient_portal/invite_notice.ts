@@ -11,6 +11,26 @@ import { hasActiveDevice } from "./store";
 
 const store = new AsyncLocalStorage<{ ids: number[] }>();
 
+// ══ إذنُ النافذة لمن حفظ الشراء ══════════════════════════════════════════════════════════════════════════════
+//  مَن يبيع قد لا يكون من حرّاس ملفّ المريض (المحاسبُ يبيع الجزء بلا «عرض المرضى» — §4.go)، فكانت النافذةُ تجلب ٤٠٣ وتسقط صامتة.
+//  فالترويسةُ تكتب معها إذناً قصيراً **لهذا الموظّف وهذا المريض** يقرؤه `GET /api/patients/:id/portal` وحده. (في ذاكرة النسخة —
+//  كالإشارة الحيّة؛ والنافذةُ تُفتح في الثواني التالية للردّ.)
+export const INVITE_GRANT_MS = 30 * 60_000;
+const grants = new Map<string, number>();
+const grantKey = (userId: number, patientId: number) => `${userId}:${patientId}`;
+export function grantInviteView(userId: unknown, patientId: number, now = Date.now()): void {
+  const u = Number(userId);
+  if (!Number.isInteger(u) || u <= 0) return;
+  for (const [k, exp] of Array.from(grants.entries())) if (exp <= now) grants.delete(k);
+  grants.set(grantKey(u, patientId), now + INVITE_GRANT_MS);
+}
+export function hasInviteGrant(userId: unknown, patientId: number, now = Date.now()): boolean {
+  const u = Number(userId);
+  if (!Number.isInteger(u) || u <= 0) return false;
+  const exp = grants.get(grantKey(u, patientId));
+  return exp != null && exp > now;
+}
+
 export function notePortalInvite(patientId: unknown): void {
   const s = store.getStore();
   const id = Number(patientId);
@@ -25,14 +45,19 @@ export async function portalInviteFor(ids: readonly number[]): Promise<number | 
   return null;
 }
 
-export function portalInviteMiddleware(_req: Request, res: Response, next: NextFunction): void {
+export function portalInviteMiddleware(req: Request, res: Response, next: NextFunction): void {
   const ctx = { ids: [] as number[] };
   const origJson = res.json.bind(res);
   res.json = ((body: any) => {
     if (!ctx.ids.length || res.statusCode < 200 || res.statusCode >= 300 || res.headersSent || body?.duplicate === true) return origJson(body);
     //  الفحصُ بعد التزام المعاملة (الردُّ يُكتب بعدها) — ولا يُسقط الردَّ أبداً.
     portalInviteFor(ctx.ids)
-      .then((id) => { if (id != null && !res.headersSent) res.setHeader(PORTAL_INVITE_HEADER, String(id)); })
+      .then((id) => {
+        if (id != null && !res.headersSent) {
+          res.setHeader(PORTAL_INVITE_HEADER, String(id));
+          grantInviteView((req.session as any)?.branchSession?.userId, id);
+        }
+      })
       .catch(() => console.error("[portal] invite check failed"))
       .finally(() => origJson(body));
     return res;

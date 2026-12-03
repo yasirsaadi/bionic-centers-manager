@@ -2,7 +2,7 @@
 // الهويّةُ ملفُّ الجهاز (`bc_portal`) الذي يكتبه الخادمُ عند الدخول، ويبقى سنةً تتجدّد بفتح التطبيق.
 // والملفُّ المعروض واحدٌ من ملفّات العائلة على الرقم نفسِه (شرائحُ أعلى الصفحة، وملفُّه أوّلاً)، والخادمُ يردّ ما ليس منها.
 // **ودليلُ التطبيق خاصٌّ بها** (`patient-manifest.json` — يبدأ من `/p`) يُبدَّل عند فتحها، وعاملُ الخلفية هو نفسُه (الإشعاراتُ عامّة).
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, Home, CalendarDays, History, Dumbbell, LogOut, Loader2, RefreshCw } from "lucide-react";
 import logoImage from "@/assets/logo.png";
 import { pushSupport, syncPushOnLoad, PORTAL_PUSH_BASE } from "@/lib/web_push";
@@ -39,6 +39,7 @@ export default function PortalApp() {
   const [prompt, setPrompt] = useState(false);
   const [switching, setSwitching] = useState<number | null>(null);
   const [inbox, setInbox] = useState<{ items: PortalInboxItem[]; loading: boolean }>({ items: [], loading: false });
+  const openInboxRef = useRef<() => Promise<void>>(async () => undefined);
 
   const load = useCallback(async (patientId?: number | null, opts?: { afterLogin?: boolean }) => {
     try {
@@ -64,7 +65,11 @@ export default function PortalApp() {
     const onMsg = (e: MessageEvent) => {
       if (e.data?.type !== "OPEN_URL") return;
       try { e.ports?.[0]?.postMessage({ ok: true }); } catch { /* */ }
-      setTab("inbox");
+      const url = String(e.data?.url ?? "");
+      //  إشعارُ موظّفٍ على متصفّحٍ تحمل صفحتُه المفتوحةُ البوابةَ ⟵ صفحتُه هو.
+      if (url.startsWith("/") && !url.startsWith("//") && !/^\/p(?:[/?#]|$)/.test(url)) { window.location.assign(url); return; }
+      //  **الصندوقُ يُجلب** (لا الرأسُ وحده) — وإلّا عرض «لا إشعارات بعد» والإشعارُ المضغوطُ فيه.
+      void openInboxRef.current();
       void load();
     };
     const onVis = () => { if (document.visibilityState === "visible") void load(); };
@@ -88,6 +93,8 @@ export default function PortalApp() {
       else setInbox((x) => ({ ...x, loading: false }));
     }
   }, []);
+
+  openInboxRef.current = openInbox;
 
   const logout = async () => {
     if (!window.confirm("تسجيل الخروج من هذا الهاتف؟ ستحتاج كوداً جديداً من الفرع للدخول ثانيةً.")) return;

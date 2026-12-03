@@ -125,40 +125,63 @@ export const phoneAttemptKey = (phone: string): string => `phone:${phone}`;
 export const ipAttemptKey = (ip: string): string => `ip:${ip}`;
 const maxFor = (key: string) => (key.startsWith("ip:") ? PORTAL_IP_MAX_FAILURES : PORTAL_MAX_FAILURES);
 
-/** ثوانٍ باقية على أطول إيقافٍ قائم بين المفاتيح — و٠ بلا إيقاف. */
-export async function lockedForSec(keys: string[], now: Date): Promise<number> {
-  if (!keys.length) return 0;
-  const rs = await rowsOf<{ locked_until: string }>(db as any, sql`
-    SELECT locked_until FROM patient_portal_attempts
-     WHERE key IN (${sql.join(keys.map((k) => sql`${k}`), sql`, `)}) AND locked_until IS NOT NULL AND locked_until > ${now}`);
-  let ms = 0;
-  for (const r of rs) ms = Math.max(ms, new Date(r.locked_until).getTime() - now.getTime());
-  return Math.ceil(ms / 1000);
+/** حالُ مفتاحٍ بعد قراءته مقفولاً: الإيقافُ المنتهي والنافذةُ المنقضية تبدآن من الصفر. */
+function attemptState(r: { failures: number; window_started_at: string; locked_until: string | null }, now: Date) {
+  const lockExpired = r.locked_until != null && new Date(r.locked_until).getTime() <= now.getTime();
+  const windowOver = now.getTime() - new Date(r.window_started_at).getTime() > PORTAL_WINDOW_HOURS * 3600_000;
+  const fresh = lockExpired || windowOver;
+  return {
+    failures: fresh ? 0 : Number(r.failures),
+    windowStart: fresh ? now : new Date(r.window_started_at),
+    lockedUntil: lockExpired || r.locked_until == null ? null : new Date(r.locked_until),
+  };
 }
 
-/** محاولةٌ خاطئة على مفتاح — يُرجع ما بقي من المحاولات وموعدَ الإيقاف إن وقع. */
-export async function recordFailure(key: string, now: Date): Promise<{ left: number; lockedUntil: Date | null }> {
-  const max = maxFor(key);
+export interface AttemptSlot { phone: { left: number; lockedUntil: Date | null }; lockedUntil: Date | null }
+
+/**
+ * **يحجز محاولةً قبل فحص الكود — ذرّياً** (مراجعةُ البوابة: الفحصُ ثمّ الكتابةُ كان يترك دفعةً متزامنة من الطلبات تمرّ كلُّها
+ * قبل أن يُكتب أوّلُ فشل، فتجرّب مئاتِ الأكواد في نافذةٍ واحدة). المفاتيحُ تُقفل بترتيبٍ ثابت (`FOR UPDATE`)، والقائمُ إيقافُه يُرفض
+ * بلا عدّ، وإلّا تُعدّ المحاولةُ **فشلاً مسبقاً** على كلّ مفتاح — وبلوغُ الحدّ يُوقف ما بعدها من الآن. والنجاحُ يردّها (`refundAttemptSlot`).
+ * يُرجع `{ waitSec }` حين يُرفض، أو الحجز.
+ */
+export async function reserveAttemptSlot(keys: { phone: string; ip: string }, now: Date): Promise<{ waitSec: number } | AttemptSlot> {
+  const ordered = [keys.phone, keys.ip].sort();
   return db.transaction(async (tx) => {
-    await tx.execute(sql`INSERT INTO patient_portal_attempts (key, failures, window_started_at) VALUES (${key}, 0, ${now}) ON CONFLICT (key) DO NOTHING`);
-    const [r] = await rowsOf<{ failures: number; window_started_at: string; locked_until: string | null }>(tx as any, sql`
-      SELECT failures, window_started_at, locked_until FROM patient_portal_attempts WHERE key = ${key} FOR UPDATE`);
-    const lockExpired = r.locked_until != null && new Date(r.locked_until).getTime() <= now.getTime();
-    const windowOver = now.getTime() - new Date(r.window_started_at).getTime() > PORTAL_WINDOW_HOURS * 3600_000;
-    let failures = lockExpired || windowOver ? 0 : Number(r.failures);
-    const windowStart = lockExpired || windowOver ? now : new Date(r.window_started_at);
-    failures += 1;
-    let lockedUntil: Date | null = lockExpired ? null : (r.locked_until ? new Date(r.locked_until) : null);
-    if (failures >= max) lockedUntil = new Date(now.getTime() + PORTAL_LOCK_MINUTES * 60_000);
-    await tx.execute(sql`
-      UPDATE patient_portal_attempts SET failures = ${failures}, window_started_at = ${windowStart}, locked_until = ${lockedUntil}
-       WHERE key = ${key}`);
-    return { left: Math.max(0, max - failures), lockedUntil };
+    for (const k of ordered) {
+      await tx.execute(sql`INSERT INTO patient_portal_attempts (key, failures, window_started_at) VALUES (${k}, 0, ${now}) ON CONFLICT (key) DO NOTHING`);
+    }
+    const rows = await rowsOf<{ key: string; failures: number; window_started_at: string; locked_until: string | null }>(tx as any, sql`
+      SELECT key, failures, window_started_at, locked_until FROM patient_portal_attempts
+       WHERE key IN (${sql.join(ordered.map((k) => sql`${k}`), sql`, `)}) ORDER BY key FOR UPDATE`);
+    const st = new Map(rows.map((r) => [r.key, attemptState(r, now)]));
+    let waitMs = 0;
+    for (const v of Array.from(st.values())) if (v.lockedUntil) waitMs = Math.max(waitMs, v.lockedUntil.getTime() - now.getTime());
+    if (waitMs > 0) return { waitSec: Math.ceil(waitMs / 1000) };
+    const out: Record<string, { left: number; lockedUntil: Date | null }> = {};
+    for (const k of ordered) {
+      const v = st.get(k)!;
+      const max = maxFor(k);
+      const failures = v.failures + 1;
+      const lockedUntil = failures >= max ? new Date(now.getTime() + PORTAL_LOCK_MINUTES * 60_000) : null;
+      await tx.execute(sql`
+        UPDATE patient_portal_attempts SET failures = ${failures}, window_started_at = ${v.windowStart}, locked_until = ${lockedUntil}
+         WHERE key = ${k}`);
+      out[k] = { left: Math.max(0, max - failures), lockedUntil };
+    }
+    const lock = Object.values(out).map((o) => o.lockedUntil).filter(Boolean) as Date[];
+    return { phone: out[keys.phone], lockedUntil: lock.length ? new Date(Math.max(...lock.map((d) => d.getTime()))) : null };
   });
 }
 
-export async function resetAttemptsTx(ex: Ex, key: string): Promise<void> {
-  await ex.execute(sql`DELETE FROM patient_portal_attempts WHERE key = ${key}`);
+/** الدخولُ نجح: الرقمُ يبدأ من جديد، والعنوانُ تُردّ إليه محاولتُه (وإيقافٌ أوقعته هي وحدها يُرفع). */
+export async function refundAttemptSlotTx(ex: Ex, keys: { phone: string; ip: string }): Promise<void> {
+  //  بترتيب الحجز نفسِه («ip:» قبل «phone:») — فلا جمودَ مع حجزٍ متزامن.
+  await ex.execute(sql`
+    UPDATE patient_portal_attempts SET failures = GREATEST(failures - 1, 0),
+           locked_until = CASE WHEN failures - 1 < ${maxFor(keys.ip)} THEN NULL ELSE locked_until END
+     WHERE key = ${keys.ip}`);
+  await ex.execute(sql`DELETE FROM patient_portal_attempts WHERE key = ${keys.phone}`);
 }
 
 // ══ الصندوق ═════════════════════════════════════════════════════════════════════════════════════════════════

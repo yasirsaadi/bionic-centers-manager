@@ -5,7 +5,8 @@ import { useState } from "react";
 import { Bell, BellOff, Share, SquarePlus, Smartphone, Loader2, X } from "lucide-react";
 import { enablePush, pushSupport, PORTAL_PUSH_BASE } from "@/lib/web_push";
 
-function IosSteps() {
+/** خطواتُ «إضافة إلى الشاشة الرئيسية» — `beforeLogin`: الخطوةُ الثالثة «سجّل الدخول هناك» (الدخولُ من Safari لا ينتقل إلى الأيقونة). */
+export function IosSteps({ beforeLogin = false }: { beforeLogin?: boolean } = {}) {
   const step = "flex items-start gap-3 rounded-2xl bg-slate-50 border border-slate-100 p-3 text-sm leading-6 text-slate-700";
   const num = "w-7 h-7 shrink-0 rounded-full bg-teal-700 text-white grid place-items-center text-sm font-bold";
   return (
@@ -15,7 +16,9 @@ function IosSteps() {
       <li className={step}><span className={num}>2</span>
         <span>اختر «إضافة إلى الشاشة الرئيسية» <SquarePlus className="inline w-4 h-4 mx-0.5 text-slate-600 align-[-2px]" /> ثمّ «إضافة».</span></li>
       <li className={step}><span className={num}>3</span>
-        <span>افتح «صفحة المريض» من أيقونتها على الشاشة الرئيسية <Smartphone className="inline w-4 h-4 mx-0.5 text-slate-600 align-[-2px]" /> — وفعّل الإشعارات من هناك.</span></li>
+        <span>افتح «صفحة المريض» من أيقونتها على الشاشة الرئيسية <Smartphone className="inline w-4 h-4 mx-0.5 text-slate-600 align-[-2px]" /> — {beforeLogin
+          ? "وسجّل الدخول هناك بالكود."
+          : "وفعّل الإشعارات من هناك."}</span></li>
     </ol>
   );
 }
@@ -45,6 +48,9 @@ export function NotificationsPrompt({ onDone }: { onDone: (enabled: boolean) => 
             <>
               <p className="mb-3 text-sm font-semibold text-slate-800">في الآيفون تعمل الإشعارات من التطبيق المثبَّت على الشاشة الرئيسية:</p>
               <IosSteps />
+              <p className="mt-3 text-xs leading-5 text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2" data-testid="portal-ios-new-code">
+                التطبيقُ المثبَّت يطلب الدخولَ من جديد، والكودُ يُستعمل مرّةً واحدة — اطلب من فرعك كوداً جديداً لتدخل منه.
+              </p>
             </>
           ) : support === "unsupported" ? (
             <p className="text-sm text-slate-600">هذا المتصفّح لا يدعم الإشعارات — ستجد كلّ جديد في صفحة الإشعارات داخل التطبيق.</p>

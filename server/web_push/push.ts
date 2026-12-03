@@ -189,6 +189,9 @@ export async function saveSubscription(userId: number, s: { endpoint: string; ke
     VALUES (${userId}, ${s.endpoint}, ${s.keys.p256dh}, ${s.keys.auth}, ${userAgent ? userAgent.slice(0, 300) : null})
     ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth,
       user_agent = EXCLUDED.user_agent, updated_at = now(), failures = 0`);
+  //  **عنوانٌ واحد لهويّةٍ واحدة** (بوابةُ المريض): المتصفّحُ نفسُه بعاملِ خلفيةٍ واحد ومفتاحٍ واحد يعطي العنوانَ نفسَه للموظّف وللمريض —
+  //  فالأحدثُ تفعيلاً يأخذه، ولا تصل إشعاراتُ مريضٍ هاتفَ الاستقبال بعد أن عاد إليه موظّفُه.
+  await db.execute(sql`DELETE FROM patient_push_subscriptions WHERE endpoint = ${s.endpoint}`);
   //  حدٌّ لكلّ حساب (مراجعةُ ترحيل ٢١٢): الأحدثُ عشرةٌ وحدها، فلا يتضاعف كلُّ تنبيهٍ بعدد ما زُرع.
   await db.execute(sql`
     DELETE FROM staff_push_subscriptions WHERE user_id = ${userId} AND id NOT IN (

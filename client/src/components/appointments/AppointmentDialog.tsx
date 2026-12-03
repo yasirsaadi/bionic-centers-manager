@@ -1,7 +1,7 @@
 // **مواعيدُ المرضى** (بوابةُ المريض — قراراتُ المالك ٢٠٢٦-١٢-٠٣، البنود ٨–١٠): يحدّدها الاستقبالُ ومديرُ الفرع والمسؤول وحدهم
 // (`mayManageAppointmentsClient` كحارس الخادم `mayManageAppointments`)، وكلُّ تحديدٍ أو تغييرٍ أو إلغاءٍ يصل المريضَ إشعاراً يذكر القسم.
 // هذا الملفّ: نافذةُ التحديد والتعديل، وأزرارُ الحالة (حضر · لم يحضر · إلغاء بسبب · تعديل) — تستعملها صفحةُ المريض وصفحةُ «المواعيد».
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarPlus, Check, Loader2, Pencil, UserX, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,10 +27,13 @@ export interface StaffAppointment {
   createdByName: string | null; createdAt: string; updatedByName: string | null;
 }
 
-/** حارسُ الواجهة كحارس الخادم: المسؤولُ ومديرُ الفرع والاستقبال — لا المعالجُ ولا الطبيبُ ولا الخبير. */
+/** القسمُ الافتراضيّ في «تحديد موعد»: أوّلُ أقسام المريض المفتوحة، و«عام» إن لم يكن له قسم. */
+export const defaultDept = (opts: readonly { value: string }[]): string => (opts.length > 1 ? opts[0].value : "general");
+
+/** حارسُ الواجهة كحارس الخادم: المسؤولُ ومديرُ الفرع والاستقبالُ بـ«عرض المرضى» — لا المعالجُ ولا الطبيبُ ولا الخبير. */
 export function mayManageAppointmentsClient(s: any): boolean {
   if (!s) return false;
-  return Boolean(s.isAdmin) || hasRole(s, "branch_manager") || hasRole(s, "reception");
+  return Boolean(s.isAdmin) || hasRole(s, "branch_manager") || (hasRole(s, "reception") && s.permissions?.canViewPatients === true);
 }
 
 async function send(method: string, url: string, body?: unknown): Promise<any> {
@@ -97,10 +100,15 @@ export function AppointmentDialog({ open, onOpenChange, patientId, patientName, 
       setBranchId(existing.branchId); setDate(existing.day); setTime(existing.time); setKind(existing.kind);
       setKindNote(existing.kindNote ?? ""); setNote(existing.patientNote ?? "");
     } else {
-      setDate(tomorrow()); setTime("10:00"); setKind("doctor_review"); setKindNote(""); setNote(""); setDept("general"); setBranchId(null);
+      //  **القسمُ الافتراضيّ يُحسب هنا مع إعادة الضبط** — نافذةٌ ثانية على الملفّ نفسِه كانت تعود «عام (بلا قسم)»: أثرُ الاختيار
+      //  التلقائيّ كان يقرأ القسمَ السابق في الدورة نفسِها فيتخطّى، ثمّ لا يعود (مراجعةُ البوابة).
+      setDate(tomorrow()); setTime("10:00"); setKind("doctor_review"); setKindNote(""); setNote(""); setDept(defaultDept(deptOptions)); setBranchId(null);
     }
-  }, [open, existing]);
-  useEffect(() => { if (open && !isEdit && deptOptions.length > 1 && dept === "general") setDept(deptOptions[0].value); }, [open, isEdit, deptOptions]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, existing]); // eslint-disable-line react-hooks/exhaustive-deps
+  //  الأقسامُ وصلت بعد فتح النافذة (جلبٌ أبطأ) ⟵ الأوّلُ منها ما دام «عام» لم يُختَر يدوياً.
+  const touchedDept = useRef(false);
+  useEffect(() => { if (open) touchedDept.current = false; }, [open]);
+  useEffect(() => { if (open && !isEdit && !touchedDept.current) setDept(defaultDept(deptOptions)); }, [open, isEdit, deptOptions]);
   useEffect(() => {
     if (!open || branchId != null || branchOptions.length === 0) return;
     const active = Number(session?.branchId);
@@ -135,7 +143,7 @@ export function AppointmentDialog({ open, onOpenChange, patientId, patientName, 
           {!isEdit && (
             <div className="grid gap-1.5">
               <Label htmlFor="appt-dept">القسم</Label>
-              <select id="appt-dept" value={dept} onChange={(e) => setDept(e.target.value)} className="h-10 rounded-md border border-input bg-background px-3 text-sm" data-testid="appt-dept">
+              <select id="appt-dept" value={dept} onChange={(e) => { touchedDept.current = true; setDept(e.target.value); }} className="h-10 rounded-md border border-input bg-background px-3 text-sm" data-testid="appt-dept">
                 {deptOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </div>

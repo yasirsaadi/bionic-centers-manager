@@ -43,7 +43,7 @@ export function PortalInviteNotice() {
   });
   const done = () => { queue = queue.filter((x) => x !== patientId); emit(); };
   //  ما لم يعد يستحقّ (دخل من هاتفه، أو ليس مؤهَّلاً، أو لا يصله الموظّف) لا يُعرض.
-  const stale = info.isError || (info.isSuccess && (!info.data || !info.data.eligible || !info.data.code || info.data.activeDevices > 0));
+  const stale = info.isError || (info.isSuccess && (!info.data || !info.data.eligible || !info.data.portalCode || info.data.activeDevices > 0));
   useEffect(() => { if (stale) done(); }); // eslint-disable-line react-hooks/exhaustive-deps
   if (patientId == null || stale) return null;
   const d = info.data;
@@ -61,7 +61,7 @@ export function PortalInviteNotice() {
             <dl className="rounded-xl border bg-white divide-y text-sm">
               <div className="flex items-center justify-between gap-3 px-3 py-2"><dt className="text-muted-foreground">الاسم</dt><dd className="font-bold text-slate-900 text-end" data-testid="invite-name">{d.name}</dd></div>
               <div className="flex items-center justify-between gap-3 px-3 py-2"><dt className="text-muted-foreground">الهاتف المسجّل</dt><dd className="font-bold text-slate-900" dir="ltr" data-testid="invite-phone">{d.phone ?? "—"}</dd></div>
-              <div className="flex items-center justify-between gap-3 px-3 py-2"><dt className="text-muted-foreground">كود الدخول</dt><dd><PortalCodeDigits code={d.code!} size="lg" /></dd></div>
+              <div className="flex items-center justify-between gap-3 px-3 py-2"><dt className="text-muted-foreground">كود الدخول</dt><dd><PortalCodeDigits code={d.portalCode!} size="lg" /></dd></div>
             </dl>
             <div className="flex items-center gap-3 rounded-xl border bg-white p-3">
               <div className="shrink-0 rounded-lg bg-white p-1.5 border"><QRCodeSVG value={url} size={112} /></div>
@@ -69,6 +69,7 @@ export function PortalInviteNotice() {
                 <div className="text-muted-foreground">يمسح المريضُ الرمزَ بكاميرا هاتفه، أو يفتح:</div>
                 <div className="mt-1 font-semibold text-teal-800 break-all" dir="ltr" data-testid="invite-url">{url}</div>
                 <div className="mt-1 text-xs text-muted-foreground">ثمّ «إضافة إلى الشاشة الرئيسية» ليصبح تطبيقاً.</div>
+                <div className="mt-1 text-xs font-semibold text-amber-800" data-testid="invite-ios-note">في الآيفون: يضيفها إلى الشاشة الرئيسية أوّلاً ويُدخل الكودَ من أيقونتها.</div>
               </div>
             </div>
           </div>
