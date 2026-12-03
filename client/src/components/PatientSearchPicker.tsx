@@ -26,6 +26,8 @@ export interface PatientSearchRow {
   totalCost: number | null;
   createdAt: string | null;
   aliasCodes?: string[];
+  /** أقسامُ حالاته — دليلٌ أقوى من الأعلام (حالةٌ من أمر تصنيعٍ أو دفعةٍ موسومة). */
+  caseTypes?: string[];
 }
 
 interface SearchResponse { items: PatientSearchRow[]; hasMore: boolean }
@@ -88,7 +90,7 @@ export function PatientSearchPicker({
   const branchKey = branchId == null || branchId === "all" ? "" : String(branchId);
   const enabled = (inline || open) && (debounced.length > 0 || showRecent);
 
-  const { data, isFetching, isError, refetch } = useQuery<SearchResponse>({
+  const { data, isFetching, isError, refetch, isPlaceholderData } = useQuery<SearchResponse>({
     //  أوّلُه `/api/patients` — فكلُّ إبطالٍ لبيانات المرضى (تسجيلٌ، تعديل، دمج) يحدّثه.
     queryKey: ["/api/patients", "search", debounced, branchKey, exclude ?? ""],
     queryFn: async () => {
@@ -109,6 +111,17 @@ export function PatientSearchPicker({
     return reorder ? reorder(items) : items;
   }, [data, reorder]);
   useEffect(() => { setActive(0); }, [debounced]);
+  useEffect(() => { setActive((i) => (i >= 0 && i < rows.length ? i : 0)); }, [rows]);
+  const inputRef = useRef<HTMLInputElement>(null);
+  //  Esc يُغلق القائمة لا النافذةَ التي تحويها — التقاطٌ على النافذة قبل أن يراه Radix.
+  useEffect(() => {
+    if (inline || !open) return;
+    const h = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && e.target === inputRef.current) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
+    };
+    window.addEventListener("keydown", h, { capture: true });
+    return () => window.removeEventListener("keydown", h, { capture: true });
+  }, [inline, open]);
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
@@ -118,17 +131,20 @@ export function PatientSearchPicker({
     if (!inline) { setOpen(false); setQuery(""); }
   };
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setActive((i) => Math.min(rows.length - 1, i + 1)); }
+    if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setActive((i) => Math.max(0, Math.min(rows.length - 1, i + 1))); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
     else if (e.key === "Home" && open && rows.length) { setActive(0); }
     else if (e.key === "End" && open && rows.length) { setActive(rows.length - 1); }
     else if (e.key === "Enter") {
+      //  نتائجُ بحثٍ سابق لم تُستبدل بعد (التهدئة أو الجلب) — لا يُختار منها مريضٌ لم يُكتب اسمُه (من المراجعة المستقلّة).
+      if (stale) { e.preventDefault(); return; }
       if (rows[active] && (inline || open)) { e.preventDefault(); choose(rows[active]); }
-    } else if (e.key === "Escape" && !inline && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
+    }
   };
 
   const typed = normalizeSearchText(query).length > 0 || digitsOnly(query).length > 0;
-  const waiting = query.trim() !== debounced || (isFetching && !data);
+  const stale = query.trim() !== debounced || isPlaceholderData;
+  const waiting = stale || (isFetching && !data);
   const listId = `${testId}-list`;
   const showList = inline || (open && (typed || showRecent));
 
@@ -143,6 +159,7 @@ export function PatientSearchPicker({
           aria-expanded={showList}
           aria-controls={listId}
           aria-activedescendant={rows[active] ? `${testId}-opt-${rows[active].id}` : undefined}
+          ref={inputRef}
           autoComplete="off"
           autoFocus={autoFocus}
           placeholder={placeholder}
@@ -206,7 +223,7 @@ export function PatientSearchPicker({
                     data-testid={`${testId}-option-${r.id}`}
                   >
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-sm font-medium truncate">
+                      <span className="text-sm font-medium min-w-0 break-words">
                         <Highlighted text={r.name} ranges={highlightRanges(r.name, debounced)} />
                       </span>
                       {r.patientCode && <span className="font-mono text-[11px] text-muted-foreground shrink-0" dir="ltr">{r.patientCode}</span>}

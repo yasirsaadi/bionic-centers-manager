@@ -7825,6 +7825,10 @@ export async function registerRoutes(
   };
 
   // Get all invoices (admin-only or branch-filtered)
+  const mayViewPatientsOf = (req: any) => {
+    const bs = (req.session as any)?.branchSession;
+    return Boolean(bs?.isAdmin) || bs?.permissions?.canViewPatients === true;
+  };
   /** اسمُ مرضى الفواتير وهاتفُهم وعنوانُهم وعمرُهم — استعلامٌ واحد لمفاتيح الصفحة (§4.ig). */
   async function invoicePatientNames(ids: Array<number | null | undefined>) {
     const uniq = Array.from(new Set(ids.filter((x): x is number => Number.isFinite(x as number))));
@@ -7849,7 +7853,8 @@ export async function registerRoutes(
 
     const invoices = await storage.getInvoices(filterBranchId, status as string, patientId ? parseInt(patientId) : undefined, startDate as string, endDate as string);
     //  اسمُ المريض مع الفاتورة (§4.ig) — كانت الصفحةُ تجلب كلَّ المرضى بزياراتهم ودفعاتهم لتقرأ الاسم وحده.
-    const names = await invoicePatientNames(invoices.map((i: any) => i.patientId));
+    //  وبصلاحية «عرض المرضى» وحدها — مَن يملك المحاسبةَ بلا عرض المرضى يرى «#رقم» كما كان (من المراجعة المستقلّة).
+    const names = mayViewPatientsOf(req) ? await invoicePatientNames(invoices.map((i: any) => i.patientId)) : new Map();
     res.json(invoices.map((i: any) => ({ ...i, patientName: names.get(i.patientId)?.name ?? null })));
   });
 
@@ -7907,7 +7912,7 @@ export async function registerRoutes(
     }
     const items = await storage.getInvoiceItems(id);
     //  وبياناتُ المريض لورقة الفاتورة المطبوعة (§4.ig).
-    const patient = (await invoicePatientNames([invoice.patientId])).get(invoice.patientId) ?? null;
+    const patient = mayViewPatientsOf(req) ? (await invoicePatientNames([invoice.patientId])).get(invoice.patientId) ?? null : null;
     res.json({ ...invoice, items, patientName: patient?.name ?? null, patient });
   });
 

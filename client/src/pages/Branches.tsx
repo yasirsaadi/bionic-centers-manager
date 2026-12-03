@@ -27,7 +27,7 @@ export default function Branches() {
 
   //  البحثُ في الخادم (§4.ig) — كانت الصفحةُ تجلب كلَّ المرضى بزياراتهم ودفعاتهم لتبحث فيهم بمقارنةٍ خام.
   const debouncedTerm = useDebouncedSearch(searchTerm);
-  const { data: searchData } = useQuery<{ items: PatientSearchRow[]; hasMore: boolean }>({
+  const { data: searchData, isFetching: searchFetching, isPlaceholderData: searchStale } = useQuery<{ items: PatientSearchRow[]; hasMore: boolean }>({
     queryKey: ["/api/patients", "search", debouncedTerm, "", ""],
     queryFn: async () => {
       const res = await fetch(`/api/patients/search?q=${encodeURIComponent(debouncedTerm)}`, { credentials: "include" });
@@ -44,7 +44,9 @@ export default function Branches() {
   };
 
 
-  const searchResults = searchTerm.trim() ? (searchData?.items ?? []) : [];
+  const searchPending = searchTerm.trim() !== debouncedTerm || searchFetching;
+  //  نتائجُ بحثٍ سابق لا تُعرض لنصٍّ جديد — «جارٍ البحث…» بدلها.
+  const searchResults = searchTerm.trim() && !(searchPending && searchStale) ? (searchData?.items ?? []) : [];
 
   const showSearchResults = searchTerm.trim().length > 0;
 
@@ -93,7 +95,9 @@ export default function Branches() {
 
         {showSearchResults && (
           <div className="mt-3 border-t pt-3">
-            {searchResults.length === 0 ? (
+            {searchResults.length === 0 && searchPending ? (
+              <div className="text-center py-6 text-muted-foreground" data-testid="search-all-pending">جارٍ البحث…</div>
+            ) : searchResults.length === 0 ? (
               <div className="text-center py-6 text-muted-foreground">
                 <Search className="w-8 h-8 mx-auto mb-2 text-slate-300" />
                 <p>{t.branchesPage.noResults} "{searchTerm}"</p>
@@ -101,7 +105,9 @@ export default function Branches() {
             ) : (
               <div className="space-y-2">
                 <p className="text-sm text-muted-foreground mb-2">
-                  {t.branchesPage.foundResults} {searchResults.length} {t.branchesPage.resultUnit}
+                  {searchData?.hasMore
+                    ? <>أكثر من {searchResults.length} {t.branchesPage.resultUnit} — اكتب أكثر لتضييق البحث</>
+                    : <>{t.branchesPage.foundResults} {searchResults.length} {t.branchesPage.resultUnit}</>}
                 </p>
                 {searchResults.map((patient) => (
                   <Link key={patient.id} href={`/patients/${patient.id}`}>

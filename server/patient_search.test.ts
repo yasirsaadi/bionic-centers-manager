@@ -486,6 +486,20 @@ async function main() {
     same("   والصفُّ خفيف: بلا زياراتٍ ولا دفعات",
       ["visits", "payments"].some((k) => k in (p1.body.items[0] ?? {})), false);
     same("   وعشرون على الأكثر بـ`hasMore`", (await ps(S.admin, "limit=999")).body.items.length <= 20, true);
+    same("   وأقسامُ الحالات مع كلّ صفّ (دليلُ القسم الأقوى من الأعلام)", Array.isArray(p1.body.items[0]?.caseTypes), true);
+    //  الفاتورةُ تحمل اسمَ المريض لمن يرى المرضى، و«#رقم» لمن يملك المحاسبةَ وحدها.
+    const inv = (await q<{ id: number }>(`INSERT INTO invoices (invoice_number, patient_id, branch_id, invoice_date, subtotal, total, paid_amount, status)
+       VALUES ($2, $1, 1, '2026-12-03', 1000, 1000, 0, 'pending') RETURNING id`, [A, `PS-T-${A}`]))[0].id;
+    await q(`UPDATE system_users SET can_manage_accounting = true WHERE id = $1`, [RECV1]);
+    const acc = { ...S.recv1, permissions: { ...S.recv1.permissions, canManageAccounting: true } };
+    const invRow = (b: any) => (b ?? []).find((x: any) => x.id === inv);
+    same("   والفاتورةُ تحمل اسمَ المريض لمن يرى المرضى", invRow((await http("GET", "/api/invoices", acc)).body)?.patientName, "أحمد علي حسن");
+    await q(`UPDATE system_users SET can_view_patients = false WHERE id = $1`, [RECV1]);
+    same("   ولا اسمَ ولا هاتفَ لمن يملك المحاسبةَ بلا «عرض المرضى»",
+      [invRow((await http("GET", "/api/invoices", { ...acc, permissions: { canManageAccounting: true } })).body)?.patientName ?? null,
+       (await http("GET", `/api/invoices/${inv}`, { ...acc, permissions: { canManageAccounting: true } })).body?.patient ?? null], [null, null]);
+    await q(`UPDATE system_users SET can_manage_accounting = false WHERE id = $1`, [RECV1]);
+    await q(`DELETE FROM invoices WHERE id = $1`, [inv]);
     await q(`UPDATE system_users SET can_view_patients = false WHERE id = $1`, [RECV1]);
     same("   وبلا صلاحية عرض المرضى ٤٠٣",
       (await ps({ ...S.recv1, permissions: {} }, "q=a")).status, 403);

@@ -14,6 +14,7 @@ import { activePatientDrizzle } from "../patients/active_patient";
 import { patientVisibleToScopeSql } from "../patients/branch_access";
 import { isPatientService, patientHasService } from "../patient_activity";
 import { aliasCodesByPatient } from "../patient_code/store";
+import { storage } from "../storage";
 import { buildPatientSearch, hasTrigram, searchTieBreaker } from "./sql";
 
 /** أقصى ما يُرجعه بحثٌ واحد — المنتقي يُضيَّق بالكتابة لا بالتمرير. */
@@ -58,9 +59,11 @@ export function registerPatientSearchRoute(app: Express, isAuthenticated: Reques
 
     const hasMore = rows.length > limit;
     const page = rows.slice(0, limit);
-    const aliases = await aliasCodesByPatient(page.map((r) => r.id));
+    //  وأقسامُ الحالات — دليلُ القسم الأقوى من الأعلام، كما كان في `/api/patients` (من المراجعة المستقلّة).
+    const ids = page.map((r) => r.id);
+    const [aliases, caseTypes] = await Promise.all([aliasCodesByPatient(ids), storage.getCaseTypesByPatientIds(ids)]);
     res.json({
-      items: page.map((r) => (aliases.has(r.id) ? { ...r, aliasCodes: aliases.get(r.id) } : r)),
+      items: page.map((r) => ({ ...r, caseTypes: caseTypes.get(r.id) ?? [], ...(aliases.has(r.id) ? { aliasCodes: aliases.get(r.id) } : {}) })),
       hasMore,
     });
   });
