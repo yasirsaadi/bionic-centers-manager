@@ -362,7 +362,7 @@ export function BranchGate({ children }: BranchGateProps) {
           )}
 
           {error && (
-            <p className="text-red-500 text-sm text-center bg-red-50 p-3 rounded-lg">{error}</p>
+            <p className="text-red-700 text-sm font-semibold text-center bg-red-50 border border-red-200 p-3 rounded-lg leading-6" role="alert" data-testid="login-error">{error}</p>
           )}
 
           <Button 

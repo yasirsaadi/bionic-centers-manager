@@ -18,7 +18,7 @@ import { redactForLog } from "./log_redaction";
 import { reminderResetAfterReschedule } from "./patient_portal/notify";
 import {
   appointmentNoticeText, baghdadMoment, branchPhrase, normalizePortalCode, portalNameKey, PORTAL_LOGIN_FAILED_MESSAGE,
-  APPOINTMENT_BRANCH_NOT_PATIENTS, APPOINTMENT_KIND_NOT_FOR_DEPARTMENT,
+  APPOINTMENT_BRANCH_NOT_PATIENTS, APPOINTMENT_KIND_NOT_FOR_DEPARTMENT, portalLoginDetailsText,
 } from "@shared/patient_portal";
 
 const DBURL = process.env.DATABASE_URL || "";
@@ -723,6 +723,10 @@ async function main() {
     const lo = await http("POST", "/api/portal/logout", { cookie: ck1b });
     same("س١. «خروج» ⟵ الجهازُ مُخرَج واشتراكُه محذوف والملفُّ يُمحى", [lo.status, (await http("GET", "/api/portal/me", { cookie: ck1b })).status,
       (await q(`SELECT count(*)::int n FROM patient_push_subscriptions WHERE endpoint=$1`, [endpoint]))[0].n, /bc_portal=;/.test(lo.headers.get("set-cookie") ?? "")], [200, 401, 0, true]);
+    //  بياناتُ الدخول نصّاً واحداً للنسخ وواتساب (طلبُ المالك ٢٠٢٦-١٢-٠٣): الرابطُ ثمّ الاسمُ ثمّ الرقمُ تحته ثمّ الكود.
+    same("س٣. بياناتُ الدخول بترتيب صفحة الدخول: الاسمُ ثمّ الرقمُ تحته ثمّ الكود",
+      portalLoginDetailsText({ url: "https://x.example/p", name: " حسن شقي صخي ", phone: "07722223333", code: "04217" }).split("\n").slice(1, 5),
+      ["الرابط: https://x.example/p", "الاسم: حسن شقي صخي", "رقم الهاتف: 07722223333", "الكود: 04217"]);
     same("س٢. ونصُّ الإشعار العامّ بلا قسمٍ لـ«عام»", appointmentNoticeText("created", { patientName: "أحمد علي", kind: "other", kindNote: "استلام تقرير", scheduledAt: new Date("2030-01-13T07:30:00Z"), branchName: "مركز بغداد للعلاج الطبيعي", department: "general" }),
       "تمّ تحديد موعد استلام تقرير لـأحمد يوم الأحد 13/01 الساعة 10:30 ص في مركز بغداد للعلاج الطبيعي");
   } finally {
