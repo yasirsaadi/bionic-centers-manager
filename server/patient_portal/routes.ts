@@ -121,9 +121,13 @@ async function seriesBaseTx(ex: any, patient: { id: number; branchId: number }) 
   return { caseId: q.caseId, caseClosed: q.caseClosed, branchIds: await appointmentBranchesFor(patient, q.caseBranchId),
     paidRemaining: q.paidRemaining, giftRemaining: q.giftRemaining, queued: q.queue.length, toSchedule: toScheduleOf(q),
     //  «تعديل ترتيب المواعيد»: الطابورُ القائم بأوقاته (تُفتح النافذةُ عليه) وما يتّسع له إعادةُ بنائه.
-    queuedItems: q.queue.map((r) => { const p = baghdadParts(new Date(r.scheduledAt)); return { id: r.id, scheduledAt: r.scheduledAt, date: p.ymd, time: p.hhmm, sessionPay: r.pay, branchId: r.branchId, patientNote: r.patientNote }; }),
+    queuedItems: q.queue.map((r) => { const p = baghdadParts(new Date(r.scheduledAt)); return { id: r.id, scheduledAt: r.scheduledAt, date: p.ymd, time: p.hhmm, sessionPay: r.pay, storedPay: r.current, branchId: r.branchId, patientNote: r.patientNote, stamp: queueStamp(r) }; }),
     rescheduleCapacity: rescheduleCapacityOf(q) };
 }
+
+/** بصمةُ موعدٍ في الطابور كما رآه الموظّف — وقتُه وفرعُه وملاحظتُه: زميلٌ غيّر أحدَها بعد فتح النافذة ⟵ ٤٠٩ لا كتابةٌ فوقه (المراجعةُ المستقلّة). */
+const queueStamp = (r: { scheduledAt: string; branchId: number; patientNote: string | null }): string =>
+  `${new Date(r.scheduledAt).getTime()}|${r.branchId}|${r.patientNote ?? ""}`;
 
 /** سببُ إلغاء ما زاد وتعديلِ ما نُقل عند «تعديل ترتيب المواعيد». */
 const SERIES_RESCHEDULE_REASON = "أُعيد ترتيب مواعيد البكج";
@@ -484,12 +488,17 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
       const patientNote = body.patientNote === undefined ? null : textOrNull(body.patientNote, APPOINTMENT_PATIENT_NOTE_MAX);
       if (patientNote === undefined) return res.status(400).json({ message: `ملاحظة المريض حتى ${APPOINTMENT_PATIENT_NOTE_MAX} حرف` });
       //  كلُّ موعدٍ يومٌ وساعةٌ صحيحان في المستقبل، بلا تكرار.
-      //  **«تعديل ترتيب المواعيد»** (طلبُ المالك ٢٠٢٦-١٢-٠٣): `replaceIds` = الطابورُ القائم كما رآه الموظّف — يُعاد بناؤه كلُّه
-      //  بالجدول الجديد: تُنقل مواعيدُه في مكانها (بترتيب الزمن) وما زاد منها يُلغى وما نقص يُضاف. ولا يُقبل إن تغيّر الطابورُ بعد فتح النافذة.
-      const replace = body.replaceIds !== undefined;
-      const replaceIds: number[] = replace && Array.isArray(body.replaceIds) ? body.replaceIds.map(Number) : [];
-      if (replace && (!Array.isArray(body.replaceIds) || replaceIds.some((x) => !Number.isInteger(x) || x <= 0) || new Set(replaceIds).size !== replaceIds.length || replaceIds.length === 0))
+      //  **«تعديل ترتيب المواعيد»** (طلبُ المالك ٢٠٢٦-١٢-٠٣ — للاستقبال والمدير والمسؤول، لا المريض): `replace` = الطابورُ القائم كما رآه الموظّف
+      //  (`[{ id, stamp }]`) — يُعاد بناؤه كلُّه بالجدول الجديد: تُنقل مواعيدُه في مكانها (بترتيب الزمن) وما زاد منها يُلغى وما نقص يُضاف.
+      //  ولا يُقبل إن تغيّر الطابورُ بعد فتح النافذة — موعدٌ أُضيف أو أُلغي أو حضر أو غيّر زميلٌ وقتَه أو فرعَه أو ملاحظتَه.
+      const replace = body.replace !== undefined;
+      const seenQueue: { id: number; stamp: string }[] = replace && Array.isArray(body.replace)
+        ? body.replace.map((x: any) => ({ id: Number(x?.id), stamp: typeof x?.stamp === "string" ? x.stamp : "" })) : [];
+      if (replace && (!Array.isArray(body.replace) || seenQueue.length === 0 || seenQueue.some((x) => !Number.isInteger(x.id) || x.id <= 0 || !x.stamp)
+        || new Set(seenQueue.map((x) => x.id)).size !== seenQueue.length))
         return res.status(400).json({ message: "المواعيد المراد تعديلها غير صالحة" });
+      //  في التعديل: بلا `patientNote` تبقى ملاحظةُ كلّ موعدٍ له (المراجعةُ المستقلّة)، وما يُضاف بلا ملاحظة.
+      const keepNotes = replace && body.patientNote === undefined;
       const moments: Date[] = [];
       for (const it of items) {
         const at = baghdadMoment(it?.date, it?.time);
@@ -509,8 +518,11 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
         //  الطابورُ القائم يُطابَق بما رآه الموظّف — موعدٌ أُضيف أو أُلغي أو حضر بعد فتح النافذة ⟵ ٤٠٩.
         const queuedNow = base.queuedItems;
         if (replace) {
-          const seen = [...replaceIds].sort((a, b) => a - b).join(","), cur = queuedNow.map((r) => r.id).sort((a, b) => a - b).join(",");
-          if (seen !== cur) return { status: 409, message: "تغيّرت مواعيد المريض بعد فتح النافذة — أغلقها وافتحها ثانيةً" };
+          const key = (xs: { id: number; stamp: string }[]) => xs.map((x) => `${x.id}@${x.stamp}`).sort().join(",");
+          if (key(seenQueue) !== key(queuedNow)) return { status: 409, message: "تغيّرت مواعيد المريض بعد فتح النافذة — أغلقها وافتحها ثانيةً" };
+          //  **ولا يمسّ موعداً في فرعٍ خارج فروع الموظّف** — نقلاً أو إلغاءً — كتعديل الموعد الواحد وحالته (المراجعةُ المستقلّة).
+          if (!s.isAdmin && queuedNow.some((r) => !branchesOf(s).includes(Number(r.branchId))))
+            return { status: 403, message: "بين مواعيد المريض موعدٌ في فرعٍ خارج فروعك — يعدّله فرعُه أو المسؤول" };
         }
         const cap = replace ? base.rescheduleCapacity : base.toSchedule;
         const left = cap.paid + cap.gift;
@@ -532,7 +544,7 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
           const dayBefore = timeChanged ? (re.dayBeforeServed ? now : null) : (locked.reminded_day_before_at ?? null);
           const sameDay = timeChanged ? (re.sameDayServed ? now : null) : (locked.reminded_same_day_at ?? null);
           await tx.execute(sql`
-            UPDATE patient_appointments SET branch_id = ${branchId}, scheduled_at = ${m}, patient_note = ${patientNote}, series_key = ${seriesKey},
+            UPDATE patient_appointments SET branch_id = ${branchId}, scheduled_at = ${m}, patient_note = ${keepNotes ? (locked.patient_note ?? null) : patientNote}, series_key = ${seriesKey},
                    updated_by = ${s.userId}, updated_at = ${now}, reminded_day_before_at = ${dayBefore}, reminded_same_day_at = ${sameDay}
              WHERE id = ${r.id}`);
           moved.push(r.id);
@@ -559,8 +571,8 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
         for (const l of labels.filter((x) => before.has(Number(x.id)))) {
           const was = before.get(Number(l.id))!;
           await logAudit({ tx, entityType: "appointment", entityId: Number(l.id), action: "update", branchId,
-            oldValues: { branchId: was.branchId, scheduledAt: was.scheduledAt, patientNote: was.patientNote, sessionPay: was.sessionPay },
-            newValues: { branchId, scheduledAt: new Date(l.scheduled_at).toISOString(), patientNote, sessionPay: l.session_pay, seriesKey, seriesSize: order.length },
+            oldValues: { branchId: was.branchId, scheduledAt: was.scheduledAt, patientNote: was.patientNote, sessionPay: was.storedPay },
+            newValues: { branchId, scheduledAt: new Date(l.scheduled_at).toISOString(), patientNote: keepNotes ? was.patientNote : patientNote, sessionPay: l.session_pay, seriesKey, seriesSize: order.length },
             notes: SERIES_RESCHEDULE_REASON, ...auditBase(req) });
         }
         for (const l of labels.filter((x) => !before.has(Number(x.id)))) {

@@ -1,5 +1,5 @@
 // مواعيدُ البكج تلقائياً — القاعدةُ المشتركة (`shared/appointment_series.ts`): الأيّامُ بأنماطها والجمعةُ تُتخطّى، والفرزُ والباقي ونصُّ الإشعار.
-import { seriesDays, seriesPayOrder, seriesNoticeText, weekdayOf, appointmentsPhrase, toScheduleOf, detectSeriesPattern, rescheduleCapacityOf } from "@shared/appointment_series";
+import { seriesDays, seriesPayOrder, seriesNoticeText, weekdayOf, appointmentsPhrase, toScheduleOf, detectSeriesPattern, rescheduleCapacityOf, applySeriesChange } from "@shared/appointment_series";
 
 let failures = 0;
 function same(msg: string, got: unknown, expected: unknown) {
@@ -50,5 +50,17 @@ same("١٤. نصُّ إشعار التعديل يقول «أُعيد ترتيب�
    seriesNoticeText({ firstName: "حسن", count: 1, paid: 1, gift: 0, first: { weekday: "السبت", dm: "02/02", time12: "10:00 ص" }, last: { weekday: "السبت", dm: "02/02" }, branchPhrase: "", rescheduled: true })],
   ["أُعيد ترتيب مواعيد 3 جلسات علاج طبيعي لـحسن (2 مدفوعة و1 مهداة من الدكتور ياسر) — أوّلها يوم السبت 02/02 الساعة 10:00 ص، وآخرها يوم الأربعاء 06/02. المواعيدُ السابقة تغيّرت، وتجد الجديدةَ كلَّها في صفحة «المواعيد».",
    "أُعيد ترتيب مواعيد جلساتك: صار موعدُ جلسة علاج طبيعي مدفوعة لـحسن يوم السبت 02/02 الساعة 10:00 ص. تجد الموعدَ في صفحة «المواعيد»."]);
+//  النافذة: الجدولُ يُحسب عند التغيير.
+const P0 = { start: "2030-02-02", time: "10:00", pattern: "alternate" as const, dailyFirst: 7, count: 3 };
+const R0 = [{ date: "2030-02-02", time: "10:00" }, { date: "2030-02-04", time: "09:00" }, { date: "2030-02-06", time: "10:00" }];
+same("١٥. الساعةُ وحدها تُطبَّق على الكلّ والأيّامُ كما هي (ولو عُدّل يومٌ يدوياً)", applySeriesChange([{ ...R0[0] }, { date: "2030-02-05", time: "09:00" }, R0[2]], P0, { ...P0, time: "16:00" }).map((r) => r.date + " " + r.time),
+  ["2030-02-02 16:00", "2030-02-05 16:00", "2030-02-06 16:00"]);
+same("١٦. تغييرُ البداية بنمطٍ يولّد الجدولَ من جديد", applySeriesChange(R0, P0, { ...P0, start: "2030-02-09" }).map((r) => r.date), ["2030-02-09", "2030-02-11", "2030-02-13"]);
+const PN = { ...P0, pattern: null };
+same("١٧. بلا نمط: البدايةُ تُزيح كلَّ السطور بالفرق (والجمعةُ ⟵ السبت) وساعاتُها كما هي، والعددُ يقصّ أو يمدّ يوماً بعد يوم",
+  [applySeriesChange(R0, PN, { ...PN, start: "2030-02-04" }).map((r) => r.date + " " + r.time),
+   applySeriesChange(R0, PN, { ...PN, count: 2 }).length, applySeriesChange(R0, PN, { ...PN, count: 4 }).map((r) => r.date)],
+  [["2030-02-04 10:00", "2030-02-06 09:00", "2030-02-09 10:00"], 2, ["2030-02-02", "2030-02-04", "2030-02-06", "2030-02-09"]]);
+same("١٨. ولا تغييرَ ⟵ السطورُ كما هي (لا يُمحى البذر)", applySeriesChange(R0, P0, { ...P0 }), R0);
 console.log(`\n${failures === 0 ? "✅ كل فحوص مواعيد البكج نجحت" : `❌ ${failures} فشل`}`);
 process.exit(failures === 0 ? 0 : 1);

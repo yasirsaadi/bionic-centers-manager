@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useBranchSession } from "@/components/BranchGate";
 import { PORTAL_NOT_ELIGIBLE_TEXT } from "@shared/patient_portal";
-import { SessionSeriesDialog, useSeriesOptions } from "@/components/appointments/SessionSeriesDialog";
+import { SessionSeriesDialog, useSeriesOptions, canRescheduleSeries } from "@/components/appointments/SessionSeriesDialog";
 import {
   AppointmentActions, AppointmentDialog, AppointmentStatusBadge, mayManageAppointmentsClient, type StaffAppointment,
 } from "@/components/appointments/AppointmentDialog";
@@ -215,9 +215,9 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
               </button>
             )}
             {/* «تعديل ترتيب المواعيد» (طلبُ المالك ٢٠٢٦-١٢-٠٣): جلساتُ البكج القادمة يُعاد ترتيبُها كلُّها — بدايةً ونمطاً وساعة. */}
-            {series.data && !series.data.caseClosed && (series.data.queuedItems?.length ?? 0) > 0 && (
+            {canRescheduleSeries(series.data) && (
               <Button size="sm" variant="outline" className="h-8 gap-1.5 text-teal-800 border-teal-200" onClick={() => setSeriesOpen("reschedule")} data-testid="button-series-reschedule">
-                <Pencil className="w-3.5 h-3.5" />تعديل ترتيب المواعيد ({series.data.queuedItems.length})
+                <Pencil className="w-3.5 h-3.5" />تعديل ترتيب المواعيد ({series.data!.queuedItems.length})
               </Button>
             )}
           </div>

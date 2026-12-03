@@ -99,6 +99,37 @@ export function detectSeriesPattern(days: readonly string[]): { pattern: SeriesP
   return null;
 }
 
+export interface SeriesParams { start: string; time: string; pattern: SeriesPattern | null; dailyFirst: number; count: number }
+export interface SeriesRow { date: string; time: string }
+
+/**
+ * **الجدولُ بعد تغيير إعدادٍ واحد** (النافذة — المراجعةُ المستقلّة): يُحسب عند التغيير لا بأثرٍ يتبع الحالة، فالبذرُ لا يُمحى ولا يُعاد مرّتين.
+ *   • نمطٌ مختار وتغيّرت البدايةُ أو النمطُ أو العددُ أو «أوّل N» ⟵ يُولَّد الجدولُ من جديد بالساعة.
+ *   • الساعةُ وحدها ⟵ تُطبَّق على كلّ سطر (الأيّامُ وتعديلُها اليدويّ كما هي).
+ *   • بلا نمط (جدولٌ قائم عُدّل يدوياً): البدايةُ تُزيح كلَّ السطور بالفرق نفسِه (والجمعةُ تُتخطّى للسبت)، والعددُ يقصّ الآخرَ أو يمدّه يوماً بعد يوم.
+ */
+export function applySeriesChange(rows: readonly SeriesRow[], prev: SeriesParams, next: SeriesParams): SeriesRow[] {
+  const regen = () => seriesDays({ startYmd: next.start, count: next.count, pattern: next.pattern!, dailyFirst: next.dailyFirst }).map((date) => ({ date, time: next.time }));
+  if (next.pattern != null) {
+    if (next.pattern !== prev.pattern || next.start !== prev.start || next.count !== prev.count || (next.pattern === "split" && next.dailyFirst !== prev.dailyFirst)) return regen();
+    if (next.time !== prev.time) return rows.map((r) => ({ ...r, time: next.time }));
+    return rows.slice();
+  }
+  let out = rows.map((r) => ({ ...r }));
+  if (next.start !== prev.start && /^\d{4}-\d{2}-\d{2}$/.test(next.start) && out.length) {
+    const shift = Math.round((toUtc(next.start).getTime() - toUtc(out[0].date).getTime()) / 86_400_000);
+    out = out.map((r) => ({ ...r, date: skipFriday(addDays(r.date, shift)) }));
+  }
+  if (next.time !== prev.time) out = out.map((r) => ({ ...r, time: next.time }));
+  const count = Math.max(0, Math.min(SERIES_MAX, Math.floor(next.count) || 0));
+  out = out.slice(0, count);
+  while (out.length < count) {
+    const last = out[out.length - 1];
+    out.push({ date: last ? skipFriday(addDays(last.date, 2)) : skipFriday(next.start), time: next.time });
+  }
+  return out;
+}
+
 /** «موعدٌ واحد» · «موعدان» · «٥ مواعيد» · «١٤ موعداً» — للنافذة. */
 export function appointmentsPhrase(n: number): string {
   const k = Math.max(0, Math.floor(Number(n) || 0));
