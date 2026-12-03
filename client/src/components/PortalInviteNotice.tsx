@@ -27,6 +27,10 @@ export function pushPortalInvite(raw: string | null): void {
 }
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 const snapshot = () => queue;
+/** لا نافذةَ «نزّل التطبيق» تنتظر — فتُفتح بعدها نافذةُ «ترتيب مواعيد الجلسات» (نافذةٌ واحدة في كلّ مرّة). */
+export function useInviteQueueEmpty(): boolean {
+  return useSyncExternalStore(subscribe, () => queue.length === 0);
+}
 
 export function PortalInviteNotice() {
   const list = useSyncExternalStore(subscribe, snapshot);

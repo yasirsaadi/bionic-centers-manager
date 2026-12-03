@@ -7,6 +7,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { DailyGreeting } from "@/components/DailyGreeting";
 import { ExamQueuedNotice } from "@/components/ExamQueuedNotice";
 import { PortalInviteNotice } from "@/components/PortalInviteNotice";
+import { SessionSeriesNotice } from "@/components/appointments/SessionSeriesDialog";
 import { useAuth } from "@/hooks/use-auth";
 import { Loader2 } from "lucide-react";
 import { BranchGate, getBranchSession, setBranchSession, useBranchSession } from "@/components/BranchGate";
@@ -460,6 +461,8 @@ function Router() {
       <ExamQueuedNotice />
       {/*  «نزّل التطبيق للمريض…» بعد الشراء (بوابةُ المريض) — لا تُغلق إلّا بـ«حسناً». */}
       <PortalInviteNotice />
+      {/*  «ترتيب مواعيد الجلسات» بعد تسجيلها (مواعيدُ البكج) — جدولٌ مقترح يصادق عليه الموظّف. */}
+      <SessionSeriesNotice />
     </BranchGate>
   );
 }

@@ -8,6 +8,8 @@ import { EXAM_QUEUED_HEADER, decodeExamQueued } from "@shared/exam_queued_notice
 import { BIG_PAYMENT_HEADER, decodeBigPayment } from "@shared/big_payment";
 import { installPressTracker, launchPaymentConfetti } from "./lib/payment_confetti";
 import { pushPortalInvite } from "./components/PortalInviteNotice";
+import { pushSessionSeries } from "./components/appointments/SessionSeriesDialog";
+import { SESSION_SERIES_HEADER } from "@shared/appointment_series";
 import { PORTAL_INVITE_HEADER } from "@shared/patient_portal";
 
 // Deploy-safety: after a new release, an app that was ALREADY OPEN still holds
@@ -73,6 +75,8 @@ window.addEventListener("vite:preloadError", (event) => {
       if (big) launchPaymentConfetti(big);
       //  **وبعد الشراء: «نزّل التطبيق للمريض…»** (بوابةُ المريض) — رقمُ المريض وحده في الترويسة، والكودُ يُجلب عند الفتح.
       pushPortalInvite(res.headers.get(PORTAL_INVITE_HEADER));
+      //  **وجلساتُ علاجٍ طبيعيّ سُجّلت ⟵ «ترتيب مواعيد الجلسات»** بجدولٍ مقترح يصادق عليه الموظّف (مواعيدُ البكج).
+      pushSessionSeries(res.headers.get(SESSION_SERIES_HEADER));
     } catch {
       /* never let the guard break a request */
     }

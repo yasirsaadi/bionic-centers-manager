@@ -6,9 +6,11 @@
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { sendPatientPushes } from "../web_push/push";
-import { appointmentNoticeText, baghdadParts, PORTAL_PATH, type AppointmentNoticeKind } from "@shared/patient_portal";
+import { appointmentNoticeText, baghdadParts, branchPhrase, firstName, PORTAL_PATH, type AppointmentNoticeKind } from "@shared/patient_portal";
+import { seriesNoticeText } from "@shared/appointment_series";
 import { familyOfTx, isPortalEligibleTx } from "./eligibility";
 import { insertInboxTx, portalNow } from "./store";
+import { relabelPhysioQueueTx } from "./physio_queue";
 
 type Ex = { execute: (q: any) => Promise<any> };
 const rowsOf = async <T = any>(ex: Ex, q: any): Promise<T[]> => ((await ex.execute(q)).rows ?? []) as T[];
@@ -32,7 +34,7 @@ export async function appointmentNoticeTx(ex: Ex, appointmentId: number, kind: A
   if (!a) return null;
   const text = appointmentNoticeText(kind, {
     patientName: String(a.patient_name), kind: String(a.kind), kindNote: a.kind_note, scheduledAt: new Date(a.scheduled_at),
-    branchName: a.branch_name ?? null, department: String(a.department),
+    branchName: a.branch_name ?? null, department: String(a.department), sessionPay: a.session_pay ?? null,
   });
   //  **التذكيرُ ببصمة وقت الموعد** (مراجعةُ البوابة): موعدٌ غُيّر وقتُه يُعاد تسليحُ تذكيره (`reminded_*` ⟵ NULL) — ببصمةٍ ثابتة كان
   //  يصطدم بتذكير الوقت القديم فيسقط صامتاً.
@@ -46,6 +48,29 @@ export async function appointmentNoticeTx(ex: Ex, appointmentId: number, kind: A
   const family = await familyOfTx(ex, Number(a.patient_id));
   const ids = Array.from(new Set([Number(a.patient_id), ...family.map((f) => f.id)]));
   return { patientIds: ids, inboxId, text, tag: `portal-appt-${appointmentId}` };
+}
+
+/** **إشعارٌ واحد لمواعيد البكج كلِّها** (القرار ٤): عددُها ومدفوعُها ومهداها وأوّلُها وآخرُها — والتذكيران لكلّ موعدٍ كما هما. */
+export async function appointmentSeriesNoticeTx(ex: Ex, seriesKey: string): Promise<PendingPush | null> {
+  const list = await rowsOf<any>(ex, sql`
+    SELECT a.*, p.name AS patient_name, b.name AS branch_name
+      FROM patient_appointments a JOIN patients p ON p.id = a.patient_id LEFT JOIN branches b ON b.id = a.branch_id
+     WHERE a.series_key = ${seriesKey} AND a.status = 'scheduled' ORDER BY a.scheduled_at, a.id`);
+  if (!list.length) return null;
+  const first = list[0], last = list[list.length - 1];
+  const f = baghdadParts(new Date(first.scheduled_at)), l = baghdadParts(new Date(last.scheduled_at));
+  const text = seriesNoticeText({
+    firstName: firstName(first.patient_name), count: list.length,
+    paid: list.filter((r) => r.session_pay === "paid").length, gift: list.filter((r) => r.session_pay === "gift").length,
+    first: { weekday: f.weekday, dm: f.dm, time12: f.time12 }, last: { weekday: l.weekday, dm: l.dm },
+    branchPhrase: first.branch_name ? branchPhrase(String(first.branch_name)) : "",
+  });
+  const patientId = Number(first.patient_id);
+  const inboxId = await insertInboxTx(ex, { patientId, kind: "appointment_series", text, appointmentId: Number(first.id), dedupeKey: `appt_series:${seriesKey}` });
+  if (inboxId == null) return null;
+  if (!(await isPortalEligibleTx(ex, patientId))) return null;
+  const family = await familyOfTx(ex, patientId);
+  return { patientIds: Array.from(new Set([patientId, ...family.map((x) => x.id)])), inboxId, text, tag: `portal-series-${seriesKey}` };
 }
 
 /** «أطلق ولا تنتظر» — بعد الالتزام. */
@@ -99,9 +124,13 @@ export async function runAppointmentRemindersOnce(now: Date = portalNow()): Prom
     for (const d of due) {
       try {
         const push = await db.transaction(async (tx) => {
-          const claimed = await rowsOf(tx as any, sql`
-            UPDATE patient_appointments SET ${col} = ${now} WHERE id = ${d.id} AND ${col} IS NULL AND status = 'scheduled' RETURNING id`);
+          //  قفلُ المريض أوّلاً (الترتيبُ الواحد مع جدول البكج)، ثمّ فرزُ جلساته قبل نصّ التذكير — فبكجٌ جُدّد ولم تُرتَّب مواعيدُه
+          //  لا يقول تذكيرُه «مهداة» لجلسةٍ صارت مدفوعة.
+          await tx.execute(sql`SELECT p.id FROM patients p JOIN patient_appointments a ON a.patient_id = p.id WHERE a.id = ${d.id} FOR UPDATE OF p`);
+          const claimed = await rowsOf<{ id: number; patient_id: number; kind: string }>(tx as any, sql`
+            UPDATE patient_appointments SET ${col} = ${now} WHERE id = ${d.id} AND ${col} IS NULL AND status = 'scheduled' RETURNING id, patient_id, kind`);
           if (!claimed.length) return undefined;
+          if (claimed[0].kind === "physio_session") await relabelPhysioQueueTx(tx as any, Number(claimed[0].patient_id));
           return appointmentNoticeTx(tx as any, Number(d.id), j.kind, "");
         });
         if (push === undefined) continue;

@@ -24,7 +24,7 @@ const rows = async <T = any>(q: any): Promise<T[]> => ((await db.execute(q)).row
 export interface PortalAppointment {
   id: number; kind: string; title: string; department: string; departmentLabel: string | null;
   branchName: string | null; scheduledAt: string; day: string; weekday: string; dm: string; time: string;
-  patientNote: string | null; status: string; statusLabel: string;
+  patientNote: string | null; status: string; statusLabel: string; sessionPay: string | null;
 }
 
 export function portalAppointmentOf(r: any): PortalAppointment {
@@ -33,7 +33,7 @@ export function portalAppointmentOf(r: any): PortalAppointment {
   const dep = String(r.department);
   const st = String(r.status);
   return {
-    id: Number(r.id), kind: String(r.kind), title: appointmentKindText(String(r.kind), r.kind_note ?? null),
+    id: Number(r.id), kind: String(r.kind), title: appointmentKindText(String(r.kind), r.kind_note ?? null, r.session_pay ?? null), sessionPay: r.session_pay ?? null,
     department: dep, departmentLabel: isAppointmentDepartment(dep) && dep !== "general" ? APPOINTMENT_DEPARTMENT_LABELS[dep] : null,
     branchName: r.branch_name ? branchPhrase(String(r.branch_name)) : null,
     scheduledAt: at.toISOString(), day: p.ymd, weekday: p.weekday, dm: p.dm, time: p.time12,
@@ -43,7 +43,7 @@ export function portalAppointmentOf(r: any): PortalAppointment {
 
 export async function portalAppointments(patientId: number): Promise<{ upcoming: PortalAppointment[]; past: PortalAppointment[] }> {
   const now = portalNow();
-  const sel = sql`SELECT a.id, a.kind, a.kind_note, a.department, a.scheduled_at, a.patient_note, a.status, b.name AS branch_name
+  const sel = sql`SELECT a.id, a.kind, a.kind_note, a.session_pay, a.department, a.scheduled_at, a.patient_note, a.status, b.name AS branch_name
                     FROM patient_appointments a LEFT JOIN branches b ON b.id = a.branch_id`;
   const upcoming = await rows(sql`${sel} WHERE a.patient_id = ${patientId} AND a.status = 'scheduled' AND a.scheduled_at >= ${now}
                                    ORDER BY a.scheduled_at ASC, a.id ASC LIMIT 50`);
@@ -52,11 +52,24 @@ export async function portalAppointments(patientId: number): Promise<{ upcoming:
   return { upcoming: upcoming.map(portalAppointmentOf), past: past.map(portalAppointmentOf) };
 }
 
+/** قسمُ العلاج الطبيعيّ للمريض (المفتوحُ أوّلاً ثمّ الأحدث) — تعريفٌ واحد لصفحة المريض ولنافذة مواعيد البكج. */
+export async function physioCaseOfTx(ex: any, patientId: number): Promise<{ id: number; branchId: number | null; status: string } | null> {
+  const r = await ex.execute(sql`
+    SELECT id, branch_id, status FROM patient_cases WHERE patient_id = ${patientId} AND case_type = 'physiotherapy'
+     ORDER BY (status = 'active') DESC, id DESC LIMIT 1`);
+  const c = (r.rows ?? [])[0];
+  return c ? { id: Number(c.id), branchId: c.branch_id == null ? null : Number(c.branch_id), status: String(c.status) } : null;
+}
+
+/** المدفوعُ والمهدى الباقيان في قسم العلاج الطبيعيّ — بقاعدة صفحة المريض نفسِها. */
+export async function physioPaidGiftTotalsTx(ex: any, patientId: number, caseId: number) {
+  const st = await physioSessionStateTx(ex, patientId, caseId);
+  return physioPaidGiftTotals(physioPaidGiftSplit(st.state.map((r) => ({ treatmentType: r.treatmentType, bought: r.bought, done: r.done, freeKnown: r.freeKnown ?? 0 }))));
+}
+
 /** جلساتُ العلاج الطبيعي للمريض — المدفوعُ ثمّ المهدى، و`null` بلا قسم علاجٍ طبيعيّ أو بلا جلساتٍ مشتراة. */
 export async function portalPhysio(patientId: number) {
-  const [c] = await rows<{ id: number }>(sql`
-    SELECT id FROM patient_cases WHERE patient_id = ${patientId} AND case_type = 'physiotherapy'
-     ORDER BY (status = 'active') DESC, id DESC LIMIT 1`);
+  const c = await physioCaseOfTx(db as any, patientId);
   if (!c) return null;
   const st = await physioSessionStateTx(db as any, patientId, Number(c.id));
   const byType = physioPaidGiftSplit(st.state.map((r) => ({ treatmentType: r.treatmentType, bought: r.bought, done: r.done, freeKnown: r.freeKnown ?? 0 })))
