@@ -125,8 +125,8 @@ function BranchDetailDialog({ endpoint, branch, hidden, onClose }: { endpoint: s
       return res.json();
     },
     enabled: Boolean(url),
-    //  الوارد يتحدّث بإشارة كلّ كتابة (§4.cy) في الحال، وهذا شبكةُ أمانٍ كلَّ ٣٠ ثانية لا استطلاعٌ كلَّ ٣ ثوانٍ (فحصُ البطء، §4.if).
-    refetchInterval: 30_000,
+    //  ثلاثُ ثوانٍ هنا وحدها (§4.if): هذه النافذةُ نفسُها (`role="dialog"`) تؤجّل الإشارةَ الحيّة ما دامت مفتوحة، فالاستطلاعُ طريقُ تحديثها الوحيد — ولا يعمل إلّا وهي مفتوحةٌ ظاهرة.
+    refetchInterval: 3000,
     refetchIntervalInBackground: false,
     staleTime: 0,
     retry: false,
