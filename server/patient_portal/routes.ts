@@ -12,6 +12,7 @@
 //   POST /api/patients/:patientId/portal/devices/:deviceId/revoke «إخراج» جهاز
 //   GET/POST /api/patients/:patientId/appointments · PATCH /api/appointments/:id · POST /api/appointments/:id/status
 //   GET  /api/appointments?branchId=&date=                        مواعيدُ فرعٍ في يومٍ (يومُ بغداد)
+import { broadcastGroupOf } from "@shared/patient_broadcast";
 import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 import { patientPortalHost } from "./html";
@@ -290,10 +291,21 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
       const fam = await familyOfTx(null, portalOf(req).patientId);
       if (!fam.length) return res.json({ items: [], unread: 0 });
       const ids = fam.map((f) => f.id);
-      const items = await rowsOf(db as any, sql`
-        SELECT id, patient_id, kind, text, appointment_id, created_at, read_at FROM patient_inbox
+      const raw = await rowsOf(db as any, sql`
+        SELECT id, patient_id, kind, text, appointment_id, created_at, read_at, dedupe_key FROM patient_inbox
          WHERE patient_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})
-         ORDER BY created_at DESC, id DESC LIMIT 100`);
+         ORDER BY created_at DESC, id DESC LIMIT 200`);
+      //  **رسالةُ المالك الجماعية مرّةً واحدة** (§4.il، مراجعةُ Codex على #889): صفٌّ لكلّ فردٍ من العائلة يُطوى هنا — مقروءةٌ إن قُرئت صفوفُها كلُّها.
+      const groups = new Map<string, any>();
+      const items: any[] = [];
+      for (const r of raw) {
+        const g = broadcastGroupOf(r.dedupe_key);
+        if (!g) { items.push(r); continue; }
+        const first = groups.get(g);
+        if (!first) { groups.set(g, r); items.push(r); continue; }
+        if (r.read_at == null) first.read_at = null;
+      }
+      items.splice(100);
       const nameOf = new Map(fam.map((f) => [f.id, f.name]));
       return res.json({
         items: items.map((r: any) => ({
@@ -322,8 +334,12 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
     const ids = await familyIds(req);
     if (!ids.length) return res.status(404).json({ error: "not_found" });
     const r = await rowsOf(db as any, sql`UPDATE patient_inbox SET read_at = COALESCE(read_at, ${portalNow()})
-      WHERE id = ${id} AND patient_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)}) RETURNING id`);
+      WHERE id = ${id} AND patient_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)}) RETURNING id, dedupe_key`);
     if (!r.length) return res.status(404).json({ error: "not_found" });
+    //  ورسالةُ المالك الجماعية تُقرأ بصفوفها في العائلة كلِّها (تُطوى صفّاً واحداً في الصندوق).
+    const g = broadcastGroupOf(r[0].dedupe_key);
+    if (g) await db.execute(sql`UPDATE patient_inbox SET read_at = COALESCE(read_at, ${portalNow()})
+      WHERE dedupe_key LIKE ${g + ":%"} AND patient_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`);
     return res.json({ ok: true });
   });
 

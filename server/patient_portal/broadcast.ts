@@ -1,7 +1,6 @@
 // **رسالةٌ جماعية للمرضى** (طلبُ المالك ٢٠٢٦-١٢-٠٣ — §4.il): يكتب المسؤولُ جملةً ويضغط «إرسال» فتصل كلَّ مريضٍ اشترى ونزّل التطبيق.
 //   المستلمون: أهليّةُ البوابة (`eligiblePatientSql` — مَن اشترى وحده) **وجهازٌ داخلٌ نشِط** (غيرُ مُخرَج ولا منتهٍ) — «نزّل التطبيق».
-//   الصندوقُ: صفٌّ واحد **لكلّ عائلة** (العائلةُ على الهاتف نفسِه ترى صندوقَ بعضها — `familyOfTx` — فصفٌّ لكلٍّ منهم يكرّر الرسالة)،
-//   وببصمةٍ لكلّ إرسالٍ ومريض فلا يتكرّر بإعادة. والإشعارُ لأجهزة المستلمين كلِّهم بعد الالتزام، بلا انتظار، وعددُ ما وصل يُكتب في السجلّ.
+//   الصندوقُ: صفٌّ لكلّ مستلم ببصمة الإرسال والمريض، **والصندوقُ يطويها** (العائلةُ على الهاتف نفسِه ترى صندوقَ بعضها) فتُرى مرّةً وتُقرأ معاً. والإشعارُ لأجهزة المستلمين كلِّهم بعد الالتزام، بلا انتظار، وعددُ ما وصل يُكتب في السجلّ.
 //   GET  /api/admin/patient-broadcasts — عددُ المستلمين الآن وآخرُ الرسائل (للمسؤول العامّ وحده)
 //   POST /api/admin/patient-broadcasts — { text } ⟵ الإرسال (بسطر تدقيق)، والنصُّ نفسُه من المرسِل نفسِه خلال دقيقة ⟵ ٤٠٩ (ضغطتان)
 import type { Express, Request, Response } from "express";
@@ -10,9 +9,9 @@ import { db } from "../db";
 import { logAudit } from "../accounting/ledger";
 import { getSession } from "../sessions_module/permissions";
 import { sendPatientPushes } from "../web_push/push";
-import { BROADCAST_KIND, parseBroadcastText } from "@shared/patient_broadcast";
+import { BROADCAST_KIND, broadcastDedupeKey, parseBroadcastText } from "@shared/patient_broadcast";
 import { PORTAL_PATH } from "@shared/patient_portal";
-import { eligiblePatientSql, familyOfTx } from "./eligibility";
+import { eligiblePatientSql } from "./eligibility";
 import { insertInboxTx } from "./store";
 
 type Ex = { execute: (q: any) => Promise<any> };
@@ -44,18 +43,14 @@ export async function createBroadcastTx(p: { text: string; userId: number | null
     const id = Number(b.id);
     const inboxOf = new Map<number, number>();
     let rows = 0;
+    //  **صفٌّ لكلّ مستلم** (مراجعةُ Codex على #889): العائلةُ في الصندوق ليست متعدّية (`familyOfTx`) — فصفٌّ واحد لمكوّنٍ كامل يغيب عن طرفه
+    //  (يصله الإشعارُ ولا يراه)، وصفٌّ لأوّلها يتكرّر لوسطها. فكلُّ مستلمٍ صفُّه، والصندوقُ يطوي صفوفَ الرسالة الواحدة (`broadcastGroupOf`)
+    //  مرّةً واحدة ويقرؤها معاً — فكلٌّ يراها مرّةً بأيّ عائلةٍ قُرئ.
     for (const pid of audience) {
-      if (inboxOf.has(pid)) continue;
-      //  العائلةُ ترى صندوقَ بعضها — فالرسالةُ صفٌّ واحد لها كلِّها، وإشعارُ كلّ هاتفٍ برقمه. **والعائلةُ مغلقةٌ بالتعدّي** (المراجعةُ المستقلّة):
-      //  `familyOfTx` ليست متعدّية (سلسلةُ «قريبٌ يستعمل الرقم» بعد تغيير رقمٍ واحد) — فيُجمع المكوّنُ كلُّه قبل الصفّ، وإلّا رأى الوسطُ الرسالةَ مرّتين.
-      const group = new Set<number>([pid]);
-      for (const queue = [pid]; queue.length;) {
-        for (const f of await familyOfTx(tx as any, queue.shift()!)) if (!group.has(f.id)) { group.add(f.id); queue.push(f.id); }
-      }
-      const inboxId = await insertInboxTx(tx as any, { patientId: pid, kind: BROADCAST_KIND, text: p.text, dedupeKey: `broadcast:${id}:${pid}` });
+      const inboxId = await insertInboxTx(tx as any, { patientId: pid, kind: BROADCAST_KIND, text: p.text, dedupeKey: broadcastDedupeKey(id, pid) });
       if (inboxId == null) continue;
       rows++;
-      for (const m of Array.from(group)) if (!inboxOf.has(m)) inboxOf.set(m, inboxId);
+      inboxOf.set(pid, inboxId);
     }
     await tx.execute(sql`UPDATE patient_broadcasts SET inbox_rows = ${rows} WHERE id = ${id}`);
     return { duplicate: false as const, id, audience, inboxOf };

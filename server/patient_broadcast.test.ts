@@ -115,12 +115,18 @@ async function main() {
     const sent = await http("POST", "/api/admin/patient-broadcasts", { session: S.admin, body: { text: TEXT } });
     await new Promise((r) => setTimeout(r, 400));
     const rows = await q(`SELECT patient_id FROM patient_inbox WHERE kind = 'broadcast' AND text = $1 ORDER BY patient_id`, [TEXT]);
-    same("ج٣. **صفٌّ واحد للعائلة** (لا تتكرّر الرسالةُ في صندوقها)، وإشعارٌ لكلّ هاتف، ولا شيءَ لغير المستلمين",
-      [sent.status, sent.body?.recipients, rows.length, [pA, pB].includes(rows[0]?.patient_id), pushes.map((p) => p.endpoint).sort(), pushes.every((p) => p.payload.body === TEXT && p.payload.url === "/p")],
-      [201, 2, 1, true, ["https://fcm.googleapis.com/fcm/send/bc-a", "https://fcm.googleapis.com/fcm/send/bc-b"], true]);
+    same("ج٣. **صفٌّ لكلّ مستلم** (مراجعةُ Codex على #889)، وإشعارٌ لكلّ هاتفٍ برقم صفّه، ولا شيءَ لغير المستلمين",
+      [sent.status, sent.body?.recipients, rows.map((r) => r.patient_id), pushes.map((p) => p.endpoint).sort(), pushes.every((p) => p.payload.body === TEXT && p.payload.url === "/p")],
+      [201, 2, [pA, pB].sort((a, b) => a - b), ["https://fcm.googleapis.com/fcm/send/bc-a", "https://fcm.googleapis.com/fcm/send/bc-b"], true]);
     const inbA = (await http("GET", "/api/portal/inbox", { cookie: ckA })).body?.items?.filter((i: any) => i.kind === "broadcast").map((i: any) => i.text);
     const inbB = (await http("GET", "/api/portal/inbox", { cookie: ckB })).body?.items?.filter((i: any) => i.kind === "broadcast").map((i: any) => i.text);
-    same("ج٤. وفي صندوق التطبيق لكلٍّ منهما مرّةً واحدة", [inbA, inbB], [[TEXT], [TEXT]]);
+    const unreadA = (await http("GET", "/api/portal/inbox", { cookie: ckA })).body?.unread;
+    same("ج٤. **والصندوقُ يطويها** — لكلٍّ منهما مرّةً واحدة ويُعدّ غيرُ المقروء واحداً", [inbA, inbB, unreadA], [[TEXT], [TEXT], 1]);
+    const itemA = (await http("GET", "/api/portal/inbox", { cookie: ckA })).body?.items?.find((i: any) => i.kind === "broadcast");
+    await http("POST", `/api/portal/inbox/${itemA?.id}/read`, { cookie: ckA });
+    const afterB = (await http("GET", "/api/portal/inbox", { cookie: ckB })).body;
+    same("ج٤ب. **وقراءتُها مرّةً تقرأ صفوفَ العائلة كلَّها**", [afterB?.items?.find((i: any) => i.kind === "broadcast")?.read, afterB?.unread,
+      (await q(`SELECT count(*)::int n FROM patient_inbox WHERE text = $1 AND read_at IS NULL`, [TEXT]))[0].n], [true, 0, 0]);
     same("ج٥. **ضغطتان** — النصُّ نفسُه خلال دقيقة ⟵ ٤٠٩ ولا صفَّ ثانٍ", [(await http("POST", "/api/admin/patient-broadcasts", { session: S.admin, body: { text: TEXT } })).status,
       (await q(`SELECT count(*)::int n FROM patient_broadcasts WHERE text = $1`, [TEXT]))[0].n], [409, 1]);
     const g1 = (await http("GET", "/api/admin/patient-broadcasts", { session: S.admin })).body;
@@ -140,10 +146,10 @@ async function main() {
     await http("POST", "/api/admin/patient-broadcasts", { session: S.admin, body: { text: T2 } });
     const seenC = (await http("GET", "/api/portal/inbox", { cookie: ckC })).body?.items?.filter((i: any) => i.text === T2).length;
     const seenA = (await http("GET", "/api/portal/inbox", { cookie: ckCA })).body?.items?.filter((i: any) => i.text === T2).length;
-    same("ج٧. **سلسلةُ العائلة غيرُ المتعدّية** صفٌّ واحد — الوسطُ يرى الرسالةَ مرّةً واحدة، والطرفُ كذلك",
-      [Boolean(ckC), Boolean(ckCA), Boolean(ckCD), (await q(`SELECT count(*)::int n FROM patient_inbox WHERE text = $1 AND patient_id = ANY($2::int[])`, [T2, [cA, cC, cD]]))[0].n, seenC, seenA],
-      [true, true, true, 1, 1, 1]);
-    void pC; void pD; void cD;
+    const seenD = (await http("GET", "/api/portal/inbox", { cookie: ckCD })).body?.items?.filter((i: any) => i.text === T2).length;
+    same("ج٧. **سلسلةُ العائلة غيرُ المتعدّية** (مراجعةُ Codex على #889): كلُّ فردٍ يرى الرسالةَ مرّةً واحدة — الطرفان والوسط",
+      [Boolean(ckC), Boolean(ckCA), Boolean(ckCD), seenA, seenC, seenD], [true, true, true, 1, 1, 1]);
+    void pC; void pD;
   } finally {
     await q(`DELETE FROM patient_inbox WHERE kind = 'broadcast'`);
     await q(`DELETE FROM patient_broadcasts`);
