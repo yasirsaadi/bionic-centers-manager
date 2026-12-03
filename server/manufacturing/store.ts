@@ -873,6 +873,42 @@ export async function listOrders(f: OrderFilters): Promise<OrderCard[]> {
   return enrichOrders(rows);
 }
 
+/**
+ *  محارفُ البياض كما يقطعها `String.prototype.trim` في جافاسكربت — تُحسب منها لا تُكتب باليد، فلا تنحرف `btrim` في القاعدة عن
+ *  `writtenHoldExcuse` (البياضُ وحده لا عذر): `btrim` بلا وسيطٍ ثانٍ تقطع المسافةَ وحدها، والسطرُ الجديد والمسافةُ غيرُ القاطعة عذرٌ عندها.
+ */
+const JS_TRIM_CHARS: string = (() => {
+  let out = "";
+  for (let c = 1; c <= 0xffff; c++) {
+    if (c >= 0xd800 && c <= 0xdfff) continue;
+    const ch = String.fromCharCode(c);
+    if (ch.trim() === "") out += ch;
+  }
+  return out;
+})();
+
+/**
+ *  **عددُ «متأخرة بدون عذر» في القاعدة** (§4.ii) — شارةُ «التنبيهات» بلا تحميل الأوامر وتاريخها كلِّه.
+ *  بمعنى `countsAsRedAlert` على بنود `buildDeliveryAlertItems` (`routes.ts`) حرفاً: النطاقُ نفسُه (`orderConditions` — المحذوفُ خارج،
+ *  والفرعُ أو الملفُّ المُتاح)، والموعدُ موجودٌ وقبل «اليوم» بتقويم بغداد، والأمرُ لا مكتملٌ ولا ملغى، ولا عذرَ مكتوب (`writtenHoldExcuse`).
+ *  واختبارُ `test:sidebar-badges` يطابقه بالقائمة على حدود اليوم والعذر والحالة والفرع والسلّة والخبير.
+ */
+export async function countRedDeliveryAlerts(f: OrderFilters, today: string): Promise<number> {
+  const conds = orderConditions(f);
+  const [row] = await db
+    .select({ n: sql<number>`COUNT(*)::int` })
+    .from(WO)
+    .innerJoin(patients, eq(patients.id, WO.patientId))
+    .where(and(
+      ...conds,
+      sql`${WO.expectedDeliveryDate} IS NOT NULL`,
+      sql`${WO.expectedDeliveryDate} < ${today}::date`,
+      sql`${WO.status} NOT IN ('completed', 'cancelled')`,
+      sql`COALESCE(btrim(${WO.holdReasonCode}, ${JS_TRIM_CHARS}), '') = ''`,
+    ));
+  return Number(row?.n ?? 0);
+}
+
 /** نوعُ ما يُصنَع لبطاقة الأمر — من معاينة الجهاز إن قالته، وإلّا من ملفّ المريض. */
 function itemTypeOf(r: {
   serviceType: string; prostheticType?: string | null; supportType?: string | null;

@@ -103,6 +103,12 @@ function branchScope(req: Req): number[] | null {
   return s.branchId ? [s.branchId] : [];
 }
 
+/** **شارةُ «بانتظار الحسم»** (§4.ii) — البابُ `/api/followups/decision-queue/count` و`/api/sidebar/badges`. `null` = ليس أهلاً. */
+export async function decisionQueueBadge(req: Req): Promise<number | null> {
+  if (!canCompleteReceptionSale(getSession(req))) return null;
+  return await decisionQueue.countDecisionQueueWaiting(branchScope(req));
+}
+
 function canReachBranch(req: Req, branchId: number | null): boolean {
   const scope = branchScope(req);
   if (scope === null) return true;
@@ -510,11 +516,8 @@ export function registerFollowupRoutes(app: Express, isAuthenticated: any) {
    * الفروع — الشارةُ تعني «كم ينتظر أحداً» لا «كم يطابق فلتري الحاليّ».
    */
   app.get("/api/followups/decision-queue/count", isAuthenticated, async (req: Req, res) => {
-    const s = getSession(req);
-    if (!canCompleteReceptionSale(s)) return res.json({ count: 0 });
     try {
-      const count = await decisionQueue.countDecisionQueueWaiting(branchScope(req));
-      res.json({ count });
+      res.json({ count: (await decisionQueueBadge(req)) ?? 0 });
     } catch (err) {
       console.error("[decision-queue] تعذّر قراءة العدّاد:", err);
       res.status(500).json({ error: "تعذّر قراءة العدّاد" });

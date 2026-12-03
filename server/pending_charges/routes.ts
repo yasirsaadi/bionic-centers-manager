@@ -116,6 +116,18 @@ const chargeSession = (req: Req) => {
   return { userId: s.userId, isAdmin: s.isAdmin, permissions: s.permissions, role: s.role, roles: s.roles };
 };
 
+//  ══ **شارتا الشريط** (§4.ii) — الحارسُ والنطاقُ والعدُّ في دالّةٍ واحدة يستدعيها البابُ نفسُه و`/api/sidebar/badges`. `null` = ليس أهلاً.
+/** «الطابور الموروث» (`/api/no-exam/review/count`). */
+export async function legacyReviewBadge(req: Req): Promise<number | null> {
+  if (!canFinalizeLegacyCharge(chargeSession(req))) return null;
+  return await store.legacyOpenCount(branchScope(req));
+}
+/** «مُعادة للتصحيح» (`/api/no-exam/returned/count`) — `branch` عددُ الفرع و`mine` ما أنشأه صاحبُ الجلسة. */
+export async function returnedBadge(req: Req): Promise<{ branch: number; mine: number } | null> {
+  if (!canCorrectReturned(chargeSession(req))) return null;
+  return await store.returnedCounts({ scope: branchScope(req), userId: getSession(req).userId });
+}
+
 const fail = (res: any, err: unknown, fallback: string) => {
   if (err instanceof ChargeError) return res.status(err.status).json({ error: err.message });
   const e = err as any;
@@ -867,8 +879,7 @@ export function registerPendingChargeRoutes(app: Express, isAuthenticated: any) 
    */
   app.get("/api/no-exam/review/count", isAuthenticated, async (req: Req, res) => {
     try {
-      if (!canFinalizeLegacyCharge(chargeSession(req))) return res.json({ count: 0 });
-      res.json({ count: await store.legacyOpenCount(branchScope(req)) });
+      res.json({ count: (await legacyReviewBadge(req)) ?? 0 });
     } catch (err) {
       fail(res, err, "تعذّر قراءة عدّاد المبالغ السابقة");
     }
@@ -954,10 +965,7 @@ export function registerPendingChargeRoutes(app: Express, isAuthenticated: any) 
    */
   app.get("/api/no-exam/returned/count", isAuthenticated, async (req: Req, res) => {
     try {
-      if (!canCorrectReturned(chargeSession(req))) return res.json({ branch: 0, mine: 0 });
-      res.json(await store.returnedCounts({
-        scope: branchScope(req), userId: getSession(req).userId,
-      }));
+      res.json((await returnedBadge(req)) ?? { branch: 0, mine: 0 });
     } catch (err) {
       fail(res, err, "تعذّر قراءة عدّاد المُعادات");
     }

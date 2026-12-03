@@ -41,6 +41,14 @@ function fail(res: any, e: unknown) {
   res.status(500).json({ error: "تعذّر تنفيذ الطلب" });
 }
 
+//  ══ **رقمُ الشريط** (§4.ii) — البابُ `/api/money-corrections/pending-count` و`/api/sidebar/badges`: للمسؤول وحده وكلُّ الفروع.
+const moneyCorrectionsEligible = (req: any): boolean => Boolean((getSession(req) ?? ({} as any)).isAdmin);
+/** `null` = ليس المسؤول. */
+export async function moneyCorrectionsBadge(req: any): Promise<number | null> {
+  if (!moneyCorrectionsEligible(req)) return null;
+  return await store.pendingCount(null);
+}
+
 export function registerMoneyCorrectionRoutes(app: Express, isAuthenticated: any) {
   app.post("/api/money-corrections", isAuthenticated, async (req: any, res) => {
     const s = getSession(req) ?? {};
@@ -113,9 +121,8 @@ export function registerMoneyCorrectionRoutes(app: Express, isAuthenticated: any
 
   //  رقمُ «طلبات التصحيح» في الشريط يجمع الدفعات وهذه — للمسؤول وحده، كعدّاد الدفعات (§4.ce التكملة).
   app.get("/api/money-corrections/pending-count", isAuthenticated, async (req: any, res) => {
-    const s = getSession(req) ?? {};
-    if (!s.isAdmin) return res.status(403).json({ error: "للمسؤول وحده" });
-    try { res.json({ count: await store.pendingCount(null) }); } catch (e) { fail(res, e); }
+    if (!moneyCorrectionsEligible(req)) return res.status(403).json({ error: "للمسؤول وحده" });
+    try { res.json({ count: (await moneyCorrectionsBadge(req))! }); } catch (e) { fail(res, e); }
   });
 
   app.get("/api/money-corrections", isAuthenticated, async (req: any, res) => {

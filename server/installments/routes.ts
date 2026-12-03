@@ -32,6 +32,18 @@ function listBranch(req: Request): number | null | false {
   return s?.branchId ? Number(s.branchId) : false;
 }
 
+/**
+ * **رقمُ «الأقساط» في الشريط** (§4.ii) — البابُ `/api/installments/overdue-count` و`/api/sidebar/badges`: الخططُ المتأخّرة بنطاق القائمة.
+ * `null` = لا يرى الأقساط (٤٠٣)؛ وموظّفٌ بلا فرعٍ نشط صفرٌ كما كان.
+ */
+export async function installmentsOverdueBadge(req: Request): Promise<number | null> {
+  if (!canViewInstallments(getSession(req))) return null;
+  const branch = listBranch(req);
+  if (branch === false) return 0;
+  const all = await store.activePlans(branch, baghdadTodayYmd());
+  return all.filter((p) => p.figures.overdueCount > 0).length;
+}
+
 const fail = (res: any, e: unknown) => {
   if (e instanceof store.InstallmentError) return res.status(e.status).json({ message: e.message });
   console.error("[installments]", e);
@@ -57,13 +69,9 @@ export function registerInstallmentRoutes(app: Express, isAuthenticated: any) {
   });
 
   app.get("/api/installments/overdue-count", isAuthenticated, async (req, res) => {
-    const s = getSession(req);
-    if (!canViewInstallments(s)) return res.status(403).json({ message: "غير مصرح" });
-    const branch = listBranch(req);
-    if (branch === false) return res.json({ count: 0 });
+    if (!canViewInstallments(getSession(req))) return res.status(403).json({ message: "غير مصرح" });
     try {
-      const all = await store.activePlans(branch, baghdadTodayYmd());
-      res.json({ count: all.filter((p) => p.figures.overdueCount > 0).length });
+      res.json({ count: (await installmentsOverdueBadge(req))! });
     } catch (e) { fail(res, e); }
   });
 

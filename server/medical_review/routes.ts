@@ -191,6 +191,27 @@ async function reviewSpecialtiesFor(userId: number | null): Promise<readonly str
   return mine.filter((s) => (REVIEW_SERVICE_TYPES as readonly string[]).includes(s));
 }
 
+/**
+ * **صفوفُ «المُرجَعون من الطبيب»** لصاحب الجلسة — `null` = ليس أهلاً (٤٠٣ للقائمة وصفرٌ للعدد).
+ * يستدعيها البابان `/api/medical-review/returned` و`…/returned/count` و`/api/sidebar/badges` (§4.ii) — حارسٌ واحد ونطاقٌ واحد.
+ */
+export async function returnedFromDoctorRows(req: Req): Promise<Awaited<ReturnType<typeof store.listReturnedRequests>> | null> {
+  const s = getSession(req);
+  const physioExaminer = (await medical.doctorSpecialties(s.userId)).includes(PHYSIO_EXAM_REQUEST_SERVICE);
+  if (!canCreateReview(s) && !canDecideReview(s) && !physioExaminer) return null;
+  const specialties: readonly string[] = canCreateReview(s)
+    ? [...REVIEW_SERVICE_TYPES, PHYSIO_EXAM_REQUEST_SERVICE]
+    : [...(canDecideReview(s) ? await reviewSpecialtiesFor(s.userId) : []),
+       ...(physioExaminer ? [PHYSIO_EXAM_REQUEST_SERVICE] : [])];
+  return await store.listReturnedRequests({ branchIds: branchScope(req), specialties });
+}
+
+/** **شارةُ «المُرجَعون من الطبيب»** (§4.ii). `null` = ليس أهلاً. */
+export async function returnedFromDoctorBadge(req: Req): Promise<number | null> {
+  const rows = await returnedFromDoctorRows(req);
+  return rows === null ? null : rows.length;
+}
+
 export function registerMedicalReviewRoutes(app: Express, isAuthenticated: any) {
   // ── إنشاءُ طلبٍ وتصنيفه — الاستقبال ────────────────────────────────────
   app.post("/api/medical-review/requests", isAuthenticated, async (req: Req, res) => {
@@ -272,16 +293,7 @@ export function registerMedicalReviewRoutes(app: Express, isAuthenticated: any) 
   //  الاستعلاماتُ ومَن فوقه يرى اختصاصَي الجهاز معاً، والطبيبُ اختصاصَه وحده.
   //  والفرعُ كطابور المراجعة بحرفه. **قراءةٌ محضة** — والأفعالُ أبوابُها القائمة.
   //  **والعلاجُ الطبيعيّ منها** (§4.gu): الاستعلاماتُ يرى الأقسامَ الثلاثة، والطبيبُ اختصاصاتِه وأخصائيُّ العلاج الطبيعيّ قسمَه.
-  const returnedFor = async (req: Req) => {
-    const s = getSession(req);
-    const physioExaminer = (await medical.doctorSpecialties(s.userId)).includes(PHYSIO_EXAM_REQUEST_SERVICE);
-    if (!canCreateReview(s) && !canDecideReview(s) && !physioExaminer) return null;
-    const specialties: readonly string[] = canCreateReview(s)
-      ? [...REVIEW_SERVICE_TYPES, PHYSIO_EXAM_REQUEST_SERVICE]
-      : [...(canDecideReview(s) ? await reviewSpecialtiesFor(s.userId) : []),
-         ...(physioExaminer ? [PHYSIO_EXAM_REQUEST_SERVICE] : [])];
-    return await store.listReturnedRequests({ branchIds: branchScope(req), specialties });
-  };
+  const returnedFor = returnedFromDoctorRows;
   app.get("/api/medical-review/returned", isAuthenticated, async (req: Req, res) => {
     try {
       const rows = await returnedFor(req);
@@ -316,8 +328,7 @@ export function registerMedicalReviewRoutes(app: Express, isAuthenticated: any) 
   });
   app.get("/api/medical-review/returned/count", isAuthenticated, async (req: Req, res) => {
     try {
-      const rows = await returnedFor(req);
-      res.json({ count: rows === null ? 0 : rows.length });
+      res.json({ count: (await returnedFromDoctorBadge(req)) ?? 0 });
     } catch (err: any) {
       console.error("[medical-review] returned count failed:", err);
       res.status(500).json({ error: "تعذّر تحميل العدد" });

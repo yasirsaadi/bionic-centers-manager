@@ -25,7 +25,7 @@ import { canCreateReview, canDecideReview, canSuperviseReview, RETURNED_FROM_DOC
 import { canApproveServiceDiscount, DISCOUNT_HISTORY_TITLE } from "@shared/discount";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, SIDEBAR_BADGES_KEY, type SidebarBadgesResponse } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { applySidebarOrder, moveSidebarItem, type SidebarMove } from "@shared/sidebar_order";
 import logoImage from "@/assets/logo.png";
@@ -80,8 +80,32 @@ export function Sidebar() {
     refetchOnWindowFocus: "always",
   });
 
-  // Delivery-alert count for the التنبيهات badge. Light polling keeps the
-  // badge honest without hammering the server.
+  //  ══ **أرقامُ الشريط كلُّها في طلبٍ واحد** (§4.ii) ═══════════════════════════════════════════════════════════════════
+  //  كانت ستّةَ عشرَ طلبَ عدٍّ مستقلّاً عند كلّ تحميلٍ وبعد كلّ إشارة تحديث، وكلٌّ يمرّ بالجلسة والصلاحيات في الخادم من أوّله.
+  //  فصار `GET /api/sidebar/badges` واحداً، **وكلُّ رقمٍ فيه من دالّة بابه القديم نفسِه** (حارسُه ونطاقُه وعدُّه — `server/sidebar/badges.ts`)،
+  //  والمفتاحُ يحضر لمن هو أهلُه وحده. **والأهليّةُ هنا كما كانت** تحكم العرض: رقمٌ لا يُقرأ إلّا حيث كان الشريطُ يطلبه.
+  //  والمفتاحُ يحمل بصمةَ الجلسة (الأدوار والصلاحيات والفرع) — فما يمنحه المسؤولُ يُطلب في الحال كما كانت `enabled` تفعل لكلّ عدّاد.
+  //  وكلُّ إبطالٍ لمفتاح عدّادٍ قديم يُبطل هذا معه (`invalidatesSidebarBadges` في `queryClient.ts`) — فالسلّةُ تصفر لحظةَ فتحها كما كانت.
+  const badgeSessionPrint = branchSession ? JSON.stringify([
+    branchSession.isAdmin, branchSession.branchId, rolesOf(branchSession), (branchSession as any).accessibleBranches ?? null, permissions,
+  ]) : null;
+  const { data: badges } = useQuery<SidebarBadgesResponse>({
+    queryKey: [SIDEBAR_BADGES_KEY, branchSession?.userId ?? null, badgeSessionPrint],
+    enabled: !!branchSession,
+    refetchInterval: 5 * 60_000,
+    queryFn: async () => {
+      //  `since` للسلّة كما كان: آخرُ زيارةٍ لصفحتها على هذا الجهاز لهذا المستخدم (`trashBadgeSeenKey`).
+      let since: string | null = null;
+      try { since = localStorage.getItem(trashBadgeSeenKey(branchSession?.userId)); } catch { since = null; }
+      const url = since ? `${SIDEBAR_BADGES_KEY}?since=${encodeURIComponent(since)}` : SIDEBAR_BADGES_KEY;
+      const res = await fetch(url, { credentials: "include" });
+      if (!res.ok) return {};
+      return res.json();
+    },
+  });
+  const badgeOf = (eligible: boolean, key: keyof SidebarBadgesResponse): number => (eligible ? badges?.[key] ?? 0 : 0);
+
+  // Delivery-alert count for the التنبيهات badge.
   //  **قاعدةُ الخادم نفسُها** (`/api/manufacturing/notifications`): الخبيرُ والمديرُ والمسؤول، وإلّا فموظّفُ فرعٍ يرى
   //  المرضى أو المحاسبة — لا قائمةُ أدوارٍ كانت تُظهر الصفحةَ لاستقبالٍ بلا صلاحيةٍ فيصله ٤٠٣.
   const alertEligible = !!branchSession && (
@@ -89,259 +113,55 @@ export function Sidebar() {
     hasAnyRole(branchSession, ["prosthetics_expert", "branch_manager"]) ||
     (Boolean(branchSession.branchId) && (permissions.canViewPatients || permissions.canManageAccounting))
   );
-  const { data: alertData } = useQuery<{ alertCount: number }>({
-    queryKey: ["/api/manufacturing/notifications"],
-    enabled: alertEligible,
-    refetchInterval: 5 * 60_000,
-    queryFn: async () => {
-      const res = await fetch("/api/manufacturing/notifications", { credentials: "include" });
-      if (!res.ok) return { alertCount: 0 };
-      return res.json();
-    },
-  });
-  const alertCount = alertData?.alertCount ?? 0;
+  const alertCount = badgeOf(alertEligible, "alertCount");
 
-  //  ══ **شارةُ «مُعادة للتصحيح»** (ترحيل ٠٦٧) ═══════════════════════════
-  //  رسالةٌ تمرّ فتضيع، وطابورٌ بلا عددٍ ظاهر لا يُفتَح. فالعددُ على القائمة
-  //  نفسِها: **عددُ الفرع** هو الحاكم (المهمّةُ للفرع لا للموظّف)، ومَن
-  //  أنشأها يراها مُبرَزةً داخل الصفحة.
+  //  ══ **شارةُ «مُعادة للتصحيح»** (ترحيل ٠٦٧) — **عددُ الفرع** هو الحاكم (المهمّةُ للفرع لا للموظّف).
   //  البوّابةُ في الخادم `canOperateNoExam` (المسؤول أو «إضافة مرضى») — لا الدور (قرارُ المالك ٢٠٢٦-٠٩-٣٠).
   const returnedEligible = canOperateNoExam(branchSession as any);
-  const { data: returnedData } = useQuery<{ branch: number; mine: number }>({
-    queryKey: ["/api/no-exam/returned/count"],
-    enabled: returnedEligible,
-    refetchInterval: 5 * 60_000,
-    queryFn: async () => {
-      const res = await fetch("/api/no-exam/returned/count", { credentials: "include" });
-      if (!res.ok) return { branch: 0, mine: 0 };
-      return res.json();
-    },
-  });
-  const returnedCount = returnedData?.branch ?? 0;
+  const returnedCount = badgeOf(returnedEligible, "returned");
 
-  //  ══ **شارةُ المحذوفات — إشعارٌ معلوماتيّ يُطفَأ بالمشاهدة** (تحكّمُ
-  //  شاراتِ الشريط الجانبي، 2026-08-31 — يُلغي «تبقى ظاهرةً دائماً» القديم)
-  //  ═════════════════════════════════════════════════════════════════════
-  //  كانت شارةً بعددٍ كامل لا يهبط أبداً حتى تُستعاد كلُّ ملفٍّ أو يُحذَف
-  //  نهائياً — عمداً يومَها («كي لا تنقضي مهلةُ ملفٍّ لأن أحداً لم يفتح
-  //  الصفحة»). لكنّها بذلك لا تفرّق «شاهدتُ هذه العشرةَ أمس» عن «دخل ملفٌّ
-  //  جديد اليوم» — فصارت `?since=` تُفلتر السلّةَ في الخادم (`listTrash`
-  //  القائمة، بلا عمودٍ جديد ولا ترحيل) بآخر زيارةٍ لصفحة `/patient-trash`،
-  //  المحفوظة في `localStorage`. الصفحةُ نفسُها (`PatientTrash.tsx`) تكتب
-  //  وقتَ الفتح وتُبطل هذا المفتاح فوراً — فالشارةُ تصفر لحظةَ المشاهدة لا
-  //  عند أقرب استقصاءٍ دوريّ.
-  //
-  //  **ولكلّ مستخدمٍ لا لكلّ متصفّح** (تصحيحٌ لاحق، 2026-08-31 — يُلغي
-  //  افتراض «متصفّحٌ آخر لنفس الحساب» القديم الذي لم يكن يغطّي المشكلةَ
-  //  الفعلية): مفتاحٌ واحد على نفس المتصفّح كان يعني أن موظّفةً تفتح السلّة
-  //  تُطفئ الشارةَ لزميلها الذي يدخل بعدها من **نفس الجهاز** ولم يرَ شيئاً.
-  //  `trashBadgeSeenKey(userId)` القانونية (`shared/patient_trash.ts`) تبني
-  //  مفتاحاً بمعرّف المستخدم — نفسُ الدالّة يستوردها الطرفان فلا ينحرف
-  //  بناءُ المفتاح هنا عمّا تكتبه `PatientTrash.tsx`.
+  //  ══ **شارةُ المحذوفات — إشعارٌ معلوماتيّ يُطفَأ بالمشاهدة** (2026-08-31): `?since=` آخرُ زيارةٍ لصفحة `/patient-trash`
+  //  لكلّ مستخدمٍ لا لكلّ متصفّح (`trashBadgeSeenKey(userId)` — الدالّةُ نفسُها التي تكتب بها `PatientTrash.tsx`)، والصفحةُ تُبطل
+  //  مفتاحَ عدّادها فيُبطَل هذا معه — فالشارةُ تصفر لحظةَ المشاهدة.
   const trashEligible = canTrashPatients(branchSession as any);
-  const { data: trashData } = useQuery<{ count: number }>({
-    queryKey: ["/api/patient-trash/count", branchSession?.userId ?? null],
-    enabled: trashEligible,
-    refetchInterval: 10 * 60_000,
-    queryFn: async () => {
-      const since = localStorage.getItem(trashBadgeSeenKey(branchSession?.userId));
-      const url = since
-        ? `/api/patient-trash/count?since=${encodeURIComponent(since)}`
-        : "/api/patient-trash/count";
-      const res = await fetch(url, { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  const trashCount = trashData?.count ?? 0;
+  const trashCount = badgeOf(trashEligible, "trash");
 
-  //  ══ **شارةُ «معايناتي»** — طابورُ عملٍ لا إشعارٌ معلوماتيّ (تحكّمُ
-  //  شاراتِ الشريط الجانبي، 2026-08-31) ═══════════════════════════════════
-  //  بلا مشاهدةٍ تُطفئها: تبقى حتى يوقّع الطبيبُ معاينةَ كلّ صفّ، تماماً
-  //  كـ«بانتظار الحسم». والأهليّةُ **نفسُ ما يُظهر عنصرَ القائمة أصلاً**
-  //  (`permissions.canWriteMedicalExam`) — لا شرطَ دورٍ ثانٍ.
-  const { data: worklistCountData } = useQuery<{ count: number }>({
-    queryKey: ["/api/medical/worklist", "count"],
-    enabled: !!permissions.canWriteMedicalExam,
-    refetchInterval: 5 * 60_000,
-    queryFn: async () => {
-      const res = await fetch("/api/medical/worklist/count", { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  const worklistCount = worklistCountData?.count ?? 0;
+  //  ══ **شارةُ «معايناتي»** — طابورُ عملٍ لا إشعار: يبقى حتى يوقّع الطبيبُ معاينةَ كلّ صفّ. والأهليّةُ نفسُ ما يُظهر الفقرة.
+  const worklistCount = badgeOf(!!permissions.canWriteMedicalExam, "worklist");
 
-  //  ══ **«المُرجَعون من الطبيب»** (§4.ar، تكملةُ البند ١٨) ══════════════
-  //  للاستعلامات وللطبيب — بالدالّتين اللتين تحرسان النقطةَ نفسَها. **بلا
-  //  استطلاعٍ دوريّ** (قرارُ المالك ٢٠٢٦-٠٩-٢٣): التحديثُ الحيُّ عند الكتابة
-  //  وعند العودة إلى النافذة يكفيه.
+  //  ══ **«المُرجَعون من الطبيب»** (§4.ar، تكملةُ البند ١٨) — للاستعلامات وللطبيب، بالدالّتين اللتين تحرسان النقطةَ نفسَها.
   const returnedFromDoctorEligible = canCreateReview(branchSession as any) || canDecideReview(branchSession as any);
-  const { data: returnedFromDoctorData } = useQuery<{ count: number }>({
-    queryKey: ["/api/medical-review/returned", "count"],
-    enabled: returnedFromDoctorEligible,
-    queryFn: async () => {
-      const res = await fetch("/api/medical-review/returned/count", { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  const returnedFromDoctorCount = returnedFromDoctorData?.count ?? 0;
+  const returnedFromDoctorCount = badgeOf(returnedFromDoctorEligible, "returnedFromDoctor");
 
-  //  ══ **شارةُ «بانتظار الحسم»** (المرحلة الخامسة) ═══════════════════════
-  //  **نفسُ الدالّة القانونية بعينها** — لا نسخةٌ يدوية من قائمة الأدوار.
-  //  `canCompleteReceptionSale` هي مَن تفتح البابين `/complete-sale`/
-  //  `/not-bought` فعلياً (`shared/commercial.ts`)، فانحرافُها لاحقاً يسري
-  //  إلى الشريط الجانبيّ من تلقاء نفسه — لا الطبيب.
-  //  والعدّادُ **كلَّ الفروع** بلا فلترةٍ محليّة، مهما ضيّق الموظّفُ الصفحةَ
-  //  بفرعٍ واحد؛ الخادمُ يفرض ذلك (`/api/followups/decision-queue/count`
-  //  لا تقبل فلتراً).
+  //  ══ **شارةُ «بانتظار الحسم»** — `canCompleteReceptionSale` بعينها (`shared/commercial.ts`)، والعدّادُ كلُّ فروع النطاق بلا فلتر.
   const decisionQueueEligible = canCompleteReceptionSale(branchSession as any);
-  const { data: decisionQueueData } = useQuery<{ count: number }>({
-    queryKey: ["/api/followups/decision-queue", "count"],
-    enabled: decisionQueueEligible,
-    refetchInterval: 5 * 60_000,
-    queryFn: async () => {
-      const res = await fetch("/api/followups/decision-queue/count", { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  const decisionQueueCount = decisionQueueData?.count ?? 0;
+  const decisionQueueCount = badgeOf(decisionQueueEligible, "decisionQueue");
 
-  //  ══ **شارةُ الطابور الموروث** (المرحلة الخامسة) ═══════════════════════
-  //  نفسُ أهليّة «مُعادة للتصحيح» بالضبط — كلاهما `canOperateNoExam` اليوم
-  //  (`shared/pending_charge.ts`)، فلا حاجةَ لشرطٍ ثانٍ منفصل.
-  const { data: legacyReviewData } = useQuery<{ count: number }>({
-    queryKey: ["/api/no-exam/review", "count"],
-    enabled: returnedEligible,
-    refetchInterval: 5 * 60_000,
-    queryFn: async () => {
-      const res = await fetch("/api/no-exam/review/count", { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  const legacyReviewCount = legacyReviewData?.count ?? 0;
+  //  ══ **شارةُ الطابور الموروث** — نفسُ أهليّة «مُعادة للتصحيح» (`canOperateNoExam`).
+  const legacyReviewCount = badgeOf(returnedEligible, "legacyReview");
 
-  //  ══ **شارةُ «خصومات سابقة»** (تصحيحٌ تشغيليّ ٢٠٢٦-٠٨-٢٨) ═══════════════
-  //  طابورُ اعتماد الخصومات تقاعد: كلُّ خصمٍ جديد يُطبَّق فوراً في نفس
-  //  معاملة الحفظ (`applyDiscountImmediately`)، فلا صفَّ `pending` جديداً
-  //  يُنشئه عملٌ حيّ بعد اليوم. وما بقي هو بقيّةٌ من قبل التغيير وحدها —
-  //  فالعنصرُ **يختفي كلَّه عند الصفر**، نفسُ نمط الطابور الموروث الآخر
-  //  بالضبط (`hideWhenZero`)، لا شارةٌ باقيةٌ على صفرٍ دائم.
+  //  ══ **شارةُ «خصومات سابقة»** (٢٠٢٦-٠٨-٢٨) — بقيّةُ طابورٍ متقاعد، والعنصرُ يختفي عند الصفر (`hideWhenZero`).
   const discountHistoryEligible = canApproveServiceDiscount(branchSession as any);
-  const { data: discountHistoryData } = useQuery<{ count: number }>({
-    queryKey: ["/api/discounts/pending", "count"],
-    enabled: discountHistoryEligible,
-    refetchInterval: 5 * 60_000,
-    queryFn: async () => {
-      const res = await fetch("/api/discounts/pending/count", { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  const discountHistoryCount = discountHistoryData?.count ?? 0;
+  const discountHistoryCount = badgeOf(discountHistoryEligible, "discountHistory");
 
-  //  ══ **شارةُ «طلبات تصحيح الدفعات»** (إكمالُ واجهة تحكّم تصحيح الدفعات،
-  //  2026-08-30) ═══════════════════════════════════════════════════════════
-  //  المسؤولُ العامّ وحده يقرّر — نفسُ حارس `isGlobalAdmin` في
-  //  `server/payments/correction_routes.ts` الذي يحرس نقطةَ العدّ نفسَها،
-  //  فلا داعي لدالّةٍ قانونية مستوردة هنا: `adminOnly: true` وحدها تكفي
-  //  (نفسُ نمط «الفروع» و«إعدادات النظام» أدناه).
-  const { data: paymentCorrectionsData } = useQuery<{ count: number }>({
-    queryKey: ["/api/admin/payment-corrections", "pending-count"],
-    enabled: !!branchSession?.isAdmin,
-    refetchInterval: 5 * 60_000,
-    queryFn: async () => {
-      const res = await fetch("/api/admin/payment-corrections/pending-count", { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  //  **وطلباتُ تصحيح الصرف وسطور الدفتر معها** (§4.ce التكملة) — كانت تظهر في الدفتر وحده فلا يعرف بها المالك.
-  //  نقطتها للمسؤول العام وحده كعدّاد الدفعات، والرقمُ واحدٌ للنوعين.
-  const { data: moneyCorrectionsData } = useQuery<{ count: number }>({
-    queryKey: ["/api/money-corrections", "pending-count"],
-    enabled: !!branchSession?.isAdmin,
-    refetchInterval: 5 * 60_000,
-    queryFn: async () => {
-      const res = await fetch("/api/money-corrections/pending-count", { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  //  **وطلباتُ السحب من القاصتين** (§4.fy) — قسمٌ ثالث في الصفحة نفسِها، والرقمُ يجمعها.
-  const { data: reserveWithdrawalsData } = useQuery<{ count: number }>({
-    queryKey: ["/api/reserve-withdrawals", "pending-count"],
-    enabled: !!branchSession?.isAdmin,
-    refetchInterval: 5 * 60_000,
-    queryFn: async () => {
-      const res = await fetch("/api/reserve-withdrawals/pending-count", { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  //  «طلب استرجاع مبلغ لمريض» و«طلب تسليم لمستشفى العين» (§4.fz) — يُجمعان في رقم «طلبات التصحيح».
-  const { data: refundsData } = useQuery<{ count: number }>({
-    queryKey: ["/api/patient-refunds", "pending-count"],
-    enabled: !!branchSession?.isAdmin,
-    refetchInterval: 5 * 60_000,
-    queryFn: async () => {
-      const res = await fetch("/api/patient-refunds/pending-count", { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  const { data: hospitalDeliveriesData } = useQuery<{ count: number }>({
-    queryKey: ["/api/hospital-ratio", "pending-count"],
-    enabled: !!branchSession?.isAdmin,
-    refetchInterval: 5 * 60_000,
-    queryFn: async () => {
-      const res = await fetch("/api/hospital-ratio/deliveries/pending-count", { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  //  ══ **«اعتمادات العلاج الطبيعي»** (ترحيل ١٩٨، §4.gz) — للمسؤول والمشرف العام كبوّابة الخادم؛ والرقمُ العلاماتُ الحمراء المنتظرة.
-  //  **بلا `refetchInterval`** (قرارُ المالك ٢٠٢٦-٠٩-٢٣): تتحدّث عند الكتابة والعودة.
+  //  ══ **«طلبات التصحيح»** — للمسؤول العام وحده: الدفعاتُ والصرفُ وسطورُ الدفتر (§4.ce) والسحبُ من القاصتين (§4.fy)
+  //  والاسترجاعُ وتسليمُ مستشفى العين (§4.fz) — رقمٌ واحد يجمعها.
+  const adminBadges = !!branchSession?.isAdmin;
+  const paymentCorrectionsCount = badgeOf(adminBadges, "paymentCorrections") + badgeOf(adminBadges, "moneyCorrections")
+    + badgeOf(adminBadges, "reserveWithdrawals") + badgeOf(adminBadges, "refunds") + badgeOf(adminBadges, "hospitalDeliveries");
+
+  //  ══ **«اعتمادات العلاج الطبيعي»** (ترحيل ١٩٨، §4.gz) — للمسؤول والمشرف العام كبوّابة الخادم.
   const physioApprover = canApproveProtocols(branchSession ? { ...branchSession, permissions } : null);
-  const { data: redFlagCountData } = useQuery<{ count: number }>({
-    queryKey: ["/api/physio/red-flag-reviews", "pending-count"],
-    enabled: physioApprover,
-    queryFn: async () => {
-      const res = await fetch("/api/physio/red-flag-reviews/pending-count", { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  const redFlagPending = redFlagCountData?.count ?? 0;
-  const paymentCorrectionsCount = (paymentCorrectionsData?.count ?? 0) + (moneyCorrectionsData?.count ?? 0) + (reserveWithdrawalsData?.count ?? 0)
-    + (refundsData?.count ?? 0) + (hospitalDeliveriesData?.count ?? 0);
+  const redFlagPending = badgeOf(physioApprover, "redFlags");
 
   //  ══ **«الأقساط»** (§4.ea) — لمن يرى المرضى ودفعاتِهم، كحارس الخادم؛ والرقمُ المتأخّرةُ في فرع الجلسة (والمسؤولُ كلُّ الفروع).
   const installmentsEligible = Boolean(branchSession?.isAdmin) || (permissions.canViewPatients && permissions.canViewPayments);
-  const { data: installmentsData } = useQuery<{ count: number }>({
-    queryKey: ["/api/installments", "overdue-count"],
-    enabled: installmentsEligible,
-    refetchInterval: 5 * 60_000,
-    queryFn: async () => {
-      const res = await fetch("/api/installments/overdue-count", { credentials: "include" });
-      if (!res.ok) return { count: 0 };
-      return res.json();
-    },
-  });
-  const installmentsOverdue = installmentsData?.count ?? 0;
+  const installmentsOverdue = badgeOf(installmentsEligible, "installmentsOverdue");
 
-  //  ══ **شارةُ «القالب الاختباري»** (§4.bz) — مرضى يُطلَب الاتصالُ بهم اليوم بشأن قالبهم النهائي ════════
-  //  للاستعلامات والإدارة لا للخبير. **بلا `refetchInterval`** (قرارُ المالك ٢٠٢٦-٠٩-٢٣): تتحدّث عند الكتابة والعودة.
+  //  ══ **شارةُ «القالب الاختباري»** (§4.bz) — مرضى يُطلَب الاتصالُ بهم اليوم بشأن قالبهم النهائي؛ للاستعلامات والإدارة لا للخبير.
   const trialEligible = Boolean(branchSession) && !onlyRoles(branchSession, ["prosthetics_expert"])
     && Boolean(branchSession?.isAdmin || permissions.canViewPatients);
-  const { data: trialRows } = useQuery<{ callState: string | null }[]>({
-    queryKey: ["/api/manufacturing/trial-awaiting"],
-    enabled: trialEligible,
-  });
-  const trialCallCount = (trialRows ?? []).filter((r) => r.callState !== null).length;
+  const trialCallCount = badgeOf(trialEligible, "trialCalls");
 
   //  ══ **ترتيبُ الشريط لكلّ حساب** (ترحيل ١٤٦، §4.ed) ══ صاحبُ الحساب يرتّب فقراتِه («أصعد ما أريد وأُنزل ما أستعمله قليلاً»)،
   //  ويُحفظ على حسابه فيتبعه على كلّ جهاز. الترتيبُ عرضٌ لا صلاحية: يُطبَّق قبل التصفية، فلا يُظهر فقرةً لا يملكها صاحبُها.

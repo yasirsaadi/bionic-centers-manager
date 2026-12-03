@@ -43,6 +43,12 @@ export function discountBranchScope(req: Req): number[] | null {
   return s.branchId ? [s.branchId] : [];
 }
 
+/** **شارةُ «خصومات سابقة»** (§4.ii) — البابُ `/api/discounts/pending/count` و`/api/sidebar/badges`. `null` = ليس أهلاً. */
+export async function discountHistoryBadge(req: Req): Promise<number | null> {
+  if (!canApproveServiceDiscount(getDiscountSession(req))) return null;
+  return await store.countPendingLegacy(discountBranchScope(req));
+}
+
 export function discountBranchInScope(req: Req, branchId: number | null): boolean {
   const scope = discountBranchScope(req);
   if (scope === null) return true;
@@ -103,10 +109,7 @@ export function registerDiscountRoutes(app: Express, isAuthenticated: any) {
   //  ونفسِ أهليّة الحسم التاريخيّ اللذين تفحصهما `/api/discounts` نفسُها.
   //  هذا بابُ استنزافٍ لطابورٍ متقاعد — لا طابورَ عملٍ جديد.
   app.get("/api/discounts/pending/count", isAuthenticated, async (req: Req, res) => {
-    const s = getDiscountSession(req);
-    if (!canApproveServiceDiscount(s)) return res.json({ count: 0 });
-    const count = await store.countPendingLegacy(discountBranchScope(req));
-    res.json({ count });
+    res.json({ count: (await discountHistoryBadge(req)) ?? 0 });
   });
 
   // ── طلباتُ مريضٍ واحد — شارةُ «خصم بانتظار الاعتماد» في ملفّه ─────────
