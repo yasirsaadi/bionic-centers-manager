@@ -8,6 +8,7 @@ import { Lock, Loader2, User, ShieldCheck, Building2, Clock, Globe, Eye, EyeOff 
 import logoImage from "@/assets/logo.png";
 import { useLanguage } from "@/i18n/LanguageContext";
 import { useTranslation } from "@/i18n/LanguageContext";
+import { isPatientDevice, markPatientDevice } from "@/lib/patient_device";
 
 const userOptions = [
   { value: "admin", label: "مسؤول النظام", labelEn: "System Admin", icon: ShieldCheck },
@@ -160,6 +161,20 @@ export function BranchGate({ children }: BranchGateProps) {
   const [closedIds, setClosedIds] = useState<number[]>([]);
   //  **والفرعُ المضاف بعد الخمسة** (مركزُ بغداد للعلاج الطبيعي — §4.gq) من الخادم باسمه، مفتاحُه `branch-<id>`.
   const [extraBranches, setExtraBranches] = useState<{ id: number; name: string }[]>([]);
+  //  **المريضُ لا يرى دخولَ الكادر** (واقعةُ ذي قار وطلبُ المالك ٢٠٢٦-١٢-٠٣ — §4.id التكملة ٢):
+  //  (١) جهازٌ دخل صفحةَ المريض مرّةً يحمل علامتَه ⟵ لا تُرسَم هذه الشاشةُ أصلاً، والانتقالُ إلى `/p` فوراً؛
+  //  (٢) وأيُّ جهازٍ بلا جلسة موظّف وملفُّ المريض فيه صالح (`/api/portal/me` ⟵ ٢٠٠) ⟵ يُعلَّم ويُنقل —
+  //  يلتقط الأيقونةَ القديمة التي دخلت قبل العلامة. (`/api/portal/` مستثنى من خروج الموظّف عند ٤٠١.)
+  const patientDevice = !session && isPatientDevice();
+  useEffect(() => {
+    if (session) return;
+    if (patientDevice) { window.location.replace("/p"); return; }
+    let alive = true;
+    fetch("/api/portal/me", { credentials: "include" })
+      .then((r) => { if (alive && r.ok) { markPatientDevice(); window.location.replace("/p"); } })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [session, patientDevice]);
   useEffect(() => {
     fetch("/api/public/closed-branches").then((r) => (r.ok ? r.json() : { ids: [] }))
       .then((d) => {
@@ -238,6 +253,7 @@ export function BranchGate({ children }: BranchGateProps) {
   if (session) {
     return <>{children}</>;
   }
+  if (patientDevice) return null;
 
   const isRtl = dir === "rtl";
   const iconPosition = isRtl ? "right-3" : "left-3";
@@ -363,6 +379,10 @@ export function BranchGate({ children }: BranchGateProps) {
         <p className="text-center text-xs text-muted-foreground mt-6">
           {t.login.footer}
         </p>
+        {/* المريضُ الذي فتح التطبيقَ هنا يجد بابَه (§4.id التكملة ٢). */}
+        <a href="/p" dir="rtl" className="block text-center text-sm font-semibold text-teal-700 underline underline-offset-4 mt-4" data-testid="link-patient-portal">
+          هل أنت مريض؟ افتح صفحة المريض
+        </a>
       </Card>
     </div>
   );
