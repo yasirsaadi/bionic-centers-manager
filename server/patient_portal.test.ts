@@ -17,6 +17,7 @@ import { redactForLog } from "./log_redaction";
 import { reminderResetAfterReschedule } from "./patient_portal/notify";
 import {
   appointmentNoticeText, baghdadMoment, branchPhrase, normalizePortalCode, portalNameKey, PORTAL_LOGIN_FAILED_MESSAGE,
+  APPOINTMENT_BRANCH_NOT_PATIENTS, APPOINTMENT_KIND_NOT_FOR_DEPARTMENT,
 } from "@shared/patient_portal";
 
 const DBURL = process.env.DATABASE_URL || "";
@@ -398,8 +399,28 @@ async function main() {
     same("ي٤. «أخرى» بلا وصف ⟵ ٤٠٠، ووقتٌ مضى ⟵ ٤٠٠",
       [(await staff("POST", `/api/patients/${p1}/appointments`, S.recv1, { ...body, kind: "other" })).status, (await staff("POST", `/api/patients/${p1}/appointments`, S.recv1, { ...body, date: "2030-01-01" })).status], [400, 400]);
     same("ي٤ب. ولا كتابةَ ولا صندوق من المرفوض", [(await q(`SELECT count(*)::int n FROM patient_appointments`))[0].n, (await q(`SELECT count(*)::int n FROM patient_inbox`))[0].n, pushes.length], [0, 0, 0]);
+    //  ي٤ج–ي٤ز: النوعُ بقسمه والفرعُ فرعُ المريض لقسمه (ملاحظةُ المالك ٢٠٢٦-١٢-٠٣).
+    const optsRes = await staff("GET", `/api/patients/${p1}/appointment-options`, S.recv1);
+    const physioOpt = optsRes.body?.options?.find((o: any) => o.caseId === c1);
+    const genOpt = optsRes.body?.options?.find((o: any) => o.value === "general");
+    same("ي٤ج. خياراتُ النافذة: قسمُ العلاج الطبيعيّ بأنواعه وحدها وفرعِ المريض، و«عام» مراجعةٌ و«أخرى»",
+      [optsRes.status, physioOpt?.kinds, physioOpt?.branchIds, genOpt?.kinds],
+      [200, ["doctor_review", "physio_session", "reassessment", "other"], [1], ["doctor_review", "other"]]);
+    const castRes = await staff("POST", `/api/patients/${p1}/appointments`, S.recv1, { ...body, kind: "cast" });
+    same("ي٤د. «أخذ القياس والقالب» لقسم العلاج الطبيعيّ ⟵ ٤٠٠ بنصّه", [castRes.status, castRes.body?.message], [400, APPOINTMENT_KIND_NOT_FOR_DEPARTMENT]);
+    const otherBranch = await staff("POST", `/api/patients/${p1}/appointments`, S.admin, { ...body, branchId: 3 });
+    same("ي٤هـ. فرعٌ ليس فرعَ المريض ⟵ ٤٠٠ ولو للمسؤول", [otherBranch.status, otherBranch.body?.message], [400, APPOINTMENT_BRANCH_NOT_PATIENTS]);
+    await q(`UPDATE patient_cases SET branch_id = 3 WHERE id = $1`, [c1]);
+    const opts3 = await staff("GET", `/api/patients/${p1}/appointment-options`, S.admin);
+    same("ي٤و. القسمُ في فرعٍ مكتوب ⟵ موعدُه هناك وحده، وفرعُ التسجيل يُردّ",
+      [opts3.body?.options?.find((o: any) => o.caseId === c1)?.branchIds, (await staff("POST", `/api/patients/${p1}/appointments`, S.admin, { ...body, branchId: 1 })).status],
+      [[3], 400]);
+    await q(`UPDATE patient_cases SET branch_id = NULL WHERE id = $1`, [c1]);
+    same("ي٤ز. ولا كتابةَ من المرفوض", (await q(`SELECT count(*)::int n FROM patient_appointments`))[0].n, 0);
     const cr = await staff("POST", `/api/patients/${p1}/appointments`, S.recv1, body);
     const apptId = cr.body?.appointment?.id;
+    const badEdit = await staff("PATCH", `/api/appointments/${apptId}`, S.recv1, { kind: "delivery" });
+    same("ي٤ح. تعديلُ موعد العلاج الطبيعيّ إلى «تسليم الجهاز» ⟵ ٤٠٠", [badEdit.status, badEdit.body?.message], [400, APPOINTMENT_KIND_NOT_FOR_DEPARTMENT]);
     await new Promise((r) => setTimeout(r, 300));
     const expected = `تمّ تحديد موعد جلسة علاج طبيعي لـأحمد يوم الأحد 13/01 الساعة 10:30 ص في ${branchPhrase(bName)} — قسم العلاج الطبيعي`;
     same("ي٥. الاستقبالُ يحدّد ⟵ ٢٠١ بقسم الحالة", [cr.status, cr.body?.appointment?.department, cr.body?.appointment?.createdByName], [201, "physiotherapy", "مستخدم 9802"]);

@@ -18,7 +18,7 @@ import { db } from "../db";
 import { storage } from "../storage";
 import { logAudit } from "../accounting/ledger";
 import { resolvePatient } from "../patient_contacts/routes";
-import { scopeReachesPatient } from "../patients/branch_access";
+import { scopeReachesPatient, sharedBranchIdsOf } from "../patients/branch_access";
 import { closedBranchIds, BRANCH_CLOSED_MESSAGE } from "../branches/closure";
 import { publicBaseUrl } from "../patient_telegram/config";
 import { getVapidKeys } from "../web_push/push";
@@ -32,6 +32,7 @@ import {
   PORTAL_LOGIN_FAILED_MESSAGE, PORTAL_LOGIN_LOCKED_MESSAGE, PORTAL_PATH,
   appointmentKindText, baghdadMoment, baghdadParts, isAppointmentDepartment, isAppointmentKind, isAppointmentStatus,
   normalizePortalCode, portalNameKey, APPOINTMENT_DEPARTMENT_LABELS,
+  APPOINTMENT_BRANCH_NOT_PATIENTS, APPOINTMENT_KIND_NOT_FOR_DEPARTMENT, appointmentKindsFor,
 } from "@shared/patient_portal";
 import { familyOfTx, isPortalEligibleTx, loginCandidatesTx } from "./eligibility";
 import { clearPortalCookie, portalOf, requirePortalDevice, setPortalCookie } from "./auth";
@@ -101,6 +102,16 @@ async function appointmentPatient(req: Request, res: Response, patientId: number
   return { id: p.id, branchId: p.branchId };
 }
 
+/** **فروعُ موعد المريض** (ملاحظةُ المالك ٢٠٢٦-١٢-٠٣: «المريض ذي قار فلماذا يسمح له بفرع آخر»): موعدُ قسمٍ في فرع ذلك القسم وحده
+ *  (`patient_cases.branch_id` — والعلاجُ الطبيعيّ لمريض بغداد في مركزه، §4.gq)، وقسمٌ بلا فرعٍ مكتوب أو «عام» ⟵ فرعُ التسجيل
+ *  وما أُتيح له الملفّ (§4.t). ونطاقُ الموظّف فوق ذلك في `branchProblem`. */
+async function appointmentBranchesFor(patient: { id: number; branchId: number }, caseBranchId: number | null): Promise<number[]> {
+  if (caseBranchId) return [caseBranchId];
+  const shared = await sharedBranchIdsOf(patient.id);
+  return Array.from(new Set([Number(patient.branchId), ...shared].filter((b) => Number.isInteger(b) && b > 0)));
+}
+
+interface AppointmentRules { department: string; branches: number[] }
 interface AppointmentInput { branchId: number; scheduledAt: Date; kind: string; kindNote: string | null; patientNote: string | null }
 function parseWhen(body: any, cur: any | null): Date | null {
   if (body?.date !== undefined || body?.time !== undefined) {
@@ -393,27 +404,52 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
     return res.json({ appointments: rs.map(staffAppointmentOf) });
   });
 
+  //  ما تعرضه نافذةُ «تحديد موعد»: لكلّ قسمٍ مفتوح فروعُه وأنواعُه، و«عام» — من القاعدة نفسِها التي يحرس بها الخادمُ الحفظ.
+  app.get("/api/patients/:patientId/appointment-options", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const patient = await appointmentPatient(req, res, idParam(req.params.patientId));
+      if (!patient) return;
+      const cases = await rowsOf(db as any, sql`
+        SELECT id, case_type, branch_id, status FROM patient_cases WHERE patient_id = ${patient.id} ORDER BY id`);
+      const options: { value: string; caseId: number | null; department: string; label: string; closed: boolean; branchIds: number[]; kinds: readonly string[] }[] = [];
+      for (const c of cases) {
+        if (!isAppointmentDepartment(c.case_type) || c.case_type === "general") continue;
+        options.push({ value: `case:${c.id}`, caseId: Number(c.id), department: String(c.case_type),
+          label: `قسم ${APPOINTMENT_DEPARTMENT_LABELS[c.case_type as keyof typeof APPOINTMENT_DEPARTMENT_LABELS]}`, closed: c.status === "closed",
+          branchIds: await appointmentBranchesFor(patient, c.branch_id != null ? Number(c.branch_id) : null), kinds: appointmentKindsFor(c.case_type) });
+      }
+      options.push({ value: "general", caseId: null, department: "general", label: "عام (بلا قسم)", closed: false,
+        branchIds: await appointmentBranchesFor(patient, null), kinds: appointmentKindsFor("general") });
+      return res.json({ options });
+    } catch {
+      console.error("[portal] appointment options failed");
+      return res.status(500).json({ message: "تعذّر قراءة أقسام المريض" });
+    }
+  });
+
   app.post("/api/patients/:patientId/appointments", isAuthenticated, async (req: Request, res: Response) => {
     try {
       const patient = await appointmentPatient(req, res, idParam(req.params.patientId));
       if (!patient) return;
       const s = sessionOf(req);
       const body = req.body ?? {};
-      const input = await parseAppointmentBody(body, null, s);
-      if ("error" in input) return res.status(input.status).json({ message: input.error });
-      //  القسمُ من حالة المريض إن ذُكرت، وإلّا المختار، و«عام» افتراضاً.
+      //  القسمُ من حالة المريض إن ذُكرت، وإلّا المختار، و«عام» افتراضاً — وهو يحكم الفرعَ والنوع.
       let caseId: number | null = null;
+      let caseBranchId: number | null = null;
       let department = "general";
       if (body.caseId !== undefined && body.caseId !== null) {
         const cid = Number(body.caseId);
-        const [c] = Number.isInteger(cid) ? await rowsOf(db as any, sql`SELECT id, case_type FROM patient_cases WHERE id = ${cid} AND patient_id = ${patient.id}`) : [];
+        const [c] = Number.isInteger(cid) ? await rowsOf(db as any, sql`SELECT id, case_type, branch_id FROM patient_cases WHERE id = ${cid} AND patient_id = ${patient.id}`) : [];
         if (!c) return res.status(400).json({ message: "القسم غير موجود لهذا المريض" });
         caseId = Number(c.id);
+        caseBranchId = c.branch_id != null ? Number(c.branch_id) : null;
         department = isAppointmentDepartment(c.case_type) ? String(c.case_type) : "general";
       } else if (body.department !== undefined) {
         if (!isAppointmentDepartment(body.department)) return res.status(400).json({ message: "القسم غير صالح" });
         department = body.department;
       }
+      const input = await parseAppointmentBody(body, null, s, { department, branches: await appointmentBranchesFor(patient, caseBranchId) });
+      if ("error" in input) return res.status(input.status).json({ message: input.error });
       const v = input.value;
       const out = await db.transaction(async (tx) => {
         const [row] = await rowsOf(tx as any, sql`
@@ -447,7 +483,9 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
       if (!patient) return;
       const s = sessionOf(req);
       if (!s.isAdmin && !branchesOf(s).includes(Number(cur.branch_id))) return res.status(403).json({ message: "غير مصرح لك بهذا الفرع" });
-      const input = await parseAppointmentBody(req.body ?? {}, cur, s);
+      const [cc] = cur.case_id != null ? await rowsOf(db as any, sql`SELECT branch_id FROM patient_cases WHERE id = ${cur.case_id}`) : [];
+      const rules = { department: String(cur.department), branches: await appointmentBranchesFor(patient, cc?.branch_id != null ? Number(cc.branch_id) : null) };
+      const input = await parseAppointmentBody(req.body ?? {}, cur, s, rules);
       if ("error" in input) return res.status(input.status).json({ message: input.error });
       const v = input.value;
       const out = await db.transaction(async (tx) => {
@@ -539,13 +577,16 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
 }
 
 /** يقرأ حقولَ الموعد — الناقصُ يأخذ قيمتَه الحالية في التعديل. */
-async function parseAppointmentBody(body: any, cur: any | null, s: any): Promise<{ value: AppointmentInput } | { error: string; status: number }> {
-  const branchId = body.branchId !== undefined ? Number(body.branchId) : cur ? Number(cur.branch_id) : Number(s?.branchId);
+async function parseAppointmentBody(body: any, cur: any | null, s: any, rules: AppointmentRules): Promise<{ value: AppointmentInput } | { error: string; status: number }> {
+  const branchId = body.branchId !== undefined ? Number(body.branchId) : cur ? Number(cur.branch_id) : Number(rules.branches[0]);
   if (!Number.isInteger(branchId) || branchId <= 0) return { error: "اختر الفرع", status: 400 };
   const bp = await branchProblem(s, branchId);
   if (bp) return { error: bp.message, status: bp.status };
+  //  ثمّ الفرعُ من فروع المريض لقسمه — وفي التعديل يبقى فرعُ الموعد القديم إن لم يتغيّر.
+  if (!rules.branches.includes(branchId) && !(cur && Number(cur.branch_id) === branchId)) return { error: APPOINTMENT_BRANCH_NOT_PATIENTS, status: 400 };
   const kind = body.kind !== undefined ? body.kind : cur?.kind;
   if (!isAppointmentKind(kind)) return { error: "نوع الموعد غير صالح", status: 400 };
+  if (!appointmentKindsFor(rules.department).includes(kind) && !(cur && cur.kind === kind)) return { error: APPOINTMENT_KIND_NOT_FOR_DEPARTMENT, status: 400 };
   const kindNote0 = body.kindNote !== undefined ? textOrNull(body.kindNote, APPOINTMENT_KIND_NOTE_MAX) : (cur?.kind_note ?? null);
   if (kindNote0 === undefined) return { error: `وصف «أخرى» حتى ${APPOINTMENT_KIND_NOTE_MAX} حرف`, status: 400 };
   const kindNote = kind === "other" ? kindNote0 : null;

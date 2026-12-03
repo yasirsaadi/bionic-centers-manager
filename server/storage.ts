@@ -2,6 +2,7 @@ import { BALANCE_ONLY_COST_SOURCE } from "@shared/cost_ledger";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import { db } from "./db";
 import { notePaymentAmount } from "./payments/big_payment_notice";
+import { currentPaymentActorId } from "./payments/payment_actor";
 import { notePortalInvite } from "./patient_portal/invite_notice";
 import { notifyOrderAssigned, notifyPaymentReceived, notifyPaymentCorrectionDecided } from "./staff_telegram/notify";
 import { correctionChangeLines } from "@shared/payment_correction_access";
@@ -4189,6 +4190,8 @@ export class DatabaseStorage implements IStorage {
       ...insertPayment,
       date: dateValue,
     };
+    //  مَن سجّلها (ترحيل ٢٢٥): المُمرَّرُ صراحةً، وإلّا موظّفُ الطلب الجاري.
+    if (paymentData.createdBy == null) paymentData.createdBy = currentPaymentActorId();
     // Attribute the payment to a case (Phase 3) unless one was already provided,
     // resolved from its treatment tag (أطراف/مساند/نوع العلاج).
     //  ══ **وكلُّ دفعةٍ لها قسم** (§4.hh — طلبُ المالك ٢٠٢٦-١١-٢٩) ══════════════════════════════════════

@@ -15,8 +15,8 @@ import { hasRole } from "@shared/user_roles";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import {
-  APPOINTMENT_DEPARTMENT_LABELS, APPOINTMENT_KINDS, APPOINTMENT_KIND_LABELS, APPOINTMENT_KIND_NOTE_MAX, APPOINTMENT_PATIENT_NOTE_MAX,
-  APPOINTMENT_REASON_MAX, isAppointmentDepartment,
+  APPOINTMENT_KINDS, APPOINTMENT_KIND_LABELS, APPOINTMENT_KIND_NOTE_MAX, APPOINTMENT_PATIENT_NOTE_MAX,
+  APPOINTMENT_REASON_MAX,
 } from "@shared/patient_portal";
 
 export interface StaffAppointment {
@@ -26,9 +26,6 @@ export interface StaffAppointment {
   patientNote: string | null; status: string; statusLabel: string; statusReason: string | null;
   createdByName: string | null; createdAt: string; updatedByName: string | null;
 }
-
-/** القسمُ الافتراضيّ في «تحديد موعد»: أوّلُ أقسام المريض المفتوحة، و«عام» إن لم يكن له قسم. */
-export const defaultDept = (opts: readonly { value: string }[]): string => (opts.length > 1 ? opts[0].value : "general");
 
 /** حارسُ الواجهة كحارس الخادم: المسؤولُ ومديرُ الفرع والاستقبالُ بـ«عرض المرضى» — لا المعالجُ ولا الطبيبُ ولا الخبير. */
 export function mayManageAppointmentsClient(s: any): boolean {
@@ -55,7 +52,11 @@ export function invalidateAppointments(qc: ReturnType<typeof useQueryClient>, pa
 }
 
 type BranchRow = { id: number; name: string; temporarilyClosed?: boolean | null };
-type CaseRow = { id: number; caseType: string; status?: string | null };
+/** خيارٌ من `GET /api/patients/:id/appointment-options` — القسمُ وفروعُه وأنواعُه من قاعدة الخادم نفسِها. */
+export type ApptOption = { value: string; caseId: number | null; department: string; label: string; closed: boolean; branchIds: number[]; kinds: string[] };
+
+/** القسمُ الافتراضيّ في «تحديد موعد»: أوّلُ أقسام المريض المفتوحة، و«عام» إن لم يكن له قسم. */
+export const defaultDept = (opts: readonly { value: string }[]): string => (opts.length > 1 ? opts[0].value : "general");
 
 const tomorrow = () => baghdadTodayYmd(new Date(Date.now() + 24 * 3600_000));
 
@@ -67,25 +68,17 @@ export function AppointmentDialog({ open, onOpenChange, patientId, patientName, 
   const session = useBranchSession() as any;
   const isEdit = Boolean(existing);
   const { data: branches = [] } = useQuery<BranchRow[]>({ queryKey: ["/api/branches"], enabled: open });
-  const { data: cases = [] } = useQuery<CaseRow[]>({
-    queryKey: ["/api/patients/:id", patientId, "cases"],
-    enabled: open && !isEdit,
+  const { data: optData } = useQuery<{ options: ApptOption[] }>({
+    queryKey: ["/api/patients", patientId, "appointment-options"],
+    enabled: open,
     queryFn: async () => {
-      const r = await fetch(`/api/patients/${patientId}/cases`, { credentials: "include" });
-      return r.ok ? r.json() : [];
+      const r = await fetch(`/api/patients/${patientId}/appointment-options`, { credentials: "include" });
+      return r.ok ? r.json() : { options: [] };
     },
   });
-  //  الفرعُ من فروع الموظّف (والمسؤولُ كلُّها)، والمغلقُ مؤقتاً لا يُختار — كحارس الخادم.
-  const branchOptions = useMemo(() => {
-    const mine = new Set<number>((session?.accessibleBranches ?? (session?.branchId ? [session.branchId] : [])).map(Number));
-    return sortBranchesForDisplay(branches.filter((b) => !b.temporarilyClosed && (session?.isAdmin || mine.has(b.id))));
-  }, [branches, session]);
-  const deptOptions = useMemo(() => {
-    const list = cases.filter((c) => isAppointmentDepartment(c.caseType) && c.status !== "closed")
-      .map((c) => ({ value: `case:${c.id}`, label: `قسم ${APPOINTMENT_DEPARTMENT_LABELS[c.caseType as keyof typeof APPOINTMENT_DEPARTMENT_LABELS]}` }));
-    return [...list, { value: "general", label: "عام (بلا قسم)" }];
-  }, [cases]);
-
+  const allOptions = optData?.options ?? [];
+  //  الأقسامُ المفتوحة و«عام» — والمغلقُ لا يُحدَّد له موعدٌ جديد.
+  const deptOptions = useMemo(() => allOptions.filter((o) => !o.closed), [allOptions]);
   const [dept, setDept] = useState("general");
   const [branchId, setBranchId] = useState<number | null>(null);
   const [date, setDate] = useState(tomorrow());
@@ -109,6 +102,32 @@ export function AppointmentDialog({ open, onOpenChange, patientId, patientName, 
   const touchedDept = useRef(false);
   useEffect(() => { if (open) touchedDept.current = false; }, [open]);
   useEffect(() => { if (open && !isEdit && !touchedDept.current) setDept(defaultDept(deptOptions)); }, [open, isEdit, deptOptions]);
+  //  **الفرعُ والنوعُ من القسم** (ملاحظةُ المالك ٢٠٢٦-١٢-٠٣): موعدُ قسمٍ في فرع قسمه وحده، و«عام» فرعُ التسجيل وما أُتيح له الملفّ —
+  //  وفوقها نطاقُ الموظّف والمغلقُ مؤقتاً؛ والأنواعُ أنواعُ القسم. وفي التعديل خيارُ الموعد نفسِه (وفرعُه ونوعُه القديمان يبقيان).
+  const current = useMemo<ApptOption | null>(() => {
+    if (existing) {
+      return allOptions.find((o) => (existing.caseId != null ? o.caseId === existing.caseId : o.value === "general" && existing.department === "general"))
+        ?? allOptions.find((o) => o.department === existing.department) ?? null;
+    }
+    return deptOptions.find((o) => o.value === dept) ?? null;
+  }, [existing, allOptions, deptOptions, dept]);
+  const branchOptions = useMemo(() => {
+    const mine = new Set<number>((session?.accessibleBranches ?? (session?.branchId ? [session.branchId] : [])).map(Number));
+    const patients = new Set<number>(current?.branchIds ?? []);
+    if (existing) patients.add(existing.branchId);
+    return sortBranchesForDisplay(branches.filter((b) => !b.temporarilyClosed && patients.has(b.id) && (session?.isAdmin || mine.has(b.id))));
+  }, [branches, session, current, existing]);
+  const kindOptions = useMemo(() => {
+    const ks = new Set<string>(current?.kinds ?? (existing ? [] : ["doctor_review", "other"]));
+    if (existing) ks.add(existing.kind);
+    return APPOINTMENT_KINDS.filter((k) => ks.has(k));
+  }, [current, existing]);
+  //  تغيّر القسمُ ⟵ الفرعُ والنوعُ يتبعانه إن لم يعودا منه.
+  useEffect(() => {
+    if (!open) return;
+    if (branchId != null && !branchOptions.some((b) => b.id === branchId)) setBranchId(null);
+    if (kindOptions.length > 0 && !kindOptions.includes(kind as any)) setKind(kindOptions[0]);
+  }, [open, branchOptions, kindOptions]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!open || branchId != null || branchOptions.length === 0) return;
     const active = Number(session?.branchId);
@@ -130,7 +149,7 @@ export function AppointmentDialog({ open, onOpenChange, patientId, patientName, 
     onError: (e: any) => toast({ title: "لم يُحفظ الموعد", description: e?.message, variant: "destructive" }),
   });
 
-  const canSave = branchId != null && /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{1,2}:\d{2}$/.test(time) && (kind !== "other" || kindNote.trim().length > 0);
+  const canSave = branchId != null && branchOptions.some((b) => b.id === branchId) && kindOptions.includes(kind as any) && /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{1,2}:\d{2}$/.test(time) && (kind !== "other" || kindNote.trim().length > 0);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -150,9 +169,16 @@ export function AppointmentDialog({ open, onOpenChange, patientId, patientName, 
           )}
           <div className="grid gap-1.5">
             <Label htmlFor="appt-branch">الفرع</Label>
-            <select id="appt-branch" value={branchId ?? ""} onChange={(e) => setBranchId(Number(e.target.value) || null)} className="h-10 rounded-md border border-input bg-background px-3 text-sm" data-testid="appt-branch">
-              {branchOptions.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            {branchOptions.length === 0 ? (
+              <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" data-testid="appt-branch-none">
+                فرعُ هذا القسم للمريض خارجَ فروعك — يحدّد الموعدَ فرعُه.
+              </p>
+            ) : (
+              <select id="appt-branch" value={branchId ?? ""} disabled={branchOptions.length === 1} onChange={(e) => setBranchId(Number(e.target.value) || null)}
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-100 disabled:bg-slate-50" data-testid="appt-branch">
+                {branchOptions.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5 min-w-0">
@@ -167,7 +193,7 @@ export function AppointmentDialog({ open, onOpenChange, patientId, patientName, 
           <div className="grid gap-1.5">
             <Label htmlFor="appt-kind">نوع الموعد</Label>
             <select id="appt-kind" value={kind} onChange={(e) => setKind(e.target.value)} className="h-10 rounded-md border border-input bg-background px-3 text-sm" data-testid="appt-kind">
-              {APPOINTMENT_KINDS.map((k) => <option key={k} value={k}>{APPOINTMENT_KIND_LABELS[k]}</option>)}
+              {kindOptions.map((k) => <option key={k} value={k}>{APPOINTMENT_KIND_LABELS[k]}</option>)}
             </select>
           </div>
           {kind === "other" && (

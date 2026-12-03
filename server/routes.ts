@@ -10,6 +10,7 @@ import {
 import { caseReopenNoticeMiddleware } from "./patient_cases/reopen_notice";
 import { examQueuedNoticeMiddleware } from "./medical/exam_queued_notice";
 import { bigPaymentNoticeMiddleware } from "./payments/big_payment_notice";
+import { paymentActorMiddleware } from "./payments/payment_actor";
 import { createServer, type Server } from "http";
 import { storage, baghdadDayBounds } from "./storage";
 import { db } from "./db";
@@ -474,6 +475,7 @@ export async function registerRoutes(
   app.use("/api", examQueuedNoticeMiddleware);
   //  ودفعةٌ من ٣٥٠ ألفاً فما فوق تطلق شرائطَ ملوّنة عند مَن سجّلها — بالطريقة نفسِها (§4.ga).
   app.use("/api", bigPaymentNoticeMiddleware);
+  app.use("/api", paymentActorMiddleware);
   //  وبعد كلّ شراءٍ لمريضٍ مؤهَّلٍ بلا جهاز: «نزّل التطبيق للمريض» — بالطريقة نفسِها (بوابةُ المريض، ترحيل ٢٢٤).
   app.use("/api", portalInviteMiddleware);
   //  ══ تشخيصٌ مؤقّت — «وصولُ الطلب الخام» قبل أيّ كود جلسة ═══════════════
