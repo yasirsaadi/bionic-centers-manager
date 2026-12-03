@@ -316,6 +316,7 @@ async function main() {
   app.post("/api/expenses/__live-probe", okJson);
   app.post("/api/training/__live-probe", okJson);
   app.post("/api/__live-unknown-probe", okJson);
+  app.post("/api/admin/branches/__live-probe", okJson);
   httpServer.listen(PORT);
   await new Promise<void>((r) => httpServer.once("listening", () => r()));
   const call = async (method: string, p: string, session: string, body?: unknown, origin?: string) => {
@@ -458,9 +459,18 @@ async function main() {
     same("م.٢٢ **وما يكتبه الخادم ⟵ الجميع** — وبلا مواضيع «*» يبتلع ما معه", [r9.A, r9.B, r9.C, r9.E], [["*"], ["*"], ["*"], ["*"]]);
     const r10 = await step([async () => { notifyChange(null, { topics: ["physio", "patients"] }); return { status: 0 }; }]);
     same("م.٢٣ وبمواضيعه إن قالها", [r10.B, r10.C], [["patients", "physio"], ["patients", "physio"]]);
+    //  من المراجعة المستقلّة: مريضٌ في ج يشارك مريضَ ب رقمَه («يستعمله أيضاً» في ملفّه) ⟵ كتابةُ ب تصل ج.
+    await q(`INSERT INTO patients (name, phone, branch_id, is_amputee, referral_source, age, medical_condition, phone_shared_with_patient_id, phone_shared_relation)
+             VALUES ($1, '07700000001', $2, true, 'اختبار', 40, 'بتر', $3, 'أخ')`, [`${PNAME} هاتف`, BC, pB]);
+    const r12 = await step([() => call("POST", `/api/patients/${pB}/__live-probe`, SB, {}, "tab-w")]);
+    same("م.٢٥ **ومريضٌ يشاركه رقمَ الهاتف في فرعٍ آخر تصله كتابتُه** — لا أ", [r12.B !== null, r12.C !== null, r12.A], [true, true, null]);
     widenLiveScopeForUser(RC);
     const r11 = await step([() => call("POST", `/api/patients/${pA}/__live-probe`, SA, {}, "tab-w")]);
     same("م.٢٤ **وحسابٌ عُدّل يستلم كلَّ شيء حتى يعود** — التوسيعُ لا التضييق", [r11.C !== null, r11.B], [true, null]);
+    await call("POST", `/api/admin/branches/__live-probe`, S.admin, {}, "tab-adm");
+    await sleep(LIVE_BATCH_MS + 300);
+    const r13 = await step([() => call("POST", `/api/patients/${pA}/__live-probe`, SA, {}, "tab-w")]);
+    same("م.٢٦ **وتعديلُ الفروع يوسّع الصفحاتِ المفتوحة كلَّها حتى تعود** (فتحُ فرعٍ مغلق — من المراجعة المستقلّة)", [r13.B !== null, r13.C !== null], [true, true]);
     for (const s of Object.values(L)) s.close();
 
     // ══ ب (تكملة) — الإغلاق ═══════════════════════════════════════════════════════════════════
@@ -613,7 +623,7 @@ async function main() {
     same("و.٢٩ **والاتصالُ العائد ⟵ «*»**", [h.out.refreshes, h.out.topics.at(-1)], [6, ["*"]]);
     h.es().emit("opus", { at: 1 });
     h.clock.advance(LIVE_MIN_GAP_MS + 10);
-    same("و.٣٠ وإشارةُ Bionic AI لصاحبها ⟵ العلاجُ الطبيعيّ والمريض", h.out.topics.at(-1), ["patients", "physio"]);
+    same("و.٣٠ وإشارةُ Bionic AI لصاحبها ⟵ العلاجُ الطبيعيّ والمريض والمعاينة", h.out.topics.at(-1), ["medical", "patients", "physio"]);
     h.stop();
   }
 

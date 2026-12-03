@@ -1040,6 +1040,9 @@ async function main() {
     same("ي٢. على حدّ المقطع: `/api/medical` لا يصيب `/api/medical-review` — وكلٌّ بموضوعه «medical»",
       [T.keyTopics("/api/medical-review/queue"), T.keyTopics("/api/medical/worklist"), T.keyHasPrefix("/api/medical-review", "/api/medical")],
       [["medical"], ["medical"], false]);
+    const { PHYSIO_EVENT_TOPICS } = await import("./live_updates");
+    same("ي٢ب. إشاراتُ Bionic AI تُعيد بطاقةَ المعاينة و«يكتب الآن» (`/api/medical/…`) — من المراجعة المستقلّة",
+      r(["/api/medical/patients/5/exams"], PHYSIO_EVENT_TOPICS), true);
     same("ي٣. `\"*\"` وإشارةٌ بلا مواضيع (خادمٌ قديم) ⟵ كلُّ مفتاح",
       [r(["/api/training/tracks"], ["*"]), r(["/api/training/tracks"], undefined), r(["/api/training/tracks"], []), r(["/api/weather"], ["*"])],
       [true, true, true, true]);

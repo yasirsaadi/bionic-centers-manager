@@ -113,6 +113,13 @@ export async function patientFootprint(patientIds: number[]): Promise<LiveTarget
     `SELECT DISTINCT k, v FROM (
        SELECT 'b' k, branch_id v FROM patients WHERE id = ANY($1::int[])
        UNION ALL SELECT 'b', branch_id FROM patient_branch_access WHERE patient_id = ANY($1::int[])
+       -- والمرضى الذين يشاركونه رقمَ الهاتف في الاتّجاهين (§4.ef — «يستعمله أيضاً» في ملفّهم) — من المراجعة المستقلّة.
+       UNION ALL SELECT 'b', q.branch_id FROM patients q
+                  WHERE q.phone_shared_with_patient_id = ANY($1::int[])
+                     OR q.id IN (SELECT phone_shared_with_patient_id FROM patients WHERE id = ANY($1::int[]))
+       UNION ALL SELECT 'b', pba.branch_id FROM patient_branch_access pba JOIN patients q ON q.id = pba.patient_id
+                  WHERE q.phone_shared_with_patient_id = ANY($1::int[])
+                     OR q.id IN (SELECT phone_shared_with_patient_id FROM patients WHERE id = ANY($1::int[]))
        UNION ALL SELECT 'b', branch_id FROM patient_cases WHERE patient_id = ANY($1::int[])
        UNION ALL SELECT 'b', branch_id FROM patient_device_episodes WHERE patient_id = ANY($1::int[])
        UNION ALL SELECT 'b', branch_id FROM medical_review_requests WHERE patient_id = ANY($1::int[])

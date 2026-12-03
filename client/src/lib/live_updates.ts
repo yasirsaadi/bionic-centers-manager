@@ -154,7 +154,8 @@ export interface LiveDeps {
 }
 
 /** إشاراتُ صاحب الصفحة في العلاج الطبيعي (Bionic AI والإسنادُ والبديل) — خططُه وملفُّ المريض، والشاراتُ «دائماً». */
-export const PHYSIO_EVENT_TOPICS: readonly string[] = ["physio", "patients"];
+//  و«medical»: بطاقةُ المعاينة و«يكتب الآن» تحت `/api/medical/…` (من المراجعة المستقلّة).
+export const PHYSIO_EVENT_TOPICS: readonly string[] = ["physio", "patients", "medical"];
 
 /** يبدأ الاستماع، ويُرجع دالّةَ الإيقاف. */
 export function startLiveUpdates(d: LiveDeps): () => void {

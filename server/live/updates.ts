@@ -139,6 +139,9 @@ function flushChanges() {
 }
 
 /** حسابٌ عُدّل (فروعُه أو دورُه أو صلاحياتُه): صفحاتُه المفتوحة تستلم كلَّ شيء حتى تُعيد الاتصال — التوسيعُ آمنٌ دائماً. */
+/** يوسّع نطاقَ كلّ صفحةٍ مفتوحة إلى «كلّ شيء» حتى تعيد الاتصال. */
+export function widenLiveScopeForAll(): void { for (const c of Array.from(clients)) c.scope = null; }
+
 export function widenLiveScopeForUser(userId: number): void {
   for (const c of Array.from(clients)) if (c.userId === userId) c.scope = null;
 }
@@ -227,6 +230,8 @@ export const liveBroadcastMiddleware: RequestHandler = (req: Request, res: Respo
     //  حسابٌ عُدّل ⟵ صفحاتُه تستلم كلَّ شيء حتى تعود (فروعُه أو صلاحياتُه تغيّرت).
     const um = /^\/api\/admin\/users\/(\d+)(\/|$)/.exec(path0);
     if (um) widenLiveScopeForUser(Number(um[1]));
+    //  فتحُ فرعٍ مغلق أو تعديلُ الفروع يغيّر نطاقَ كلّ حسابٍ فيها — تُوسَّع الصفحاتُ المفتوحة كلُّها حتى تعيد الاتصال (من المراجعة المستقلّة).
+    if (/^\/api\/admin\/branches(\/|$|\?)/.test(path0) || /^\/api\/branches(\/|$|\?)/.test(path0)) widenLiveScopeForAll();
     const locals = res.locals ?? {};
     const topics = Array.isArray(locals.liveTopics) ? unionTopics(ruleTopics, locals.liveTopics) : ruleTopics;
     void resolveWriteTarget({ path: path0, topics, session: getSession(req), body: req.body, pre, responsePatientId, locals })
