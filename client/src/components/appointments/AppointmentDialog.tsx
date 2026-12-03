@@ -218,8 +218,21 @@ export function AppointmentActions({ a, onEdit }: { a: StaffAppointment; onEdit:
     },
     onError: (e: any) => toast({ title: "لم تُحفظ الحالة", description: e?.message, variant: "destructive" }),
   });
-  if (a.status !== "scheduled") return null;
   const busy = setStatus.isPending;
+  //  الحضورُ والغيابُ يُصحَّح أحدُهما بالآخر (الخادمُ يقبل التبديل) — فضغطةٌ خاطئة لا تبقى بلا باب (مراجعةُ Codex على #874).
+  if (a.status === "attended" || a.status === "missed") {
+    const to = a.status === "attended" ? "missed" : "attended";
+    return (
+      <div className="flex flex-wrap gap-1.5" data-testid={`appt-actions-${a.id}`}>
+        <Button size="sm" variant="outline" className={`h-8 gap-1 ${to === "attended" ? "text-emerald-700 border-emerald-200" : "text-amber-700 border-amber-200"}`} disabled={busy}
+          onClick={() => setStatus.mutate({ status: to })} data-testid={`appt-correct-${a.id}`}>
+          {to === "attended" ? <Check className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
+          {to === "attended" ? "تصحيح: حضر" : "تصحيح: لم يحضر"}
+        </Button>
+      </div>
+    );
+  }
+  if (a.status !== "scheduled") return null;
   return (
     <div className="flex flex-wrap gap-1.5" data-testid={`appt-actions-${a.id}`}>
       <Button size="sm" variant="outline" className="h-8 gap-1 text-emerald-700 border-emerald-200" disabled={busy}
