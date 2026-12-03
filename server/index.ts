@@ -2,6 +2,7 @@ import express, { type Request, Response, NextFunction } from "express";
 import compression from "compression";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
+import { patientHostGuard } from "./patient_portal/patient_host";
 import { createServer } from "http";
 import { initBackupScheduler } from "./backup";
 import { initAiConversationCleanup } from "./ai/conversations/cleanup";
@@ -52,6 +53,9 @@ const httpServer = createServer(app);
 // (patients list with visits+payments) that compresses ~10x — this is the
 // single biggest transfer-speed win on slow connections.
 app.use(compression());
+
+//  نطاقُ المرضى الخاصّ لا يعرض إلّا صفحةَ المريض (§4.id التكملة ٨) — قبل كلّ مسارٍ وملفّ.
+app.use(patientHostGuard);
 
 declare module "http" {
   interface IncomingMessage {

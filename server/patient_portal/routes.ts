@@ -14,6 +14,7 @@
 //   GET  /api/appointments?branchId=&date=                        مواعيدُ فرعٍ في يومٍ (يومُ بغداد)
 import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
+import { patientPortalHost } from "./html";
 import { db } from "../db";
 import { storage } from "../storage";
 import { logAudit } from "../accounting/ledger";
@@ -59,7 +60,11 @@ const textOrNull = (v: unknown, max: number): string | null | undefined => {
   if (!t) return null;
   return t.length > max ? undefined : t;
 };
-export const portalUrl = (): string => `${publicBaseUrl() ?? ""}${PORTAL_PATH}`;
+/** رابطُ صفحة المريض: نطاقُ المرضى إن ضُبط (§4.id التكملة ٨)، وإلّا عنوانُ الخادم العامّ. */
+export const portalUrl = (): string => {
+  const host = patientPortalHost();
+  return host ? `https://${host}${PORTAL_PATH}` : `${publicBaseUrl() ?? ""}${PORTAL_PATH}`;
+};
 
 // ══ حارسُ المواعيد ═══════════════════════════════════════════════════════════════════════════════════════════
 /** **مَن يحدّد المواعيد** (البند ٩): الاستقبالُ ومديرُ الفرع والمسؤول — لا المعالجُ ولا الطبيبُ ولا الخبير. */
