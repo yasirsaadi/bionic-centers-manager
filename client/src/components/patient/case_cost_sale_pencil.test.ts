@@ -16,8 +16,10 @@ const edit = readFileSync(join(here, "..", "..", "pages", "EditPatient.tsx"), "u
 check(/const pencilIsSaleCorrection = saleCorrections\.length > 0;/.test(tabs)
   && /if \(!pencilIsSaleCorrection\) \{ setDraft\(caseRow\.cost \|\| 0\); setEditing\(true\); return; \}/.test(tabs),
   "١. القلمُ يكتب حرّاً على قسمٍ بلا بيعٍ وحده");
-check(/\(pencilIsSaleCorrection \? correctable\.length > 0 : canEditCost\) && !editing/.test(tabs),
-  "٢. وعلى قسمٍ مُباع يظهر لمن يصحّح وحده");
+//  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣: والقلمُ الحرّ يختفي والبيعُ معلَّق (`costWaitsForSale` — الخادمُ يرفضه دائماً)، وقلمُ التصحيح كما كان.
+check(/\(pencilIsSaleCorrection \? correctable\.length > 0 : canEditCost && !costWaitsForSale\) && !editing/.test(tabs)
+  && /const costWaitsForSale = Boolean\(caseRow\.pendingSale\) && !pencilIsSaleCorrection;/.test(tabs),
+  "٢. وعلى قسمٍ مُباع يظهر لمن يصحّح وحده — والحرُّ لا يظهر والبيعُ معلَّق");
 check(/<SalePriceCorrection[\s\S]{0,700}hideTrigger open onOpenChange=/.test(tabs) && /onClick=\{onPencil\}/.test(tabs),
   "٣. **والضغطُ يفتح «تصحيح سعر البيع» نفسَه** بلا زرٍّ ثانٍ");
 check(/drift=\{correcting\.costDrift \?\? null\}/.test(tabs) && /drift=\{active\.saleCostDrift \?\? null\}/.test(readFileSync(join(here, "..", "PostExamDecisionCard.tsx"), "utf8")),

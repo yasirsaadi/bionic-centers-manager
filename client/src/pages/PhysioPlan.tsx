@@ -172,6 +172,9 @@ export default function PhysioPlanPage() {
   const t = T[lang];
   const key = [`/api/physio/plans/${id}`];
   const q = useQuery<Plan>({ queryKey: key, queryFn: async () => (await apiRequest("GET", `/api/physio/plans/${id}`)).json(), retry: false });
+  //  تقييماتُ الخطّة بمفتاح «التقدّم» نفسِه (`PlanProgress`) — طلبٌ واحد يُشارك؛ ليظهر «تقرير التقدّم» حين يوجد ما يُطبع.
+  const progressQ = useQuery<{ assessments?: unknown[] }>({ queryKey: [`/api/physio/plans/${id}/assessments`],
+    queryFn: async () => (await apiRequest("GET", `/api/physio/plans/${id}/assessments`)).json(), enabled: Number.isFinite(id) && id > 0, retry: false });
   const [editing, setEditing] = useState(false);
   useEffect(() => {
     if (q.data && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("edit") === "1"
@@ -276,9 +279,12 @@ export default function PhysioPlanPage() {
           <Button variant="outline" size="sm" className="gap-1" onClick={() => window.print()} data-testid="button-print-plan">
             <Printer className="w-4 h-4" /> {lang === "en" ? "Print" : "طباعة"}
           </Button>
-          <Button variant="outline" size="sm" className="gap-1" onClick={printProgress} data-testid="button-print-progress">
-            <Printer className="w-4 h-4" /> {lang === "en" ? "Progress report" : "تقرير التقدّم"}
-          </Button>
+          {/*  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣: تقريرُ التقدّم بلا تقييمٍ واحد ورقةٌ فارغة — الزرُّ حين يُسجَّل أوّلُ تقييم (المفتاحُ نفسُه في «التقدّم»). */}
+          {(progressQ.data?.assessments?.length ?? 0) > 0 && (
+            <Button variant="outline" size="sm" className="gap-1" onClick={printProgress} data-testid="button-print-progress">
+              <Printer className="w-4 h-4" /> {lang === "en" ? "Progress report" : "تقرير التقدّم"}
+            </Button>
+          )}
           {plan.homeSheet?.allowed && (plan.phases?.length ?? 0) > 0 && plan.homeSheet.canPrint !== false && (
             <Button variant="outline" size="sm" className="gap-1" onClick={() => openHomeSheet(plan.id, navigate)} data-testid="button-home-sheet">
               <Home className="w-4 h-4" /> {lang === "en" ? "Home exercise sheet" : "ورقة تمارين البيت"}
