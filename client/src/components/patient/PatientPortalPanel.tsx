@@ -178,7 +178,7 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><CalendarClock className="w-4 h-4 text-teal-700" />المواعيد</span>
             <div className="flex flex-wrap gap-2">
-              {series.data && (
+              {series.data && !series.data.caseClosed && (
                 <Button size="sm" variant="outline" className="h-8 gap-1.5 text-teal-800 border-teal-200" onClick={() => setSeriesOpen(true)} data-testid="button-series-appointments">
                   <CalendarRange className="w-3.5 h-3.5" />ترتيب مواعيد الجلسات
                   {series.data.toSchedule.paid + series.data.toSchedule.gift > 0 && (

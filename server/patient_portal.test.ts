@@ -428,14 +428,14 @@ async function main() {
     const badEdit = await staff("PATCH", `/api/appointments/${apptId}`, S.recv1, { kind: "delivery" });
     same("ي٤ح. تعديلُ موعد العلاج الطبيعيّ إلى «تسليم الجهاز» ⟵ ٤٠٠", [badEdit.status, badEdit.body?.message], [400, APPOINTMENT_KIND_NOT_FOR_DEPARTMENT]);
     await new Promise((r) => setTimeout(r, 300));
-    const expected = `تمّ تحديد موعد جلسة علاج طبيعي لـأحمد يوم الأحد 13/01 الساعة 10:30 ص في ${branchPhrase(bName)} — قسم العلاج الطبيعي`;
+    const expected = `تمّ تحديد موعد جلسة علاج طبيعي مهداة من الدكتور ياسر لـأحمد يوم الأحد 13/01 الساعة 10:30 ص في ${branchPhrase(bName)} — قسم العلاج الطبيعي`;
     same("ي٥. الاستقبالُ يحدّد ⟵ ٢٠١ بقسم الحالة", [cr.status, cr.body?.appointment?.department, cr.body?.appointment?.createdByName], [201, "physiotherapy", "مستخدم 9802"]);
     same("ي٦. سطرُ تدقيق appointment/create", (await q(`SELECT count(*)::int n FROM audit_log WHERE entity_type='appointment' AND entity_id=$1 AND action='create' AND user_id=$2`, [apptId, RECV1]))[0].n, 1);
     same("ي٧. صفٌّ في صندوق المريض بنصّ المالك (يذكر القسم)", (await q(`SELECT text FROM patient_inbox WHERE appointment_id=$1`, [apptId])).map((r) => r.text), [expected]);
     same("ي٨. وإشعارُ هاتفٍ بالنصّ نفسِه إلى /p", pushes.map((p) => [p.endpoint, p.payload.body, p.payload.url]), [[endpoint, expected, "/p"]]);
     const mine = await http("GET", "/api/portal/me", { cookie: ck1b });
     same("ي٩. المريضُ يراه قادماً بلا مَن حدّده", [mine.body?.selected?.appointments?.upcoming?.map((a: any) => [a.id, a.title, a.departmentLabel, a.time, a.patientNote]), mine.raw.includes("مستخدم 9802"), mine.body?.unread],
-      [[[apptId, "جلسة علاج طبيعي", "العلاج الطبيعي", "10:30 ص", "أحضر الحذاء الرياضي"]], false, 1]);
+      [[[apptId, "جلسة علاج طبيعي مهداة من الدكتور ياسر", "العلاج الطبيعي", "10:30 ص", "أحضر الحذاء الرياضي"]], false, 1]);
     const ckZ2 = cookieOf(await login("زينب أحمد علي", PHONE, await codeOf(p2)));
     same("ي١٠. وزينب (العائلة) ترى الصندوقَ نفسَه", (await http("GET", "/api/portal/inbox", { cookie: ckZ2 })).body?.items?.map((i: any) => [i.patientId, i.text]), [[p1, expected]]);
     //  زينب تفعّل إشعاراتها، ثمّ يُلغى أمرُها (تخرج من الأهلية) ويُحدَّد لها موعد ⟵ لا إشعارَ لهاتفها ولا لعائلتها.
@@ -456,7 +456,7 @@ async function main() {
     pushes.length = 0;
     const pt = await staff("PATCH", `/api/appointments/${apptId}`, S.recv1, { time: "12:00" });
     await new Promise((r) => setTimeout(r, 300));
-    same("ي١١. تغييرُ الوقت ⟵ إشعارُ «تغيير» وسطرُ تدقيقٍ بالقديم والجديد", [pt.status, pushes.length, String(pushes[0]?.payload?.body ?? "").startsWith("تمّ تغيير موعد جلسة علاج طبيعي لـأحمد إلى يوم الأحد 13/01 الساعة 12:00 م"),
+    same("ي١١. تغييرُ الوقت ⟵ إشعارُ «تغيير» وسطرُ تدقيقٍ بالقديم والجديد", [pt.status, pushes.length, String(pushes[0]?.payload?.body ?? "").startsWith("تمّ تغيير موعد جلسة علاج طبيعي مهداة من الدكتور ياسر لـأحمد إلى يوم الأحد 13/01 الساعة 12:00 م"),
       (await q(`SELECT old_values::jsonb->>'scheduledAt' o, new_values::jsonb->>'scheduledAt' n FROM audit_log WHERE entity_type='appointment' AND entity_id=$1 AND action='update'`, [apptId]))[0]],
       [200, 2, true, { o: "2030-01-13T07:30:00.000Z", n: "2030-01-13T09:00:00.000Z" }]); // هاتفُه وهاتفُ زينب (العائلة)
     same("ي١٢. المعالجُ لا يعدّل ولا يغيّر الحالة ⟵ ٤٠٣", [(await staff("PATCH", `/api/appointments/${apptId}`, S.ther, { time: "13:00" })).status,
@@ -609,7 +609,7 @@ async function main() {
     const pushBefore = pushes.length;
     same("ص٢. فرعٌ ليس فرعَ المريض ⟵ ٤٠٠", (await staff("POST", `/api/patients/${pS}/appointments/series`, S.admin, { branchId: 3, items })).status, 400);
     same("ص٢ب. موعدان في الوقت نفسِه ⟵ ٤٠٠", (await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items: [items[0], items[0]] })).status, 400);
-    same("ص٢ج. أكثرُ من الباقي (٨ مهداة) ⟵ ٤٠٩", (await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items: items.slice(0, 8).map((x) => ({ ...x, sessionPay: "gift" })) })).status, 409);
+    same("ص٢ج. أكثرُ من الباقي (١١ لعشرٍ) ⟵ ٤٠٩", (await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items: [...items, { date: "2030-02-18", time: "10:00", sessionPay: "gift" }] })).status, 409);
     const sr = await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items, patientNote: "احضر بملابس رياضية" });
     const saved = await q(`SELECT session_pay, kind, department, case_id, series_key FROM patient_appointments WHERE patient_id=$1 ORDER BY scheduled_at`, [pS]);
     same("ص٣. صادق ⟵ ٢٠١ وعشرةُ مواعيد جلسات بقسمها، المدفوعُ أوّلاً بالزمن ثمّ المهدى، ومفتاحُ جدولٍ واحد",
@@ -626,6 +626,21 @@ async function main() {
       [{ paid: 0, gift: 0 }, 409]);
     const rem = await q(`SELECT count(*)::int n FROM patient_appointments WHERE patient_id=$1 AND scheduled_at::date = '2030-02-02'::date`, [pS]);
     same("ص٧. وتذكيرُ «غداً» لكلّ موعدٍ منها كما هو", [rem[0].n, (await runAppointmentRemindersOnce(new Date("2030-02-01T16:05:00Z"))).sent.length >= 1], [1, true]);
+    //  ص٩: تجديدُ البكج — جلستان مدفوعتان أُضيفتا والمواعيدُ القائمة فيها ثلاثٌ «مهداة» ⟵ الباقي بلا موعد مهداتان، والجدولُ الجديد يُعيد فرزَ القائم.
+    await q(`INSERT INTO payments (patient_id, branch_id, case_id, amount, payment_treatment_type, session_count, date) VALUES ($1,1,$2,70000,'تمارين',2,'2029-12-02 10:00')`, [pS, cS]);
+    const so2 = await staff("GET", `/api/patients/${pS}/session-series-options`, S.recv1);
+    same("ص٩. بعد التجديد: الطابورُ عشرة والمدفوعُ تسع ⟵ الباقي بلا موعد ٠ مدفوعة و٢ مهداة", [so2.body?.queued, so2.body?.toSchedule], [10, { paid: 0, gift: 2 }]);
+    const sr2 = await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items: [{ date: "2030-02-01", time: "09:00", sessionPay: "gift" }, { date: "2030-02-18", time: "10:00", sessionPay: "gift" }] });
+    const all2 = await q(`SELECT session_pay FROM patient_appointments WHERE patient_id=$1 AND status='scheduled' ORDER BY scheduled_at`, [pS]);
+    same("ص٩ب. موعدٌ جديد قبل القائم: **الطابورُ كلُّه بالزمن** — أوّلُ تسعٍ مدفوعة ثمّ ثلاثٌ مهداة، ومواعيدُ قائمة تغيّر فرزُها بسطر تدقيق",
+      [sr2.status, all2.map((r) => r.session_pay).join(","),
+       (await q(`SELECT count(*)::int n FROM audit_log WHERE entity_type='appointment' AND action='session_pay' AND new_values::jsonb->>'sessionPay' IS NOT NULL AND entity_id IN (SELECT id FROM patient_appointments WHERE patient_id=$1)`, [pS]))[0].n > 0],
+      [201, "paid,paid,paid,paid,paid,paid,paid,paid,paid,gift,gift,gift", true]);
+    const firstAppt = (await q(`SELECT id FROM patient_appointments WHERE patient_id=$1 ORDER BY scheduled_at LIMIT 1`, [pS]))[0].id;
+    await staff("POST", `/api/appointments/${firstAppt}/status`, S.recv1, { status: "cancelled", reason: "اختبار" });
+    same("ص٩ج. إلغاءُ أوّل موعد يزحزح الفرز: الطابورُ أحدَ عشرَ ⟵ تسعٌ مدفوعة ثمّ مهداتان",
+      (await q(`SELECT session_pay FROM patient_appointments WHERE patient_id=$1 AND status='scheduled' ORDER BY scheduled_at`, [pS])).map((r) => r.session_pay).join(","),
+      "paid,paid,paid,paid,paid,paid,paid,paid,paid,gift,gift");
     //  الترويسة: دفعةٌ بجلسات علاجٍ طبيعيّ داخل طلبٍ ناجح ⟵ «رتّب مواعيد هذه الجلسات»؛ والأطرافُ والخطأ لا.
     const hdrS = async (path: string) => (await fetch(`http://127.0.0.1:${PORT + 1}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).headers.get("x-session-series");
     same("ص٨. جلساتُ علاجٍ طبيعيّ ⟵ الترويسةُ برقم المريض، والمهداةُ كذلك، والأطرافُ لا، وردٌّ فاشلٌ لا",

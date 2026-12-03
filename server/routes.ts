@@ -4221,6 +4221,8 @@ export async function registerRoutes(
           });
           //  الخصمُ الجزئيّ شراء ⟵ «نزّل التطبيق للمريض»؛ والتبرّعُ كلُّه لا.
           if (!wantsFree && paidSessions > 0 && Number(dsc.finalPrice) > 0) notePortalInvite(patientId);
+          //  والخصمُ والتبرّعُ يضيفان جلساتٍ كذلك ⟵ «ترتيب مواعيد الجلسات» (مراجعةُ الفرع).
+          noteSessionSeries(patientId);
           return res.json({
             ok: true,
             discountRequestId: out.request.id,

@@ -10,6 +10,7 @@ import { appointmentNoticeText, baghdadParts, branchPhrase, firstName, PORTAL_PA
 import { seriesNoticeText } from "@shared/appointment_series";
 import { familyOfTx, isPortalEligibleTx } from "./eligibility";
 import { insertInboxTx, portalNow } from "./store";
+import { relabelPhysioQueueTx } from "./physio_queue";
 
 type Ex = { execute: (q: any) => Promise<any> };
 const rowsOf = async <T = any>(ex: Ex, q: any): Promise<T[]> => ((await ex.execute(q)).rows ?? []) as T[];
@@ -123,9 +124,13 @@ export async function runAppointmentRemindersOnce(now: Date = portalNow()): Prom
     for (const d of due) {
       try {
         const push = await db.transaction(async (tx) => {
-          const claimed = await rowsOf(tx as any, sql`
-            UPDATE patient_appointments SET ${col} = ${now} WHERE id = ${d.id} AND ${col} IS NULL AND status = 'scheduled' RETURNING id`);
+          //  قفلُ المريض أوّلاً (الترتيبُ الواحد مع جدول البكج)، ثمّ فرزُ جلساته قبل نصّ التذكير — فبكجٌ جُدّد ولم تُرتَّب مواعيدُه
+          //  لا يقول تذكيرُه «مهداة» لجلسةٍ صارت مدفوعة.
+          await tx.execute(sql`SELECT p.id FROM patients p JOIN patient_appointments a ON a.patient_id = p.id WHERE a.id = ${d.id} FOR UPDATE OF p`);
+          const claimed = await rowsOf<{ id: number; patient_id: number; kind: string }>(tx as any, sql`
+            UPDATE patient_appointments SET ${col} = ${now} WHERE id = ${d.id} AND ${col} IS NULL AND status = 'scheduled' RETURNING id, patient_id, kind`);
           if (!claimed.length) return undefined;
+          if (claimed[0].kind === "physio_session") await relabelPhysioQueueTx(tx as any, Number(claimed[0].patient_id));
           return appointmentNoticeTx(tx as any, Number(d.id), j.kind, "");
         });
         if (push === undefined) continue;

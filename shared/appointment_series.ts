@@ -67,15 +67,18 @@ export function seriesPayOrder(count: number, paid: number, gift: number): Sessi
   return out;
 }
 
-/** الباقي للترتيب من كلٍّ: الجلساتُ الباقية ناقصاً ما رُتّب لها مسبقاً من مواعيد قادمة. ما رُتّب بلا فرزٍ يُحسب على المدفوع أوّلاً. */
-export function seriesRemaining(r: { paidRemaining: number; giftRemaining: number; scheduledPaid: number; scheduledGift: number; scheduledUnsorted: number }) {
-  const n = (v: number) => Math.max(0, Math.floor(Number(v) || 0));
-  let paid = n(r.paidRemaining) - n(r.scheduledPaid);
-  let gift = n(r.giftRemaining) - n(r.scheduledGift);
-  let unsorted = n(r.scheduledUnsorted);
-  const fromPaid = Math.min(Math.max(0, paid), unsorted); paid -= fromPaid; unsorted -= fromPaid;
-  gift -= Math.min(Math.max(0, gift), unsorted);
-  return { paid: Math.max(0, paid), gift: Math.max(0, gift) };
+export interface PhysioQueue {
+  caseId: number; caseBranchId: number | null; caseClosed: boolean;
+  paidRemaining: number; giftRemaining: number;
+  /** المواعيدُ القادمة التي تنتظر جلساتٍ باقية، بترتيب الزمن، وفرزُ كلٍّ منها بالقاعدة. */
+  queue: { id: number; current: string | null; pay: SessionPay | null }[];
+}
+
+/** الباقي بلا موعد: المدفوعُ الباقي بعد ما أخذه الطابور، ثمّ المهدى — والمغلقُ لا يُرتَّب له شيء. */
+export function toScheduleOf(q: PhysioQueue): { paid: number; gift: number } {
+  if (q.caseClosed) return { paid: 0, gift: 0 };
+  const n = q.queue.length;
+  return { paid: Math.max(0, q.paidRemaining - n), gift: Math.max(0, q.giftRemaining - Math.max(0, n - q.paidRemaining)) };
 }
 
 /** «موعدٌ واحد» · «موعدان» · «٥ مواعيد» · «١٤ موعداً» — للنافذة. */
@@ -92,7 +95,12 @@ export function seriesNoticeText(a: { firstName: string; count: number; paid: nu
   const parts: string[] = [];
   if (a.paid > 0) parts.push(`${a.paid} مدفوعة`);
   if (a.gift > 0) parts.push(`${a.gift} مهداة من الدكتور ياسر`);
-  const split = parts.length ? ` (${parts.join(" و")})` : "";
   const where = a.branchPhrase ? ` في ${a.branchPhrase}` : "";
+  //  موعدٌ واحد: «أوّلها وآخرها» لا يُقال (مراجعةُ الفرع).
+  if (a.count <= 1) {
+    const kind = a.gift > 0 ? "مهداة من الدكتور ياسر" : "مدفوعة";
+    return `تمّ تحديد موعد جلسة علاج طبيعي ${kind} لـ${a.firstName}${where} يوم ${a.first.weekday} ${a.first.dm} الساعة ${a.first.time12}. تجد الموعدَ في صفحة «المواعيد».`;
+  }
+  const split = parts.length ? ` (${parts.join(" و")})` : "";
   return `تمّ تحديد مواعيد ${sessionsPhrase(a.count)} علاج طبيعي لـ${a.firstName}${split}${where} — أوّلها يوم ${a.first.weekday} ${a.first.dm} الساعة ${a.first.time12}، وآخرها يوم ${a.last.weekday} ${a.last.dm}. تجد المواعيدَ كلَّها في صفحة «المواعيد».`;
 }

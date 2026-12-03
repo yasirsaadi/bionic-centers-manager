@@ -4,7 +4,7 @@
 //   • الكلُّ مفروزاً: المدفوعُ أوّلاً ثمّ «مهداة من الدكتور ياسر» — والخادمُ يفرز بترتيب الزمن مهما رُتّبت السطور.
 //   • لا يُحفظ شيءٌ بلا «صادِق»، والمريضُ يصله إشعارٌ واحد بالجدول كلِّه.
 // تُفتح تلقائياً (`SessionSeriesNotice` من ترويسة `X-Session-Series`) أو من «ترتيب مواعيد الجلسات» في ملفّ المريض.
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarRange, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -23,7 +23,8 @@ import { invalidateAppointments, mayManageAppointmentsClient } from "./Appointme
 
 export interface SeriesOptions {
   caseId: number; caseClosed: boolean; branchIds: number[]; paidRemaining: number; giftRemaining: number;
-  scheduled: { paid: number; gift: number; unsorted: number }; toSchedule: { paid: number; gift: number };
+  /** مواعيدُ قادمة قائمة تأخذ من الباقي أوّلاً. */
+  queued: number; toSchedule: { paid: number; gift: number };
 }
 type BranchRow = { id: number; name: string; temporarilyClosed?: boolean | null };
 type Row = { date: string; time: string };
@@ -72,7 +73,14 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
   const [note, setNote] = useState("");
 
   useEffect(() => { if (open) { setStart(tomorrow()); setTime("10:00"); setPattern("alternate"); setDailyFirst(7); setNote(""); setBranchId(null); setCount(0); } }, [open]);
-  useEffect(() => { if (open && o) setCount(Math.min(SERIES_MAX, paidLeft + giftLeft)); }, [open, o, paidLeft, giftLeft]);
+  //  العددُ يُبذر مرّةً في كلّ فتح، وبعدها يُقصّ إن نقص الباقي فقط — فإعادةُ الجلب لا تمحو تعديلَ الموظّف (مراجعةُ الفرع).
+  const seeded = useRef(false);
+  useEffect(() => { if (!open) seeded.current = false; }, [open]);
+  useEffect(() => {
+    if (!open || !o) return;
+    const cap = Math.min(SERIES_MAX, paidLeft + giftLeft);
+    if (!seeded.current) { seeded.current = true; setCount(cap); } else setCount((c) => Math.min(c, cap));
+  }, [open, o, paidLeft, giftLeft]);
   useEffect(() => { if (open && branchId == null && branchOptions.length) setBranchId(branchOptions[0].id); }, [open, branchId, branchOptions]);
   //  تغيّر البدايةُ أو الساعةُ أو النمطُ أو العدد ⟵ يُعاد الجدولُ المقترح (والتعديلُ اليدويّ بعده على السطور).
   useEffect(() => {
@@ -89,7 +97,10 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
   const paidCount = Math.min(rows.length, paidLeft);
   const giftCount = Math.max(0, rows.length - paidCount);
   const dup = new Set(rows.map((r) => `${r.date} ${r.time}`)).size !== rows.length;
-  const past = rows.some((r) => r.date < baghdadTodayYmd());
+  //  الوقتُ كاملاً بتوقيت بغداد كالخادم — ساعةُ اليوم التي مضت والساعةُ الفارغة (مراجعةُ الفرع).
+  const nowKey = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+  const badTime = rows.some((r) => !/^\d{1,2}:\d{2}$/.test(r.time) || !/^\d{4}-\d{2}-\d{2}$/.test(r.date));
+  const past = !badTime && rows.some((r) => `${r.date} ${r.time.padStart(5, "0")}` <= nowKey);
   const over = rows.length > total;
 
   const save = useMutation({
@@ -111,7 +122,7 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
     onError: (e: any) => toast({ title: "لم تُحفظ المواعيد", description: e?.message, variant: "destructive" }),
   });
 
-  const canSave = branchId != null && rows.length > 0 && !dup && !past && !over && /^\d{1,2}:\d{2}$/.test(time);
+  const canSave = branchId != null && branchOptions.some((b) => b.id === branchId) && rows.length > 0 && !dup && !past && !badTime && !over;
   const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, k) => (k === i ? { ...r, ...patch } : r)));
 
   return (
@@ -197,7 +208,9 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
               {appointmentsPhrase(rows.length)}: {paidCount} مدفوعة{giftCount > 0 ? ` و${giftCount} مهداة` : ""}
             </div>
             {dup && <p className="text-sm text-red-700">في الجدول موعدان في الوقت نفسِه.</p>}
-            {past && <p className="text-sm text-red-700">في الجدول يومٌ مضى.</p>}
+            {badTime && <p className="text-sm text-red-700">في الجدول يومٌ أو ساعةٌ فارغة.</p>}
+            {past && <p className="text-sm text-red-700">في الجدول موعدٌ في وقتٍ مضى.</p>}
+            {(o?.queued ?? 0) > 0 && <p className="text-xs text-muted-foreground" data-testid="series-queued-note">للمريض {o!.queued} موعدَ جلسةٍ قادمٌ قائم — يُثبَّت الفرزُ عند الحفظ بالزمن مع المواعيد القائمة: المدفوعُ أوّلاً.</p>}
             {over && <p className="text-sm text-red-700">المواعيدُ أكثرُ من الجلسات الباقية بلا موعد.</p>}
             <div className="grid gap-1.5">
               <Label htmlFor="series-note">ملاحظة تظهر للمريض <span className="text-muted-foreground font-normal">(اختيارية)</span></Label>
@@ -220,13 +233,16 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
 
 // ══ الفتحُ التلقائيّ بعد تسجيل الجلسات ══════════════════════════════════════════════════════════════════════════
 let queue: number[] = [];
+//  لحظةُ وصول الإشارة لكلّ مريض — النافذةُ تقرّر من جلبٍ بعدها لا من نسخةٍ مخزّنة قبل الشراء (مراجعةُ الفرع).
+const pushedAt = new Map<number, number>();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 /** من غلاف `fetch`: رقمُ المريض من ترويسة `X-Session-Series`. */
 export function pushSessionSeries(raw: string | null): void {
   const id = Number(raw);
-  if (!Number.isInteger(id) || id <= 0 || queue.includes(id)) return;
-  queue = [...queue, id];
+  if (!Number.isInteger(id) || id <= 0) return;
+  pushedAt.set(id, Date.now());
+  if (!queue.includes(id)) queue = [...queue, id];
   emit();
 }
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
@@ -240,10 +256,13 @@ export function SessionSeriesNotice() {
   //  بعد نافذة «نزّل التطبيق» إن ظهرت — نافذةٌ واحدة في كلّ مرّة.
   const ready = patientId != null && allowed && inviteDone;
   const opts = useSeriesOptions(patientId, ready);
-  const done = () => { queue = queue.filter((x) => x !== patientId); emit(); };
+  const done = () => { if (patientId != null) pushedAt.delete(patientId); queue = queue.filter((x) => x !== patientId); emit(); };
+  const fresh = opts.isFetched && !opts.isFetching && opts.dataUpdatedAt >= (pushedAt.get(patientId ?? 0) ?? 0);
+  useEffect(() => { if (ready && opts.isFetched && !fresh && !opts.isFetching) void opts.refetch(); }); // eslint-disable-line react-hooks/exhaustive-deps
   //  مَن لا يحدّد المواعيد، أو لا شيءَ باقٍ بلا موعد ⟵ لا نافذة.
-  const nothing = !allowed || (opts.isFetched && (!opts.data || opts.data.toSchedule.paid + opts.data.toSchedule.gift === 0));
+  const nothing = !allowed || (fresh && (!opts.data || opts.data.toSchedule.paid + opts.data.toSchedule.gift === 0));
   useEffect(() => { if (patientId != null && nothing) done(); }); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!ready || nothing || !opts.isFetched) return null;
-  return <SessionSeriesDialog open onOpenChange={(v) => { if (!v) done(); }} patientId={patientId!} afterPurchase />;
+  if (!ready || nothing || !fresh) return null;
+  //  مفتاحٌ لكلّ مريض: نافذةٌ جديدة بلا فرع المريض السابق وملاحظته (مراجعةُ الفرع).
+  return <SessionSeriesDialog key={patientId!} open onOpenChange={(v) => { if (!v) done(); }} patientId={patientId!} afterPurchase />;
 }
