@@ -4,7 +4,8 @@
 // **ودليلُ التطبيق خاصٌّ بها** (`patient-manifest.json` — يبدأ من `/p`) يُبدَّل عند فتحها، وعاملُ الخلفية هو نفسُه (الإشعاراتُ عامّة).
 import { SeasonalLogo } from "@/components/SeasonalDecor";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, Home, CalendarDays, History, Dumbbell, LogOut, Loader2, RefreshCw } from "lucide-react";
+import { Bell, Home, CalendarDays, History, Dumbbell, LogOut, Loader2, RefreshCw, MessageSquareWarning } from "lucide-react";
+import { complaintWhatsappUrl, COMPLAINTS_PHONE_LOCAL } from "@shared/complaints";
 import logoImage from "@/assets/logo.png";
 import { pushSupport, syncPushOnLoad, PORTAL_PUSH_BASE } from "@/lib/web_push";
 import { clearPatientDevice, markPatientDevice } from "@/lib/patient_device";
@@ -192,6 +193,18 @@ export default function PortalApp() {
         {tab === "history" && <HistoryScreen card={card} />}
         {tab === "exercises" && <ExercisesScreen me={me} />}
         {tab === "inbox" && <InboxScreen items={inbox.items} loading={inbox.loading} />}
+
+        {/* ── الشكاوى آخرَ كلّ صفحة (§4.il التكملة ٢) ── */}
+        <a href={complaintWhatsappUrl({ name: card.name, code: card.code })} target="_blank" rel="noopener noreferrer"
+          className="mt-4 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-slate-700 hover:bg-slate-50"
+          data-testid="portal-complaint">
+          <span className="w-10 h-10 shrink-0 rounded-xl bg-emerald-50 text-emerald-700 grid place-items-center"><MessageSquareWarning className="w-5 h-5" /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-bold text-slate-900">لديك شكوى؟</span>
+            <span className="block text-xs text-slate-500">راسل مجموعة مراكز الدكتور ياسر الساعدي عبر واتساب</span>
+          </span>
+          <span className="shrink-0 text-xs font-bold text-emerald-700" dir="ltr">{COMPLAINTS_PHONE_LOCAL}</span>
+        </a>
       </main>
 
       {/* ── التبويباتُ أسفل الشاشة ── */}
