@@ -33,6 +33,8 @@ import { registerStaffGreetingRoutes } from "./staff_greeting/routes";
 import { registerSidebarOrderRoutes } from "./sidebar_order/routes";
 import { registerWeatherRoutes } from "./weather/routes";
 import { registerPatientCardRoutes } from "./patient_card/routes";
+import { registerPatientPortalRoutes } from "./patient_portal/routes";
+import { notePortalInvite, portalInviteMiddleware } from "./patient_portal/invite_notice";
 import { notifyNewPatient, testAndLink, TELEGRAM_SETTINGS } from "./notifications/telegram";
 import { z } from "zod";
 import { patients, branches, visits, payments, documents, patientCases, expenseCategories, EXPENSE_SECTIONS, insertCustomStatSchema, insertExpenseSchema, insertInstallmentPlanSchema, insertInvoiceSchema, insertInvoiceItemSchema, insertTreatmentPlanSchema, insertVendorSchema, insertPurchaseSchema, insertAiMemoryNoteSchema } from "@shared/schema";
@@ -472,6 +474,8 @@ export async function registerRoutes(
   app.use("/api", examQueuedNoticeMiddleware);
   //  ودفعةٌ من ٣٥٠ ألفاً فما فوق تطلق شرائطَ ملوّنة عند مَن سجّلها — بالطريقة نفسِها (§4.ga).
   app.use("/api", bigPaymentNoticeMiddleware);
+  //  وبعد كلّ شراءٍ لمريضٍ مؤهَّلٍ بلا جهاز: «نزّل التطبيق للمريض» — بالطريقة نفسِها (بوابةُ المريض، ترحيل ٢٢٤).
+  app.use("/api", portalInviteMiddleware);
   //  ══ تشخيصٌ مؤقّت — «وصولُ الطلب الخام» قبل أيّ كود جلسة ═══════════════
   //  محصورٌ بفحص نمطٍ رخيص على طريقين محدَّدين فقط (راجع الملفّ)؛ كلُّ طلبٍ
   //  آخر يمرّ بلا أثر. يُزال مع بقيّة الاستدعاءات المذكورة أعلاه.
@@ -4086,6 +4090,15 @@ export async function registerRoutes(
           message: "هذه الخدمة مسجَّلة سابقاً — لم تُضف مرّتين",
         });
       }
+      //  خدمةٌ بجلساتٍ مدفوعة شراء ⟵ «نزّل التطبيق للمريض» (بوابةُ المريض) — والمُهدى وحده لا، والتبرّعُ «مجاني» كلُّه لا،
+      //  **والخصمُ الجزئيّ شراء** (مراجعةُ البوابة: كان الردُّ المبكّر للخصم يتجاوز الإعلان).
+      {
+        const paidSessions = Array.isArray(treatmentEntries)
+          ? treatmentEntries.reduce((n: number, e: any) => n + (e?.isFree === true ? 0 : Math.max(0, Number(e?.sessionCount) || 0)), 0)
+          : Math.max(0, Number(sessionCount) || 0);
+        const fullyFree = result.kind === "discount" && req.body?.discount?.isFree === true;
+        if (paidSessions > 0 && !fullyFree) notePortalInvite(patientId);
+      }
       if (result.kind === "discount") {
         return res.status(201).json({
           success: true,
@@ -4166,6 +4179,8 @@ export async function registerRoutes(
       // SERVER-side pricing from the shared table.
       const totalCost = entries.reduce((s: number, e: any) => s + physioEntryCost(e), 0);
       const totalSessions = entries.reduce((s: number, e: any) => s + e.sessionCount, 0);
+      //  ما يُشترى منها — «منها مهداة» ليست شراءً (البند ١).
+      const paidSessions = entries.reduce((s: number, e: any) => s + (e.isFree ? 0 : e.sessionCount), 0);
       const typesJoined = Array.from(new Set<string>(entries.map((e: any) => e.treatmentType))).join("، ");
 
       // ══ خصمٌ أو تبرّع؟ ⟶ بابُ الاعتماد. وإلّا فالمسارُ كما هو حرفاً ══════
@@ -4200,6 +4215,8 @@ export async function registerRoutes(
               note: (row: any) => discountAuditNote(row, "تطبيقٌ فوريّ"),
             },
           });
+          //  الخصمُ الجزئيّ شراء ⟵ «نزّل التطبيق للمريض»؛ والتبرّعُ كلُّه لا.
+          if (!wantsFree && paidSessions > 0 && Number(dsc.finalPrice) > 0) notePortalInvite(patientId);
           return res.json({
             ok: true,
             discountRequestId: out.request.id,
@@ -4224,6 +4241,8 @@ export async function registerRoutes(
         branchId: patient.branchId, ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
         notes: `تسعير علاج طبيعي بعد الفحص: ${typesJoined} — ${totalSessions} جلسة بكلفة ${totalCost.toLocaleString("en-US")} د.ع`,
       });
+      //  تسعيرُ الجلسات شراء ⟵ «نزّل التطبيق للمريض» (بوابةُ المريض).
+      if (paidSessions > 0 && totalCost > 0) notePortalInvite(patientId);
       res.json({ ok: true, totalCost, patient: updated });
     } catch (err) {
       console.error("Error pricing physiotherapy:", err);
@@ -9526,6 +9545,8 @@ export async function registerRoutes(
   registerWeatherRoutes(app, isAuthenticated);
   //  بطاقةُ المريض في تلغرام (§4.bv) — عامّةٌ بتوقيع تلغرام لا بجلسة موظّف.
   registerPatientCardRoutes(app, isAuthenticated);
+  //  بوابةُ المريض (ترحيل ٢٢٤) — مساراتُ المريض بملفّ `bc_portal` لا بجلسة موظّف، ومساراتُ الموظّف بالمواعيد والكود.
+  registerPatientPortalRoutes(app, isAuthenticated);
 
   return httpServer;
 }

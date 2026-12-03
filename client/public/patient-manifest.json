@@ -1,0 +1,22 @@
+{
+  "id": "/p",
+  "name": "مراكز د. ياسر — صفحة المريض",
+  "short_name": "صفحة المريض",
+  "description": "مواعيدك ومراحل جهازك وجلساتك وتمارينك في مراكز الدكتور ياسر الساعدي",
+  "start_url": "/p",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f0fdfa",
+  "theme_color": "#0f766e",
+  "orientation": "portrait",
+  "lang": "ar",
+  "dir": "rtl",
+  "categories": ["medical", "health"],
+  "prefer_related_applications": false,
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

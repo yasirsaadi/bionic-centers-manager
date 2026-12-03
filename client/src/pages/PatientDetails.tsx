@@ -112,6 +112,7 @@ import { DatePickerIraq } from "@/components/DatePickerIraq";
 import { useRef, useState, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
 import PatientCommunicationCard from "@/components/PatientCommunicationCard";
+import { PatientPortalPanel } from "@/components/patient/PatientPortalPanel";
 import { PostExamDecisionCard } from "@/components/PostExamDecisionCard";
 import { PendingChargesCard } from "@/components/PendingChargesCard";
 import { PendingDiscountBanner } from "@/components/PendingDiscountBanner";
@@ -1162,6 +1163,8 @@ export default function PatientDetails() {
             return null;
           })()}
         </div>
+        {/*  **تطبيقُ المريض** (بوابةُ المريض): «كود دخول التطبيق» وأجهزتُه، والمواعيدُ بأزرار حالتها — الخادمُ يقرّر مَن يراها. */}
+        <PatientPortalPanel patientId={patient.id} patientName={patient.name} />
       </div>
 
       {/* Selected case's header (finances + details). Its visits/payments show

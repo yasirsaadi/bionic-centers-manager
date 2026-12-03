@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar } from "@/components/Sidebar";
 import { DailyGreeting } from "@/components/DailyGreeting";
 import { ExamQueuedNotice } from "@/components/ExamQueuedNotice";
+import { PortalInviteNotice } from "@/components/PortalInviteNotice";
 import { useAuth } from "@/hooks/use-auth";
 import { Loader2 } from "lucide-react";
 import { BranchGate, getBranchSession, setBranchSession, useBranchSession } from "@/components/BranchGate";
@@ -67,6 +68,8 @@ const PaymentCorrections = lazy(() => import("@/pages/PaymentCorrections"));
 //  «طلباتي لتصحيح الدفعات» (§4.hh) — لحامل «طلب تصحيح المدفوعات»: طلباتُه وحدها قراءةً.
 const MyPaymentCorrections = lazy(() => import("@/pages/MyPaymentCorrections"));
 const Installments = lazy(() => import("@/pages/Installments"));
+//  «المواعيد» (بوابةُ المريض) — مواعيدُ الفرع في يوم.
+const Appointments = lazy(() => import("@/pages/Appointments"));
 const DailyReview = lazy(() => import("@/pages/DailyReview"));
 const PatientTrash = lazy(() => import("@/pages/PatientTrash"));
 const ManufacturingOrder = lazy(() => import("@/pages/ManufacturingOrder"));
@@ -412,6 +415,7 @@ function Router() {
             <Route path="/payment-corrections/mine" component={MyPaymentCorrections} />
             <Route path="/payment-corrections" component={PaymentCorrections} />
             <Route path="/installments" component={Installments} />
+            <Route path="/appointments" component={Appointments} />
             {/* سردٌ إشرافيٌّ للقراءة فقط — بلا أفعال. راجع server/daily_review/store.ts. */}
             <Route path="/daily-review" component={DailyReview} />
             <Route path="/patient-trash" component={PatientTrash} />
@@ -454,18 +458,29 @@ function Router() {
       <DailyGreeting />
       {/*  «أصبح المريض في «معايناتي»» لمَن أدخله (§4.em) — لا تُغلق إلّا بـ«حسناً». */}
       <ExamQueuedNotice />
+      {/*  «نزّل التطبيق للمريض…» بعد الشراء (بوابةُ المريض) — لا تُغلق إلّا بـ«حسناً». */}
+      <PortalInviteNotice />
     </BranchGate>
   );
 }
 
 //  «بطاقتي» (§4.bv) — صفحةُ المريض داخل تلغرام: خارج دخول الموظّفين كلّياً.
 const PatientCardPage = lazy(() => import("@/pages/PatientCardPage"));
+//  «صفحة المريض» (بوابةُ المريض — قراراتُ المالك ٢٠٢٦-١٢-٠٣): على `/p`، خارج دخول الموظّفين كلّياً — ملفُّ الجهاز وحده.
+const PortalApp = lazy(() => import("@/pages/portal/PortalApp"));
 
 function App() {
   if (typeof window !== "undefined" && window.location.pathname.replace(/\/+$/, "") === "/card") {
     return (
       <Suspense fallback={<div className="min-h-screen bg-slate-900" />}>
         <PatientCardPage />
+      </Suspense>
+    );
+  }
+  if (typeof window !== "undefined" && window.location.pathname.replace(/\/+$/, "") === "/p") {
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-teal-50" />}>
+        <PortalApp />
       </Suspense>
     );
   }

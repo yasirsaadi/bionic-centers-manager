@@ -7,6 +7,8 @@ import { pushExamQueued } from "./components/ExamQueuedNotice";
 import { EXAM_QUEUED_HEADER, decodeExamQueued } from "@shared/exam_queued_notice";
 import { BIG_PAYMENT_HEADER, decodeBigPayment } from "@shared/big_payment";
 import { installPressTracker, launchPaymentConfetti } from "./lib/payment_confetti";
+import { pushPortalInvite } from "./components/PortalInviteNotice";
+import { PORTAL_INVITE_HEADER } from "@shared/patient_portal";
 
 // Deploy-safety: after a new release, an app that was ALREADY OPEN still holds
 // references to the PREVIOUS build's hashed lazy-chunk URLs. Navigating then
@@ -32,7 +34,8 @@ window.addEventListener("vite:preloadError", (event) => {
 // so a wrong-password 401 doesn't trigger a redirect loop.
 {
   installPressTracker();
-  const AUTH_EXEMPT = ["/api/verify-branch", "/api/auth/switch-branch", "/api/auth/user", "/api/logout"];
+  //  و`/api/portal/` — كودٌ خاطئ أو انتهاءُ دخول المريض في البوابة لا يُخرج موظّفاً على الجهاز نفسِه.
+  const AUTH_EXEMPT = ["/api/verify-branch", "/api/auth/switch-branch", "/api/auth/user", "/api/logout", "/api/portal/"];
   const originalFetch = window.fetch.bind(window);
   let loggingOut = false;
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -68,6 +71,8 @@ window.addEventListener("vite:preloadError", (event) => {
       //  **ودفعةٌ من ٣٥٠ ألفاً فما فوق** تطلق شرائطَ ملوّنة من الزرّ الذي ضغطه الموظّف (§4.ga) — من أيّ بابٍ كان.
       const big = decodeBigPayment(res.headers.get(BIG_PAYMENT_HEADER));
       if (big) launchPaymentConfetti(big);
+      //  **وبعد الشراء: «نزّل التطبيق للمريض…»** (بوابةُ المريض) — رقمُ المريض وحده في الترويسة، والكودُ يُجلب عند الفتح.
+      pushPortalInvite(res.headers.get(PORTAL_INVITE_HEADER));
     } catch {
       /* never let the guard break a request */
     }

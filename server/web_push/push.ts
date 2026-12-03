@@ -92,43 +92,93 @@ export async function sendPushesDetailed(items: { userId: number; payload: PushP
       list.push({ id: Number(r.id), endpoint: String(r.endpoint), p256dh: String(r.p256dh), auth: String(r.auth) });
       byUser.set(Number(r.user_id), list);
     }
-    const jobs: (() => Promise<void>)[] = [];
     if (!byUser.size) return { ok: 0, failed: 0, failedSubIds: [] };
-    const vapid = await getVapidKeys();
-    for (const it of items) {
-      for (const t of byUser.get(it.userId) ?? []) {
-        jobs.push(async () => {
-          try {
-            const r = await sender(t, JSON.stringify(it.payload), vapid);
-            if (r.statusCode >= 200 && r.statusCode < 300) {
-              ok++;
-              await db.execute(sql`UPDATE staff_push_subscriptions SET last_success_at = now(), failures = 0 WHERE id = ${t.id}`);
-            }
-          } catch (err: any) {
-            const code = Number(err?.statusCode ?? 0);
-            if (code === 404 || code === 410) {
-              await db.execute(sql`DELETE FROM staff_push_subscriptions WHERE id = ${t.id}`).catch(() => undefined);
-            } else {
-              failed++;
-              failedSubIds.push(t.id);
-              await db.execute(sql`
-                DELETE FROM staff_push_subscriptions WHERE id = ${t.id} AND failures + 1 >= ${MAX_FAILURES}`).catch(() => undefined);
-              await db.execute(sql`UPDATE staff_push_subscriptions SET failures = failures + 1 WHERE id = ${t.id}`).catch(() => undefined);
-              console.error(`[web-push] send failed (${code || (err?.name ?? "error")})`);
-            }
-          }
-        });
-      }
-    }
-    let next = 0;
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, async () => {
-      while (next < jobs.length) await jobs[next++]();
-    }));
+    const sends: { target: PushTarget; payload: PushPayload }[] = [];
+    for (const it of items) for (const t of byUser.get(it.userId) ?? []) sends.push({ target: t, payload: it.payload });
+    const out = await deliverToTargets("staff_push_subscriptions", sends);
+    ok = out.ok; failed = out.failed; failedSubIds.push(...out.failedSubIds);
   } catch {
     failed = Math.max(failed, 1);
     console.error("[web-push] batch failed");
   }
   return { ok, failed, failedSubIds };
+}
+
+/** جدولا الاشتراك — الموظّفُ والمريض (بوابةُ المريض، ترحيل ٢٢٤): الإرسالُ نفسُه والمحوُ نفسُه. */
+type SubTable = "staff_push_subscriptions" | "patient_push_subscriptions";
+
+/**
+ * **الإرسالُ إلى أجهزةٍ بعينها** — مشتركٌ بين الموظّف والمريض: ٤٠٤/٤١٠ يمحو الاشتراك، وغيرُه يُعدّ ويُمحى بعد عشرين فشلاً متتالياً.
+ * يرمي إن تعذّر المفتاحان (يلتقطه المنادي).
+ */
+async function deliverToTargets(table: SubTable, sends: { target: PushTarget; payload: PushPayload }[]): Promise<{ ok: number; failed: number; failedSubIds: number[] }> {
+  let ok = 0;
+  let failed = 0;
+  const failedSubIds: number[] = [];
+  if (!sends.length) return { ok, failed, failedSubIds };
+  const T = sql.raw(table);
+  const vapid = await getVapidKeys();
+  const jobs = sends.map(({ target: t, payload }) => async () => {
+    try {
+      const r = await sender(t, JSON.stringify(payload), vapid);
+      if (r.statusCode >= 200 && r.statusCode < 300) {
+        ok++;
+        await db.execute(table === "staff_push_subscriptions"
+          ? sql`UPDATE ${T} SET last_success_at = now(), failures = 0 WHERE id = ${t.id}`
+          : sql`UPDATE ${T} SET failures = 0 WHERE id = ${t.id}`);
+      }
+    } catch (err: any) {
+      const code = Number(err?.statusCode ?? 0);
+      if (code === 404 || code === 410) {
+        await db.execute(sql`DELETE FROM ${T} WHERE id = ${t.id}`).catch(() => undefined);
+      } else {
+        failed++;
+        failedSubIds.push(t.id);
+        await db.execute(sql`DELETE FROM ${T} WHERE id = ${t.id} AND failures + 1 >= ${MAX_FAILURES}`).catch(() => undefined);
+        await db.execute(sql`UPDATE ${T} SET failures = failures + 1 WHERE id = ${t.id}`).catch(() => undefined);
+        console.error(`[web-push] send failed (${code || (err?.name ?? "error")})`);
+      }
+    }
+  });
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, async () => {
+    while (next < jobs.length) await jobs[next++]();
+  }));
+  return { ok, failed, failedSubIds };
+}
+
+/**
+ * **إشعارُ المريض إلى هواتفه** (بوابةُ المريض): كلُّ جهازٍ نشِط (غيرُ مُخرَج ولا منتهٍ) لكلّ مريضٍ مذكور. لا يرمي، ويُرجع عددَ ما وصل.
+ */
+export async function sendPatientPushes(items: { patientId: number; payload: PushPayload }[]): Promise<number> {
+  if (!items.length) return 0;
+  try {
+    const ids = Array.from(new Set(items.map((i) => i.patientId)));
+    const subs = await db.execute(sql`
+      SELECT s.id, d.patient_id, s.endpoint, s.p256dh, s.auth
+        FROM patient_push_subscriptions s JOIN patient_portal_devices d ON d.id = s.device_id
+       WHERE d.patient_id IN (${sql.join(ids.map((u) => sql`${u}`), sql`, `)})
+         AND d.revoked_at IS NULL AND d.expires_at > now()`);
+    const byPatient = new Map<number, PushTarget[]>();
+    for (const r of subs.rows as any[]) {
+      const list = byPatient.get(Number(r.patient_id)) ?? [];
+      list.push({ id: Number(r.id), endpoint: String(r.endpoint), p256dh: String(r.p256dh), auth: String(r.auth) });
+      byPatient.set(Number(r.patient_id), list);
+    }
+    const sends: { target: PushTarget; payload: PushPayload }[] = [];
+    //  جهازٌ واحد لا يُنبَّه مرّتين بالإشعار نفسِه (عائلةٌ على هاتفٍ واحد بأكثر من دخول).
+    const seen = new Set<string>();
+    for (const it of items) for (const t of byPatient.get(it.patientId) ?? []) {
+      const k = `${t.endpoint}|${it.payload.id}|${it.payload.tag ?? ""}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      sends.push({ target: t, payload: it.payload });
+    }
+    return (await deliverToTargets("patient_push_subscriptions", sends)).ok;
+  } catch {
+    console.error("[web-push] patient batch failed");
+    return 0;
+  }
 }
 
 // ══ الاشتراك — لصاحب الجلسة وحده ═══════════════════════════════════════════════════════════════════
@@ -139,6 +189,9 @@ export async function saveSubscription(userId: number, s: { endpoint: string; ke
     VALUES (${userId}, ${s.endpoint}, ${s.keys.p256dh}, ${s.keys.auth}, ${userAgent ? userAgent.slice(0, 300) : null})
     ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth,
       user_agent = EXCLUDED.user_agent, updated_at = now(), failures = 0`);
+  //  **عنوانٌ واحد لهويّةٍ واحدة** (بوابةُ المريض): المتصفّحُ نفسُه بعاملِ خلفيةٍ واحد ومفتاحٍ واحد يعطي العنوانَ نفسَه للموظّف وللمريض —
+  //  فالأحدثُ تفعيلاً يأخذه، ولا تصل إشعاراتُ مريضٍ هاتفَ الاستقبال بعد أن عاد إليه موظّفُه.
+  await db.execute(sql`DELETE FROM patient_push_subscriptions WHERE endpoint = ${s.endpoint}`);
   //  حدٌّ لكلّ حساب (مراجعةُ ترحيل ٢١٢): الأحدثُ عشرةٌ وحدها، فلا يتضاعف كلُّ تنبيهٍ بعدد ما زُرع.
   await db.execute(sql`
     DELETE FROM staff_push_subscriptions WHERE user_id = ${userId} AND id NOT IN (

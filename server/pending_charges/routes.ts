@@ -33,6 +33,7 @@
  * باقيةٌ في القاعدة كما هي.
  */
 
+import { notePortalInvite } from "../patient_portal/invite_notice";
 import { baghdadMomentOn, baghdadTodayYmd, checkVisitDate, mayBackdateVisits } from "@shared/visit_date";
 import { MAINTENANCE_PAID_ON_REQUIRED_MESSAGE } from "@shared/maintenance";
 import type { Express } from "express";
@@ -820,6 +821,8 @@ export function registerPendingChargeRoutes(app: Express, isAuthenticated: any) 
         });
       }
 
+      //  صيانةٌ شراء ⟵ «نزّل التطبيق للمريض» إن كان مؤهَّلاً بلا جهاز (بوابةُ المريض).
+      notePortalInvite(patientId);
       //  **بلا مراجعةٍ لاحقة** — لا `routeRetrospectiveReview` هنا: الطبيبُ
       //  بلا سلطةٍ على هذا المسار من أوّله، فلا حاجةَ لإخباره.
       return res.status(201).json({
