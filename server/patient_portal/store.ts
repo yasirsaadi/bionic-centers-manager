@@ -114,8 +114,8 @@ export async function listActiveDevices(patientId: number): Promise<{ id: number
     }));
 }
 
-export async function hasActiveDevice(patientId: number): Promise<boolean> {
-  const r = await rowsOf(db as any, sql`
+export async function hasActiveDevice(patientId: number, ex?: Ex | null): Promise<boolean> {
+  const r = await rowsOf(E(ex), sql`
     SELECT 1 FROM patient_portal_devices WHERE patient_id = ${patientId} AND revoked_at IS NULL AND expires_at > ${portalNow()} LIMIT 1`);
   return r.length > 0;
 }

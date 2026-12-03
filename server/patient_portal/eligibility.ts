@@ -40,6 +40,16 @@ export async function isPortalEligibleTx(ex: Ex | null | undefined, patientId: n
   return r.length > 0;
 }
 
+/** **قفلُ أهليّة البوابة لمريض** (مراجعةُ Codex على #875): «أُخرِج لأنه لم يعد مؤهَّلاً» و«نزّل التطبيق للمريض» بعد الشراء
+ *  يقرأ كلٌّ منهما الأهليّةَ ثمّ يكتب أو يقرّر بها — وبلا تسلسلٍ يقرأ الطلبُ ما قبل الشراء، ويرى فحصُ الشراء الجهازَ نشطاً فيسكت، ثمّ يُخرَج
+ *  الجهاز: مريضٌ اشترى بلا جهازٍ ولا تنبيه. فكلاهما تحت هذا القفل في معاملةٍ واحدة، وكلُّ جملةٍ بعده ترى ما التُزم قبله. */
+export async function withPortalEligibilityLock<T>(patientId: number, fn: (tx: Ex) => Promise<T>): Promise<T> {
+  return (db as any).transaction(async (tx: Ex) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('portal_eligibility'), ${patientId})`);
+    return fn(tx);
+  });
+}
+
 export interface FamilyMember { id: number; name: string; patientCode: string | null; relation: string | null; self: boolean }
 
 /** العائلةُ على الهاتف نفسِه — المؤهَّلون وحدهم، وصاحبُ الملفّ أوّلاً (إن كان مؤهَّلاً) ثمّ بالاسم. */
