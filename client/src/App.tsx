@@ -83,6 +83,7 @@ const PhysioOutcomes = lazy(() => import("@/pages/PhysioOutcomes"));
 const PhysioApprovals = lazy(() => import("@/pages/PhysioApprovals"));
 //  «تكلفة Bionic AI» (§4.he) — للمسؤول وحده.
 const PhysioAiCost = lazy(() => import("@/pages/PhysioAiCost"));
+const PatientBroadcasts = lazy(() => import("@/pages/PatientBroadcasts"));
 const PhysioProtocolDetail = lazy(() => import("@/pages/PhysioProtocols").then((m) => ({ default: m.PhysioProtocolDetail })));
 
 function DashboardRoute() {
@@ -444,6 +445,7 @@ function Router() {
             <Route path="/physio/outcomes" component={PhysioOutcomes} />
             <Route path="/physio/approvals" component={PhysioApprovals} />
             <Route path="/physio/ai-cost" component={PhysioAiCost} />
+            <Route path="/patient-broadcasts" component={PatientBroadcasts} />
             <Route path="/surveys" component={Surveys} />
             <Route path="/session-tracking/entry" component={SessionEntry} />
             <Route path="/session-tracking/targets" component={SessionTargets} />

@@ -221,6 +221,7 @@
     "test:patient-visible-fields": "tsx client/src/components/patient/patient_visible_fields.test.ts",
     "test:patient-card": "tsx server/patient_card.test.ts",
     "test:patient-portal": "tsx server/patient_portal.test.ts",
+    "test:patient-broadcast": "tsx server/patient_broadcast.test.ts",
     "test:portal-html": "tsx server/portal_html.test.ts",
     "test:appointment-series": "tsx server/appointment_series.test.ts",
     "test:branch-closure": "tsx server/branch_closure.test.ts",

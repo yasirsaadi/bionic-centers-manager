@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { SeasonalLogo, SeasonalSnow } from "@/components/SeasonalDecor";
 import { branchDisplayRank } from "@shared/branch_order";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -260,8 +261,9 @@ export function BranchGate({ children }: BranchGateProps) {
   const inputPadding = isRtl ? "pr-10" : "pl-10";
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 px-4" dir={dir}>
-      <Card className="p-6 sm:p-8 w-full max-w-md rounded-2xl shadow-xl border-0 mx-auto">
+    <div className="relative flex items-center justify-center min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 px-4" dir={dir}>
+      <SeasonalSnow />
+      <Card className="relative z-10 p-6 sm:p-8 w-full max-w-md rounded-2xl shadow-xl border-0 mx-auto">
         <div className="flex justify-end mb-2">
           <Button
             variant="ghost"
@@ -274,7 +276,7 @@ export function BranchGate({ children }: BranchGateProps) {
           </Button>
         </div>
         <div className="text-center mb-8">
-          <img src={logoImage} alt="Bionic Logo" className="w-28 h-28 sm:w-32 sm:h-32 object-contain mx-auto mb-4" />
+          <div className="mb-4"><SeasonalLogo><img src={logoImage} alt="Bionic Logo" className="w-28 h-28 sm:w-32 sm:h-32 object-contain mx-auto" /></SeasonalLogo></div>
           <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-800 text-center">{t.login.title}</h1>
           <p className="text-muted-foreground mt-2">{t.login.subtitle}</p>
         </div>

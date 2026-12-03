@@ -1,6 +1,7 @@
 // **دخولُ المريض** (قرارُ المالك ٢٠٢٦-١٢-٠٣، البندان ٣ و٥): الاسمُ الكامل ورقمُ الهاتف المسجّل والكودُ ذو الأرقام الخمسة — بلا اختيار فرع.
 // والخطأُ رسالةٌ واحدة لا تقول أيَّ خانةٍ أخطأت، ومعها عددُ المحاولات الباقية؛ والإيقافُ بعد عشر محاولاتٍ ربعَ ساعة.
 // وتحت الكود: «ليس لديك كود؟ اتّصل بفرعك المعنيّ…» وأرقامُ الفروع كما في بطاقة المريض (`CENTER_CONTACTS` — بلا كركوك).
+import { SeasonalLogo, SeasonalSnow } from "@/components/SeasonalDecor";
 import { useRef, useState } from "react";
 import { Loader2, Phone, ChevronDown, ChevronUp, LockKeyhole } from "lucide-react";
 import logoImage from "@/assets/logo.png";
@@ -107,11 +108,12 @@ export function PortalLogin({ onLoggedIn }: { onLoggedIn: () => void }) {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-gradient-to-b from-teal-700 via-teal-600 to-teal-50 px-4 pt-[calc(env(safe-area-inset-top)+1.5rem)] pb-[calc(env(safe-area-inset-bottom)+1.5rem)]" dir="rtl">
-      <div className="mx-auto w-full max-w-md">
+    <div className="relative min-h-[100dvh] bg-gradient-to-b from-teal-700 via-teal-600 to-teal-50 px-4 pt-[calc(env(safe-area-inset-top)+1.5rem)] pb-[calc(env(safe-area-inset-bottom)+1.5rem)]" dir="rtl">
+      <SeasonalSnow />
+      <div className="relative z-10 mx-auto w-full max-w-md">
         <div className="flex flex-col items-center text-center text-white">
           <div className="w-20 h-20 rounded-3xl bg-white grid place-items-center shadow-xl">
-            <img src={logoImage} alt="شعار المركز" className="w-16 h-16 object-contain" />
+            <SeasonalLogo><img src={logoImage} alt="شعار المركز" className="w-16 h-16 object-contain" /></SeasonalLogo>
           </div>
           <h1 className="mt-4 text-2xl font-extrabold">صفحة المريض</h1>
           <p className="mt-1 text-sm text-teal-50">مجموعة مراكز د. ياسر الساعدي</p>

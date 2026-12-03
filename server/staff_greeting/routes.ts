@@ -24,6 +24,12 @@ import {
 import { rolesOf } from "@shared/user_roles";
 import { loadDayStats } from "./yesterday";
 import { WEATHER_FX_SETTING_KEY, weatherFxEnabled } from "@shared/weather_greeting_fx";
+import { SEASONAL_MODES, SEASONAL_SETTING_KEY, seasonalModeOf, seasonalThemeFor, type SeasonalMode } from "@shared/seasonal_decor";
+
+/** **زينةُ المواسم** (§4.il) — مفتاحُ المسؤول: تلقائياً (الافتراض) · دائماً · مطفأة. */
+export async function loadSeasonalMode(): Promise<SeasonalMode> {
+  return seasonalModeOf(await storage.getSystemSetting(SEASONAL_SETTING_KEY));
+}
 
 /** العباراتُ المحفوظة — وما لم تُحفَظ فالأولى بيوم اليوم. */
 export async function loadGreetingConfig(): Promise<GreetingConfig> {
@@ -145,7 +151,7 @@ export function registerStaffGreetingRoutes(app: Express, isAuthenticated: any) 
     if (!adminOnly(req, res)) return;
     try {
       const c = await loadGreetingConfig();
-      res.json({ ...c, weatherFx: await loadWeatherFxEnabled() });
+      res.json({ ...c, weatherFx: await loadWeatherFxEnabled(), seasonalMode: await loadSeasonalMode() });
     } catch (e) { console.error("[greeting]", e); res.status(500).json({ error: "تعذّر التحميل" }); }
   });
 
@@ -160,7 +166,7 @@ export function registerStaffGreetingRoutes(app: Express, isAuthenticated: any) 
       const after = await mergeGreetingConfig({ phrases, updatedAt: new Date().toISOString(), updatedByName: s.displayName ?? null });
       await audit(req, s, "update", { phrases: before.phrases }, { phrases });
       //  `weatherFx` في كلّ جوابٍ للبطاقة (مراجعةُ Codex) — وإلّا قرأت الواجهةُ غيابَه «مفعّلاً» فأظهرت المفتاحَ معكوساً.
-      res.json({ ...after, weatherFx: await loadWeatherFxEnabled() });
+      res.json({ ...after, weatherFx: await loadWeatherFxEnabled(), seasonalMode: await loadSeasonalMode() });
     } catch (e) { console.error("[greeting]", e); res.status(500).json({ error: "تعذّر الحفظ" }); }
   });
 
@@ -174,7 +180,27 @@ export function registerStaffGreetingRoutes(app: Express, isAuthenticated: any) 
       const before = await loadGreetingConfig();
       const after = await mergeGreetingConfig({ note: parsed.note });
       if ((before.note ?? null) !== (after.note ?? null)) await audit(req, s, "update", { note: before.note ?? null }, { note: after.note ?? null });
-      res.json({ ...after, weatherFx: await loadWeatherFxEnabled() });
+      res.json({ ...after, weatherFx: await loadWeatherFxEnabled(), seasonalMode: await loadSeasonalMode() });
+    } catch (e) { console.error("[greeting]", e); res.status(500).json({ error: "تعذّر الحفظ" }); }
+  });
+
+  //  **زينةُ المواسم** (§4.il): بلا جلسة — صفحةُ دخول الموظّف ودخولُ المريض وصفحتُه تقرؤها؛ لا بياناتَ فيها، والموسمُ بيوم بغداد.
+  app.get("/api/portal/seasonal", async (_req: any, res) => {
+    try {
+      res.set("Cache-Control", "public, max-age=600");
+      res.json({ theme: seasonalThemeFor(await loadSeasonalMode(), baghdadTodayYmd()) });
+    } catch { res.json({ theme: null }); }
+  });
+  app.put("/api/admin/seasonal-decor", isAuthenticated, async (req: any, res) => {
+    const s = adminOnly(req, res);
+    if (!s) return;
+    const mode = req.body?.mode;
+    if (!(SEASONAL_MODES as readonly unknown[]).includes(mode)) return res.status(400).json({ error: "اختر: تلقائياً أو دائماً أو مطفأة" });
+    try {
+      const before = await loadSeasonalMode();
+      await storage.setSystemSetting(SEASONAL_SETTING_KEY, mode);
+      if (before !== mode) await audit(req, s, "update", { seasonalMode: before }, { seasonalMode: mode });
+      res.json({ seasonalMode: mode });
     } catch (e) { console.error("[greeting]", e); res.status(500).json({ error: "تعذّر الحفظ" }); }
   });
 

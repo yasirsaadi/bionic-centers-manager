@@ -200,7 +200,7 @@ export function PatientSearchPicker({
           ) : rows.length === 0 ? (
             <div className="px-3 py-4 text-sm text-center text-muted-foreground">
               {waiting ? "جارٍ البحث…" : typed
-                ? <>لا نتائج لـ «{query.trim()}». جرّب جزءاً من الاسم أو آخر ٤ أرقام من الهاتف.</>
+                ? <>لا نتائج لـ «{query.trim()}». جرّب جزءاً من الاسم أو آخر 4 أرقام من الهاتف.</>
                 : "اكتب حرفاً من الاسم أو رقم الهاتف أو رمز الملف."}
             </div>
           ) : (
