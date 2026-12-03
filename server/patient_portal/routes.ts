@@ -1,0 +1,517 @@
+// **بوابةُ المريض — المسارات** (قراراتُ المالك ٢٠٢٦-١٢-٠٣).
+//
+// ── للمريض (بلا جلسة موظّف — ملفُّ `bc_portal` وحده، `auth.ts`) ──
+//   POST /api/portal/login                {name, phone, code} — الاسمُ الكامل ورقمُ الهاتف المسجّل والكودُ ذو الأرقام الخمسة
+//   GET  /api/portal/me?patientId=        العائلةُ على الرقم نفسِه والملفُّ المختار (البطاقة · الجلسات · المواعيد · التمارين)
+//   GET  /api/portal/inbox · POST /api/portal/inbox/read-all · POST /api/portal/inbox/:id/read
+//   GET  /api/portal/push/public-key · POST /api/portal/push/subscribe · POST /api/portal/push/unsubscribe
+//   POST /api/portal/logout
+// ── للموظّف ──
+//   GET  /api/patients/:patientId/portal                         الأهليةُ والكودُ والأجهزة (حارسُ بطاقة المريض — `resolvePatient`)
+//   POST /api/patients/:patientId/portal/code                    كودٌ جديد
+//   POST /api/patients/:patientId/portal/devices/:deviceId/revoke «إخراج» جهاز
+//   GET/POST /api/patients/:patientId/appointments · PATCH /api/appointments/:id · POST /api/appointments/:id/status
+//   GET  /api/appointments?branchId=&date=                        مواعيدُ فرعٍ في يومٍ (يومُ بغداد)
+import type { Express, Request, Response } from "express";
+import { sql } from "drizzle-orm";
+import { db } from "../db";
+import { storage } from "../storage";
+import { logAudit } from "../accounting/ledger";
+import { resolvePatient } from "../patient_contacts/routes";
+import { scopeReachesPatient } from "../patients/branch_access";
+import { closedBranchIds, BRANCH_CLOSED_MESSAGE } from "../branches/closure";
+import { publicBaseUrl } from "../patient_telegram/config";
+import { getVapidKeys } from "../web_push/push";
+import { normalizePhone } from "@shared/phone";
+import { digitsOnly } from "@shared/patient_search";
+import { hasRole } from "@shared/user_roles";
+import { parsePushSubscription } from "@shared/web_push";
+import { baghdadTodayYmd } from "@shared/visit_date";
+import {
+  APPOINTMENT_KIND_NOTE_MAX, APPOINTMENT_PATIENT_NOTE_MAX, APPOINTMENT_REASON_MAX, APPOINTMENT_STATUS_LABELS,
+  PORTAL_LOGIN_FAILED_MESSAGE, PORTAL_LOGIN_LOCKED_MESSAGE, PORTAL_PATH,
+  appointmentKindText, baghdadMoment, baghdadParts, isAppointmentDepartment, isAppointmentKind, isAppointmentStatus,
+  normalizePortalCode, portalNameKey, APPOINTMENT_DEPARTMENT_LABELS,
+} from "@shared/patient_portal";
+import { familyOfTx, isPortalEligibleTx, loginCandidatesTx } from "./eligibility";
+import { clearPortalCookie, portalOf, requirePortalDevice, setPortalCookie } from "./auth";
+import {
+  createDeviceTx, deviceLabelFromUa, ensurePortalCodeTx, ipAttemptKey, listActiveDevices, lockedForSec, phoneAttemptKey,
+  portalNow, recordFailure, resetAttemptsTx, revokeDeviceTx, rotatePortalCodeTx,
+} from "./store";
+import { portalSelectedView, unreadCount } from "./view";
+import { appointmentNoticeTx, firePortalPush, type PendingPush } from "./notify";
+
+const rowsOf = async <T = any>(ex: { execute: (q: any) => Promise<any> }, q: any): Promise<T[]> => ((await ex.execute(q)).rows ?? []) as T[];
+const sessionOf = (req: Request): any => (req.session as any)?.branchSession ?? null;
+const CANONICAL_ID = /^[1-9][0-9]{0,9}$/;
+const idParam = (raw: unknown): number | null => (typeof raw === "string" && CANONICAL_ID.test(raw) ? Number(raw) : null);
+const textOrNull = (v: unknown, max: number): string | null | undefined => {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== "string") return undefined;
+  const t = v.trim();
+  if (!t) return null;
+  return t.length > max ? undefined : t;
+};
+export const portalUrl = (): string => `${publicBaseUrl() ?? ""}${PORTAL_PATH}`;
+
+// ══ حارسُ المواعيد ═══════════════════════════════════════════════════════════════════════════════════════════
+/** **مَن يحدّد المواعيد** (البند ٩): الاستقبالُ ومديرُ الفرع والمسؤول — لا المعالجُ ولا الطبيبُ ولا الخبير. */
+export function mayManageAppointments(s: any): boolean {
+  if (!s) return false;
+  if (s.isAdmin) return true;
+  return hasRole(s, "branch_manager") || hasRole(s, "reception");
+}
+const branchesOf = (s: any): number[] =>
+  Array.isArray(s?.accessibleBranches) && s.accessibleBranches.length ? s.accessibleBranches.map(Number) : (s?.branchId ? [Number(s.branchId)] : []);
+/** فرعُ الموعد من فروع الموظّف (والمسؤولُ كلُّها) وغيرُ مغلق. يُرجع رسالةَ المنع أو `null`. */
+async function branchProblem(s: any, branchId: number): Promise<{ status: number; message: string } | null> {
+  const [b] = await rowsOf(db as any, sql`SELECT id FROM branches WHERE id = ${branchId}`);
+  if (!b) return { status: 400, message: "الفرع غير موجود" };
+  if (!s.isAdmin && !branchesOf(s).includes(branchId)) return { status: 403, message: "غير مصرح لك بهذا الفرع" };
+  if ((await closedBranchIds()).has(branchId)) return { status: 409, message: BRANCH_CLOSED_MESSAGE };
+  return null;
+}
+/** الدورُ أوّلاً، ثمّ المريضُ (غيرُ محذوف)، ثمّ نطاقُ الفرع النشط — كباقي أبواب الملفّ. */
+async function appointmentPatient(req: Request, res: Response, patientId: number | null): Promise<{ id: number; branchId: number } | null> {
+  const s = sessionOf(req);
+  if (!mayManageAppointments(s)) { res.status(403).json({ message: "تحديد المواعيد للاستقبال ومدير الفرع" }); return null; }
+  if (patientId == null) { res.status(400).json({ message: "معرّف مريض غير صالح" }); return null; }
+  const p: any = await storage.getPatient(patientId);
+  if (!p || p.deletedAt) { res.status(404).json({ message: "المريض غير موجود" }); return null; }
+  const scope = s.isAdmin ? null : (s.branchId ? [Number(s.branchId)] : []);
+  if (!(await scopeReachesPatient(scope, { id: p.id, branchId: p.branchId }))) { res.status(403).json({ message: "غير مصرح لك بهذا الفرع" }); return null; }
+  return { id: p.id, branchId: p.branchId };
+}
+
+interface AppointmentInput { branchId: number; scheduledAt: Date; kind: string; kindNote: string | null; patientNote: string | null }
+function parseWhen(body: any, cur: any | null): Date | null {
+  if (body?.date !== undefined || body?.time !== undefined) {
+    //  في التعديل: الناقصُ منهما من الموعد الحاليّ (تغييرُ الساعة وحدها).
+    const was = cur ? baghdadParts(new Date(cur.scheduled_at)) : null;
+    return baghdadMoment(body?.date ?? was?.ymd, body?.time ?? was?.hhmm);
+  }
+  if (typeof body?.scheduledAt === "string") { const d = new Date(body.scheduledAt); return Number.isNaN(d.getTime()) ? null : d; }
+  return null;
+}
+
+const staffAppointmentSelect = sql`
+  SELECT a.*, b.name AS branch_name, p.name AS patient_name, p.patient_code, p.phone AS patient_phone,
+         cu.display_name AS created_by_name, uu.display_name AS updated_by_name
+    FROM patient_appointments a
+    JOIN patients p ON p.id = a.patient_id
+    LEFT JOIN branches b ON b.id = a.branch_id
+    LEFT JOIN system_users cu ON cu.id = a.created_by
+    LEFT JOIN system_users uu ON uu.id = a.updated_by`;
+function staffAppointmentOf(r: any) {
+  const at = new Date(r.scheduled_at);
+  const p = baghdadParts(at);
+  const dep = String(r.department);
+  const st = String(r.status);
+  return {
+    id: Number(r.id), patientId: Number(r.patient_id), patientName: r.patient_name, patientCode: r.patient_code ?? null, patientPhone: r.patient_phone ?? null,
+    caseId: r.case_id == null ? null : Number(r.case_id), branchId: Number(r.branch_id), branchName: r.branch_name ?? null,
+    department: dep, departmentLabel: isAppointmentDepartment(dep) ? APPOINTMENT_DEPARTMENT_LABELS[dep] : dep,
+    kind: String(r.kind), kindNote: r.kind_note ?? null, title: appointmentKindText(String(r.kind), r.kind_note ?? null),
+    scheduledAt: at.toISOString(), day: p.ymd, time: p.hhmm, time12: p.time12, weekday: p.weekday,
+    patientNote: r.patient_note ?? null, status: st, statusLabel: isAppointmentStatus(st) ? APPOINTMENT_STATUS_LABELS[st] : st,
+    statusReason: r.status_reason ?? null, createdByName: r.created_by_name ?? null, createdAt: new Date(r.created_at).toISOString(),
+    updatedByName: r.updated_by_name ?? null,
+  };
+}
+
+const auditBase = (req: Request) => {
+  const s = sessionOf(req);
+  return { userId: s?.userId ?? null, userName: s?.displayName ?? null, ipAddress: req.ip ?? null, userAgent: req.get?.("user-agent") ?? null };
+};
+
+export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) {
+  // ══════════════════════════════════════ للمريض ══════════════════════════════════════
+  app.post("/api/portal/login", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const now = portalNow();
+      const body = req.body ?? {};
+      const phone = normalizePhone(typeof body.phone === "string" ? body.phone : "");
+      const e164 = phone.ok ? phone.e164 : null;
+      const phoneKey = phoneAttemptKey(e164 ?? `raw:${digitsOnly(String(body.phone ?? "")).slice(0, 20)}`);
+      const ipKey = ipAttemptKey(String(req.ip ?? "unknown"));
+      const wait = await lockedForSec([phoneKey, ipKey], now);
+      if (wait > 0) return res.status(429).json({ error: "portal_login_locked", message: PORTAL_LOGIN_LOCKED_MESSAGE, retryAfterSec: wait });
+
+      const code = normalizePortalCode(body.code);
+      const nameKey = portalNameKey(typeof body.name === "string" ? body.name : "");
+      let done: { token: string; patientId: number } | null = null;
+      if (e164 && code && nameKey) {
+        const matches = (await loginCandidatesTx(null, e164)).filter((c) => portalNameKey(c.name) === nameKey);
+        for (const m of matches) {
+          done = await db.transaction(async (tx) => {
+            //  الكودُ يُقرأ مقفولاً: دخولان بالكود نفسِه في اللحظة نفسِها — الأوّلُ وحده ينجح (الكودُ لمرّةٍ واحدة).
+            await ensurePortalCodeTx(tx as any, m.id);
+            const [acc] = await rowsOf<{ code: string }>(tx as any, sql`SELECT code FROM patient_portal_access WHERE patient_id = ${m.id} FOR UPDATE`);
+            if (!acc || acc.code !== code) return null;
+            if (!(await isPortalEligibleTx(tx as any, m.id))) return null;
+            await rotatePortalCodeTx(tx as any, m.id, null);
+            const label = deviceLabelFromUa(req.get("user-agent"));
+            const dev = await createDeviceTx(tx as any, m.id, label);
+            await resetAttemptsTx(tx as any, phoneKey);
+            await logAudit({
+              tx, entityType: "patient", entityId: m.id, action: "portal_login", userId: null, userName: null,
+              newValues: { deviceId: dev.id, label }, ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
+            });
+            return { token: dev.token, patientId: m.id };
+          });
+          if (done) break;
+        }
+      }
+      if (done) {
+        setPortalCookie(res, done.token);
+        return res.json({ ok: true, patientId: done.patientId });
+      }
+      //  **رسالةٌ واحدة** لا تقول أيَّ حقلٍ أخطأ — والمحاولاتُ الباقيةُ على هذا الرقم.
+      const ph = await recordFailure(phoneKey, now);
+      const ip = await recordFailure(ipKey, now);
+      const lockedUntil = [ph.lockedUntil, ip.lockedUntil].filter(Boolean).map((d) => (d as Date).getTime());
+      if (lockedUntil.length) {
+        return res.status(429).json({ error: "portal_login_locked", message: PORTAL_LOGIN_LOCKED_MESSAGE,
+          retryAfterSec: Math.ceil((Math.max(...lockedUntil) - now.getTime()) / 1000) });
+      }
+      return res.status(401).json({ error: "portal_login_failed", message: PORTAL_LOGIN_FAILED_MESSAGE, attemptsLeft: ph.left });
+    } catch {
+      console.error("[portal] login failed");
+      return res.status(500).json({ error: "failed", message: "تعذّر الدخول — حاول بعد قليل" });
+    }
+  });
+
+  app.get("/api/portal/me", requirePortalDevice, async (req: Request, res: Response) => {
+    try {
+      const auth = portalOf(req);
+      const family = await familyOfTx(null, auth.patientId);
+      const wanted = req.query.patientId === undefined ? auth.patientId : idParam(String(req.query.patientId));
+      if (wanted == null || !family.some((f) => f.id === wanted)) return res.status(403).json({ error: "forbidden", message: "هذا الملفّ غير متاح" });
+      const selected = await portalSelectedView(wanted);
+      if (!selected) return res.status(403).json({ error: "forbidden", message: "هذا الملفّ غير متاح" });
+      const self = family.find((f) => f.id === auth.patientId)!;
+      const [push] = await rowsOf(db as any, sql`SELECT 1 FROM patient_push_subscriptions WHERE device_id = ${auth.deviceId} LIMIT 1`);
+      return res.json({
+        self: { id: self.id, name: self.name },
+        family: family.map((f) => ({ id: f.id, name: f.name, code: f.patientCode, relation: f.relation })),
+        selectedId: wanted,
+        selected,
+        unread: await unreadCount(family.map((f) => f.id)),
+        push: { subscribed: Boolean(push) },
+      });
+    } catch {
+      console.error("[portal] me failed");
+      return res.status(500).json({ error: "failed", message: "تعذّر تحميل الملفّ" });
+    }
+  });
+
+  const familyIds = async (req: Request) => (await familyOfTx(null, portalOf(req).patientId)).map((f) => f.id);
+
+  app.get("/api/portal/inbox", requirePortalDevice, async (req: Request, res: Response) => {
+    try {
+      const fam = await familyOfTx(null, portalOf(req).patientId);
+      if (!fam.length) return res.json({ items: [], unread: 0 });
+      const ids = fam.map((f) => f.id);
+      const items = await rowsOf(db as any, sql`
+        SELECT id, patient_id, kind, text, appointment_id, created_at, read_at FROM patient_inbox
+         WHERE patient_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})
+         ORDER BY created_at DESC, id DESC LIMIT 100`);
+      const nameOf = new Map(fam.map((f) => [f.id, f.name]));
+      return res.json({
+        items: items.map((r: any) => ({
+          id: Number(r.id), patientId: Number(r.patient_id), patientName: nameOf.get(Number(r.patient_id)) ?? null, kind: r.kind, text: r.text,
+          appointmentId: r.appointment_id == null ? null : Number(r.appointment_id), createdAt: new Date(r.created_at).toISOString(), read: r.read_at != null,
+        })),
+        unread: await unreadCount(ids),
+      });
+    } catch {
+      return res.status(500).json({ error: "failed" });
+    }
+  });
+
+  app.post("/api/portal/inbox/read-all", requirePortalDevice, async (req: Request, res: Response) => {
+    const ids = await familyIds(req);
+    if (ids.length) {
+      await db.execute(sql`UPDATE patient_inbox SET read_at = ${portalNow()}
+        WHERE read_at IS NULL AND patient_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`);
+    }
+    return res.json({ ok: true });
+  });
+
+  app.post("/api/portal/inbox/:id/read", requirePortalDevice, async (req: Request, res: Response) => {
+    const id = idParam(req.params.id);
+    if (id == null) return res.status(400).json({ error: "bad_id" });
+    const ids = await familyIds(req);
+    if (!ids.length) return res.status(404).json({ error: "not_found" });
+    const r = await rowsOf(db as any, sql`UPDATE patient_inbox SET read_at = COALESCE(read_at, ${portalNow()})
+      WHERE id = ${id} AND patient_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)}) RETURNING id`);
+    if (!r.length) return res.status(404).json({ error: "not_found" });
+    return res.json({ ok: true });
+  });
+
+  app.get("/api/portal/push/public-key", requirePortalDevice, async (_req: Request, res: Response) => {
+    try { return res.json({ publicKey: (await getVapidKeys()).publicKey }); } catch { return res.status(503).json({ error: "unavailable" }); }
+  });
+
+  app.post("/api/portal/push/subscribe", requirePortalDevice, async (req: Request, res: Response) => {
+    const s = parsePushSubscription(req.body);
+    if ("error" in s) return res.status(400).json({ error: "bad_subscription", message: s.error });
+    const deviceId = portalOf(req).deviceId;
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`
+        INSERT INTO patient_push_subscriptions (device_id, endpoint, p256dh, auth, created_at)
+        VALUES (${deviceId}, ${s.endpoint}, ${s.keys.p256dh}, ${s.keys.auth}, ${portalNow()})
+        ON CONFLICT (endpoint) DO UPDATE SET device_id = EXCLUDED.device_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, failures = 0`);
+      //  الجهازُ متصفّحٌ واحد: اشتراكٌ واحد له.
+      await tx.execute(sql`DELETE FROM patient_push_subscriptions WHERE device_id = ${deviceId} AND endpoint <> ${s.endpoint}`);
+    });
+    return res.json({ ok: true });
+  });
+
+  app.post("/api/portal/push/unsubscribe", requirePortalDevice, async (req: Request, res: Response) => {
+    const endpoint = typeof req.body?.endpoint === "string" ? req.body.endpoint : null;
+    const deviceId = portalOf(req).deviceId;
+    if (endpoint) await db.execute(sql`DELETE FROM patient_push_subscriptions WHERE device_id = ${deviceId} AND endpoint = ${endpoint}`);
+    else await db.execute(sql`DELETE FROM patient_push_subscriptions WHERE device_id = ${deviceId}`);
+    return res.json({ ok: true });
+  });
+
+  app.post("/api/portal/logout", requirePortalDevice, async (req: Request, res: Response) => {
+    const auth = portalOf(req);
+    await revokeDeviceTx(null, auth.deviceId, null, "logout");
+    clearPortalCookie(res);
+    return res.json({ ok: true });
+  });
+
+  // ══════════════════════════════════════ للموظّف ══════════════════════════════════════
+  app.get("/api/patients/:patientId/portal", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const patient = await resolvePatient(req as any, res);
+      if (!patient) return;
+      const p: any = await storage.getPatient(patient.id);
+      const eligible = !p?.deletedAt && (await isPortalEligibleTx(null, patient.id));
+      const s = sessionOf(req);
+      const code = eligible ? await ensurePortalCodeTx(null, patient.id, s?.userId ?? null) : null;
+      const devices = eligible ? await listActiveDevices(patient.id) : [];
+      return res.json({
+        eligible, code, url: portalUrl(), name: p?.name ?? null, phone: p?.phone ?? null,
+        devices, activeDevices: devices.length,
+      });
+    } catch {
+      console.error("[portal] staff info failed");
+      return res.status(500).json({ message: "تعذّر قراءة بوابة المريض" });
+    }
+  });
+
+  app.post("/api/patients/:patientId/portal/code", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const patient = await resolvePatient(req as any, res);
+      if (!patient) return;
+      if (!(await isPortalEligibleTx(null, patient.id))) return res.status(409).json({ message: "التطبيق يُفعَّل بعد الشراء" });
+      const s = sessionOf(req);
+      const code = await db.transaction(async (tx) => {
+        const c = await rotatePortalCodeTx(tx as any, patient.id, s?.userId ?? null);
+        await logAudit({ tx, entityType: "patient", entityId: patient.id, action: "portal_code_rotated", branchId: patient.branchId, ...auditBase(req) });
+        return c;
+      });
+      return res.json({ code });
+    } catch {
+      return res.status(500).json({ message: "تعذّر إصدار كود جديد" });
+    }
+  });
+
+  app.post("/api/patients/:patientId/portal/devices/:deviceId/revoke", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const patient = await resolvePatient(req as any, res);
+      if (!patient) return;
+      const deviceId = idParam(req.params.deviceId);
+      if (deviceId == null) return res.status(400).json({ message: "معرّف جهاز غير صالح" });
+      const s = sessionOf(req);
+      const ok = await db.transaction(async (tx) => {
+        const [d] = await rowsOf(tx as any, sql`SELECT id FROM patient_portal_devices WHERE id = ${deviceId} AND patient_id = ${patient.id} FOR UPDATE`);
+        if (!d) return null;
+        const changed = await revokeDeviceTx(tx as any, deviceId, s?.userId ?? null, "staff");
+        if (changed) {
+          await logAudit({ tx, entityType: "patient", entityId: patient.id, action: "portal_device_revoked", branchId: patient.branchId,
+            newValues: { deviceId }, ...auditBase(req) });
+        }
+        return changed;
+      });
+      if (ok === null) return res.status(404).json({ message: "الجهاز غير موجود" });
+      return res.json({ ok: true, changed: ok });
+    } catch {
+      return res.status(500).json({ message: "تعذّر إخراج الجهاز" });
+    }
+  });
+
+  // ── المواعيد ──
+  app.get("/api/patients/:patientId/appointments", isAuthenticated, async (req: Request, res: Response) => {
+    const patient = await appointmentPatient(req, res, idParam(req.params.patientId));
+    if (!patient) return;
+    const rs = await rowsOf(db as any, sql`${staffAppointmentSelect} WHERE a.patient_id = ${patient.id} ORDER BY a.scheduled_at DESC, a.id DESC LIMIT 200`);
+    return res.json({ appointments: rs.map(staffAppointmentOf) });
+  });
+
+  app.post("/api/patients/:patientId/appointments", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const patient = await appointmentPatient(req, res, idParam(req.params.patientId));
+      if (!patient) return;
+      const s = sessionOf(req);
+      const body = req.body ?? {};
+      const input = await parseAppointmentBody(body, null, s);
+      if ("error" in input) return res.status(input.status).json({ message: input.error });
+      //  القسمُ من حالة المريض إن ذُكرت، وإلّا المختار، و«عام» افتراضاً.
+      let caseId: number | null = null;
+      let department = "general";
+      if (body.caseId !== undefined && body.caseId !== null) {
+        const cid = Number(body.caseId);
+        const [c] = Number.isInteger(cid) ? await rowsOf(db as any, sql`SELECT id, case_type FROM patient_cases WHERE id = ${cid} AND patient_id = ${patient.id}`) : [];
+        if (!c) return res.status(400).json({ message: "القسم غير موجود لهذا المريض" });
+        caseId = Number(c.id);
+        department = isAppointmentDepartment(c.case_type) ? String(c.case_type) : "general";
+      } else if (body.department !== undefined) {
+        if (!isAppointmentDepartment(body.department)) return res.status(400).json({ message: "القسم غير صالح" });
+        department = body.department;
+      }
+      const v = input.value;
+      const out = await db.transaction(async (tx) => {
+        const [row] = await rowsOf(tx as any, sql`
+          INSERT INTO patient_appointments (patient_id, case_id, branch_id, department, kind, kind_note, scheduled_at, patient_note, status, created_by, created_at)
+          VALUES (${patient.id}, ${caseId}, ${v.branchId}, ${department}, ${v.kind}, ${v.kindNote}, ${v.scheduledAt}, ${v.patientNote}, 'scheduled',
+                  ${s.userId}, ${portalNow()})
+          RETURNING *`);
+        await logAudit({ tx, entityType: "appointment", entityId: Number(row.id), action: "create", branchId: v.branchId,
+          newValues: { patientId: patient.id, caseId, branchId: v.branchId, department, kind: v.kind, kindNote: v.kindNote,
+            scheduledAt: v.scheduledAt.toISOString(), patientNote: v.patientNote }, ...auditBase(req) });
+        const push = await appointmentNoticeTx(tx as any, Number(row.id), "created", String(row.id));
+        return { id: Number(row.id), push };
+      });
+      firePortalPush(out.push);
+      const [r] = await rowsOf(db as any, sql`${staffAppointmentSelect} WHERE a.id = ${out.id}`);
+      return res.status(201).json({ appointment: staffAppointmentOf(r) });
+    } catch {
+      console.error("[portal] appointment create failed");
+      return res.status(500).json({ message: "تعذّر حفظ الموعد" });
+    }
+  });
+
+  app.patch("/api/appointments/:id", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const id = idParam(req.params.id);
+      if (id == null) return res.status(400).json({ message: "معرّف غير صالح" });
+      if (!mayManageAppointments(sessionOf(req))) return res.status(403).json({ message: "تحديد المواعيد للاستقبال ومدير الفرع" });
+      const [cur] = await rowsOf(db as any, sql`SELECT * FROM patient_appointments WHERE id = ${id}`);
+      if (!cur) return res.status(404).json({ message: "الموعد غير موجود" });
+      const patient = await appointmentPatient(req, res, Number(cur.patient_id));
+      if (!patient) return;
+      const s = sessionOf(req);
+      if (!s.isAdmin && !branchesOf(s).includes(Number(cur.branch_id))) return res.status(403).json({ message: "غير مصرح لك بهذا الفرع" });
+      const input = await parseAppointmentBody(req.body ?? {}, cur, s);
+      if ("error" in input) return res.status(input.status).json({ message: input.error });
+      const v = input.value;
+      const out = await db.transaction(async (tx) => {
+        const [locked] = await rowsOf(tx as any, sql`SELECT * FROM patient_appointments WHERE id = ${id} FOR UPDATE`);
+        if (locked.status !== "scheduled") return { error: "لا يُعدَّل إلّا الموعدُ المحدَّد" };
+        const now = portalNow();
+        await tx.execute(sql`
+          UPDATE patient_appointments SET branch_id = ${v.branchId}, kind = ${v.kind}, kind_note = ${v.kindNote}, scheduled_at = ${v.scheduledAt},
+                 patient_note = ${v.patientNote}, updated_by = ${s.userId}, updated_at = ${now},
+                 reminded_day_before_at = CASE WHEN scheduled_at = ${v.scheduledAt} THEN reminded_day_before_at ELSE NULL END,
+                 reminded_same_day_at = CASE WHEN scheduled_at = ${v.scheduledAt} THEN reminded_same_day_at ELSE NULL END
+           WHERE id = ${id}`);
+        const before = { branchId: Number(locked.branch_id), kind: locked.kind, kindNote: locked.kind_note, scheduledAt: new Date(locked.scheduled_at).toISOString(), patientNote: locked.patient_note };
+        const after = { branchId: v.branchId, kind: v.kind, kindNote: v.kindNote, scheduledAt: v.scheduledAt.toISOString(), patientNote: v.patientNote };
+        await logAudit({ tx, entityType: "appointment", entityId: id, action: "update", branchId: v.branchId, oldValues: before, newValues: after, ...auditBase(req) });
+        const changed = before.branchId !== after.branchId || before.scheduledAt !== after.scheduledAt || before.kind !== after.kind || before.kindNote !== after.kindNote;
+        const push: PendingPush | null = changed ? await appointmentNoticeTx(tx as any, id, "rescheduled", now.toISOString()) : null;
+        return { push };
+      });
+      if ("error" in out) return res.status(409).json({ message: out.error });
+      firePortalPush(out.push);
+      const [r] = await rowsOf(db as any, sql`${staffAppointmentSelect} WHERE a.id = ${id}`);
+      return res.json({ appointment: staffAppointmentOf(r) });
+    } catch {
+      console.error("[portal] appointment update failed");
+      return res.status(500).json({ message: "تعذّر تعديل الموعد" });
+    }
+  });
+
+  app.post("/api/appointments/:id/status", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const id = idParam(req.params.id);
+      if (id == null) return res.status(400).json({ message: "معرّف غير صالح" });
+      if (!mayManageAppointments(sessionOf(req))) return res.status(403).json({ message: "تحديد المواعيد للاستقبال ومدير الفرع" });
+      const [cur] = await rowsOf(db as any, sql`SELECT * FROM patient_appointments WHERE id = ${id}`);
+      if (!cur) return res.status(404).json({ message: "الموعد غير موجود" });
+      const patient = await appointmentPatient(req, res, Number(cur.patient_id));
+      if (!patient) return;
+      const s = sessionOf(req);
+      if (!s.isAdmin && !branchesOf(s).includes(Number(cur.branch_id))) return res.status(403).json({ message: "غير مصرح لك بهذا الفرع" });
+      const status = req.body?.status;
+      if (!isAppointmentStatus(status) || status === "scheduled") return res.status(400).json({ message: "الحالة غير صالحة" });
+      const reason = textOrNull(req.body?.reason, APPOINTMENT_REASON_MAX);
+      if (reason === undefined) return res.status(400).json({ message: `السبب نصٌّ حتى ${APPOINTMENT_REASON_MAX} حرف` });
+      if (status === "cancelled" && !reason) return res.status(400).json({ message: "اكتب سبب الإلغاء" });
+      const out = await db.transaction(async (tx) => {
+        const [locked] = await rowsOf(tx as any, sql`SELECT * FROM patient_appointments WHERE id = ${id} FOR UPDATE`);
+        //  الملغى نهائيّ، والحضورُ وعدمُه يُصحَّح أحدُهما بالآخر.
+        if (locked.status === "cancelled") return { error: "الموعد ملغى" };
+        if (locked.status !== "scheduled" && status === "cancelled") return { error: "لا يُلغى موعدٌ سُجّل حضوره أو غيابه" };
+        if (locked.status === status) return { push: null };
+        const now = portalNow();
+        await tx.execute(sql`UPDATE patient_appointments SET status = ${status}, status_reason = ${reason}, updated_by = ${s.userId}, updated_at = ${now} WHERE id = ${id}`);
+        await logAudit({ tx, entityType: "appointment", entityId: id, action: "status", branchId: Number(locked.branch_id),
+          oldValues: { status: locked.status }, newValues: { status, reason }, ...auditBase(req) });
+        const push = status === "cancelled" ? await appointmentNoticeTx(tx as any, id, "cancelled", now.toISOString()) : null;
+        return { push };
+      });
+      if ("error" in out) return res.status(409).json({ message: out.error });
+      firePortalPush(out.push);
+      const [r] = await rowsOf(db as any, sql`${staffAppointmentSelect} WHERE a.id = ${id}`);
+      return res.json({ appointment: staffAppointmentOf(r) });
+    } catch {
+      console.error("[portal] appointment status failed");
+      return res.status(500).json({ message: "تعذّر حفظ حالة الموعد" });
+    }
+  });
+
+  app.get("/api/appointments", isAuthenticated, async (req: Request, res: Response) => {
+    const s = sessionOf(req);
+    if (!mayManageAppointments(s)) return res.status(403).json({ message: "المواعيد للاستقبال ومدير الفرع" });
+    const branchId = req.query.branchId === undefined ? Number(s.branchId) : idParam(String(req.query.branchId));
+    if (!branchId) return res.status(400).json({ message: "اختر الفرع" });
+    if (!s.isAdmin && !branchesOf(s).includes(branchId)) return res.status(403).json({ message: "غير مصرح لك بهذا الفرع" });
+    const day = req.query.date === undefined ? baghdadTodayYmd(portalNow()) : String(req.query.date);
+    const from = baghdadMoment(day, "00:00");
+    if (!from) return res.status(400).json({ message: "التاريخ غير صالح" });
+    const to = new Date(from.getTime() + 24 * 3600_000);
+    const rs = await rowsOf(db as any, sql`${staffAppointmentSelect}
+      WHERE a.branch_id = ${branchId} AND a.scheduled_at >= ${from} AND a.scheduled_at < ${to} AND p.deleted_at IS NULL
+      ORDER BY a.scheduled_at, a.id`);
+    return res.json({ branchId, date: day, appointments: rs.map(staffAppointmentOf) });
+  });
+}
+
+/** يقرأ حقولَ الموعد — الناقصُ يأخذ قيمتَه الحالية في التعديل. */
+async function parseAppointmentBody(body: any, cur: any | null, s: any): Promise<{ value: AppointmentInput } | { error: string; status: number }> {
+  const branchId = body.branchId !== undefined ? Number(body.branchId) : cur ? Number(cur.branch_id) : Number(s?.branchId);
+  if (!Number.isInteger(branchId) || branchId <= 0) return { error: "اختر الفرع", status: 400 };
+  const bp = await branchProblem(s, branchId);
+  if (bp) return { error: bp.message, status: bp.status };
+  const kind = body.kind !== undefined ? body.kind : cur?.kind;
+  if (!isAppointmentKind(kind)) return { error: "نوع الموعد غير صالح", status: 400 };
+  const kindNote0 = body.kindNote !== undefined ? textOrNull(body.kindNote, APPOINTMENT_KIND_NOTE_MAX) : (cur?.kind_note ?? null);
+  if (kindNote0 === undefined) return { error: `وصف «أخرى» حتى ${APPOINTMENT_KIND_NOTE_MAX} حرف`, status: 400 };
+  const kindNote = kind === "other" ? kindNote0 : null;
+  if (kind === "other" && !kindNote) return { error: "اكتب نوع الموعد في «أخرى»", status: 400 };
+  const patientNote = body.patientNote !== undefined ? textOrNull(body.patientNote, APPOINTMENT_PATIENT_NOTE_MAX) : (cur?.patient_note ?? null);
+  if (patientNote === undefined) return { error: `ملاحظة المريض حتى ${APPOINTMENT_PATIENT_NOTE_MAX} حرف`, status: 400 };
+  const whenGiven = body.date !== undefined || body.time !== undefined || body.scheduledAt !== undefined;
+  const scheduledAt = whenGiven ? parseWhen(body, cur) : cur ? new Date(cur.scheduled_at) : null;
+  if (!scheduledAt) return { error: "التاريخ أو الوقت غير صالح", status: 400 };
+  if ((whenGiven || !cur) && scheduledAt.getTime() <= portalNow().getTime()) return { error: "الموعد في وقتٍ مضى", status: 400 };
+  return { value: { branchId, scheduledAt, kind, kindNote, patientNote } };
+}
+

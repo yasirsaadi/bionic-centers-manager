@@ -32,7 +32,8 @@ window.addEventListener("vite:preloadError", (event) => {
 // so a wrong-password 401 doesn't trigger a redirect loop.
 {
   installPressTracker();
-  const AUTH_EXEMPT = ["/api/verify-branch", "/api/auth/switch-branch", "/api/auth/user", "/api/logout"];
+  //  و`/api/portal/` — كودٌ خاطئ أو انتهاءُ دخول المريض في البوابة لا يُخرج موظّفاً على الجهاز نفسِه.
+  const AUTH_EXEMPT = ["/api/verify-branch", "/api/auth/switch-branch", "/api/auth/user", "/api/logout", "/api/portal/"];
   const originalFetch = window.fetch.bind(window);
   let loggingOut = false;
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {

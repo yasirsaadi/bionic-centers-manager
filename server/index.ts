@@ -12,6 +12,7 @@ import { db } from "./db";
 import { redactForLog } from "./log_redaction";
 import { startNotificationDispatcher } from "./patient_notifications/dispatcher";
 import { startInstallmentReminders } from "./installments/reminders";
+import { startAppointmentReminders } from "./patient_portal/notify";
 import { startHospitalRatioReconcile } from "./hospital_ratio/scheduler";
 import { startLiveIncomePush } from "./live_income/push";
 import { installJsonParsers } from "./json_body";
@@ -168,6 +169,8 @@ app.use((req, res, next) => {
       startNotificationDispatcher();
       //  تذكيرُ الأقساط (§4.ea) — دورةٌ كلَّ دقيقة، بالساعة التي اختارها الموظّف لكلّ خطّة.
       startInstallmentReminders();
+      //  تذكيرُ مواعيد المرضى في البوابة — قبل الموعد بيومٍ (٧ مساءً) وفي يومه (٨ صباحاً) بتوقيت بغداد.
+      startAppointmentReminders();
       //  نسبةُ مستشفى العين تُعزل وحدها (§4.fz): بعد كلّ كتابة، وكلَّ ليلة، وعند الإقلاع.
       startHospitalRatioReconcile();
       startLiveIncomePush();

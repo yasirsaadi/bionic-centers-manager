@@ -2,6 +2,7 @@ import { BALANCE_ONLY_COST_SOURCE } from "@shared/cost_ledger";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import { db } from "./db";
 import { notePaymentAmount } from "./payments/big_payment_notice";
+import { notePortalInvite } from "./patient_portal/invite_notice";
 import { notifyOrderAssigned, notifyPaymentReceived, notifyPaymentCorrectionDecided } from "./staff_telegram/notify";
 import { correctionChangeLines } from "@shared/payment_correction_access";
 import { recordAttendanceVisitTx } from "./visits/attendance";
@@ -36,7 +37,7 @@ import {
   type SurveyQuestion, type InsertSurveyQuestion,
   type SurveyResponse, type InsertSurveyResponse,
   type SurveyAnswer, type InsertSurveyAnswer,
-  medicalExams, medicalExamAddenda, medicalExamRevisions, medicalExamCancellations, physioExamRedFlagReviews, physioAgentJobs, physioExamDrafts, physioAiAccessRequests, physioPlanVersions,
+  medicalExams, medicalExamAddenda, medicalExamRevisions, medicalExamCancellations, physioExamRedFlagReviews, physioAgentJobs, physioExamDrafts, physioAiAccessRequests, physioPlanVersions, patientAppointments, patientInbox,
   costEntries, patientEvents, patientContacts, patientLinkTokens,
   patientNotificationDeliveries,
   pendingServiceCharges, pendingServiceChargeEvents, patientCodeAliases,
@@ -446,6 +447,8 @@ export async function startReadyPartSaleTx(tx: any, params: {
   const [existing] = await tx.select().from(patients).where(eq(patients.id, params.patientId));
   if (!existing) throw new Error("المريض غير موجود");
   if (existing.deletedAt) throw new Error(PATIENT_IN_TRASH_ERROR);
+  //  بيعٌ ⟵ «نزّل التطبيق للمريض» عند الردّ الناجح إن كان مؤهَّلاً بلا جهاز (بوابةُ المريض).
+  notePortalInvite(existing.id);
 
   const locked = await lockCaseAndReadExactEpisode(tx, {
     patientId: params.patientId, serviceType: "prosthetic", episodeId: params.deviceEpisodeId,
@@ -544,6 +547,8 @@ export async function startDeviceSaleOperationallyTx(tx: any, params: {
   if (!existing) throw new Error("المريض غير موجود");
   //  **ولا عملَ على ملفٍّ في السلّة** (ترحيل ٠٦٨) — بابُه الاستعادة.
   if (existing.deletedAt) throw new Error(PATIENT_IN_TRASH_ERROR);
+  //  بيعٌ ⟵ «نزّل التطبيق للمريض» عند الردّ الناجح إن كان مؤهَّلاً بلا جهاز (بوابةُ المريض).
+  notePortalInvite(existing.id);
 
   // ══ الوضع يُحسم **داخل** المعاملة، خلف قفل الخيط ═══════════════════
   // قراءة النقطة ترشيحٌ لا قرار: بينها وبين هنا قد تُفتح حلقة. ولو
@@ -2731,6 +2736,17 @@ export class DatabaseStorage implements IStorage {
    * لم يقع، ولا نصفَ هدمٍ صامت.
    */
   async deletePatientTx(tx: any, id: number): Promise<void> {
+      // ══ بوابةُ المريض (ترحيل ٢٢٤) — **أوّلاً**، بالقاعدة الملزمة ══════════
+      // الموعدُ يشير إلى المريض وقسمه والفرع، والاشتراكُ إلى الجهاز — فالاشتراكاتُ ثمّ الأجهزةُ ثمّ الكودُ والصندوقُ والمواعيد.
+      // (ومحاولاتُ الدخول بمفتاح الرقم لا بالمريض: لا شيءَ يُحذف منها.)
+      await tx.execute(sql`
+        DELETE FROM patient_push_subscriptions
+         WHERE device_id IN (SELECT id FROM patient_portal_devices WHERE patient_id = ${id})
+      `);
+      await tx.execute(sql`DELETE FROM patient_portal_devices WHERE patient_id = ${id}`);
+      await tx.execute(sql`DELETE FROM patient_portal_access WHERE patient_id = ${id}`);
+      await tx.execute(sql`DELETE FROM patient_inbox WHERE patient_id = ${id}`);
+      await tx.execute(sql`DELETE FROM patient_appointments WHERE patient_id = ${id}`);
       // ══ متابعةُ ما بعد المعاينة (ترحيل ٠٥٣) — **أوّلاً** ═══════════════
       // الجداول الثلاثة تشير إلى `patients` و`patient_cases`
       // و`patient_device_episodes` معاً، فلا موضع لها إلا قبل ثلاثتها. وهي
@@ -3600,6 +3616,11 @@ export class DatabaseStorage implements IStorage {
           UPDATE patient_refund_requests SET case_id = ${to}
            WHERE case_id = ${from} AND patient_id = ${sourceId}
         `);
+        //  وموعدُ المريض (ترحيل ٢٢٤) يتبع قسمَه — قبل حذف قسم المصدر، وإلّا أفرغه `ON DELETE SET NULL`.
+        await tx.execute(sql`
+          UPDATE patient_appointments SET case_id = ${to}
+           WHERE case_id = ${from} AND patient_id = ${sourceId}
+        `);
       }
       //  **ولا إغلاقَ هنا**: التصادمُ الحقيقيُّ الوحيد رُدّ قبل أوّل كتابة
       //  أعلاه، وما بقي يتعايش. فالمتابعاتُ تُنقَل بحالتها كما هي.
@@ -3818,6 +3839,16 @@ export class DatabaseStorage implements IStorage {
       await repoint("physioExamDrafts", physioExamDrafts, physioExamDrafts.patientId);
       //  وطلباتُ استعمال Bionic AI (ترحيل ٢٠٤، §4.hf) تتبع صاحبَها تاريخاً — والمعلَّقُ منها سقط أعلاه (`onPatientGoneTx`).
       await repoint("physioAiAccessRequests", physioAiAccessRequests, physioAiAccessRequests.patientId);
+      //  بوابةُ المريض (ترحيل ٢٢٤): المواعيدُ والصندوقُ تتبع صاحبَها، **وأجهزةُ المصدر تخرج** (يدخل من جديد بكود الملفّ المدموج)
+      //  وكودُه يُحذف — للهدف كودُه.
+      await repoint("patientAppointments", patientAppointments, patientAppointments.patientId);
+      await repoint("patientInbox", patientInbox, patientInbox.patientId);
+      await tx.execute(sql`
+        DELETE FROM patient_push_subscriptions
+         WHERE device_id IN (SELECT id FROM patient_portal_devices WHERE patient_id = ${sourceId})
+      `);
+      await tx.execute(sql`DELETE FROM patient_portal_devices WHERE patient_id = ${sourceId}`);
+      await tx.execute(sql`DELETE FROM patient_portal_access WHERE patient_id = ${sourceId}`);
 
       // ── Event log (migration 044) ────────────────────────────────────────
       // Repointing patient_id alone is NOT enough, for two independent reasons.
@@ -4186,6 +4217,8 @@ export class DatabaseStorage implements IStorage {
     }
     //  وشرائطُ الدفعة الكبيرة لمَن سجّلها (§4.ga) — تُعلَن مع الردّ الناجح وحده، فمعاملةٌ تراجعت لا تُعلَن.
     notePaymentAmount(payment.amount);
+    //  وجلساتٌ مدفوعة (لا هديةٌ ولا سدادُ دين) شراءٌ ⟵ «نزّل التطبيق للمريض» (بوابةُ المريض).
+    if (Number(payment.sessionCount ?? 0) > 0 && !payment.isFreeSessions && Number(payment.amount) > 0) notePortalInvite(payment.patientId);
     //  تنبيهُ المسؤول بكلّ مبلغٍ يدخل (§4.by) — داخل المعاملة نفسِها، فدفعةٌ تُلغى بالتراجع لا تُبلَّغ.
     await notifyPaymentReceived(tx ?? null, {
       paymentId: payment.id, patientId: payment.patientId, branchId: payment.branchId, amount: payment.amount,

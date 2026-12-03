@@ -199,6 +199,9 @@ async function main() {
   same("ق.٤ وما يكتب يبقى خارج الاستثناء — ولو شابه اسمُه: معرفةُ المساعد، واقتراحُ الخطّة، وويب هوك تلغرام (يربط المريض)",
     ["/api/ai/knowledge/articles", "/api/patients/5/physio-plans/suggest", "/api/integrations/telegram/patient/webhook", "/api/ai/chat/extra"]
       .map((p) => isBroadcastWrite("POST", p)), [true, true, true, true]);
+  same("ق.٤ب بوابةُ المريض: كتاباتُ المريض لنفسه لا تُرسل — ومواعيدُ الاستقبال ترسل",
+    ["/api/portal/login", "/api/portal/logout", "/api/portal/push/subscribe", "/api/portal/inbox/3/read", "/api/patients/5/appointments", "/api/appointments/7/status"]
+      .map((p) => isBroadcastWrite("POST", p)), [false, false, false, false, true, true]);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "live-build-"));
   fs.mkdirSync(path.join(tmp, "public"));
   const noFile = readBuildIdFile(tmp);

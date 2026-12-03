@@ -33,6 +33,8 @@ import { registerStaffGreetingRoutes } from "./staff_greeting/routes";
 import { registerSidebarOrderRoutes } from "./sidebar_order/routes";
 import { registerWeatherRoutes } from "./weather/routes";
 import { registerPatientCardRoutes } from "./patient_card/routes";
+import { registerPatientPortalRoutes } from "./patient_portal/routes";
+import { notePortalInvite, portalInviteMiddleware } from "./patient_portal/invite_notice";
 import { notifyNewPatient, testAndLink, TELEGRAM_SETTINGS } from "./notifications/telegram";
 import { z } from "zod";
 import { patients, branches, visits, payments, documents, patientCases, expenseCategories, EXPENSE_SECTIONS, insertCustomStatSchema, insertExpenseSchema, insertInstallmentPlanSchema, insertInvoiceSchema, insertInvoiceItemSchema, insertTreatmentPlanSchema, insertVendorSchema, insertPurchaseSchema, insertAiMemoryNoteSchema } from "@shared/schema";
@@ -472,6 +474,8 @@ export async function registerRoutes(
   app.use("/api", examQueuedNoticeMiddleware);
   //  ودفعةٌ من ٣٥٠ ألفاً فما فوق تطلق شرائطَ ملوّنة عند مَن سجّلها — بالطريقة نفسِها (§4.ga).
   app.use("/api", bigPaymentNoticeMiddleware);
+  //  وبعد كلّ شراءٍ لمريضٍ مؤهَّلٍ بلا جهاز: «نزّل التطبيق للمريض» — بالطريقة نفسِها (بوابةُ المريض، ترحيل ٢٢٤).
+  app.use("/api", portalInviteMiddleware);
   //  ══ تشخيصٌ مؤقّت — «وصولُ الطلب الخام» قبل أيّ كود جلسة ═══════════════
   //  محصورٌ بفحص نمطٍ رخيص على طريقين محدَّدين فقط (راجع الملفّ)؛ كلُّ طلبٍ
   //  آخر يمرّ بلا أثر. يُزال مع بقيّة الاستدعاءات المذكورة أعلاه.
@@ -4094,6 +4098,13 @@ export async function registerRoutes(
           openedPhysiotherapyCase: result.openedPhysiotherapyCase,
         });
       }
+      //  خدمةٌ بجلساتٍ مدفوعة شراء ⟵ «نزّل التطبيق للمريض» (بوابةُ المريض) — والمُهدى وحده لا.
+      {
+        const paidSessions = Array.isArray(treatmentEntries)
+          ? treatmentEntries.reduce((n: number, e: any) => n + (e?.isFree === true ? 0 : Math.max(0, Number(e?.sessionCount) || 0)), 0)
+          : Math.max(0, Number(sessionCount) || 0);
+        if (paidSessions > 0) notePortalInvite(patientId);
+      }
       res.json({
         success: true,
         newTotalCost: result.newTotalCost,
@@ -4224,6 +4235,8 @@ export async function registerRoutes(
         branchId: patient.branchId, ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
         notes: `تسعير علاج طبيعي بعد الفحص: ${typesJoined} — ${totalSessions} جلسة بكلفة ${totalCost.toLocaleString("en-US")} د.ع`,
       });
+      //  تسعيرُ الجلسات شراء ⟵ «نزّل التطبيق للمريض» (بوابةُ المريض).
+      if (totalSessions > 0) notePortalInvite(patientId);
       res.json({ ok: true, totalCost, patient: updated });
     } catch (err) {
       console.error("Error pricing physiotherapy:", err);
@@ -9526,6 +9539,8 @@ export async function registerRoutes(
   registerWeatherRoutes(app, isAuthenticated);
   //  بطاقةُ المريض في تلغرام (§4.bv) — عامّةٌ بتوقيع تلغرام لا بجلسة موظّف.
   registerPatientCardRoutes(app, isAuthenticated);
+  //  بوابةُ المريض (ترحيل ٢٢٤) — مساراتُ المريض بملفّ `bc_portal` لا بجلسة موظّف، ومساراتُ الموظّف بالمواعيد والكود.
+  registerPatientPortalRoutes(app, isAuthenticated);
 
   return httpServer;
 }

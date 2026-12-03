@@ -1,0 +1,388 @@
+// بوابةُ المريض (ترحيل ٢٢٤ — قراراتُ المالك ٢٠٢٦-١٢-٠٣). حيّاً على Postgres وعلى النقاط الحقيقية.
+// قاعدة محلّية (نسخةٌ من القالب): `npm run test:patient-portal`.
+import express from "express";
+import { createServer } from "http";
+import { pool } from "./db";
+import { registerRoutes } from "./routes";
+import { storage } from "./storage";
+import { setPushSenderForTest } from "./web_push/push";
+import { setPortalClockForTest, hashToken } from "./patient_portal/store";
+import { runAppointmentRemindersOnce } from "./patient_portal/notify";
+import { notePortalInvite, portalInviteMiddleware } from "./patient_portal/invite_notice";
+import { invalidateClosedBranches } from "./branches/closure";
+import { softDeletePatient } from "./patients/trash_store";
+import { physioPaidGiftSplit, physioPaidGiftTotals, physioPaidGiftLines } from "@shared/physio_paid_gift";
+import {
+  appointmentNoticeText, baghdadMoment, branchPhrase, normalizePortalCode, portalNameKey, PORTAL_LOGIN_FAILED_MESSAGE,
+} from "@shared/patient_portal";
+
+const DBURL = process.env.DATABASE_URL || "";
+if (!/test|localhost|127\.0\.0\.1/.test(DBURL)) { console.error("Refusing to run: LOCAL TEST database only."); process.exit(1); }
+let failures = 0;
+function same(msg: string, got: unknown, expected: unknown) {
+  const ok = JSON.stringify(got) === JSON.stringify(expected);
+  if (!ok) failures++;
+  console.log(`${ok ? "✅" : "❌ FAIL"}  ${msg}${ok ? "" : `\n      expected: ${JSON.stringify(expected)}\n      got:      ${JSON.stringify(got)}`}`);
+}
+const PORT = 6971, BASE = `http://127.0.0.1:${PORT}`;
+const q = async <T = any>(t: string, p: any[] = []) => (await pool.query(t, p)).rows as T[];
+const ADMIN = 9801, RECV1 = 9802, RECV2 = 9803, MGR1 = 9804, THER = 9805, DOC = 9806, EXP = 9807;
+const S = {
+  admin: { userId: ADMIN, role: "admin", roles: ["admin"], isAdmin: true, branchId: 1, accessibleBranches: [1, 2, 3], displayName: "المسؤول", permissions: {} },
+  recv1: { userId: RECV1, role: "reception", roles: ["reception"], isAdmin: false, branchId: 1, accessibleBranches: [1], displayName: "استقبال بغداد", permissions: { canViewPatients: true, canAddPatients: true, canAddPayments: true } },
+  recv2: { userId: RECV2, role: "reception", roles: ["reception"], isAdmin: false, branchId: 3, accessibleBranches: [3], displayName: "استقبال الموصل", permissions: { canViewPatients: true } },
+  mgr1: { userId: MGR1, role: "branch_manager", roles: ["branch_manager"], isAdmin: false, branchId: 1, accessibleBranches: [1, 2], displayName: "مدير بغداد", permissions: { canViewPatients: true } },
+  ther: { userId: THER, role: "therapist", roles: ["therapist"], isAdmin: false, branchId: 1, accessibleBranches: [1], displayName: "معالج", permissions: { canViewPatients: true } },
+  doc: { userId: DOC, role: "doctor", roles: ["doctor"], isAdmin: false, branchId: 1, accessibleBranches: [1], displayName: "طبيب", permissions: { canViewPatients: true } },
+};
+interface Res { status: number; body: any; headers: Headers; raw: string }
+async function http(method: string, path: string, opts: { session?: any; cookie?: string | null; body?: any } = {}): Promise<Res> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (opts.session) headers["x-test-session-b64"] = Buffer.from(JSON.stringify(opts.session), "utf8").toString("base64");
+  if (opts.cookie) headers.cookie = opts.cookie;
+  const res = await fetch(BASE + path, { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) });
+  const raw = await res.text();
+  let body: any = null; try { body = JSON.parse(raw); } catch { /* empty */ }
+  return { status: res.status, body, headers: res.headers, raw };
+}
+const staff = (method: string, path: string, session: any, body?: any) => http(method, path, { session, body });
+const cookieOf = (r: Res): string | null => {
+  const sc = r.headers.get("set-cookie");
+  const m = sc && /bc_portal=([^;]*)/.exec(sc);
+  return m && m[1] ? `bc_portal=${m[1]}` : null;
+};
+const login = (name: string, phone: string, code: string | null, cookie?: string) => http("POST", "/api/portal/login", { body: { name, phone, code }, cookie });
+const codeOf = async (pid: number) => (await staff("GET", `/api/patients/${pid}/portal`, S.admin)).body?.code as string;
+
+//  الساعةُ محقونة: الخميس ٢٠٣٠-٠١-١٠ ١٢:٠٠ بتوقيت بغداد.
+let NOW = new Date("2030-01-10T09:00:00Z");
+setPortalClockForTest(() => NOW);
+const at = (iso: string) => { NOW = new Date(iso); };
+
+const pushes: { endpoint: string; payload: any }[] = [];
+setPushSenderForTest(async (t, payload) => { pushes.push({ endpoint: t.endpoint, payload: JSON.parse(payload) }); return { statusCode: 201 }; });
+
+async function patient(name: string, phone: string | null, branch = 1, extra: Record<string, any> = {}): Promise<number> {
+  const { normalizePhone } = await import("@shared/phone");
+  const n = phone ? normalizePhone(phone) : null;
+  const cols = ["name", "phone", "phone_e164", "address", "age", "height", "weight", "medical_condition", "referral_source", "patient_classification", "branch_id", "total_cost", ...Object.keys(extra)];
+  const vals = [name, phone, n && n.ok ? n.e164 : null, "عنوان", "30", "170", "70", "x", "اختبار-البوابة", "new", branch, 0, ...Object.values(extra)];
+  return (await q(`INSERT INTO patients (${cols.join(",")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(",")}) RETURNING id`, vals))[0].id;
+}
+
+async function main() {
+  console.log("\n── أ. القواعدُ الخالصة ──");
+  const split = physioPaidGiftSplit([{ treatmentType: "روبوت", bought: 30, done: 23, freeKnown: 10 }]);
+  same("أ١. مثالُ المالك: ٢٠ مدفوعة + ١٠ مهداة، حضر ٢٣ ⟵ باقي المدفوع ٠ والمهدى ٧", [split[0].paid, split[0].gifted, split[0].paidRemaining, split[0].giftRemaining, split[0].giftDone], [20, 10, 0, 7, 3]);
+  same("أ٢. بلا سطور «مجاني» ⟵ الكلُّ مدفوع ولا هديةَ تُقال", (() => { const t = physioPaidGiftTotals(physioPaidGiftSplit([{ treatmentType: "x", bought: 12, done: 2 }])); return [t.paid, t.gifted, physioPaidGiftLines(t).gift]; })(), [12, 0, null]);
+  same("أ٣. الهديةُ لا تتجاوز المشترى، والحضورُ فوقه «زائد»", (() => { const r = physioPaidGiftSplit([{ treatmentType: "x", bought: 5, done: 7, freeKnown: 9 }])[0]; return [r.gifted, r.paid, r.giftDone, r.over, r.giftRemaining]; })(), [5, 0, 5, 2, 0]);
+  same("أ٤. لكلّ نوعٍ وحده — هديةُ الروبوت لا يغطّيها مدفوعُ الأجهزة",
+    physioPaidGiftSplit([{ treatmentType: "روبوت", bought: 5, done: 0, freeKnown: 5 }, { treatmentType: "أجهزة", bought: 10, done: 10 }]).map((r) => [r.paidRemaining, r.giftRemaining]), [[0, 5], [0, 0]]);
+  same("أ٥. سطرا المالك", physioPaidGiftLines(physioPaidGiftTotals(split)), { paid: "دفعتَ ثمن 20 جلسة", gift: "لديك 10 جلسات مجانية مهداة من الدكتور ياسر الساعدي" });
+  same("أ٦. الاسمُ للمطابقة: الهمزات والتاء المربوطة والفراغات", [portalNameKey(" أحمد  علي   حسن "), portalNameKey("احمد علي حسن")], ["احمدعليحسن", "احمدعليحسن"]);
+  same("أ٧. الكودُ بأرقامه العربية يُقبل، وأربعةُ أرقام لا", [normalizePortalCode("١٢٣٤٥"), normalizePortalCode("1234"), normalizePortalCode("12 345")], ["12345", null, "12345"]);
+  same("أ٨. يومٌ لا وجودَ له يُردّ", [baghdadMoment("2030-02-31", "10:00"), baghdadMoment("2030-01-11", "10:30")?.toISOString()], [null, "2030-01-11T07:30:00.000Z"]);
+
+  //  ── الخادم ──
+  await q(`INSERT INTO branches (id,name) VALUES (1,'بغداد'),(2,'كربلاء'),(3,'الموصل') ON CONFLICT DO NOTHING`);
+  for (const [id, role, b, bs] of [[ADMIN, "admin", 1, [1, 2, 3]], [RECV1, "reception", 1, [1]], [RECV2, "reception", 3, [3]], [MGR1, "branch_manager", 1, [1, 2]],
+    [THER, "therapist", 1, [1]], [DOC, "doctor", 1, [1]], [EXP, "prosthetics_expert", 1, [1]]] as any[]) {
+    await q(`INSERT INTO system_users (id, username, password_hash, display_name, role, branch_id, branch_ids, is_active, can_view_patients, can_add_patients, can_add_payments)
+             VALUES ($1,$2,'x',$3,$4,$5,$6::jsonb,true,true,true,true) ON CONFLICT (id) DO NOTHING`, [id, `portal_u${id}`, `مستخدم ${id}`, role, b, JSON.stringify(bs)]);
+  }
+  const app = express(); app.use(express.json());
+  app.use((req: any, _res, next) => {
+    const raw = req.headers["x-test-session-b64"];
+    req.session = raw ? { branchSession: JSON.parse(Buffer.from(String(raw), "base64").toString("utf8")) } : {};
+    next();
+  });
+  const realUse = app.use.bind(app);
+  (app as any).use = (...args: any[]) => {
+    if (args.length === 1 && typeof args[0] === "function" && args[0].name === "session") return app;
+    return realUse(...(args as [any]));
+  };
+  //  ترويسةُ الدعوة على مسارٍ صغير — قبل `registerRoutes` فلا يحجبه شيء.
+  const inviteApp = express();
+  inviteApp.use(express.json());
+  inviteApp.use(portalInviteMiddleware);
+  inviteApp.post("/t/:id/:status", (req, res) => { notePortalInvite(Number(req.params.id)); res.status(Number(req.params.status)).json(req.body ?? {}); });
+  const inviteSrv = createServer(inviteApp); inviteSrv.listen(PORT + 1);
+
+  const srv = createServer(app); await registerRoutes(srv, app); srv.listen(PORT);
+  await new Promise<void>((r) => srv.once("listening", r));
+  try {
+    const PHONE = "07701112233";
+    //  أ: أحمد — علاجٌ طبيعيّ: ٢٠ مدفوعة + ١٠ مهداة، حضر ٢٣.
+    const p1 = await patient("أحمد علي حسن", PHONE, 1, { is_physiotherapy: true, disease_type: "خشونة الركبة" });
+    const c1 = (await q(`INSERT INTO patient_cases (patient_id, case_type, status, cost) VALUES ($1,'physiotherapy','active',1500000) RETURNING id`, [p1]))[0].id;
+    await q(`INSERT INTO payments (patient_id, branch_id, case_id, amount, payment_treatment_type, session_count, date) VALUES ($1,1,$2,1500000,'روبوت',20,'2029-12-01 10:00')`, [p1, c1]);
+    await q(`INSERT INTO payments (patient_id, branch_id, case_id, amount, payment_treatment_type, session_count, is_free_sessions, date) VALUES ($1,1,$2,0,'روبوت',10,true,'2029-12-01 10:01')`, [p1, c1]);
+    await q(`INSERT INTO visits (patient_id, branch_id, case_id, visit_date, treatment_type) SELECT $1,1,$2,'2029-12-02'::timestamp + (g || ' days')::interval,'روبوت' FROM generate_series(1,23) g`, [p1, c1]);
+    //  ب: زينب — على الرقم نفسِه، أمرُ عملٍ قائم.
+    const p2 = await patient("زينب أحمد علي", PHONE, 1, { is_amputee: true });
+    const wo2 = (await q(`INSERT INTO prosthetic_work_orders (patient_id, branch_id, expert_user_id, service_type, status, current_stage, purpose) VALUES ($1,1,$2,'prosthetic','active','mold','initial_build') RETURNING id`, [p2, EXP]))[0].id;
+    //  ج: سارة — على الرقم نفسِه، لم تشترِ.
+    const p3 = await patient("سارة محمد", PHONE, 1);
+    //  د: رقمٌ آخر، فرعُ الموصل، جهازٌ قيد التصنيع.
+    const p4 = await patient("علي حسين", "07809998877", 3, { is_amputee: true });
+    const c4 = (await q(`INSERT INTO patient_cases (patient_id, case_type, status, cost) VALUES ($1,'prosthetic','active',0) RETURNING id`, [p4]))[0].id;
+    await q(`INSERT INTO patient_device_episodes (patient_id, case_id, branch_id, sequence_number, status, agreed_cost, requested_item) VALUES ($1,$2,3,1,'in_manufacturing',0,'full_device')`, [p4, c4]);
+
+    console.log("\n── ب. الموظّف: الأهليةُ والكود ──");
+    const s1 = await staff("GET", `/api/patients/${p1}/portal`, S.recv1);
+    same("ب١. استقبالُ الفرع يرى: مؤهَّل، وكودٌ بخمسة أرقام، ولا جهاز", [s1.status, s1.body?.eligible, /^\d{5}$/.test(s1.body?.code ?? ""), s1.body?.activeDevices, s1.body?.phone], [200, true, true, 0, PHONE]);
+    same("ب٢. استقبالُ فرعٍ آخر ⟵ ٤٠٣، والطبيبُ ⟵ ٤٠٣، والمعالجُ ⟵ ٤٠٣",
+      [(await staff("GET", `/api/patients/${p1}/portal`, S.recv2)).status, (await staff("GET", `/api/patients/${p1}/portal`, S.doc)).status, (await staff("GET", `/api/patients/${p1}/portal`, S.ther)).status], [403, 403, 403]);
+    const s3 = await staff("GET", `/api/patients/${p3}/portal`, S.recv1);
+    same("ب٣. مَن لم يشترِ: غيرُ مؤهَّل ولا كود", [s3.body?.eligible, s3.body?.code], [false, null]);
+    same("ب٤. ولا «كود جديد» لغير المؤهَّل", (await staff("POST", `/api/patients/${p3}/portal/code`, S.recv1)).status, 409);
+    const rot = await staff("POST", `/api/patients/${p1}/portal/code`, S.recv1);
+    same("ب٥. «كود جديد» يتبدّل ويُدقَّق بلا الكود", [rot.status, rot.body?.code !== s1.body?.code,
+      (await q(`SELECT count(*)::int n, bool_and(coalesce(new_values,'') NOT LIKE '%'||$2||'%') clean FROM audit_log WHERE entity_type='patient' AND entity_id=$1 AND action='portal_code_rotated'`, [p1, rot.body?.code]))[0]], [200, true, { n: 1, clean: true }]);
+
+    console.log("\n── ج. الدخول ──");
+    const code1 = await codeOf(p1);
+    const ok1 = await login("  احمد  علي حسن ", "+964 770 111 2233", code1.split("").map((d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]).join(""));
+    const ck1 = cookieOf(ok1);
+    const sc = ok1.headers.get("set-cookie") ?? "";
+    same("ج١. الاسمُ بلا همزةٍ وبفراغات، والرقمُ دولياً، والكودُ بأرقامٍ عربية ⟵ يدخل", [ok1.status, ok1.body?.patientId], [200, p1]);
+    same("ج٢. الملفّ: HttpOnly وSameSite=Lax وسنةٌ كاملة", [/HttpOnly/i.test(sc), /SameSite=Lax/i.test(sc), /Max-Age=31536000/.test(sc), /Path=\//.test(sc)], [true, true, true, true]);
+    const token1 = ck1!.split("=")[1];
+    const dev1 = (await q(`SELECT id, token_hash FROM patient_portal_devices WHERE patient_id=$1`, [p1]))[0];
+    same("ج٣. القاعدةُ تحفظ البصمةَ لا الرمز", [dev1.token_hash === hashToken(token1), dev1.token_hash === token1], [true, false]);
+    const code1b = await codeOf(p1);
+    same("ج٤. الكودُ لمرّةٍ واحدة: تبدّل بعد الدخول", code1b !== code1, true);
+    same("ج٥. وسطرُ تدقيق portal_login بلا الكود", (await q(`SELECT count(*)::int n, bool_and(coalesce(new_values,'') NOT LIKE '%'||$2||'%') clean FROM audit_log WHERE entity_type='patient' AND entity_id=$1 AND action='portal_login'`, [p1, code1]))[0], { n: 1, clean: true });
+    const reuse = await login("أحمد علي حسن", PHONE, code1);
+    same("ج٦. الكودُ القديم مرّةً ثانية ⟵ ٤٠١", reuse.status, 401);
+
+    console.log("\n── د. فشلٌ واحدُ الشكل ──");
+    await q(`DELETE FROM patient_portal_attempts`);
+    await q(`INSERT INTO patient_portal_access (patient_id, code) VALUES ($1,'55555') ON CONFLICT (patient_id) DO UPDATE SET code='55555'`, [p3]);
+    const fails = [
+      await login("أحمد علي", PHONE, code1b),                 // اسمٌ ناقص
+      await login("أحمد علي حسن", "07701112234", code1b),       // رقمٌ آخر
+      await login("أحمد علي حسن", PHONE, "00000"),              // كودٌ خاطئ
+      await login("سارة محمد", PHONE, "55555"),                 // غيرُ مؤهَّلة بكودٍ صحيح
+      await login("", "", ""),                                 // فارغ
+    ];
+    same("د١. كلُّها ٤٠١ بالخطأ نفسِه والرسالة نفسِها والمفاتيح نفسِها",
+      fails.map((f) => [f.status, f.body?.error, f.body?.message, Object.keys(f.body ?? {}).sort().join(",")]),
+      fails.map(() => [401, "portal_login_failed", PORTAL_LOGIN_FAILED_MESSAGE, "attemptsLeft,error,message"]));
+    same("د٢. ولا ملفَّ تعريف مع الفشل", fails.map((f) => cookieOf(f)), fails.map(() => null));
+
+    console.log("\n── هـ. الإيقافُ بعد عشر ──");
+    await q(`DELETE FROM patient_portal_attempts`);
+    const lefts: number[] = [];
+    for (let i = 0; i < 9; i++) lefts.push((await login("أحمد علي حسن", PHONE, "00000")).body?.attemptsLeft);
+    same("هـ١. المحاولاتُ الباقية تنقص", lefts, [9, 8, 7, 6, 5, 4, 3, 2, 1]);
+    const tenth = await login("أحمد علي حسن", PHONE, "00000");
+    same("هـ٢. العاشرة ⟵ ٤٢٩ وربعُ ساعة", [tenth.status, tenth.body?.error, tenth.body?.retryAfterSec], [429, "portal_login_locked", 900]);
+    const lockedGood = await login("أحمد علي حسن", PHONE, code1b);
+    same("هـ٣. والصحيحُ أثناء الإيقاف ⟵ ٤٢٩ والكودُ باقٍ", [lockedGood.status, await codeOf(p1)], [429, code1b]);
+    same("هـ٤. والإيقافُ للرقم لا لغيره: زينب برقمٍ آخر؟ لا — رقمٌ آخر يُقبل فحصُه", (await login("علي حسين", "07809998877", "00000")).status, 401);
+    at("2030-01-10T09:16:00Z");
+    const after = await login("أحمد علي حسن", PHONE, code1b);
+    same("هـ٥. بعد ربع ساعة ⟵ يدخل", after.status, 200);
+    const ck1b = cookieOf(after);
+
+    console.log("\n── و. حدُّ العنوان ──");
+    await q(`DELETE FROM patient_portal_attempts`);
+    let last: Res | null = null;
+    for (let i = 0; i < 50; i++) last = await login("لا أحد", `0770${String(3000000 + i)}`, "00000");
+    same("و١. خمسون محاولةً من عنوانٍ واحد بأرقامٍ مختلفة ⟵ ٤٢٩", [last?.status, last?.body?.error], [429, "portal_login_locked"]);
+    same("و٢. وبعدها رقمٌ لم يُجرَّب ⟵ ٤٢٩", (await login("أحمد علي حسن", PHONE, await codeOf(p1))).status, 429);
+    await q(`DELETE FROM patient_portal_attempts`);
+
+    console.log("\n── ز. العائلة ──");
+    const me = await http("GET", "/api/portal/me", { cookie: ck1 });
+    same("ز١. صاحبُ الملفّ وعائلتُه المؤهَّلة على الرقم — وسارة (لم تشترِ) وعليّ (رقمٌ آخر) خارجها",
+      [me.status, me.body?.self?.id, me.body?.family?.map((f: any) => f.id)], [200, p1, [p1, p2]]);
+    same("ز٢. الملفُّ المختار افتراضاً صاحبُه، والجلساتُ مدفوعةٌ ومهداة", [me.body?.selectedId, me.body?.selected?.physio?.totals?.paidRemaining, me.body?.selected?.physio?.totals?.giftRemaining, me.body?.selected?.physio?.lines],
+      [p1, 0, 7, { paid: "دفعتَ ثمن 20 جلسة", gift: "لديك 10 جلسات مجانية مهداة من الدكتور ياسر الساعدي" }]);
+    same("ز٣. ملفُّ زينب من العائلة ⟵ ٢٠٠", [(await http("GET", `/api/portal/me?patientId=${p2}`, { cookie: ck1 })).body?.selected?.card?.name], ["زينب أحمد علي"]);
+    same("ز٤. ملفُّ غيرِ العائلة ⟵ ٤٠٣، وغيرُ المؤهَّل من العائلة ⟵ ٤٠٣",
+      [(await http("GET", `/api/portal/me?patientId=${p4}`, { cookie: ck1 })).status, (await http("GET", `/api/portal/me?patientId=${p3}`, { cookie: ck1 })).status], [403, 403]);
+    same("ز٥. لا ملفّ ⟵ ٤٠١، وملفٌّ مزوَّر ⟵ ٤٠١، وجلسةُ موظّفٍ وحدها ⟵ ٤٠١",
+      [(await http("GET", "/api/portal/me")).status, (await http("GET", "/api/portal/me", { cookie: "bc_portal=" + "A".repeat(43) })).status,
+       (await http("GET", "/api/portal/me", { session: S.admin })).status], [401, 401, 401]);
+    same("ز٦. ولا شيءَ ممنوع في الردّ (المعاينة · الموظّفون · الكلفة · الكفيل)", ["doctor", "created_by", "display_name", "guarantor", "cost", "مستخدم"].filter((k) => me.raw.includes(k)), []);
+    same("ز٧. والملفُّ مع جلسة موظّفٍ على المتصفّح نفسِه يعمل", (await http("GET", "/api/portal/me", { cookie: ck1, session: S.recv1 })).status, 200);
+
+    console.log("\n── ح. التجديدُ المتدحرج والانتهاء ──");
+    const exp0 = new Date((await q(`SELECT expires_at FROM patient_portal_devices WHERE id=$1`, [dev1.id]))[0].expires_at).getTime();
+    at("2030-01-10T12:00:00Z");
+    const r1 = await http("GET", "/api/portal/me", { cookie: ck1 });
+    same("ح١. قبل يومٍ لا تجديد", [r1.status, r1.headers.get("set-cookie"), new Date((await q(`SELECT expires_at FROM patient_portal_devices WHERE id=$1`, [dev1.id]))[0].expires_at).getTime()], [200, null, exp0]);
+    at("2030-01-12T09:00:00Z");
+    const r2 = await http("GET", "/api/portal/me", { cookie: ck1 });
+    const exp1 = new Date((await q(`SELECT expires_at FROM patient_portal_devices WHERE id=$1`, [dev1.id]))[0].expires_at).getTime();
+    same("ح٢. بعد يومين ⟵ سنةٌ من الآن ويُعاد الملفّ", [r2.status, exp1 === NOW.getTime() + 365 * 86400_000, /bc_portal=/.test(r2.headers.get("set-cookie") ?? "")], [200, true, true]);
+    at("2031-01-13T09:00:00Z");
+    const r3 = await http("GET", "/api/portal/me", { cookie: ck1 });
+    same("ح٣. بعد سنةٍ بلا فتح ⟵ ٤٠١ ويُمحى الملفّ", [r3.status, /bc_portal=;/.test(r3.headers.get("set-cookie") ?? "")], [401, true]);
+    at("2030-01-12T09:00:00Z");
+
+    console.log("\n── ط. الإخراجُ والأهلية ──");
+    const devs = await staff("GET", `/api/patients/${p1}/portal`, S.recv1);
+    same("ط١. الموظّفُ يرى جهازين بلا رمز", [devs.body?.activeDevices, devs.raw.includes(token1), devs.raw.includes("token")], [2, false, false]);
+    same("ط٢. استقبالُ فرعٍ آخر لا يُخرج ⟵ ٤٠٣", (await staff("POST", `/api/patients/${p1}/portal/devices/${dev1.id}/revoke`, S.recv2)).status, 403);
+    const rv = await staff("POST", `/api/patients/${p1}/portal/devices/${dev1.id}/revoke`, S.recv1);
+    same("ط٣. «إخراج» ⟵ الجهازُ ٤٠١ والآخرُ يعمل، وسطرُ تدقيق",
+      [rv.status, (await http("GET", "/api/portal/me", { cookie: ck1 })).status, (await http("GET", "/api/portal/me", { cookie: ck1b })).status,
+       (await q(`SELECT count(*)::int n FROM audit_log WHERE entity_type='patient' AND entity_id=$1 AND action='portal_device_revoked'`, [p1]))[0].n], [200, 401, 200, 1]);
+    same("ط٤. جهازُ مريضٍ آخر بمسار هذا المريض ⟵ ٤٠٤", (await staff("POST", `/api/patients/${p4}/portal/devices/${dev1.id}/revoke`, S.admin)).status, 404);
+    //  زينب تدخل، ثمّ يُلغى أمرُها فتخرج من الأهلية.
+    const ckZ = cookieOf(await login("زينب أحمد علي", PHONE, await codeOf(p2)));
+    same("ط٥. زينب تدخل وترى أحمد", (await http("GET", "/api/portal/me", { cookie: ckZ })).body?.family?.map((f: any) => f.id), [p2, p1]);
+    await q(`UPDATE prosthetic_work_orders SET status='cancelled' WHERE id=$1`, [wo2]);
+    same("ط٦. أُلغي أمرُها ⟵ جهازُها ٤٠١، وتخرج من عائلة أحمد", [(await http("GET", "/api/portal/me", { cookie: ckZ })).status,
+      (await http("GET", "/api/portal/me", { cookie: ck1b })).body?.family?.map((f: any) => f.id)], [401, [p1]]);
+    await q(`UPDATE prosthetic_work_orders SET status='active' WHERE id=$1`, [wo2]);
+    //  مريضٌ في السلّة.
+    const p5 = await patient("حسن كريم", "07711112222", 1);
+    await q(`INSERT INTO payments (patient_id, branch_id, amount, payment_treatment_type, session_count, date) VALUES ($1,1,100000,'تمارين',4,'2029-12-01 10:00')`, [p5]);
+    const code5 = await codeOf(p5);
+    const ck5 = cookieOf(await login("حسن كريم", "07711112222", code5));
+    await softDeletePatient({ patientId: p5, reason: "اختبار", actor: { userId: ADMIN, role: "admin", isAdmin: true, permissions: {}, scope: null } as any });
+    same("ط٧. مريضٌ في السلّة ⟵ جهازُه ٤٠١ ولا يدخل بكوده", [(await http("GET", "/api/portal/me", { cookie: ck5 })).status,
+      (await login("حسن كريم", "07711112222", await q(`SELECT code FROM patient_portal_access WHERE patient_id=$1`, [p5]).then((r) => r[0].code))).status], [401, 401]);
+
+    console.log("\n── ي. المواعيد ──");
+    const endpoint = "https://fcm.googleapis.com/fcm/send/portal-test-1";
+    const sub = await http("POST", "/api/portal/push/subscribe", { cookie: ck1b, body: { endpoint, keys: { p256dh: "B".repeat(87), auth: "C".repeat(22) } } });
+    same("ي٠. المريضُ يفعّل إشعارات هاتفه", [sub.status, (await http("GET", "/api/portal/me", { cookie: ck1b })).body?.push?.subscribed], [200, true]);
+    const bName = (await q(`SELECT name FROM branches WHERE id=1`))[0].name;
+    pushes.length = 0;
+    const body = { caseId: c1, branchId: 1, date: "2030-01-13", time: "10:30", kind: "physio_session", patientNote: "أحضر الحذاء الرياضي" };
+    same("ي١. المعالجُ والطبيبُ لا يحدّدان ⟵ ٤٠٣", [(await staff("POST", `/api/patients/${p1}/appointments`, S.ther, body)).status, (await staff("POST", `/api/patients/${p1}/appointments`, S.doc, body)).status], [403, 403]);
+    same("ي٢. استقبالُ فرعٍ لا يرى المريض ⟵ ٤٠٣، وفرعٌ ليس من فروعه ⟵ ٤٠٣",
+      [(await staff("POST", `/api/patients/${p1}/appointments`, S.recv2, { ...body, branchId: 3 })).status, (await staff("POST", `/api/patients/${p1}/appointments`, S.recv1, { ...body, branchId: 3 })).status], [403, 403]);
+    await q(`UPDATE branches SET temporarily_closed = true WHERE id = 2`); invalidateClosedBranches();
+    same("ي٣. فرعٌ مغلق ⟵ ٤٠٩ (والمسؤولُ نفسُه)، ولغير المسؤول كأنه ليس من فروعه ⟵ ٤٠٣",
+      [(await staff("POST", `/api/patients/${p1}/appointments`, S.admin, { ...body, branchId: 2 })).status, (await staff("POST", `/api/patients/${p1}/appointments`, S.mgr1, { ...body, branchId: 2 })).status], [409, 403]);
+    await q(`UPDATE branches SET temporarily_closed = false WHERE id = 2`); invalidateClosedBranches();
+    same("ي٤. «أخرى» بلا وصف ⟵ ٤٠٠، ووقتٌ مضى ⟵ ٤٠٠",
+      [(await staff("POST", `/api/patients/${p1}/appointments`, S.recv1, { ...body, kind: "other" })).status, (await staff("POST", `/api/patients/${p1}/appointments`, S.recv1, { ...body, date: "2030-01-01" })).status], [400, 400]);
+    same("ي٤ب. ولا كتابةَ ولا صندوق من المرفوض", [(await q(`SELECT count(*)::int n FROM patient_appointments`))[0].n, (await q(`SELECT count(*)::int n FROM patient_inbox`))[0].n, pushes.length], [0, 0, 0]);
+    const cr = await staff("POST", `/api/patients/${p1}/appointments`, S.recv1, body);
+    const apptId = cr.body?.appointment?.id;
+    await new Promise((r) => setTimeout(r, 300));
+    const expected = `تمّ تحديد موعد جلسة علاج طبيعي لـأحمد يوم الأحد 13/01 الساعة 10:30 ص في ${branchPhrase(bName)} — قسم العلاج الطبيعي`;
+    same("ي٥. الاستقبالُ يحدّد ⟵ ٢٠١ بقسم الحالة", [cr.status, cr.body?.appointment?.department, cr.body?.appointment?.createdByName], [201, "physiotherapy", "مستخدم 9802"]);
+    same("ي٦. سطرُ تدقيق appointment/create", (await q(`SELECT count(*)::int n FROM audit_log WHERE entity_type='appointment' AND entity_id=$1 AND action='create' AND user_id=$2`, [apptId, RECV1]))[0].n, 1);
+    same("ي٧. صفٌّ في صندوق المريض بنصّ المالك (يذكر القسم)", (await q(`SELECT text FROM patient_inbox WHERE appointment_id=$1`, [apptId])).map((r) => r.text), [expected]);
+    same("ي٨. وإشعارُ هاتفٍ بالنصّ نفسِه إلى /p", pushes.map((p) => [p.endpoint, p.payload.body, p.payload.url]), [[endpoint, expected, "/p"]]);
+    const mine = await http("GET", "/api/portal/me", { cookie: ck1b });
+    same("ي٩. المريضُ يراه قادماً بلا مَن حدّده", [mine.body?.selected?.appointments?.upcoming?.map((a: any) => [a.id, a.title, a.departmentLabel, a.time, a.patientNote]), mine.raw.includes("مستخدم 9802"), mine.body?.unread],
+      [[[apptId, "جلسة علاج طبيعي", "العلاج الطبيعي", "10:30 ص", "أحضر الحذاء الرياضي"]], false, 1]);
+    const ckZ2 = cookieOf(await login("زينب أحمد علي", PHONE, await codeOf(p2)));
+    same("ي١٠. وزينب (العائلة) ترى الصندوقَ نفسَه", (await http("GET", "/api/portal/inbox", { cookie: ckZ2 })).body?.items?.map((i: any) => [i.patientId, i.text]), [[p1, expected]]);
+    pushes.length = 0;
+    const pt = await staff("PATCH", `/api/appointments/${apptId}`, S.recv1, { time: "12:00" });
+    await new Promise((r) => setTimeout(r, 300));
+    same("ي١١. تغييرُ الوقت ⟵ إشعارُ «تغيير» وسطرُ تدقيقٍ بالقديم والجديد", [pt.status, pushes.length, String(pushes[0]?.payload?.body ?? "").startsWith("تمّ تغيير موعد جلسة علاج طبيعي لـأحمد إلى يوم الأحد 13/01 الساعة 12:00 م"),
+      (await q(`SELECT old_values::jsonb->>'scheduledAt' o, new_values::jsonb->>'scheduledAt' n FROM audit_log WHERE entity_type='appointment' AND entity_id=$1 AND action='update'`, [apptId]))[0]],
+      [200, 1, true, { o: "2030-01-13T07:30:00.000Z", n: "2030-01-13T09:00:00.000Z" }]);
+    same("ي١٢. المعالجُ لا يعدّل ولا يغيّر الحالة ⟵ ٤٠٣", [(await staff("PATCH", `/api/appointments/${apptId}`, S.ther, { time: "13:00" })).status,
+      (await staff("POST", `/api/appointments/${apptId}/status`, S.ther, { status: "attended" })).status], [403, 403]);
+    same("ي١٣. القائمةُ اليومية للفرع", [(await staff("GET", `/api/appointments?branchId=1&date=2030-01-13`, S.recv1)).body?.appointments?.map((a: any) => [a.id, a.time]),
+      (await staff("GET", `/api/appointments?branchId=1&date=2030-01-13`, S.ther)).status, (await staff("GET", `/api/appointments?branchId=1&date=2030-01-13`, S.recv2)).status],
+      [[[apptId, "12:00"]], 403, 403]);
+    same("ي١٤. الإلغاءُ بلا سبب ⟵ ٤٠٠", (await staff("POST", `/api/appointments/${apptId}/status`, S.recv1, { status: "cancelled" })).status, 400);
+    pushes.length = 0;
+    const cn = await staff("POST", `/api/appointments/${apptId}/status`, S.recv1, { status: "cancelled", reason: "طلب المريض" });
+    await new Promise((r) => setTimeout(r, 300));
+    same("ي١٥. الإلغاءُ بسبب ⟵ إشعارُ «إلغاء» وتدقيق، والسببُ لا يصل المريض", [cn.status, String(pushes[0]?.payload?.body ?? "").startsWith("تمّ إلغاء موعد"),
+      (await q(`SELECT count(*)::int n FROM audit_log WHERE entity_type='appointment' AND entity_id=$1 AND action='status'`, [apptId]))[0].n,
+      (await http("GET", "/api/portal/me", { cookie: ck1b })).raw.includes("طلب المريض")], [200, true, 1, false]);
+    same("ي١٦. والملغى لا يُعدَّل ولا تتغيّر حالتُه ⟵ ٤٠٩", [(await staff("PATCH", `/api/appointments/${apptId}`, S.recv1, { time: "13:00" })).status,
+      (await staff("POST", `/api/appointments/${apptId}/status`, S.recv1, { status: "attended" })).status], [409, 409]);
+
+    console.log("\n── ك. التذكير ──");
+    //  الآن الأحد ١٢:٠٠ بغداد (١٢ كانون الثاني) — موعدٌ للغد (الاثنين) وآخرُ ملغى وآخرُ للاثنين حُدّد بعد السابعة.
+    at("2030-01-12T09:00:00Z");
+    const mk = async (date: string, time: string) => (await staff("POST", `/api/patients/${p1}/appointments`, S.recv1, { caseId: c1, branchId: 1, date, time, kind: "reassessment" })).body?.appointment?.id;
+    const a1 = await mk("2030-01-13", "10:00");
+    const a2 = await mk("2030-01-13", "11:00");
+    await staff("POST", `/api/appointments/${a2}/status`, S.recv1, { status: "cancelled", reason: "x" });
+    same("ك١. قبل السابعة مساءً لا تذكير", (await runAppointmentRemindersOnce(new Date("2030-01-12T15:00:00Z"))).sent, []);
+    at("2030-01-12T16:30:00Z");
+    const a3 = await mk("2030-01-13", "09:00");
+    pushes.length = 0;
+    const d1 = await runAppointmentRemindersOnce(new Date("2030-01-12T16:05:00Z"));
+    await new Promise((r) => setTimeout(r, 300));
+    same("ك٢. السابعةُ وخمسُ دقائق ⟵ «غداً» للمحدَّد وحده (لا الملغى، ولا ما حُدّد بعد السابعة)", d1.sent, [{ id: a1, kind: "day_before" }]);
+    same("ك٣. بنصّ «تذكير: غداً» وإشعار", [(await q(`SELECT text FROM patient_inbox WHERE appointment_id=$1 AND kind='appointment_day_before'`, [a1]))[0]?.text?.startsWith("تذكير: غداً موعد إعادة تقييم لـأحمد"), pushes.length], [true, 1]);
+    same("ك٤. ومرّةً واحدة", (await runAppointmentRemindersOnce(new Date("2030-01-12T17:00:00Z"))).sent, []);
+    const d2 = await runAppointmentRemindersOnce(new Date("2030-01-13T05:05:00Z"));
+    same("ك٥. الثامنةُ صباحاً ⟵ «اليوم» للموعدين المحدَّدين", d2.sent.map((s) => s.id).sort(), [a1, a3].sort());
+    same("ك٦. ومرّةً واحدة", (await runAppointmentRemindersOnce(new Date("2030-01-13T05:30:00Z"))).sent, []);
+    at("2030-01-13T05:30:00Z");
+    const a4 = await mk("2030-01-13", "15:00");
+    same("ك٧. موعدُ اليوم حُدّد بعد الثامنة ⟵ لا تذكيرَ «اليوم»", (await runAppointmentRemindersOnce(new Date("2030-01-13T06:00:00Z"))).sent.filter((s) => s.id === a4), []);
+    same("ك٨. ولا تذكيرَ لموعدٍ مضى", (await runAppointmentRemindersOnce(new Date("2030-01-14T16:05:00Z"))).sent.filter((s) => s.id === a1 || s.id === a3), []);
+
+    console.log("\n── ل. الصندوق ──");
+    const inb = await http("GET", "/api/portal/inbox", { cookie: ck1b });
+    same("ل١. الأحدثُ أوّلاً وغيرُ المقروء", [inb.body?.items?.length > 3, inb.body?.unread === inb.body?.items?.filter((i: any) => !i.read).length], [true, true]);
+    const foreign = (await q(`INSERT INTO patient_inbox (patient_id, kind, text) VALUES ($1,'x','لعليّ') RETURNING id`, [p4]))[0].id;
+    same("ل٢. صفُّ غيرِ العائلة ⟵ ٤٠٤ ولا يُقرأ", [(await http("POST", `/api/portal/inbox/${foreign}/read`, { cookie: ck1b })).status,
+      (await q(`SELECT read_at FROM patient_inbox WHERE id=$1`, [foreign]))[0].read_at], [404, null]);
+    same("ل٣. «قراءة الكلّ» للعائلة", [(await http("POST", "/api/portal/inbox/read-all", { cookie: ck1b })).status, (await http("GET", "/api/portal/me", { cookie: ck1b })).body?.unread], [200, 0]);
+
+    console.log("\n── م. «نزّل التطبيق للمريض» ──");
+    const p6 = await patient("مريم جاسم", "07722223333", 1);
+    const ih = async (id: number, status: number, body: any = {}) => {
+      const r = await fetch(`http://127.0.0.1:${PORT + 1}/t/${id}/${status}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      return r.headers.get("x-portal-invite");
+    };
+    same("م١. غيرُ المؤهَّل ⟵ لا ترويسة", await ih(p6, 200), null);
+    await q(`INSERT INTO payments (patient_id, branch_id, amount, payment_treatment_type, session_count, date) VALUES ($1,1,100000,'تمارين',4,'2029-12-01 10:00')`, [p6]);
+    same("م٢. مؤهَّلٌ بلا جهاز ⟵ ٢xx وحده، و«مكرَّر» لا", [await ih(p6, 200), await ih(p6, 201), await ih(p6, 400), await ih(p6, 500), await ih(p6, 200, { duplicate: true })], [String(p6), String(p6), null, null, null]);
+    same("م٣. وله جهازٌ نشِط ⟵ لا ترويسة", await ih(p1, 200), null);
+    //  الكاتبُ الحقيقيّ: دفعةٌ بجلساتٍ مدفوعة لمريضٍ لم يشترِ قبلها.
+    const p7 = await patient("نور هادي", "07733334444", 1, { is_physiotherapy: true });
+    await q(`UPDATE patients SET total_cost = 100000 WHERE id = $1`, [p7]);
+    await q(`INSERT INTO patient_cases (patient_id, case_type, status, cost) VALUES ($1,'physiotherapy','active',100000)`, [p7]);
+    const pay = await staff("POST", "/api/payments", S.recv1, { patientId: p7, branchId: 1, amount: 100000, paymentTreatmentType: "تمارين", sessionCount: 4 });
+    if (pay.status !== 201) console.log(pay.raw);
+    same("م٤. «إضافة دفعة» بجلساتٍ مدفوعة ⟵ ٢٠١ وترويسةُ رقم المريض", [pay.status, pay.headers.get("x-portal-invite")], [201, String(p7)]);
+    const gift = await staff("POST", "/api/payments", S.admin, { patientId: p3, branchId: 1, amount: 0, paymentTreatmentType: "تمارين", sessionCount: 2, isFreeSessions: true });
+    same("م٥. وهديةٌ وحدها ⟵ لا ترويسة", gift.headers.get("x-portal-invite"), null);
+
+    console.log("\n── ن. الحذفُ والدمج ──");
+    //  عليّ: كودٌ وجهازٌ واشتراكٌ وصندوقٌ وموعد ثمّ حذفٌ نهائيّ.
+    const ck4 = cookieOf(await login("علي حسين", "07809998877", await codeOf(p4)));
+    await http("POST", "/api/portal/push/subscribe", { cookie: ck4, body: { endpoint: "https://fcm.googleapis.com/fcm/send/portal-test-4", keys: { p256dh: "D".repeat(87), auth: "E".repeat(22) } } });
+    await staff("POST", `/api/patients/${p4}/appointments`, S.admin, { caseId: c4, branchId: 3, date: "2030-02-01", time: "09:00", kind: "fitting" });
+    const counts = async (pid: number) => (await q(`SELECT
+      (SELECT count(*) FROM patient_portal_access WHERE patient_id=$1)::int a, (SELECT count(*) FROM patient_portal_devices WHERE patient_id=$1)::int d,
+      (SELECT count(*) FROM patient_push_subscriptions s JOIN patient_portal_devices d ON d.id=s.device_id WHERE d.patient_id=$1)::int s,
+      (SELECT count(*) FROM patient_inbox WHERE patient_id=$1)::int i, (SELECT count(*) FROM patient_appointments WHERE patient_id=$1)::int ap`, [pid]))[0];
+    same("ن١. لعليّ صفٌّ في كلّ جدول", Object.values(await counts(p4)).every((n) => Number(n) > 0), true);
+    await storage.deletePatient(p4);
+    same("ن٢. الحذفُ النهائيّ ينجح ولا يبقى شيء", [await counts(p4), (await q(`SELECT count(*)::int n FROM patient_push_subscriptions WHERE endpoint LIKE '%portal-test-4'`))[0].n], [{ a: 0, d: 0, s: 0, i: 0, ap: 0 }, 0]);
+    //  الدمج: نور (المصدر) في مريم (الهدف).
+    const ck7 = cookieOf(await login("نور هادي", "07733334444", await codeOf(p7)));
+    await staff("POST", `/api/patients/${p7}/appointments`, S.admin, { branchId: 1, date: "2030-02-02", time: "09:00", kind: "doctor_review", department: "physiotherapy" });
+    const src = await counts(p7);
+    await storage.mergePatients(p7, p6);
+    const tgt = await counts(p6);
+    same("ن٣. الدمج: المواعيدُ والصندوقُ تنتقل، وأجهزةُ المصدر وكودُه تُحذف",
+      [src.ap, src.i, tgt.ap, tgt.i, (await q(`SELECT count(*)::int n FROM patient_portal_devices WHERE patient_id=$1`, [p7]))[0].n,
+       (await http("GET", "/api/portal/me", { cookie: ck7 })).status], [1, 1, 1, 1, 0, 401]);
+
+    console.log("\n── س. الخروج ──");
+    const lo = await http("POST", "/api/portal/logout", { cookie: ck1b });
+    same("س١. «خروج» ⟵ الجهازُ مُخرَج واشتراكُه محذوف والملفُّ يُمحى", [lo.status, (await http("GET", "/api/portal/me", { cookie: ck1b })).status,
+      (await q(`SELECT count(*)::int n FROM patient_push_subscriptions WHERE endpoint=$1`, [endpoint]))[0].n, /bc_portal=;/.test(lo.headers.get("set-cookie") ?? "")], [200, 401, 0, true]);
+    same("س٢. ونصُّ الإشعار العامّ بلا قسمٍ لـ«عام»", appointmentNoticeText("created", { patientName: "أحمد علي", kind: "other", kindNote: "استلام تقرير", scheduledAt: new Date("2030-01-13T07:30:00Z"), branchName: "مركز بغداد للعلاج الطبيعي", department: "general" }),
+      "تمّ تحديد موعد استلام تقرير لـأحمد يوم الأحد 13/01 الساعة 10:30 ص في مركز بغداد للعلاج الطبيعي");
+  } finally {
+    srv.close(); inviteSrv.close();
+  }
+  console.log(`\n${failures === 0 ? "✅ كل فحوص بوابة المريض نجحت" : `❌ ${failures} فشل`}`);
+  process.exit(failures === 0 ? 0 : 1);
+}
+main().catch((e) => { console.error(e); process.exit(1); });

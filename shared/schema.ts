@@ -3805,3 +3805,86 @@ export const physioPlanPartAcks = pgTable("physio_plan_part_acks", {
   pk: primaryKey({ columns: [t.planId, t.part, t.userId, t.version] }),
   byUser: index("idx_ppack_user").on(t.userId),
 }));
+
+// ══ «بوابة المريض» (ترحيل ٢٢٤ — قراراتُ المالك ٢٠٢٦-١٢-٠٣) ══════════════════════════════════════════════════
+/** كودُ دخول التطبيق الحاليّ — خمسةُ أرقام يقرؤها الاستقبال، ويتبدّل بعد كلّ دخولٍ ناجح. */
+export const patientPortalAccess = pgTable("patient_portal_access", {
+  patientId: integer("patient_id").primaryKey().references(() => patients.id, { onDelete: "cascade" }),
+  code: text("code").notNull(),
+  codeIssuedAt: timestamp("code_issued_at", { withTimezone: true }).notNull().defaultNow(),
+  codeIssuedBy: integer("code_issued_by"),
+}, (t) => [check("ck_ppa_code", sql`${t.code} ~ '^[0-9]{5}$'`)]);
+
+/** هاتفٌ دخل التطبيق — بصمةُ الرمز وحدها (sha256)، وانتهاءٌ متجدّد، وإخراجٌ بسببه. */
+export const patientPortalDevices = pgTable("patient_portal_devices", {
+  id: serial("id").primaryKey(),
+  patientId: integer("patient_id").notNull().references(() => patients.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull(),
+  label: text("label"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  revokedBy: integer("revoked_by"),
+  revokeReason: text("revoke_reason"),
+}, (t) => [uniqueIndex("uq_ppd_token_hash").on(t.tokenHash), index("idx_ppd_patient").on(t.patientId)]);
+
+/** عدّادُ المحاولات الخاطئة — `phone:+964…` و`ip:…`. */
+export const patientPortalAttempts = pgTable("patient_portal_attempts", {
+  key: text("key").primaryKey(),
+  failures: integer("failures").notNull().default(0),
+  windowStartedAt: timestamp("window_started_at", { withTimezone: true }).notNull().defaultNow(),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+});
+
+/** موعدٌ يحدّده الاستقبالُ أو مديرُ الفرع، بقسمه ونوعه. */
+export const patientAppointments = pgTable("patient_appointments", {
+  id: serial("id").primaryKey(),
+  patientId: integer("patient_id").notNull().references(() => patients.id, { onDelete: "cascade" }),
+  caseId: integer("case_id").references(() => patientCases.id, { onDelete: "set null" }),
+  branchId: integer("branch_id").notNull().references(() => branches.id),
+  department: text("department").notNull().default("general"),
+  kind: text("kind").notNull(),
+  kindNote: text("kind_note"),
+  scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
+  patientNote: text("patient_note"),
+  status: text("status").notNull().default("scheduled"),
+  statusReason: text("status_reason"),
+  createdBy: integer("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: integer("updated_by"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }),
+  remindedDayBeforeAt: timestamp("reminded_day_before_at", { withTimezone: true }),
+  remindedSameDayAt: timestamp("reminded_same_day_at", { withTimezone: true }),
+}, (t) => [
+  index("idx_pappt_branch_time").on(t.branchId, t.scheduledAt),
+  index("idx_pappt_patient_time").on(t.patientId, t.scheduledAt),
+  check("ck_pappt_department", sql`${t.department} IN ('prosthetic','medical_support','physiotherapy','general')`),
+  check("ck_pappt_kind", sql`${t.kind} IN ('doctor_review','cast','fitting','delivery','maintenance','training','physio_session','reassessment','other')`),
+  check("ck_pappt_status", sql`${t.status} IN ('scheduled','attended','missed','cancelled')`),
+  check("ck_pappt_note_len", sql`${t.patientNote} IS NULL OR char_length(${t.patientNote}) <= 300`),
+  check("ck_pappt_other_note", sql`${t.kind} <> 'other' OR (${t.kindNote} IS NOT NULL AND btrim(${t.kindNote}) <> '')`),
+]);
+
+/** صندوقُ المريض داخل التطبيق. */
+export const patientInbox = pgTable("patient_inbox", {
+  id: serial("id").primaryKey(),
+  patientId: integer("patient_id").notNull().references(() => patients.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  text: text("text").notNull(),
+  appointmentId: integer("appointment_id"),
+  dedupeKey: text("dedupe_key"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  readAt: timestamp("read_at", { withTimezone: true }),
+}, (t) => [uniqueIndex("uq_pinbox_dedupe").on(t.dedupeKey), index("idx_pinbox_patient").on(t.patientId, t.id)]);
+
+/** إشعاراتُ هاتف المريض — اشتراكٌ لكلّ جهازٍ مسجَّل. */
+export const patientPushSubscriptions = pgTable("patient_push_subscriptions", {
+  id: serial("id").primaryKey(),
+  deviceId: integer("device_id").notNull().references(() => patientPortalDevices.id, { onDelete: "cascade" }),
+  endpoint: text("endpoint").notNull(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  failures: integer("failures").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("uq_ppush_endpoint").on(t.endpoint), index("idx_ppush_device").on(t.deviceId)]);

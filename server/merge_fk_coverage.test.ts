@@ -73,6 +73,11 @@ const MERGE_DECISIONS: Record<string, string> = {
   "pending_service_charges.patient_id": "repoint — المبلغ المعلّق يتبع صاحبه",
   "pending_service_charge_events.patient_id": "repoint — الرحلة تتبع صفّها وصاحبَه",
   "patient_contacts.patient_id": "ختم جهة المصدر المتصادمة ثم repoint — نشِطٌ واحد والتاريخ محفوظ",
+  //  بوابةُ المريض (ترحيل ٢٢٤).
+  "patient_appointments.patient_id": "repoint — مواعيدُ المريض تتبع صاحبَها",
+  "patient_inbox.patient_id": "repoint — صندوقُ المريض يتبع صاحبَه",
+  "patient_portal_access.patient_id": "حذف كود المصدر — للهدف كودُه",
+  "patient_portal_devices.patient_id": "حذف أجهزة المصدر واشتراكاتِها — يدخل من جديد بكود الملفّ المدموج",
   "patient_notification_deliveries.patient_id": "repoint — الصادر يتبع المريض، ولا تصادم فيه",
   //  الرقمُ المشترك (ترحيل ١٤٧، §4.ef): مَن كان رقمُه «مشتركاً مع» المصدر صار مشتركاً مع الهدف — فلا يضيع الربطُ بدمج صاحب الرقم.
   //  والهدفُ الذي كان يشير إلى المصدر لا يشير إلى نفسه: يُفرَّغ.
@@ -130,6 +135,7 @@ const MERGE_DECISIONS: Record<string, string> = {
   "cost_entries.case_id": "remap مقيَّد بـ patient_id للمصدر إلى حالة الهدف، قبل الحذف",
   "medical_review_requests.case_id": "remap مقيَّد بـ patient_id للمصدر إلى حالة الهدف",
   //  خطّةُ الأقساط تتبع قسمَها (ترحيل ١٤٢، §4.ea)، وخطّتان نشطتان على القسم نفسِه تردّان الدمجَ قبل أوّل كتابة.
+  "patient_appointments.case_id": "remap مقيَّد بـ patient_id للمصدر إلى حالة الهدف، قبل الحذف (بوابةُ المريض)",
   "installment_plans.case_id": "remap من حالة المصدر إلى حالة الهدف؛ وخطّتان نشطتان على نوع القسم نفسِه ⟵ رفضُ الدمج",
 
   // ── تشير إلى patient_device_episodes.id (migration 049) ────────────────
