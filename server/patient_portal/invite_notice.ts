@@ -6,7 +6,7 @@
 import { AsyncLocalStorage } from "async_hooks";
 import type { Request, Response, NextFunction } from "express";
 import { PORTAL_INVITE_HEADER } from "@shared/patient_portal";
-import { isPortalEligibleTx } from "./eligibility";
+import { isPortalEligibleTx, withPortalEligibilityLock } from "./eligibility";
 import { hasActiveDevice } from "./store";
 
 const store = new AsyncLocalStorage<{ ids: number[] }>();
@@ -40,7 +40,9 @@ export function notePortalInvite(patientId: unknown): void {
 /** أيُّ المرضى المسجَّلين يُعلَن له — المؤهَّلُ بلا جهازٍ نشِط، الأوّلُ وحده. */
 export async function portalInviteFor(ids: readonly number[]): Promise<number | null> {
   for (const id of ids) {
-    if ((await isPortalEligibleTx(null, id)) && !(await hasActiveDevice(id))) return id;
+    //  تحت قفل الأهليّة نفسِه الذي يُخرج الجهاز (`revokeIfStillIneligible`) — فلا يرى جهازاً سيُخرَج بعد قليل (مراجعةُ Codex على #875).
+    const invite = await withPortalEligibilityLock(id, async (tx) => (await isPortalEligibleTx(tx, id)) && !(await hasActiveDevice(id, tx)));
+    if (invite) return id;
   }
   return null;
 }

@@ -6,7 +6,7 @@
 //  • **ولا يمسّ `req.session`** — جلسةُ موظّفٍ على المتصفّح نفسِه تبقى كما هي، ولا تكفي للبوابة.
 import type { Request, Response, NextFunction } from "express";
 import { PORTAL_COOKIE, PORTAL_DEVICE_DAYS, PORTAL_REFRESH_AFTER_MS } from "@shared/patient_portal";
-import { isPortalEligibleTx } from "./eligibility";
+import { isPortalEligibleTx, withPortalEligibilityLock } from "./eligibility";
 import { deviceByToken, portalNow, refreshDevice, revokeDeviceTx, touchDevice } from "./store";
 
 export interface PortalAuth { deviceId: number; patientId: number }
@@ -36,6 +36,17 @@ export function clearPortalCookie(res: Response): void {
   res.clearCookie(PORTAL_COOKIE, { httpOnly: true, secure: secure(), sameSite: "lax", path: "/" });
 }
 
+/** فقدُ الأهليّة يمسح ملفَّ التعريف من الهاتف — فيُخرَج الجهازُ معه (واشتراكُ إشعاراته)، وإلّا بقي «نشطاً» لا يُستعمل
+ *  فحجب تنبيهَ «نزّل التطبيق للمريض» إن اشترى ثانيةً وظهر للموظّف جهازاً قائماً (مراجعةُ Codex على #874).
+ *  **والإخراجُ بعد إعادة الفحص تحت قفل الأهليّة** (مراجعةُ Codex على #875): شراءٌ التُزم بين الفحص الأوّل والإخراج يُبقي الجهاز. */
+export async function revokeIfStillIneligible(deviceId: number, patientId: number): Promise<boolean> {
+  return withPortalEligibilityLock(patientId, async (tx) => {
+    if (await isPortalEligibleTx(tx, patientId)) return false;
+    await revokeDeviceTx(tx, deviceId, null, "ineligible");
+    return true;
+  });
+}
+
 const TOUCH_EVERY_MS = 10 * 60_000;
 
 /** يقرأ الجهاز ويفحصه — ويكتب ٤٠١ بنفسه عند الرفض. */
@@ -48,12 +59,7 @@ export async function requirePortalDevice(req: Request, res: Response, next: Nex
     const d = await deviceByToken(token);
     const now = portalNow();
     if (!d || d.revokedAt || d.expiresAt.getTime() <= now.getTime()) return deny();
-    if (!(await isPortalEligibleTx(null, d.patientId))) {
-      //  فقدُ الأهليّة يمسح ملفَّ التعريف من الهاتف — فيُخرَج الجهازُ معه (واشتراكُ إشعاراته)، وإلّا بقي «نشطاً» لا يُستعمل
-      //  فحجب تنبيهَ «نزّل التطبيق للمريض» إن اشترى ثانيةً وظهر للموظّف جهازاً قائماً (مراجعةُ Codex على #874).
-      await revokeDeviceTx(null, d.id, null, "ineligible");
-      return deny();
-    }
+    if (!(await isPortalEligibleTx(null, d.patientId)) && (await revokeIfStillIneligible(d.id, d.patientId))) return deny();
     //  التجديدُ المتدحرج: الانتهاءُ يُحسب سنةً من آخر تجديد — فمرورُ يومٍ عليه يعني أنه أقلُّ من سنةٍ ناقصاً يوماً.
     const sinceRefresh = PORTAL_DEVICE_DAYS * 24 * 3600_000 - (d.expiresAt.getTime() - now.getTime());
     if (sinceRefresh >= PORTAL_REFRESH_AFTER_MS) {

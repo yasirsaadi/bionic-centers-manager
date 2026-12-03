@@ -8,7 +8,8 @@ import { storage } from "./storage";
 import { setPushSenderForTest } from "./web_push/push";
 import { setPortalClockForTest, hashToken } from "./patient_portal/store";
 import { runAppointmentRemindersOnce } from "./patient_portal/notify";
-import { notePortalInvite, portalInviteMiddleware } from "./patient_portal/invite_notice";
+import { notePortalInvite, portalInviteFor, portalInviteMiddleware } from "./patient_portal/invite_notice";
+import { revokeIfStillIneligible } from "./patient_portal/auth";
 import { invalidateClosedBranches } from "./branches/closure";
 import { softDeletePatient } from "./patients/trash_store";
 import { physioPaidGiftSplit, physioPaidGiftTotals, physioPaidGiftLines, giftPhrase } from "@shared/physio_paid_gift";
@@ -325,6 +326,42 @@ async function main() {
     await q(`UPDATE prosthetic_work_orders SET status='active' WHERE id=$1`, [wo2]);
     same("ط٦ج. فإن عادت مؤهَّلةً فلا جهازَ نشطاً يحجب تنبيهَ «نزّل التطبيق»",
       (await q(`SELECT count(*)::int n FROM patient_portal_devices WHERE patient_id=$1 AND revoked_at IS NULL AND expires_at > now()`, [p2]))[0].n, 0);
+    //  ط٦د–ط٦و: الإخراجُ بفقد الأهليّة و«نزّل التطبيق» بعد الشراء متسلسلان بقفل الأهليّة (مراجعةُ Codex على #875).
+    {
+      const ckZ2 = cookieOf(await login("زينب أحمد علي", PHONE, await codeOf(p2)));
+      const devZ2 = Number((await q(`SELECT id FROM patient_portal_devices WHERE patient_id=$1 AND revoked_at IS NULL ORDER BY id DESC LIMIT 1`, [p2]))[0]?.id);
+      same("ط٦د. مؤهَّلةٌ ⟵ «أخرِج إن لم تكن مؤهَّلة» لا يُخرج", [!!ckZ2, await revokeIfStillIneligible(devZ2, p2),
+        (await q(`SELECT revoked_at IS NULL AS a FROM patient_portal_devices WHERE id=$1`, [devZ2]))[0].a], [true, false, true]);
+      const settle = async <T,>(pr: Promise<T>, ms: number) => Promise.race([pr.then(() => "done"), new Promise((r) => setTimeout(() => r("waiting"), ms))]);
+      //  (١) الإخراجُ يجري (القفلُ ممسوك والجهازُ مُخرَجٌ غيرَ ملتزَم) ⟵ فحصُ الشراء ينتظر ثمّ يرى الجهازَ مُخرَجاً فيُعلن.
+      const c = await pool.connect();
+      try {
+        await c.query("BEGIN");
+        await c.query("SELECT pg_advisory_xact_lock(hashtext('portal_eligibility'), $1)", [p2]);
+        await c.query("UPDATE patient_portal_devices SET revoked_at=now(), revoke_reason='ineligible' WHERE id=$1", [devZ2]);
+        const inv = portalInviteFor([p2]);
+        const mid = await settle(inv, 400);
+        await c.query("COMMIT");
+        same("ط٦ه. فحصُ «نزّل التطبيق» ينتظر إخراجاً جارياً ثمّ يُعلن لها", [mid, await inv], ["waiting", p2]);
+      } finally { c.release(); }
+      //  (٢) فقدت الأهليّةَ، وفحصُ الشراء يمسك القفل، والشراءُ يلتزم قبل أن يُفلت ⟵ الإخراجُ ينتظر ثمّ يعيد الفحص فلا يُخرج.
+      const ckZ3 = cookieOf(await login("زينب أحمد علي", PHONE, await codeOf(p2)));
+      const devZ3 = Number((await q(`SELECT id FROM patient_portal_devices WHERE patient_id=$1 AND revoked_at IS NULL ORDER BY id DESC LIMIT 1`, [p2]))[0]?.id);
+      await q(`UPDATE prosthetic_work_orders SET status='cancelled' WHERE id=$1`, [wo2]);
+      const c2 = await pool.connect();
+      try {
+        await c2.query("BEGIN");
+        await c2.query("SELECT pg_advisory_xact_lock(hashtext('portal_eligibility'), $1)", [p2]);
+        const rv2 = revokeIfStillIneligible(devZ3, p2);
+        const mid2 = await settle(rv2, 400);
+        await q(`UPDATE prosthetic_work_orders SET status='active' WHERE id=$1`, [wo2]);
+        await c2.query("COMMIT");
+        same("ط٦و. شراءٌ التُزم قبل الإخراج ⟵ الجهازُ يبقى، والطلبُ التالي ٢٠٠", [!!ckZ3, mid2, await rv2,
+          (await q(`SELECT revoked_at IS NULL AS a FROM patient_portal_devices WHERE id=$1`, [devZ3]))[0].a,
+          (await http("GET", "/api/portal/me", { cookie: ckZ3 })).status], [true, "waiting", false, true, 200]);
+      } finally { c2.release(); }
+      await q(`UPDATE patient_portal_devices SET revoked_at=now(), revoke_reason='test' WHERE patient_id=$1 AND revoked_at IS NULL`, [p2]);
+    }
     //  مريضٌ في السلّة.
     const p5 = await patient("حسن كريم", "07711112222", 1);
     await q(`INSERT INTO payments (patient_id, branch_id, amount, payment_treatment_type, session_count, date) VALUES ($1,1,100000,'تمارين',4,'2029-12-01 10:00')`, [p5]);
