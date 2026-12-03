@@ -12,12 +12,12 @@ export type SeasonalTheme = "christmas";
 export const seasonalModeOf = (raw: unknown): SeasonalMode =>
   (SEASONAL_MODES as readonly unknown[]).includes(raw) ? (raw as SeasonalMode) : "auto";
 
-/** موسمُ الكريسمس ورأسِ السنة: من ١٥ كانون الأول إلى ٧ كانون الثاني (يومُ بغداد `YYYY-MM-DD`، والطرفان شاملان). */
+/** موسمُ الكريسمس ورأسِ السنة: من ١ كانون الأول إلى ٧ كانون الثاني (قرارُ المالك ٢٠٢٦-١٢-٠٣ «من الآن لحين ٧ كانون الثاني»؛ يومُ بغداد `YYYY-MM-DD`، والطرفان شاملان). */
 export function christmasSeason(ymd: string): boolean {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
   if (!m) return false;
   const mo = Number(m[2]), d = Number(m[3]);
-  return (mo === 12 && d >= 15) || (mo === 1 && d <= 7);
+  return (mo === 12 && d >= 1) || (mo === 1 && d <= 7);
 }
 
 /** زينةُ اليوم: المطفأةُ لا شيء، والدائمةُ الكريسمس، والتلقائيةُ في موسمها وحده. */

@@ -276,7 +276,7 @@ export function BranchGate({ children }: BranchGateProps) {
           </Button>
         </div>
         <div className="text-center mb-8">
-          <div className="mb-4"><SeasonalLogo><img src={logoImage} alt="Bionic Logo" className="w-28 h-28 sm:w-32 sm:h-32 object-contain mx-auto" /></SeasonalLogo></div>
+          <div className="mb-4"><SeasonalLogo size="large"><img src={logoImage} alt="Bionic Logo" className="w-28 h-28 sm:w-32 sm:h-32 object-contain mx-auto" /></SeasonalLogo></div>
           <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-800 text-center">{t.login.title}</h1>
           <p className="text-muted-foreground mt-2">{t.login.subtitle}</p>
         </div>

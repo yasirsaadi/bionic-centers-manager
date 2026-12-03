@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { SantaHat, SEASONAL_HAT_ON_LOGO } from "@/components/SeasonalDecor";
+import { SeasonalOrnaments } from "@/components/SeasonalDecor";
 import { SEASONAL_MODES, SEASONAL_MODE_LABELS, type SeasonalMode } from "@shared/seasonal_decor";
 import logoImage from "@/assets/logo.png";
 
@@ -33,11 +33,11 @@ export default function SeasonalDecorCard() {
       <div className="flex items-start gap-4 flex-wrap">
         <span className="relative inline-block shrink-0" aria-hidden="true">
           <img src={logoImage} alt="" className="w-14 h-14 object-contain" />
-          <span className={`pointer-events-none absolute ${SEASONAL_HAT_ON_LOGO}`}><SantaHat className="w-full h-auto" /></span>
+          <SeasonalOrnaments size="large" />
         </span>
         <p className="text-sm text-muted-foreground leading-7 flex-1 min-w-[220px]">
-          قبّعةُ «بابا نويل» فوق شعار بايونك، وثلجٌ خفيف في صفحتَي الدخول — في شاشات الموظّفين وصفحتَي دخول المريض وصفحته.
-          «تلقائياً» تظهر من 15 كانون الأول إلى 7 كانون الثاني وحدها.
+          ندفُ ثلجٍ وغصنُ «هولي» حول شعار بايونك — والشعارُ نفسُه لا يُغطّى — وثلجٌ خفيف في صفحتَي الدخول — في شاشات الموظّفين وصفحتَي دخول المريض وصفحته.
+          «تلقائياً» تظهر من 1 كانون الأول إلى 7 كانون الثاني وحدها.
         </p>
       </div>
       <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="زينة المواسم">

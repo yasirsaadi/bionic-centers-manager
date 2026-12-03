@@ -113,7 +113,7 @@ export function PortalLogin({ onLoggedIn }: { onLoggedIn: () => void }) {
       <div className="relative z-10 mx-auto w-full max-w-md">
         <div className="flex flex-col items-center text-center text-white">
           <div className="w-20 h-20 rounded-3xl bg-white grid place-items-center shadow-xl">
-            <SeasonalLogo><img src={logoImage} alt="شعار المركز" className="w-16 h-16 object-contain" /></SeasonalLogo>
+            <SeasonalLogo size="large"><img src={logoImage} alt="شعار المركز" className="w-16 h-16 object-contain" /></SeasonalLogo>
           </div>
           <h1 className="mt-4 text-2xl font-extrabold">صفحة المريض</h1>
           <p className="mt-1 text-sm text-teal-50">مجموعة مراكز د. ياسر الساعدي</p>
