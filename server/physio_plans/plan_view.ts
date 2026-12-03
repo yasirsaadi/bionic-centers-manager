@@ -7,7 +7,7 @@ import {
   redFlagsOf, type V2Field,
 } from "@shared/physio_exam_v2";
 import { constraintVerdict } from "@shared/physio_constraint_gate";
-import { buildExecSheet, buildPlanView, doctorSummary, doseChecks, shortWhole, type ExecSheet, type PlanView, type SummaryPoint, type DoseCheck } from "@shared/physio_plan_view";
+import { buildExecSheet, buildPlanView, doctorSummary, doseChecks, shortWhole, therapistBrief, type TherapistBrief, type ExecSheet, type PlanView, type SummaryPoint, type DoseCheck } from "@shared/physio_plan_view";
 import { EXERCISE_IMAGE_FILES, exerciseImageUrl } from "@shared/physio_exercise_media";
 import type { PlanSnapshot } from "@shared/physio_plan_versions";
 import type { QaRound } from "@shared/physio_agent";
@@ -28,6 +28,7 @@ const MEASURED_CORE = ["painNow", "painWorstWeek", "irritability", "fac", "walki
 
 export interface PlanViewPayload {
   view: PlanView; summary: SummaryPoint[] | null; doseChecks: DoseCheck[] | null;
+  /** **ملخّصُ المعالج المبتدئ** (ملاحظةُ سليم ٢٠٢٦-١٢-٠٣) — للجميع، من الخطّة نفسِها. */ brief: TherapistBrief;
   /** §4.ia — **ورقةُ التنفيذ المختصرة** (الأقسامُ الأربعة) من الجدول الفعليّ — والطباعةُ تعرضها وحدها. */ exec: ExecSheet;
   findings: { target: string; kind: string; itemLabelAr: string }[];
   patient: { id: number; name: string | null; code: string | null }; branchName: string | null;
@@ -99,7 +100,7 @@ export async function planViewPayload(ex: any, a: {
     });
   }
   return {
-    view, summary, doseChecks: checks, exec,
+    view, summary, doseChecks: checks, exec, brief: therapistBrief(view, exec),
     findings: verdict.findings.map((f) => ({ target: f.target, kind: f.kind, itemLabelAr: f.itemLabelAr })),
     patient: { id: a.patientId, name: pt?.name ?? null, code: pt?.patient_code ?? null }, branchName: pt?.branch ?? null,
     exam: a.exam ? { diagnosis: a.exam.diagnosis, chiefComplaint: a.exam.chiefComplaint, signedAt: a.exam.signedAt, doctorName: a.exam.doctorName || null } : null,

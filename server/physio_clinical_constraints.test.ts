@@ -40,7 +40,7 @@ import {
 import { parsePlanEdit } from "@shared/physio_plan_versions";
 import { sanitizeTimingEntry, summarizeTiming } from "@shared/physio_agent_timing";
 import { evalTiming } from "./physio_agent/eval_view";
-import { buildPlanView, doctorSummary } from "@shared/physio_plan_view";
+import { briefText, buildPlanView, doctorSummary } from "@shared/physio_plan_view";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -470,6 +470,21 @@ async function main() {
       [ap.status, ap.json?.view?.draft, ap.json?.view?.version, Boolean(ap.json?.view?.versionAt), apTech.status, apTech2.status, apTech2.json?.view?.draft,
        apTech2.json?.view?.version, apTech2.json?.summary ?? null],
       [200, false, 3, true, 403, 200, false, 3, null]);
+    //  **ملخّصُ المعالج المبتدئ** (ملاحظةُ سليم ٢٠٢٦-١٢-٠٣): للمعتمِد وللمعالج حاملِ الجزء، من الخطّة نفسِها — الممنوعُ وقيودُ المعاينة، ومتى يتوقّف،
+    //  والأجهزةُ بدقائقها وتكرارها، وتمارينُ كلّ مرحلةٍ بجرعة الزيارة، ومتى ينتقل — ولا سطرَ ليس في الخطّة.
+    const br = apTech2.json?.brief, brD = vd.json?.brief;
+    const vw = apTech2.json?.view, ex2 = apTech2.json?.exec;
+    same("ح.٣ب **ملخّصُ المعالج** للمعالج والمعتمِد: الممنوعُ بقيود المعاينة، والتوقّفُ من قواعد الخطّة، والأجهزةُ بلا «التمرين» وبتكرار ورقة التنفيذ، والمراحلُ بعددها وتمارينِها، والانتقالُ من معاييرها",
+      [Boolean(br), Boolean(brD), (br?.forbidden ?? []).some((f: string) => /^قيدُ المعاينة: /.test(f)) === (vw?.constraints ?? []).length > 0,
+       (br?.stopWhen ?? []).length > 0 && (br?.stopWhen ?? []).length <= 4,
+       (br?.devices ?? []).map((d: any) => d.nameAr).join("|") === (ex2?.devices ?? []).map((d: any) => d.nameAr).join("|"),
+       (br?.devices ?? []).every((d: any, i: number) => d.how.includes(ex2.devices[i].frequency)),
+       (br?.phases ?? []).length === (vw?.phases ?? []).length,
+       (br?.phases ?? []).every((p: any, i: number) => p.exercises.length === vw.phases[i].items.filter((it: any) => it.kind === "exercise").length),
+       (br?.phases ?? []).every((p: any, i: number) => p.nextWhen.length === Math.min(3, String(vw.phases[i].progressWhen ?? "").split(/\n+/).filter((l: string) => l.trim()).length))],
+      [true, true, true, true, true, true, true, true, true]);
+    same("ح.٣ج **«briefText» يقصّ عند نهاية جملة** ولا يمسّ القصير", [briefText("قصير"), briefText("أ".repeat(80) + "، " + "ب".repeat(100), 120), briefText(null)],
+      ["قصير", "أ".repeat(80) + "…", null]);
     const adaptedItems = (ap.json?.view?.phases ?? []).flatMap((p: any) => p.items).filter((it: any) => it.adapted);
     same("ح.٤ **التعليماتُ المعدَّلة لقيدٍ تحلّ محلَّ خطوات البطاقة في الورقة** ولا تُطبع البطاقةُ المخالفة", [adaptedItems.length > 0 && adaptedItems.every((it: any) => it.assistance === null && it.steps.length > 0),
       JSON.stringify(ap.json?.view ?? {}).includes("يساعد اليد القدم")], [true, false]);
@@ -690,10 +705,11 @@ async function main() {
     let ap11 = await approve(Number(pl11.id));
     if (ap11.json?.code === "proposal_changed") ap11 = await approve(Number(pl11.id));
     const v11 = (await q(`SELECT snapshot FROM physio_plan_versions WHERE plan_id = $1 AND version = 1`, [pl11.id]))[0]?.snapshot;
-    same("ك.١١ **«جدول الأجهزة» في الاقتراح** يحمل مانعَي التيكار (السببُ والشرط) وأجهزتَه، وإزالتُه من «deviceSchedule» تُقبل فلا مانع، ولا تكتب «صُحِّح للقيود» بل «صُحِّح الجدول»، والنسخةُ ١ بلاه",
+    //  **وقاعدةُ سليم ٢٠٢٦-١٢-٠٣** (الأجهزةُ إلزامية): إزالةُ الجهاز الوحيد تُقبل في الجدول، والاعتمادُ يُحجب «no_device» ما دام جهازٌ مسموح.
+    same("ك.١١ **«جدول الأجهزة» في الاقتراح** يحمل مانعَي التيكار (السببُ والشرط) وأجهزتَه، وإزالتُه من «deviceSchedule» تُقبل فلا مانعَ جدول، ولا تكتب «صُحِّح للقيود» بل «صُحِّح الجدول» — وبلا جهازٍ باقٍ يُحجب الاعتماد «no_device»",
       [(sc11?.issues ?? []).map((i: any) => i.code).sort(), (sc11?.devices ?? []).map((d: any) => d.deviceCode), rm11.status, (sc11b?.issues ?? []).length,
-        Boolean(res11?.final?.constraintFix), Boolean(res11?.final?.scheduleFix), ap11.status, (v11?.devices ?? []).map((d: any) => d.deviceCode)],
-      [["adjunct_reason_missing", "adjunct_reassess_missing"], ["tecar"], 200, 0, false, true, 200, ["exercise"]]);
+        Boolean(res11?.final?.constraintFix), Boolean(res11?.final?.scheduleFix), ap11.status, (ap11.json?.blocking ?? []).map((b: any) => b.code), v11 ?? null],
+      [["adjunct_reason_missing", "adjunct_reassess_missing"], ["tecar"], 200, 0, false, true, 409, ["no_device"], null]);
     //  **التجربة ٣١** (طلبُ المالك): سببُ التيكار «في المرحلة الأولى» والجدولُ «كلّ جلسة» — الكاتبُ يُعاد إليه التعارضُ في كلّ جولة، والاعتمادُ يُحجب،
     //  ولا يُفترض نطاق؛ والتصحيحُ بنطاقٍ صريح يوافق المرحلة يُقبل، والصفُّ والورقةُ والتنفيذُ بالنطاق نفسِه. ونسخةُ الكاتب بالنطاق الموافق تُقبل كما هي.
     const R31 = "يُعطى التيكار قبل التمرين لتسهيل الحركة في المرحلة الأولى";

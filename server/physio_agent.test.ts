@@ -168,6 +168,17 @@ async function main() {
   same("G.4d خارج المكتبة: «غيرُ موصى به» يُحذف", (() => {
     const r = gate(oolPlan({ devices: [dev("electro", { evidence: "not_recommended" })] }), { protocol: null }); return codes(r).includes("not_recommended"); })(), true);
   same("G.4e بلا أساسيّ ⟵ تنبيهٌ لا منع", (() => { const r = gate(lib({ devices: [dev("shockwaves", { use: "adjunct", btl_model_id: "rswt-elite" })] })); return [codes(r).includes("no_core_device"), r.blocking.length]; })(), [true, 0]);
+  //  **الأجهزةُ إلزامية** (قاعدةُ سليم ٢٠٢٦-١٢-٠٣): خطّةٌ بالتمرين وحده ⟵ «no_device» مانعٌ بالمسموح؛ وكلُّ جهازٍ ممنوعٌ أو غيرُ متوفّر ⟵ تنبيهٌ بسببه.
+  same("G.4f **بلا جهاز ⟵ مانع «no_device» بالمسموح** (أساسيٌّ ومساعدٌ متوفّران غيرُ ممنوعَين، لا «لا يُستخدم» ولا غيرُ المتوفّر)", (() => {
+    const r = gate(lib({ devices: [dev("exercise")] }));
+    const b = r.blocking.find((x) => x.code === "no_device"); return [Boolean(b), b?.after]; })(), [true, ["electro", "shockwaves"]]);
+  same("G.4g **كلُّ جهازٍ ممنوعٌ بالمعاينة أو غيرُ متوفّر ⟵ لا منع، وتنبيهُ «no_device_allowed»**", (() => {
+    const r = gate(lib({ devices: [] }), { forbidden: [{ deviceCode: "electro", reasonAr: "منظّم", source: "exam" }, { deviceCode: "shockwaves", reasonAr: "وارفارين", source: "exam" }] });
+    return [r.blocking.map((x) => x.code), codes(r).includes("no_device_allowed")]; })(), [[], true]);
+  same("G.4h **خارج المكتبة**: بلا جهاز ⟵ مانع، والمسموحُ ما في الفرع غيرُ ممنوع وليس التمرين", (() => {
+    const r = gate(oolPlan({ devices: [] }), { protocol: null });
+    return r.blocking.find((x) => x.code === "no_device")?.after; })(), ["electro", "megnatik", "shockwaves", "tecar", "ultrasound"]);
+  same("G.4i **وبجهازٍ واحد لا مانع**", gate(lib({ devices: [dev("electro")] })).blocking.some((x) => x.code === "no_device"), false);
   same("G.5 الدقائقُ فوق سطر البروتوكول تُقصّ", (() => { const r = gate(lib({ devices: [dev("electro", { minutes: 45 })] })); return [r.plan.devices[0].minutes, codes(r).includes("minutes_clamped")]; })(), [20, true]);
   same("G.7 **الموجاتُ بلا موديل ⟵ «راجِع» في الجولات، ثمّ تُحذف في النهائيّ**", [gate(lib({ devices: [dev("electro"), dev("shockwaves")] })).blocking.map((b) => b.code),
     (() => { const r = gate(lib({ devices: [dev("electro"), dev("shockwaves")] }), { final: true }); return [r.blocking.length, dcodes(r), codes(r).includes("btl_model_missing")]; })()],

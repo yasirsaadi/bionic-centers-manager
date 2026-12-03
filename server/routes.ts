@@ -2768,6 +2768,15 @@ export async function registerRoutes(
     }
     //  ══ **«بانتظار اعتماد المسؤول» على تكلفة القسم** (§4.hh التكملة ٣) — طلبُ التعديل المعلَّق لكلّ قسم، لمن يرى الكلفة (لا الطبيب المحجوب عنها).
     const pendingCost = financiallyBlind ? new Map() : await pendingCaseCostRequestsForPatient(id);
+    //  ══ **جهازٌ ينتظر قرار البيع** — ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالةَ المريض): الشرطُ نفسُه الذي يردّ به
+    //  `caseCostEditBlockTx` القلمَ بـ٤٠٩ (`hasActiveFollowup` بنوع القسم) — فالشاشةُ لا تعرض قلماً يرفضه الخادمُ دائماً.
+    const pendingSaleTypes = new Set<string>();
+    if (!financiallyBlind) {
+      for (const t of ["prosthetic", "medical_support"] as const) {
+        if (cases.some((c: any) => c.caseType === t)
+          && await followupStore.hasActiveFollowup({ patientId: id, serviceType: t })) pendingSaleTypes.add(t);
+      }
+    }
     // Attach per-case paid total + visit count (case-attributed rows).
     const enriched = cases.map((c0000) => {
       const pc = pendingCost.get(c0000.id);
@@ -2777,7 +2786,8 @@ export async function registerRoutes(
       const devs = devicesByCase.get(c00.id);
       const c0 = devs && devs.length >= 2 ? { ...c00, devices: devs } : c00;
       const nb = notBought.get(c0.id);
-      const c = nb ? { ...c0, notBought: nb } : c0;
+      const c1 = nb ? { ...c0, notBought: nb } : c0;
+      const c = pendingSaleTypes.has((c1 as any).caseType) ? { ...c1, pendingSale: true } : c1;
       const caseVisits = visits.filter((v: any) => v.caseId === c.id);
       if (financiallyBlind) {
         const { cost, costSource, ...clinical } = c as any;

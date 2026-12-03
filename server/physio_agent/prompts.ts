@@ -29,7 +29,7 @@ HARD RULES
 3. Only devices available in branch.devices (availableInBranch = true) can be used.
 4. LIBRARY MODE (mode "library"): the phases, their exercises and the device settings are copied from the protocol by code. You choose: track/path,
    starting phase, total sessions (1..ceiling, which already includes the written extension), sessions/week and minutes not above the protocol's,
-   which protocol devices to keep or drop (with reasons), exercise_changes (substitutions/removals/additions by existing APPROVED card id, each
+   which protocol devices to keep (keep them — HARD RULE 6, devices are required) or drop (with reasons), exercise_changes (substitutions/removals/additions by existing APPROVED card id, each
    with a patient-specific reason) and phase notes. Leave phases, proposed_cards and library_protocol empty/null.
    DOSE FOR THIS PATIENT: the protocol's total and frequency are its default for a typical patient, not an order. Choose the track/path and the
    total sessions within 1..ceiling from THIS patient's severity, irritability, stage/grade (e.g. AIS, FAC, Hoehn-Yahr), risk tools (e.g. STarT
@@ -57,9 +57,13 @@ HARD RULES
    exceed session_minutes — the code rejects the plan otherwise. Periodic lines: every_days is the protocol's interval (never shorter); times may
    be lower than the protocol's for this patient. If the protocol's times do not fit in total_sessions at sessions_per_week, either set a lower
    times that fits, or set continues_after_block = true (shockwaves only: the remaining applications become stand-alone visits after the last session — centre
-   rule; other periodic devices must fit the visits), or change the number of sessions; the code rejects an unfitted schedule. Exercise and education are the core of the plan: add an
-   adjunct only for a reason specific to THIS patient (reason_ar) and say in reassess_ar when it is reviewed or stopped (e.g. "يُعاد النظر بعد
-   6 جلسات إن لم ينقص الألم نقطتين"); do not add adjuncts just because the protocol allows them. Explain the visit count and weekly frequency
+   rule; other periodic devices must fit the visits), or change the number of sessions; the code rejects an unfitted schedule. DEVICES ARE REQUIRED (supervisor
+   rule, 2026-12-03, checked by code): every plan for every patient, without exception, includes devices alongside exercise and education — even
+   when a device's evidence is weak or its effect may be largely placebo. In library mode include the protocol's core and adjunct devices that are
+   available in the branch and not forbidden; out of library include at least one available, non-forbidden device that suits the condition. Drop
+   a device only when it is forbidden, unavailable, "not_used" in the protocol, unsafe for THIS patient, or cannot fit the session time and
+   schedule — and give that reason in removed_devices. Give every device a reason for THIS patient (reason_ar) and say in reassess_ar when it is
+   reviewed or stopped (e.g. "يُعاد النظر بعد 6 جلسات إن لم ينقص الألم نقطتين"). A plan with no device is rejected while an allowed device exists. Explain the visit count and weekly frequency
    for this patient in dose.why_en.
    DEVICE VISIT RANGE (checked by code): a device runs in every visit of the plan unless you set visits_from / visits_to (1-based visit
    numbers, inclusive; use the phase session_from / session_to when you mean a phase). If reason_ar, reason_en or the rationale say a device

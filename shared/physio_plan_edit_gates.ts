@@ -7,7 +7,7 @@
 // وما يمنع في كلّ حال: البوّابةُ مغلقة أو لا معاينةَ حيّة، والعددُ دون ما نُفّذ، والجرعةُ غيرُ صالحة، والخطّةُ الفارغة، والمراحلُ خارجَ بنية البروتوكول.
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr } from "./btl_devices";
-import { BTL_TO_PROTOCOL_KEY, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
+import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, planDeviceCount, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_agent";
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText } from "./physio_agent_gates";
@@ -368,6 +368,12 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   // ── EG14 — خطّةٌ فارغة ──
   const exerciseCount = fixed.phases.reduce((n, p) => n + p.exercises.length, 0);
   if (!fixed.devices.length && !exerciseCount) always("empty_plan", null);
+  //  EG14b — **الأجهزةُ إلزامية** في كلّ نسخة (قاعدةُ سليم ٢٠٢٦-١٢-٠٣، `allowedPlanDevices`): مانعٌ في كلّ سياسة ما دام جهازٌ مسموح.
+  if (planDeviceCount(fixed.devices) === 0) {
+    const allowed = allowedPlanDevices(ctx, library);
+    if (allowed.length) log.push({ code: "no_device", kind: "blocking", target: "devices", reasonAr: GATE_REASONS.no_device, after: allowed, by: "gate" });
+    else warn("no_device_allowed", "devices");
+  }
   if (library && pr && !fixed.devices.some((d) => d.use === "core")) info("no_core_device", "devices");
 
   //  مراجعةُ الفرع — **الاحتياطاتُ الإلزامية في كلّ نسخة** (كـG15 في الكتابة الأولى): العامّةُ دائماً، والخاصّةُ بجهازٍ ما دام فيها.

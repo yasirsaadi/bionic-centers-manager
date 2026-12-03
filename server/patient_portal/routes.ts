@@ -189,6 +189,8 @@ const auditBase = (req: Request) => {
   return { userId: s?.userId ?? null, userName: s?.displayName ?? null, ipAddress: req.ip ?? null, userAgent: req.get?.("user-agent") ?? null };
 };
 
+export const APPOINTMENT_NOT_ELIGIBLE_MESSAGE = "المريض لم يشترِ شيئاً بعد — المواعيدُ لمن اشترى جهازاً أو جلسات";
+
 export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) {
   // ══════════════════════════════════════ للمريض ══════════════════════════════════════
   app.use("/api/portal", (req: Request, res: Response, next) => {
@@ -630,6 +632,8 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
       const out = await db.transaction(async (tx) => {
         //  قفلُ المريض أوّلاً (كجدول البكج) — فرزُ طابور الجلسات تحته.
         await tx.execute(sql`SELECT id FROM patients WHERE id = ${patient.id} FOR UPDATE`);
+        //  **المواعيدُ لمن اشترى** (ملاحظةُ المالك ٢٠٢٦-١٢-٠٣) — بأهليّة تطبيق المريض نفسِها، تحت قفله.
+        if (!(await isPortalEligibleTx(tx as any, patient.id))) return { notEligible: true as const };
         const [row] = await rowsOf(tx as any, sql`
           INSERT INTO patient_appointments (patient_id, case_id, branch_id, department, kind, kind_note, scheduled_at, patient_note, status, created_by, created_at)
           VALUES (${patient.id}, ${caseId}, ${v.branchId}, ${department}, ${v.kind}, ${v.kindNote}, ${v.scheduledAt}, ${v.patientNote}, 'scheduled',
@@ -643,6 +647,7 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
         const push = await appointmentNoticeTx(tx as any, Number(row.id), "created", String(row.id));
         return { id: Number(row.id), push };
       });
+      if ("notEligible" in out) return res.status(409).json({ code: "appointment_not_eligible", message: APPOINTMENT_NOT_ELIGIBLE_MESSAGE });
       firePortalPush(out.push);
       const [r] = await rowsOf(db as any, sql`${staffAppointmentSelect} WHERE a.id = ${out.id}`);
       return res.status(201).json({ appointment: staffAppointmentOf(r) });

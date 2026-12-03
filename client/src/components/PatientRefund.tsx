@@ -500,12 +500,23 @@ export function PatientRefundsBar({ patientId, patientName, canRequest, isAdmin 
     queryFn: async () => (await apiRequest("GET", `/api/patients/${patientId}/refunds`)).json(),
   });
   const rows = q.data ?? [];
-  if (!canRequest && !rows.length) return null;
+  //  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالةَ المريض): الزرُّ لمن عنده ما يُسترجع وحده — قسمٌ صافي مدفوعه فوق الصفر،
+  //  بالقاعدة التي تعرض بها النافذةُ أقسامَها. والمفتاحُ مفتاحُ النافذة نفسُه فيُشارَك المخبأ، وكلُّ كتابةٍ تُعيده (التحديثُ الحيّ
+  //  يُبطل كلَّ شيء عند الكاتب، والبادئةُ `/api/patient-refunds` تحت موضوع «patients» عند غيره) — فالدفعةُ الجديدة تُظهره.
+  //  وإن فشل الطلبُ يبقى الزرُّ كما كان: لا نُخفي عن صاحب الحقّ ما لا نعرف أنّه لا يحتاجه.
+  const opts = useQuery<{ cases: CaseOption[] }>({
+    queryKey: ["/api/patient-refunds", "options", patientId],
+    enabled: canRequest,
+    queryFn: async () => (await apiRequest("GET", `/api/patients/${patientId}/refund-options`)).json(),
+  });
+  const hasRefundable = (opts.data?.cases ?? []).some((c) => c.netPaid > 0);
+  const showRequest = canRequest && (opts.isError || (opts.data ? hasRefundable : false));
+  if (!showRequest && !rows.length) return null;
   return (
     <div className="space-y-2" data-testid="patient-refunds">
       <div className="flex items-center gap-2">
         {rows.length > 0 && <p className="font-semibold text-sm">الاسترجاع</p>}
-        {canRequest && (
+        {showRequest && (
           <Button size="sm" variant="outline" className="ms-auto gap-1 border-rose-400 text-rose-700 hover:bg-rose-50" onClick={() => setOpen(true)}
             data-testid="refund-open">
             <Undo2 className="w-3.5 h-3.5" /> {isAdmin ? "استرجاع مبلغ" : "طلب استرجاع"}

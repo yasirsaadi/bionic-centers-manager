@@ -163,7 +163,9 @@ export function PatientWorkOrderCard({ patientId }: { patientId: number }) {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
               <Item label="المرحلة" value={STAGE_LABELS[o.currentStage] ?? o.currentStage} />
               <Item label="بدء العمل" value={fmtD(o.startedAt)} />
-              <Item label="التسليم المتوقّع" value={fmtD(o.expectedDeliveryDate)} />
+              {/*  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالةَ المريض): الأمرُ الملغى لا تسليمَ له. */}
+              <Item label="التسليم المتوقّع"
+                value={o.status === "cancelled" || o.adminVoidReversalId ? "—" : fmtD(o.expectedDeliveryDate)} />
               <Item label={o.completedAt ? "تاريخ التسليم" : "الإنشاء"} value={fmtD(o.completedAt ?? o.createdAt)} />
             </div>
             {/*  **مَن أعطى الأمر ومتى** (طلبُ المالك ٢٠٢٦-٠٩-٣٠) — في الأوامر المكرّرة يُعرَف مَن كرّرها وفي أيّ ساعة. */}
@@ -176,7 +178,9 @@ export function PatientWorkOrderCard({ patientId }: { patientId: number }) {
                 تعرض الكلفة لا المدفوع. وهنا يُقرأ الاثنان بنظرة.
                 **والحجبُ بغياب الحقل لا بصفرٍ**: الخادمُ لا يرسلها أصلاً
                 لمن لا يملك عرضَ الدفعات. */}
-            {o.purpose !== "maintenance" && o.deviceEpisodeId != null
+            {/*  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالةَ المريض): الأمرُ المُبطَل إدارياً
+                لا مالَ عليه — المربّعُ كان يُظهر ديناً باقياً كاذباً. */}
+            {o.purpose !== "maintenance" && o.deviceEpisodeId != null && !o.adminVoidReversalId
               && typeof o.agreedCost === "number" && typeof o.paidOnDevice === "number" && (
               <div className="mt-2 grid grid-cols-3 gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-2 text-sm"
                 data-testid={`box-order-money-${o.id}`}>

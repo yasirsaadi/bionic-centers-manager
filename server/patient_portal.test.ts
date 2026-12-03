@@ -392,6 +392,11 @@ async function main() {
     const bName = (await q(`SELECT name FROM branches WHERE id=1`))[0].name;
     pushes.length = 0;
     const body = { caseId: c1, branchId: 1, date: "2030-01-13", time: "10:30", kind: "physio_session", patientNote: "أحضر الحذاء الرياضي" };
+    //  **المواعيدُ لمن اشترى** (ملاحظةُ المالك ٢٠٢٦-١٢-٠٣): مريضٌ عاين ولم يشترِ ⟵ ٤٠٩ «appointment_not_eligible» ولا صفَّ يُكتب، والمؤهَّلُ كما كان.
+    const neBefore = (await q(`SELECT count(*)::int n FROM patient_appointments WHERE patient_id=$1`, [p3]))[0].n;
+    const ne = await staff("POST", `/api/patients/${p3}/appointments`, S.recv1, { branchId: 1, date: "2030-01-13", time: "10:30", kind: "doctor_review", department: "general" });
+    same("ي٠ج. **مَن لم يشترِ لا يُحدَّد له موعد** ⟵ ٤٠٩ بسببه ولا صفّ",
+      [ne.status, ne.body?.code, (await q(`SELECT count(*)::int n FROM patient_appointments WHERE patient_id=$1`, [p3]))[0].n - neBefore], [409, "appointment_not_eligible", 0]);
     same("ي١. المعالجُ والطبيبُ لا يحدّدان ⟵ ٤٠٣", [(await staff("POST", `/api/patients/${p1}/appointments`, S.ther, body)).status, (await staff("POST", `/api/patients/${p1}/appointments`, S.doc, body)).status], [403, 403]);
     same("ي١ب. والاستقبالُ بلا «عرض المرضى» ⟵ ٤٠٣ (لا تحديدَ ولا قائمةَ يومٍ بأسماء المرضى وهواتفهم)",
       [(await staff("POST", `/api/patients/${p1}/appointments`, S.recvNoView, body)).status, (await staff("GET", `/api/appointments?branchId=1&date=2030-01-13`, S.recvNoView)).status,
@@ -444,15 +449,17 @@ async function main() {
     pushes.length = 0;
     const zAppt = await staff("POST", `/api/patients/${p2}/appointments`, S.admin, { branchId: 1, date: "2030-01-14", time: "10:00", kind: "fitting", department: "prosthetic" });
     await new Promise((r) => setTimeout(r, 300));
-    same("ي١٠ب. موعدٌ لمن خرج من الأهلية ⟵ لا إشعارَ هاتفٍ له ولا لعائلته (والجهازُ القديم غيرُ مُخرَج)",
-      [zAppt.status, pushes.length, (await q(`SELECT count(*)::int n FROM patient_portal_devices WHERE patient_id=$1 AND revoked_at IS NULL`, [p2]))[0].n > 0], [201, 0, true]);
-    await staff("POST", `/api/appointments/${zAppt.body?.appointment?.id}/status`, S.admin, { status: "cancelled", reason: "اختبار" });
+    //  ومنذ ملاحظة المالك ٢٠٢٦-١٢-٠٣ لا يُحدَّد موعدٌ لمن خرج من الأهلية أصلاً (٤٠٩) — فلا صفَّ ولا إشعار.
+    same("ي١٠ب. موعدٌ لمن خرج من الأهلية ⟵ يُردّ ٤٠٩ فلا إشعارَ هاتفٍ له ولا لعائلته (والجهازُ القديم غيرُ مُخرَج)",
+      [zAppt.status, zAppt.body?.code, pushes.length, (await q(`SELECT count(*)::int n FROM patient_portal_devices WHERE patient_id=$1 AND revoked_at IS NULL`, [p2]))[0].n > 0], [409, "appointment_not_eligible", 0, true]);
     await q(`UPDATE prosthetic_work_orders SET status='active' WHERE id=$1`, [wo2]);
     pushes.length = 0;
     const zAppt2 = await staff("POST", `/api/patients/${p2}/appointments`, S.admin, { branchId: 1, date: "2030-01-14", time: "11:00", kind: "fitting", department: "prosthetic" });
     await new Promise((r) => setTimeout(r, 300));
     same("ي١٠ج. وعادت مؤهَّلة ⟵ يصل هاتفَها وهاتفَ أحمد", pushes.map((p) => p.endpoint).sort(), [endpoint, "https://fcm.googleapis.com/fcm/send/portal-test-z"].sort());
     await staff("POST", `/api/appointments/${zAppt2.body?.appointment?.id}/status`, S.admin, { status: "cancelled", reason: "اختبار" });
+    //  إشعارُ الإلغاء يُرسل بلا انتظار — يُنتظر وصولُه قبل التصفير فلا يُحسب على التغيير التالي.
+    await new Promise((r) => setTimeout(r, 300));
     pushes.length = 0;
     const pt = await staff("PATCH", `/api/appointments/${apptId}`, S.recv1, { time: "12:00" });
     await new Promise((r) => setTimeout(r, 300));

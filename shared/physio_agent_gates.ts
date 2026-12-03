@@ -9,6 +9,7 @@ import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr, type BtlModel } from "./btl_devices";
 import { AGE_GROUPS, PROTOCOL_CATEGORIES, TOTAL_SESSIONS_MAX, doseError, normalizeDose, type CentreUse } from "./physio_protocols";
 import { BODY_REGIONS, EXERCISE_KINDS } from "./physio_exercises";
+import { EXERCISE_DEVICE_CODE } from "./physio_plans";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling, type AgentSource, type LibraryProtocolDraft, type PlanMeasure, type ProposedCard,
   type SubmittedPlan } from "./physio_agent";
 import { findAuthoredLeaks, type IdentifierSet } from "./physio_agent_privacy";
@@ -126,7 +127,27 @@ export function individualSchedule(d: { everyDays: number | null; times: number 
   return { everyDays: line.everyDays, times, entry };
 }
 
+/**
+ * **الأجهزةُ إلزاميةٌ في كلّ خطّة Bionic AI** — قاعدةُ سليم ٢٠٢٦-١٢-٠٣: «لكلّ المرضى بدون استثناء يجب تضمين الأجهزة حتى ولو كان الأثرُ بلاسيبو».
+ * الجهازُ المسموح: معروفٌ في التطبيق، متوفّرٌ في فرع المريض، غيرُ ممنوعٍ بالمعاينة ولا بقرار المعتمِد، وليس «التمرين»؛ وفي وضع المكتبة سطرٌ
+ * في البروتوكول ليس «لا يُستخدم» (ذاك قرارُ سليم في بروتوكوله — لسلامةٍ غالباً، فلا يُفرض). قاعدةٌ واحدة لكتابة Bionic AI (`applyPlanGates`)
+ * ولكلّ نسخةٍ بعدها (`applyEditGates`).
+ */
+export function allowedPlanDevices(ctx: {
+  knownDeviceCodes: ReadonlySet<string>; branchAvailable: ReadonlySet<string>; forbidden: readonly { deviceCode: string }[];
+  protocol: { devices: readonly { deviceCode: string; centreUse: CentreUse }[] } | null;
+}, library: boolean): string[] {
+  const forbidden = new Set(ctx.forbidden.map((f) => f.deviceCode));
+  const ok = (code: string) => code !== EXERCISE_DEVICE_CODE && ctx.knownDeviceCodes.has(code) && ctx.branchAvailable.has(code) && !forbidden.has(code);
+  if (library) return ctx.protocol ? ctx.protocol.devices.filter((l) => l.centreUse !== "not_used" && ok(l.deviceCode)).map((l) => l.deviceCode) : [];
+  return Array.from(ctx.branchAvailable).filter(ok).sort();
+}
+/** أجهزةُ الخطّة سوى «التمرين». */
+export const planDeviceCount = (devices: readonly { deviceCode: string }[]): number => devices.filter((d) => d.deviceCode !== EXERCISE_DEVICE_CODE).length;
+
 export const GATE_REASONS: Record<string, string> = {
+  no_device: "لا جهازَ في الخطّة — قاعدةُ المركز: كلُّ خطّةٍ تتضمّن أجهزةً لكلّ مريض، ولو كان أثرُها ضعيفاً، ما دام جهازٌ مسموحٌ متوفّراً",
+  no_device_allowed: "لا جهازَ في الخطّة لأنّ كلَّ جهازٍ ممنوعٌ بالمعاينة أو غيرُ متوفّرٍ في الفرع أو «لا يُستخدم» في البروتوكول",
   individual_times: "عددُ مرّاتٍ فرديّ للمريض أقلُّ من البروتوكول — والتباعدُ كما هو",
   exam_precaution_added: "احتياطٌ إلزاميّ من المعاينة كُتب في الخطّة",
   gate_closed: "بوّابةُ الوكيل مغلقة",
@@ -660,6 +681,12 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
   //  G14 — خطّةٌ بلا جهازٍ ولا تمرين.
   const exerciseCount = plan.phases.reduce((n, p) => n + p.exercises.length, 0);
   if (!plan.devices.length && !exerciseCount) add({ code: "empty_plan", kind: "blocking", target: null, reasonAr: GATE_REASONS.empty_plan });
+  //  G14b — **الأجهزةُ إلزامية** (قاعدةُ سليم ٢٠٢٦-١٢-٠٣): مانعٌ ما دام جهازٌ مسموح، وإلّا سطرٌ يقول لماذا.
+  if (planDeviceCount(plan.devices) === 0) {
+    const allowed = allowedPlanDevices(ctx, library);
+    if (allowed.length) add({ code: "no_device", kind: "blocking", target: "devices", reasonAr: GATE_REASONS.no_device, after: allowed });
+    else add({ code: "no_device_allowed", kind: "warning", target: "devices", reasonAr: GATE_REASONS.no_device_allowed });
+  }
   //  G15 — **الاحتياطاتُ الإلزامية من المعاينة** (تقريرُ وكيل المتصفّح، قرارُ المالك ٢٠٢٦-١١-٣٠): تُكتب في الخطّة حتماً ولا يملك الكاتبُ حذفَها،
   //  والخاصّةُ بجهازٍ حين يبقى فيها. ولا تتكرّر إن كتبها الكاتبُ نفسُه.
   const kept = new Set(plan.devices.map((d) => d.deviceCode));

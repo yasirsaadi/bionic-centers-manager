@@ -199,11 +199,13 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
         </div>
       ))}
 
-      {canAppoint && (
+      {/*  **المواعيدُ لمن اشترى** (ملاحظةُ المالك ٢٠٢٦-١٢-٠٣: «مريضٌ عاين ولم يشترِ — ماذا يفعل زرُّ جدولة المواعيد بصفحته؟»): بأهليّة تطبيق المريض
+          نفسِها (`eligible`)، والخادمُ يردّ الإنشاءَ لغيره؛ وما حُجز قبلُ يبقى ظاهراً بأزراره. */}
+      {canAppoint && (data?.eligible || list.length > 0) && (
         <div className="space-y-2" data-testid="patient-appointments">
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><CalendarClock className="w-4 h-4 text-teal-700" />المواعيد</span>
-            <div className="flex flex-wrap gap-2">
+            {data?.eligible && <div className="flex flex-wrap gap-2">
               {series.data && !series.data.caseClosed && (
                 <Button size="sm" variant="outline" className="h-8 gap-1.5 text-teal-800 border-teal-200" onClick={() => setSeriesOpen("new")} data-testid="button-series-appointments">
                   <CalendarRange className="w-3.5 h-3.5" />ترتيب مواعيد الجلسات
@@ -215,7 +217,7 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
               <Button size="sm" className="h-8 gap-1.5" onClick={() => setDialog({ open: true, existing: null })} data-testid="button-new-appointment">
                 <CalendarPlus className="w-3.5 h-3.5" />تحديد موعد
               </Button>
-            </div>
+            </div>}
           </div>
           {upcoming.length === 0 && rest.length === 0 && <p className="text-xs text-muted-foreground">لا مواعيد.</p>}
           {(showAllAppts ? [...upcoming, ...rest] : [...upcoming.slice(0, 5), ...(upcoming.length > 5 ? [] : rest)]).map((a) => (
@@ -241,7 +243,7 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
               </button>
             )}
             {/* «تعديل ترتيب المواعيد» (طلبُ المالك ٢٠٢٦-١٢-٠٣): جلساتُ البكج القادمة يُعاد ترتيبُها كلُّها — بدايةً ونمطاً وساعة. */}
-            {canRescheduleSeries(series.data) && (
+            {data?.eligible && canRescheduleSeries(series.data) && (
               <Button size="sm" variant="outline" className="h-8 gap-1.5 text-teal-800 border-teal-200" onClick={() => setSeriesOpen("reschedule")} data-testid="button-series-reschedule">
                 <Pencil className="w-3.5 h-3.5" />تعديل ترتيب المواعيد ({series.data!.queuedItems.length})
               </Button>
