@@ -107,7 +107,7 @@ import * as discountStore from "./discounts/store";
 import {
   buildPatientSearch, hasTrigram, searchTieBreaker,
 } from "./patient_search/sql";
-import { patientActiveOnDate, patientActiveOnDateForService, patientActiveBetween, patientActiveBetweenForService, patientHasService, patientHasServiceAs, isPatientService } from "./patient_activity";
+import { patientActiveOnDate, patientActiveOnDateForService, patientActiveBetween, patientActiveBetweenForService, patientHasService, patientHasServiceAs, isPatientService, rangeBetweenSql } from "./patient_activity";
 //  **المريضُ الفعّال — تعريفٌ واحد** (ترحيل ٠٦٨).
 import { activePatientDrizzle, belongsToActivePatientSql } from "./patients/active_patient";
 import { PATIENT_IN_TRASH_ERROR } from "@shared/patient_trash";
@@ -7742,7 +7742,7 @@ export async function registerRoutes(
         SELECT COUNT(*)::int AS cnt, COALESCE(SUM(amount), 0)::int AS total
         FROM payments pay
         WHERE pay.branch_id = ${branch.id}
-          AND ((pay.date AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Baghdad')::date = COALESCE(${targetDate ?? null}::date, (NOW() AT TIME ZONE 'Asia/Baghdad')::date)
+          AND ${rangeBetweenSql("pay.date", sql`COALESCE(${targetDate ?? null}::date, (NOW() AT TIME ZONE 'Asia/Baghdad')::date)`, sql`COALESCE(${targetDate ?? null}::date, (NOW() AT TIME ZONE 'Asia/Baghdad')::date)`, false)}
           AND ${belongsToActivePatientSql("pay")}
       `);
       const pRow = paymentsResult.rows[0] as any;
@@ -7752,7 +7752,7 @@ export async function registerRoutes(
         SELECT COUNT(*)::int AS cnt
         FROM patients
         WHERE branch_id = ${branch.id}
-          AND ((created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Baghdad')::date = COALESCE(${targetDate ?? null}::date, (NOW() AT TIME ZONE 'Asia/Baghdad')::date)
+          AND ${rangeBetweenSql("created_at", sql`COALESCE(${targetDate ?? null}::date, (NOW() AT TIME ZONE 'Asia/Baghdad')::date)`, sql`COALESCE(${targetDate ?? null}::date, (NOW() AT TIME ZONE 'Asia/Baghdad')::date)`, false)}
           AND deleted_at IS NULL
       `);
       const ptRow = patientsResult.rows[0] as any;
