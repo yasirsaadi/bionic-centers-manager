@@ -394,7 +394,8 @@ export function installSidebarBadgeFollow(client: QueryClient): void {
   c.invalidateQueries = (filters?: any, options?: any) => {
     const done = original(filters, options);
     try {
-      if (invalidatesSidebarBadges(filters)) void original({ queryKey: [SIDEBAR_BADGES_KEY] });
+      //  وتحديثُ الكاتب المنتظر (`scheduleLiveRefresh`) سيجلبه بعد لحظة — فلا يُحسب الرقمُ مرّتين لكتابةٍ واحدة (من المراجعة المستقلّة).
+      if (liveRefreshTimer === null && invalidatesSidebarBadges(filters)) void original({ queryKey: [SIDEBAR_BADGES_KEY] }, { cancelRefetch: false });
     } catch { /* زينةٌ لا شرطُ نجاح */ }
     return done;
   };
