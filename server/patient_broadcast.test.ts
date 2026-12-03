@@ -127,7 +127,23 @@ async function main() {
     const aud = (await q(`SELECT count(*)::int n FROM audit_log WHERE entity_type = 'patient_broadcast' AND action = 'create' AND entity_id = $1`, [sent.body?.id]))[0].n;
     same("ج٦. السجلُّ: النصُّ والمرسِل والعددُ وما وصل الهواتف، وسطرُ تدقيق", [g1.items.length, g1.items[0].text, g1.items[0].byName, g1.items[0].recipients, g1.items[0].pushed, g1.items[0].finished, aud],
       [1, TEXT, `مستخدم ${ADMIN}`, 2, 2, true, 1]);
-    void pC; void pD;
+    //  **سلسلةُ عائلة غيرُ متعدّية** (المراجعةُ المستقلّة): أ على رقمٍ، وج على رقمٍ آخر «يستعمل رقمَ» أ، ود على رقم ج «يستعمل رقمَ» ج —
+    //  صندوقُ ج يرى أ ود معاً، فالرسالةُ صفٌّ واحد للسلسلة كلِّها لا صفّان.
+    const P1 = "07711110001", P2 = "07711110002";
+    const cA = await patient("سلسلة أ", P1, true), cC = await patient("سلسلة ج", P2, true), cD = await patient("سلسلة د", P2, true);
+    await q(`UPDATE patients SET phone_shared_with_patient_id = $1, phone_shared_relation = 'أخ' WHERE id = $2`, [cA, cC]);
+    await q(`UPDATE patients SET phone_shared_with_patient_id = $1, phone_shared_relation = 'ابن' WHERE id = $2`, [cC, cD]);
+    const ckC = cookieOf(await http("POST", "/api/portal/login", { body: { name: "سلسلة ج", phone: P2, code: await codeOf(cC) } }));
+    const ckCA = cookieOf(await http("POST", "/api/portal/login", { body: { name: "سلسلة أ", phone: P1, code: await codeOf(cA) } }));
+    const ckCD = cookieOf(await http("POST", "/api/portal/login", { body: { name: "سلسلة د", phone: P2, code: await codeOf(cD) } }));
+    const T2 = "رسالةُ السلسلة";
+    await http("POST", "/api/admin/patient-broadcasts", { session: S.admin, body: { text: T2 } });
+    const seenC = (await http("GET", "/api/portal/inbox", { cookie: ckC })).body?.items?.filter((i: any) => i.text === T2).length;
+    const seenA = (await http("GET", "/api/portal/inbox", { cookie: ckCA })).body?.items?.filter((i: any) => i.text === T2).length;
+    same("ج٧. **سلسلةُ العائلة غيرُ المتعدّية** صفٌّ واحد — الوسطُ يرى الرسالةَ مرّةً واحدة، والطرفُ كذلك",
+      [Boolean(ckC), Boolean(ckCA), Boolean(ckCD), (await q(`SELECT count(*)::int n FROM patient_inbox WHERE text = $1 AND patient_id = ANY($2::int[])`, [T2, [cA, cC, cD]]))[0].n, seenC, seenA],
+      [true, true, true, 1, 1, 1]);
+    void pC; void pD; void cD;
   } finally {
     await q(`DELETE FROM patient_inbox WHERE kind = 'broadcast'`);
     await q(`DELETE FROM patient_broadcasts`);

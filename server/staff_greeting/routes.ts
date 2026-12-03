@@ -186,8 +186,9 @@ export function registerStaffGreetingRoutes(app: Express, isAuthenticated: any) 
 
   //  **زينةُ المواسم** (§4.il): بلا جلسة — صفحةُ دخول الموظّف ودخولُ المريض وصفحتُه تقرؤها؛ لا بياناتَ فيها، والموسمُ بيوم بغداد.
   app.get("/api/portal/seasonal", async (_req: any, res) => {
+    //  بلا ذاكرة مؤقّتة (المراجعةُ المستقلّة): مفتاحُ المسؤول يصل كلَّ جهازٍ عند فتح الصفحة التالي، والصفحةُ نفسُها تطلبها مرّةً واحدة.
+    res.set("Cache-Control", "no-store");
     try {
-      res.set("Cache-Control", "public, max-age=600");
       res.json({ theme: seasonalThemeFor(await loadSeasonalMode(), baghdadTodayYmd()) });
     } catch { res.json({ theme: null }); }
   });

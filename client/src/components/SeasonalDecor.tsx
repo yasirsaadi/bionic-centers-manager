@@ -9,7 +9,7 @@ let cached: Promise<SeasonalTheme | null> | null = null;
 let known: SeasonalTheme | null | undefined;
 function loadSeasonal(): Promise<SeasonalTheme | null> {
   if (!cached) {
-    cached = fetch("/api/portal/seasonal", { credentials: "include" })
+    cached = fetch("/api/portal/seasonal", { credentials: "include", cache: "no-store" })
       .then((r) => (r.ok ? r.json() : { theme: null }))
       .then((j: { theme?: SeasonalTheme | null }) => (known = j?.theme ?? null))
       .catch(() => (known = null));

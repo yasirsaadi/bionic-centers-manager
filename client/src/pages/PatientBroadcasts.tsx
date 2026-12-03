@@ -30,7 +30,9 @@ export default function PatientBroadcasts() {
   const qc = useQueryClient();
   const [text, setText] = useState("");
   const [confirm, setConfirm] = useState(false);
-  const q = useQuery<BroadcastList>({ queryKey: KEY, queryFn: async () => (await apiRequest("GET", KEY[0])).json(), enabled: Boolean(session?.isAdmin) });
+  //  الإشعاراتُ تُرسل بعد الردّ — فالصفحةُ تعيد القراءةَ كلَّ ثلاث ثوانٍ ما دامت رسالةٌ لم تنتهِ إشعاراتُها (لا إشارةَ حيّة بعد الإرسال).
+  const q = useQuery<BroadcastList>({ queryKey: KEY, queryFn: async () => (await apiRequest("GET", KEY[0])).json(), enabled: Boolean(session?.isAdmin),
+    refetchInterval: (query) => ((query.state.data as BroadcastList | undefined)?.items.some((b) => !b.finished) ? 3000 : false) });
   const send = useMutation({
     mutationFn: async () => (await apiRequest("POST", KEY[0], { text })).json() as Promise<{ id: number; recipients: number }>,
     onSuccess: (r) => {
@@ -56,7 +58,8 @@ export default function PatientBroadcasts() {
         </p>
         <div className="flex items-center gap-2 text-sm font-semibold text-teal-800" data-testid="broadcast-audience">
           <Users className="w-4 h-4" />
-          {audience === null ? "جارٍ العدّ…" : audience === 0 ? "لا مريضَ نزّل التطبيقَ بعد" : <>تصل الآن <span dir="ltr">{audience}</span> مريضاً</>}
+          {q.isError ? <span className="text-red-700" data-testid="broadcast-error">تعذّر التحميل: {errText(q.error)} — <button type="button" className="underline" onClick={() => q.refetch()}>أعِد المحاولة</button></span>
+            : audience === null ? "جارٍ العدّ…" : audience === 0 ? "لا مريضَ نزّل التطبيقَ بعد" : <>تصل الآن <span dir="ltr">{audience}</span> مريضاً</>}
         </div>
         <Textarea value={text} onChange={(e) => setText(e.target.value.slice(0, BROADCAST_TEXT_MAX))} rows={5} placeholder="مثال: نتمنّى لكم أعياداً سعيدة — المركزُ مفتوحٌ يومَ الجمعة من الساعة العاشرة"
           data-testid="broadcast-text" />
@@ -70,7 +73,8 @@ export default function PatientBroadcasts() {
 
       <Card className="p-4 space-y-2">
         <h2 className="font-semibold">ما أُرسل</h2>
-        {q.isLoading ? <p className="text-sm text-muted-foreground">جارٍ التحميل…</p>
+        {q.isError ? <p className="text-sm text-red-700">تعذّر تحميل ما أُرسل.</p>
+          : q.isLoading ? <p className="text-sm text-muted-foreground">جارٍ التحميل…</p>
           : !(q.data?.items.length) ? <p className="text-sm text-muted-foreground" data-testid="broadcast-empty">لم تُرسَل رسالةٌ بعد.</p>
           : (
             <ul className="m-0 p-0 list-none space-y-2" data-testid="broadcast-list">

@@ -46,12 +46,16 @@ export async function createBroadcastTx(p: { text: string; userId: number | null
     let rows = 0;
     for (const pid of audience) {
       if (inboxOf.has(pid)) continue;
+      //  العائلةُ ترى صندوقَ بعضها — فالرسالةُ صفٌّ واحد لها كلِّها، وإشعارُ كلّ هاتفٍ برقمه. **والعائلةُ مغلقةٌ بالتعدّي** (المراجعةُ المستقلّة):
+      //  `familyOfTx` ليست متعدّية (سلسلةُ «قريبٌ يستعمل الرقم» بعد تغيير رقمٍ واحد) — فيُجمع المكوّنُ كلُّه قبل الصفّ، وإلّا رأى الوسطُ الرسالةَ مرّتين.
+      const group = new Set<number>([pid]);
+      for (const queue = [pid]; queue.length;) {
+        for (const f of await familyOfTx(tx as any, queue.shift()!)) if (!group.has(f.id)) { group.add(f.id); queue.push(f.id); }
+      }
       const inboxId = await insertInboxTx(tx as any, { patientId: pid, kind: BROADCAST_KIND, text: p.text, dedupeKey: `broadcast:${id}:${pid}` });
       if (inboxId == null) continue;
       rows++;
-      inboxOf.set(pid, inboxId);
-      //  العائلةُ ترى صندوقَ بعضها — فالرسالةُ صفٌّ واحد لها كلِّها، وإشعارُ كلّ هاتفٍ برقمه.
-      for (const f of await familyOfTx(tx as any, pid)) if (!inboxOf.has(f.id)) inboxOf.set(f.id, inboxId);
+      for (const m of Array.from(group)) if (!inboxOf.has(m)) inboxOf.set(m, inboxId);
     }
     await tx.execute(sql`UPDATE patient_broadcasts SET inbox_rows = ${rows} WHERE id = ${id}`);
     return { duplicate: false as const, id, audience, inboxOf };
