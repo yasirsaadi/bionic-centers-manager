@@ -511,7 +511,7 @@ export async function notifyApproversTx(tx: any, job: JobRecord, line: string, l
 }
 /** إشارةُ التطبيق الحيّة بعد الالتزام — للجميع ولكاتب المعاينة وطالب الوظيفة. */
 export async function signalJob(job: Pick<JobRecord, "examId" | "requestedBy"> & { draftId?: number | null }): Promise<void> {
-  notifyChange(null);
+  notifyChange(null, { topics: ["physio", "patients"] });
   const examiner = await examinerOf(db, job.examId, job.draftId ?? null);
   Array.from(new Set([examiner.id, job.requestedBy])).forEach((u) => { if (u) notifyUser(u, "opus"); });
 }

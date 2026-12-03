@@ -16,7 +16,7 @@ async function run(why: string) {
     const n = await reconcileAll();
     if (n > 0) {
       console.log(`[hospital-ratio] ${why}: ${n} row(s) updated`);
-      notifyChange(null);
+      notifyChange(null, { topics: ["money", "reports"] });
     }
   } catch (e) {
     console.error("[hospital-ratio] run failed:", e);

@@ -239,7 +239,7 @@ export async function createRequest(p: { draftId?: unknown; examId?: unknown; no
     }
     throw e;
   }
-  notifyChange(null);
+  notifyChange(null, { topics: ["physio", "patients"] });
   return created;
 }
 
@@ -257,7 +257,7 @@ export async function withdrawRequest(id: number, actor: AiAccessActor): Promise
     await audit(tx, id, "withdraw", actor, cur.branchId, { status: "withdrawn" }, "سُحب طلبُ استعمال Bionic AI");
     return up;
   });
-  notifyChange(null);
+  notifyChange(null, { topics: ["physio", "patients"] });
   return out;
 }
 
@@ -299,10 +299,10 @@ export async function decideRequest(id: number, body: { decision?: unknown; note
     return up;
   });
   if (lapsed) {
-    notifyChange(null);
+    notifyChange(null, { topics: ["physio", "patients"] });
     throw new AiAccessError(409, "سقط الطلب: لم تعد المعاينةُ أو المسوّدةُ قائمة", "ai_access_lapsed");
   }
-  notifyChange(null);
+  notifyChange(null, { topics: ["physio", "patients"] });
   notifyUser(out.requestedBy, "opus");
   return out;
 }

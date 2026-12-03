@@ -73,7 +73,7 @@ export async function onExamRevised(examId: number, patientId: number, actor: Ac
       await (await import("./versions")).markProposalsStaleTx(tx, { patientIds: [patientId], examId, reason: "exam_changed", actor });
       return reconcilePatientJobs(tx, patientId, actor, "exam_revised");
     });
-    if (r.enqueued) { nudge(); await signalJob(r.enqueued); } else { (await import("../live/updates")).notifyChange(null); }
+    if (r.enqueued) { nudge(); await signalJob(r.enqueued); } else { (await import("../live/updates")).notifyChange(null, { topics: ["physio", "patients"] }); }
   } catch (e) { console.error("[physio-agent] revise hook failed:", e); }
 }
 

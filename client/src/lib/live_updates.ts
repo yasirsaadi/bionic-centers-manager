@@ -18,6 +18,11 @@
 // يلمسها أحدٌ دقيقتين**؛ وإلّا ظهر شريط «نسخةٌ أحدث — تحديث» ويُعاد الفحصُ كلَّ ١٥ ثانية. ولا تُعاد التحميلُ مرّتين لرقمٍ واحد
 // (حارسٌ في `sessionStorage`) فلا حلقةَ إن بقي الخادمُ يقول رقماً لا تصله الصفحة.
 
+// **وبالموضوع** (§4.ij — ٢٠٢٦-١٢-٠٣): الإشارةُ تحمل مواضيعَ الكتابة (`topics`)، فتُعيد الصفحةُ ما تحتها وحده (`keyRefreshesForTopics`
+// في `shared/live_topics.ts`). **والمؤجَّلُ يُضمّ ولا يُستبدَل** (نافذةٌ مفتوحة أو مهلةٌ ثمّ إشارةٌ أضيق لا تُسقط الأوسع)، **والعائدُ من
+// الخلفية والاتصالُ العائد كلُّ شيء** (`"*"`) — فاتهما ما لا يُعرف. وإشارةٌ بلا مواضيع (خادمٌ قديم) ⟵ `"*"`.
+import { LIVE_ALL, unionTopics } from "@shared/live_topics";
+
 declare const __APP_BUILD__: string | undefined;
 
 export const LIVE_STREAM_URL = "/api/live/stream";
@@ -130,8 +135,8 @@ export interface LiveDeps {
   clearTimeout: (t: any) => void;
   setInterval: (fn: () => void, ms: number) => any;
   clearInterval: (t: any) => void;
-  /** يُعيد جلبَ ما تعرضه الصفحة (`queryClient.invalidateQueries()`). */
-  refresh: () => void;
+  /** يُعيد جلبَ ما تعرضه الصفحة **تحت هذه المواضيع** (`["*"]` كلَّه) — `keyRefreshesForTopics`. */
+  refresh: (topics: string[]) => void;
   reload: () => void;
   onUpdateAvailable: (build: string) => void;
   /** «حسناً» على تحيّة اليوم من جهازٍ آخر لصاحب الصفحة (§4.dp) — لا تؤجّله نافذةٌ مفتوحة: هي النافذةُ التي يُغلقها. */
@@ -148,6 +153,9 @@ export interface LiveDeps {
   appBuild?: string;
 }
 
+/** إشاراتُ صاحب الصفحة في العلاج الطبيعي (Bionic AI والإسنادُ والبديل) — خططُه وملفُّ المريض، والشاراتُ «دائماً». */
+export const PHYSIO_EVENT_TOPICS: readonly string[] = ["physio", "patients"];
+
 /** يبدأ الاستماع، ويُرجع دالّةَ الإيقاف. */
 export function startLiveUpdates(d: LiveDeps): () => void {
   const self = d.tabId ?? LIVE_TAB_ID;
@@ -158,7 +166,8 @@ export function startLiveUpdates(d: LiveDeps): () => void {
   let connectedOnce = false;
   let retryTimer: any = null;
   let flushTimer: any = null;
-  let pending = false;
+  //  مواضيعُ تنتظر التحديث — **اتّحادٌ** يكبر مع كلّ إشارةٍ مؤجَّلة، ولا يُستبدَل (`null`: لا شيء ينتظر).
+  let pending: string[] | null = null;
   //  إشارةٌ وصلت والصفحةُ مخفيّة ⟵ تُحدَّث عند العودة إليها وحدها (§4.if).
   let missedWhileHidden = false;
   let lastRefreshAt = -Infinity;
@@ -178,17 +187,18 @@ export function startLiveUpdates(d: LiveDeps): () => void {
     flushTimer = null;
     if (!pending || stopped) return;
     //  المخفيّةُ لا تُحدَّث — والعودةُ إليها تُعيد الجلبَ كلَّه.
-    if (hidden()) { pending = false; missedWhileHidden = true; return; }
+    if (hidden()) { pending = null; missedWhileHidden = true; return; }
     if (isBusyDom(d.doc)) { flushTimer = d.setTimeout(flush, LIVE_BUSY_RECHECK_MS); return; }
     const wait = lastRefreshAt + LIVE_MIN_GAP_MS - d.now();
     if (wait > 0) { flushTimer = d.setTimeout(flush, wait); return; }
-    pending = false;
+    const topics = pending;
+    pending = null;
     lastRefreshAt = d.now();
-    try { d.refresh(); } catch { /* زينةٌ لا شرط */ }
+    try { d.refresh(topics); } catch { /* زينةٌ لا شرط */ }
   };
 
-  const requestRefresh = () => {
-    pending = true;
+  const requestRefresh = (topics: unknown) => {
+    pending = pending ? unionTopics(pending, topics) : unionTopics(topics);
     if (flushTimer === null) flushTimer = d.setTimeout(flush, 0);
   };
 
@@ -210,7 +220,7 @@ export function startLiveUpdates(d: LiveDeps): () => void {
     let build: unknown = null;
     try { build = JSON.parse(String(ev?.data ?? "{}"))?.build; } catch { /* بلا رقم */ }
     //  اتصالٌ عاد بعد انقطاع (نشرٌ، أو شبكة، أو هاتفٌ في الخلفية): ربّما فاتته إشارات — فيُحدَّث مرّةً.
-    if (connectedOnce) requestRefresh();
+    if (connectedOnce) requestRefresh([LIVE_ALL]);
     connectedOnce = true;
     if (isNewerBuild(build, mine) && newBuild !== build) {
       newBuild = String(build).trim();
@@ -222,10 +232,11 @@ export function startLiveUpdates(d: LiveDeps): () => void {
 
   const onChanged = (ev: any) => {
     let origins: unknown = null;
-    try { origins = JSON.parse(String(ev?.data ?? "{}"))?.origins; } catch { /* دفعةٌ بلا مصدر */ }
+    let topics: unknown = undefined;
+    try { const data = JSON.parse(String(ev?.data ?? "{}")); origins = data?.origins; topics = data?.topics; } catch { /* دفعةٌ بلا مصدر */ }
     if (shouldIgnoreRemote(origins, self)) return;
-    //  والمخفيّةُ تُسقطها `flush` قبل أن تُحدِّث — والعودةُ إليها تُعيد الجلبَ كلَّه.
-    requestRefresh();
+    //  والمخفيّةُ تُسقطها `flush` قبل أن تُحدِّث — والعودةُ إليها تُعيد الجلبَ كلَّه. وبلا مواضيع ⟵ `"*"` (`unionTopics`).
+    requestRefresh(topics);
   };
 
   const connect = () => {
@@ -243,10 +254,10 @@ export function startLiveUpdates(d: LiveDeps): () => void {
     es.addEventListener("sidebar-order", () => { try { d.onSidebarOrder?.(); } catch { /* زينةٌ لا شرط */ } });
     es.addEventListener("inbox", () => { try { d.onInbox?.(); } catch { /* زينةٌ لا شرط */ } });
     //  **وكيلُ Opus** (§4.ha): مرحلةٌ جديدة أو سؤالٌ أو خطّةٌ جاهزة لصاحب المعاينة ومَن طلبها — يُحدَّث ما يعرضه (ولو كان المصدرُ صداه).
-    es.addEventListener("opus", () => { try { d.onOpus?.(); } catch { /* */ } requestRefresh(); });
+    es.addEventListener("opus", () => { try { d.onOpus?.(); } catch { /* */ } requestRefresh(PHYSIO_EVENT_TOPICS); });
     //  §4.hc — أُسند إليك جزءٌ أو سُحب، أو تغيّر طلبُ بديلٍ يخصّك ⟵ تُعاد «جلسات اليوم» وصفحةُ الخطّة والشارات.
-    es.addEventListener("physio_assignment", () => requestRefresh());
-    es.addEventListener("physio_substitution", () => requestRefresh());
+    es.addEventListener("physio_assignment", () => requestRefresh(PHYSIO_EVENT_TOPICS));
+    es.addEventListener("physio_substitution", () => requestRefresh(PHYSIO_EVENT_TOPICS));
     es.onerror = () => {
       //  المتصفّحُ يُعيد الاتصالَ وحده ما دام `CONNECTING`؛ و`CLOSED` (ردٌّ بغير ٢٠٠ — جلسةٌ انتهت مثلاً) لا يعود إلّا بيدنا.
       if (es && es.readyState === 2) { try { es.close(); } catch { /* */ } es = null; scheduleReconnect(); }
@@ -262,7 +273,7 @@ export function startLiveUpdates(d: LiveDeps): () => void {
   const onInput = (ev: any) => { const t = ev?.target; if (isEditable(t)) typed.add(t); };
   const onVisibility = () => {
     if (!hidden() && !es && retryTimer !== null) { d.clearTimeout(retryTimer); retryTimer = null; connect(); }
-    if (!hidden() && missedWhileHidden) { missedWhileHidden = false; requestRefresh(); }
+    if (!hidden() && missedWhileHidden) { missedWhileHidden = false; requestRefresh([LIVE_ALL]); }
     maybeReload();
   };
   const ACTIVITY = ["pointerdown", "keydown", "wheel", "touchstart"];

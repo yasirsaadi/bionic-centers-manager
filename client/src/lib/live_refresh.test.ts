@@ -1026,6 +1026,69 @@ async function main() {
         && !tight("Object.groupBy(fns,keyFn)", DATA));
   }
 
+  // ══ ي — إشارةُ الزميل بالموضوع (§4.ij) ══════════════════════════════════════════════════════════════
+  //  كتابةُ هذه الصفحة تُحدِّث كلَّ شيءٍ كما كانت (ب٤)؛ وإشارةُ الزميل تُعيد ما تحت مواضيعها وحده — والشمولُ أصلٌ لما لا موضوعَ له.
+  {
+    console.log("\n── ي. إشارةُ الزميل بالموضوع ──");
+    const T = await import("@shared/live_topics");
+    const { refreshesOnBroadcast } = await import("@shared/staff_greeting");
+    const r = (key: unknown[], topics: unknown) => T.keyRefreshesForTopics(key, topics);
+    same("ي١. مفتاحُ المريض: بقالبه (`/api/patients/:id`) وبرقمه في جسمه وبسجلّه — يُعاد لـ«patients» ولا يُعاد لـ«training»",
+      [r(["/api/patients/:id", 5], ["patients"]), r(["/api/patients/77/intake-sheets"], ["patients"]), r(REGISTRY, ["patients"]),
+        r(["/api/patients/:id", 5], ["training"]), r(REGISTRY, ["money", "reports"])],
+      [true, true, true, false, false]);
+    same("ي٢. على حدّ المقطع: `/api/medical` لا يصيب `/api/medical-review` — وكلٌّ بموضوعه «medical»",
+      [T.keyTopics("/api/medical-review/queue"), T.keyTopics("/api/medical/worklist"), T.keyHasPrefix("/api/medical-review", "/api/medical")],
+      [["medical"], ["medical"], false]);
+    same("ي٣. `\"*\"` وإشارةٌ بلا مواضيع (خادمٌ قديم) ⟵ كلُّ مفتاح",
+      [r(["/api/training/tracks"], ["*"]), r(["/api/training/tracks"], undefined), r(["/api/training/tracks"], []), r(["/api/weather"], ["*"])],
+      [true, true, true, true]);
+    same("ي٤. **ومفتاحٌ لا موضوعَ له يُعاد مع كلّ إشارة** (الشمولُ أصلٌ) — ومفتاحٌ ليس نصّاً كذلك",
+      [r(SETTINGS, ["training"]), r(["/api/__new_page__", 1], ["ai"]), r([42], ["ai"])], [true, true, true]);
+    same("ي٥. «دائماً»: حسابُ المستخدم والشاراتُ (`[…, \"count\"]` و`pending-count`) و`/api/sidebar/badges` — مع أيّ موضوع",
+      [r(["/api/auth/user"], ["training"]), r(["/api/medical/worklist", "count"], ["training"]), r(["/api/money-corrections", "pending-count"], ["ai"]),
+        r(["/api/sidebar/badges", 3], ["ai"]), r(["/api/patient-trash/count", 9], ["ai"])],
+      [true, true, true, true, true]);
+    same("ي٦. «أبداً» مع إشارة موضوع: الطقسُ والصندوقُ والترتيبُ (لكلٍّ إشارتُه) — والتحيّةُ تبقى خارجَ كلّ إشارةٍ إلّا في خطأ",
+      [r(["/api/weather"], ["patients"]), r(["/api/inbox"], ["patients"]), r(["/api/sidebar-order", 1], ["patients"]),
+        refreshesOnBroadcast(["/api/greeting"], "success"), refreshesOnBroadcast(["/api/greeting"], "error")],
+      [false, false, false, false, true]);
+    same("ي٧. اتّحادُ المواضيع: يُضمّ ويُرتَّب، و`\"*\"` يبتلع، وما ليس مصفوفةَ نصوص ⟵ `\"*\"`",
+      [T.unionTopics(["money"], ["physio", "money"]), T.unionTopics(["money"], ["*"]), T.unionTopics(["money"], null), T.unionTopics([1])],
+      [["money", "physio"], ["*"], ["*"], ["*"]]);
+    {
+      //  حيٌّ على `QueryClient` الحقيقيّ: إشارةُ «training» تُبطل التدريبَ والمجهولَ والشارة، لا المريضَ ولا المال.
+      queryClient.clear();
+      const keys: unknown[][] = [["/api/training/tracks"], ["/api/patients/:id", 3], ["/api/accounting/summary"], SETTINGS, ["/api/medical/worklist", "count"]];
+      for (const k of keys) queryClient.setQueryData(k, { seeded: true });
+      await queryClient.invalidateQueries({ predicate: (q: any) => refreshesOnBroadcast(q.queryKey, q.state.status) && r(q.queryKey, ["training"]) });
+      same("ي٨. على `QueryClient` حقيقيّ: «training» تُبطل التدريبَ والمجهولَ والشارة — لا المريضَ ولا المال",
+        keys.map((k) => queryClient.getQueryState(k)?.isInvalidated ?? null), [true, false, false, true, true]);
+    }
+    {
+      //  **الحارس**: كلُّ بدايةِ مفتاحٍ مكتوبةٍ حرفاً في الواجهة قُرِّر مكانُها — موضوعٌ أو «دائماً» أو «أبداً» — فمفتاحٌ جديد لا يُترك للشمول صامتاً.
+      const { readFileSync, readdirSync, statSync } = await import("fs");
+      const files: string[] = [];
+      const walk = (dir: string) => {
+        for (const e of readdirSync(dir)) {
+          const p = `${dir}/${e}`;
+          if (statSync(p).isDirectory()) walk(p);
+          else if (/\.(ts|tsx)$/.test(e) && !/\.test\.tsx?$/.test(e)) files.push(p);
+        }
+      };
+      walk("client/src");
+      const prefixes = new Set<string>();
+      for (const f of files) {
+        const src = readFileSync(f, "utf8");
+        for (const m of Array.from(src.matchAll(/queryKey:\s*\[\s*["'`](\/api\/[^"'`$?]*)/g))) prefixes.add(m[1].replace(/\/+$/, ""));
+      }
+      const undecided = Array.from(prefixes).filter((p) =>
+        T.keyTopics(p).length === 0 && !T.isAlwaysKey([p]) && !T.isNeverKey([p])).sort();
+      check(`ي٩. **كلُّ بدايةِ مفتاحٍ في الواجهة (${prefixes.size}) لها موضوعٌ أو «دائماً» أو «أبداً»** — جديدٌ يُقرَّر في \`shared/live_topics.ts\``,
+        prefixes.size > 100 && undecided.length === 0, undecided.join(" · "));
+    }
+  }
+
   console.log(`\n${failures === 0 ? "✅ كل فحوص التحديث الحيّ نجحت" : `❌ ${failures} فحصاً فشل`}`);
   process.exit(failures === 0 ? 0 : 1);
 }

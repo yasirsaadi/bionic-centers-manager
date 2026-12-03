@@ -8,6 +8,8 @@
 //   د — لا إشارة: كتابةٌ ردّت بخطأ (٤٠٠ و٤٠٣)، وقراءةٌ، ونقطةٌ مستثناة لا تكتب.
 //   و — الواجهة (`client/src/lib/live_updates.ts`): الصدى يُهمَل، والمخفيّةُ لا تُحدَّث، والنافذةُ المفتوحة تؤجّل، ولا أكثرَ من
 //       تحديثٍ كلَّ ثلاث ثوانٍ، والاتصالُ العائد يُحدِّث، والنسخةُ الأحدث تُعاد وحدها آمنةً ولا تُعاد مرّتين.
+//   م — **بالموضوع والفرع** (§4.ij): جدولُ المواضيع، وحارسُ كلّ نقطة كتابة، وكتابةُ فرعٍ لا تصل فرعاً آخر إلّا بملفٍّ مُتاحٍ له أو أثرٍ للمريض فيه،
+//       والمسؤولُ والمجهولُ وما يكتبه الخادم للجميع، والمواضيعُ تُضمّ في الدفعة؛ وفي الواجهة: المؤجَّلُ يُضمّ والعائدُ كلُّ شيء.
 import express from "express";
 import compression from "compression";
 import fs from "fs";
@@ -17,8 +19,11 @@ import { createServer } from "http";
 import { pool } from "./db";
 import { registerRoutes } from "./routes";
 import {
-  LIVE_BATCH_MS, LIVE_HEARTBEAT_MS, isBroadcastWrite, liveClientCountForTest, readBuildIdFile, setLiveBuildForTest,
+  LIVE_BATCH_MS, LIVE_HEARTBEAT_MS, isBroadcastWrite, liveClientCountForTest, notifyChange, readBuildIdFile, setLiveBuildForTest,
+  widenLiveScopeForUser,
 } from "./live/updates";
+import { ENTITY_PATIENT_RESOLVERS, directPatientIds, entityResolverFor, liveClientScope, reaches } from "./live/scope";
+import { PATIENT_CLOSURE, liveWriteRuleFor, writeTopics } from "@shared/live_topics";
 import {
   LIVE_MIN_GAP_MS, LIVE_IDLE_RELOAD_MS, hasUnsavedText, isBusyDom, isNewerBuild, reconnectDelay, shouldAutoReload, shouldIgnoreRemote,
   startLiveUpdates,
@@ -39,7 +44,11 @@ const PORT = 6975;
 const BASE = `http://127.0.0.1:${PORT}`;
 const B1 = 9751;
 const ADMIN = 9752, REC = 9753, OFF = 9754;
-const IDS = [ADMIN, REC, OFF];
+//  §4.ij — ثلاثةُ فروعٍ واستقبالٌ لكلٍّ منها، وخبيرٌ في الثالث.
+const BA = 9761, BB = 9762, BC = 9763;
+const RA = 9764, RB = 9765, RC = 9766, EXP = 9767;
+const IDS = [ADMIN, REC, OFF, RA, RB, RC, EXP];
+const PNAME = "مريض اختبار الإشارة tstlive";
 const PREFIX = "tstlive-";
 
 const q = (t: string, p: any[] = []) => pool.query(t, p);
@@ -47,9 +56,17 @@ const hdr = (s: Record<string, unknown>) => Buffer.from(JSON.stringify(s)).toStr
 
 async function cleanup() {
   await q(`DELETE FROM physio_exercises WHERE code LIKE $1`, [PREFIX + "%"]);
+  const pids = (await q(`SELECT id FROM patients WHERE name LIKE $1`, [PNAME + "%"])).rows.map((r: any) => Number(r.id));
+  if (pids.length) {
+    await q(`DELETE FROM prosthetic_work_orders WHERE patient_id = ANY($1::int[])`, [pids]);
+    await q(`DELETE FROM payments WHERE patient_id = ANY($1::int[])`, [pids]);
+    await q(`DELETE FROM patient_branch_access WHERE patient_id = ANY($1::int[])`, [pids]);
+    await q(`DELETE FROM patient_cases WHERE patient_id = ANY($1::int[])`, [pids]);
+    await q(`DELETE FROM patients WHERE id = ANY($1::int[])`, [pids]);
+  }
   await q(`DELETE FROM audit_log WHERE user_id = ANY($1::int[])`, [IDS]);
   await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [IDS]);
-  await q(`DELETE FROM branches WHERE id = $1`, [B1]);
+  await q(`DELETE FROM branches WHERE id = ANY($1::int[])`, [[B1, BA, BB, BC]]);
 }
 
 interface Frame { event: string; data: any }
@@ -168,11 +185,11 @@ function harness(o: { doc?: any; appBuild?: string } = {}) {
   const clock = fakeClock();
   const doc = o.doc ?? fakeDoc();
   const store = new Map<string, string>();
-  const out = { refreshes: 0, reloads: 0, updates: [] as string[], greetings: 0 };
+  const out = { refreshes: 0, reloads: 0, updates: [] as string[], greetings: 0, topics: [] as string[][] };
   const stop = startLiveUpdates({
     EventSourceCtor: FakeES, doc, win: { addEventListener() {}, removeEventListener() {} },
     now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, setInterval: clock.setInterval, clearInterval: clock.clearInterval,
-    refresh: () => { out.refreshes++; }, reload: () => { out.reloads++; }, onUpdateAvailable: (b) => { out.updates.push(b); },
+    refresh: (t) => { out.refreshes++; out.topics.push(t); }, reload: () => { out.reloads++; }, onUpdateAvailable: (b) => { out.updates.push(b); },
     onGreeting: () => { out.greetings++; },
     storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); } },
     tabId: "tab-me", appBuild: o.appBuild ?? "build-A",
@@ -212,6 +229,33 @@ async function main() {
   fs.rmSync(tmp, { recursive: true, force: true });
   check(LIVE_HEARTBEAT_MS < 100_000 && LIVE_HEARTBEAT_MS >= 10_000, "ق.٦ النبضةُ أقصرُ من مهلة الوسيط (Cloudflare يقطع الصامتَ بعد ~١٠٠ ثانية)", String(LIVE_HEARTBEAT_MS));
 
+  // ══ م (صافية) — جدولُ المواضيع ونطاقُ المستلم ══════════════════════════════════════════════════════
+  console.log("\n── م. الموضوعُ والفرع — القواعدُ الصافية ──");
+  same("م.١ الدفعةُ والزيارةُ وتعديلُ المريض وخطّةُ العلاج الطبيعي وأمرُ التصنيع ⟵ إغلاقُ المريض كاملاً (المريضُ والمالُ والتقارير…)",
+    ["/api/payments", "/api/visits/3", "/api/patients/5", "/api/physio/plans/2/sessions", "/api/manufacturing/orders/9/advance", "/api/admin/payment-corrections/4/approve"]
+      .map((p) => JSON.stringify(writeTopics(p)) === JSON.stringify(PATIENT_CLOSURE)), [true, true, true, true, true, true]);
+  same("م.٢ المالُ وحده والتقاريرُ والجلساتُ والتدريبُ والمساعدُ ومكتبةُ العلاج الطبيعي بمواضيعها",
+    ["/api/expenses/3", "/api/cash-book/rows/entry/4", "/api/session-tracking/daily/upsert", "/api/training/modules/2/answer", "/api/ai/knowledge/articles", "/api/physio/protocols/7/approve"].map(writeTopics),
+    [["money", "reports"], ["money", "reports"], ["sessions", "reports"], ["training"], ["ai"], ["physio", "patients"]]);
+  same("م.٣ **ما لا قاعدةَ له ⟵ «*»** — وصلاحياتُ الحسابات والفروعُ والإعداداتُ «*» بقرار",
+    ["/api/__brand_new__", "/api/admin/users/3", "/api/admin/branches", "/api/admin/settings/telegram", "/api/admin/patients/merge"].map(writeTopics),
+    [["*"], ["*"], ["*"], ["*"], ["*"]]);
+  same("م.٤ على حدّ المقطع: `/api/medical-review` ليس `/api/medical`، و`/api/patientsX` لا قاعدةَ له",
+    [liveWriteRuleFor("/api/medical-review/requests")?.id, liveWriteRuleFor("/api/patientsX")?.id ?? null, liveWriteRuleFor("/api/physio/ai-cost/cap")?.id],
+    ["patient", null, "physio-ai-cost"]);
+  same("م.٥ رقمُ المريض من المسار والجسم، والصفُّ في المسار يُقرأ مريضُه (المعرّفُ الصحيح)",
+    [directPatientIds("/api/patients/12/new-service?x=1", { patientId: "13" }), directPatientIds("/api/payments", { patient_id: 7, patientId: "x" }),
+      entityResolverFor("/api/installments/44/cancel")?.id, entityResolverFor("/api/manufacturing/orders/8/stage")?.id, entityResolverFor("/api/expenses/3")],
+    [[12, 13], [7], 44, 8, null]);
+  same("م.٦ نطاقُ المستلم: المسؤولُ والمشرفُ العامّ وبلا فرع ⟵ كلُّ شيء؛ وغيرُهم فروعُ حسابه كلُّها (لا النشطُ وحده)",
+    [liveClientScope({ isAdmin: true, branchId: 1 }), liveClientScope({ branchId: 2, permissions: { canSupervisePhysio: true } }),
+      liveClientScope({ branchId: 0, accessibleBranches: [] }), liveClientScope({ branchId: 2, accessibleBranches: [2], assignedBranches: [2, 5] })?.sort()],
+    [null, null, null, [2, 5]]);
+  same("م.٧ يصل: «الجميع» ⟵ كلَّ أحد، والمتقاطعُ، والحسابُ المسمّى أينما كان — ولا يصل غيرَهم",
+    [reaches([1], null, { branchIds: null, userIds: [] }), reaches([1], 5, { branchIds: [1, 2], userIds: [] }), reaches([3], 5, { branchIds: [1], userIds: [5] }),
+      reaches([3], 6, { branchIds: [1], userIds: [5] }), reaches(null, 6, { branchIds: [1], userIds: [] })],
+    [true, true, true, false, true]);
+
   // ══ الإعداد ═════════════════════════════════════════════════════════════════════════
   await cleanup();
   await q(`INSERT INTO branches (id, name) VALUES ($1, 'فرع اختبار التحديث الحيّ')`, [B1]);
@@ -238,6 +282,40 @@ async function main() {
   });
   const httpServer = createServer(app);
   await registerRoutes(httpServer, app);
+
+  // ══ م (الحارس) — كلُّ نقطة كتابةٍ مسجَّلة قُرِّرت مواضيعُها ═══════════════════════════════════════════
+  {
+    const routes: Array<{ m: string; path: string; sample: string }> = [];
+    for (const l of (app as any)._router.stack) {
+      if (!l.route) continue;
+      for (const m of Object.keys(l.route.methods)) {
+        if (!["post", "put", "patch", "delete"].includes(m)) continue;
+        for (const path of ([] as string[]).concat(l.route.path)) routes.push({ m: m.toUpperCase(), path, sample: path.replace(/:[A-Za-z_]+/g, "1") });
+      }
+    }
+    const undecided = routes.filter((r) => r.sample.startsWith("/api/") && isBroadcastWrite(r.m, r.sample) && !liveWriteRuleFor(r.sample));
+    check(routes.length > 250 && undecided.length === 0,
+      `م.٨ **كلُّ نقطة كتابةٍ مسجَّلة (${routes.length}) لها قاعدةُ مواضيع أو هي مستثناة** — الجديدةُ تُقرَّر في \`shared/live_topics.ts\``,
+      undecided.map((r) => `${r.m} ${r.path}`).join(" · "));
+    const samples = routes.map((r) => r.sample);
+    const deadResolvers = ENTITY_PATIENT_RESOLVERS.filter((r) => !samples.some((x) => r.re.test(x)));
+    check(deadResolvers.length === 0, "م.٩ وكلُّ قارئِ مريضٍ من صفٍّ يطابق نقطةً مسجَّلة — لا قاعدةَ ميتة بخطأ إملاء",
+      deadResolvers.map((r) => String(r.re)).join(" · "));
+    let sqlErr = "";
+    for (const r of ENTITY_PATIENT_RESOLVERS) { try { await q(r.sql, [-1]); } catch (e: any) { sqlErr += `${r.sql}: ${e?.message} · `; } }
+    check(sqlErr === "", "م.١٠ واستعلاماتُها صحيحةٌ على القاعدة (أعمدتُها موجودة)", sqlErr);
+  }
+  //  نقاطُ مِجسٍّ على مساراتٍ حقيقية الشكل — بعد الحارس، فلا تُحسب فيه. الوسيطُ الحقيقيّ والنطاقُ الحقيقيّ يحكمانها.
+  const okJson = (_req: any, res: any) => res.json({ ok: true });
+  app.post("/api/patients/:id/__live-probe", okJson);
+  app.post("/api/patients/:id/__live-unshare", async (req: any, res: any) => {
+    await q(`DELETE FROM patient_branch_access WHERE patient_id = $1 AND branch_id = $2`, [Number(req.params.id), BB]);
+    res.json({ ok: true });
+  });
+  app.post("/api/payments/:id/__live-probe", okJson);
+  app.post("/api/expenses/__live-probe", okJson);
+  app.post("/api/training/__live-probe", okJson);
+  app.post("/api/__live-unknown-probe", okJson);
   httpServer.listen(PORT);
   await new Promise<void>((r) => httpServer.once("listening", () => r()));
   const call = async (method: string, p: string, session: string, body?: unknown, origin?: string) => {
@@ -280,8 +358,9 @@ async function main() {
     same("ج.١ الكتابةُ نفسُها نجحت", w1.status, 200);
     const got1 = await waitFor(() => changed(a).length === 1 && changed(b).length === 1, LIVE_BATCH_MS + 1500);
     check(got1, "ج.٢ وصلت الإشارةُ الصفحتين — مَن كتب وزميلَه", JSON.stringify([changed(a).length, changed(b).length]));
-    same("ج.٣ ومعها مَن كتب (لتُهمل صفحتُه صداها) — بلا بيانات", Object.keys(changed(b)[0]?.data ?? {}).sort().concat(changed(b)[0]?.data?.origins ?? []),
-      ["at", "origins", "tab-A"]);
+    //  §4.ij — ومعها مواضيعُ الكتابة (مكتبةُ العلاج الطبيعي ⟵ «physio» و«patients»)، ولا أرقامَ فروع.
+    same("ج.٣ ومعها مَن كتب (لتُهمل صفحتُه صداها) ومواضيعُها — بلا بيانات", Object.keys(changed(b)[0]?.data ?? {}).sort().concat(changed(b)[0]?.data?.origins ?? [], changed(b)[0]?.data?.topics ?? []),
+      ["at", "origins", "topics", "tab-A", "patients", "physio"]);
     const w2 = await call("POST", "/api/physio/exercises", S.admin, exercise("two"), "tab-A");
     const w3 = await call("POST", "/api/physio/exercises", S.admin, exercise("three"), "tab-C");
     same("ج.٤ كتابتان متتاليتان نجحتا", [w2.status, w3.status], [200, 200]);
@@ -315,6 +394,74 @@ async function main() {
       [ack.status, reached, greetingFrames(b), greetingFrames(b2), greetingFrames(a), changed(a).length - changedBefore[0], changed(b).length - changedBefore[1]],
       [200, true, 1, 1, 0, 0, 0]);
     b2.close();
+
+    // ══ م (حيّ) — كتابةُ فرعٍ لا تصل فرعاً آخر ═══════════════════════════════════════════════════════
+    console.log("\n── م. الموضوعُ والفرع — حيّاً ──");
+    b.close();
+    for (const [id, name] of [[BA, "أ"], [BB, "ب"], [BC, "ج"]] as const) await q(`INSERT INTO branches (id, name) VALUES ($1, $2)`, [id, `فرع الإشارة ${name}`]);
+    await q(`INSERT INTO system_users (id, username, password_hash, display_name, role, branch_id, branch_ids, is_active)
+             VALUES ($1, 'live-ra', 'x', 'استقبال أ', 'reception', $5, $8::jsonb, true),
+                    ($2, 'live-rb', 'x', 'استقبال ب', 'reception', $6, $9::jsonb, true),
+                    ($3, 'live-rc', 'x', 'استقبال ج', 'reception', $7, $10::jsonb, true),
+                    ($4, 'live-exp', 'x', 'خبير ج', 'prosthetics_expert', $7, $10::jsonb, true)`,
+      [RA, RB, RC, EXP, BA, BB, BC, JSON.stringify([BA]), JSON.stringify([BB]), JSON.stringify([BC])]);
+    const mkP = async (branch: number, tag: string) => Number((await q(
+      `INSERT INTO patients (name, phone, branch_id, is_amputee, referral_source, age, medical_condition)
+       VALUES ($1, $2, $3, true, 'اختبار', 40, 'بتر') RETURNING id`, [`${PNAME} ${tag}`, "0770" + Math.floor(Math.random() * 1e7), branch])).rows[0].id);
+    const pA = await mkP(BA, "أ"), pShared = await mkP(BA, "مشترك"), pB = await mkP(BB, "ب"), pExp = await mkP(BA, "خبير");
+    await q(`INSERT INTO patient_branch_access (patient_id, branch_id) VALUES ($1, $2)`, [pShared, BB]);
+    const payB = Number((await q(`INSERT INTO payments (patient_id, branch_id, amount) VALUES ($1, $2, 1000) RETURNING id`, [pB, BB])).rows[0].id);
+    await q(`INSERT INTO prosthetic_work_orders (patient_id, branch_id, service_type, purpose, expert_user_id, status, current_stage)
+             VALUES ($1, $2, 'prosthetic', 'initial_build', $3, 'in_progress', 'measurement')`, [pExp, BA, EXP]);
+    const sess = (id: number, branch: number, role = "reception") => hdr({ userId: id, displayName: "x", role, branchId: branch, isAdmin: false, permissions: {} });
+    const SA = sess(RA, BA), SB = sess(RB, BB), SC = sess(RC, BC), SE = sess(EXP, BC, "prosthetics_expert");
+    const lA = await openStream(SA, "tab-lA"), lB = await openStream(SB, "tab-lB"), lC = await openStream(SC, "tab-lC");
+    const lE = await openStream(SE, "tab-lE"), lAdm = await openStream(S.admin, "tab-lAdm");
+    const L = { A: lA, B: lB, C: lC, E: lE, Adm: lAdm };
+    streams.push(lA, lB, lC, lE, lAdm);
+    await waitFor(() => Object.values(L).every((s) => s.frames.some((f) => f.event === "hello")), 2000);
+    same("م.١١ الصفحاتُ الخمس مفتوحة", Object.values(L).map((s) => s.status), [200, 200, 200, 200, 200]);
+    /** يكتب ثمّ ينتظر الدفعة، ويُرجع لكلّ صفحةٍ مواضيعَ ما وصلها (أو `null`). */
+    const step = async (writes: Array<() => Promise<{ status: number }>>) => {
+      const before = Object.fromEntries(Object.entries(L).map(([k, s]) => [k, changed(s).length]));
+      const st = await Promise.all(writes.map((w) => w()));
+      await sleep(LIVE_BATCH_MS + 700);
+      const got: Record<string, any> = { statuses: st.map((x) => x.status) };
+      for (const [k, s] of Object.entries(L)) {
+        const fr = changed(s).slice(before[k]);
+        got[k] = fr.length === 0 ? null : fr.length === 1 ? fr[0].data.topics : fr.map((f) => f.data.topics);
+      }
+      return got;
+    };
+    const CL = Array.from(PATIENT_CLOSURE).sort();
+    const r1 = await step([() => call("POST", `/api/patients/${pA}/__live-probe`, SA, {}, "tab-w")]);
+    same("م.١٢ **كتابةٌ في أ لمريض أ: تصل أ والمسؤول — لا ب ولا ج** (وبمواضيع إغلاق المريض)",
+      [r1.statuses, r1.A, r1.Adm, r1.B, r1.C, r1.E], [[200], CL, CL, null, null, null]);
+    same("م.١٣ والإطارُ بلا أرقام فروع: `at` و`origins` و`topics` وحدها", Object.keys(changed(lA).at(-1)?.data ?? {}).sort(), ["at", "origins", "topics"]);
+    const r2 = await step([() => call("POST", `/api/patients/${pShared}/__live-probe`, SA, {}, "tab-w")]);
+    same("م.١٤ **ومريضٌ من أ مُتاحٌ ملفُّه لـ ب: تصل ب أيضاً** — لا ج", [r2.A !== null, r2.B !== null, r2.C, r2.Adm !== null], [true, true, null, true]);
+    const r3 = await step([() => call("POST", `/api/patients/${pShared}/__live-unshare`, SA, {}, "tab-w")]);
+    same("م.١٥ **وسحبُ إتاحة ملفّه من ب يصل ب** — أثرُ المريض قبل الكتابة يُضمّ إلى ما بعدها", [r3.B !== null, r3.C], [true, null]);
+    const r4 = await step([() => call("POST", `/api/payments/${payB}/__live-probe`, SA, {}, "tab-w")]);
+    same("م.١٦ **وصفٌّ في المسار يُقرأ مريضُه**: دفعةُ مريض ب يكتبها أ ⟵ ب وأ — لا ج", [r4.A !== null, r4.B !== null, r4.C], [true, true, null]);
+    const r5 = await step([() => call("POST", `/api/patients/${pExp}/__live-probe`, SA, {}, "tab-w")]);
+    same("م.١٧ **وخبيرُ أمر تصنيع المريض يصله أينما كان فرعُه** — وزميلُه في فرعه لا", [r5.E !== null, r5.C], [true, null]);
+    const r6 = await step([() => call("POST", `/api/patients/${pA}/__live-probe`, S.admin, {}, "tab-w")]);
+    same("م.١٨ **والمسؤولُ يكتب ⟵ الجميع**", [r6.A, r6.B, r6.C, r6.E].map((x) => x !== null), [true, true, true, true]);
+    const r7 = await step([() => call("POST", "/api/__live-unknown-probe", SA, {}, "tab-w")]);
+    same("م.١٩ **ونقطةٌ لا قاعدةَ لها ⟵ «*» للجميع**", [r7.A, r7.B, r7.C, r7.Adm], [["*"], ["*"], ["*"], ["*"]]);
+    const r8 = await step([() => call("POST", "/api/expenses/__live-probe", SA, {}, "tab-w"), () => call("POST", "/api/training/__live-probe", SA, {}, "tab-w2")]);
+    same("م.٢٠ **وكتابتان في الدفعة نفسِها ⟵ إطارٌ واحد بمواضيعهما معاً** — ولغير المريض فروعُ الكاتب وحدها",
+      [r8.statuses, r8.A, r8.Adm, r8.B, r8.C], [[200, 200], ["money", "reports", "training"], ["money", "reports", "training"], null, null]);
+    same("م.٢١ ومَن كتب في الإطار كلاهما", (changed(lA).at(-1)?.data?.origins ?? []).slice().sort(), ["tab-w", "tab-w2"]);
+    const r9 = await step([async () => { notifyChange(null, { topics: ["physio", "patients"] }); notifyChange(null); return { status: 0 }; }]);
+    same("م.٢٢ **وما يكتبه الخادم ⟵ الجميع** — وبلا مواضيع «*» يبتلع ما معه", [r9.A, r9.B, r9.C, r9.E], [["*"], ["*"], ["*"], ["*"]]);
+    const r10 = await step([async () => { notifyChange(null, { topics: ["physio", "patients"] }); return { status: 0 }; }]);
+    same("م.٢٣ وبمواضيعه إن قالها", [r10.B, r10.C], [["patients", "physio"], ["patients", "physio"]]);
+    widenLiveScopeForUser(RC);
+    const r11 = await step([() => call("POST", `/api/patients/${pA}/__live-probe`, SA, {}, "tab-w")]);
+    same("م.٢٤ **وحسابٌ عُدّل يستلم كلَّ شيء حتى يعود** — التوسيعُ لا التضييق", [r11.C !== null, r11.B], [true, null]);
+    for (const s of Object.values(L)) s.close();
 
     // ══ ب (تكملة) — الإغلاق ═══════════════════════════════════════════════════════════════════
     a.close(); b.close();
@@ -430,6 +577,44 @@ async function main() {
     hidden.es().emit("hello", { build: "build-NEW" });
     same("و.٢٢ والصفحةُ المخفيّةُ بلا نصّ تُعاد في الحال", hidden.out.reloads, 1);
     hidden.stop();
+  }
+  {
+    //  §4.ij — المواضيعُ في الواجهة.
+    const h = harness();
+    h.es().emit("hello", { build: "build-A" });
+    h.es().emit("changed", { origins: ["x"], topics: ["money", "reports"] });
+    h.clock.advance(10);
+    same("و.٢٤ إشارةٌ بمواضيع ⟵ تحديثٌ بمواضيعها وحدها", h.out.topics, [["money", "reports"]]);
+    h.es().emit("changed", { origins: ["x"] });
+    h.clock.advance(LIVE_MIN_GAP_MS + 10);
+    same("و.٢٥ وإشارةٌ بلا مواضيع (خادمٌ قديم) ⟵ «*»", h.out.topics.at(-1), ["*"]);
+    h.es().emit("changed", { origins: ["x"], topics: ["money"] });
+    h.clock.advance(10);
+    h.es().emit("changed", { origins: ["x"], topics: ["physio"] });
+    h.clock.advance(LIVE_MIN_GAP_MS + 10);
+    same("و.٢٦ **والمؤجَّلُ بالمهلة يُضمّ لا يُستبدَل** — إشارتان في الثواني الخمس ⟵ تحديثٌ واحد بموضوعيهما", [h.out.refreshes, h.out.topics.at(-1)], [3, ["money", "physio"]]);
+    h.doc.overlay = true;
+    h.es().emit("changed", { origins: ["x"], topics: ["manufacturing"] });
+    h.clock.advance(LIVE_MIN_GAP_MS + 10);
+    h.es().emit("changed", { origins: ["x"], topics: ["ai"] });
+    h.clock.advance(LIVE_MIN_GAP_MS);
+    h.doc.overlay = false;
+    h.clock.advance(2000);
+    same("و.٢٧ **والمؤجَّلُ بنافذةٍ مفتوحة كذلك** — والإشارةُ الأضيقُ بعدها لا تُسقط الأوسع", [h.out.refreshes, h.out.topics.at(-1)], [4, ["ai", "manufacturing"]]);
+    h.doc.hidden = true;
+    h.es().emit("changed", { origins: ["x"], topics: ["money"] });
+    h.clock.advance(LIVE_MIN_GAP_MS * 2);
+    h.doc.hidden = false;
+    h.doc.fire("visibilitychange");
+    h.clock.advance(LIVE_MIN_GAP_MS + 10);
+    same("و.٢٨ **والعائدُ من الخلفية بعد إشارةٍ فاتته ⟵ «*»** — لا موضوعُ ما فاته وحده", [h.out.refreshes, h.out.topics.at(-1)], [5, ["*"]]);
+    h.es().emit("hello", { build: "build-A" });
+    h.clock.advance(LIVE_MIN_GAP_MS + 10);
+    same("و.٢٩ **والاتصالُ العائد ⟵ «*»**", [h.out.refreshes, h.out.topics.at(-1)], [6, ["*"]]);
+    h.es().emit("opus", { at: 1 });
+    h.clock.advance(LIVE_MIN_GAP_MS + 10);
+    same("و.٣٠ وإشارةُ Bionic AI لصاحبها ⟵ العلاجُ الطبيعيّ والمريض", h.out.topics.at(-1), ["patients", "physio"]);
+    h.stop();
   }
 
   await cleanup();
