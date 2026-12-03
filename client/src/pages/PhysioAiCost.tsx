@@ -23,7 +23,7 @@ import { AI_COST_KEY, draftFetch, kTokens, shiftMonth, usd } from "@/lib/exam_dr
 import { FAST_PATH_TARGET_MS, LATENCY_MIN_FOR_MEDIAN, LATENCY_MIN_FOR_P95, type LatencyStats } from "@shared/physio_fast_path";
 
 interface CostRow {
-  jobId: number; at: string; kind: string; trigger: string; status: JobStatus; errorCode: string | null; patientCode: string | null;
+  jobId: number; at: string; kind: string; trigger: string; status: JobStatus; errorCode: string | null; patientCode: string | null; patientId?: number | null; patientName?: string | null;
   examId: number | null; draftId: number | null; baseJobId: number | null; usd: number; estimated: boolean;
   /** §4.hz — المسارُ السريع (تجربةٌ وحدها) وزمنُ الوظيفة من طلبها إلى نهايتها. */ fastPath?: boolean; durationMs?: number | null;
   /** ما انتهت إليه (`plan` · `new_finding` · `questions` · `declined` · `failed` · `cancelled`) — والجاريةُ `null`. */
@@ -318,7 +318,10 @@ export default function PhysioAiCost() {
                     </div>
                     <div className="text-xs text-slate-600 flex flex-wrap gap-x-3">
                       <span>{formatDateIraq(x.at)} {formatTimeIraq(x.at)}</span>
-                      {x.patientCode && <span>الملف <b dir="ltr">{x.patientCode}</b></span>}
+                      {x.patientName && x.patientId ? (
+                        <Link href={`/patients/${x.patientId}`} className="font-semibold text-slate-800 hover:underline" data-testid={`ai-cost-patient-${x.jobId}`}>{x.patientName}</Link>
+                      ) : null}
+                      {x.patientCode && <span className="text-slate-500" dir="ltr">{x.patientCode}</span>}
                       {x.durationMs != null && <span data-testid={`ai-cost-duration-${x.jobId}`}>المدّة <b dir="ltr">{(x.durationMs / 1000).toFixed(x.durationMs < 10_000 ? 1 : 0)}</b> ث</span>}
                       {x.errorCode && x.errorCode !== x.outcome && <span className="text-red-800">{JOB_ERROR_TEXTS[x.errorCode] ?? x.errorCode}</span>}
                     </div>
