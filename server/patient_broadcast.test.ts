@@ -50,7 +50,7 @@ async function patient(name: string, phone: string, eligible: boolean): Promise<
 
 async function main() {
   console.log("\n── أ. القواعدُ الخالصة ──");
-  same("أ١. موسمُ الكريسمس: ١٥ كانون الأول إلى ٧ كانون الثاني شاملاً", ["2026-12-14", "2026-12-15", "2026-12-31", "2027-01-07", "2027-01-08", "2026-06-01", "x"].map(christmasSeason),
+  same("أ١. موسمُ الكريسمس: ١ كانون الأول إلى ٧ كانون الثاني شاملاً", ["2026-11-30", "2026-12-01", "2026-12-31", "2027-01-07", "2027-01-08", "2026-06-01", "x"].map(christmasSeason),
     [false, true, true, true, false, false, false]);
   same("أ٢. المفتاح: المطفأةُ لا شيء، والدائمةُ كريسمس، والتلقائيةُ بالموسم، وغيرُ المعروف تلقائيّ",
     [seasonalThemeFor("off", "2026-12-25"), seasonalThemeFor("on", "2026-06-01"), seasonalThemeFor("auto", "2026-12-25"), seasonalThemeFor("auto", "2026-06-01"), seasonalModeOf("bogus"), seasonalModeOf(null)],
