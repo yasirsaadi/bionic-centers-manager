@@ -1,6 +1,8 @@
 import { BALANCE_ONLY_COST_SOURCE } from "@shared/cost_ledger";
 import { reserveStaffLoginSlot, refundStaffLoginSlot, staffLoginKeys, clearStaffLoginLocks } from "./auth/staff_login_attempts";
-import { STAFF_LOCK_MINUTES, STAFF_LOGIN_MAX_FAILURES, staffLoginFailedText, staffLoginLockedText } from "@shared/staff_login";
+import { STAFF_LOCK_MINUTES, STAFF_LOGIN_MAX_FAILURES, STAFF_ACCOUNT_SLOW_MESSAGE, STAFF_IP_LOCKED_MESSAGE, staffLoginFailedText, staffLoginLockedText } from "@shared/staff_login";
+/** تجزئةٌ وهمية بكلفة الحقيقية (١٠) — يُقارن بها الاسمُ غيرُ الموجود فلا يفضحه زمنُ الردّ. */
+const DUMMY_PASSWORD_HASH = "$2a$10$CwTycUXWue0Thq9StjUM0uJ8.1Pqx3uUe5bQe6u6dQ6m2yZ2rS4yW";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import type { Express } from "express";
 import { diffPatientEdit, patientEditNote } from "./patients/patient_edit_audit";
@@ -775,6 +777,8 @@ export async function registerRoutes(
 
   // Branch password verification - supports both system_users and legacy auth
   app.post("/api/verify-branch", async (req, res) => {
+    //  محاولةٌ محجوزة لم يُحكم عليها بعد (خطأُ خادمٍ بعد الحجز يردّها — لا يُحسب على الموظّف كلمةَ سرٍّ خاطئة).
+    let pendingRefund: (() => Promise<void>) | null = null;
     try {
       const parsed = verifyBranchSchema.parse(req.body);
       const { branchKey, username, password, shift } = parsed;
@@ -789,13 +793,17 @@ export async function registerRoutes(
       //  عطلُ الجدول لا يُغلق الدخولَ على الجميع (ترحيلٌ لم يُطبَّق مثلاً): يُسجَّل ويمضي الدخولُ بلا حدّ.
       const slot = await reserveStaffLoginSlot(loginKeys).catch((e) => {
         console.error("[auth] login attempts unavailable:", e?.message ?? e);
-        return { left: STAFF_LOGIN_MAX_FAILURES, lockedUntil: null as Date | null, unavailable: true as const };
+        return { left: STAFF_LOGIN_MAX_FAILURES, lockedUntil: null as Date | null, ipLocked: false, unavailable: true as const };
       });
       if ("waitSec" in slot) {
-        return res.status(429).json({ error: "staff_login_locked", message: staffLoginLockedText(slot.waitSec), retryAfterSec: slot.waitSec });
+        return res.status(429).json({ error: "staff_login_locked",
+          message: slot.scope === "account" ? STAFF_ACCOUNT_SLOW_MESSAGE : staffLoginLockedText(slot.waitSec), retryAfterSec: slot.waitSec });
       }
+      const refund = async () => { if (!("unavailable" in slot)) await refundStaffLoginSlot(loginKeys, { ipCounted: !slot.ipLocked }).catch(() => {}); };
+      pendingRefund = refund;
       //  كلُّ رفضٍ لكلمة سرٍّ خاطئة أو اسمٍ غير موجود يمرّ من هنا: رسالةٌ واحدة وكم بقي — أو الإيقافُ إن بلغته هذه المحاولة (بسطر تدقيق).
       const loginFailed = async (message?: string) => {
+        pendingRefund = null;
         if (slot.lockedUntil) {
           const retryAfterSec = Math.ceil((slot.lockedUntil.getTime() - Date.now()) / 1000);
           logAudit({ entityType: "session", entityId: 0, action: "login_locked", userId: null, userName: normalizedUsername,
@@ -803,11 +811,15 @@ export async function registerRoutes(
             notes: `إيقافُ الدخول ${STAFF_LOCK_MINUTES} دقيقة بعد ${STAFF_LOGIN_MAX_FAILURES} محاولات خاطئة` }).catch(() => {});
           return res.status(429).json({ error: "staff_login_locked", message: staffLoginLockedText(retryAfterSec), retryAfterSec });
         }
+        //  الشبكةُ كثرت أخطاؤها: الخاطئةُ تُردّ منها (والصحيحةُ تمرّ أعلاه).
+        if (slot.ipLocked) return res.status(429).json({ error: "staff_login_network_locked", message: STAFF_IP_LOCKED_MESSAGE, retryAfterSec: STAFF_LOCK_MINUTES * 60 });
         return res.status(401).json({ error: "staff_login_failed", message: message ?? staffLoginFailedText(slot.left), attemptsLeft: slot.left });
       };
     
       // ===== NEW: Try system_users table first =====
       const systemUser = await storage.getSystemUserByUsername(normalizedUsername);
+      //  **الزمنُ لا يفضح الاسم** (المراجعةُ المستقلّة): اسمٌ غير موجود يُفحص بتجزئةٍ وهمية بالكلفة نفسِها.
+      if (!(systemUser && systemUser.isActive && systemUser.passwordHash)) await bcrypt.compare(trimmedInput, DUMMY_PASSWORD_HASH);
       
       if (systemUser && systemUser.isActive && systemUser.passwordHash) {
         // User found in system_users table - verify password
@@ -815,7 +827,8 @@ export async function registerRoutes(
         
         if (isValidPassword) {
           //  كلمةُ السرّ صحيحة ⟵ المحاولةُ تُردّ (ولو رُفض الدخولُ بعدها لفرعٍ مغلق أو فرعٍ ليس له).
-          if (!("unavailable" in slot)) await refundStaffLoginSlot(loginKeys).catch(() => {});
+          pendingRefund = null;
+          await refund();
           const isAdmin = systemUser.role === "admin";
 
           // Multi-branch resolution. accessibleBranches is the full
@@ -960,6 +973,7 @@ export async function registerRoutes(
       );
       return loginFailed();
     } catch (err) {
+      if (pendingRefund) await (pendingRefund as () => Promise<void>)();
       if (err instanceof z.ZodError) {
         return res.status(400).json({ message: err.errors[0].message });
       }
@@ -1754,9 +1768,6 @@ export async function registerRoutes(
       if (password && password.length >= 4) {
         updateData.passwordHash = await bcrypt.hash(password, 10);
         updateData.passwordPlain = password; // admin-only visibility
-        //  كلمةُ سرٍّ جديدة من المسؤول ⟵ إيقافُ المحاولات على اسمه يُرفع (§4.ie).
-        const before = await storage.getSystemUser(id);
-        if (before?.username) await clearStaffLoginLocks(before.username).catch(() => {});
       }
       
       // If username is being changed, check if it already exists
@@ -1775,6 +1786,8 @@ export async function registerRoutes(
       if (!user) {
         return res.status(404).json({ message: "المستخدم غير موجود" });
       }
+      //  كلمةُ سرٍّ جديدة من المسؤول **حُفظت** ⟵ إيقافُ المحاولات على اسمه يُرفع (§4.ie) — بعد الحفظ لا قبله (المراجعةُ المستقلّة).
+      if (updateData.passwordHash && before?.username) await clearStaffLoginLocks(before.username).catch(() => {});
 
       //  مفتاحُ «طلب سحب من القاصات» يُشعَل الآن ⟵ تنبيهُ قرار طلبه يُفعَّل مرّةً (§4.fy).
       if (!before?.canRequestReserveWithdrawal && user.canRequestReserveWithdrawal) {

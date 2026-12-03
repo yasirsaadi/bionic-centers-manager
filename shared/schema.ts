@@ -3845,6 +3845,7 @@ export const staffLoginAttempts = pgTable("staff_login_attempts", {
   failures: integer("failures").notNull().default(0),
   windowStartedAt: timestamp("window_started_at", { withTimezone: true }).notNull().defaultNow(),
   lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  lastFailedAt: timestamp("last_failed_at", { withTimezone: true }),
 });
 
 /** موعدٌ يحدّده الاستقبالُ أو مديرُ الفرع، بقسمه ونوعه. */
