@@ -1,4 +1,5 @@
 // **بوابةُ المريض** — قواعدُ خالصة يقرؤها الخادمُ والواجهة (قراراتُ المالك ٢٠٢٦-١٢-٠٣).
+import { isSessionPay, SESSION_PAY_LABELS } from "./appointment_series";
 import { normalizeSearchText } from "./patient_search";
 import { toEnglishDigits } from "./digits";
 
@@ -85,10 +86,12 @@ export const APPOINTMENT_KIND_NOTE_MAX = 100;
 export const APPOINTMENT_PATIENT_NOTE_MAX = 300;
 export const APPOINTMENT_REASON_MAX = 300;
 
-/** عنوانُ الموعد: النوعُ، و«أخرى» بنصّها. */
-export function appointmentKindText(kind: string, kindNote: string | null | undefined): string {
+/** عنوانُ الموعد: النوعُ، و«أخرى» بنصّها — وجلسةُ العلاج الطبيعيّ مفروزةً «مدفوعة» أو «مهداة من الدكتور ياسر» حين تُعرف (مواعيدُ البكج). */
+export function appointmentKindText(kind: string, kindNote: string | null | undefined, sessionPay?: string | null): string {
   if (kind === "other") return (kindNote ?? "").trim() || APPOINTMENT_KIND_LABELS.other;
-  return isAppointmentKind(kind) ? APPOINTMENT_KIND_LABELS[kind] : kind;
+  const base = isAppointmentKind(kind) ? APPOINTMENT_KIND_LABELS[kind] : kind;
+  if (kind === "physio_session" && isSessionPay(sessionPay)) return `${base} ${SESSION_PAY_LABELS[sessionPay]}`;
+  return base;
 }
 
 const WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
@@ -137,10 +140,10 @@ export type AppointmentNoticeKind = "created" | "rescheduled" | "cancelled" | "d
  * والقسمُ «عام» لا يُقال.
  */
 export function appointmentNoticeText(kind: AppointmentNoticeKind, a: {
-  patientName: string; kind: string; kindNote?: string | null; scheduledAt: Date; branchName: string | null; department: string;
+  patientName: string; kind: string; kindNote?: string | null; scheduledAt: Date; branchName: string | null; department: string; sessionPay?: string | null;
 }): string {
   const p = baghdadParts(a.scheduledAt);
-  const what = `موعد ${appointmentKindText(a.kind, a.kindNote)}`;
+  const what = `موعد ${appointmentKindText(a.kind, a.kindNote, a.sessionPay)}`;
   const who = `لـ${firstName(a.patientName)}`;
   const when = `يوم ${p.weekday} ${p.dm} الساعة ${p.time12}`;
   const where = a.branchName ? ` في ${branchPhrase(a.branchName)}` : "";

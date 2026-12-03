@@ -5,7 +5,7 @@ import type { PatientCard } from "@shared/patient_card";
 export interface PortalAppointment {
   id: number; kind: string; title: string; department: string; departmentLabel: string | null;
   branchName: string | null; scheduledAt: string; day: string; weekday: string; dm: string; time: string;
-  patientNote: string | null; status: string; statusLabel: string;
+  patientNote: string | null; status: string; statusLabel: string; sessionPay: string | null;
 }
 export interface PortalPhysioTotals {
   bought: number; gifted: number; paid: number; done: number; paidDone: number; giftDone: number;

@@ -1,0 +1,98 @@
+// **مواعيدُ البكج تلقائياً** (قراراتُ المالك ٢٠٢٦-١٢-٠٣): حين تُسجَّل جلساتُ علاجٍ طبيعيّ يُقترح جدولٌ بمواعيدها، والموظّفُ يصادق أو يغيّر.
+//   • النمط: يومياً · يوماً بعد يوم · ثلاثاً في الأسبوع · مقسّماً (أوّلُ عددٍ يومياً والباقي يوماً بعد يوم — مثالُ المالك: ٧ يومياً ثمّ يوماً بعد يوم).
+//   • **الجمعة تُتخطّى** دائماً.
+//   • الكلُّ — المدفوعُ والمهدى — **مفروزاً**: المدفوعُ أوّلاً ثمّ المهدى (يُستهلك المدفوعُ قبل المهدى — قرارُ البوابة).
+// قاعدةٌ واحدة للنافذة وللخادم.
+import { sessionsPhrase } from "./physio_paid_gift";
+
+export const SERIES_PATTERNS = ["daily", "alternate", "three_weekly", "split"] as const;
+export type SeriesPattern = (typeof SERIES_PATTERNS)[number];
+export const SERIES_PATTERN_LABELS: Record<SeriesPattern, string> = {
+  daily: "يومياً",
+  alternate: "يوماً بعد يوم",
+  three_weekly: "ثلاثة أيّام في الأسبوع",
+  split: "مقسّم: أوّلها يومياً والباقي يوماً بعد يوم",
+};
+export const isSeriesPattern = (v: unknown): v is SeriesPattern => (SERIES_PATTERNS as readonly unknown[]).includes(v);
+
+/** ترويسةُ «رتّب مواعيد هذه الجلسات» بعد تسجيلها. */
+export const SESSION_SERIES_HEADER = "X-Session-Series";
+
+/** أكثرُ ما يُرتَّب في مرّةٍ واحدة. */
+export const SERIES_MAX = 60;
+
+export type SessionPay = "paid" | "gift";
+export const SESSION_PAY_LABELS: Record<SessionPay, string> = { paid: "مدفوعة", gift: "مهداة من الدكتور ياسر" };
+export const isSessionPay = (v: unknown): v is SessionPay => v === "paid" || v === "gift";
+
+const FRIDAY = 5;
+const toUtc = (ymd: string): Date => { const [y, m, d] = ymd.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+const fromUtc = (d: Date): string => d.toISOString().slice(0, 10);
+const addDays = (ymd: string, n: number): string => { const d = toUtc(ymd); d.setUTCDate(d.getUTCDate() + n); return fromUtc(d); };
+export const weekdayOf = (ymd: string): number => toUtc(ymd).getUTCDay();
+/** الجمعة ⟵ السبت. */
+const skipFriday = (ymd: string): string => (weekdayOf(ymd) === FRIDAY ? addDays(ymd, 1) : ymd);
+
+export interface SeriesInput { startYmd: string; count: number; pattern: SeriesPattern; dailyFirst?: number }
+
+/** أيّامُ المواعيد بترتيبها — `count` يوماً بلا جمعة. */
+export function seriesDays(input: SeriesInput): string[] {
+  const count = Math.max(0, Math.min(SERIES_MAX, Math.floor(Number(input.count) || 0)));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.startYmd) || count === 0) return [];
+  const out: string[] = [];
+  let day = skipFriday(input.startYmd);
+  if (input.pattern === "three_weekly") {
+    //  السبت والإثنين والأربعاء، أو الأحد والثلاثاء والخميس — بحسب يوم البداية.
+    const set = [6, 1, 3].includes(weekdayOf(day)) ? new Set([6, 1, 3]) : new Set([0, 2, 4]);
+    while (out.length < count) {
+      if (set.has(weekdayOf(day))) out.push(day);
+      day = addDays(day, 1);
+    }
+    return out;
+  }
+  const firstDaily = input.pattern === "daily" ? count
+    : input.pattern === "split" ? Math.max(0, Math.min(count, Math.floor(Number(input.dailyFirst) || 0))) : 0;
+  out.push(day);
+  while (out.length < count) {
+    day = skipFriday(addDays(day, out.length < firstDaily ? 1 : 2));
+    out.push(day);
+  }
+  return out;
+}
+
+/** المدفوعُ أوّلاً ثمّ المهدى — بطول `count`، وما زاد عليهما «مدفوعة» لا تُقال (النافذةُ لا تسمح به). */
+export function seriesPayOrder(count: number, paid: number, gift: number): SessionPay[] {
+  const out: SessionPay[] = [];
+  for (let i = 0; i < count; i++) out.push(i < paid ? "paid" : i < paid + gift ? "gift" : "paid");
+  return out;
+}
+
+/** الباقي للترتيب من كلٍّ: الجلساتُ الباقية ناقصاً ما رُتّب لها مسبقاً من مواعيد قادمة. ما رُتّب بلا فرزٍ يُحسب على المدفوع أوّلاً. */
+export function seriesRemaining(r: { paidRemaining: number; giftRemaining: number; scheduledPaid: number; scheduledGift: number; scheduledUnsorted: number }) {
+  const n = (v: number) => Math.max(0, Math.floor(Number(v) || 0));
+  let paid = n(r.paidRemaining) - n(r.scheduledPaid);
+  let gift = n(r.giftRemaining) - n(r.scheduledGift);
+  let unsorted = n(r.scheduledUnsorted);
+  const fromPaid = Math.min(Math.max(0, paid), unsorted); paid -= fromPaid; unsorted -= fromPaid;
+  gift -= Math.min(Math.max(0, gift), unsorted);
+  return { paid: Math.max(0, paid), gift: Math.max(0, gift) };
+}
+
+/** «موعدٌ واحد» · «موعدان» · «٥ مواعيد» · «١٤ موعداً» — للنافذة. */
+export function appointmentsPhrase(n: number): string {
+  const k = Math.max(0, Math.floor(Number(n) || 0));
+  if (k === 1) return "موعدٌ واحد";
+  if (k === 2) return "موعدان";
+  if (k >= 3 && k <= 10) return `${k} مواعيد`;
+  return `${k} موعداً`;
+}
+
+/** نصُّ الإشعار الواحد للبكج كلِّه (القرار ٤). */
+export function seriesNoticeText(a: { firstName: string; count: number; paid: number; gift: number; first: { weekday: string; dm: string; time12: string }; last: { weekday: string; dm: string }; branchPhrase: string }): string {
+  const parts: string[] = [];
+  if (a.paid > 0) parts.push(`${a.paid} مدفوعة`);
+  if (a.gift > 0) parts.push(`${a.gift} مهداة من الدكتور ياسر`);
+  const split = parts.length ? ` (${parts.join(" و")})` : "";
+  const where = a.branchPhrase ? ` في ${a.branchPhrase}` : "";
+  return `تمّ تحديد مواعيد ${sessionsPhrase(a.count)} علاج طبيعي لـ${a.firstName}${split}${where} — أوّلها يوم ${a.first.weekday} ${a.first.dm} الساعة ${a.first.time12}، وآخرها يوم ${a.last.weekday} ${a.last.dm}. تجد المواعيدَ كلَّها في صفحة «المواعيد».`;
+}

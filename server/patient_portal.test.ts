@@ -9,6 +9,7 @@ import { setPushSenderForTest } from "./web_push/push";
 import { setPortalClockForTest, hashToken } from "./patient_portal/store";
 import { runAppointmentRemindersOnce } from "./patient_portal/notify";
 import { notePortalInvite, portalInviteFor, portalInviteMiddleware } from "./patient_portal/invite_notice";
+import { sessionSeriesMiddleware } from "./patient_portal/series_notice";
 import { revokeIfStillIneligible } from "./patient_portal/auth";
 import { invalidateClosedBranches } from "./branches/closure";
 import { softDeletePatient } from "./patients/trash_store";
@@ -151,6 +152,11 @@ async function main() {
   });
   inviteApp.use(portalInviteMiddleware);
   inviteApp.post("/t/:id/:status", (req, res) => { notePortalInvite(Number(req.params.id)); res.status(Number(req.params.status)).json(req.body ?? {}); });
+  inviteApp.post("/pay/:pid/:tag/:free/:status", sessionSeriesMiddleware, async (req, res) => {
+    const free = req.params.free === "1";
+    await storage.createPayment({ patientId: Number(req.params.pid), branchId: 1, amount: free ? 0 : 35000, isFreeSessions: free, sessionCount: 1, paymentTreatmentType: req.params.tag } as any);
+    res.status(Number(req.params.status)).json({});
+  });
   const inviteSrv = createServer(inviteApp); inviteSrv.listen(PORT + 1);
 
   const srv = createServer(app); await registerRoutes(srv, app); srv.listen(PORT);
@@ -587,6 +593,45 @@ async function main() {
     same("ن٣. الدمج: المواعيدُ والصندوقُ تنتقل، وأجهزةُ المصدر وكودُه تُحذف",
       [src.ap, src.i, tgt.ap, tgt.i, (await q(`SELECT count(*)::int n FROM patient_portal_devices WHERE patient_id=$1`, [p7]))[0].n,
        (await http("GET", "/api/portal/me", { cookie: ck7 })).status], [1, 1, 1, 1, 0, 401]);
+
+    console.log("\n── ص. مواعيدُ البكج تلقائياً ──");
+    const pS = await patient("حسن شقي صخي", "07722223333", 1, { is_physiotherapy: true });
+    const cS = (await q(`INSERT INTO patient_cases (patient_id, branch_id, case_type, status, cost) VALUES ($1,1,'physiotherapy','active',245000) RETURNING id`, [pS]))[0].id;
+    await q(`INSERT INTO payments (patient_id, branch_id, case_id, amount, payment_treatment_type, session_count, date) VALUES ($1,1,$2,245000,'تمارين',7,'2029-12-01 10:00')`, [pS, cS]);
+    await q(`INSERT INTO payments (patient_id, branch_id, case_id, amount, payment_treatment_type, session_count, is_free_sessions, date) VALUES ($1,1,$2,0,'تمارين',3,true,'2029-12-01 10:01')`, [pS, cS]);
+    const so = await staff("GET", `/api/patients/${pS}/session-series-options`, S.recv1);
+    same("ص١. المقترحُ: ٧ مدفوعة و٣ مهداة بلا موعد، وفرعُ قسمه", [so.status, so.body?.toSchedule, so.body?.branchIds, so.body?.caseId], [200, { paid: 7, gift: 3 }, [1], cS]);
+    same("ص١ب. المعالجُ لا يرتّب ⟵ ٤٠٣", (await staff("GET", `/api/patients/${pS}/session-series-options`, S.ther)).status, 403);
+    const days = ["2030-02-02", "2030-02-03", "2030-02-04", "2030-02-05", "2030-02-06", "2030-02-07", "2030-02-09", "2030-02-11", "2030-02-13", "2030-02-16"];
+    //  النافذةُ ترسل الفرزَ مقلوباً (المهدى أوّلاً) — والخادمُ يفرز بترتيب الزمن: أوّلُ سبعة مدفوعة.
+    const items = days.map((d, i) => ({ date: d, time: "10:00", sessionPay: i < 3 ? "gift" : "paid" }));
+    const inboxBefore = (await q(`SELECT count(*)::int n FROM patient_inbox WHERE patient_id=$1`, [pS]))[0].n;
+    const pushBefore = pushes.length;
+    same("ص٢. فرعٌ ليس فرعَ المريض ⟵ ٤٠٠", (await staff("POST", `/api/patients/${pS}/appointments/series`, S.admin, { branchId: 3, items })).status, 400);
+    same("ص٢ب. موعدان في الوقت نفسِه ⟵ ٤٠٠", (await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items: [items[0], items[0]] })).status, 400);
+    same("ص٢ج. أكثرُ من الباقي (٨ مهداة) ⟵ ٤٠٩", (await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items: items.slice(0, 8).map((x) => ({ ...x, sessionPay: "gift" })) })).status, 409);
+    const sr = await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items, patientNote: "احضر بملابس رياضية" });
+    const saved = await q(`SELECT session_pay, kind, department, case_id, series_key FROM patient_appointments WHERE patient_id=$1 ORDER BY scheduled_at`, [pS]);
+    same("ص٣. صادق ⟵ ٢٠١ وعشرةُ مواعيد جلسات بقسمها، المدفوعُ أوّلاً بالزمن ثمّ المهدى، ومفتاحُ جدولٍ واحد",
+      [sr.status, sr.body?.count, saved.map((r) => r.session_pay).join(","), new Set(saved.map((r) => r.series_key)).size, saved.every((r) => r.kind === "physio_session" && r.department === "physiotherapy" && Number(r.case_id) === Number(cS))],
+      [201, 10, "paid,paid,paid,paid,paid,paid,paid,gift,gift,gift", 1, true]);
+    same("ص٤. العنوانُ مفروز في قائمة الموظّف", [sr.body?.appointments?.[0]?.title, sr.body?.appointments?.[9]?.title], ["جلسة علاج طبيعي مدفوعة", "جلسة علاج طبيعي مهداة من الدكتور ياسر"]);
+    await new Promise((r) => setTimeout(r, 300));
+    const inbS = await q(`SELECT kind, text FROM patient_inbox WHERE patient_id=$1 ORDER BY id DESC`, [pS]);
+    same("ص٥. **إشعارٌ واحد** للجدول كلِّه بعدده وفرزه", [(inbS.length - inboxBefore), inbS[0]?.kind, /10 جلسات/.test(inbS[0]?.text ?? ""), /7 مدفوعة و3 مهداة/.test(inbS[0]?.text ?? "")], [1, "appointment_series", true, true]);
+    same("ص٥ب. ولا إشعارَ هاتفٍ لمريضٍ بلا جهاز (والصندوقُ وحده)", pushes.length - pushBefore, 0);
+    same("ص٦. بعد المصادقة لا باقٍ بلا موعد، ومصادقةٌ ثانية ⟵ ٤٠٩",
+      [(await staff("GET", `/api/patients/${pS}/session-series-options`, S.recv1)).body?.toSchedule,
+       (await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items: [{ date: "2030-02-20", time: "10:00", sessionPay: "paid" }] })).status],
+      [{ paid: 0, gift: 0 }, 409]);
+    const rem = await q(`SELECT count(*)::int n FROM patient_appointments WHERE patient_id=$1 AND scheduled_at::date = '2030-02-02'::date`, [pS]);
+    same("ص٧. وتذكيرُ «غداً» لكلّ موعدٍ منها كما هو", [rem[0].n, (await runAppointmentRemindersOnce(new Date("2030-02-01T16:05:00Z"))).sent.length >= 1], [1, true]);
+    //  الترويسة: دفعةٌ بجلسات علاجٍ طبيعيّ داخل طلبٍ ناجح ⟵ «رتّب مواعيد هذه الجلسات»؛ والأطرافُ والخطأ لا.
+    const hdrS = async (path: string) => (await fetch(`http://127.0.0.1:${PORT + 1}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).headers.get("x-session-series");
+    same("ص٨. جلساتُ علاجٍ طبيعيّ ⟵ الترويسةُ برقم المريض، والمهداةُ كذلك، والأطرافُ لا، وردٌّ فاشلٌ لا",
+      [await hdrS(`/pay/${pS}/${encodeURIComponent("تمارين")}/0/201`), await hdrS(`/pay/${pS}/${encodeURIComponent("تمارين")}/1/201`),
+       await hdrS(`/pay/${pS}/${encodeURIComponent("أطراف صناعية")}/0/201`), await hdrS(`/pay/${pS}/${encodeURIComponent("تمارين")}/0/409`)],
+      [String(pS), String(pS), null, null]);
 
     console.log("\n── س. الخروج ──");
     const lo = await http("POST", "/api/portal/logout", { cookie: ck1b });

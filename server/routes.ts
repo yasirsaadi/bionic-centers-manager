@@ -11,6 +11,7 @@ import { caseReopenNoticeMiddleware } from "./patient_cases/reopen_notice";
 import { examQueuedNoticeMiddleware } from "./medical/exam_queued_notice";
 import { bigPaymentNoticeMiddleware } from "./payments/big_payment_notice";
 import { paymentActorMiddleware } from "./payments/payment_actor";
+import { noteSessionSeries, sessionSeriesMiddleware } from "./patient_portal/series_notice";
 import { createServer, type Server } from "http";
 import { storage, baghdadDayBounds } from "./storage";
 import { db } from "./db";
@@ -476,6 +477,7 @@ export async function registerRoutes(
   //  ودفعةٌ من ٣٥٠ ألفاً فما فوق تطلق شرائطَ ملوّنة عند مَن سجّلها — بالطريقة نفسِها (§4.ga).
   app.use("/api", bigPaymentNoticeMiddleware);
   app.use("/api", paymentActorMiddleware);
+  app.use("/api", sessionSeriesMiddleware);
   //  وبعد كلّ شراءٍ لمريضٍ مؤهَّلٍ بلا جهاز: «نزّل التطبيق للمريض» — بالطريقة نفسِها (بوابةُ المريض، ترحيل ٢٢٤).
   app.use("/api", portalInviteMiddleware);
   //  ══ تشخيصٌ مؤقّت — «وصولُ الطلب الخام» قبل أيّ كود جلسة ═══════════════
@@ -4245,6 +4247,7 @@ export async function registerRoutes(
       });
       //  تسعيرُ الجلسات شراء ⟵ «نزّل التطبيق للمريض» (بوابةُ المريض).
       if (paidSessions > 0 && totalCost > 0) notePortalInvite(patientId);
+      noteSessionSeries(patientId);
       res.json({ ok: true, totalCost, patient: updated });
     } catch (err) {
       console.error("Error pricing physiotherapy:", err);

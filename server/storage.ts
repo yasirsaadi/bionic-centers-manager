@@ -3,6 +3,7 @@ import { sortBranchesForDisplay } from "@shared/branch_order";
 import { db } from "./db";
 import { notePaymentAmount } from "./payments/big_payment_notice";
 import { currentPaymentActorId } from "./payments/payment_actor";
+import { noteSessionSeries } from "./patient_portal/series_notice";
 import { notePortalInvite } from "./patient_portal/invite_notice";
 import { notifyOrderAssigned, notifyPaymentReceived, notifyPaymentCorrectionDecided } from "./staff_telegram/notify";
 import { correctionChangeLines } from "@shared/payment_correction_access";
@@ -4222,6 +4223,8 @@ export class DatabaseStorage implements IStorage {
     notePaymentAmount(payment.amount);
     //  وجلساتٌ مدفوعة (لا هديةٌ ولا سدادُ دين) شراءٌ ⟵ «نزّل التطبيق للمريض» (بوابةُ المريض).
     if (Number(payment.sessionCount ?? 0) > 0 && !payment.isFreeSessions && Number(payment.amount) > 0) notePortalInvite(payment.patientId);
+    //  وجلساتُ علاجٍ طبيعيّ دخلت (مدفوعةً أو مهداة) ⟵ «رتّب مواعيد هذه الجلسات» (مواعيدُ البكج تلقائياً).
+    if (Number(payment.sessionCount ?? 0) > 0 && Number(payment.amount) >= 0 && caseTypeOfPaymentTag(payment.paymentTreatmentType) === "physiotherapy") noteSessionSeries(payment.patientId);
     //  تنبيهُ المسؤول بكلّ مبلغٍ يدخل (§4.by) — داخل المعاملة نفسِها، فدفعةٌ تُلغى بالتراجع لا تُبلَّغ.
     await notifyPaymentReceived(tx ?? null, {
       paymentId: payment.id, patientId: payment.patientId, branchId: payment.branchId, amount: payment.amount,

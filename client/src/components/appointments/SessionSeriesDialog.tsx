@@ -1,0 +1,249 @@
+// **مواعيدُ البكج تلقائياً** (قراراتُ المالك ٢٠٢٦-١٢-٠٣): بعد تسجيل جلسات علاجٍ طبيعيّ تُفتح هذه النافذة بجدولٍ مقترح — والموظّفُ يصادق أو يغيّر.
+//   • البدايةُ والساعةُ والنمط (يومياً · يوماً بعد يوم · ثلاثاً في الأسبوع · مقسّماً: أوّلُ عددٍ يومياً والباقي يوماً بعد يوم)، والجمعةُ تُتخطّى.
+//   • كلُّ موعدٍ يُغيَّر يومُه وساعتُه وحده أو يُحذف قبل المصادقة.
+//   • الكلُّ مفروزاً: المدفوعُ أوّلاً ثمّ «مهداة من الدكتور ياسر» — والخادمُ يفرز بترتيب الزمن مهما رُتّبت السطور.
+//   • لا يُحفظ شيءٌ بلا «صادِق»، والمريضُ يصله إشعارٌ واحد بالجدول كلِّه.
+// تُفتح تلقائياً (`SessionSeriesNotice` من ترويسة `X-Session-Series`) أو من «ترتيب مواعيد الجلسات» في ملفّ المريض.
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CalendarRange, Loader2, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useToast } from "@/hooks/use-toast";
+import { useBranchSession } from "@/components/BranchGate";
+import { useInviteQueueEmpty } from "@/components/PortalInviteNotice";
+import { sortBranchesForDisplay } from "@shared/branch_order";
+import { baghdadTodayYmd } from "@shared/visit_date";
+import {
+  SERIES_MAX, SERIES_PATTERNS, appointmentsPhrase, SERIES_PATTERN_LABELS, SESSION_PAY_LABELS, seriesDays, seriesPayOrder, weekdayOf, type SeriesPattern, type SessionPay,
+} from "@shared/appointment_series";
+import { invalidateAppointments, mayManageAppointmentsClient } from "./AppointmentDialog";
+
+export interface SeriesOptions {
+  caseId: number; caseClosed: boolean; branchIds: number[]; paidRemaining: number; giftRemaining: number;
+  scheduled: { paid: number; gift: number; unsorted: number }; toSchedule: { paid: number; gift: number };
+}
+type BranchRow = { id: number; name: string; temporarilyClosed?: boolean | null };
+type Row = { date: string; time: string };
+
+const WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+const tomorrow = () => baghdadTodayYmd(new Date(Date.now() + 24 * 3600_000));
+export const seriesOptionsKey = (patientId: number) => ["/api/patients", patientId, "session-series-options"];
+
+export function useSeriesOptions(patientId: number | null, enabled: boolean) {
+  return useQuery<SeriesOptions | null>({
+    queryKey: seriesOptionsKey(patientId ?? 0),
+    enabled: enabled && patientId != null,
+    retry: false,
+    staleTime: 0,
+    queryFn: async () => {
+      const r = await fetch(`/api/patients/${patientId}/session-series-options`, { credentials: "include" });
+      return r.ok ? r.json() : null;
+    },
+  });
+}
+
+export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName, afterPurchase }: {
+  open: boolean; onOpenChange: (v: boolean) => void; patientId: number; patientName?: string | null; afterPurchase?: boolean;
+}) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const session = useBranchSession() as any;
+  const opts = useSeriesOptions(patientId, open);
+  const { data: branches = [] } = useQuery<BranchRow[]>({ queryKey: ["/api/branches"], enabled: open });
+  const o = opts.data ?? null;
+  const paidLeft = o?.toSchedule.paid ?? 0, giftLeft = o?.toSchedule.gift ?? 0, total = paidLeft + giftLeft;
+
+  const branchOptions = useMemo(() => {
+    const mine = new Set<number>((session?.accessibleBranches ?? (session?.branchId ? [session.branchId] : [])).map(Number));
+    const pts = new Set<number>(o?.branchIds ?? []);
+    return sortBranchesForDisplay(branches.filter((b) => !b.temporarilyClosed && pts.has(b.id) && (session?.isAdmin || mine.has(b.id))));
+  }, [branches, session, o]);
+
+  const [branchId, setBranchId] = useState<number | null>(null);
+  const [start, setStart] = useState(tomorrow());
+  const [time, setTime] = useState("10:00");
+  const [pattern, setPattern] = useState<SeriesPattern>("alternate");
+  const [dailyFirst, setDailyFirst] = useState(7);
+  const [count, setCount] = useState(0);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [note, setNote] = useState("");
+
+  useEffect(() => { if (open) { setStart(tomorrow()); setTime("10:00"); setPattern("alternate"); setDailyFirst(7); setNote(""); setBranchId(null); setCount(0); } }, [open]);
+  useEffect(() => { if (open && o) setCount(Math.min(SERIES_MAX, paidLeft + giftLeft)); }, [open, o, paidLeft, giftLeft]);
+  useEffect(() => { if (open && branchId == null && branchOptions.length) setBranchId(branchOptions[0].id); }, [open, branchId, branchOptions]);
+  //  تغيّر البدايةُ أو الساعةُ أو النمطُ أو العدد ⟵ يُعاد الجدولُ المقترح (والتعديلُ اليدويّ بعده على السطور).
+  useEffect(() => {
+    setRows(seriesDays({ startYmd: start, count, pattern, dailyFirst }).map((date) => ({ date, time })));
+  }, [start, time, pattern, dailyFirst, count]);
+
+  //  الفرزُ بترتيب الزمن: أوّلُ المدفوع ثمّ المهدى — كما يحفظه الخادم.
+  const shown = useMemo(() => {
+    const sorted = rows.map((r, i) => ({ ...r, i })).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+    const pays = seriesPayOrder(sorted.length, paidLeft, giftLeft);
+    const payOf = new Map<number, SessionPay>(sorted.map((r, k) => [r.i, pays[k]]));
+    return rows.map((r, i) => ({ ...r, i, pay: payOf.get(i) ?? "paid" }));
+  }, [rows, paidLeft, giftLeft]);
+  const paidCount = Math.min(rows.length, paidLeft);
+  const giftCount = Math.max(0, rows.length - paidCount);
+  const dup = new Set(rows.map((r) => `${r.date} ${r.time}`)).size !== rows.length;
+  const past = rows.some((r) => r.date < baghdadTodayYmd());
+  const over = rows.length > total;
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const res = await fetch(`/api/patients/${patientId}/appointments/series`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ branchId, patientNote: note.trim() || null, items: shown.map((r) => ({ date: r.date, time: r.time, sessionPay: r.pay })) }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.message || "تعذّر حفظ المواعيد");
+      return data;
+    },
+    onSuccess: (d: any) => {
+      invalidateAppointments(qc, patientId);
+      qc.invalidateQueries({ queryKey: seriesOptionsKey(patientId) });
+      toast({ title: `رُتّب ${appointmentsPhrase(d?.count ?? rows.length)}`, description: "يصل المريضَ إشعارٌ واحد بالجدول، وتذكيرٌ قبل كلّ موعد." });
+      onOpenChange(false);
+    },
+    onError: (e: any) => toast({ title: "لم تُحفظ المواعيد", description: e?.message, variant: "destructive" }),
+  });
+
+  const canSave = branchId != null && rows.length > 0 && !dup && !past && !over && /^\d{1,2}:\d{2}$/.test(time);
+  const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent dir="rtl" className="max-w-2xl max-h-[92dvh] overflow-y-auto" data-testid="session-series-dialog">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2"><CalendarRange className="w-5 h-5 text-teal-700" />ترتيب مواعيد الجلسات</DialogTitle>
+          <DialogDescription>
+            {patientName ? <>للمريض: <b className="text-slate-800">{patientName}</b> — </> : null}
+            {afterPurchase ? "سُجّلت جلساتٌ للتوّ: هذا جدولٌ مقترح، صادِق عليه أو غيّر ما تريد." : "جدولٌ مقترح للجلسات الباقية، صادِق عليه أو غيّر ما تريد."}
+          </DialogDescription>
+        </DialogHeader>
+
+        {opts.isLoading || !opts.isFetched ? <div className="py-10 grid place-items-center"><Loader2 className="w-7 h-7 animate-spin text-teal-700" /></div>
+          : !o ? <p className="text-sm text-muted-foreground py-4" data-testid="series-no-physio">لا قسمَ علاجٍ طبيعيّ لهذا المريض.</p>
+          : total === 0 ? <p className="text-sm text-muted-foreground py-4" data-testid="series-nothing">لا جلساتٍ باقية بلا موعد — كلُّ الجلسات الباقية لها مواعيد.</p>
+          : (
+          <div className="grid gap-3">
+            <div className="flex flex-wrap gap-2 text-sm" data-testid="series-counts">
+              <span className="rounded-full bg-teal-50 border border-teal-200 px-3 py-1 font-semibold text-teal-800">مدفوعة بلا موعد: {paidLeft}</span>
+              {giftLeft > 0 && <span className="rounded-full bg-amber-50 border border-amber-200 px-3 py-1 font-semibold text-amber-800">مهداة بلا موعد: {giftLeft}</span>}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid gap-1.5 min-w-0">
+                <Label htmlFor="series-start">أوّل موعد</Label>
+                <Input id="series-start" type="date" value={start} min={baghdadTodayYmd()} onChange={(e) => setStart(e.target.value)} dir="ltr" data-testid="series-start" />
+              </div>
+              <div className="grid gap-1.5 min-w-0">
+                <Label htmlFor="series-time">الساعة</Label>
+                <Input id="series-time" type="time" value={time} step={300} onChange={(e) => setTime(e.target.value)} dir="ltr" data-testid="series-time" />
+              </div>
+              <div className="grid gap-1.5 min-w-0">
+                <Label htmlFor="series-count">عدد المواعيد</Label>
+                <Input id="series-count" type="number" min={1} max={Math.min(SERIES_MAX, total)} value={count}
+                  onChange={(e) => setCount(Math.max(0, Math.min(Math.min(SERIES_MAX, total), Math.floor(Number(e.target.value) || 0))))} dir="ltr" data-testid="series-count" />
+              </div>
+              <div className="grid gap-1.5 min-w-0">
+                <Label htmlFor="series-branch">الفرع</Label>
+                {branchOptions.length === 0 ? <p className="text-xs text-amber-800" data-testid="series-branch-none">فرعُ قسم المريض خارجَ فروعك.</p> : (
+                  <select id="series-branch" value={branchId ?? ""} disabled={branchOptions.length === 1} onChange={(e) => setBranchId(Number(e.target.value) || null)}
+                    className="h-10 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-100 disabled:bg-slate-50" data-testid="series-branch">
+                    {branchOptions.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                )}
+              </div>
+            </div>
+            <div className="grid gap-1.5">
+              <Label>الترتيب</Label>
+              <div className="flex flex-wrap gap-2" data-testid="series-patterns">
+                {SERIES_PATTERNS.map((p) => (
+                  <button key={p} type="button" onClick={() => setPattern(p)} data-testid={`series-pattern-${p}`}
+                    className={`rounded-lg border px-3 py-1.5 text-sm ${pattern === p ? "bg-teal-700 text-white border-teal-700" : "bg-white text-slate-700 border-slate-200"}`}>
+                    {SERIES_PATTERN_LABELS[p]}
+                  </button>
+                ))}
+              </div>
+              {pattern === "split" && (
+                <div className="flex items-center gap-2 text-sm">
+                  <span>أوّل</span>
+                  <Input type="number" min={1} max={count} value={dailyFirst} onChange={(e) => setDailyFirst(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                    className="w-20 h-9" dir="ltr" data-testid="series-daily-first" />
+                  <span>جلسات يومياً، والباقي يوماً بعد يوم.</span>
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">الجمعةُ تُتخطّى. ويمكنك تغيير أيّ موعدٍ بنفسه في الجدول أو حذفه.</p>
+            </div>
+
+            <div className="rounded-xl border divide-y" data-testid="series-rows">
+              {shown.map((r) => (
+                <div key={r.i} className="flex flex-wrap items-center gap-2 px-3 py-2" data-testid={`series-row-${r.i}`}>
+                  <span className="w-7 text-center text-sm font-bold text-slate-500">{r.i + 1}</span>
+                  <span className={`w-16 text-sm ${weekdayOf(r.date) === 5 ? "text-red-700 font-bold" : "text-slate-700"}`}>{WEEKDAYS[weekdayOf(r.date)] ?? ""}</span>
+                  <Input type="date" value={r.date} min={baghdadTodayYmd()} onChange={(e) => setRow(r.i, { date: e.target.value })} className="h-9 w-40" dir="ltr" data-testid={`series-row-date-${r.i}`} />
+                  <Input type="time" value={r.time} step={300} onChange={(e) => setRow(r.i, { time: e.target.value })} className="h-9 w-28" dir="ltr" data-testid={`series-row-time-${r.i}`} />
+                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${r.pay === "paid" ? "bg-teal-50 text-teal-800 border-teal-200" : "bg-amber-50 text-amber-800 border-amber-200"}`}
+                    data-testid={`series-row-pay-${r.i}`}>{SESSION_PAY_LABELS[r.pay]}</span>
+                  <button type="button" className="ms-auto text-red-700 hover:bg-red-50 rounded p-1" onClick={() => setRows((rs) => rs.filter((_, k) => k !== r.i))}
+                    aria-label="حذف هذا الموعد" data-testid={`series-row-remove-${r.i}`}><Trash2 className="w-4 h-4" /></button>
+                </div>
+              ))}
+            </div>
+            <div className="text-sm font-semibold text-slate-800" data-testid="series-summary">
+              {appointmentsPhrase(rows.length)}: {paidCount} مدفوعة{giftCount > 0 ? ` و${giftCount} مهداة` : ""}
+            </div>
+            {dup && <p className="text-sm text-red-700">في الجدول موعدان في الوقت نفسِه.</p>}
+            {past && <p className="text-sm text-red-700">في الجدول يومٌ مضى.</p>}
+            {over && <p className="text-sm text-red-700">المواعيدُ أكثرُ من الجلسات الباقية بلا موعد.</p>}
+            <div className="grid gap-1.5">
+              <Label htmlFor="series-note">ملاحظة تظهر للمريض <span className="text-muted-foreground font-normal">(اختيارية)</span></Label>
+              <Input id="series-note" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="مثلاً: احضر بملابس رياضية" data-testid="series-note" />
+            </div>
+          </div>
+        )}
+        <DialogFooter className="gap-2 sm:gap-2">
+          <Button variant="outline" onClick={() => onOpenChange(false)} data-testid="series-later">لاحقاً</Button>
+          {o && total > 0 && (
+            <Button onClick={() => save.mutate()} disabled={!canSave || save.isPending} className="gap-1.5" data-testid="series-confirm">
+              {save.isPending && <Loader2 className="w-4 h-4 animate-spin" />}صادِق على {appointmentsPhrase(rows.length)}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ══ الفتحُ التلقائيّ بعد تسجيل الجلسات ══════════════════════════════════════════════════════════════════════════
+let queue: number[] = [];
+const listeners = new Set<() => void>();
+const emit = () => listeners.forEach((l) => l());
+/** من غلاف `fetch`: رقمُ المريض من ترويسة `X-Session-Series`. */
+export function pushSessionSeries(raw: string | null): void {
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0 || queue.includes(id)) return;
+  queue = [...queue, id];
+  emit();
+}
+const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
+
+export function SessionSeriesNotice() {
+  const list = useSyncExternalStore(subscribe, () => queue);
+  const session = useBranchSession();
+  const inviteDone = useInviteQueueEmpty();
+  const patientId = list[0] ?? null;
+  const allowed = mayManageAppointmentsClient(session);
+  //  بعد نافذة «نزّل التطبيق» إن ظهرت — نافذةٌ واحدة في كلّ مرّة.
+  const ready = patientId != null && allowed && inviteDone;
+  const opts = useSeriesOptions(patientId, ready);
+  const done = () => { queue = queue.filter((x) => x !== patientId); emit(); };
+  //  مَن لا يحدّد المواعيد، أو لا شيءَ باقٍ بلا موعد ⟵ لا نافذة.
+  const nothing = !allowed || (opts.isFetched && (!opts.data || opts.data.toSchedule.paid + opts.data.toSchedule.gift === 0));
+  useEffect(() => { if (patientId != null && nothing) done(); }); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!ready || nothing || !opts.isFetched) return null;
+  return <SessionSeriesDialog open onOpenChange={(v) => { if (!v) done(); }} patientId={patientId!} afterPurchase />;
+}

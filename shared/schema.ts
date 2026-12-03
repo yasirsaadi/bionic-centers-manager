@@ -3858,7 +3858,12 @@ export const patientAppointments = pgTable("patient_appointments", {
   updatedAt: timestamp("updated_at", { withTimezone: true }),
   remindedDayBeforeAt: timestamp("reminded_day_before_at", { withTimezone: true }),
   remindedSameDayAt: timestamp("reminded_same_day_at", { withTimezone: true }),
+  /** جلسةُ البكج مدفوعةٌ أم مهداة (ترحيل ٢٢٦ — مواعيدُ البكج تلقائياً، §4.id التكملة ٥) — `null` لما سواها. */
+  sessionPay: text("session_pay"),
+  /** مواعيدُ رُتّبت معاً بنافذة البكج — رقمٌ يجمعها (إشعارٌ واحد). */
+  seriesKey: text("series_key"),
 }, (t) => [
+  check("ck_pappt_session_pay", sql`${t.sessionPay} IS NULL OR ${t.sessionPay} IN ('paid','gift')`),
   index("idx_pappt_branch_time").on(t.branchId, t.scheduledAt),
   index("idx_pappt_patient_time").on(t.patientId, t.scheduledAt),
   check("ck_pappt_department", sql`${t.department} IN ('prosthetic','medical_support','physiotherapy','general')`),

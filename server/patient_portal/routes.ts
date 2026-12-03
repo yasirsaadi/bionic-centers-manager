@@ -41,7 +41,10 @@ import {
   portalNow, refundAttemptSlotTx, reserveAttemptSlot, revokeDeviceTx, rotatePortalCodeTx,
 } from "./store";
 import { portalSelectedView, unreadCount } from "./view";
-import { appointmentNoticeTx, firePortalPush, reminderResetAfterReschedule, type PendingPush } from "./notify";
+import { appointmentNoticeTx, appointmentSeriesNoticeTx, firePortalPush, reminderResetAfterReschedule, type PendingPush } from "./notify";
+import { physioCaseOfTx, physioPaidGiftTotalsTx } from "./view";
+import { randomUUID } from "crypto";
+import { SERIES_MAX, isSessionPay, seriesRemaining, type SessionPay } from "@shared/appointment_series";
 import { hasInviteGrant } from "./invite_notice";
 import { notifyChange } from "../live/updates";
 
@@ -111,6 +114,27 @@ async function appointmentBranchesFor(patient: { id: number; branchId: number },
   return Array.from(new Set([Number(patient.branchId), ...shared].filter((b) => Number.isInteger(b) && b > 0)));
 }
 
+/** مواعيدُ جلسات العلاج الطبيعيّ القادمة المحدَّدة — بفرزها (والقديمُ بلا فرز). */
+async function scheduledPhysioCountsTx(ex: any, patientId: number): Promise<{ paid: number; gift: number; unsorted: number }> {
+  const r = await rowsOf<{ pay: string | null; n: number }>(ex, sql`
+    SELECT session_pay AS pay, COUNT(*)::int AS n FROM patient_appointments
+     WHERE patient_id = ${patientId} AND kind = 'physio_session' AND status = 'scheduled' AND scheduled_at >= ${portalNow()}
+     GROUP BY session_pay`);
+  const of = (k: string | null) => Number(r.find((x) => (x.pay ?? null) === k)?.n ?? 0);
+  return { paid: of("paid"), gift: of("gift"), unsorted: of(null) };
+}
+
+/** ما يُقترح ترتيبُه للبكج: قسمُ العلاج الطبيعيّ وفروعُه، والباقي مدفوعاً ومهدى ناقصاً ما رُتّب. */
+async function seriesBaseTx(ex: any, patient: { id: number; branchId: number }) {
+  const c = await physioCaseOfTx(ex, patient.id);
+  if (!c) return null;
+  const totals = await physioPaidGiftTotalsTx(ex, patient.id, c.id);
+  const sch = await scheduledPhysioCountsTx(ex, patient.id);
+  const left = seriesRemaining({ paidRemaining: totals.paidRemaining, giftRemaining: totals.giftRemaining, scheduledPaid: sch.paid, scheduledGift: sch.gift, scheduledUnsorted: sch.unsorted });
+  return { caseId: c.id, caseClosed: c.status === "closed", branchIds: await appointmentBranchesFor(patient, c.branchId),
+    paidRemaining: totals.paidRemaining, giftRemaining: totals.giftRemaining, scheduled: sch, toSchedule: left };
+}
+
 interface AppointmentRules { department: string; branches: number[] }
 interface AppointmentInput { branchId: number; scheduledAt: Date; kind: string; kindNote: string | null; patientNote: string | null }
 function parseWhen(body: any, cur: any | null): Date | null {
@@ -140,7 +164,7 @@ function staffAppointmentOf(r: any) {
     id: Number(r.id), patientId: Number(r.patient_id), patientName: r.patient_name, patientCode: r.patient_code ?? null, patientPhone: r.patient_phone ?? null,
     caseId: r.case_id == null ? null : Number(r.case_id), branchId: Number(r.branch_id), branchName: r.branch_name ?? null,
     department: dep, departmentLabel: isAppointmentDepartment(dep) ? APPOINTMENT_DEPARTMENT_LABELS[dep] : dep,
-    kind: String(r.kind), kindNote: r.kind_note ?? null, title: appointmentKindText(String(r.kind), r.kind_note ?? null),
+    kind: String(r.kind), kindNote: r.kind_note ?? null, title: appointmentKindText(String(r.kind), r.kind_note ?? null, r.session_pay ?? null), sessionPay: r.session_pay ?? null,
     scheduledAt: at.toISOString(), day: p.ymd, time: p.hhmm, time12: p.time12, weekday: p.weekday,
     patientNote: r.patient_note ?? null, status: st, statusLabel: isAppointmentStatus(st) ? APPOINTMENT_STATUS_LABELS[st] : st,
     statusReason: r.status_reason ?? null, createdByName: r.created_by_name ?? null, createdAt: new Date(r.created_at).toISOString(),
@@ -424,6 +448,87 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
     } catch {
       console.error("[portal] appointment options failed");
       return res.status(500).json({ message: "تعذّر قراءة أقسام المريض" });
+    }
+  });
+
+  //  **مواعيدُ البكج** (قراراتُ المالك ٢٠٢٦-١٢-٠٣): ما يُقترح ترتيبُه — الموظّفُ يرى الجدولَ ويصادق أو يغيّر قبل أيّ حفظ.
+  app.get("/api/patients/:patientId/session-series-options", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const patient = await appointmentPatient(req, res, idParam(req.params.patientId));
+      if (!patient) return;
+      const base = await seriesBaseTx(db as any, patient);
+      if (!base) return res.status(404).json({ message: "لا قسمَ علاجٍ طبيعيّ لهذا المريض" });
+      return res.json(base);
+    } catch {
+      console.error("[portal] series options failed");
+      return res.status(500).json({ message: "تعذّر قراءة جلسات المريض" });
+    }
+  });
+
+  app.post("/api/patients/:patientId/appointments/series", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const patient = await appointmentPatient(req, res, idParam(req.params.patientId));
+      if (!patient) return;
+      const s = sessionOf(req);
+      const body = req.body ?? {};
+      const items = Array.isArray(body.items) ? body.items : [];
+      if (items.length === 0) return res.status(400).json({ message: "لا مواعيد للحفظ" });
+      if (items.length > SERIES_MAX) return res.status(400).json({ message: `أكثرُ ما يُرتَّب مرّةً واحدة ${SERIES_MAX} موعداً` });
+      const branchId = Number(body.branchId);
+      if (!Number.isInteger(branchId) || branchId <= 0) return res.status(400).json({ message: "اختر الفرع" });
+      const bp = await branchProblem(s, branchId);
+      if (bp) return res.status(bp.status).json({ message: bp.message });
+      const patientNote = body.patientNote === undefined ? null : textOrNull(body.patientNote, APPOINTMENT_PATIENT_NOTE_MAX);
+      if (patientNote === undefined) return res.status(400).json({ message: `ملاحظة المريض حتى ${APPOINTMENT_PATIENT_NOTE_MAX} حرف` });
+      //  كلُّ موعدٍ يومٌ وساعةٌ صحيحان في المستقبل، بلا تكرار.
+      const moments: Date[] = [];
+      let paidCount = 0;
+      for (const it of items) {
+        const at = baghdadMoment(it?.date, it?.time);
+        if (!at) return res.status(400).json({ message: "يومٌ أو ساعةٌ غير صالحة في الجدول" });
+        if (at.getTime() <= portalNow().getTime()) return res.status(400).json({ message: "في الجدول موعدٌ في وقتٍ مضى" });
+        if (moments.some((m) => m.getTime() === at.getTime())) return res.status(400).json({ message: "موعدان في الوقت نفسِه" });
+        if (!isSessionPay(it?.sessionPay)) return res.status(400).json({ message: "فرزُ الجلسة غير صالح" });
+        if (it.sessionPay === "paid") paidCount++;
+        moments.push(at);
+      }
+      const giftCount = items.length - paidCount;
+      const out = await db.transaction(async (tx) => {
+        //  قفلُ المريض: جدولان متزامنان لا يرتّبان الجلساتِ نفسَها مرّتين.
+        await tx.execute(sql`SELECT id FROM patients WHERE id = ${patient.id} FOR UPDATE`);
+        const base = await seriesBaseTx(tx as any, patient);
+        if (!base) return { status: 404, message: "لا قسمَ علاجٍ طبيعيّ لهذا المريض" };
+        if (base.caseClosed) return { status: 409, message: "قسمُ العلاج الطبيعيّ مغلق" };
+        if (!base.branchIds.includes(branchId)) return { status: 400, message: APPOINTMENT_BRANCH_NOT_PATIENTS };
+        if (paidCount > base.toSchedule.paid || giftCount > base.toSchedule.gift) {
+          return { status: 409, message: `الباقي للترتيب ${base.toSchedule.paid} مدفوعة و${base.toSchedule.gift} مهداة — حدِّث النافذة` };
+        }
+        //  **المدفوعُ أوّلاً** بترتيب الزمن مهما رتّبت النافذة: أوّلُ ${paidCount} موعداً مدفوعة والباقي مهداة.
+        const order = moments.map((m, i) => ({ m, i })).sort((a, b) => a.m.getTime() - b.m.getTime());
+        const seriesKey = randomUUID();
+        const now = portalNow();
+        const ids: number[] = [];
+        for (let k = 0; k < order.length; k++) {
+          const pay: SessionPay = k < paidCount ? "paid" : "gift";
+          const [row] = await rowsOf(tx as any, sql`
+            INSERT INTO patient_appointments (patient_id, case_id, branch_id, department, kind, kind_note, scheduled_at, patient_note, status, created_by, created_at, session_pay, series_key)
+            VALUES (${patient.id}, ${base.caseId}, ${branchId}, 'physiotherapy', 'physio_session', NULL, ${order[k].m}, ${patientNote}, 'scheduled', ${s.userId}, ${now}, ${pay}, ${seriesKey})
+            RETURNING id`);
+          ids.push(Number(row.id));
+          await logAudit({ tx, entityType: "appointment", entityId: Number(row.id), action: "create", branchId,
+            newValues: { patientId: patient.id, caseId: base.caseId, branchId, department: "physiotherapy", kind: "physio_session", sessionPay: pay,
+              scheduledAt: order[k].m.toISOString(), patientNote, seriesKey, seriesSize: order.length }, ...auditBase(req) });
+        }
+        const push = await appointmentSeriesNoticeTx(tx as any, seriesKey);
+        return { ids, push };
+      });
+      if ("status" in out) return res.status(out.status as number).json({ message: out.message });
+      firePortalPush(out.push);
+      const rs = await rowsOf(db as any, sql`${staffAppointmentSelect} WHERE a.id IN (${sql.join(out.ids.map((i) => sql`${i}`), sql`, `)}) ORDER BY a.scheduled_at, a.id`);
+      return res.status(201).json({ appointments: rs.map(staffAppointmentOf), count: out.ids.length });
+    } catch {
+      console.error("[portal] appointment series failed");
+      return res.status(500).json({ message: "تعذّر حفظ المواعيد" });
     }
   });
 

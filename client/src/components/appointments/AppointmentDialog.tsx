@@ -47,7 +47,10 @@ async function send(method: string, url: string, body?: unknown): Promise<any> {
 
 /** بعد أيّ كتابة: قائمةُ المريض وقائمةُ اليوم. */
 export function invalidateAppointments(qc: ReturnType<typeof useQueryClient>, patientId?: number | null) {
-  if (patientId) qc.invalidateQueries({ queryKey: ["/api/patients", patientId, "appointments"] });
+  if (patientId) {
+    qc.invalidateQueries({ queryKey: ["/api/patients", patientId, "appointments"] });
+    qc.invalidateQueries({ queryKey: ["/api/patients", patientId, "session-series-options"] });
+  }
   qc.invalidateQueries({ queryKey: ["/api/appointments"] });
 }
 
