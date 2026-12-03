@@ -1,6 +1,7 @@
 import express, { type Express } from "express";
 import fs from "fs";
 import path from "path";
+import { isPortalPagePath, portalIndexHtml } from "./patient_portal/html";
 
 export function serveStatic(app: Express) {
   const distPath = path.resolve(__dirname, "public");
@@ -25,8 +26,18 @@ export function serveStatic(app: Express) {
   }));
 
   // fall through to index.html if the file doesn't exist
-  app.use("*", (_req, res) => {
+  //  صفحةُ المريض (`/p`) بدليلها هي من الخادم — فتُضاف إلى الشاشة الرئيسية بأيقونة المريض لا الموظّفين (§4.id).
+  const indexPath = path.resolve(distPath, "index.html");
+  let portalHtml: string | null = null;
+  app.use("*", (req, res) => {
     res.setHeader("Cache-Control", "no-cache");
-    res.sendFile(path.resolve(distPath, "index.html"));
+    if (isPortalPagePath(req.originalUrl)) {
+      try {
+        portalHtml ??= portalIndexHtml(fs.readFileSync(indexPath, "utf-8"));
+        res.type("html").send(portalHtml);
+        return;
+      } catch { /* يسقط إلى الصفحة العادية */ }
+    }
+    res.sendFile(indexPath);
   });
 }

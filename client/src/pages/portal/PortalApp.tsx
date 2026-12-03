@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, Home, CalendarDays, History, Dumbbell, LogOut, Loader2, RefreshCw } from "lucide-react";
 import logoImage from "@/assets/logo.png";
 import { pushSupport, syncPushOnLoad, PORTAL_PUSH_BASE } from "@/lib/web_push";
+import { clearPatientDevice, markPatientDevice } from "@/lib/patient_device";
 import { portalApi, PortalHttpError, type PortalInboxItem, type PortalMe } from "./portal_api";
 import { PortalLogin } from "./PortalLogin";
 import { NotificationsOffBanner, NotificationsPrompt } from "./PortalNotifications";
@@ -45,6 +46,7 @@ export default function PortalApp() {
     try {
       const me = await portalApi.me(patientId ?? readSelected());
       writeSelected(me.selectedId === me.self.id ? null : me.selectedId);
+      markPatientDevice();
       setState({ s: "ok", me });
       if (opts?.afterLogin && !me.push.subscribed && pushSupport() !== "unsupported") setPrompt(true);
       else if (!opts?.afterLogin && me.push.subscribed) void syncPushOnLoad(PORTAL_PUSH_BASE);
@@ -99,6 +101,7 @@ export default function PortalApp() {
   const logout = async () => {
     if (!window.confirm("تسجيل الخروج من هذا الهاتف؟ ستحتاج كوداً جديداً من الفرع للدخول ثانيةً.")) return;
     await portalApi.logout().catch(() => undefined);
+    clearPatientDevice();
     writeSelected(null);
     setState({ s: "login" });
   };
