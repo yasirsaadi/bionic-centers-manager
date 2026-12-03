@@ -192,14 +192,15 @@ export function patientActiveOnDateForService(date: string, service: PatientServ
 export function patientActiveBetweenForService(from: string, to: string, service: PatientService): SQL {
   //  مدىً على العمود كـ`patientActiveBetween` (§4.ih)، وكلُّ مصدرٍ مقيَّدٌ بقسمه كما كان.
   const R = (col: string, tz: boolean) => rangeSql(col, from, to, tz);
-  const caseIs = (col: string) => sql`${sql.raw(col)} IN (SELECT pc.id FROM patient_cases pc WHERE pc.case_type = ${service})`;
+  //  والحالةُ حالةُ صاحب الصفّ نفسِه (من المراجعة المستقلّة): كان الشرطُ القديم يقصرها على حالات المريض — فصفٌّ موسومٌ بحالة مريضٍ آخر لا يُدخله.
+  const caseIs = (col: string, pid: string) => sql`${sql.raw(col)} IN (SELECT pc.id FROM patient_cases pc WHERE pc.patient_id = ${sql.raw(pid)} AND pc.case_type = ${service})`;
   return sql`(
     (${R("patients.created_at", false)} AND ${patientHasService(service)})
     OR ${sql.raw("patients.id")} IN (
-      SELECT v.patient_id FROM visits v WHERE v.deleted_at IS NULL AND ${R("v.visit_date", false)} AND ${caseIs("v.case_id")}
-      UNION ALL SELECT pm.patient_id FROM payments pm WHERE ${R("pm.date", false)} AND ${caseIs("pm.case_id")}
+      SELECT v.patient_id FROM visits v WHERE v.deleted_at IS NULL AND ${R("v.visit_date", false)} AND ${caseIs("v.case_id", "v.patient_id")}
+      UNION ALL SELECT pm.patient_id FROM payments pm WHERE ${R("pm.date", false)} AND ${caseIs("pm.case_id", "pm.patient_id")}
       UNION ALL SELECT me.patient_id FROM medical_exams me WHERE ${R("me.signed_at", true)} AND me.case_type = ${service} AND ${activeExamSql("me")}
-      UNION ALL SELECT de.patient_id FROM patient_device_episodes de WHERE ${R("de.created_at", true)} AND ${caseIs("de.case_id")}
+      UNION ALL SELECT de.patient_id FROM patient_device_episodes de WHERE ${R("de.created_at", true)} AND ${caseIs("de.case_id", "de.patient_id")}
       UNION ALL SELECT wo.patient_id FROM prosthetic_work_orders wo WHERE ${R("wo.created_at", true)} AND wo.service_type = ${service}
     )
   )`;
