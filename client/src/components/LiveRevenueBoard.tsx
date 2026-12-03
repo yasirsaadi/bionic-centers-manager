@@ -4,6 +4,10 @@ import { Banknote, Eye, EyeOff, Radio, Smartphone } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { PRIVACY_MASK } from "@/lib/privacy_mask";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link } from "wouter";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { formatNumber } from "@shared/digits";
+import { liveIncomeServiceText, staffText, type LiveIncomeDetail } from "@shared/live_income_detail";
 
 interface BranchRow {
   id: number;
@@ -106,6 +110,72 @@ function LockScreenToggle() {
   );
 }
 
+/**
+ * **تفصيلُ الفرع** (§4.ic — طلبُ المالك ٢٠٢٦-١٢-٠٣): «إذا ضغطتُ على الفرع يظهر تفصيلُ كلّ مبلغ — بأيّ ساعةٍ دخل، ومن أيّ خدمة، ومن أيّ مريض، ومن أيّ موظّف».
+ * من نقطة اللوح نفسِه (`…/:branchId/details`) فمجموعُ السطور رقمُ البطاقة، ويتحدّث كاللوح ما دامت النافذةُ مفتوحة، والأحدثُ أوّلاً.
+ * **والعينُ تُخفي المبالغَ وأسماءَ المرضى ورموزَهم هنا أيضاً** (§4.df).
+ */
+function BranchDetailDialog({ endpoint, branch, hidden, onClose }: { endpoint: string; branch: BranchRow | null; hidden: boolean; onClose: () => void }) {
+  const url = branch ? `${endpoint}/${branch.id}/details` : null;
+  const { data, isError, isLoading } = useQuery<LiveIncomeDetail>({
+    queryKey: [url],
+    queryFn: async () => {
+      const res = await fetch(url!, { credentials: "include" });
+      if (!res.ok) throw new Error(String(res.status));
+      return res.json();
+    },
+    enabled: Boolean(url),
+    refetchInterval: 3000,
+    refetchIntervalInBackground: false,
+    staleTime: 0,
+    retry: false,
+  });
+  const money = (n: number) => (hidden ? PRIVACY_MASK : formatNumber(n));
+  return (
+    <Dialog open={Boolean(branch)} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-2xl" dir="rtl" data-testid="live-revenue-detail">
+        <DialogHeader className="text-right sm:text-right">
+          <DialogTitle className="pr-10 leading-snug">تفصيل الوارد اليوم — {branch?.name}</DialogTitle>
+          <DialogDescription className="pr-10 sm:pr-0">
+            كلُّ مبلغٍ دخل اليوم بساعته وخدمته ومريضه ومَن سجّله — الأحدثُ أوّلاً{data ? ` · ${data.date}` : ""}
+          </DialogDescription>
+        </DialogHeader>
+        {isLoading && <p className="text-sm text-muted-foreground">جارٍ التحميل…</p>}
+        {isError && <p className="text-sm text-red-700" data-testid="live-revenue-detail-error">تعذّرت قراءةُ التفصيل — يُعاد المحاولة تلقائياً.</p>}
+        {data && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3" data-testid="live-revenue-detail-total">
+              <span className="text-sm text-emerald-900/80">{data.rows.length ? `عدد المبالغ: ${formatNumber(data.rows.length)}` : "لا مبالغ اليوم بعد"}</span>
+              <span className="text-xl font-bold text-emerald-800 tabular-nums">{money(data.total)} <span className="text-sm font-normal">د.ع</span></span>
+            </div>
+            <ul className="divide-y rounded-xl border" data-testid="live-revenue-detail-rows">
+              {data.rows.map((r) => (
+                <li key={r.id} className="flex items-start gap-3 px-3 py-2.5" data-testid={`live-revenue-detail-row-${r.id}`}>
+                  <span className="shrink-0 w-16 text-xs text-slate-500 tabular-nums pt-0.5" dir="rtl">{r.time}</span>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="text-sm font-medium text-slate-800 break-words">
+                      {hidden
+                        ? <span data-testid="detail-patient-masked">{PRIVACY_MASK}</span>
+                        : <Link href={`/patients/${r.patientId}`} className="text-primary hover:underline" data-testid={`detail-patient-${r.id}`}>
+                            {r.patientName}{r.patientCode ? <span className="text-xs text-slate-500 font-normal"> · <span dir="ltr">{r.patientCode}</span></span> : null}
+                          </Link>}
+                    </p>
+                    <p className="text-xs text-slate-600 break-words">{liveIncomeServiceText(r)}</p>
+                    <p className="text-xs text-slate-500">سجّله: {staffText(r.staff)}</p>
+                  </div>
+                  <span className={`shrink-0 text-sm font-bold tabular-nums ${!hidden && r.amount < 0 ? "text-red-700" : "text-slate-800"}`} dir="ltr">
+                    {hidden ? PRIVACY_MASK : `${r.amount < 0 ? "−" : ""}${formatNumber(Math.abs(r.amount))}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function PhysioBoardNotice({ testId, children }: { testId: string; children: ReactNode }) {
   return (
     <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-1" data-testid={testId}>
@@ -125,6 +195,7 @@ function PhysioBoardNotice({ testId, children }: { testId: string; children: Rea
 export function LiveRevenueBoard({ privacy, variant = "all" }: { privacy?: { hidden: boolean; toggle: () => void }; variant?: "all" | "physio" }) {
   const hidden = privacy?.hidden === true;
   const physio = variant === "physio";
+  const [openBranch, setOpenBranch] = useState<BranchRow | null>(null);
   const endpoint = physio ? "/api/dashboard/live-physio-revenue" : "/api/dashboard/live-revenue";
   // Three seconds: fast enough that a payment lands while the patient is still
   // at the desk, cheap enough that it is one grouped SUM per tick.
@@ -194,7 +265,13 @@ export function LiveRevenueBoard({ privacy, variant = "all" }: { privacy?: { hid
         {data.branches.map((b) => (
           <Card
             key={b.id}
-            className="p-4 rounded-2xl border-border/60 shadow-sm bg-white"
+            role="button"
+            tabIndex={0}
+            onClick={() => setOpenBranch(b)}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpenBranch(b); } }}
+            aria-label={`تفصيل الوارد — ${b.name}`}
+            title="اضغط لتفصيل كلّ مبلغ"
+            className="p-4 rounded-2xl border-border/60 shadow-sm bg-white cursor-pointer hover:border-emerald-300 hover:shadow-md transition"
             data-testid={`live-revenue-branch-${b.id}`}
           >
             <p className="text-sm text-muted-foreground mb-1 truncate" title={b.name}>{b.name}</p>
@@ -205,6 +282,8 @@ export function LiveRevenueBoard({ privacy, variant = "all" }: { privacy?: { hid
           </Card>
         ))}
       </div>
+
+      <BranchDetailDialog endpoint={endpoint} branch={openBranch} hidden={hidden} onClose={() => setOpenBranch(null)} />
 
       {/* The fifth counter: the sum of the cards above, added on the client from
           those very numbers so it can never contradict them. */}

@@ -41,13 +41,21 @@ export function liveIncomeChange(prev: { date: string; amounts: Record<string, n
 
 /** «1:12 م · 2026-12-02» بتوقيت بغداد (+٣ ثابتة)، بأرقامٍ إنكليزية. */
 export function baghdadStamp(at: Date | string): string | null {
+  const clock = baghdadClock(at);
+  if (!clock) return null;
+  const b = new Date(new Date(at as any).getTime() + 3 * 60 * 60 * 1000);
+  return `${clock} · ${b.toISOString().slice(0, 10)}`;
+}
+
+/** **ساعةُ بغداد** «1:12 م» بنظام ١٢ ساعة كساعة رأس القائمة (§4.es) — لسطور تفصيل الوارد (§4.ic) ولـ`baghdadStamp`. */
+export function baghdadClock(at: Date | string): string | null {
   const d = new Date(at as any);
   if (Number.isNaN(d.getTime())) return null;
   const b = new Date(d.getTime() + 3 * 60 * 60 * 1000);
   const h24 = b.getUTCHours();
   const h = h24 % 12 === 0 ? 12 : h24 % 12;
   const mm = String(b.getUTCMinutes()).padStart(2, "0");
-  return `${h}:${mm} ${h24 < 12 ? "ص" : "م"} · ${b.toISOString().slice(0, 10)}`;
+  return `${h}:${mm} ${h24 < 12 ? "ص" : "م"}`;
 }
 
 /** بصمةُ اللقطة — يومُها ومبلغُ كلّ فرع: ما لم تتغيّر لا يُرسل إشعارٌ جديد. */
