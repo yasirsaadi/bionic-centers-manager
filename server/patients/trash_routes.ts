@@ -36,6 +36,16 @@ export function trashActor(req: any): TrashActor {
   };
 }
 
+/**
+ * **شارةُ السلّة** (§4.ii) — البابُ `/api/patient-trash/count` و`/api/sidebar/badges` يستدعيانها. `null` = لا يملك السلّة.
+ * و`since` كما يرسله الشريط (وقتُ آخر زيارةٍ للسلّة)، والعددُ بسقف الخمسمئة كما كان.
+ */
+export async function trashBadge(req: any, since: string | null): Promise<number | null> {
+  const actor = trashActor(req);
+  if (!canTrashPatients(actor)) return null;
+  return (await listTrash({ actor, limit: 500, since })).length;
+}
+
 function fail(res: any, err: unknown, fallback: string) {
   if (err instanceof TrashError) return res.status(err.status).json({ message: err.message });
   console.error("[patient-trash]", err);
@@ -72,11 +82,9 @@ export function registerPatientTrashRoutes(app: Express, isAuthenticated: Reques
    * زيارة» لا كلَّ ما في السلّة، بلا عمودٍ جديد ولا ترحيل.
    */
   app.get("/api/patient-trash/count", isAuthenticated, async (req: any, res) => {
-    const actor = trashActor(req);
-    if (!canTrashPatients(actor)) return res.json({ count: 0 });
     try {
       const since = typeof req.query.since === "string" ? req.query.since : null;
-      res.json({ count: (await listTrash({ actor, limit: 500, since })).length });
+      res.json({ count: (await trashBadge(req, since)) ?? 0 });
     } catch (err) { fail(res, err, "تعذّر قراءة المحذوفات"); }
   });
 

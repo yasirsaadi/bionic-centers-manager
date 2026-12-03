@@ -42,6 +42,12 @@ function isGlobalAdmin(req: Req): boolean {
   return Boolean((req.session as any)?.branchSession?.isAdmin);
 }
 
+/** **رقمُ «طلبات تصحيح الدفعات» في الشريط** (§4.ii) — البابُ `/api/admin/payment-corrections/pending-count` و`/api/sidebar/badges`. `null` = ليس المسؤولَ العام. */
+export async function paymentCorrectionsBadge(req: Req): Promise<number | null> {
+  if (!isGlobalAdmin(req)) return null;
+  return await countPendingCorrections();
+}
+
 export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: any) {
   //  ══ **طلباتي لتصحيح الدفعات** (§4.hh) — لكلّ حسابٍ طلباتُه هو وحده (المعلَّقة والمعتمدة والمرفوضة) بقرار المسؤول وملاحظته.
   //  الهويّةُ من الجلسة لا من الطلب، فلا يُقرأ طلبُ زميل؛ والمسؤولُ يقرأ الكلَّ من `/api/admin/payment-corrections`.
@@ -77,10 +83,10 @@ export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: a
   });
 
   app.get("/api/admin/payment-corrections/pending-count", isAuthenticated, async (req: Req, res) => {
-    if (!isGlobalAdmin(req)) {
+    const count = await paymentCorrectionsBadge(req);
+    if (count === null) {
       return res.status(403).json({ message: "اعتمادُ التصحيح المالي للمسؤول العام فقط" });
     }
-    const count = await countPendingCorrections();
     res.json({ count });
   });
 

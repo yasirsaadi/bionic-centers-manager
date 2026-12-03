@@ -130,6 +130,14 @@ function branchScope(req: Req): number[] | null {
   return s.branchId ? [s.branchId] : [];
 }
 
+/** **شارةُ «معايناتي»** (§4.ii) — البابُ `/api/medical/worklist/count` و`/api/sidebar/badges`. `null` = بلا اختصاص معاينة. */
+export async function worklistBadge(req: Req): Promise<number | null> {
+  const { userId } = getSession(req);
+  const specialties = await store.doctorSpecialties(userId);
+  if (specialties.length === 0) return null;
+  return (await store.getWorklist(specialties, branchScope(req))).length;
+}
+
 function canReachBranch(req: Req, branchId: number | null): boolean {
   const scope = branchScope(req);
   if (scope === null) return true;
@@ -1730,11 +1738,7 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
   // يقرأ صفراً بلا ٤٠٣ — نفسُ نمط كلّ شارات الشريط الجانبيّ.
   app.get("/api/medical/worklist/count", isAuthenticated, async (req: Req, res) => {
     try {
-      const { userId } = getSession(req);
-      const specialties = await store.doctorSpecialties(userId);
-      if (specialties.length === 0) return res.json({ count: 0 });
-      const rows = await store.getWorklist(specialties, branchScope(req));
-      res.json({ count: rows.length });
+      res.json({ count: (await worklistBadge(req)) ?? 0 });
     } catch (err: any) {
       console.error("[medical] GET worklist/count failed:", err);
       res.json({ count: 0 });

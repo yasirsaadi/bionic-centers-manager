@@ -69,6 +69,14 @@ async function present(row: store.RequestRow, branchName: string, today: string,
   };
 }
 
+//  ══ **رقمُ الشريط** (§4.ii) — البابُ `/api/reserve-withdrawals/pending-count` و`/api/sidebar/badges`: للمسؤول وحده وكلُّ الفروع.
+const reserveWithdrawalsEligible = (req: any): boolean => Boolean((getSession(req) ?? ({} as BranchSession)).isAdmin);
+/** `null` = ليس المسؤول. */
+export async function reserveWithdrawalsBadge(req: any): Promise<number | null> {
+  if (!reserveWithdrawalsEligible(req)) return null;
+  return await store.pendingCount(null);
+}
+
 export function registerReserveWithdrawalRoutes(app: Express, isAuthenticated: any) {
   app.post("/api/reserve-withdrawals", isAuthenticated, async (req: any, res) => {
     const s = getSession(req) ?? {};
@@ -115,9 +123,8 @@ export function registerReserveWithdrawalRoutes(app: Express, isAuthenticated: a
   });
 
   app.get("/api/reserve-withdrawals/pending-count", isAuthenticated, async (req: any, res) => {
-    const s = getSession(req) ?? {};
-    if (!s.isAdmin) return res.status(403).json({ error: "للمسؤول وحده" });
-    try { res.json({ count: await store.pendingCount(null) }); } catch (e) { fail(res, e); }
+    if (!reserveWithdrawalsEligible(req)) return res.status(403).json({ error: "للمسؤول وحده" });
+    try { res.json({ count: (await reserveWithdrawalsBadge(req))! }); } catch (e) { fail(res, e); }
   });
 
   app.get("/api/reserve-withdrawals", isAuthenticated, async (req: any, res) => {

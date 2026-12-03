@@ -14,6 +14,33 @@ import { canApproveProtocols } from "@shared/physio_protocols";
 import * as store from "./store";
 import { pendingOpusCount, pendingProposalCount, staleOpusCount } from "../physio_agent/plans";
 
+/** حارسُ الشارة (§4.ii): المعتمِدُ — المسؤولُ والمشرفُ العام (`canApproveProtocols`) — من الجلسة. */
+export function physioApprover(req: any): boolean {
+  return canApproveProtocols(getSession(req) ?? ({} as any));
+}
+
+/**
+ * **شارةُ «اعتمادات العلاج الطبيعي»** (§4.ii) — ما يعدّه البابُ `/api/physio/red-flag-reviews/pending-count` للمعتمِد، ويقرؤه
+ * `/api/sidebar/badges` بعد الحارس نفسِه (`canApproveProtocols`). والعددُ يجمع العلاماتِ الحمراء وخططَ Opus المنتظرة الطازجة (§4.ha)
+ * واقتراحاتِه على المعتمَدة (§4.hb) و«بانتظار الإسناد» وطلباتِ البديل (§4.hc) وطلباتِ استعمال Bionic AI (§4.hf)؛ و`opusStale` للعلم لا للعدد.
+ * قراءاتٌ مستقلّة فتجري معاً.
+ */
+export async function physioApprovalsBadge(): Promise<{
+  count: number; redFlags: number; opusPlans: number; opusProposals: number; opusUnassigned: number;
+  substitutes: number; aiAccess: number; opusStale: number;
+}> {
+  const { unassignedOpusCount, pendingSubstituteCount } = await import("../physio_plans/assignment");
+  const { pendingRequestCount } = await import("../physio_ai_access/store");
+  const [redFlags, opusPlans, opusProposals, opusUnassigned, substitutes, aiAccess, opusStale] = await Promise.all([
+    store.pendingCount(), pendingOpusCount(), pendingProposalCount(), unassignedOpusCount(), pendingSubstituteCount(),
+    pendingRequestCount(), staleOpusCount(),
+  ]);
+  return {
+    count: redFlags + opusPlans + opusProposals + opusUnassigned + substitutes + aiAccess,
+    redFlags, opusPlans, opusProposals, opusUnassigned, substitutes, aiAccess, opusStale,
+  };
+}
+
 export function registerPhysioExamReviewRoutes(app: Express, isAuthenticated: any) {
   const sess = (req: any) => getSession(req) ?? ({} as any);
   const actorOf = (req: any): store.ReviewActor => {
@@ -65,22 +92,9 @@ export function registerPhysioExamReviewRoutes(app: Express, isAuthenticated: an
   });
 
   app.get("/api/physio/red-flag-reviews/pending-count", isAuthenticated, async (req: any, res) => {
-    if (!canApproveProtocols(sess(req))) return res.status(403).json({ error: "اعتمادُ العلامات الحمراء للمسؤول والمشرف العام" });
+    if (!physioApprover(req)) return res.status(403).json({ error: "اعتمادُ العلامات الحمراء للمسؤول والمشرف العام" });
     try {
-      //  والشارةُ تجمع العلاماتِ الحمراء وخططَ Opus المنتظرة الطازجة (§4.ha).
-      const redFlags = await store.pendingCount();
-      const opusPlans = await pendingOpusCount();
-      //  §4.hb — واقتراحاتُ Opus المنتظرة على خططٍ معتمَدة («تعديلاتٌ مقترحة»).
-      const opusProposals = await pendingProposalCount();
-      //  §4.hc — وخططُ Bionic AI «بانتظار الإسناد» وطلباتُ البديل المنتظرة.
-      const { unassignedOpusCount, pendingSubstituteCount } = await import("../physio_plans/assignment");
-      const opusUnassigned = await unassignedOpusCount();
-      const substitutes = await pendingSubstituteCount();
-      //  §4.hf — وطلباتُ استعمال Bionic AI للمسؤول العام والمشرف العام (قرارُ المالك ٢٠٢٦-١٢-٠١).
-      const aiAccess = canApproveProtocols(sess(req)) ? await (await import("../physio_ai_access/store")).pendingRequestCount() : null;
-      res.json({ count: redFlags + opusPlans + opusProposals + opusUnassigned + substitutes + (aiAccess ?? 0), redFlags, opusPlans, opusProposals, opusUnassigned, substitutes,
-        ...(aiAccess !== null ? { aiAccess } : {}),
-        opusStale: await staleOpusCount() });
+      res.json(await physioApprovalsBadge());
     } catch (e) { fail(res, e); }
   });
 }

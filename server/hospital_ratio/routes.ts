@@ -55,11 +55,18 @@ async function branchOf(req: any, res: any, s: BranchSession): Promise<number | 
   return raw;
 }
 
+/** **رقمُ الشريط** (§4.ii) — البابُ `/api/hospital-ratio/deliveries/pending-count` و`/api/sidebar/badges`: للمسؤول وحده. `null` = ليس المسؤول. */
+export async function hospitalDeliveriesBadge(req: any): Promise<number | null> {
+  const s = getSession(req) ?? ({} as BranchSession);
+  if (!s.isAdmin) return null;
+  return await store.pendingDeliveryCount();
+}
+
 export function registerHospitalRatioRoutes(app: Express, isAuthenticated: any) {
   app.get("/api/hospital-ratio/deliveries/pending-count", isAuthenticated, async (req: any, res) => {
-    const s = getSession(req) ?? ({} as BranchSession);
-    if (!s.isAdmin) return res.status(403).json({ error: "للمسؤول وحده" });
-    res.json({ count: await store.pendingDeliveryCount() });
+    const count = await hospitalDeliveriesBadge(req);
+    if (count === null) return res.status(403).json({ error: "للمسؤول وحده" });
+    res.json({ count });
   });
 
   app.get("/api/hospital-ratio/deliveries", isAuthenticated, async (req: any, res) => {

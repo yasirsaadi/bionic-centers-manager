@@ -125,6 +125,13 @@ async function reachPatient(req: any, res: any, patientId: number) {
 
 const mayViewPayments = (s: BranchSession) => Boolean(s.isAdmin || s.permissions?.canViewPayments);
 
+/** **رقمُ الشريط** (§4.ii) — البابُ `/api/patient-refunds/pending-count` و`/api/sidebar/badges`: للمسؤول وحده. `null` = ليس المسؤول. */
+export async function refundsBadge(req: any): Promise<number | null> {
+  const s = getSession(req) ?? ({} as BranchSession);
+  if (!s.isAdmin) return null;
+  return await store.pendingCount();
+}
+
 export function registerPatientRefundRoutes(app: Express, isAuthenticated: any) {
   app.get("/api/patients/:id/refund-options", isAuthenticated, async (req: any, res) => {
     const s = getSession(req) ?? ({} as BranchSession);
@@ -234,9 +241,9 @@ export function registerPatientRefundRoutes(app: Express, isAuthenticated: any) 
   });
 
   app.get("/api/patient-refunds/pending-count", isAuthenticated, async (req: any, res) => {
-    const s = getSession(req) ?? ({} as BranchSession);
-    if (!s.isAdmin) return res.status(403).json({ error: "للمسؤول وحده" });
-    res.json({ count: await store.pendingCount() });
+    const count = await refundsBadge(req);
+    if (count === null) return res.status(403).json({ error: "للمسؤول وحده" });
+    res.json({ count });
   });
 
   app.get("/api/patient-refunds", isAuthenticated, async (req: any, res) => {

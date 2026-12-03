@@ -331,6 +331,76 @@ export function installLiveRefresh(client: QueryClient): void {
   };
 }
 
+/* ══════════════════════════════════════════════════════════════════════════
+ *  **أرقامُ الشريط في طلبٍ واحد** (§4.ii)
+ * ══════════════════════════════════════════════════════════════════════════
+ * كان الشريطُ يقرأ ستّةَ عشرَ عدّاداً بمفاتيحها، والشاشاتُ تُبطل مفاتيحَها بعد ما تفعله (السلّةُ تُبطل عدّادَها لحظةَ فتحها
+ * بلا كتابةٍ تحرّك التحديثَ الحيّ). فصار رقمٌ واحدٌ يجمعها `["/api/sidebar/badges", …]` — **وكلُّ إبطالٍ كان يصيب مفتاحاً
+ * قديماً يصيبه معه** بالقاعدة نفسِها (بادئةُ المفتاح القديم)، في موضعٍ واحد لا في أربعين نداءً يُنسى أحدُها.
+ */
+export const SIDEBAR_BADGES_KEY = "/api/sidebar/badges";
+
+/** ردُّ `GET /api/sidebar/badges` — المفتاحُ يحضر لمن هو أهلُه وحده (`server/sidebar/badges.ts`). */
+export type SidebarBadgesResponse = Partial<Record<
+  | "alertCount" | "returned" | "trash" | "worklist" | "returnedFromDoctor" | "decisionQueue" | "legacyReview"
+  | "discountHistory" | "paymentCorrections" | "moneyCorrections" | "reserveWithdrawals" | "refunds"
+  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls",
+  number
+>>;
+
+const ANY_ELEMENT = Symbol("any");
+/** مفاتيحُ عدّادات الشريط كما كانت قبل الجمع — ما يُبطل واحداً منها يُبطل الرقمَ الجامع. */
+export const LEGACY_SIDEBAR_BADGE_KEYS: readonly (readonly unknown[])[] = [
+  ["/api/manufacturing/notifications"],
+  ["/api/no-exam/returned/count"],
+  ["/api/patient-trash/count", ANY_ELEMENT],
+  ["/api/medical/worklist", "count"],
+  ["/api/medical-review/returned", "count"],
+  ["/api/followups/decision-queue", "count"],
+  ["/api/no-exam/review", "count"],
+  ["/api/discounts/pending", "count"],
+  ["/api/admin/payment-corrections", "pending-count"],
+  ["/api/money-corrections", "pending-count"],
+  ["/api/reserve-withdrawals", "pending-count"],
+  ["/api/patient-refunds", "pending-count"],
+  ["/api/hospital-ratio", "pending-count"],
+  ["/api/physio/red-flag-reviews", "pending-count"],
+  ["/api/installments", "overdue-count"],
+  ["/api/manufacturing/trial-awaiting"],
+];
+
+/**
+ * **أيصيب هذا الإبطالُ رقماً في الشريط؟** — بقاعدة TanStack نفسِها: المفتاحُ المُبطَل بادئةٌ للمفتاح القديم عنصراً عنصراً
+ * (أو يطابقه تماماً مع `exact`). وبلا مفتاحٍ يُبطل كلَّ شيء أصلاً فلا حاجةَ لإضافة.
+ */
+export function invalidatesSidebarBadges(filters: { queryKey?: readonly unknown[]; exact?: boolean } | undefined): boolean {
+  const key = filters?.queryKey;
+  if (!Array.isArray(key) || key.length === 0) return false;
+  return LEGACY_SIDEBAR_BADGE_KEYS.some((old) => {
+    if (key.length > old.length) return false;
+    if (filters?.exact && key.length !== old.length) return false;
+    return key.every((el, i) => old[i] === ANY_ELEMENT || JSON.stringify(el) === JSON.stringify(old[i]));
+  });
+}
+
+const BADGE_FOLLOW_INSTALLED = Symbol.for("bcm.sidebarBadgeFollow");
+
+/** يلفّ `invalidateQueries` مرّةً واحدة: إبطالُ مفتاح عدّادٍ قديم ⟵ إبطالُ الرقم الجامع معه. */
+export function installSidebarBadgeFollow(client: QueryClient): void {
+  const c = client as any;
+  if (c[BADGE_FOLLOW_INSTALLED]) return;
+  c[BADGE_FOLLOW_INSTALLED] = true;
+  const original = client.invalidateQueries.bind(client);
+  c.invalidateQueries = (filters?: any, options?: any) => {
+    const done = original(filters, options);
+    try {
+      //  وتحديثُ الكاتب المنتظر (`scheduleLiveRefresh`) سيجلبه بعد لحظة — فلا يُحسب الرقمُ مرّتين لكتابةٍ واحدة (من المراجعة المستقلّة).
+      if (liveRefreshTimer === null && invalidatesSidebarBadges(filters)) void original({ queryKey: [SIDEBAR_BADGES_KEY] }, { cancelRefetch: false });
+    } catch { /* زينةٌ لا شرطُ نجاح */ }
+    return done;
+  };
+}
+
 type UnauthorizedBehavior = "returnNull" | "throw";
 export const getQueryFn: <T>(options: {
   on401: UnauthorizedBehavior;
@@ -390,3 +460,5 @@ export const queryClient = new QueryClient({
 
 //  **ويُركَّب الحارسُ مع الوحدة** — قبل أن تقع أوّلُ كتابة.
 installLiveRefresh(queryClient);
+//  وإبطالُ عدّادٍ قديم يُبطل أرقامَ الشريط المجموعة (§4.ii).
+installSidebarBadgeFollow(queryClient);

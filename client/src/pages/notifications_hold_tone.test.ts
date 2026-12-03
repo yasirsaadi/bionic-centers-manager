@@ -141,8 +141,13 @@ console.log("\n── شارةُ الشريط الجانبيّ: الأحمرُ �
     && !countsAsRedAlert("overdue", "waiting_patient") && !countsAsRedAlert("due_today", null)
     && !countsAsRedAlert("due_tomorrow", null) && !countsAsRedAlert("due_in_2_days", null) && !countsAsRedAlert("completed", null));
   const routes = readFileSync(join(import.meta.dirname, "../../../server/manufacturing/routes.ts"), "utf8");
-  check("٢٧. **الخادمُ يعدّ بها** `alertCount`",
-    routes.includes("const alertCount = items.filter((i) => countsAsRedAlert(i.kind, i.holdReasonCode)).length;"));
+  //  §4.ii — العدُّ صار في القاعدة (`countRedDeliveryAlerts`) بمعنى `countsAsRedAlert` على البنود؛ والمطابقةُ بينهما حيّةٌ في
+  //  `test:sidebar-badges` (القائمةُ بـ`countsAsRedAlert` ⟷ عدُّ القاعدة على حدود اليوم والعذر والحالة والفرع والسلّة والخبير).
+  const badgesTest = readFileSync(join(import.meta.dirname, "../../../server/sidebar_badges.test.ts"), "utf8");
+  check("٢٧. **الخادمُ يعدّ بها** `alertCount` — في القاعدة، ومطابَقاً بالقائمة",
+    routes.includes("const alertCount = await store.countRedDeliveryAlerts(filters, today);")
+    && badgesTest.includes("items.filter((i) => countsAsRedAlert(i.kind, i.holdReasonCode)).length")
+    && badgesTest.includes("await mstore.countRedDeliveryAlerts(f, day)"));
 }
 
 console.log(`\n${failures === 0 ? "✅ كل الحالات نجحت" : `❌ ${failures} حالة فاشلة`}\n`);

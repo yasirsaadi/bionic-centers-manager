@@ -81,6 +81,108 @@ function bypassMessage(status: string | null): string {
     : "لهذا المريض متابعةُ ما بعد المعاينة — يُعتمد الشراء من بطاقة «قرار المريض بعد المعاينة» ليبدأ التصنيع";
 }
 
+//  ══ **نطاقا شارتَي الشريط** (§4.ii) — حارسُ النقطة ونطاقُها في دالّةٍ واحدة يستدعيها البابُ نفسُه و`/api/sidebar/badges`، فلا نسختان تنحرفان.
+/** نطاقُ «التنبيهات» (`/api/manufacturing/notifications`) — `null` = ٤٠٣. الخبيرُ طلباتُه، والمسؤولُ الكلّ، والمديرُ فروعُه، وموظّفُ الفرع فرعُه. */
+export function deliveryAlertFilters(req: Req): store.OrderFilters | null {
+  const s = getSession(req);
+  const filters: store.OrderFilters = {};
+  if (onlyRoles(s, [store.EXPERT_ROLE])) {
+    if (!s.userId) return null;
+    filters.expertUserId = s.userId;
+  } else if (s.isAdmin) {
+    // all branches
+  } else if (hasRole(s, "branch_manager")) {
+    filters.branchIds = s.accessible.length ? s.accessible : (s.branchId ? [s.branchId] : [-1]);
+  } else if (s.branchId && (s.permissions?.canViewPatients || s.permissions?.canManageAccounting)) {
+    filters.branchId = s.branchId;
+  } else {
+    return null;
+  }
+  return filters;
+}
+
+/** نطاقُ «القالب الاختباري» (`/api/manufacturing/trial-awaiting`) — `"forbidden"` = ٤٠٣، و`null` = كلُّ الفروع. */
+export function trialAwaitingBranchIds(req: Req): number[] | null | "forbidden" {
+  const s = getSession(req);
+  if (onlyRoles(s, [store.EXPERT_ROLE])) return "forbidden";
+  if (s.isAdmin) return null;
+  if (hasRole(s, "branch_manager")) return s.accessible.length ? s.accessible : (s.branchId ? [s.branchId] : []);
+  if (s.branchId && (s.permissions?.canViewPatients || s.permissions?.canAddPatients)) return [s.branchId];
+  return "forbidden";
+}
+
+/** «اليوم» بتقويم بغداد كما تقرؤه «التنبيهات» منذ بُنيت — نصّ `YYYY-MM-DD`. */
+export function deliveryAlertToday(now: Date = new Date()): string {
+  return now.toLocaleDateString("en-CA", { timeZone: "Asia/Baghdad" });
+}
+
+/** بنودُ «التنبيهات» من أوامرٍ محمَّلة — **قراءةُ القائمة** التي تعرضها الصفحة؛ والشارةُ تُعدّ في القاعدة (`store.countRedDeliveryAlerts`) بالمعنى نفسِه. */
+export function buildDeliveryAlertItems(orders: store.OrderCard[], today: string): any[] {
+  const dayMs = 86_400_000;
+  const daysUntil = (d: string) =>
+    Math.round((new Date(d + "T00:00:00Z").getTime() - new Date(today + "T00:00:00Z").getTime()) / dayMs);
+
+  const items: any[] = [];
+  for (const o of orders) {
+    if (!o.expectedDeliveryDate || o.status === "cancelled") continue;
+    const days = daysUntil(o.expectedDeliveryDate);
+    const excuse = writtenHoldExcuse(o.holdReasonCode);
+    const base = {
+      orderId: o.id, patientId: o.patientId, patientName: o.patientName,
+      serviceType: o.serviceType,
+      //  **معرّفانِ رقميّان لا اسمَين وحدهما** (تحكّمُ تباين تنبيهات
+      //  التسليم، 2026-08-31) — الفلترةُ بالفرع والخبير في الشاشة تحتاج
+      //  مفتاحاً مستقرّاً؛ اسمان قد يتطابقان (فرعان باسمٍ محليّ، خبيران
+      //  بنفس الاسم الأوّل) فيختلط الفلتر.
+      expertUserId: o.expertUserId, expertName: o.expertName,
+      branchId: o.branchId, branchName: o.branchName,
+      expectedDeliveryDate: o.expectedDeliveryDate, currentStage: o.currentStage,
+      status: o.status, days,
+      //  **العذرُ المكتوب — لتمييز «متأخّرٌ حقّاً» عن «متأخّرٌ بعذرٍ مسجَّل»**
+      //  (نفسُ التصحيح). آخرُ سببٍ كُتب من «توقّف / مشكلة»، **ويبقى بعد
+      //  استئناف العمل** حتى ينتهي الأمر أو يُكتب أحدثُ منه (٢٠٢٦-٠٩-٢٤)،
+      //  ولا يُستنتَج من أيّ شيءٍ آخر — القيمةُ المخزَّنة نفسُها أو لا شيء.
+      //  **والاسمُ بتعريف `writtenHoldExcuse` نفسِه** الذي تُقسِّم به الشاشةُ
+      //  (٢٠٢٦-٠٩-٢٥): البياضُ وحده لا اسمَ له، فلا يحمل تنبيهٌ في قسم
+      //  «متأخرة بدون عذر» سبباً يُعرَض.
+      holdReasonCode: o.holdReasonCode ?? null,
+      holdReasonLabel: excuse === null ? null : (REASON_CODE_LABELS[excuse] ?? excuse),
+      holdNote: o.holdNote ?? null,
+    };
+    if (o.status === "completed") {
+      // "Show it as completed on the scheduled date" — green info inside
+      // the alert window instead of an alert.
+      if (days >= 0 && days <= 2) items.push({ ...base, kind: "completed" });
+    } else if (days < 0) {
+      items.push({ ...base, kind: "overdue" });
+    } else if (days === 0) {
+      items.push({ ...base, kind: "due_today" });
+    } else if (days === 1) {
+      items.push({ ...base, kind: "due_tomorrow" });
+    } else if (days === 2) {
+      items.push({ ...base, kind: "due_in_2_days" });
+    }
+  }
+
+  const rank: Record<string, number> = { overdue: 0, due_today: 1, due_tomorrow: 2, due_in_2_days: 3, completed: 4 };
+  items.sort((a, b) => (rank[a.kind] - rank[b.kind]) || a.days - b.days);
+  return items;
+}
+
+/** **شارةُ «التنبيهات»** (§4.ii) — `alertCount` نفسُه الذي يُرجعه `/api/manufacturing/notifications`، بالعدّ في القاعدة. `null` = ٤٠٣. */
+export async function deliveryAlertBadge(req: Req): Promise<number | null> {
+  const filters = deliveryAlertFilters(req);
+  if (!filters) return null;
+  return await store.countRedDeliveryAlerts(filters, deliveryAlertToday());
+}
+
+/** **شارةُ «القالب الاختباري»** (§4.ii) — صفوفُ `/api/manufacturing/trial-awaiting` التي يُتّصل بها اليوم (`callState` غيرُ فارغ)، كما يعدّها الشريط. `null` = ٤٠٣. */
+export async function trialCallsBadge(req: Req): Promise<number | null> {
+  const branchIds = trialAwaitingBranchIds(req);
+  if (branchIds === "forbidden") return null;
+  return (await store.listTrialAwaiting(branchIds)).filter((r) => r.callState !== null).length;
+}
+
 export function registerManufacturingRoutes(app: Express, isAuthenticated: any) {
   // A PURE expert: their primary job is expert. Drives the restrictions
   // (financial lock-out, "experts use the order page", hidden dashboard).
@@ -1162,18 +1264,8 @@ export function registerManufacturingRoutes(app: Express, isAuthenticated: any) 
 
   // ---- trial-awaiting: مَن ينتظر القالبَ النهائي، ومَن يُتّصل به اليوم ----------------
   app.get("/api/manufacturing/trial-awaiting", isAuthenticated, async (req: Req, res) => {
-    const s = getSession(req);
-    if (isExpert(s)) return res.status(403).json({ error: "غير مصرح" });
-    let branchIds: number[] | null;
-    if (s.isAdmin) {
-      branchIds = null;
-    } else if (isManager(s)) {
-      branchIds = s.accessible.length ? s.accessible : (s.branchId ? [s.branchId] : []);
-    } else if (s.branchId && (s.permissions?.canViewPatients || s.permissions?.canAddPatients)) {
-      branchIds = [s.branchId];
-    } else {
-      return res.status(403).json({ error: "غير مصرح" });
-    }
+    const branchIds = trialAwaitingBranchIds(req);
+    if (branchIds === "forbidden") return res.status(403).json({ error: "غير مصرح" });
     //  لا رميَ من معالجٍ غير متزامن (Express 4 لا يلتقطه فيسقط الخادم).
     try {
       res.json(await store.listTrialAwaiting(branchIds));
@@ -1414,74 +1506,16 @@ export function registerManufacturingRoutes(app: Express, isAuthenticated: any) 
   // of an alert. Scope follows the caller: expert → own orders only,
   // manager → own branches, admin → all, reception/accountant → own branch.
   app.get("/api/manufacturing/notifications", isAuthenticated, async (req: Req, res) => {
-    const s = getSession(req);
-    const filters: store.OrderFilters = {};
-    if (isExpert(s)) {
-      if (!s.userId) return res.status(403).json({ error: "غير مصرح" });
-      filters.expertUserId = s.userId;
-    } else if (s.isAdmin) {
-      // all branches
-    } else if (isManager(s)) {
-      filters.branchIds = s.accessible.length ? s.accessible : (s.branchId ? [s.branchId] : [-1]);
-    } else if (s.branchId && (s.permissions?.canViewPatients || s.permissions?.canManageAccounting)) {
-      filters.branchId = s.branchId;
-    } else {
-      return res.status(403).json({ error: "غير مصرح" });
-    }
+    const filters = deliveryAlertFilters(req);
+    if (!filters) return res.status(403).json({ error: "غير مصرح" });
 
     const orders = await store.listOrders(filters);
-    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Baghdad" });
-    const dayMs = 86_400_000;
-    const daysUntil = (d: string) =>
-      Math.round((new Date(d + "T00:00:00Z").getTime() - new Date(today + "T00:00:00Z").getTime()) / dayMs);
-
-    const items: any[] = [];
-    for (const o of orders) {
-      if (!o.expectedDeliveryDate || o.status === "cancelled") continue;
-      const days = daysUntil(o.expectedDeliveryDate);
-      const excuse = writtenHoldExcuse(o.holdReasonCode);
-      const base = {
-        orderId: o.id, patientId: o.patientId, patientName: o.patientName,
-        serviceType: o.serviceType,
-        //  **معرّفانِ رقميّان لا اسمَين وحدهما** (تحكّمُ تباين تنبيهات
-        //  التسليم، 2026-08-31) — الفلترةُ بالفرع والخبير في الشاشة تحتاج
-        //  مفتاحاً مستقرّاً؛ اسمان قد يتطابقان (فرعان باسمٍ محليّ، خبيران
-        //  بنفس الاسم الأوّل) فيختلط الفلتر.
-        expertUserId: o.expertUserId, expertName: o.expertName,
-        branchId: o.branchId, branchName: o.branchName,
-        expectedDeliveryDate: o.expectedDeliveryDate, currentStage: o.currentStage,
-        status: o.status, days,
-        //  **العذرُ المكتوب — لتمييز «متأخّرٌ حقّاً» عن «متأخّرٌ بعذرٍ مسجَّل»**
-        //  (نفسُ التصحيح). آخرُ سببٍ كُتب من «توقّف / مشكلة»، **ويبقى بعد
-        //  استئناف العمل** حتى ينتهي الأمر أو يُكتب أحدثُ منه (٢٠٢٦-٠٩-٢٤)،
-        //  ولا يُستنتَج من أيّ شيءٍ آخر — القيمةُ المخزَّنة نفسُها أو لا شيء.
-        //  **والاسمُ بتعريف `writtenHoldExcuse` نفسِه** الذي تُقسِّم به الشاشةُ
-        //  (٢٠٢٦-٠٩-٢٥): البياضُ وحده لا اسمَ له، فلا يحمل تنبيهٌ في قسم
-        //  «متأخرة بدون عذر» سبباً يُعرَض.
-        holdReasonCode: o.holdReasonCode ?? null,
-        holdReasonLabel: excuse === null ? null : (REASON_CODE_LABELS[excuse] ?? excuse),
-        holdNote: o.holdNote ?? null,
-      };
-      if (o.status === "completed") {
-        // "Show it as completed on the scheduled date" — green info inside
-        // the alert window instead of an alert.
-        if (days >= 0 && days <= 2) items.push({ ...base, kind: "completed" });
-      } else if (days < 0) {
-        items.push({ ...base, kind: "overdue" });
-      } else if (days === 0) {
-        items.push({ ...base, kind: "due_today" });
-      } else if (days === 1) {
-        items.push({ ...base, kind: "due_tomorrow" });
-      } else if (days === 2) {
-        items.push({ ...base, kind: "due_in_2_days" });
-      }
-    }
-
-    const rank: Record<string, number> = { overdue: 0, due_today: 1, due_tomorrow: 2, due_in_2_days: 3, completed: 4 };
-    items.sort((a, b) => (rank[a.kind] - rank[b.kind]) || a.days - b.days);
+    const today = deliveryAlertToday();
+    const items = buildDeliveryAlertItems(orders, today);
     //  **الشارةُ للأحمر وحده** (طلبُ المالك ٢٠٢٦-١١-١٧): «متأخرة بدون عذر» — بتعريف `writtenHoldExcuse` الذي تقسم به الصفحة.
     //  فيذهب الرقمُ حين يكتمل الأمرُ أو يُلغى، أو يُكتب له عذر، أو يُؤجَّل موعدُه؛ وما يقترب موعدُه يبقى في الصفحة بلا عدد.
-    const alertCount = items.filter((i) => countsAsRedAlert(i.kind, i.holdReasonCode)).length;
+    //  والعددُ من القاعدة (§4.ii) — `countRedDeliveryAlerts` بمعنى `countsAsRedAlert` على هذه البنود حرفاً، يقرؤه الشريطُ بلا تحميل الأوامر كلِّها.
+    const alertCount = await store.countRedDeliveryAlerts(filters, today);
     res.json({ alertCount, items });
   });
 
