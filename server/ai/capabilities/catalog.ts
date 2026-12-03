@@ -158,6 +158,7 @@ export const BLOCKED: Record<string, string> = {
   "/api/auth/user": "هويّةُ الجلسة — يعرفها المساعدُ أصلاً.",
   "/api/patients/name-availability": "فحصُ نموذجٍ لحظةَ التسجيل.",
   "/api/patients/lookup-by-name": "تنبيهُ تكرارٍ داخل نموذج التسجيل.",
+  "/api/patients/search": "منتقي مريضٍ يتبع الكتابة (§4.ig) — والمساعدُ يقرأ السجلّ وملفَّ المريض من بابيهما.",
   "/api/public/closed-branches": "قائمةُ شاشة الدخول — وحالةُ الإغلاق تصل المساعدَ مع `/api/branches` نفسِها.",
 };
 

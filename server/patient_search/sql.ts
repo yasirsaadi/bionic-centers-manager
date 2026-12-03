@@ -12,7 +12,7 @@
 
 import { sql, type SQL } from "drizzle-orm";
 import { patients } from "@shared/schema";
-import { RANK, FUZZY_MIN_QUERY, digitsOnly, normalizeSearchText } from "@shared/patient_search";
+import { RANK, FUZZY_MIN_QUERY, PHONE_SUFFIX_MIN, canonicalPhoneQuery, digitsOnly, normalizeSearchText, queryTokens } from "@shared/patient_search";
 import {
   parsePatientCodeQuery, patientCodePrefixRange,
 } from "@shared/patient_code";
@@ -87,6 +87,9 @@ export function resetTrigramCache(): void { trigramAvailable = null; }
  */
 const R = (rank: number) => sql.raw(String(rank));
 
+/** قلبُ النصّ حرفاً حرفاً — الأرقامُ وحدها تصل هنا، فلا محارفَ مركّبة. */
+const reverseText = (v: string) => v.split("").reverse().join("");
+
 export interface SearchSql {
   /** شرطُ الترشيح — يُضاف إلى شروط النطاق لا يحلّ محلّها. */
   where: SQL;
@@ -104,7 +107,7 @@ export interface SearchSql {
 export function buildPatientSearch(rawQuery: string, opts: { trigram: boolean }): SearchSql {
   const g = searchGates(rawQuery, opts);
   const {
-    q, qDigits, NAME, PHONE, CODE_DIGITS, CONDITION, phoneUsable, digitsUsable,
+    q, qDigits, NAME, PHONE, CODE_DIGITS, CONDITION, digitsUsable,
   } = g;
 
   //  ══ رمزٌ مكتوبٌ صراحةً — كاملاً أو نصفَ مكتوب ⟶ الرمز وحده ══════════
@@ -148,9 +151,13 @@ export function buildPatientSearch(rawQuery: string, opts: { trigram: boolean })
 
   const branches: SQL[] = [];
   if (digitsUsable) branches.push(sql`${CODE_DIGITS} = ${qDigits}`);
-  if (phoneUsable) branches.push(sql`${PHONE} LIKE ${qDigits + "%"}`);
+  for (const pq of g.phoneQueries) branches.push(sql`${PHONE} LIKE ${pq + "%"}`);
+  //  آخرُ أرقام الهاتف (§4.ig) — يخدمه فهرسُ المقلوب (ترحيل ٢٢٨) مدىً في شجرة.
+  if (g.phoneSuffix) branches.push(sql`reverse(${PHONE}) LIKE ${reverseText(g.phoneSuffix) + "%"}`);
   if (q) branches.push(sql`${NAME} LIKE ${q + "%"}`);
   if (g.tokenPrefixOn) branches.push(sql`${NAME} LIKE ${"% " + q + "%"}`);
+  //  الاسمُ بأيّ ترتيبٍ للكلمات (§4.ig): كلُّ كلمةٍ مكتوبة بادئةُ كلمةٍ في الاسم.
+  if (g.allTokens) branches.push(g.allTokens);
   if (g.substringOn) branches.push(sql`${NAME} LIKE ${"%" + q + "%"}`);
   //  الحالة المرضية — كانت في السجلّ قبل هذه المرحلة (بمقارنةٍ خام)، فتبقى.
   //  حذفُها كان سيسرق بحثاً يستعمله موظّفٌ اليوم بلا أن يطلب أحدٌ حذفه.
@@ -169,14 +176,16 @@ export function buildPatientSearch(rawQuery: string, opts: { trigram: boolean })
   //  يمكن أن يصدق هو قراءةُ عمودٍ ومقارنةٌ لكلّ صفٍّ بلا مقابل.
   //  (ودرجتا الرمز والاسم البديل ليستا هنا: مسارُهما رجع قبل قليل.)
   const steps: SQL[] = [];
-  if (phoneUsable) steps.push(sql`WHEN ${PHONE} = ${qDigits} THEN ${R(RANK.PHONE_EXACT)}`);
+  for (const pq of g.phoneQueries) steps.push(sql`WHEN ${PHONE} = ${pq} THEN ${R(RANK.PHONE_EXACT)}`);
   if (q) {
     steps.push(sql`WHEN ${NAME} = ${q} THEN ${R(RANK.NAME_EXACT)}`);
     steps.push(sql`WHEN ${NAME} LIKE ${q + "%"} THEN ${R(RANK.NAME_PREFIX)}`);
   }
   if (g.tokenPrefixOn) steps.push(sql`WHEN ${NAME} LIKE ${"% " + q + "%"} THEN ${R(RANK.TOKEN_PREFIX)}`);
+  if (g.allTokens) steps.push(sql`WHEN ${g.allTokens} THEN ${R(RANK.TOKEN_PREFIX)}`);
   if (digitsUsable) steps.push(sql`WHEN ${CODE_DIGITS} = ${qDigits} THEN ${R(RANK.ID_PREFIX)}`);
-  if (phoneUsable) steps.push(sql`WHEN ${PHONE} LIKE ${qDigits + "%"} THEN ${R(RANK.ID_PREFIX)}`);
+  for (const pq of g.phoneQueries) steps.push(sql`WHEN ${PHONE} LIKE ${pq + "%"} THEN ${R(RANK.ID_PREFIX)}`);
+  if (g.phoneSuffix) steps.push(sql`WHEN reverse(${PHONE}) LIKE ${reverseText(g.phoneSuffix) + "%"} THEN ${R(RANK.ID_PREFIX)}`);
   if (g.substringOn) {
     steps.push(sql`WHEN ${NAME} LIKE ${"%" + q + "%"} THEN ${R(RANK.SUBSTRING)}`);
     steps.push(sql`WHEN ${CONDITION} LIKE ${"%" + q + "%"} THEN ${R(RANK.SUBSTRING)}`);
@@ -228,7 +237,18 @@ function searchGates(rawQuery: string, opts: { trigram: boolean }) {
   //  الصفوف المرشَّحة وحدها لا على الجدول.
   const CONDITION = sql`patient_search_norm(${patients.medicalCondition})`;
 
+  //  الهاتف بصيغته المكتوبة وبصيغته المحلّية (+964 ⟵ 0) — §4.ig.
+  const phoneQueries = qDigits.length >= 2 ? Array.from(new Set([qDigits, canonicalPhoneQuery(qDigits)])) : [];
+  const canonical = canonicalPhoneQuery(qDigits);
+  //  كلماتٌ اثنتان فأكثر وإحداها ثلاثةُ أحرفٍ فأكثر — فالترايغرام يرشّح بها والباقي فحصٌ على القليل.
+  const toks = queryTokens(q);
+  const allTokens = toks.length >= 2 && toks.some((t) => t.length >= FUZZY_MIN_QUERY)
+    ? sql`(${sql.join(toks.map((t) => sql`(${NAME} LIKE ${t + "%"} OR ${NAME} LIKE ${"% " + t + "%"})`), sql` AND `)})`
+    : null;
+
   return {
+    phoneQueries, allTokens,
+    phoneSuffix: canonical.length >= PHONE_SUFFIX_MIN ? canonical : null,
     q, qDigits, code, cq, NAME, PHONE, CODE_DIGITS, CONDITION,
     //  استعلامٌ **غير مرتبط** عمداً: `EXISTS` المرتبط بـ`patients.id` يجبر
     //  القاعدة على المرور بكلّ صفٍّ لتقييمه. و`code` مفتاحُ جدول الأسماء

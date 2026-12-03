@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
+import { useDebouncedSearch } from "@/hooks/use-debounced-search";
 import { useLocation } from "wouter";
 import { api } from "@shared/routes";
 import {
@@ -12,7 +13,6 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { filterAndRank } from "@shared/patient_search";
 import { GitMerge, Loader2, AlertTriangle } from "lucide-react";
 
 interface PatientLite {
@@ -50,15 +50,21 @@ export function MergePatientDialog({
     if (open) setSearch(patientName);
   }, [open, patientName]);
 
-  const { data: patients = [] } = useQuery<PatientLite[]>({
-    queryKey: [api.patients.list.path],
+  //  البحثُ في الخادم بنطاق السجلّ (§4.ig) — كانت النافذةُ تجلب كلَّ المرضى بزياراتهم ودفعاتهم.
+  const debouncedSearch = useDebouncedSearch(search);
+  const { data: found } = useQuery<{ items: PatientLite[]; hasMore: boolean }>({
+    queryKey: ["/api/patients", "search", debouncedSearch, "", patientId],
     enabled: open,
+    placeholderData: keepPreviousData,
     queryFn: async () => {
-      const res = await fetch("/api/patients", { credentials: "include" });
-      if (!res.ok) return [];
+      const p = new URLSearchParams({ q: debouncedSearch, exclude: String(patientId) });
+      const res = await fetch(`/api/patients/search?${p}`, { credentials: "include" });
+      if (!res.ok) return { items: [], hasMore: false };
       return res.json();
     },
   });
+  //  الملفُّ المختار يبقى ولو تغيّر البحثُ بعده.
+  const [chosen, setChosen] = useState<PatientLite | null>(null);
 
   const { data: branches = [] } = useQuery<Branch[]>({
     queryKey: ["/api/branches"],
@@ -78,13 +84,7 @@ export function MergePatientDialog({
   };
 
   const candidates = useMemo(
-    () => filterAndRank(
-      patients.filter((p) => p.id !== patientId),
-      search, (p) => ({
-        name: p.name, phone: p.phone,
-        patientCode: p.patientCode, aliasCodes: p.aliasCodes,
-      }),
-    )
+    () => (found?.items ?? []).slice()
       .sort((a, b) => {
         // Exact same-name matches first (the actual duplicates), then oldest first.
         const aExact = a.name.trim() === patientName.trim() ? 0 : 1;
@@ -92,10 +92,10 @@ export function MergePatientDialog({
         if (aExact !== bExact) return aExact - bExact;
         return new Date(a.createdAt ?? 0).getTime() - new Date(b.createdAt ?? 0).getTime();
       })
-      .slice(0, 50),
-    [patients, patientId, search, patientName],
+      ,
+    [found, patientName],
   );
-  const target = patients.find((p) => String(p.id) === targetId);
+  const target = chosen && String(chosen.id) === targetId ? chosen : null;
   const targetRel = target ? relative(target) : null;
   // The open file gets deleted. Convention keeps the OLDER file — warn when
   // the admin is about to delete the older one instead.
@@ -133,7 +133,7 @@ export function MergePatientDialog({
   const confirmed = confirmText.trim() === "دمج";
 
   return (
-    <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setTargetId(""); setSearch(""); setConfirmText(""); } }}>
+    <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setTargetId(""); setChosen(null); setSearch(""); setConfirmText(""); } }}>
       <DialogTrigger asChild>
         <Button variant="outline" className="gap-2 text-purple-700 border-purple-200 hover:bg-purple-50" data-testid="button-merge-patient">
           <GitMerge className="w-4 h-4" />
@@ -161,12 +161,12 @@ export function MergePatientDialog({
           <div>
             <label className="text-sm font-medium">الملف الذي سيبقى</label>
             <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث بالاسم…" className="mt-1 mb-2" />
-            <Select value={targetId} onValueChange={setTargetId}>
+            <Select value={targetId} onValueChange={(v) => { setTargetId(v); setChosen(candidates.find((p) => String(p.id) === v) ?? null); }}>
               <SelectTrigger data-testid="select-merge-target">
                 <SelectValue placeholder="اختر الملف" />
               </SelectTrigger>
               <SelectContent>
-                {candidates.map((p) => {
+                {(target && !candidates.some((c) => c.id === target.id) ? [target, ...candidates] : candidates).map((p) => {
                   const rel = relative(p);
                   return (
                     <SelectItem key={p.id} value={String(p.id)}>

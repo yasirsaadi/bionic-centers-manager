@@ -1,6 +1,7 @@
 import { digitText, toEnglishDigits } from "@shared/digits";
 import { useState, useCallback, useEffect, useMemo, Fragment } from "react";
 import { EXPENSE_CATEGORIES, writableExpenseCategories } from "@/lib/expense_categories";
+import { PatientSearchPicker, type PatientSearchRow } from "@/components/PatientSearchPicker";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { useTranslation } from "@/i18n/LanguageContext";
@@ -1273,8 +1274,8 @@ export default function Accounting() {
     { description: "", serviceType: "", quantity: 1, unitPrice: 0 }
   ]);
   const [invoicePatientId, setInvoicePatientId] = useState<number | null>(null);
-  const [invoicePatientSearch, setInvoicePatientSearch] = useState("");
-  const [isInvoicePatientListOpen, setIsInvoicePatientListOpen] = useState(false);
+  //  المريضُ المختار من منتقي البحث (§4.ig) — بدل البحث في قائمة المرضى كلّها.
+  const [invoicePatient, setInvoicePatient] = useState<PatientSearchRow | null>(null);
   // Invoice creation mode:
   //   "specific" (default): the invoice covers ONE specific transaction
   //                         the accountant types out — silicone, a single
@@ -1496,16 +1497,7 @@ export default function Accounting() {
     },
   });
 
-  // Fetch patients for invoice creation
-  const { data: patientsList = [] } = useQuery<Patient[]>({
-    queryKey: ["/api/patients", selectedBranch],
-    queryFn: async () => {
-      const branchId = selectedBranch !== "all" ? selectedBranch : undefined;
-      const res = await fetch(branchId ? `/api/patients?branchId=${branchId}` : "/api/patients", { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to fetch patients");
-      return res.json();
-    }
-  });
+
 
   // Anomaly alerts — surfaces flagged expenses, duplicates, overdue
   // invoices, and patients with no payments. Server enforces branch
@@ -2181,7 +2173,7 @@ export default function Accounting() {
       return;
     }
 
-    const patient = patientsList.find(p => p.id === selectedPatientId);
+    const patient = invoicePatient?.id === selectedPatientId ? invoicePatient : null;
 
     createInvoiceMutation.mutate(
       {
@@ -2209,9 +2201,7 @@ export default function Accounting() {
   const openNewInvoiceDialog = () => {
     setEditingInvoice(null);
     setInvoiceItems([{ description: "", serviceType: "", quantity: 1, unitPrice: 0 }]);
-    setInvoicePatientId(null);
-    setInvoicePatientSearch("");
-    setIsInvoicePatientListOpen(false);
+    setInvoicePatientId(null); setInvoicePatient(null);
     setInvoiceMode("specific");
     setIsInvoiceDialogOpen(true);
   };
@@ -2498,7 +2488,8 @@ export default function Accounting() {
       };
       const invoice: Invoice = data;
       const items = data.items ?? [];
-      const patient = patientsList.find((p) => p.id === invoice.patientId);
+      //  بياناتُ المريض من الفاتورة نفسِها (§4.ig) — لا من قائمة المرضى كلّها.
+      const patient = (data as any).patient as { name?: string; phone?: string | null; address?: string | null; age?: string | number | null } | null;
       const branch = branches.find((b) => b.id === invoice.branchId);
 
       const doc = new jsPDF({ orientation: "p", unit: "mm", format: "a4" });
@@ -2528,7 +2519,7 @@ export default function Accounting() {
           [reshapeArabic(patient?.name || `#${invoice.patientId}`), reshapeArabic("الاسم")],
           [reshapeArabic(patient?.phone || "—"), reshapeArabic("الهاتف")],
           [reshapeArabic(patient?.address || "—"), reshapeArabic("العنوان")],
-          [reshapeArabic(patient?.age || "—"), reshapeArabic("العمر")],
+          [reshapeArabic(String(patient?.age || "—")), reshapeArabic("العمر")],
         ],
         theme: "plain",
         styles: { font: "Amiri", fontStyle: "normal", halign: "right", fontSize: 10 },
@@ -2616,7 +2607,7 @@ export default function Accounting() {
         variant: "destructive",
       });
     }
-  }, [patientsList, branches, reshapeArabic, toast]);
+  }, [branches, reshapeArabic, toast]);
 
   // Daily cash summary PDF for the accountant.
   // Pulls /api/accounting/daily-summary for the chosen date and renders a
@@ -3861,7 +3852,7 @@ export default function Accounting() {
                     </TableHeader>
                     <TableBody>
                       {invoicesList.map((invoice) => {
-                        const patient = patientsList.find(p => p.id === invoice.patientId);
+                        const patient = { name: (invoice as any).patientName as string | undefined };
                         const statusInfo = INVOICE_STATUS[invoice.status as keyof typeof INVOICE_STATUS] || INVOICE_STATUS.pending;
                         const remaining = invoice.total - (invoice.paidAmount || 0);
                         const serviceDescription = itemsByInvoiceId.get(invoice.id) ?? "—";
@@ -4878,7 +4869,7 @@ export default function Accounting() {
             <div className="space-y-4">
               {invoicePatientId !== null ? (
                 (() => {
-                  const selected = patientsList.find((p) => p.id === invoicePatientId);
+                  const selected = invoicePatient;
                   const branchName = branches.find((b) => b.id === selected?.branchId)?.name;
                   // Build the treatment type chip from patient flags so the
                   // accountant sees what kind of services this patient was
@@ -4936,9 +4927,7 @@ export default function Accounting() {
                             size="icon"
                             className="h-8 w-8 shrink-0"
                             onClick={() => {
-                              setInvoicePatientId(null);
-                              setInvoicePatientSearch("");
-                              setIsInvoicePatientListOpen(true);
+                              setInvoicePatientId(null); setInvoicePatient(null);
                               // Reset invoice items so a fresh patient
                               // gets a clean auto-fill.
                               setInvoiceItems([
@@ -4965,7 +4954,7 @@ export default function Accounting() {
                   picked, since both buttons depend on the selected
                   patient's totalCost. */}
               {invoicePatientId !== null && (() => {
-                const selectedPatient = patientsList.find((p) => p.id === invoicePatientId);
+                const selectedPatient = invoicePatient;
                 const fullCost = Number(selectedPatient?.totalCost ?? 0);
                 return (
                   <div className="rounded-lg border p-3 space-y-2 bg-muted/20">
@@ -5036,49 +5025,15 @@ export default function Accounting() {
                       تمّ اختيار المريض في الأعلى. اضغط × لتغييره.
                     </div>
                   ) : (
-                    <>
-                      <div className="relative">
-                        <Search className="absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-                        <Input
-                          type="text"
-                          placeholder="ابحث باسم المريض أو رقم الهاتف…"
-                          value={invoicePatientSearch}
-                          onChange={(e) => {
-                            setInvoicePatientSearch(e.target.value);
-                            setIsInvoicePatientListOpen(true);
-                          }}
-                          onFocus={() => setIsInvoicePatientListOpen(true)}
-                          className="pr-8"
-                          data-testid="input-invoice-patient-search"
-                        />
-                      </div>
-                      {isInvoicePatientListOpen && (
-                        (() => {
-                          const q = invoicePatientSearch.trim().toLowerCase();
-                          const filtered = (q
-                            ? patientsList.filter((p) => {
-                                const name = (p.name || "").toLowerCase();
-                                const phone = (p.phone || "").toLowerCase();
-                                return name.includes(q) || phone.includes(q);
-                              })
-                            : patientsList
-                          ).slice(0, 50);
-                          return (
-                            <div className="absolute z-50 mt-1 w-full max-h-64 overflow-y-auto border rounded-md bg-white shadow-lg">
-                              {filtered.length === 0 ? (
-                                <div className="px-3 py-4 text-sm text-muted-foreground text-center">
-                                  لا توجد نتائج مطابقة
-                                </div>
-                              ) : (
-                                filtered.map((patient) => (
-                                  <button
-                                    key={patient.id}
-                                    type="button"
-                                    className="w-full text-right px-3 py-2 hover:bg-accent focus:bg-accent focus:outline-none border-b last:border-b-0"
-                                    onClick={() => {
+                    <PatientSearchPicker
+                      testId="invoice-patient"
+                      placeholder="ابحث بالاسم أو رقم الهاتف أو رمز الملف…"
+                      branchId={selectedBranch}
+                      onSelect={(patient) => {
+                                      setInvoicePatient(patient);
                                       setInvoicePatientId(patient.id);
-                                      setInvoicePatientSearch("");
-                                      setIsInvoicePatientListOpen(false);
+                                      
+                                      
 
                                       // Auto-fill the description + service type
                                       // from the patient's clinical record. We
@@ -5109,25 +5064,7 @@ export default function Accounting() {
                                         },
                                       ]);
                                     }}
-                                    data-testid={`option-invoice-patient-${patient.id}`}
-                                  >
-                                    <div className="text-sm font-medium truncate">{patient.name}</div>
-                                    <div className="text-xs text-muted-foreground truncate">
-                                      {patient.phone || t.accounting.noPhone}
-                                    </div>
-                                  </button>
-                                ))
-                              )}
-                              {patientsList.length > filtered.length && (
-                                <div className="px-3 py-2 text-xs text-muted-foreground text-center border-t bg-muted/30">
-                                  يُعرض أول 50 نتيجة — أكمل البحث لتضييق النتائج
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()
-                      )}
-                    </>
+                    />
                   )}
                 </div>
                 <div className="space-y-2">

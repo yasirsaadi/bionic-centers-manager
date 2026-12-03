@@ -30,7 +30,6 @@ const IN_MEMORY: [string, string][] = [
   ["client/src/pages/my_exams_order.ts", "قائمة عمل الطبيب"],
   ["client/src/pages/FollowUps.tsx", "المتابعات"],
   ["client/src/pages/BranchDetails.tsx", "تفاصيل الفرع"],
-  ["client/src/components/MergePatientDialog.tsx", "دمج ملفّين"],
   ["client/src/components/manufacturing/CreateOrderDialog.tsx", "إنشاء أمر تصنيع"],
 ];
 for (const [file, label] of IN_MEMORY) {
@@ -49,7 +48,6 @@ const PASSES_CODES: [string, string][] = [
   ["client/src/pages/MyExams.tsx", "قائمة عمل الطبيب"],
   ["client/src/pages/FollowUps.tsx", "المتابعات"],
   ["client/src/pages/BranchDetails.tsx", "تفاصيل الفرع"],
-  ["client/src/components/MergePatientDialog.tsx", "دمج ملفّين"],
   ["client/src/components/manufacturing/CreateOrderDialog.tsx", "إنشاء أمر تصنيع"],
 ];
 for (const [file, label] of PASSES_CODES) {
@@ -80,6 +78,10 @@ const SERVER_BACKED: [string, string][] = [
   ["client/src/pages/PatientsList.tsx", "سجلّ المرضى"],
   ["client/src/pages/Surveys.tsx", "منتقي مريض الاستبيان"],
   ["client/src/pages/Manufacturing.tsx", "قائمة أوامر التصنيع"],
+  //  §4.ig — المنتقياتُ صارت تبحث في الخادم.
+  ["client/src/components/PatientSearchPicker.tsx", "منتقي المريض"],
+  ["client/src/pages/Branches.tsx", "بحث في كل المرضى"],
+  ["client/src/components/MergePatientDialog.tsx", "دمج ملفّين"],
 ];
 for (const [file, label] of SERVER_BACKED) {
   const src = read(file);
@@ -115,6 +117,23 @@ check(/buildPatientSearch\(/.test(read("server/routes.ts")),
   "   وسجلّ المرضى يبني شرطه من العقد");
 check(/buildPatientSearch\(/.test(read("server/manufacturing/store.ts")),
   "   وقائمة أوامر التصنيع كذلك");
+
+// ══ و. المنتقياتُ لا تجلب كلَّ المرضى (§4.ig) ══════════════════════════
+// كانت المحاسبةُ و«بحث في كل المرضى» ونافذةُ الدمج تجلب `/api/patients` — كلَّ مريضٍ بكلّ زياراته ودفعاته — لتبحث في المتصفّح.
+console.log("\n── المنتقيات من الخادم ──");
+for (const [file, label] of [
+  ["client/src/pages/Accounting.tsx", "المحاسبة"],
+  ["client/src/pages/Branches.tsx", "بحث في كل المرضى"],
+  ["client/src/components/MergePatientDialog.tsx", "دمج ملفّين"],
+] as const) {
+  //  الإبطالُ (`invalidateQueries`) ليس جلباً — يُحذف سطرُه قبل الفحص.
+  const src = code(file).split("\n").filter((l) => !/invalidateQueries/.test(l)).join("\n");
+  check(!/fetch\([`"]\/api\/patients["`?]/.test(src) && !/api\.patients\.list\.path\]/.test(src) && !/queryKey: \["\/api\/patients"\]/.test(src),
+    `و. ${label} لا تجلب قائمةَ المرضى كلَّها`);
+  check(/\/api\/patients\/search|PatientSearchPicker/.test(src), `   و${label} تبحث بـ\`/api/patients/search\``);
+}
+check(/buildPatientSearch\(/.test(read("server/patient_search/route.ts")) && /patientVisibleToScopeSql\(/.test(read("server/patient_search/route.ts")),
+  "و. ونقطةُ البحث تبني شرطها من العقد وبنطاق السجلّ");
 
 // ══ هـ. والعتبتان مكتوبتان لا متروكتان ═════════════════════════════════
 console.log("\n── العتبات ──");
