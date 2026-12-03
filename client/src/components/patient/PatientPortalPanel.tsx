@@ -5,7 +5,10 @@
 // الحارسُ في الخادم (حارسُ بطاقة المريض للقسمين الأوّلين، وحارسُ المواعيد للثالث) — وما يُردّ هنا لا يُعرض.
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarPlus, KeyRound, Loader2, LogOut, RefreshCw, Smartphone, BellRing, CalendarClock } from "lucide-react";
+import { CalendarPlus, KeyRound, Loader2, LogOut, RefreshCw, Smartphone, BellRing, CalendarClock, Link2, Copy, QrCode, Send } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import { normalizePhone } from "@shared/phone";
+import { absoluteUrl } from "@/components/PortalInviteNotice";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useBranchSession } from "@/components/BranchGate";
@@ -60,6 +63,36 @@ export function PortalCodeDigits({ code, size = "md" }: { code: string; size?: "
   );
 }
 
+/** **رابطُ التطبيق في الملفّ** (سؤالُ المالك ٢٠٢٦-١٢-٠٣: «إن كنتُ مريضاً بلا باركود فكيف أدخل؟»): الرابطُ مكتوباً يُنسخ أو يُرسَل إلى
+ *  هاتف المريض بواتساب، ورمزُه عند الطلب — فيفتحه المريضُ في متصفّحه فتظهر صفحةُ الاسم والهاتف والكود. والكودُ لا يُرسَل معه أبداً. */
+function PortalLinkRow({ url, phone }: { url: string; phone: string | null }) {
+  const { toast } = useToast();
+  const [qr, setQr] = useState(false);
+  const e164 = phone ? normalizePhone(phone).e164 : null;
+  const text = `تطبيق المريض — مراكز د. ياسر\n${url}\nافتح الرابط وادخل باسمك ورقم هاتفك المسجّل والكود الذي يعطيك إيّاه الاستقبال، ثمّ «إضافة إلى الشاشة الرئيسية».`;
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(url); toast({ title: "نُسخ الرابط" }); }
+    catch { toast({ title: "لم يُنسخ — انسخه يدوياً", description: url }); }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm w-full" data-testid="portal-link-row">
+      <Link2 className="w-4 h-4 text-teal-700 shrink-0" />
+      <span className="font-semibold text-slate-800 whitespace-nowrap">رابط التطبيق:</span>
+      <span className="font-semibold text-teal-800 break-all" dir="ltr" data-testid="portal-link-url">{url}</span>
+      <Button size="sm" variant="outline" className="h-8 gap-1" onClick={copy} data-testid="portal-link-copy"><Copy className="w-3.5 h-3.5" />نسخ</Button>
+      {e164 && (
+        <Button size="sm" variant="outline" className="h-8 gap-1 text-emerald-700 border-emerald-200" asChild>
+          <a href={`https://wa.me/${e164.replace(/\D+/g, "")}?text=${encodeURIComponent(text)}`} target="_blank" rel="noopener noreferrer" data-testid="portal-link-whatsapp">
+            <Send className="w-3.5 h-3.5" />إرسال بواتساب
+          </a>
+        </Button>
+      )}
+      <Button size="sm" variant="outline" className="h-8 gap-1" onClick={() => setQr((v) => !v)} data-testid="portal-link-qr-toggle"><QrCode className="w-3.5 h-3.5" />{qr ? "إخفاء الرمز" : "الرمز"}</Button>
+      {qr && <div className="w-full"><div className="inline-block rounded-lg bg-white p-2 border" data-testid="portal-link-qr"><QRCodeSVG value={url} size={128} /></div></div>}
+    </div>
+  );
+}
+
 export function PatientPortalPanel({ patientId, patientName }: { patientId: number; patientName: string }) {
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -109,6 +142,7 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
               {rotate.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}كود جديد
             </Button>
           </div>
+          <PortalLinkRow url={absoluteUrl(data.url)} phone={data.phone} />
           <div className="flex items-center gap-2 text-sm text-slate-700 min-w-0" data-testid="portal-devices">
             <Smartphone className="w-4 h-4 text-teal-700 shrink-0" />
             {data.devices.length === 0 ? <span className="text-muted-foreground">لم يدخل التطبيقَ من أيّ هاتف بعد</span> : (

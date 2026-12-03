@@ -69,7 +69,7 @@ export async function computeLivePhysioIncome(branchIds: readonly number[], now:
 
 /**
  * **تفصيلُ فرعٍ واحد** (§4.ic): كلُّ صفٍّ يدخل رقمَ الفرع — ساعتُه ببغداد، ومبلغُه (والاسترجاعُ سالب)، وقسمُه ونوعُ علاجه، ومريضُه، ومَن سجّله
- * (أوّلُ سطر تدقيق `payment`/`create` ثمّ كاتبُ الزيارة التي أنشأته، وإلّا `null` ⟵ «غير معروف»). الأحدثُ أوّلاً.
+ * (`payments.created_by` — ترحيل ٢٢٥ — ثمّ أوّلُ سطر تدقيق `payment`/`create` ثمّ كاتبُ الزيارة التي أنشأته، وإلّا `null` ⟵ «غير معروف»). الأحدثُ أوّلاً.
  * `physio` ⟵ مالُ العلاج الطبيعيّ وحده كلوحته. والمُنادي يحرس النطاق (أيُّ فرعٍ يحقّ للسائل).
  */
 export async function computeLiveIncomeDetail(branchId: number, opts: { physio: boolean }, now: Date = new Date()): Promise<LiveIncomeDetail | null> {
@@ -77,6 +77,7 @@ export async function computeLiveIncomeDetail(branchId: number, opts: { physio: 
   const [b] = await db.select({ id: branches.id, name: branches.name }).from(branches).where(eq(branches.id, branchId));
   if (!b) return null;
   const staff = sql<string | null>`COALESCE(
+    (SELECT su.display_name FROM system_users su WHERE su.id = ${payments.createdBy}),
     (SELECT COALESCE(su.display_name, a.user_name) FROM audit_log a LEFT JOIN system_users su ON su.id = a.user_id
       WHERE a.entity_type = 'payment' AND a.action = 'create' AND a.entity_id = ${payments.id} ORDER BY a.id LIMIT 1),
     (SELECT su.display_name FROM visits v JOIN system_users su ON su.id = v.created_by WHERE v.id = ${payments.visitId}))`;

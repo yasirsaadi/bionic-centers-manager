@@ -165,6 +165,26 @@ async function main() {
     const catalog = src("server/ai/capabilities/catalog.ts");
     same("د٣. النقطتان مقرَّرتان للمساعد (محجوبتان بسببٍ مكتوب)",
       [catalog.includes(`"/api/dashboard/live-revenue/:branchId/details":`), catalog.includes(`"/api/dashboard/live-physio-revenue/:branchId/details":`)], [true, true]);
+
+    console.log("\n── هـ. مَن سجّل الدفعة في صفّها (ترحيل ٢٢٥ — واقعةُ ذي قار) ──");
+    await q(`UPDATE payments SET created_by = $2 WHERE id = $1`, [y1, STAFF2]);
+    await q(`UPDATE payments SET created_by = $2 WHERE id = $1`, [y4, STAFF1]);
+    const dB2 = await as(ADMIN, `/api/dashboard/live-revenue/${B}/details`);
+    const row2 = (id: number) => (dB2.body?.rows ?? []).find((r: any) => r.id === id);
+    same("هـ١. `created_by` أوّلاً (ولو خالفه سطرُ التدقيق)، والصفُّ الذي كان «غير معروف» صار باسمه",
+      [row2(y1)?.staff, row2(y4)?.staff], ["علي المحاسب", "زينب الاستقبال"]);
+    const { storage } = await import("./storage");
+    const { paymentActorMiddleware } = await import("./payments/payment_actor");
+    const inReq = await new Promise<number>((resolve, reject) => {
+      const fakeReq: any = { session: { branchSession: { userId: STAFF1 } } };
+      paymentActorMiddleware(fakeReq, {} as any, () => {
+        storage.createPayment({ patientId: pK.id, branchId: K, caseId: cK, amount: 0, isFreeSessions: true, sessionCount: 1, paymentTreatmentType: "تمارين" } as any)
+          .then((pm: any) => resolve(pm.id), reject);
+      });
+    });
+    const outReq = (await storage.createPayment({ patientId: pK.id, branchId: K, caseId: cK, amount: 0, isFreeSessions: true, sessionCount: 1, paymentTreatmentType: "تمارين" } as any)).id;
+    same("هـ٢. الكاتبُ الواحد يختم موظّفَ الطلب الجاري، وخارجَ طلبٍ (كرون) لا شيء",
+      (await q(`SELECT id, created_by FROM payments WHERE id = ANY($1::int[]) ORDER BY id`, [[inReq, outReq]])).map((r) => r.created_by), [STAFF1, null]);
   } finally {
     await q(`UPDATE system_users SET is_active=false WHERE id = ANY($1::int[])`, [[SALIM, STAFF1, STAFF2]]).catch(() => undefined);
     httpServer.close();

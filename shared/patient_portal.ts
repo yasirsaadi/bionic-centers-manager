@@ -60,6 +60,20 @@ export const APPOINTMENT_DEPARTMENT_LABELS: Record<AppointmentDepartment, string
 };
 export const isAppointmentDepartment = (v: unknown): v is AppointmentDepartment => (APPOINTMENT_DEPARTMENTS as readonly unknown[]).includes(v);
 
+/** **نوعُ الموعد بقسمه** (ملاحظةُ المالك ٢٠٢٦-١٢-٠٣: «المريض علاج طبيعي فلماذا يفتح له مواعيد أطراف»): لكلّ قسمٍ أنواعُه وحدها،
+ *  و«عام» مراجعةُ الطبيب و«أخرى». الخادمُ يردّ غيرَها في التحديد، وفي التعديل ما لم يُغيَّر النوعُ (الموعدُ القديم يبقى كما هو). */
+export const APPOINTMENT_KINDS_BY_DEPARTMENT: Record<AppointmentDepartment, readonly AppointmentKind[]> = {
+  physiotherapy: ["doctor_review", "physio_session", "reassessment", "other"],
+  prosthetic: ["doctor_review", "cast", "fitting", "delivery", "maintenance", "training", "other"],
+  medical_support: ["doctor_review", "cast", "fitting", "delivery", "maintenance", "training", "other"],
+  general: ["doctor_review", "other"],
+};
+export function appointmentKindsFor(department: string | null | undefined): readonly AppointmentKind[] {
+  return isAppointmentDepartment(department) ? APPOINTMENT_KINDS_BY_DEPARTMENT[department] : APPOINTMENT_KINDS_BY_DEPARTMENT.general;
+}
+export const APPOINTMENT_KIND_NOT_FOR_DEPARTMENT = "نوع الموعد لا يخصّ هذا القسم";
+export const APPOINTMENT_BRANCH_NOT_PATIENTS = "هذا الفرع ليس فرعَ المريض — الموعد في فرع قسمه";
+
 export const APPOINTMENT_STATUSES = ["scheduled", "attended", "missed", "cancelled"] as const;
 export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 export const APPOINTMENT_STATUS_LABELS: Record<AppointmentStatus, string> = {
