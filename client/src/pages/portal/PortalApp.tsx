@@ -2,6 +2,7 @@
 // الهويّةُ ملفُّ الجهاز (`bc_portal`) الذي يكتبه الخادمُ عند الدخول، ويبقى سنةً تتجدّد بفتح التطبيق.
 // والملفُّ المعروض واحدٌ من ملفّات العائلة على الرقم نفسِه (شرائحُ أعلى الصفحة، وملفُّه أوّلاً)، والخادمُ يردّ ما ليس منها.
 // **ودليلُ التطبيق خاصٌّ بها** (`patient-manifest.json` — يبدأ من `/p`) يُبدَّل عند فتحها، وعاملُ الخلفية هو نفسُه (الإشعاراتُ عامّة).
+import { SeasonalLogo } from "@/components/SeasonalDecor";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, Home, CalendarDays, History, Dumbbell, LogOut, Loader2, RefreshCw } from "lucide-react";
 import logoImage from "@/assets/logo.png";
@@ -137,7 +138,7 @@ export default function PortalApp() {
       {/* ── الرأس ── */}
       <header className="sticky top-0 z-30 bg-teal-700 text-white pt-[env(safe-area-inset-top)] shadow-md">
         <div className="mx-auto max-w-xl px-4 h-14 flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-white grid place-items-center shrink-0"><img src={logoImage} alt="" className="w-7 h-7 object-contain" /></div>
+          <div className="w-9 h-9 rounded-xl bg-white grid place-items-center shrink-0"><SeasonalLogo><img src={logoImage} alt="" className="w-7 h-7 object-contain" /></SeasonalLogo></div>
           <div className="min-w-0 flex-1">
             <div className="text-[11px] text-teal-100 leading-4">صفحة المريض</div>
             <div className="font-bold truncate leading-5">{card.name}</div>

@@ -75,6 +75,8 @@ const TONE_BY_HREF: Record<string, SidebarTone> = {
   "/physio/approvals": T.red,
   //  كلفةُ Bionic AI (§4.he) — كهرمانُ المال.
   "/physio/ai-cost": T.amber,
+  //  رسائلُ المالك الجماعية للمرضى (§4.il) — فيروزُ تطبيق المريض.
+  "/patient-broadcasts": T.teal,
   //  تتبّعُ الجلسات
   "/session-tracking/entry": T.indigo,
   "/session-tracking/targets": T.indigo,

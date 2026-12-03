@@ -40,6 +40,7 @@ import { registerSidebarOrderRoutes } from "./sidebar_order/routes";
 import { registerWeatherRoutes } from "./weather/routes";
 import { registerPatientCardRoutes } from "./patient_card/routes";
 import { registerPatientPortalRoutes } from "./patient_portal/routes";
+import { registerPatientBroadcastRoutes } from "./patient_portal/broadcast";
 import { notePortalInvite, portalInviteMiddleware } from "./patient_portal/invite_notice";
 import { notifyNewPatient, testAndLink, TELEGRAM_SETTINGS } from "./notifications/telegram";
 import { z } from "zod";
@@ -9630,6 +9631,7 @@ export async function registerRoutes(
   registerPatientCardRoutes(app, isAuthenticated);
   //  بوابةُ المريض (ترحيل ٢٢٤) — مساراتُ المريض بملفّ `bc_portal` لا بجلسة موظّف، ومساراتُ الموظّف بالمواعيد والكود.
   registerPatientPortalRoutes(app, isAuthenticated);
+  registerPatientBroadcastRoutes(app, isAuthenticated);
 
   return httpServer;
 }

@@ -1,5 +1,6 @@
 import { Link, useLocation } from "wouter";
-import { LayoutDashboard, Users, UserPlus, LogOut, FileBarChart, Building2, ShieldCheck, Menu, X, BarChart3, Calculator, Settings, User, Globe, ClipboardCheck, CalendarDays, Activity, Target, ClipboardList, TrendingUp, PhoneCall, Wrench, Bell, Stethoscope, KeyRound, BadgePercent, Wallet, Undo2, Trash2, Banknote, Eye, BookOpen, Dumbbell, CalendarCheck, CalendarClock, ScrollText, ArrowUpDown, ArrowUpToLine, ChevronUp, ChevronDown, ShieldAlert, Coins, Hourglass } from "lucide-react";
+import { SeasonalLogo } from "@/components/SeasonalDecor";
+import { LayoutDashboard, Users, UserPlus, LogOut, FileBarChart, Building2, ShieldCheck, Menu, X, BarChart3, Calculator, Settings, User, Globe, ClipboardCheck, CalendarDays, Activity, Target, ClipboardList, TrendingUp, PhoneCall, Wrench, Bell, Stethoscope, KeyRound, BadgePercent, Wallet, Undo2, Trash2, Banknote, Eye, BookOpen, Dumbbell, CalendarCheck, CalendarClock, ScrollText, ArrowUpDown, ArrowUpToLine, ChevronUp, ChevronDown, ShieldAlert, Coins, Hourglass, Megaphone } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { cn } from "@/lib/utils";
 import { useBranchSession } from "@/components/BranchGate";
@@ -269,6 +270,8 @@ export function Sidebar() {
     { label: "اعتمادات العلاج الطبيعي", icon: ShieldAlert, href: "/physio/approvals", adminOnly: false, settingKey: null, permission: null, eligible: physioApprover, badge: redFlagPending },
     //  «تكلفة Bionic AI» (§4.he — C5) — مجموعُ الشهر والحدُّ الشهريّ وتجربةُ الإعدادات، للمسؤول وحده كبوّابة الخادم.
     { label: "تكلفة Bionic AI", icon: Coins, href: "/physio/ai-cost", adminOnly: true, settingKey: null, permission: null },
+    //  «رسائل للمرضى» (§4.il) — رسالةٌ جماعية لكلّ مريضٍ اشترى ونزّل التطبيق، للمسؤول وحده كبوّابة الخادم.
+    { label: "رسائل للمرضى", icon: Megaphone, href: "/patient-broadcasts", adminOnly: true, settingKey: null, permission: null },
     //  ══ **«بانتظار الحسم»** (المرحلة الخامسة — كانت «متابعة ما بعد
     //  المعاينة») ══════════════════════════════════════════════════════
     //  **ولا الطبيبُ بعد اليوم**: الحسمُ صار حصراً لمن يحمل
@@ -419,7 +422,7 @@ export function Sidebar() {
     <>
       <div className="p-4 border-b border-border/50">
         <div className="flex items-center gap-3">
-          <img src={logoImage} alt="Logo" className="w-10 h-10 md:w-12 md:h-12 object-contain" />
+          <SeasonalLogo><img src={logoImage} alt="Logo" className="w-10 h-10 md:w-12 md:h-12 object-contain" /></SeasonalLogo>
           <div>
             {t.sidebar.centerName.split('\n').map((line, i) => (
               i === 0 
@@ -634,7 +637,7 @@ export function Sidebar() {
             <Menu className="w-6 h-6" />
           </Button>
           <div className="flex items-center gap-2">
-            <img src={logoImage} alt="Logo" className="w-8 h-8 object-contain" />
+            <SeasonalLogo><img src={logoImage} alt="Logo" className="w-8 h-8 object-contain" /></SeasonalLogo>
             {/*  والساعةُ والحرارةُ سطرٌ صغير تحت الاسم (§4.es) — لا يزيد ارتفاعَ الشريط. */}
             <div className="leading-tight">
               <span className="block font-display font-bold text-sm text-primary">مراكز د. ياسر الساعدي</span>

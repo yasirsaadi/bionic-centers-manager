@@ -84,6 +84,7 @@ import { Pencil, Download } from "lucide-react";
 import { userEditPatch } from "./user_edit_patch";
 import StaffNotificationsTab from "@/components/admin/StaffNotificationsTab";
 import StaffGreetingsCard from "@/components/admin/StaffGreetingsCard";
+import SeasonalDecorCard from "@/components/admin/SeasonalDecorCard";
 import { coveredBy, normalizeRoles, rolesOf, type UserRoleValue } from "@shared/user_roles";
 import { paymentCorrectionSwitchAfterRoleToggle } from "@shared/payment_correction_access";
 
@@ -3879,6 +3880,7 @@ export default function AdminSettings() {
 
         <TabsContent value="staff-notifications" className="space-y-6">
           <StaffGreetingsCard />
+          <SeasonalDecorCard />
           <StaffNotificationsTab />
         </TabsContent>
 
