@@ -641,6 +641,52 @@ async function main() {
     same("ص٩ج. إلغاءُ أوّل موعد يزحزح الفرز: الطابورُ أحدَ عشرَ ⟵ تسعٌ مدفوعة ثمّ مهداتان",
       (await q(`SELECT session_pay FROM patient_appointments WHERE patient_id=$1 AND status='scheduled' ORDER BY scheduled_at`, [pS])).map((r) => r.session_pay).join(","),
       "paid,paid,paid,paid,paid,paid,paid,paid,paid,gift,gift");
+    console.log("\n── ر. تعديلُ ترتيب المواعيد (للاستقبال ومدير الفرع والمسؤول — لا المريض) ──");
+    //  الحالُ الآن: أحدَ عشرَ موعداً قائماً (تسعٌ مدفوعة ومهداتان)، والباقي ٩ مدفوعة و٣ مهداة ⟵ واحدةٌ مهداة بلا موعد.
+    const ro = await staff("GET", `/api/patients/${pS}/session-series-options`, S.recv1);
+    const qIds: number[] = (ro.body?.queuedItems ?? []).map((r: any) => r.id);
+    same("ر١. الطابورُ القائم بأوقاته وما يتّسع له التعديل (الباقي كلُّه)",
+      [qIds.length, ro.body?.rescheduleCapacity, ro.body?.queuedItems?.[0]?.date, ro.body?.queuedItems?.[0]?.time, ro.body?.queuedItems?.[0]?.patientNote],
+      [11, { paid: 9, gift: 3 }, "2030-02-02", "10:00", "احضر بملابس رياضية"]);
+    const newDays = ["2030-03-02", "2030-03-04", "2030-03-06", "2030-03-09", "2030-03-11", "2030-03-13", "2030-03-16", "2030-03-18", "2030-03-20", "2030-03-23", "2030-03-25", "2030-03-27"];
+    const rItems = newDays.map((d) => ({ date: d, time: "14:00", sessionPay: "paid" }));
+    same("ر٢. المريضُ لا يعدّل موعداً: كوكي تطبيقه على باب الموظّف ⟵ ٤٠١، ولا بابَ كتابةٍ للمواعيد في تطبيقه",
+      [(await http("POST", `/api/patients/${pS}/appointments/series`, { cookie: ck1b, body: { branchId: 1, items: rItems, replaceIds: qIds } })).status,
+       (await http("PATCH", `/api/portal/appointments/${qIds[0]}`, { cookie: ck1b, body: { date: "2030-03-02" } })).status >= 400,
+       (await http("POST", `/api/portal/appointments/${qIds[0]}/status`, { cookie: ck1b, body: { status: "cancelled", reason: "x" } })).status >= 400],
+      [401, true, true]);
+    same("ر٢ب. والمعالجُ لا يعدّل ⟵ ٤٠٣", (await staff("POST", `/api/patients/${pS}/appointments/series`, S.ther, { branchId: 1, items: rItems, replaceIds: qIds })).status, 403);
+    same("ر٣. طابورٌ تغيّر بعد فتح النافذة ⟵ ٤٠٩، ومعرّفاتٌ غير صالحة ⟵ ٤٠٠، وأكثرُ من الباقي كلِّه (١٣ لاثنتي عشرة) ⟵ ٤٠٩",
+      [(await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items: rItems, replaceIds: qIds.slice(1) })).status,
+       (await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items: rItems, replaceIds: [] })).status,
+       (await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items: [...rItems, { date: "2030-03-30", time: "14:00" }], replaceIds: qIds })).status],
+      [409, 400, 409]);
+    await q(`UPDATE patient_appointments SET reminded_day_before_at = now() WHERE id = $1`, [qIds[0]]);
+    const cancelledBefore = (await q(`SELECT count(*)::int n FROM patient_appointments WHERE patient_id=$1 AND status='cancelled'`, [pS]))[0].n;
+    const inbR0 = (await q(`SELECT count(*)::int n FROM patient_inbox WHERE patient_id=$1`, [pS]))[0].n;
+    const rr = await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items: rItems, replaceIds: qIds, patientNote: "الترتيب الجديد" });
+    const afterR = await q(`SELECT id, session_pay, series_key, patient_note, reminded_day_before_at, to_char(scheduled_at AT TIME ZONE 'Asia/Baghdad', 'YYYY-MM-DD HH24:MI') AS at FROM patient_appointments WHERE patient_id=$1 AND status='scheduled' ORDER BY scheduled_at`, [pS]);
+    same("ر٤. التعديلُ ⟵ ٢٠٠: المواعيدُ القائمة نُقلت في مكانها (المعرّفاتُ نفسُها) وواحدٌ أُضيف للمهداة الباقية، بالأيّام الجديدة والساعة، والفرزُ تسعٌ ثمّ ثلاث، ومفتاحٌ واحد، والملاحظةُ الجديدة، ولا إلغاء",
+      [rr.status, rr.body?.rescheduled, afterR.length, qIds.every((id) => afterR.some((r) => Number(r.id) === id)), afterR.map((r) => r.at.slice(0, 10)).join(","), afterR.every((r) => r.at.endsWith("14:00")),
+       afterR.map((r) => r.session_pay).join(","), new Set(afterR.map((r) => r.series_key)).size, afterR.every((r) => r.patient_note === "الترتيب الجديد"),
+       (await q(`SELECT count(*)::int n FROM patient_appointments WHERE patient_id=$1 AND status='cancelled'`, [pS]))[0].n - cancelledBefore],
+      [200, true, 12, true, newDays.join(","), true, "paid,paid,paid,paid,paid,paid,paid,paid,paid,gift,gift,gift", 1, true, 0]);
+    same("ر٤ب. التذكيرُ يُعاد تسليحُه لما تغيّر وقتُه، وكلُّ موعدٍ نُقل بسطر تدقيق «update» بالقديم والجديد",
+      [afterR.every((r) => r.reminded_day_before_at == null),
+       (await q(`SELECT count(*)::int n FROM audit_log WHERE entity_type='appointment' AND action='update' AND notes = 'أُعيد ترتيب مواعيد البكج' AND entity_id IN (SELECT id FROM patient_appointments WHERE patient_id=$1)`, [pS]))[0].n],
+      [true, 11]);
+    await new Promise((r) => setTimeout(r, 300));
+    const inbR = await q(`SELECT kind, text FROM patient_inbox WHERE patient_id=$1 ORDER BY id DESC`, [pS]);
+    same("ر٥. **إشعارٌ واحد** يقول «أُعيد ترتيب» بالعدد والفرز", [inbR.length - inbR0, inbR[0]?.kind, /^أُعيد ترتيب مواعيد 12 جلسة/.test(inbR[0]?.text ?? ""), /9 مدفوعة و3 مهداة/.test(inbR[0]?.text ?? "")], [1, "appointment_series", true, true]);
+    //  تقصيرٌ: خمسةُ مواعيد يوماً بعد يوم ⟵ الخمسةُ الأولى تُنقل والسبعةُ الباقية تُلغى بسببٍ مكتوب، فتعود جلساتُها «بلا موعد».
+    const ids2 = (await staff("GET", `/api/patients/${pS}/session-series-options`, S.recv1)).body.queuedItems.map((r: any) => r.id);
+    const shortDays = ["2030-04-05", "2030-04-07", "2030-04-09", "2030-04-11", "2030-04-13"];
+    const rs2 = await staff("POST", `/api/patients/${pS}/appointments/series`, S.recv1, { branchId: 1, items: shortDays.map((d) => ({ date: d, time: "09:30" })), replaceIds: ids2 });
+    const so3 = await staff("GET", `/api/patients/${pS}/session-series-options`, S.recv1);
+    same("ر٦. تقصيرُ الجدول: ٢٠٠ وخمسةٌ قائمة والسبعةُ الزائدة ملغاة بسببها، والباقي بلا موعد يعود (٤ مدفوعة و٣ مهداة)",
+      [rs2.status, so3.body?.queued, (await q(`SELECT count(*)::int n FROM patient_appointments WHERE patient_id=$1 AND status='cancelled' AND status_reason='أُعيد ترتيب مواعيد البكج'`, [pS]))[0].n, so3.body?.toSchedule],
+      [200, 5, 7, { paid: 4, gift: 3 }]);
+
     //  الترويسة: دفعةٌ بجلسات علاجٍ طبيعيّ داخل طلبٍ ناجح ⟵ «رتّب مواعيد هذه الجلسات»؛ والأطرافُ والخطأ لا.
     const hdrS = async (path: string) => (await fetch(`http://127.0.0.1:${PORT + 1}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).headers.get("x-session-series");
     same("ص٨. جلساتُ علاجٍ طبيعيّ ⟵ الترويسةُ برقم المريض، والمهداةُ كذلك، والأطرافُ لا، وردٌّ فاشلٌ لا",

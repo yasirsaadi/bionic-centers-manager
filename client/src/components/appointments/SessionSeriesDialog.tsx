@@ -3,6 +3,8 @@
 //   • كلُّ موعدٍ يُغيَّر يومُه وساعتُه وحده أو يُحذف قبل المصادقة.
 //   • الكلُّ مفروزاً: المدفوعُ أوّلاً ثمّ «مهداة من الدكتور ياسر» — والخادمُ يفرز بترتيب الزمن مهما رُتّبت السطور.
 //   • لا يُحفظ شيءٌ بلا «صادِق»، والمريضُ يصله إشعارٌ واحد بالجدول كلِّه.
+//   • **«تعديل ترتيب المواعيد»** (طلبُ المالك ٢٠٢٦-١٢-٠٣ — للاستقبال ومدير الفرع، والمريضُ لا يعدّل موعداً): النافذةُ نفسُها مفتوحةً على
+//     المواعيد القادمة القائمة بأيّامها وساعاتها ونمطها، ويُغيَّر منها البدايةُ والنمطُ والساعةُ والعدد؛ والحفظُ ينقلها في مكانها.
 // تُفتح تلقائياً (`SessionSeriesNotice` من ترويسة `X-Session-Series`) أو من «ترتيب مواعيد الجلسات» في ملفّ المريض.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,7 +19,7 @@ import { useInviteQueueEmpty } from "@/components/PortalInviteNotice";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import {
-  SERIES_MAX, SERIES_PATTERNS, appointmentsPhrase, SERIES_PATTERN_LABELS, SESSION_PAY_LABELS, seriesDays, seriesPayOrder, weekdayOf, type SeriesPattern, type SessionPay,
+  SERIES_MAX, SERIES_PATTERNS, appointmentsPhrase, detectSeriesPattern, SERIES_PATTERN_LABELS, SESSION_PAY_LABELS, seriesDays, seriesPayOrder, weekdayOf, type SeriesPattern, type SessionPay,
 } from "@shared/appointment_series";
 import { invalidateAppointments, mayManageAppointmentsClient } from "./AppointmentDialog";
 
@@ -25,7 +27,12 @@ export interface SeriesOptions {
   caseId: number; caseClosed: boolean; branchIds: number[]; paidRemaining: number; giftRemaining: number;
   /** مواعيدُ قادمة قائمة تأخذ من الباقي أوّلاً. */
   queued: number; toSchedule: { paid: number; gift: number };
+  /** الطابورُ القائم بترتيب الزمن — لـ«تعديل ترتيب المواعيد». */
+  queuedItems: { id: number; date: string; time: string; sessionPay: SessionPay | null; branchId: number; patientNote: string | null }[];
+  /** ما يتّسع له الجدولُ حين يُعاد بناءُ الطابور كلِّه: الجلساتُ الباقية كلُّها. */
+  rescheduleCapacity: { paid: number; gift: number };
 }
+export type SeriesMode = "new" | "reschedule";
 type BranchRow = { id: number; name: string; temporarilyClosed?: boolean | null };
 type Row = { date: string; time: string };
 
@@ -46,8 +53,8 @@ export function useSeriesOptions(patientId: number | null, enabled: boolean) {
   });
 }
 
-export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName, afterPurchase }: {
-  open: boolean; onOpenChange: (v: boolean) => void; patientId: number; patientName?: string | null; afterPurchase?: boolean;
+export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName, afterPurchase, mode: initialMode = "new" }: {
+  open: boolean; onOpenChange: (v: boolean) => void; patientId: number; patientName?: string | null; afterPurchase?: boolean; mode?: SeriesMode;
 }) {
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -55,7 +62,11 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
   const opts = useSeriesOptions(patientId, open);
   const { data: branches = [] } = useQuery<BranchRow[]>({ queryKey: ["/api/branches"], enabled: open });
   const o = opts.data ?? null;
-  const paidLeft = o?.toSchedule.paid ?? 0, giftLeft = o?.toSchedule.gift ?? 0, total = paidLeft + giftLeft;
+  const [mode, setMode] = useState<SeriesMode>(initialMode);
+  //  لا طابورَ قائم ⟵ لا «تعديل»، بل ترتيبٌ جديد.
+  const reschedule = mode === "reschedule" && (o?.queuedItems?.length ?? 0) > 0;
+  const cap = reschedule ? o!.rescheduleCapacity : o?.toSchedule;
+  const paidLeft = cap?.paid ?? 0, giftLeft = cap?.gift ?? 0, total = paidLeft + giftLeft;
 
   const branchOptions = useMemo(() => {
     const mine = new Set<number>((session?.accessibleBranches ?? (session?.branchId ? [session.branchId] : [])).map(Number));
@@ -66,26 +77,55 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
   const [branchId, setBranchId] = useState<number | null>(null);
   const [start, setStart] = useState(tomorrow());
   const [time, setTime] = useState("10:00");
-  const [pattern, setPattern] = useState<SeriesPattern>("alternate");
+  //  `null`: الجدولُ القائم عُدّل يدوياً فلا نمطَ يولّده — يبقى كما هو حتى يُختار نمط.
+  const [pattern, setPattern] = useState<SeriesPattern | null>("alternate");
   const [dailyFirst, setDailyFirst] = useState(7);
   const [count, setCount] = useState(0);
   const [rows, setRows] = useState<Row[]>([]);
   const [note, setNote] = useState("");
 
-  useEffect(() => { if (open) { setStart(tomorrow()); setTime("10:00"); setPattern("alternate"); setDailyFirst(7); setNote(""); setBranchId(null); setCount(0); } }, [open]);
-  //  العددُ يُبذر مرّةً في كلّ فتح، وبعدها يُقصّ إن نقص الباقي فقط — فإعادةُ الجلب لا تمحو تعديلَ الموظّف (مراجعةُ الفرع).
-  const seeded = useRef(false);
-  useEffect(() => { if (!open) seeded.current = false; }, [open]);
+  const reset = () => { setStart(tomorrow()); setTime("10:00"); setPattern("alternate"); setDailyFirst(7); setNote(""); setBranchId(null); setCount(0); };
+  useEffect(() => { if (open) { reset(); setMode(initialMode); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  //  العددُ يُبذر مرّةً في كلّ فتح (ولكلّ وضع)، وبعدها يُقصّ إن نقص الباقي فقط — فإعادةُ الجلب لا تمحو تعديلَ الموظّف (مراجعةُ الفرع).
+  const seeded = useRef<SeriesMode | null>(null);
+  //  سطورُ الطابور القائم كما هي — يأخذها الجدولُ مرّةً بدل المولَّد.
+  const seedRows = useRef<Row[] | null>(null);
+  useEffect(() => { if (!open) seeded.current = null; }, [open]);
   useEffect(() => {
     if (!open || !o) return;
     const cap = Math.min(SERIES_MAX, paidLeft + giftLeft);
-    if (!seeded.current) { seeded.current = true; setCount(cap); } else setCount((c) => Math.min(c, cap));
-  }, [open, o, paidLeft, giftLeft]);
+    if (seeded.current !== mode) {
+      seeded.current = mode;
+      if (reschedule) {
+        //  تُفتح على الجدول القائم: أوّلُ موعدٍ وساعتُه وفرعُه وملاحظتُه، ونمطُه إن كان يولّده.
+        const items = o.queuedItems.slice(0, cap);
+        const first = items[0];
+        const found = detectSeriesPattern(items.map((r) => r.date));
+        seedRows.current = items.map((r) => ({ date: r.date, time: r.time }));
+        setStart(first.date); setTime(first.time); setBranchId(first.branchId); setNote(first.patientNote ?? "");
+        setPattern(found?.pattern ?? null); setDailyFirst(found?.dailyFirst ?? 7); setCount(items.length);
+      } else { reset(); setCount(cap); }
+    } else setCount((c) => Math.min(c, cap));
+  }, [open, o, mode, reschedule, paidLeft, giftLeft]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (open && branchId == null && branchOptions.length) setBranchId(branchOptions[0].id); }, [open, branchId, branchOptions]);
   //  تغيّر البدايةُ أو الساعةُ أو النمطُ أو العدد ⟵ يُعاد الجدولُ المقترح (والتعديلُ اليدويّ بعده على السطور).
   useEffect(() => {
+    if (seedRows.current) { const seed = seedRows.current; seedRows.current = null; setRows(seed); return; }
+    if (pattern == null) {
+      //  الجدولُ القائم بلا نمط: العددُ يقصّ آخرَه أو يمدّه يوماً بعد يوم، والساعةُ تُطبَّق على الكلّ.
+      setRows((rs) => {
+        const base = rs.slice(0, count).map((r) => ({ ...r, time }));
+        while (base.length < count) {
+          const last = base[base.length - 1]?.date ?? start;
+          const next = base.length ? seriesDays({ startYmd: last, count: 2, pattern: "alternate" })[1] : seriesDays({ startYmd: start, count: 1, pattern: "daily" })[0];
+          base.push({ date: next, time });
+        }
+        return base;
+      });
+      return;
+    }
     setRows(seriesDays({ startYmd: start, count, pattern, dailyFirst }).map((date) => ({ date, time })));
-  }, [start, time, pattern, dailyFirst, count]);
+  }, [start, time, pattern, dailyFirst, count]); // eslint-disable-line react-hooks/exhaustive-deps
 
   //  الفرزُ بترتيب الزمن: أوّلُ المدفوع ثمّ المهدى — كما يحفظه الخادم.
   const shown = useMemo(() => {
@@ -107,7 +147,8 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
     mutationFn: async () => {
       const res = await fetch(`/api/patients/${patientId}/appointments/series`, {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ branchId, patientNote: note.trim() || null, items: shown.map((r) => ({ date: r.date, time: r.time, sessionPay: r.pay })) }),
+        body: JSON.stringify({ branchId, patientNote: note.trim() || null, items: shown.map((r) => ({ date: r.date, time: r.time, sessionPay: r.pay })),
+          ...(reschedule ? { replaceIds: o!.queuedItems.map((r) => r.id) } : {}) }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.message || "تعذّر حفظ المواعيد");
@@ -116,7 +157,9 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
     onSuccess: (d: any) => {
       invalidateAppointments(qc, patientId);
       qc.invalidateQueries({ queryKey: seriesOptionsKey(patientId) });
-      toast({ title: `رُتّب ${appointmentsPhrase(d?.count ?? rows.length)}`, description: "يصل المريضَ إشعارٌ واحد بالجدول، وتذكيرٌ قبل كلّ موعد." });
+      toast(d?.rescheduled
+        ? { title: `عُدّل ترتيب ${appointmentsPhrase(d?.count ?? rows.length)}`, description: "يصل المريضَ إشعارٌ واحد بالترتيب الجديد، وتذكيرٌ قبل كلّ موعد." }
+        : { title: `رُتّب ${appointmentsPhrase(d?.count ?? rows.length)}`, description: "يصل المريضَ إشعارٌ واحد بالجدول، وتذكيرٌ قبل كلّ موعد." });
       onOpenChange(false);
     },
     onError: (e: any) => toast({ title: "لم تُحفظ المواعيد", description: e?.message, variant: "destructive" }),
@@ -129,22 +172,36 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent dir="rtl" className="max-w-2xl max-h-[92dvh] overflow-y-auto" data-testid="session-series-dialog">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2"><CalendarRange className="w-5 h-5 text-teal-700" />ترتيب مواعيد الجلسات</DialogTitle>
+          <DialogTitle className="flex items-center gap-2"><CalendarRange className="w-5 h-5 text-teal-700" />{reschedule ? "تعديل ترتيب المواعيد" : "ترتيب مواعيد الجلسات"}</DialogTitle>
           <DialogDescription>
             {patientName ? <>للمريض: <b className="text-slate-800">{patientName}</b> — </> : null}
-            {afterPurchase ? "سُجّلت جلساتٌ للتوّ: هذا جدولٌ مقترح، صادِق عليه أو غيّر ما تريد." : "جدولٌ مقترح للجلسات الباقية، صادِق عليه أو غيّر ما تريد."}
+            {reschedule ? "هذا ترتيبُ المواعيد القادمة الآن: غيّر البدايةَ أو النمطَ أو الساعةَ أو أيَّ موعد، ثمّ احفظ."
+              : afterPurchase ? "سُجّلت جلساتٌ للتوّ: هذا جدولٌ مقترح، صادِق عليه أو غيّر ما تريد." : "جدولٌ مقترح للجلسات الباقية، صادِق عليه أو غيّر ما تريد."}
           </DialogDescription>
         </DialogHeader>
 
         {opts.isLoading || !opts.isFetched ? <div className="py-10 grid place-items-center"><Loader2 className="w-7 h-7 animate-spin text-teal-700" /></div>
           : !o ? <p className="text-sm text-muted-foreground py-4" data-testid="series-no-physio">لا قسمَ علاجٍ طبيعيّ لهذا المريض.</p>
-          : total === 0 ? <p className="text-sm text-muted-foreground py-4" data-testid="series-nothing">لا جلساتٍ باقية بلا موعد — كلُّ الجلسات الباقية لها مواعيد.</p>
-          : (
+          : total === 0 ? (
+            <div className="py-4 grid gap-3" data-testid="series-nothing">
+              <p className="text-sm text-muted-foreground">لا جلساتٍ باقية بلا موعد — كلُّ الجلسات الباقية لها مواعيد.</p>
+              {(o.queuedItems?.length ?? 0) > 0 && (
+                <Button variant="outline" className="justify-self-start gap-1.5 text-teal-800 border-teal-200" onClick={() => setMode("reschedule")} data-testid="series-switch-reschedule">
+                  <CalendarRange className="w-4 h-4" />تعديل ترتيب المواعيد القائمة ({o.queuedItems.length})
+                </Button>
+              )}
+            </div>
+          ) : (
           <div className="grid gap-3">
             <div className="flex flex-wrap gap-2 text-sm" data-testid="series-counts">
-              <span className="rounded-full bg-teal-50 border border-teal-200 px-3 py-1 font-semibold text-teal-800">مدفوعة بلا موعد: {paidLeft}</span>
-              {giftLeft > 0 && <span className="rounded-full bg-amber-50 border border-amber-200 px-3 py-1 font-semibold text-amber-800">مهداة بلا موعد: {giftLeft}</span>}
+              <span className="rounded-full bg-teal-50 border border-teal-200 px-3 py-1 font-semibold text-teal-800">{reschedule ? "مدفوعة باقية" : "مدفوعة بلا موعد"}: {paidLeft}</span>
+              {giftLeft > 0 && <span className="rounded-full bg-amber-50 border border-amber-200 px-3 py-1 font-semibold text-amber-800">{reschedule ? "مهداة باقية" : "مهداة بلا موعد"}: {giftLeft}</span>}
             </div>
+            {reschedule && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="series-reschedule-note">
+                المواعيد القادمة ({o.queuedItems.length}) تُنقل إلى هذا الترتيب عند الحفظ، وما زاد منها يُلغى — ويصل المريضَ إشعارٌ واحد بالترتيب الجديد.
+              </p>
+            )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="grid gap-1.5 min-w-0">
                 <Label htmlFor="series-start">أوّل موعد</Label>
@@ -179,6 +236,7 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
                   </button>
                 ))}
               </div>
+              {pattern == null && <p className="text-xs text-amber-800" data-testid="series-pattern-custom">المواعيد الحاليّة معدّلة يدوياً — اختر نمطاً لإعادة بنائها، أو غيّر أيَّ موعدٍ بنفسه.</p>}
               {pattern === "split" && (
                 <div className="flex items-center gap-2 text-sm">
                   <span>أوّل</span>
@@ -210,7 +268,14 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
             {dup && <p className="text-sm text-red-700">في الجدول موعدان في الوقت نفسِه.</p>}
             {badTime && <p className="text-sm text-red-700">في الجدول يومٌ أو ساعةٌ فارغة.</p>}
             {past && <p className="text-sm text-red-700">في الجدول موعدٌ في وقتٍ مضى.</p>}
-            {(o?.queued ?? 0) > 0 && <p className="text-xs text-muted-foreground" data-testid="series-queued-note">للمريض {o!.queued} موعدَ جلسةٍ قادمٌ قائم — يُثبَّت الفرزُ عند الحفظ بالزمن مع المواعيد القائمة: المدفوعُ أوّلاً.</p>}
+            {!reschedule && (o?.queued ?? 0) > 0 && (
+              <p className="text-xs text-muted-foreground" data-testid="series-queued-note">
+                للمريض {o!.queued} موعدَ جلسةٍ قادمٌ قائم — يُثبَّت الفرزُ عند الحفظ بالزمن مع المواعيد القائمة: المدفوعُ أوّلاً.{" "}
+                <button type="button" className="font-semibold text-teal-700 hover:underline" onClick={() => setMode("reschedule")} data-testid="series-switch-reschedule-inline">
+                  أو عدّل ترتيبها كلَّها مع الباقي
+                </button>
+              </p>
+            )}
             {over && <p className="text-sm text-red-700">المواعيدُ أكثرُ من الجلسات الباقية بلا موعد.</p>}
             <div className="grid gap-1.5">
               <Label htmlFor="series-note">ملاحظة تظهر للمريض <span className="text-muted-foreground font-normal">(اختيارية)</span></Label>
@@ -222,7 +287,7 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
           <Button variant="outline" onClick={() => onOpenChange(false)} data-testid="series-later">لاحقاً</Button>
           {o && total > 0 && (
             <Button onClick={() => save.mutate()} disabled={!canSave || save.isPending} className="gap-1.5" data-testid="series-confirm">
-              {save.isPending && <Loader2 className="w-4 h-4 animate-spin" />}صادِق على {appointmentsPhrase(rows.length)}
+              {save.isPending && <Loader2 className="w-4 h-4 animate-spin" />}{reschedule ? `احفظ الترتيب الجديد (${appointmentsPhrase(rows.length)})` : `صادِق على ${appointmentsPhrase(rows.length)}`}
             </Button>
           )}
         </DialogFooter>

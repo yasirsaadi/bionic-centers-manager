@@ -21,8 +21,8 @@ export async function physioQueueTx(ex: Ex, patientId: number): Promise<PhysioQu
   if (!c) return null;
   const totals = await physioPaidGiftTotalsTx(ex, patientId, c.id);
   const now = portalNow();
-  const rows = await rowsOf<{ id: number; scheduled_at: string; session_pay: string | null }>(ex, sql`
-    SELECT id, scheduled_at, session_pay FROM patient_appointments
+  const rows = await rowsOf<{ id: number; scheduled_at: string; session_pay: string | null; branch_id: number; patient_note: string | null }>(ex, sql`
+    SELECT id, scheduled_at, session_pay, branch_id, patient_note FROM patient_appointments
      WHERE patient_id = ${patientId} AND kind = 'physio_session' AND status = 'scheduled' AND scheduled_at >= ${now}
      ORDER BY scheduled_at, id`);
   //  جلساتُ اليوم المسجَّلة قبل مواعيدها: تُسقط من أوائل مواعيد اليوم.
@@ -41,6 +41,7 @@ export async function physioQueueTx(ex: Ex, patientId: number): Promise<PhysioQu
   const paid = totals.paidRemaining, gift = totals.giftRemaining;
   const queue = rows.slice(consumed).map((r, i) => ({
     id: Number(r.id), current: r.session_pay ?? null,
+    scheduledAt: new Date(r.scheduled_at).toISOString(), branchId: Number(r.branch_id), patientNote: r.patient_note ?? null,
     pay: (i < paid ? "paid" : i < paid + gift ? "gift" : null) as SessionPay | null,
   }));
   return { caseId: c.id, caseBranchId: c.branchId, caseClosed: c.status === "closed", paidRemaining: paid, giftRemaining: gift, queue };

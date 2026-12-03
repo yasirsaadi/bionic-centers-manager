@@ -51,7 +51,7 @@ export async function appointmentNoticeTx(ex: Ex, appointmentId: number, kind: A
 }
 
 /** **إشعارٌ واحد لمواعيد البكج كلِّها** (القرار ٤): عددُها ومدفوعُها ومهداها وأوّلُها وآخرُها — والتذكيران لكلّ موعدٍ كما هما. */
-export async function appointmentSeriesNoticeTx(ex: Ex, seriesKey: string): Promise<PendingPush | null> {
+export async function appointmentSeriesNoticeTx(ex: Ex, seriesKey: string, opts: { rescheduled?: boolean } = {}): Promise<PendingPush | null> {
   const list = await rowsOf<any>(ex, sql`
     SELECT a.*, p.name AS patient_name, b.name AS branch_name
       FROM patient_appointments a JOIN patients p ON p.id = a.patient_id LEFT JOIN branches b ON b.id = a.branch_id
@@ -64,6 +64,7 @@ export async function appointmentSeriesNoticeTx(ex: Ex, seriesKey: string): Prom
     paid: list.filter((r) => r.session_pay === "paid").length, gift: list.filter((r) => r.session_pay === "gift").length,
     first: { weekday: f.weekday, dm: f.dm, time12: f.time12 }, last: { weekday: l.weekday, dm: l.dm },
     branchPhrase: first.branch_name ? branchPhrase(String(first.branch_name)) : "",
+    rescheduled: opts.rescheduled === true,
   });
   const patientId = Number(first.patient_id);
   const inboxId = await insertInboxTx(ex, { patientId, kind: "appointment_series", text, appointmentId: Number(first.id), dedupeKey: `appt_series:${seriesKey}` });
