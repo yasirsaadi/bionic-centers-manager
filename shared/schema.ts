@@ -3839,6 +3839,14 @@ export const patientPortalAttempts = pgTable("patient_portal_attempts", {
   lockedUntil: timestamp("locked_until", { withTimezone: true }),
 });
 
+/** عدّادُ محاولات دخول الموظّفين الخاطئة — `user:…|ip:…` و`ip:…` (ترحيل ٢٢٧). */
+export const staffLoginAttempts = pgTable("staff_login_attempts", {
+  key: text("key").primaryKey(),
+  failures: integer("failures").notNull().default(0),
+  windowStartedAt: timestamp("window_started_at", { withTimezone: true }).notNull().defaultNow(),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+});
+
 /** موعدٌ يحدّده الاستقبالُ أو مديرُ الفرع، بقسمه ونوعه. */
 export const patientAppointments = pgTable("patient_appointments", {
   id: serial("id").primaryKey(),

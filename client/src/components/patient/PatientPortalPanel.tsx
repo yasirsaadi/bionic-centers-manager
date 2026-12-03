@@ -12,7 +12,7 @@ import { absoluteUrl } from "@/components/PortalInviteNotice";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useBranchSession } from "@/components/BranchGate";
-import { PORTAL_NOT_ELIGIBLE_TEXT } from "@shared/patient_portal";
+import { PORTAL_NOT_ELIGIBLE_TEXT, portalLoginDetailsText } from "@shared/patient_portal";
 import { SessionSeriesDialog, useSeriesOptions, canRescheduleSeries } from "@/components/appointments/SessionSeriesDialog";
 import {
   AppointmentActions, AppointmentDialog, AppointmentStatusBadge, mayManageAppointmentsClient, type StaffAppointment,
@@ -66,6 +66,31 @@ export function PortalCodeDigits({ code, size = "md" }: { code: string; size?: "
 
 /** **رابطُ التطبيق في الملفّ** (سؤالُ المالك ٢٠٢٦-١٢-٠٣: «إن كنتُ مريضاً بلا باركود فكيف أدخل؟»): الرابطُ مكتوباً يُنسخ أو يُرسَل إلى
  *  هاتف المريض بواتساب، ورمزُه عند الطلب — فيفتحه المريضُ في متصفّحه فتظهر صفحةُ الاسم والهاتف والكود. والكودُ لا يُرسَل معه أبداً. */
+/** **نسخُ بيانات الدخول أو إرسالُها بواتساب** — الاسمُ والرقمُ والكود مرتّبةً كصفحة الدخول (طلبُ المالك ٢٠٢٦-١٢-٠٣، §4.id التكملة ٧). */
+function PortalLoginDetailsRow({ url, name, phone, code }: { url: string; name: string; phone: string | null; code: string }) {
+  const { toast } = useToast();
+  const e164 = phone ? normalizePhone(phone).e164 : null;
+  const text = portalLoginDetailsText({ url, name, phone: phone ?? "", code });
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); toast({ title: "نُسخت بيانات الدخول", description: "الاسم ثمّ رقم الهاتف ثمّ الكود." }); }
+    catch { toast({ title: "لم تُنسخ — انسخها يدوياً", description: text }); }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm w-full" data-testid="portal-login-details">
+      <KeyRound className="w-4 h-4 text-teal-700 shrink-0" />
+      <span className="font-semibold text-slate-800 whitespace-nowrap">بيانات الدخول (الاسم · الرقم · الكود):</span>
+      <Button size="sm" variant="outline" className="h-8 gap-1" onClick={copy} data-testid="portal-details-copy"><Copy className="w-3.5 h-3.5" />نسخ بيانات الدخول</Button>
+      {e164 && (
+        <Button size="sm" variant="outline" className="h-8 gap-1 text-emerald-700 border-emerald-200" asChild>
+          <a href={`https://wa.me/${e164.replace(/\D+/g, "")}?text=${encodeURIComponent(text)}`} target="_blank" rel="noopener noreferrer" data-testid="portal-details-whatsapp">
+            <Send className="w-3.5 h-3.5" />إرسال بيانات الدخول بواتساب
+          </a>
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function PortalLinkRow({ url, phone }: { url: string; phone: string | null }) {
   const { toast } = useToast();
   const [qr, setQr] = useState(false);
@@ -149,6 +174,7 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
             </Button>
           </div>
           <PortalLinkRow url={absoluteUrl(data.url)} phone={data.phone} />
+          <PortalLoginDetailsRow url={absoluteUrl(data.url)} name={patientName} phone={data.phone} code={data.portalCode} />
           <div className="flex items-center gap-2 text-sm text-slate-700 min-w-0" data-testid="portal-devices">
             <Smartphone className="w-4 h-4 text-teal-700 shrink-0" />
             {data.devices.length === 0 ? <span className="text-muted-foreground">لم يدخل التطبيقَ من أيّ هاتف بعد</span> : (

@@ -1,4 +1,6 @@
 import { BALANCE_ONLY_COST_SOURCE } from "@shared/cost_ledger";
+import { reserveStaffLoginSlot, refundStaffLoginSlot, staffLoginKeys, clearStaffLoginLocks } from "./auth/staff_login_attempts";
+import { STAFF_LOCK_MINUTES, STAFF_LOGIN_MAX_FAILURES, staffLoginFailedText, staffLoginLockedText } from "@shared/staff_login";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import type { Express } from "express";
 import { diffPatientEdit, patientEditNote } from "./patients/patient_edit_audit";
@@ -781,6 +783,28 @@ export async function registerRoutes(
       const normalizedUsername = username.toLowerCase().trim();
     
       console.log("Branch verification attempt:", { branchKey: normalizedBranchKey, username: normalizedUsername, passwordLength: password?.length });
+
+      //  **حدُّ المحاولات** (قرارُ المالك ٢٠٢٦-١٢-٠٣ — §4.ie): تُحجز المحاولةُ قبل فحص كلمة السر، والموقوفُ يُردّ بلا فحص.
+      const loginKeys = staffLoginKeys(normalizedUsername, req.ip);
+      //  عطلُ الجدول لا يُغلق الدخولَ على الجميع (ترحيلٌ لم يُطبَّق مثلاً): يُسجَّل ويمضي الدخولُ بلا حدّ.
+      const slot = await reserveStaffLoginSlot(loginKeys).catch((e) => {
+        console.error("[auth] login attempts unavailable:", e?.message ?? e);
+        return { left: STAFF_LOGIN_MAX_FAILURES, lockedUntil: null as Date | null, unavailable: true as const };
+      });
+      if ("waitSec" in slot) {
+        return res.status(429).json({ error: "staff_login_locked", message: staffLoginLockedText(slot.waitSec), retryAfterSec: slot.waitSec });
+      }
+      //  كلُّ رفضٍ لكلمة سرٍّ خاطئة أو اسمٍ غير موجود يمرّ من هنا: رسالةٌ واحدة وكم بقي — أو الإيقافُ إن بلغته هذه المحاولة (بسطر تدقيق).
+      const loginFailed = async (message?: string) => {
+        if (slot.lockedUntil) {
+          const retryAfterSec = Math.ceil((slot.lockedUntil.getTime() - Date.now()) / 1000);
+          logAudit({ entityType: "session", entityId: 0, action: "login_locked", userId: null, userName: normalizedUsername,
+            newValues: { username: normalizedUsername, minutes: STAFF_LOCK_MINUTES }, ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
+            notes: `إيقافُ الدخول ${STAFF_LOCK_MINUTES} دقيقة بعد ${STAFF_LOGIN_MAX_FAILURES} محاولات خاطئة` }).catch(() => {});
+          return res.status(429).json({ error: "staff_login_locked", message: staffLoginLockedText(retryAfterSec), retryAfterSec });
+        }
+        return res.status(401).json({ error: "staff_login_failed", message: message ?? staffLoginFailedText(slot.left), attemptsLeft: slot.left });
+      };
     
       // ===== NEW: Try system_users table first =====
       const systemUser = await storage.getSystemUserByUsername(normalizedUsername);
@@ -790,6 +814,8 @@ export async function registerRoutes(
         const isValidPassword = await bcrypt.compare(trimmedInput, systemUser.passwordHash);
         
         if (isValidPassword) {
+          //  كلمةُ السرّ صحيحة ⟵ المحاولةُ تُردّ (ولو رُفض الدخولُ بعدها لفرعٍ مغلق أو فرعٍ ليس له).
+          if (!("unavailable" in slot)) await refundStaffLoginSlot(loginKeys).catch(() => {});
           const isAdmin = systemUser.role === "admin";
 
           // Multi-branch resolution. accessibleBranches is the full
@@ -894,27 +920,27 @@ export async function registerRoutes(
           });
         }
         // Password doesn't match for system user - don't fall through to legacy
-        return res.status(401).json({ message: "كلمة السر غير صحيحة" });
+        return loginFailed();
       }
       
       // ===== LEGACY: Fall back to branch-based authentication =====
       // Check if branch key exists in mapping
       const branchMapping = usernameToBranch[normalizedBranchKey];
       if (!branchMapping) {
-        return res.status(401).json({ message: "الفرع المحدد غير موجود" });
+        return loginFailed();
       }
       
       const { branchId, branchName } = branchMapping;
       
       // Verify username matches the branch key (legacy behavior)
       if (normalizedUsername !== normalizedBranchKey) {
-        return res.status(401).json({ message: "اسم المستخدم غير صحيح لهذا الفرع" });
+        return loginFailed();
       }
       
       //  **دخولُ الطوارئ القديم أُغلق** (قرارُ المالك ٢٠٢٦-١٠-٠٢، §4.bk): «مسؤول» بكلمة مرورٍ مشتركة بلا حساب — كلُّ ما يفعله
       //  يُسجَّل بلا اسم. فالمسؤولُ يدخل بحسابه الشخصيّ وحده (فرعُ `system_users` أعلاه).
       if (branchId === "admin") {
-        return res.status(401).json({ message: "دخولُ «مسؤول» بكلمة المرور المشتركة أُغلق — ادخل باسم المستخدم وكلمة المرور الخاصّة بك" });
+        return loginFailed("دخولُ «مسؤول» بكلمة المرور المشتركة أُغلق — ادخل باسم المستخدم وكلمة المرور الخاصّة بك");
       }
 
       // ===== LEGACY BRANCH-SHARED LOGIN — DISABLED =====
@@ -932,9 +958,7 @@ export async function registerRoutes(
         "[auth] Rejected legacy branch-shared login attempt:",
         { branchKey: normalizedBranchKey, username: normalizedUsername }
       );
-      return res.status(401).json({
-        message: "اسم المستخدم غير موجود أو كلمة السر غير صحيحة. تواصل مع مسؤول النظام لإنشاء حساب باسمك.",
-      });
+      return loginFailed();
     } catch (err) {
       if (err instanceof z.ZodError) {
         return res.status(400).json({ message: err.errors[0].message });
@@ -1730,6 +1754,9 @@ export async function registerRoutes(
       if (password && password.length >= 4) {
         updateData.passwordHash = await bcrypt.hash(password, 10);
         updateData.passwordPlain = password; // admin-only visibility
+        //  كلمةُ سرٍّ جديدة من المسؤول ⟵ إيقافُ المحاولات على اسمه يُرفع (§4.ie).
+        const before = await storage.getSystemUser(id);
+        if (before?.username) await clearStaffLoginLocks(before.username).catch(() => {});
       }
       
       // If username is being changed, check if it already exists
