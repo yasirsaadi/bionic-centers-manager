@@ -1,26 +1,50 @@
 // **أرقامُ «الوارد المباشر اليوم»** — مصدرٌ واحد للوحة (`GET /api/dashboard/live-revenue`) ولإشعار شاشة القفل (§4.hu):
 // ما قبضه كلُّ فرعٍ اليوم فعلاً (صفوفُ `payments`) بيوم بغداد كما يحدّه `getDailyCashSummary`، بلا مريض «المحذوفات»، وكلُّ فرعٍ
 // له سطرٌ ولو صفراً، بترتيب العرض الواحد (§4.gt)، والمجموعُ جمعُ السطور نفسِها.
-import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
+//
+// **وتفصيلُ الفرع** (§4.ic — `computeLiveIncomeDetail`): سطورُ الصفوف نفسِها بشرطٍ واحد (`liveIncomeWhere`) مع المجموع — فمجموعُ السطور رقمُ الفرع بالدينار.
+import { and, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
-import { branches, patientCases, payments } from "@shared/schema";
+import { branches, patientCases, patients, payments } from "@shared/schema";
 import { belongsToActivePatientSql } from "../patients/active_patient";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import type { LiveIncomeSnapshot } from "@shared/live_income_push";
+import { baghdadClock } from "@shared/live_income_push";
+import type { LiveIncomeDetail } from "@shared/live_income_detail";
 
-export async function computeLiveIncome(now: Date = new Date()): Promise<LiveIncomeSnapshot & { asOf: string }> {
+function baghdadDay(now: Date) {
   const today = now.toLocaleDateString("en-CA", { timeZone: "Asia/Baghdad" });
-  const dayStart = new Date(`${today}T00:00:00+03:00`);
-  const dayEnd = new Date(`${today}T23:59:59.999+03:00`);
-  const [allBranches, sums] = await Promise.all([
-    db.select({ id: branches.id, name: branches.name, temporarilyClosed: branches.temporarilyClosed }).from(branches).then(sortBranchesForDisplay),
-    db.select({ branchId: payments.branchId, total: sql<string>`COALESCE(SUM(${payments.amount}), 0)` })
-      .from(payments)
-      .where(and(belongsToActivePatientSql("payments"), gte(payments.date, dayStart), lte(payments.date, dayEnd)))
-      .groupBy(payments.branchId),
-  ]);
+  return { today, dayStart: new Date(`${today}T00:00:00+03:00`), dayEnd: new Date(`${today}T23:59:59.999+03:00`) };
+}
+
+/**
+ * **شرطُ «الوارد المباشر» الواحد** — للمجموع وللتفصيل معاً (والاستعلامان يربطان `patient_cases` بـ`LEFT JOIN` على `payments.case_id`):
+ * يومُ بغداد، وبلا «المحذوفات»، و`physio` ⟵ حالةُ علاجٍ طبيعي وحدها (§4.hw)، و`branchIds` ⟵ هذه الفروع وحدها.
+ */
+function liveIncomeWhere(o: { dayStart: Date; dayEnd: Date; physio: boolean; branchIds: readonly number[] | null }): SQL {
+  const conds: SQL[] = [belongsToActivePatientSql("payments"), gte(payments.date, o.dayStart), lte(payments.date, o.dayEnd)];
+  if (o.physio) conds.push(eq(patientCases.caseType, "physiotherapy"));
+  if (o.branchIds) conds.push(inArray(payments.branchId, o.branchIds as number[]));
+  return and(...conds)!;
+}
+
+async function sumsByBranch(where: SQL) {
+  const sums = await db.select({ branchId: payments.branchId, total: sql<string>`COALESCE(SUM(${payments.amount}), 0)` })
+    .from(payments)
+    .leftJoin(patientCases, eq(patientCases.id, payments.caseId))
+    .where(where)
+    .groupBy(payments.branchId);
   const byBranch = new Map<number, number>();
   for (const s of sums) if (s.branchId != null) byBranch.set(s.branchId, Number(s.total) || 0);
+  return byBranch;
+}
+
+export async function computeLiveIncome(now: Date = new Date()): Promise<LiveIncomeSnapshot & { asOf: string }> {
+  const { today, dayStart, dayEnd } = baghdadDay(now);
+  const [allBranches, byBranch] = await Promise.all([
+    db.select({ id: branches.id, name: branches.name, temporarilyClosed: branches.temporarilyClosed }).from(branches).then(sortBranchesForDisplay),
+    sumsByBranch(liveIncomeWhere({ dayStart, dayEnd, physio: false, branchIds: null })),
+  ]);
   const rows = allBranches.map((b) => ({ id: b.id, name: b.name, today: byBranch.get(b.id) ?? 0 }));
   return { date: today, asOf: now.toISOString(), branches: rows, total: rows.reduce((s, r) => s + r.today, 0) };
 }
@@ -31,23 +55,49 @@ export async function computeLiveIncome(now: Date = new Date()): Promise<LiveInc
  * والدفعةُ بلا قسم لا تُنسب تخميناً. والمحسوبُ للمسؤول (`computeLiveIncome`) كما هو.
  */
 export async function computeLivePhysioIncome(branchIds: readonly number[], now: Date = new Date()): Promise<LiveIncomeSnapshot & { asOf: string }> {
-  const today = now.toLocaleDateString("en-CA", { timeZone: "Asia/Baghdad" });
+  const { today, dayStart, dayEnd } = baghdadDay(now);
   if (!branchIds.length) return { date: today, asOf: now.toISOString(), branches: [], total: 0 };
-  const dayStart = new Date(`${today}T00:00:00+03:00`);
-  const dayEnd = new Date(`${today}T23:59:59.999+03:00`);
   const ids = Array.from(new Set(branchIds));
-  const [list, sums] = await Promise.all([
+  const [list, byBranch] = await Promise.all([
     db.select({ id: branches.id, name: branches.name, temporarilyClosed: branches.temporarilyClosed }).from(branches)
       .where(inArray(branches.id, ids)).then(sortBranchesForDisplay),
-    db.select({ branchId: payments.branchId, total: sql<string>`COALESCE(SUM(${payments.amount}), 0)` })
-      .from(payments)
-      .innerJoin(patientCases, eq(patientCases.id, payments.caseId))
-      .where(and(belongsToActivePatientSql("payments"), eq(patientCases.caseType, "physiotherapy"), inArray(payments.branchId, ids),
-        gte(payments.date, dayStart), lte(payments.date, dayEnd)))
-      .groupBy(payments.branchId),
+    sumsByBranch(liveIncomeWhere({ dayStart, dayEnd, physio: true, branchIds: ids })),
   ]);
-  const byBranch = new Map<number, number>();
-  for (const s of sums) if (s.branchId != null) byBranch.set(s.branchId, Number(s.total) || 0);
   const rows = list.map((b) => ({ id: b.id, name: b.name, today: byBranch.get(b.id) ?? 0 }));
   return { date: today, asOf: now.toISOString(), branches: rows, total: rows.reduce((s, r) => s + r.today, 0) };
+}
+
+/**
+ * **تفصيلُ فرعٍ واحد** (§4.ic): كلُّ صفٍّ يدخل رقمَ الفرع — ساعتُه ببغداد، ومبلغُه (والاسترجاعُ سالب)، وقسمُه ونوعُ علاجه، ومريضُه، ومَن سجّله
+ * (أوّلُ سطر تدقيق `payment`/`create` ثمّ كاتبُ الزيارة التي أنشأته، وإلّا `null` ⟵ «غير معروف»). الأحدثُ أوّلاً.
+ * `physio` ⟵ مالُ العلاج الطبيعيّ وحده كلوحته. والمُنادي يحرس النطاق (أيُّ فرعٍ يحقّ للسائل).
+ */
+export async function computeLiveIncomeDetail(branchId: number, opts: { physio: boolean }, now: Date = new Date()): Promise<LiveIncomeDetail | null> {
+  const { today, dayStart, dayEnd } = baghdadDay(now);
+  const [b] = await db.select({ id: branches.id, name: branches.name }).from(branches).where(eq(branches.id, branchId));
+  if (!b) return null;
+  const staff = sql<string | null>`COALESCE(
+    (SELECT COALESCE(su.display_name, a.user_name) FROM audit_log a LEFT JOIN system_users su ON su.id = a.user_id
+      WHERE a.entity_type = 'payment' AND a.action = 'create' AND a.entity_id = ${payments.id} ORDER BY a.id LIMIT 1),
+    (SELECT su.display_name FROM visits v JOIN system_users su ON su.id = v.created_by WHERE v.id = ${payments.visitId}))`;
+  const list = await db.select({
+    id: payments.id, date: payments.date, amount: payments.amount, patientId: payments.patientId,
+    patientName: patients.name, patientCode: patients.patientCode, caseType: patientCases.caseType,
+    treatmentType: payments.paymentTreatmentType, sessionCount: payments.sessionCount, isFree: payments.isFreeSessions, staff,
+  })
+    .from(payments)
+    .leftJoin(patientCases, eq(patientCases.id, payments.caseId))
+    .innerJoin(patients, eq(patients.id, payments.patientId))
+    .where(liveIncomeWhere({ dayStart, dayEnd, physio: opts.physio, branchIds: [branchId] }))
+    .orderBy(desc(payments.date), desc(payments.id));
+  const rows = list.map((r) => {
+    const at = r.date ? new Date(r.date) : null;
+    return {
+      id: r.id, at: at ? at.toISOString() : "", time: at ? baghdadClock(at) ?? "" : "", amount: Number(r.amount) || 0,
+      patientId: r.patientId, patientName: r.patientName, patientCode: r.patientCode ?? null, caseType: r.caseType ?? null,
+      treatmentType: r.treatmentType ?? null, sessionCount: r.sessionCount ?? null, isFree: r.isFree === true,
+      staff: r.staff ? String(r.staff) : null,
+    };
+  });
+  return { date: today, branch: { id: b.id, name: b.name }, rows, total: rows.reduce((s, r) => s + r.amount, 0) };
 }
