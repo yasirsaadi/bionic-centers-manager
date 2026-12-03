@@ -144,10 +144,14 @@ export function PortalLogin({ onLoggedIn }: { onLoggedIn: () => void }) {
           <div>
             <div className="block text-sm font-semibold text-slate-700 mb-2">كود الدخول</div>
             <CodeBoxes value={code} onChange={setCode} disabled={busy} />
-            <button type="button" onClick={() => setShowPhones((v) => !v)}
-              className="mt-3 w-full text-start text-[13px] leading-6 text-slate-600 flex items-start gap-1.5" data-testid="portal-no-code">
-              <span className="flex-1">{PORTAL_NO_CODE_HINT}</span>
-              {showPhones ? <ChevronUp className="w-4 h-4 mt-1 shrink-0 text-teal-700" /> : <ChevronDown className="w-4 h-4 mt-1 shrink-0 text-teal-700" />}
+            {/* «ليس لديك كود؟» زرٌّ ظاهر يُرى ويُضغط بسهولة (ملاحظةُ المالك ٢٠٢٦-١٢-٠٣: السهمُ الصغير لا ينتبه له المريض). */}
+            <p className="mt-3 text-[13px] leading-6 text-slate-600">{PORTAL_NO_CODE_HINT}</p>
+            <button type="button" onClick={() => setShowPhones((v) => !v)} aria-expanded={showPhones}
+              className={`mt-2 w-full min-h-12 rounded-xl border-2 px-3 py-2 flex items-center gap-2.5 text-start font-bold transition-colors ${showPhones ? "border-teal-700 bg-teal-700 text-white" : "border-teal-600 bg-teal-50 text-teal-800 active:bg-teal-100"}`}
+              data-testid="portal-no-code">
+              <span className={`w-9 h-9 rounded-full grid place-items-center shrink-0 ${showPhones ? "bg-white/20" : "bg-teal-700 text-white"}`}><Phone className="w-5 h-5" /></span>
+              <span className="flex-1 text-base">{showPhones ? "إخفاء أرقام الفروع" : "اضغط هنا لأرقام الفروع"}</span>
+              {showPhones ? <ChevronUp className="w-6 h-6 shrink-0" /> : <ChevronDown className="w-6 h-6 shrink-0" />}
             </button>
             {showPhones && <BranchPhones />}
           </div>

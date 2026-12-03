@@ -5,7 +5,7 @@
 // الحارسُ في الخادم (حارسُ بطاقة المريض للقسمين الأوّلين، وحارسُ المواعيد للثالث) — وما يُردّ هنا لا يُعرض.
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarPlus, KeyRound, Loader2, LogOut, RefreshCw, Smartphone, BellRing, CalendarClock, CalendarRange, Link2, Copy, QrCode, Send } from "lucide-react";
+import { CalendarPlus, Pencil, KeyRound, Loader2, LogOut, RefreshCw, Smartphone, BellRing, CalendarClock, CalendarRange, Link2, Copy, QrCode, Send } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { normalizePhone } from "@shared/phone";
 import { absoluteUrl } from "@/components/PortalInviteNotice";
@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useBranchSession } from "@/components/BranchGate";
 import { PORTAL_NOT_ELIGIBLE_TEXT } from "@shared/patient_portal";
-import { SessionSeriesDialog, useSeriesOptions } from "@/components/appointments/SessionSeriesDialog";
+import { SessionSeriesDialog, useSeriesOptions, canRescheduleSeries } from "@/components/appointments/SessionSeriesDialog";
 import {
   AppointmentActions, AppointmentDialog, AppointmentStatusBadge, mayManageAppointmentsClient, type StaffAppointment,
 } from "@/components/appointments/AppointmentDialog";
@@ -113,7 +113,7 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
   const [dialog, setDialog] = useState<{ open: boolean; existing: StaffAppointment | null }>({ open: false, existing: null });
   //  «ترتيب مواعيد الجلسات» لمريض العلاج الطبيعيّ (مواعيدُ البكج).
   const series = useSeriesOptions(patientId, canAppoint);
-  const [seriesOpen, setSeriesOpen] = useState(false);
+  const [seriesOpen, setSeriesOpen] = useState<false | "new" | "reschedule">(false);
   //  مواعيدُ البكج كثيرة: الخمسةُ القادمة ثمّ «عرض كلّ المواعيد».
   const [showAllAppts, setShowAllAppts] = useState(false);
 
@@ -179,7 +179,7 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
             <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><CalendarClock className="w-4 h-4 text-teal-700" />المواعيد</span>
             <div className="flex flex-wrap gap-2">
               {series.data && !series.data.caseClosed && (
-                <Button size="sm" variant="outline" className="h-8 gap-1.5 text-teal-800 border-teal-200" onClick={() => setSeriesOpen(true)} data-testid="button-series-appointments">
+                <Button size="sm" variant="outline" className="h-8 gap-1.5 text-teal-800 border-teal-200" onClick={() => setSeriesOpen("new")} data-testid="button-series-appointments">
                   <CalendarRange className="w-3.5 h-3.5" />ترتيب مواعيد الجلسات
                   {series.data.toSchedule.paid + series.data.toSchedule.gift > 0 && (
                     <span className="rounded-full bg-teal-700 text-white text-[10px] px-1.5">{series.data.toSchedule.paid + series.data.toSchedule.gift}</span>
@@ -208,12 +208,20 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
               <AppointmentActions a={a} onEdit={(x) => setDialog({ open: true, existing: x })} />
             </div>
           ))}
-          {!showAllAppts && upcoming.length > 5 && (
-            <button type="button" className="text-sm font-semibold text-teal-700 hover:underline" onClick={() => setShowAllAppts(true)} data-testid="appts-show-all">
-              عرض كلّ المواعيد ({upcoming.length + rest.length})
-            </button>
-          )}
-          {seriesOpen && <SessionSeriesDialog open={seriesOpen} onOpenChange={setSeriesOpen} patientId={patientId} patientName={patientName} />}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            {!showAllAppts && upcoming.length > 5 && (
+              <button type="button" className="text-sm font-semibold text-teal-700 hover:underline" onClick={() => setShowAllAppts(true)} data-testid="appts-show-all">
+                عرض كلّ المواعيد ({upcoming.length + rest.length})
+              </button>
+            )}
+            {/* «تعديل ترتيب المواعيد» (طلبُ المالك ٢٠٢٦-١٢-٠٣): جلساتُ البكج القادمة يُعاد ترتيبُها كلُّها — بدايةً ونمطاً وساعة. */}
+            {canRescheduleSeries(series.data) && (
+              <Button size="sm" variant="outline" className="h-8 gap-1.5 text-teal-800 border-teal-200" onClick={() => setSeriesOpen("reschedule")} data-testid="button-series-reschedule">
+                <Pencil className="w-3.5 h-3.5" />تعديل ترتيب المواعيد ({series.data!.queuedItems.length})
+              </Button>
+            )}
+          </div>
+          {seriesOpen && <SessionSeriesDialog open onOpenChange={(v) => { if (!v) setSeriesOpen(false); }} mode={seriesOpen} patientId={patientId} patientName={patientName} />}
           <AppointmentDialog open={dialog.open} onOpenChange={(v) => setDialog((d) => ({ ...d, open: v }))}
             patientId={patientId} patientName={patientName} existing={dialog.existing} />
         </div>
