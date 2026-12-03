@@ -217,7 +217,9 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
       agentGate: job.draftId ? await (await import("../physio_exam_drafts/store")).draftJobGate(db, job) : await examAgentGate(job.examId),
       subject: job.draftId ? ctxA.exam : null });
     //  «أعِده إلى Opus»: الممنوعُ اتّحادُ كلّ ما منعه المعتمِدون (D10).
-    const res = applyPlanGates(plan, rev ? { ...g, forbidden: rev.forbidden.map((f) => ({ deviceCode: f.deviceCode, reasonAr: f.reasonAr, source: f.source })) } : g);
+    //  مفاتيحُ قيود المعاينة لما يُعدّ جهازاً مسموحاً في «الأجهزةُ إلزامية» — جهازٌ يخالفها ليس بديلاً يُطلب.
+    const constraintKeys = examConstraintsOfRow(ctxA.exam, job.qa).map((c) => c.key);
+    const res = applyPlanGates(plan, { ...(rev ? { ...g, forbidden: rev.forbidden.map((f) => ({ deviceCode: f.deviceCode, reasonAr: f.reasonAr, source: f.source })) } : g), constraintKeys });
     //  واقعةُ ٣٢٩٠ — **بندٌ يخالف قيداً صريحاً في المعاينة** (الانحناءُ والالتواءُ والرفعُ والتحمّل): في الجولات يُعاد إلى الكاتب ليستبدله، وفي الأخيرة
     //  يبقى الاقتراحُ للمراجعة والتصحيح ويُكتب في سجلّه — والاعتمادُ يُحجب حتى يُصحَّح (`applyEditGates`)، لا بإقرار.
     {

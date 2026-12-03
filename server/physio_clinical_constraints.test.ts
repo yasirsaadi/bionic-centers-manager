@@ -474,14 +474,16 @@ async function main() {
     //  والأجهزةُ بدقائقها وتكرارها، وتمارينُ كلّ مرحلةٍ بجرعة الزيارة، ومتى ينتقل — ولا سطرَ ليس في الخطّة.
     const br = apTech2.json?.brief, brD = vd.json?.brief;
     const vw = apTech2.json?.view, ex2 = apTech2.json?.exec;
-    same("ح.٣ب **ملخّصُ المعالج** للمعالج والمعتمِد: الممنوعُ بقيود المعاينة، والتوقّفُ من قواعد الخطّة، والأجهزةُ بلا «التمرين» وبتكرار ورقة التنفيذ، والمراحلُ بعددها وتمارينِها، والانتقالُ من معاييرها",
+    same("ح.٣ب **ملخّصُ المعالج** للمعالج والمعتمِد: الممنوعُ بقيود المعاينة، والتوقّفُ من قواعد الخطّة كلِّها، والأجهزةُ بلا «التمرين» وبتكرار ورقة التنفيذ، والمراحلُ بعددها وتمارينِها، والانتقالُ من معاييرها",
       [Boolean(br), Boolean(brD), (br?.forbidden ?? []).some((f: string) => /^قيدُ المعاينة: /.test(f)) === (vw?.constraints ?? []).length > 0,
-       (br?.stopWhen ?? []).length > 0 && (br?.stopWhen ?? []).length <= 4,
+       (br?.stopWhen ?? []).length === Math.max(1, (vw?.stopRules ?? []).length),
        (br?.devices ?? []).map((d: any) => d.nameAr).join("|") === (ex2?.devices ?? []).map((d: any) => d.nameAr).join("|"),
        (br?.devices ?? []).every((d: any, i: number) => d.how.includes(ex2.devices[i].frequency)),
        (br?.phases ?? []).length === (vw?.phases ?? []).length,
        (br?.phases ?? []).every((p: any, i: number) => p.exercises.length === vw.phases[i].items.filter((it: any) => it.kind === "exercise").length),
-       (br?.phases ?? []).every((p: any, i: number) => p.nextWhen.length === Math.min(3, String(vw.phases[i].progressWhen ?? "").split(/\n+/).filter((l: string) => l.trim()).length))],
+       //  معاييرُ الانتقال كاملةً بلا قصٍّ ولا إسقاط (مراجعةُ الفرع المستقلّة).
+       (br?.phases ?? []).every((p: any, i: number) => p.nextWhen.length === String(vw.phases[i].progressWhen ?? "").split(/\n+/).filter((l: string) => l.trim()).length
+         && p.nextWhen.every((l: string) => !l.endsWith("…")))],
       [true, true, true, true, true, true, true, true, true]);
     same("ح.٣ج **«briefText» يقصّ عند نهاية جملة** ولا يمسّ القصير", [briefText("قصير"), briefText("أ".repeat(80) + "، " + "ب".repeat(100), 120), briefText(null)],
       ["قصير", "أ".repeat(80) + "…", null]);

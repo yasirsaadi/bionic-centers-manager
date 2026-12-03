@@ -1,10 +1,9 @@
 /**
- * زمنُ وظائف Bionic AI بالدقائق — طلبُ المالك ٢٠٢٦-١٢-٠٣ («اريد الوقت بالدقائق بدل الثواني»).
- * ما دون الدقيقة بخانتين (٤٥ ثانية ⟵ 0.75)، وما فوقها بخانةٍ واحدة (١٢١٦ ثانية ⟵ 20.3).
+ * زمنُ وظائف Bionic AI بالدقائق — طلبُ المالك ٢٠٢٦-١٢-٠٣ («اريد الوقت بالدقائق بدل الثواني»): ١٢١٦ ثانية ⟵ «20.3 دقيقة».
+ * وما دون الدقيقة (أوّلُ رمز، والبوّابات، وخطواتُ الخادم) يبقى بالثواني — دقائقُ بخانتين تُظهره صفراً (مراجعةُ الفرع المستقلّة).
  */
-export const MINUTES_UNIT = "دقيقة";
-export function minutesText(ms: number | null | undefined): string {
+export function durationText(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms)) return "—";
-  const m = ms / 60_000;
-  return m.toFixed(ms < 60_000 ? 2 : 1);
+  if (ms >= 60_000) return `${(ms / 60_000).toFixed(1)} دقيقة`;
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} ثانية`;
 }

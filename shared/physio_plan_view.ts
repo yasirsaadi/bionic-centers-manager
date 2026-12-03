@@ -474,7 +474,8 @@ export function therapistBrief(view: PlanView, exec: ExecSheet): TherapistBrief 
     ...view.forbidden.map((f) => `ممنوع: ${briefText(f, 120)}`),
     ...view.constraints.map((c) => `قيدُ المعاينة: ${c}`),
   ];
-  const stopWhen = view.stopRules.slice(0, 4).map((l) => briefText(l.replace(STOP_PREFIX, ""), 120)).filter(Boolean) as string[];
+  //  قواعدُ التوقّف ومعاييرُ الانتقال **كاملةً** — شرطُ سلامةٍ لا يُقصّ ولا يُسقط (مراجعةُ الفرع المستقلّة: الشرطُ الرابع كان يسقط).
+  const stopWhen = view.stopRules.map((l) => l.replace(STOP_PREFIX, "").trim()).filter(Boolean);
   if (!stopWhen.length) stopWhen.push("زاد الألمُ بوضوح عمّا كان قبل الجلسة، أو ظهر عرضٌ جديد");
   const devices = exec.devices.map((d) => ({
     nameAr: d.nameAr,
@@ -492,7 +493,7 @@ export function therapistBrief(view: PlanView, exec: ExecSheet): TherapistBrief 
       nameAr: it.nameAr, dose: visitDose.get(it.target) ?? it.dose,
       harder: briefText(it.progression, 110), easier: briefText(it.assistance, 110),
     })),
-    nextWhen: lines(ph.progressWhen).slice(0, 3).map((l) => briefText(l, 140)!).filter(Boolean),
+    nextWhen: lines(ph.progressWhen),
   }));
   return { forbidden, stopWhen, devices, phases, home: briefText(view.home.text, 220) };
 }

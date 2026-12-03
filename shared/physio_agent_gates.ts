@@ -10,6 +10,7 @@ import { btlModelById, btlModelsFor, unitAr, type BtlModel } from "./btl_devices
 import { AGE_GROUPS, PROTOCOL_CATEGORIES, TOTAL_SESSIONS_MAX, doseError, normalizeDose, type CentreUse } from "./physio_protocols";
 import { BODY_REGIONS, EXERCISE_KINDS } from "./physio_exercises";
 import { EXERCISE_DEVICE_CODE } from "./physio_plans";
+import { WEIGHT_BEARING_DEVICES } from "./physio_constraint_gate";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling, type AgentSource, type LibraryProtocolDraft, type PlanMeasure, type ProposedCard,
   type SubmittedPlan } from "./physio_agent";
 import { findAuthoredLeaks, type IdentifierSet } from "./physio_agent_privacy";
@@ -58,6 +59,8 @@ export interface GateContext {
   examConfirm?: ExamConfirmInput | null;
   /** **احتياطاتٌ إلزامية من المعاينة** (`examPrecautions`) — تُكتب في الخطّة حتماً (لكلّ خطّة، أو حين يبقى جهازُها فيها). */
   examPrecautions?: readonly { key: string; deviceCode: string | null; ar: string; en: string }[];
+  /** مفاتيحُ قيود المعاينة الصريحة — لما يُعدّ جهازاً مسموحاً في «الأجهزةُ إلزامية» (`allowedPlanDevices`). */
+  constraintKeys?: readonly string[];
 }
 
 /** §4.hd — **معاينةُ الإصدار الثالث للبوّابات**: المخزَّنةُ، ونصوصُها الحرّة وأجوبةُ أسئلة Bionic AI النصّية (لتنبيهات النصّ ضدّ ورقة السلامة). */
@@ -136,9 +139,14 @@ export function individualSchedule(d: { everyDays: number | null; times: number 
 export function allowedPlanDevices(ctx: {
   knownDeviceCodes: ReadonlySet<string>; branchAvailable: ReadonlySet<string>; forbidden: readonly { deviceCode: string }[];
   protocol: { devices: readonly { deviceCode: string; centreUse: CentreUse }[] } | null;
+  /** **قيودُ المعاينة الصريحة** (§4.hx): جهازٌ يخالفها مخالفةً لا تُرفع إلّا بإزالته (الروبوتُ مع «بلا تحميل» أو «لمسٌ فقط») ليس مسموحاً —
+   *  وإلّا حُجب الاعتمادُ بالطريقين: بقاؤه يخالف القيد، وإزالتُه تترك الخطّةَ بلا جهاز (مراجعةُ الفرع المستقلّة). */
+  constraintKeys?: readonly string[];
 }, library: boolean): string[] {
   const forbidden = new Set(ctx.forbidden.map((f) => f.deviceCode));
-  const ok = (code: string) => code !== EXERCISE_DEVICE_CODE && ctx.knownDeviceCodes.has(code) && ctx.branchAvailable.has(code) && !forbidden.has(code);
+  const noLoad = (ctx.constraintKeys ?? []).some((k) => k === "non_weight_bearing" || k === "touch_weight_bearing");
+  const ok = (code: string) => code !== EXERCISE_DEVICE_CODE && ctx.knownDeviceCodes.has(code) && ctx.branchAvailable.has(code) && !forbidden.has(code)
+    && !(noLoad && WEIGHT_BEARING_DEVICES.has(code));
   if (library) return ctx.protocol ? ctx.protocol.devices.filter((l) => l.centreUse !== "not_used" && ok(l.deviceCode)).map((l) => l.deviceCode) : [];
   return Array.from(ctx.branchAvailable).filter(ok).sort();
 }

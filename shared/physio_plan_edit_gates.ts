@@ -370,7 +370,7 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   if (!fixed.devices.length && !exerciseCount) always("empty_plan", null);
   //  EG14b — **الأجهزةُ إلزامية** في كلّ نسخة (قاعدةُ سليم ٢٠٢٦-١٢-٠٣، `allowedPlanDevices`): مانعٌ في كلّ سياسة ما دام جهازٌ مسموح.
   if (planDeviceCount(fixed.devices) === 0) {
-    const allowed = allowedPlanDevices(ctx, library);
+    const allowed = allowedPlanDevices({ ...ctx, constraintKeys: (ctx.constraints ?? []).map((c) => c.key) }, library);
     if (allowed.length) log.push({ code: "no_device", kind: "blocking", target: "devices", reasonAr: GATE_REASONS.no_device, after: allowed, by: "gate" });
     else warn("no_device_allowed", "devices");
   }
