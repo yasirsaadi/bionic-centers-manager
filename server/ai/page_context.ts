@@ -65,6 +65,7 @@ const PAGE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   "/payment-corrections": "طلبات التصحيح",
   "/payment-corrections/mine": "طلباتي لتصحيح الدفعات والتكلفة",
   "/installments": "الأقساط",
+  "/appointments": "المواعيد",
   "/daily-review": "المراجعة اليومية",
   "/patient-trash": "المحذوفات",
   "/my-exams": "معايناتي",

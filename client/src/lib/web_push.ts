@@ -1,13 +1,16 @@
 // **إشعاراتُ الهاتف والتطبيق مغلق** (Web Push — ترحيل ٢١٢، §4.hl) في المتصفّح: الدعمُ والتفعيلُ والإيقافُ والمزامنة.
 // والتفعيلُ لا يكون إلّا من ضغطة الموظّف (شرطُ المتصفّحات)، وفي الآيفون والآيباد من التطبيق المفتوح من الشاشة الرئيسية وحده.
+/** نقاطُ الموظّف (`/api/push/*`)، وصفحةُ المريض تمرّر `PORTAL_PUSH_BASE` — الجهازُ مربوطٌ بجهاز البوابة لا بحساب موظّف. */
+export const STAFF_PUSH_BASE = "/api/push";
+export const PORTAL_PUSH_BASE = "/api/portal/push";
 export type PushSupport = "ok" | "unsupported" | "ios-home-screen";
 export interface PushState { support: PushSupport; permission: NotificationPermission | "unsupported"; subscribed: boolean }
 
-function isIOS(): boolean {
+export function isIOS(): boolean {
   const ua = navigator.userAgent || "";
   return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && (navigator.maxTouchPoints ?? 0) > 1);
 }
-function isStandalone(): boolean {
+export function isStandalone(): boolean {
   try { return window.matchMedia("(display-mode: standalone)").matches || (navigator as any).standalone === true; } catch { return false; }
 }
 
@@ -51,19 +54,19 @@ function sameKey(a: ArrayBuffer | null | undefined, b: Uint8Array): boolean {
 }
 
 /** اشتراكُ الجهاز بمفتاح الخادم الحاليّ — **وبمفتاحٍ آخر قديم يُلغى ويُجدَّد** (مراجعةُ ترحيل ٢١٢: كان يبقى مربوطاً بمفتاحٍ لا يعمل). */
-async function currentSubscription(reg: ServiceWorkerRegistration, appKey: Uint8Array): Promise<PushSubscription> {
+async function currentSubscription(reg: ServiceWorkerRegistration, appKey: Uint8Array, base = STAFF_PUSH_BASE): Promise<PushSubscription> {
   const old = await reg.pushManager.getSubscription();
   if (old && sameKey(old.options?.applicationServerKey, appKey)) return old;
   if (old) {
-    await post("/api/push/unsubscribe", { endpoint: old.endpoint }).catch(() => undefined);
+    await post(`${base}/unsubscribe`, { endpoint: old.endpoint }).catch(() => undefined);
     await old.unsubscribe().catch(() => undefined);
   }
   return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey });
 }
 
-async function serverKey(): Promise<Uint8Array | null> {
+async function serverKey(base = STAFF_PUSH_BASE): Promise<Uint8Array | null> {
   try {
-    const kr = await fetch("/api/push/public-key", { credentials: "include" });
+    const kr = await fetch(`${base}/public-key`, { credentials: "include" });
     if (!kr.ok) return null;
     return keyBytes(String((await kr.json()).publicKey));
   } catch { return null; }
@@ -74,17 +77,17 @@ async function post(path: string, body: unknown, keepalive = false): Promise<Res
 }
 
 /** من ضغطة الموظّف وحدها. ⟵ `true` حين فُعّلت ووصلت الخادم. */
-export async function enablePush(): Promise<{ ok: true } | { ok: false; reason: "denied" | "unsupported" | "failed" }> {
+export async function enablePush(base = STAFF_PUSH_BASE): Promise<{ ok: true } | { ok: false; reason: "denied" | "unsupported" | "failed" }> {
   if (pushSupport() !== "ok") return { ok: false, reason: "unsupported" };
   const perm = await Notification.requestPermission().catch(() => "denied" as NotificationPermission);
   if (perm !== "granted") return { ok: false, reason: "denied" };
   try {
     const reg = await registration();
     if (!reg) return { ok: false, reason: "failed" };
-    const appKey = await serverKey();
+    const appKey = await serverKey(base);
     if (!appKey) return { ok: false, reason: "failed" };
-    const sub = await currentSubscription(reg, appKey);
-    const r = await post("/api/push/subscribe", sub.toJSON());
+    const sub = await currentSubscription(reg, appKey, base);
+    const r = await post(`${base}/subscribe`, sub.toJSON());
     return r.ok ? { ok: true } : { ok: false, reason: "failed" };
   } catch { return { ok: false, reason: "failed" }; }
 }
@@ -98,15 +101,15 @@ export async function disablePush(): Promise<void> {
 }
 
 /** عند فتح التطبيق: جهازٌ مفعَّلٌ يُربط بصاحب الجلسة الحاليّة (حسابٌ آخر على الجهاز نفسِه يأخذه). لا يطلب إذناً. */
-export async function syncPushOnLoad(): Promise<void> {
+export async function syncPushOnLoad(base = STAFF_PUSH_BASE): Promise<void> {
   if (pushSupport() !== "ok" || Notification.permission !== "granted") return;
   const reg = await registration();
   if (!reg || !(await reg.pushManager.getSubscription().catch(() => null))) return;
-  const appKey = await serverKey();
+  const appKey = await serverKey(base);
   if (!appKey) return;
   try {
-    const sub = await currentSubscription(reg, appKey);
-    await post("/api/push/subscribe", sub.toJSON());
+    const sub = await currentSubscription(reg, appKey, base);
+    await post(`${base}/subscribe`, sub.toJSON());
   } catch { /* يُعاد في الفتح التالي */ }
 }
 

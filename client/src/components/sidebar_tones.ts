@@ -44,6 +44,7 @@ const TONE_BY_HREF: Record<string, SidebarTone> = {
   "/patients": T.blue,
   "/patients/new": T.sky,
   "/follow-ups": T.cyan,
+  "/appointments": T.teal,
   //  الطبيب والمعاينات
   "/my-exams": T.rose,
   "/medical-review": T.pink,

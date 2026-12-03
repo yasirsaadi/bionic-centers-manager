@@ -33,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/LanguageContext";
 import { useLanguage } from "@/i18n/LanguageContext";
 import { hasAnyRole, hidesDashboard, onlyRoles, rolesOf } from "@shared/user_roles";
+import { mayManageAppointmentsClient } from "@/components/appointments/AppointmentDialog";
 import { canWriteCashBook } from "@shared/cash_book";
 import { canExecutePlans, canReadPlans } from "@shared/physio_plans";
 import { canViewOutcomes } from "@shared/physio_assessments";
@@ -416,6 +417,8 @@ export function Sidebar() {
     { label: t.sidebar.patientRegistry, icon: Users, href: "/patients", adminOnly: false, settingKey: "showPatients" as const, permission: "canViewPatients" as const },
     { label: t.sidebar.addPatient, icon: UserPlus, href: "/patients/new", adminOnly: false, settingKey: "showPatients" as const, permission: "canAddPatients" as const },
     { label: t.sidebar.followUps, icon: PhoneCall, href: "/follow-ups", adminOnly: false, settingKey: "showPatients" as const, permission: "canViewPatients" as const, badge: trialCallCount },
+    //  «المواعيد» (بوابةُ المريض): مواعيدُ الفرع في يومٍ بأزرار حالتها — للاستقبال ومدير الفرع والمسؤول، كحارس الخادم.
+    { label: "المواعيد", icon: CalendarCheck, href: "/appointments", adminOnly: false, settingKey: null, permission: null, eligible: mayManageAppointmentsClient(branchSession) },
     { label: t.sidebar.financialReports, icon: FileBarChart, href: "/reports", adminOnly: false, settingKey: "showPayments" as const, permission: "canViewReports" as const },
     { label: language === "ar" ? "التقرير اليومي للمرضى" : "Daily Patient Report", icon: CalendarDays, href: "/reports/daily-patients", adminOnly: false, settingKey: "showPayments" as const, permission: "canViewReports" as const },
     //  «ملخص مرضى اليوم» (§4.gy) — بمفتاحٍ يشعله المالكُ لكلّ موظّف (`canViewTodaySummary`)، كبوّابة الخادم؛ والمسؤولُ بسلطته.
