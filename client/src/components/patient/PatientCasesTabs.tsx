@@ -52,6 +52,11 @@ export interface CaseRow {
   /** آخرُ قرار شراءٍ على قسم الجهاز «لم يشترِ» ولا جهازَ حيٌّ بعده (§4.bm) — غائبةٌ في غير ذلك. */
   notBought?: { at: string | null; reason: string | null; note: string | null };
   /**
+   * **جهازٌ ينتظر قرار البيع على هذا القسم** — ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالةَ المريض): الشرطُ نفسُه الذي يردّ به
+   * الخادمُ قلمَ التكلفة بـ٤٠٩ (`caseCostEditBlockTx`)، فلا قلمَ يُعرض ليُرفض. غائبةٌ في غير ذلك.
+   */
+  pendingSale?: boolean;
+  /**
    * **بيوعُ هذا القسم التي يُصحَّح سعرُها** (§4.gh — قرارُ المالك ٢٠٢٦-١١-١٠): متى وُجدت فقلمُ «التكلفة» يفتح «تصحيح سعر البيع»
    * نفسَه (فيتحرّك السعرُ والجهازُ والكلفةُ وحسابُ المريض معاً) لا الكتابةَ الحرّة — والخادمُ يردّ تلك على هذا القسم.
    * و`mayCorrect` قاعدةُ زرّ البطاقة نفسُها لهذا المستخدم.
@@ -132,6 +137,8 @@ export function PatientCaseChips({ cases, selectedId, onSelect }: {
             }`}
           >
             <Icon className="w-3.5 h-3.5" /> {m.label}
+            {/*  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالةَ المريض): الحالةُ المغلقة تُقال على شريحتها أيضاً.  */}
+            {c.status === "closed" && <span className="opacity-70 text-[0.85em]">· مغلق</span>}
           </button>
         );
       })}
@@ -185,6 +192,9 @@ export function PatientCasePanel({ caseRow, patientId }: { caseRow: CaseRow; pat
   const saleCorrections = caseRow.saleCorrections ?? [];
   const correctable = saleCorrections.filter((x) => x.mayCorrect);
   const pencilIsSaleCorrection = saleCorrections.length > 0;
+  //  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالةَ المريض): جهازٌ ينتظر قرار البيع — الخادمُ يردّ القلمَ الحرّ دائماً،
+  //  فالكلفةُ تُحدَّد بإتمام البيع، ويُقال ذلك بدل قلمٍ لا يعمل.
+  const costWaitsForSale = Boolean(caseRow.pendingSale) && !pencilIsSaleCorrection;
   const [pickDevice, setPickDevice] = useState(false);
   const [correctingId, setCorrectingId] = useState<number | null>(null);
   const correcting = correctable.find((x) => x.followupId === correctingId) ?? null;
@@ -290,6 +300,9 @@ export function PatientCasePanel({ caseRow, patientId }: { caseRow: CaseRow; pat
   const netPaid = Number(preview.data?.money?.netPaid ?? 0);
   const retained = Math.max(0, netPaid - refundAmount);
   const mode: "dispose" | "close" | null = preview.data?.mode ?? null;
+  //  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالةَ المريض): حالةٌ مغلقةٌ بالفعل لا يُعرض لها نموذجُ إغلاقٍ ثانٍ —
+  //  الخادمُ يقولها في المعاينة (`alreadyClosed`)، والسحبُ (`dispose`) يبقى كما هو.
+  const alreadyClosed = Boolean(preview.data?.alreadyClosed);
 
   const closeCase = useMutation({
     mutationFn: async () => {
@@ -368,6 +381,11 @@ export function PatientCasePanel({ caseRow, patientId }: { caseRow: CaseRow; pat
     <Card className="p-4 md:p-6 rounded-2xl shadow-sm border-primary/20 mb-6 space-y-4">
       <h3 className="font-bold text-lg text-primary flex items-center gap-2">
         <Icon className="w-5 h-5" /> {m.label}
+        {/*  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالةَ المريض): الحالةُ المغلقة كانت تبدو نشطة.  */}
+        {caseRow.status === "closed" && (
+          <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600"
+            data-testid={`badge-case-closed-${caseRow.id}`}>مغلق</span>
+        )}
         {isAdminOnly && (
           <AlertDialog
             open={removalOpen}
@@ -430,7 +448,21 @@ export function PatientCasePanel({ caseRow, patientId }: { caseRow: CaseRow; pat
                 </>
               )}
 
-              {mode === "close" && (
+              {mode === "close" && alreadyClosed && (
+                <>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>حالة «{m.label}»</AlertDialogTitle>
+                    <AlertDialogDescription data-testid={`case-already-closed-${caseRow.id}`}>
+                      هذه الحالة مغلقة بالفعل — لا شيء لإغلاقه
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter className="gap-2">
+                    <AlertDialogCancel>إلغاء</AlertDialogCancel>
+                  </AlertDialogFooter>
+                </>
+              )}
+
+              {mode === "close" && !alreadyClosed && (
                 <>
                   <AlertDialogHeader>
                     <AlertDialogTitle>إغلاق حالة «{m.label}»؟</AlertDialogTitle>
@@ -560,7 +592,7 @@ export function PatientCasePanel({ caseRow, patientId }: { caseRow: CaseRow; pat
           editing && canViewCasePayments ? " col-span-3 md:col-span-1" : ""}`}>
           <div className="text-xs opacity-80 flex items-center justify-center gap-1">
             التكلفة
-            {(pencilIsSaleCorrection ? correctable.length > 0 : canEditCost) && !editing && (
+            {(pencilIsSaleCorrection ? correctable.length > 0 : canEditCost && !costWaitsForSale) && !editing && (
               //  الحشوةُ تكبّر هدفَ اللمس، والهامشُ السالب يمنعها من دفع
               //  سطر العنوان — فالشكلُ كما هو والضغطةُ تصير ممكنة.
               //  وفي قسمٍ مُباع يفتح «تصحيح سعر البيع» لمن يصحّحه وحده (§4.gh) — ولغيره لا قلم، فالخادمُ يردّ الكتابةَ الحرّة.
@@ -577,6 +609,11 @@ export function PatientCasePanel({ caseRow, patientId }: { caseRow: CaseRow; pat
             </div>
           ) : (
             <div className="font-bold text-sm md:text-base">{fmtIQD(caseRow.cost)}</div>
+          )}
+          {costWaitsForSale && canEditCost && !editing && (
+            <div className="mt-1 text-[11px] leading-snug text-muted-foreground" data-testid={`case-cost-pending-sale-${caseRow.id}`}>
+              التكلفة تُحدَّد عند إتمام البيع من «بانتظار الحسم»
+            </div>
           )}
           {/*  ══ «بانتظار اعتماد المسؤول» (§4.hh التكملة ٣) — التكلفةُ أعلاه لم تتغيّر، والمطلوبُ تحتها حتى يُحسم. */}
           {pendingCost && !editing && (

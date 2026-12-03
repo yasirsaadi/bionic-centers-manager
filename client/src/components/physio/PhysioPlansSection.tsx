@@ -58,7 +58,7 @@ export function PhysioPlansSection({ patientId }: { patientId: number }) {
   const [deleting, setDeleting] = useState<PlanRow | null>(null);
   const [changingType, setChangingType] = useState<PlanRow | null>(null);
   const [executing, setExecuting] = useState<number | null>(null);
-  const q = useQuery<{ plans: PlanRow[]; canWrite: boolean; canApprove: boolean; canDelete: boolean; suggest: SuggestInfo | null }>({
+  const q = useQuery<{ plans: PlanRow[]; canWrite: boolean; canApprove: boolean; canDelete: boolean; suggest: SuggestInfo | null; physioCaseStatus?: "active" | "closed" | null }>({
     queryKey: [`/api/patients/${patientId}/physio-plans`],
     queryFn: async () => (await apiRequest("GET", `/api/patients/${patientId}/physio-plans`)).json(),
     retry: false,
@@ -80,10 +80,14 @@ export function PhysioPlansSection({ patientId }: { patientId: number }) {
     <div className="space-y-3" data-testid="physio-plans-section">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <h3 className="font-bold text-sm flex items-center gap-2"><ClipboardList className="w-4 h-4 text-green-700" /> خطط العلاج الطبيعي</h3>
-        {q.data?.canWrite && (
+        {/*  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣: قسمُ العلاج الطبيعي المغلق لا تُكتب له خطّةٌ جديدة (والخادمُ يردّها ٤٠٩) — سطرٌ يقول من أين يُفتح. */}
+        {q.data?.canWrite && q.data?.physioCaseStatus !== "closed" && (
           <Button size="sm" onClick={() => setPickOpen(true)} className="gap-1" data-testid="button-new-physio-plan">
             <Plus className="w-4 h-4" /> خطة جديدة
           </Button>
+        )}
+        {q.data?.canWrite && q.data?.physioCaseStatus === "closed" && (
+          <span className="text-xs text-muted-foreground" data-testid="physio-case-closed-note">قسمُ العلاج الطبيعي مغلق — يُفتح من الاستعلامات (طلب معاينة جديدة أو إضافة خدمة جديدة)</span>
         )}
       </div>
       {opusBusy && q.data?.canWrite && <OpusBusyNote writing={opusWriting} testId="physio-plans-opus-busy" />}

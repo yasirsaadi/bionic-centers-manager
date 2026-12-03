@@ -2,6 +2,7 @@
 // وظيفةٍ جديدة لغيره)، وعددُ الوظائف ومتوسّطُ الخطّة المكتملة، وصفٌّ لكلّ وظيفة (التاريخ · النوع · الحال · رمزُ الملفّ · الدولار · الرموز · البحث)؛
 // و**«أعِد التجربة بالإعدادات الحالية»**: تجربةٌ على المعاينة نفسِها بلا خطّةٍ ولا نسخةٍ ولا كتابةٍ ولا تنبيه، ونتيجتُها جنباً إلى جنب مع الأصل.
 // الأرقامُ من الخادم (`cost_usd` يُجمع بعد كلّ جولة — والمنتهيةُ قبل النشر تقديرٌ معلَّم «≈»). والأسعارُ في `shared/ai_pricing.ts`.
+import { durationText } from "@/lib/duration_minutes";
 import { toEnglishDigits } from "@shared/digits";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
@@ -41,7 +42,7 @@ interface LatencyGroup { env: "deployed" | "local"; envAr: string; mode: "fast" 
   recent?: { jobId: number; at: string; ms: number | null; outcome: string; code: string | null }[];
   breakdown?: { writerModel: LatencyStats; writerFirstToken: LatencyStats; reviewModel: LatencyStats; gates: LatencyStats; server: LatencyStats } | null }
 /** §4.ib — الوسيطُ بالثواني، و«—» دون حدّ العيّنة. */
-const medSec = (s: LatencyStats): string => (s.medianMs == null ? "—" : (s.medianMs / 1000).toFixed(s.medianMs < 10_000 ? 1 : 0));
+const medSec = (s: LatencyStats): string => durationText(s.medianMs);
 interface LatencyReport { targetMs: number; groups: LatencyGroup[]; unlabeled: number; window: number }
 
 /** **زمنُ الخطّة** (§4.hz): لكلّ بيئةٍ ومسارٍ ونموذج سطرٌ مستقلّ — لا يُخلط المنشورُ بالمحلّيّ ولا Opus بالمزيّف، ولا وسيطَ ولا مئينَ دون عيّنته. */
@@ -56,7 +57,7 @@ function LatencyCard() {
       </div>
       <p className="m-0 text-xs text-slate-700">
         المسارُ السريع لخشونة الركبة وألمِ أسفل الظهر غير النوعيّ وحدهما: كاتبٌ واحد بلا بحثٍ ولا أسئلة على بروتوكول المكتبة، والبوّاباتُ الحتمية هي المراجع.
-        <b> تجربةٌ لا تكتب خطّةً لمريض</b>، وحدودُ الأهلية تحتاج تحقّقَ سليم السريريّ قبل أيّ استعمال. الهدفُ <b dir="ltr">{Math.round((r?.targetMs ?? FAST_PATH_TARGET_MS) / 1000)}</b> ثانية للخطّة.
+        <b> تجربةٌ لا تكتب خطّةً لمريض</b>، وحدودُ الأهلية تحتاج تحقّقَ سليم السريريّ قبل أيّ استعمال. الهدفُ <b>{durationText(r?.targetMs ?? FAST_PATH_TARGET_MS)}</b> للخطّة.
       </p>
       {!r ? <p className="m-0 text-xs text-muted-foreground">جارٍ التحميل…</p> : r.groups.length === 0 ? (
         <p className="m-0 text-xs text-muted-foreground" data-testid="ai-latency-empty">لا قياس بعد — اضغط «تجربة المسار السريع» على وظيفةٍ لمعاينة خشونة ركبة أو ألم ظهر، و«أعِد التجربة» للمقارنة بالكامل.</p>
@@ -65,17 +66,17 @@ function LatencyCard() {
           {r.groups.map((g) => {
             const exits = Object.values(g.exits).reduce((a, b) => a + b, 0);
             const M = ({ label, v, unit }: { label: string; v: string | number; unit?: string }) => (
-              <span className="whitespace-nowrap">{label} <b dir="ltr">{v}</b>{unit ? ` ${unit}` : ""}</span>
+              <span className="whitespace-nowrap">{label} <b dir="auto">{v}</b>{unit ? ` ${unit}` : ""}</span>
             );
-            const sec = (ms: number | null) => (ms == null ? "—" : (ms / 1000).toFixed(ms < 10_000 ? 1 : 0));
+            const sec = (ms: number | null) => durationText(ms);
             return (
               <li key={`${g.env}-${g.mode}-${g.simulated}-${g.modelLabel}`} className={cn("rounded-md border px-2.5 py-1.5 min-w-0", g.simulated ? "border-slate-200 bg-slate-50 text-slate-600" : "border-sky-200 bg-sky-50/50")}
                 data-testid={`ai-latency-${g.env}-${g.mode}${g.simulated ? "-sim" : ""}`}>
                 <div className="text-xs font-semibold">{g.mode === "fast" ? "المسارُ السريع" : "المسارُ الكامل"} — {g.envAr}{g.modelLabel ? ` · ${g.modelLabel}` : ""}{g.simulated ? " · نموذجٌ مزيّف لا يمثّل زمنَ Bionic AI الحقيقيّ" : ""}</div>
                 <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
                   <M label="خطط" v={g.total.n} />
-                  <M label="الوسيط" v={sec(g.total.medianMs)} unit={g.total.medianMs == null ? undefined : "ث"} />
-                  <M label="المئين 95" v={sec(g.total.p95Ms)} unit={g.total.p95Ms == null ? undefined : "ث"} />
+                  <M label="الوسيط" v={sec(g.total.medianMs)} />
+                  <M label="المئين 95" v={sec(g.total.p95Ms)} />
                   <M label="ضمن الهدف" v={g.total.n ? `${g.total.withinTarget}/${g.total.n}` : "—"} />
                   <M label="خروج" v={exits || "—"} />
                 </div>
@@ -86,7 +87,7 @@ function LatencyCard() {
                     {g.recent.map((t) => {
                       const cls = cn("rounded px-1.5 py-0.5 border", t.ms == null ? "border-slate-200 text-slate-500"
                         : t.ms <= 60_000 ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900");
-                      const body = <><span dir="ltr">#{t.jobId}</span> {t.ms == null ? (t.code ? (JOB_ERROR_TEXTS[t.code] ?? t.code).slice(0, 40) : t.outcome) : <><b dir="ltr">{(t.ms / 1000).toFixed(t.ms < 10_000 ? 1 : 0)}</b> ث</>}</>;
+                      const body = <><span dir="ltr">#{t.jobId}</span> {t.ms == null ? (t.code ? (JOB_ERROR_TEXTS[t.code] ?? t.code).slice(0, 40) : t.outcome) : <b>{durationText(t.ms)}</b>}</>;
                       //  §4.hz التكملة ٤ — التجربةُ التي انتهت بخطّة تُفتح كاملةً للقراءة بوسم «تجربة — لا تُنفّذ».
                       return t.outcome === "plan" ? (
                         <a key={t.jobId} href={evalPrintHref(t.jobId)} target="_blank" rel="noopener noreferrer" className={cn(cls, "underline-offset-2 hover:underline")}
@@ -98,7 +99,7 @@ function LatencyCard() {
                 {g.breakdown && (
                   //  §4.ib — وسيطُ أجزاء الزمن للخطط التي حُفظ تفصيلُها (بعد الترحيل 223).
                   <div className="mt-1 text-[11px] text-slate-700" data-testid={`ai-latency-breakdown-${g.env}-${g.mode}${g.simulated ? "-sim" : ""}`}>
-                    وسيطُ الأجزاء: الكاتب <b dir="ltr">{medSec(g.breakdown.writerModel)}</b> ث (أوّلُ رمز <b dir="ltr">{medSec(g.breakdown.writerFirstToken)}</b> ث) · المراجعةُ والتدقيق <b dir="ltr">{medSec(g.breakdown.reviewModel)}</b> ث · البوّابات <b dir="ltr">{medSec(g.breakdown.gates)}</b> ث · خطواتُ الخادم كلُّها <b dir="ltr">{medSec(g.breakdown.server)}</b> ث
+                    وسيطُ الأجزاء: الكاتب <b>{medSec(g.breakdown.writerModel)}</b> (أوّلُ رمز <b>{medSec(g.breakdown.writerFirstToken)}</b>) · المراجعةُ والتدقيق <b>{medSec(g.breakdown.reviewModel)}</b> · البوّابات <b>{medSec(g.breakdown.gates)}</b> · خطواتُ الخادم كلُّها <b>{medSec(g.breakdown.server)}</b>
                   </div>
                 )}
                 <div className="text-[11px] font-semibold text-slate-800 mt-1" data-testid={`ai-latency-verdict-${g.env}-${g.mode}${g.simulated ? "-sim" : ""}`}>
@@ -322,7 +323,7 @@ export default function PhysioAiCost() {
                         <Link href={`/patients/${x.patientId}`} className="font-semibold text-slate-800 hover:underline" data-testid={`ai-cost-patient-${x.jobId}`}>{x.patientName}</Link>
                       ) : null}
                       {x.patientCode && <span className="text-slate-500" dir="ltr">{x.patientCode}</span>}
-                      {x.durationMs != null && <span data-testid={`ai-cost-duration-${x.jobId}`}>المدّة <b dir="ltr">{(x.durationMs / 1000).toFixed(x.durationMs < 10_000 ? 1 : 0)}</b> ث</span>}
+                      {x.durationMs != null && <span data-testid={`ai-cost-duration-${x.jobId}`}>المدّة <b>{durationText(x.durationMs)}</b></span>}
                       {x.errorCode && x.errorCode !== x.outcome && <span className="text-red-800">{JOB_ERROR_TEXTS[x.errorCode] ?? x.errorCode}</span>}
                     </div>
                   </div>

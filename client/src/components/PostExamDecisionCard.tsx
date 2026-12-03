@@ -309,6 +309,8 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
     );
   }
   if (!active) return null;
+  //  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالةَ المريض): أُغلقت بلا شراء ⟵ لا عملَ معلَّق.
+  const closedNoBuy = active.status === "closed_without_purchase";
 
   // ══ **العمليةُ الملغاة إدارياً — تاريخٌ يُقرأ، لا بابٌ يُفتَح** ═════════
   //
@@ -489,6 +491,8 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
         target={{ followupId: active.id }}
       />
       <CardContent className="space-y-4">
+        {/*  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالةَ المريض): مَن أُغلق بلا شراء لا متابعةَ
+            قادمة له ولا خبيرَ ينتظر الاستعلامات — فلا يُعرض كأنّ عملاً معلَّق. */}
         <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
           <Field label="الخدمة" value={SERVICE_LABELS[active.serviceType] ?? active.serviceType} />
           <Field label="طبيب المعاينة" value={active.examDoctorName ?? "—"} />
@@ -496,15 +500,16 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
           <Field label="الخبير"
             value={active.selectedExpertName
               ?? (active.selectedExpertUserId ? `#${active.selectedExpertUserId}`
+                : closedNoBuy ? "—"
                 : active.needsExpert === false ? "لا خبير — جاهز" : "لم يُختَر بعد")}
-            hint={active.selectedExpertName || active.needsExpert === false ? undefined : "يختاره الاستعلامات"} />
+            hint={closedNoBuy || active.selectedExpertName || active.needsExpert === false ? undefined : "يختاره الاستعلامات"} />
           {/*  والنصُّ من `shared/followup` وحدها — لا استنتاجَ في الشاشة. */}
           <Field label="السعر المعتمد"
             value={`${active.approvedPrice.toLocaleString("en-US")} د.ع`}
             hint={priceSourceShort(active.priceSource)} />
           <Field label="آخر تواصل" value={fmt(active.lastContactAt)} />
           <Field label="المتابعة القادمة"
-            value={active.noScheduledFollowUp ? "بلا موعد" : fmt(active.nextFollowUpAt)} />
+            value={closedNoBuy ? "—" : active.noScheduledFollowUp ? "بلا موعد" : fmt(active.nextFollowUpAt)} />
           <Field label="آخر نتيجة"
             value={active.lastReason
               ? FOLLOWUP_REASON_LABELS[active.lastReason as FollowupReason] ?? active.lastReason

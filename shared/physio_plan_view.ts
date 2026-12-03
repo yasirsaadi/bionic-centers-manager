@@ -442,3 +442,58 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
     missingImages: exRows.filter((r) => r.imageMissing).length, tips, schedule: sch,
     sessionLines: sch.templates.map((t) => `${sessionsText(t.sessions).replace(/^/, "الجلسات ")}: ${t.items.map((x) => `${x.nameAr} ${x.minutes ?? "؟"}`).join(" + ")} = ${t.minutes} دقيقة${t.over ? ` — أكثرُ من ${s.sessionMinutes}` : ""}`) };
 }
+
+// ══ ملخّصُ المعالج المبتدئ ══════════════════════════════════════════════════════════════════════════════════
+/**
+ * **ملخّصُ الخطّة للمعالج المبتدئ** — ملاحظةُ سليم ٢٠٢٦-١٢-٠٣: «الخطّةُ طويلةٌ ومفصّلةٌ جدّاً وتحتاج معالجاً خبيراً لقراءتها — نريد مختصراً يبيّن
+ * الممنوعات والأجهزة والتمارين المستخدمة وطريقةَ الانتقال بين التمارين بمؤشّراتٍ بسيطة». حتميٌّ من الخطّة نفسِها (`PlanView` و`ExecSheet`) بلا
+ * نموذجٍ ولا نصٍّ يُخترع: كلُّ سطرٍ فيه مكتوبٌ في الخطّة، مختصَراً، والتفصيلُ يبقى في الورقة الكاملة تحته.
+ */
+export interface TherapistBriefExercise { nameAr: string; dose: string; harder: string | null; easier: string | null }
+export interface TherapistBriefPhase { position: number; title: string; goal: string | null; exercises: TherapistBriefExercise[]; nextWhen: string[] }
+export interface TherapistBrief {
+  /** ما لا يُعمل أبداً: الأجهزةُ الممنوعة بسببها، وقيودُ المعاينة، ولا يبدأ قبل تصحيح كذا. */ forbidden: string[];
+  /** متى يتوقّف ويطلب المساعدة. */ stopWhen: string[];
+  devices: { nameAr: string; how: string; setting: string | null }[];
+  phases: TherapistBriefPhase[];
+  home: string | null;
+}
+/** يقصّ النصَّ عند نهاية جملةٍ قبل الحدّ — والتفصيلُ كاملٌ في الورقة. */
+export function briefText(t: string | null | undefined, max = 150): string | null {
+  const s = String(t ?? "").replace(/\s+/g, " ").trim();
+  if (!s) return null;
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const at = Math.max(cut.lastIndexOf("."), cut.lastIndexOf("؛"), cut.lastIndexOf("،"), cut.lastIndexOf(" — "));
+  return `${(at > max * 0.5 ? cut.slice(0, at) : cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : max)).trim()}…`;
+}
+const STOP_PREFIX = /^(?:توقّف|توقف|أوقف|اوقف)\s*(?:التمرين|الجلسة)?\s*(?:إذا|اذا|عند)?\s*/;
+export function therapistBrief(view: PlanView, exec: ExecSheet): TherapistBrief {
+  const forbidden = [
+    ...exec.diagnosis.blockers.map((b) => `لا تبدأ قبل تصحيح: ${briefText(b, 120)}`),
+    ...view.forbidden.map((f) => `ممنوع: ${briefText(f, 120)}`),
+    ...view.constraints.map((c) => `قيدُ المعاينة: ${c}`),
+  ];
+  //  قواعدُ التوقّف ومعاييرُ الانتقال **كاملةً** — شرطُ سلامةٍ لا يُقصّ ولا يُسقط (مراجعةُ الفرع المستقلّة: الشرطُ الرابع كان يسقط).
+  const stopWhen = view.stopRules.map((l) => l.replace(STOP_PREFIX, "").trim()).filter(Boolean);
+  if (!stopWhen.length) stopWhen.push("زاد الألمُ بوضوح عمّا كان قبل الجلسة، أو ظهر عرضٌ جديد");
+  const devices = exec.devices.map((d) => ({
+    nameAr: d.nameAr,
+    how: [d.minutes ? `${d.minutes} دقيقة` : null, d.frequency, d.alternates.length ? `يتناوب مع ${d.alternates.join(" و")} — أحدهما فقط` : null, d.stop].filter(Boolean).join(" · "),
+    setting: d.intensityNeeds.length ? d.intensityNeeds.join("؛ ") : briefText(d.intensity, 120),
+  }));
+  //  جرعةُ الزيارة من ورقة التنفيذ (بلا تكرار البيت)، والأصعبُ والأسهلُ من البطاقة كما في الخطّة.
+  const visitDose = new Map<string, string>();
+  for (const x of exec.exercises) if (x.group === "center") for (const t of x.targets ?? [x.target]) visitDose.set(t, x.dose);
+  const phases = view.phases.map((ph) => ({
+    position: ph.position,
+    title: [ph.nameAr, ph.sessions].filter(Boolean).join(" — "),
+    goal: briefText(ph.goal, 140),
+    exercises: ph.items.filter((it) => it.kind === "exercise").map((it) => ({
+      nameAr: it.nameAr, dose: visitDose.get(it.target) ?? it.dose,
+      harder: briefText(it.progression, 110), easier: briefText(it.assistance, 110),
+    })),
+    nextWhen: lines(ph.progressWhen),
+  }));
+  return { forbidden, stopWhen, devices, phases, home: briefText(view.home.text, 220) };
+}

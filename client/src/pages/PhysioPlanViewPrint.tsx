@@ -63,6 +63,43 @@ export default function PhysioPlanViewPrint() {
     const flagOf = (target: string) => flag.get(target) ? (
       <div className="pv-flag" data-testid={`pv-flag-${target}`}>{flag.get(target) === "violation" ? "⚠ يخالف قيدَ المعاينة — لا يُنفَّذ حتى يُصحَّح" : "⚠ لم يُتحقَّق من توافقه مع قيود المعاينة"}</div>
     ) : null;
+    //  **ملخّصُ المعالج — اقرأه أوّلاً** (ملاحظةُ سليم ٢٠٢٦-١٢-٠٣): الممنوعُ ومتى يتوقّف، والأجهزةُ، وتمارينُ كلّ مرحلة بجرعتها ومتى تصعب أو تسهل،
+    //  ومتى ينتقل إلى المرحلة التالية — من الخطّة نفسِها (`therapistBrief`)، والورقةُ الكاملة بعده.
+    const b = data?.brief;
+    if (b) {
+      //  صفوفٌ صغيرة لا كتلةٌ واحدة — الصفُّ الأطول من الصفحة يُقصّ في ملفّ الآيفون (مراجعةُ الفرع المستقلّة).
+      out.push({ key: "brief-head", node: <div className="pv-brief-t" data-testid="pv-brief">ملخّصٌ للمعالج — اقرأه أوّلاً</div> });
+      if (b.forbidden.length) out.push({ key: "brief-no", node: (
+        <div className="pv-brief pv-brief-no" data-testid="pv-brief-forbidden"><b>⛔ ممنوع:</b>{b.forbidden.map((f, i) => <div key={i}>• {f}</div>)}</div>
+      ) });
+      out.push({ key: "brief-stop", node: (
+        <div className="pv-brief pv-brief-stop" data-testid="pv-brief-stop"><b>✋ أوقف الجلسة واطلب المختصّ إذا:</b>{b.stopWhen.map((f, i) => <div key={i}>• {f}</div>)}</div>
+      ) });
+      out.push({ key: "brief-dev-h", node: <div className="pv-brief-pt" data-testid="pv-brief-devices">🔌 الأجهزة{b.devices.length ? "" : ": لا أجهزة في هذه الخطّة"}</div> });
+      b.devices.forEach((d, i) => out.push({ key: `brief-dev-${i}`, node: (
+        <div className="pv-brief-ex" data-testid={`pv-brief-device-${i}`}>• <b>{d.nameAr}</b> — {d.how}{d.setting ? <span className="pv-muted"> · {d.setting}</span> : null}</div>
+      ) }));
+      b.phases.forEach((ph, k) => {
+        out.push({ key: `brief-ph-${ph.position}`, node: (
+          <div className="pv-brief-pt pv-brief-phead" data-testid={`pv-brief-phase-${ph.position}`}>المرحلة {ph.position}: {ph.title}{ph.goal ? <span className="pv-muted"> — الهدف: {ph.goal}</span> : null}</div>
+        ) });
+        ph.exercises.forEach((x, i) => out.push({ key: `brief-ph-${ph.position}-ex-${i}`, node: (
+          <div className="pv-brief-ex">
+            <div>• <b>{x.nameAr}</b> — {x.dose}</div>
+            {(x.harder || x.easier) && <div className="pv-small">{x.harder ? <>⬆ أصعب حين يؤدّيه بسهولة وبلا ألم: {x.harder}</> : null}{x.harder && x.easier ? " · " : null}{x.easier ? <>⬇ أسهل إن تألّم أو لم يستطع: {x.easier}</> : null}</div>}
+          </div>
+        ) }));
+        if (!ph.exercises.length) out.push({ key: `brief-ph-${ph.position}-none`, node: <div className="pv-small pv-brief-ex">لا تمارين في هذه المرحلة</div> });
+        if (ph.nextWhen.length) out.push({ key: `brief-ph-${ph.position}-next`, node: (
+          <div className="pv-brief-next" data-testid={`pv-brief-next-${ph.position}`}>
+            <b>{k === b.phases.length - 1 ? "➜ ينتهي البرنامج حين:" : `➜ انتقل إلى المرحلة ${b.phases[k + 1].position} حين:`}</b>
+            {ph.nextWhen.map((l, i) => <div key={i}>• {l}</div>)}
+          </div>
+        ) });
+      });
+      if (b.home) out.push({ key: "brief-home", node: <div className="pv-brief" data-testid="pv-brief-home"><b>🏠 في البيت:</b> {b.home}</div> });
+      out.push({ key: "brief-end", node: <div className="pv-brief-end">— الخطّةُ كاملةً بالتفصيل —</div> });
+    }
     out.push({ key: "dx", node: (
       <div className="pv-sec" data-testid="pv-dx">
         <div className="pv-h">1. التشخيص</div>
@@ -339,6 +376,15 @@ const PV_CSS = `
 .pv-block { display:block; }
 .pv-sign { display:flex; flex-direction:column; gap:5mm; padding-top:4mm; font-size:12px; }
 .pv-grow { flex:1; }
+.pv-brief { border:2px solid var(--pv-accent); border-radius:8px; padding:2mm 3mm; display:flex; flex-direction:column; gap:1.2mm; font-size:12px; overflow-wrap:anywhere; }
+.pv-brief-phead { border-top:2px solid var(--pv-accent); padding-top:1.5mm; }
+.pv-brief-t { font-weight:800; font-size:14px; color:var(--pv-accent); }
+.pv-brief-no { color:#991b1b; }
+.pv-brief-stop { color:#7c2d12; }
+.pv-brief-pt { font-weight:800; color:#0f172a; }
+.pv-brief-ex { padding-inline-start:2mm; font-size:12px; overflow-wrap:anywhere; }
+.pv-brief-next { color:#065f46; font-weight:600; font-size:12px; border:1px dashed #059669; border-radius:6px; padding:1.5mm 2.5mm; }
+.pv-brief-end { text-align:center; color:#64748b; font-size:11px; font-weight:700; }
 .pv-foot { display:flex; justify-content:space-between; gap:3mm; font-size:10px; color:#64748b; border-top:1px solid #cbd5e1; padding-top:1.5mm; }
 @media print {
   html, body, .pv-root { background:#fff !important; }

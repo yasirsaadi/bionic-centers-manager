@@ -2,6 +2,7 @@
 // وكلُّ جهازٍ بسببه واستعمالِ البروتوكول له، وما تُرك من أجهزة البروتوكول، والجولاتُ والزمنُ بمراحله. على الشاشة وحدها فوق صفحات الطباعة.
 // ونصُّ النموذج الإنكليزيّ (سببُ الجرعة والجهاز) في سطرٍ مستقلّ باتّجاهه، لا داخل جملةٍ عربية.
 
+import { durationText } from "@/lib/duration_minutes";
 import { TIMING_ROLES, TIMING_ROLE_AR, TIMING_STEPS, TIMING_STEP_AR, type TimingSummary } from "@shared/physio_agent_timing";
 
 export const EVAL_MARK = "تجربة — لا تُنفّذ";
@@ -28,7 +29,7 @@ export interface EvalMeta {
   savedAr: string[];
 }
 
-const sec = (ms: number | null) => (ms == null ? "—" : (ms / 1000).toFixed(ms < 10_000 ? 1 : 0));
+const sec = (ms: number | null) => durationText(ms);
 const n = (v: number | null | undefined) => (v == null ? "—" : String(v));
 const H = ({ children }: { children: React.ReactNode }) => <div className="text-sm font-bold text-slate-900">{children}</div>;
 const En = ({ text, testId }: { text: string | null | undefined; testId?: string }) =>
@@ -53,12 +54,12 @@ export function EvalDetails({ meta: m }: { meta: EvalMeta }) {
       <section className="space-y-1" data-testid="eval-timing">
         <H>الزمن</H>
         <div className="flex flex-wrap gap-x-4 gap-y-0.5">
-          <span>الكلّيّ: <b dir="ltr">{sec(m.timing.totalMs)}</b> ث</span>
-          <span>انتظارُ الطابور: <b dir="ltr">{sec(m.timing.queueMs)}</b> ث</span>
-          <span>التشغيل: <b dir="ltr">{sec(m.timing.processingMs)}</b> ث</span>
+          <span>الكلّيّ: <b>{sec(m.timing.totalMs)}</b></span>
+          <span>انتظارُ الطابور: <b>{sec(m.timing.queueMs)}</b></span>
+          <span>التشغيل: <b>{sec(m.timing.processingMs)}</b></span>
           {m.costUsd != null && <span>الكلفة: <b dir="ltr">${m.costUsd.toFixed(2)}</b></span>}
         </div>
-        <ul className="m-0 ps-4 space-y-0.5">{m.timing.segments.map((s, i) => <li key={i}>{s.stageAr}: <b dir="ltr">{sec(s.ms)}</b> ث</li>)}</ul>
+        <ul className="m-0 ps-4 space-y-0.5">{m.timing.segments.map((s, i) => <li key={i}>{s.stageAr}: <b>{sec(s.ms)}</b></li>)}</ul>
         {m.timing.breakdown && (
           //  §4.ib — نداءاتُ النموذج لكلّ دور وأوّلُ رمزٍ فيها، ثمّ خطواتُ الخادم — أرقامٌ محفوظة وحدها.
           <div className="space-y-0.5" data-testid="eval-timing-breakdown">
@@ -66,10 +67,10 @@ export function EvalDetails({ meta: m }: { meta: EvalMeta }) {
             <ul className="m-0 ps-4 space-y-0.5">
               {TIMING_ROLES.filter((r) => m.timing.breakdown!.model[r].calls > 0).map((r) => {
                 const x = m.timing.breakdown!.model[r];
-                return <li key={r} data-testid={`eval-timing-model-${r}`}>{TIMING_ROLE_AR[r]}: <b dir="ltr">{sec(x.ms)}</b> ث في {x.calls} نداء — أوّلُ رمز <b dir="ltr">{sec(x.ttftMs)}</b> ث{x.retries ? ` — إعادات ${x.retries}` : ""}</li>;
+                return <li key={r} data-testid={`eval-timing-model-${r}`}>{TIMING_ROLE_AR[r]}: <b>{sec(x.ms)}</b> في {x.calls} نداء — أوّلُ رمز <b>{sec(x.ttftMs)}</b>{x.retries ? ` — إعادات ${x.retries}` : ""}</li>;
               })}
               {TIMING_STEPS.filter((s) => m.timing.breakdown!.steps[s].n > 0).map((s) => (
-                <li key={s} data-testid={`eval-timing-step-${s}`}>{TIMING_STEP_AR[s]}: <b dir="ltr">{sec(m.timing.breakdown!.steps[s].ms)}</b> ث</li>
+                <li key={s} data-testid={`eval-timing-step-${s}`}>{TIMING_STEP_AR[s]}: <b>{sec(m.timing.breakdown!.steps[s].ms)}</b></li>
               ))}
             </ul>
           </div>

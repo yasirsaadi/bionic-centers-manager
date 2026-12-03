@@ -15,6 +15,8 @@ export interface SuggestInfo {
   enabled: boolean; exam: { date: string; diagnosis: string | null } | null;
   /** التقييمُ الأوّليّ في تلك المعاينة (§4.da المرحلة ٤) — يقرؤه المساعدُ كاملاً. */
   assessment?: { summary: string | null; planItems: string[]; painWorst: number | null } | null;
+  /** ملاحظةُ المالك ٢٠٢٦-١٢-٠٣: `false` ⟵ ليس له «اقترح» (الخادمُ يردّه) — سطرٌ بدل الزرّ. وغيابُه كما كان. */
+  direct?: boolean;
 }
 interface Choice { protocolId: number; reasonAr: string | null; reasonEn: string | null; titleAr?: string | null; titleEn?: string | null; status?: string | null }
 export interface Suggestion {
@@ -64,6 +66,9 @@ export function SuggestBox({ patientId, info, onCreated }: { patientId: number; 
 
   if (!info.enabled) {
     return <div className="rounded-md border border-dashed p-2 text-xs text-muted-foreground">«اقترح خطّة» يحتاج المساعدَ الذكيّ — غيرُ مفعّلٍ الآن.</div>;
+  }
+  if (info.direct === false && !sg) {
+    return <div className="rounded-md border border-dashed p-2 text-xs text-muted-foreground" data-testid="suggest-direct-only">«اقترح خطّة» يستعمل Bionic AI — للمسؤول ومَن فُعِّل له «استخدام Bionic AI بلا اعتماد».</div>;
   }
   if (!sg) {
     return (

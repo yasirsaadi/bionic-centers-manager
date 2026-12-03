@@ -71,6 +71,16 @@ const intIn = (v: unknown, lo: number, hi: number): number | null | "bad" => {
 };
 
 /** يطبّع جسمَ الخطّة — أو يُرجع رسالةَ الخطأ. */
+export const PHYSIO_CASE_CLOSED_TEXT = "قسمُ العلاج الطبيعي مغلق — يُفتح من الاستعلامات (طلب معاينة جديدة أو إضافة خدمة جديدة)";
+/** حالُ قسم العلاج الطبيعي: «active» إن كان قسمٌ نشط، و«closed» إن وُجدت أقسامٌ كلُّها مغلقة، و`null` بلا قسم. */
+export async function physioCaseStatusOf(patientId: number): Promise<"active" | "closed" | null> {
+  const r = (await db.execute(sql`SELECT bool_or(COALESCE(status, 'active') = 'active') AS any_active, count(*)::int AS n
+    FROM patient_cases WHERE patient_id = ${patientId} AND case_type = 'physiotherapy'`)) as any;
+  const row = (r.rows ?? r)[0];
+  if (!row || Number(row.n) === 0) return null;
+  return row.any_active ? "active" : "closed";
+}
+
 export function parsePlanBody(b: any): store.PlanInput | string {
   const titleAr = text(b?.titleAr, 300);
   if (!titleAr) return "اكتب عنوانَ الخطّة";
@@ -229,15 +239,17 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       let suggestInfo: {
         enabled: boolean; exam: { date: string; diagnosis: string | null } | null;
         assessment: { summary: string | null; planItems: string[]; painWorst: number | null } | null;
+        /** ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالتَها): «اقترح» يُردّ ٤٠٣ لغير المباشر — فلا يُعرض له زرٌّ يفشل دائماً. */ direct: boolean;
       } | null = null;
       if (canSuggestPlans(s)) {
         const ctx = await suggest.patientContext(patientId);
         suggestInfo = {
           enabled: suggest.suggestEnabled(), exam: ctx.exam ? { date: ctx.exam.date, diagnosis: ctx.exam.diagnosis ?? ctx.exam.chiefComplaint } : null,
-          assessment: ctx.assessmentView,
+          assessment: ctx.assessmentView, direct: aiDirect(s),
         };
       }
-      res.json({ plans: rows, canWrite: canWritePlans(s), canApprove: canApprovePlans(s), canDelete: canDeletePlans(s), suggest: suggestInfo });
+      res.json({ plans: rows, canWrite: canWritePlans(s), canApprove: canApprovePlans(s), canDelete: canDeletePlans(s), suggest: suggestInfo,
+        physioCaseStatus: await physioCaseStatusOf(patientId) });
     } catch (e) { fail(res, e); }
   });
 
@@ -255,6 +267,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       //  **فرعُ الخطّة فرعُ العمل** — الفرعُ النشط إن كان يصل الملفّ، وإلّا فرعُ التسجيل.
       const active = Number(s.branchId) || null;
       const branchId = active && await scopeReachesPatient([active], patient as any) ? active : Number(patient.branchId);
+      //  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣: قسمُ العلاج الطبيعي المغلق لا تُكتب له خطّةٌ جديدة — يُفتح من الاستعلامات أوّلاً.
+      if ((await physioCaseStatusOf(patientId)) === "closed") return res.status(409).json({ code: "physio_case_closed", error: PHYSIO_CASE_CLOSED_TEXT });
       const row = await store.createPlan({ patientId, branchId, protocolId, titleAr: text(req.body?.titleAr, 300), actor: actor(s) });
       await audit(req, s, { entityId: row.id, action: "create", branchId, newValues: row });
       res.json(row);

@@ -1874,6 +1874,20 @@ export async function getDecidedExams(
         ${openExamined}
         OR (${noOpenEpisode} AND NOT ${episodeAware} AND NOT ${lastFollowupDeclined(null)})
       )
+      --  ══ **والعلاجُ الطبيعيّ: لا «تم تحديد» بعد الشراء ولا لقسمٍ مغلق** ══
+      --  ملاحظةُ المالك 2026-12-03 (أزرارٌ لا تناسب حالةَ المريض): الشارةُ تقول
+      --  «يمكن إسناد الخبير والقبض» — فمريضٌ اشترى جلساتِه بعد المعاينة، أو أُغلق
+      --  قسمُه، لا يُدعى إلى القبض ثانيةً. والشراءُ بقاعدة أهليّة البوابة نفسِها
+      --  (جلساتٌ مدفوعة لا هدية — patient_portal/eligibility.ts) بعد توقيع المعاينة.
+      --  والأجهزةُ والموروثُ كما كانا حرفاً.
+      AND NOT (me.case_type = 'physiotherapy' AND (
+        (pc.id IS NOT NULL AND pc.status <> 'active')
+        OR EXISTS (SELECT 1 FROM payments pay
+                    WHERE pay.patient_id = me.patient_id
+                      AND COALESCE(pay.session_count, 0) > 0
+                      AND COALESCE(pay.is_free_sessions, false) = false
+                      AND pay.amount > 0
+                      AND pay.date >= me.signed_at)))
   `);
 
   return (rows.rows ?? []).map((r) => ({

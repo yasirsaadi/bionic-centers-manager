@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
-import type { DoseCheck, ExecSheet, PlanView, SummaryPoint } from "@shared/physio_plan_view";
+import type { DoseCheck, ExecSheet, PlanView, SummaryPoint, TherapistBrief } from "@shared/physio_plan_view";
 
 export const DRAFT_MARK = "مسودة — لا تُنفّذ";
 export const planPrintHref = (p: { planId?: number | null; draftId?: number | null }) =>
@@ -12,6 +12,7 @@ export const planPrintHref = (p: { planId?: number | null; draftId?: number | nu
 export interface PlanViewResponse {
   view: PlanView; summary: SummaryPoint[] | null; doseChecks: DoseCheck[] | null;
   /** §4.ia — ورقةُ التنفيذ المختصرة من الجدول الفعليّ. */ exec?: ExecSheet;
+  /** ملخّصُ المعالج المبتدئ (ملاحظةُ سليم ٢٠٢٦-١٢-٠٣). */ brief?: TherapistBrief;
   findings: { target: string; kind: string; itemLabelAr: string }[];
   patient: { id: number; name: string | null; code: string | null }; branchName: string | null;
   exam: { diagnosis: string | null; chiefComplaint: string | null; signedAt: string | null; doctorName: string | null } | null;
@@ -64,7 +65,7 @@ export function PlanViewPanel({ planId, draftId, refreshKey, testId = "plan-view
       <a href={planPrintHref({ planId, draftId })} target="_blank" rel="noopener noreferrer"
         className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
         data-testid={`${testId}-print`}>
-        <FileText className="w-3.5 h-3.5" /> الخطّةُ كاملةً بالمراحل — معاينةٌ وطباعة{data.view.draft ? ` («${DRAFT_MARK}»)` : ""}
+        <FileText className="w-3.5 h-3.5" /> الخطّةُ كاملةً بالمراحل — وأوّلُها ملخّصٌ للمعالج — معاينةٌ وطباعة{data.view.draft ? ` («${DRAFT_MARK}»)` : ""}
       </a>
     </div>
   );

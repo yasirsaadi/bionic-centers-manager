@@ -151,6 +151,16 @@ async function main() {
     same("أ.٣ الطبيبُ لا يكتب", (await call("POST", `/api/patients/${pt}/physio-plans`, S.doc, { protocolId: P })).status, 403);
     same("أ.٤ وبلا بروتوكولٍ ولا عنوان ⟵ ٤٠٠", (await call("POST", `/api/patients/${pt}/physio-plans`, S.spec, {})).status, 400);
 
+    //  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالتَها): قسمُ العلاج الطبيعي المغلق ⟵ لا «خطة جديدة» (٤٠٩ بسببه) والقائمةُ تقول «closed»؛
+    //  وإعادةُ فتحه تعيدها. و«اقترح» يحمل `direct` (الأخصائيُّ بلا «استخدام Bionic AI بلا اعتماد» ⟵ false).
+    await q(`UPDATE patient_cases SET status = 'closed' WHERE patient_id = $1 AND case_type = 'physiotherapy'`, [pt]);
+    const closedCreate = await call("POST", `/api/patients/${pt}/physio-plans`, S.spec, { protocolId: P });
+    const closedList = (await call("GET", `/api/patients/${pt}/physio-plans`, S.spec)).json;
+    await q(`UPDATE patient_cases SET status = 'active' WHERE patient_id = $1 AND case_type = 'physiotherapy'`, [pt]);
+    const openList = (await call("GET", `/api/patients/${pt}/physio-plans`, S.spec)).json;
+    same("أ.٥ **قسمٌ مغلق ⟵ لا خطّةَ جديدة** (٤٠٩ `physio_case_closed`) والقائمةُ «closed»، والمفتوحُ «active»، و«اقترح» بلا الإذن المباشر `direct: false`",
+      [closedCreate.status, closedCreate.json?.code, closedList?.physioCaseStatus, openList?.physioCaseStatus, openList?.suggest ? openList.suggest.direct : "no-suggest"],
+      [409, "physio_case_closed", "closed", "active", openList?.suggest ? false : "no-suggest"]);
     console.log("\n── ب. من البروتوكول ──");
     const c = await call("POST", `/api/patients/${pt}/physio-plans`, S.spec, { protocolId: P });
     same("ب.١ الأخصائيُّ يكتب", c.status, 200);
