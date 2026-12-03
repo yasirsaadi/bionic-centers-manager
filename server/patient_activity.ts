@@ -74,45 +74,45 @@ export function patientActiveOnDate(date: string): SQL {
  * كلٌّ بين يومَي بغداد `from` و`to` شاملَين. واليومُ الواحد فترةٌ طرفاها واحد — فالشرطان شرطٌ واحد لا نسختان.
  */
 export function patientActiveBetween(from: string, to: string): SQL {
-  const P = "patients.id";
-  return sql`(
-    -- ① سُجِّل اليوم — ولو لم تُفتح له زيارةٌ بعد.
-    ${bgdNaive("patients.created_at")} BETWEEN ${from}::date AND ${to}::date
+  //  ══ **مداً على العمود لا دالّةً عليه** (فحصُ البطء — §4.ih) ══
+  //  كان كلُّ مصدرٍ يُحوِّل العمودَ إلى يوم بغداد (`bgdNaive(col) BETWEEN …`) فلا يخدمه فهرس، وكان الشرطُ `OR` من ستّة
+  //  `EXISTS` مرتبطة — يمرّ على كلّ مريضٍ في القاعدة ويسأل ستَّ مرّات. والآن: مجموعةُ مرضى الفترة من مصادرها الستّة بمدىً
+  //  يخدمه فهرسُ كلّ مصدر (ترحيل ٢٢٩)، والمريضُ فيها أو لا. **والمعنى نفسُه حرفاً**: يومُ بغداد [من، إلى] شاملاً =
+  //  العمودُ في [بدايةِ «من» ، بدايةِ ما بعد «إلى») — `test:patient-activity` يقارن الصيغتين على حدود منتصف الليل.
+  const R = (col: string, tz: boolean) => rangeSql(col, from, to, tz);
+  return sql`(${sql.raw("patients.id")} IN (
+    -- ① سُجِّل في الفترة — ولو لم تُفتح له زيارةٌ بعد.
+    SELECT pr.id FROM patients pr WHERE ${R("pr.created_at", false)}
     -- ② زيارةٌ غيرُ محذوفة (الحذفُ الناعم يُحترَم كما في كل قراءة).
-    OR EXISTS (
-      SELECT 1 FROM visits v
-       WHERE v.patient_id = ${sql.raw(P)}
-         AND v.deleted_at IS NULL
-         AND ${bgdNaive("v.visit_date")} BETWEEN ${from}::date AND ${to}::date
-    )
+    UNION ALL SELECT v.patient_id FROM visits v WHERE v.deleted_at IS NULL AND ${R("v.visit_date", false)}
     -- ③ دفعةٌ على حسابه.
-    OR EXISTS (
-      SELECT 1 FROM payments pm
-       WHERE pm.patient_id = ${sql.raw(P)}
-         AND ${bgdNaive("pm.date")} BETWEEN ${from}::date AND ${to}::date
-    )
-    -- ④ معاينةٌ وقّعها الطبيب — **الفعّالة وحدها**.
-    --    معاينةٌ أُلغيت (ترحيل 061) لا تُثبت حضوراً: أشيعُ سببٍ للإلغاء
-    --    «أُدخلت للمريض الخطأ» — وذلك المريضُ لم يأتِ أصلاً.
-    OR EXISTS (
-      SELECT 1 FROM medical_exams me
-       WHERE me.patient_id = ${sql.raw(P)}
-         AND ${bgdTz("me.signed_at")} BETWEEN ${from}::date AND ${to}::date
-         AND ${activeExamSql("me")}
-    )
+    UNION ALL SELECT pm.patient_id FROM payments pm WHERE ${R("pm.date", false)}
+    -- ④ معاينةٌ وقّعها الطبيب — **الفعّالة وحدها** (الملغاةُ «للمريض الخطأ» لا تُثبت حضوراً — ترحيل 061).
+    UNION ALL SELECT me.patient_id FROM medical_exams me WHERE ${R("me.signed_at", true)} AND ${activeExamSql("me")}
     -- ⑤ طلبُ جهازٍ أو جزءٍ جديد.
-    OR EXISTS (
-      SELECT 1 FROM patient_device_episodes de
-       WHERE de.patient_id = ${sql.raw(P)}
-         AND ${bgdTz("de.created_at")} BETWEEN ${from}::date AND ${to}::date
-    )
-    -- ⑥ أمرُ تصنيعٍ فُتح — بناءً كان (اشترى فبدأ تصنيعُه) أو صيانة.
-    OR EXISTS (
-      SELECT 1 FROM prosthetic_work_orders wo
-       WHERE wo.patient_id = ${sql.raw(P)}
-         AND ${bgdTz("wo.created_at")} BETWEEN ${from}::date AND ${to}::date
-    )
-  )`;
+    UNION ALL SELECT de.patient_id FROM patient_device_episodes de WHERE ${R("de.created_at", true)}
+    -- ⑥ أمرُ تصنيعٍ فُتح — بناءً كان أو صيانة.
+    UNION ALL SELECT wo.patient_id FROM prosthetic_work_orders wo WHERE ${R("wo.created_at", true)}
+  ))`;
+}
+
+/**
+ * **يومُ بغداد مدىً على العمود** (§4.ih): `col` بين بداية يوم `from` وبداية اليوم التالي لـ`to` بتوقيت بغداد —
+ * فيخدمه فهرسُ العمود. والعمودُ الساذج (`tz = false`) مكتوبٌ بـUTC، فالحدّان يُحوَّلان إلى UTC ساذجاً.
+ * يساوي `bgdNaive(col) BETWEEN from AND to` (أو `bgdTz`) حرفاً.
+ */
+export function rangeSql(col: string, from: string, to: string, tz: boolean): SQL {
+  return rangeBetweenSql(col, sql`${from}::date`, sql`${to}::date`, tz);
+}
+
+/** كـ`rangeSql` بيومين تعبيرَين في SQL (مثلُ `COALESCE(${'$'}{target}::date, اليوم)`). */
+export function rangeBetweenSql(col: string, fromDay: SQL, toDay: SQL, tz: boolean): SQL {
+  const lo = sql`(${fromDay})::timestamp AT TIME ZONE 'Asia/Baghdad'`;
+  const hi = sql`((${toDay}) + 1)::timestamp AT TIME ZONE 'Asia/Baghdad'`;
+  const c = sql.raw(col);
+  return tz
+    ? sql`(${c} >= (${lo}) AND ${c} < (${hi}))`
+    : sql`(${c} >= ((${lo}) AT TIME ZONE 'UTC') AND ${c} < ((${hi}) AT TIME ZONE 'UTC'))`;
 }
 
 /**
@@ -190,42 +190,17 @@ export function patientActiveOnDateForService(date: string, service: PatientServ
 
 /** **نشاطُ الفترة من هذا القسم وحده** — كـ`patientActiveOnDateForService` بين يومَي بغداد شاملَين. */
 export function patientActiveBetweenForService(from: string, to: string, service: PatientService): SQL {
-  const P = "patients.id";
-  const caseOf = (col: string) =>
-    sql.raw(`${col} IN (SELECT pc.id FROM patient_cases pc WHERE pc.patient_id = ${P} AND pc.case_type = `);
-  const within = (expr: SQL) => sql`${expr} BETWEEN ${from}::date AND ${to}::date`;
+  //  مدىً على العمود كـ`patientActiveBetween` (§4.ih)، وكلُّ مصدرٍ مقيَّدٌ بقسمه كما كان.
+  const R = (col: string, tz: boolean) => rangeSql(col, from, to, tz);
+  const caseIs = (col: string) => sql`${sql.raw(col)} IN (SELECT pc.id FROM patient_cases pc WHERE pc.case_type = ${service})`;
   return sql`(
-    (${within(bgdNaive("patients.created_at"))} AND ${patientHasService(service)})
-    OR EXISTS (
-      SELECT 1 FROM visits v
-       WHERE v.patient_id = ${sql.raw(P)} AND v.deleted_at IS NULL
-         AND ${within(bgdNaive("v.visit_date"))}
-         AND ${caseOf("v.case_id")}${service})
-    )
-    OR EXISTS (
-      SELECT 1 FROM payments pm
-       WHERE pm.patient_id = ${sql.raw(P)}
-         AND ${within(bgdNaive("pm.date"))}
-         AND ${caseOf("pm.case_id")}${service})
-    )
-    OR EXISTS (
-      SELECT 1 FROM medical_exams me
-       WHERE me.patient_id = ${sql.raw(P)}
-         AND ${within(bgdTz("me.signed_at"))}
-         AND me.case_type = ${service}
-         AND ${activeExamSql("me")}
-    )
-    OR EXISTS (
-      SELECT 1 FROM patient_device_episodes de
-       WHERE de.patient_id = ${sql.raw(P)}
-         AND ${within(bgdTz("de.created_at"))}
-         AND ${caseOf("de.case_id")}${service})
-    )
-    OR EXISTS (
-      SELECT 1 FROM prosthetic_work_orders wo
-       WHERE wo.patient_id = ${sql.raw(P)}
-         AND ${within(bgdTz("wo.created_at"))}
-         AND wo.service_type = ${service}
+    (${R("patients.created_at", false)} AND ${patientHasService(service)})
+    OR ${sql.raw("patients.id")} IN (
+      SELECT v.patient_id FROM visits v WHERE v.deleted_at IS NULL AND ${R("v.visit_date", false)} AND ${caseIs("v.case_id")}
+      UNION ALL SELECT pm.patient_id FROM payments pm WHERE ${R("pm.date", false)} AND ${caseIs("pm.case_id")}
+      UNION ALL SELECT me.patient_id FROM medical_exams me WHERE ${R("me.signed_at", true)} AND me.case_type = ${service} AND ${activeExamSql("me")}
+      UNION ALL SELECT de.patient_id FROM patient_device_episodes de WHERE ${R("de.created_at", true)} AND ${caseIs("de.case_id")}
+      UNION ALL SELECT wo.patient_id FROM prosthetic_work_orders wo WHERE ${R("wo.created_at", true)} AND wo.service_type = ${service}
     )
   )`;
 }

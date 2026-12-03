@@ -233,6 +233,29 @@ async function main() {
       "١٤. **ومريضُ فرعٍ آخر لا يظهر لموظّفٍ مثبَّتٍ بفرعه**");
     check((await activeOn(DAY)).includes(pB2),
       "   (وهو نشطٌ فعلاً — الفرقُ شرطُ الفرع لا شرطُ النشاط)");
+
+    //  ══ §4.ih — المدى على العمود يساوي تحويلَ العمود إلى يوم بغداد حرفاً، على حدود منتصف الليل ══
+    console.log("\n── المدى = يومُ بغداد (حدودُ منتصف الليل) ──");
+    const naive = ["2026-05-13 20:59:59.999", "2026-05-13 21:00:00", "2026-05-14 12:00", "2026-05-14 20:59:59.999", "2026-05-14 21:00:00",
+      "2026-05-15 20:59:59", "2026-05-15 21:00:00"];
+    for (const [from, to] of [[DAY, DAY], [DAY, "2026-05-15"]] as const) {
+      const got = await q<{ ts: string; old: boolean; neu: boolean }>(
+        `SELECT ts::text, ((ts AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Baghdad')::date BETWEEN $1::date AND $2::date AS old,
+                (ts >= (($1::date)::timestamp AT TIME ZONE 'Asia/Baghdad') AT TIME ZONE 'UTC'
+                 AND ts < (((($2::date + 1))::timestamp AT TIME ZONE 'Asia/Baghdad') AT TIME ZONE 'UTC')) AS neu
+           FROM unnest($3::timestamp[]) ts`, [from, to, naive]);
+      same(`١٥. العمودُ الساذج [${from} … ${to}]: المدى = التحويل في كلّ حدّ`, got.filter((r) => r.old !== r.neu).map((r) => r.ts), []);
+      const gotTz = await q<{ ts: string; old: boolean; neu: boolean }>(
+        `SELECT ts::text, (ts AT TIME ZONE 'Asia/Baghdad')::date BETWEEN $1::date AND $2::date AS old,
+                (ts >= (($1::date)::timestamp AT TIME ZONE 'Asia/Baghdad') AND ts < (((($2::date + 1))::timestamp AT TIME ZONE 'Asia/Baghdad'))) AS neu
+           FROM unnest($3::timestamptz[]) ts`, [from, to, naive.map((x) => x + "+00")]);
+      same(`   وذو المنطقة كذلك`, gotTz.filter((r) => r.old !== r.neu).map((r) => r.ts), []);
+      check(got.some((r) => r.neu) && got.some((r) => !r.neu), "   (والعيّنةُ فيها داخلٌ وخارج)");
+    }
+    //  والشرطُ يحمل المدى لا الدالّة — فيخدمه الفهرس.
+    const text = db.select({ id: patients.id }).from(patients).where(patientActiveOnDate(DAY)).toSQL().sql;
+    check(!/AT TIME ZONE 'UTC'\) AT TIME ZONE 'Asia\/Baghdad'\)::date/.test(text) && /visit_date >=/.test(text),
+      "١٦. **الشرطُ مدىً على الأعمدة لا تحويلٌ لها** (فيخدمه فهرسُ كلّ مصدر — ترحيل ٢٢٩)", text.slice(0, 300));
   } finally {
     await cleanup();
     await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [[EXPERT, DOC]]);
