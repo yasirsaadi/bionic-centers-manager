@@ -319,7 +319,12 @@ async function main() {
     await q(`UPDATE prosthetic_work_orders SET status='cancelled' WHERE id=$1`, [wo2]);
     same("ط٦. أُلغي أمرُها ⟵ جهازُها ٤٠١، وتخرج من عائلة أحمد", [(await http("GET", "/api/portal/me", { cookie: ckZ })).status,
       (await http("GET", "/api/portal/me", { cookie: ck1b })).body?.family?.map((f: any) => f.id)], [401, [p1]]);
+    same("ط٦ب. وجهازُها خرج فعلاً (لا «نشطاً» لا يُستعمل) واشتراكُ إشعاراته معه", 
+      (await q(`SELECT count(*) FILTER (WHERE revoked_at IS NULL)::int active, count(*) FILTER (WHERE revoke_reason='ineligible')::int gone FROM patient_portal_devices WHERE patient_id=$1`, [p2]))[0],
+      { active: 0, gone: 1 });
     await q(`UPDATE prosthetic_work_orders SET status='active' WHERE id=$1`, [wo2]);
+    same("ط٦ج. فإن عادت مؤهَّلةً فلا جهازَ نشطاً يحجب تنبيهَ «نزّل التطبيق»",
+      (await q(`SELECT count(*)::int n FROM patient_portal_devices WHERE patient_id=$1 AND revoked_at IS NULL AND expires_at > now()`, [p2]))[0].n, 0);
     //  مريضٌ في السلّة.
     const p5 = await patient("حسن كريم", "07711112222", 1);
     await q(`INSERT INTO payments (patient_id, branch_id, amount, payment_treatment_type, session_count, date) VALUES ($1,1,100000,'تمارين',4,'2029-12-01 10:00')`, [p5]);
