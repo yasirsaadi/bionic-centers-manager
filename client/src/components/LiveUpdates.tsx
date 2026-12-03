@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useBranchSession } from "@/components/BranchGate";
 import { LIVE_UPDATE_EVENT, isOpusStateKey, startLiveUpdates } from "@/lib/live_updates";
 import { GREETING_QUERY_ROOT, refreshesOnBroadcast } from "@shared/staff_greeting";
+import { keyRefreshesForTopics } from "@shared/live_topics";
 
 
 /**
@@ -29,7 +30,8 @@ export function LiveUpdates() {
       setInterval: (fn, ms) => window.setInterval(fn, ms),
       clearInterval: (t) => window.clearInterval(t),
       //  كلُّ ما يُعرض إلّا التحيّة (§4.gw): جلبُها يعدّ إنجازَ الأمس، فلا يُعاد مع كتابة كلّ زميل — إلّا وهي في خطأ.
-      refresh: () => { void queryClient.invalidateQueries({ predicate: (q) => refreshesOnBroadcast(q.queryKey, q.state.status) }); },
+      //  **وما تحت مواضيع الإشارة وحده** (§4.ij) — وما لا موضوعَ له والشاراتُ مع كلّ إشارة.
+      refresh: (topics) => { void queryClient.invalidateQueries({ predicate: (q) => refreshesOnBroadcast(q.queryKey, q.state.status) && keyRefreshesForTopics(q.queryKey, topics) }); },
       onGreeting: () => { void queryClient.invalidateQueries({ queryKey: [GREETING_QUERY_ROOT] }); },
       onSidebarOrder: () => { void queryClient.invalidateQueries({ queryKey: ["/api/sidebar-order"] }); },
       onInbox: () => { void queryClient.invalidateQueries({ queryKey: ["/api/inbox"] }); },

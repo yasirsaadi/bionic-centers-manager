@@ -13,10 +13,17 @@
 //
 // **وحدودُه المعروفة**: الإشارةُ في ذاكرة نسخةٍ واحدة من الخادم (وهذا حالُ الإنتاج اليوم)؛ ونسختان تحتاجان قناةً مشتركة. وما يكتبه مؤقّتٌ
 // في الخادم (لا طلبٌ من متصفّح) لا يُرسل إشارة — يصل الشاشةَ عند الكتابة التالية أو العودة إلى النافذة كما كان.
+//
+// **وبالموضوع والفرع** (§4.ij — ٢٠٢٦-١٢-٠٣): الإشارةُ تحمل مواضيعَ الكتابة (`shared/live_topics.ts`) فتُعيد الصفحةُ ما تحتها وحده، ولا تصل
+// إلّا الصفحاتِ التي تخصّها فروعُها (`./scope.ts`) — وكلُّ شكٍّ ⟵ «كلُّ شيءٍ للجميع» كما كان.
 import fs from "fs";
 import path from "path";
 import type { Express, NextFunction, Request, RequestHandler, Response } from "express";
 import { getSession } from "../sessions_module/permissions";
+import { LIVE_ALL, unionTopics, writeTopics } from "@shared/live_topics";
+import {
+  RESPONSE_PATIENT_ID, captureBefore, liveClientScope, needsPreCapture, reaches, resolveWriteTarget, type LiveTarget, type PreCapture,
+} from "./scope";
 
 export const LIVE_HEARTBEAT_MS = 25_000;
 export const LIVE_BATCH_MS = 1_000;
@@ -68,26 +75,75 @@ export function isBroadcastWrite(method: string, rawPath: string): boolean {
   return !BROADCAST_EXEMPT.some((re) => re.test(p));
 }
 
-interface LiveClient { res: Response; origin: string | null; userId: number | null }
+/**
+ * **صفحةٌ مفتوحة** — ومعها نطاقُها (§4.ij): `scope` فروعُ حسابها (`null` تستلم كلَّ شيء: المسؤولُ والمشرفُ العامّ وبلا فرع)، يُقرأ عند فتح الاتصال
+ * — وتبديلُ الفرع يُعيد تحميلَ الصفحة فيُفتح اتصالٌ جديد، وتعديلُ الحساب يوسّعه إلى `null` حتى يعود (`widenLiveScopeForUser`).
+ */
+interface LiveClient { res: Response; origin: string | null; userId: number | null; scope: number[] | null }
 const clients = new Set<LiveClient>();
-let pendingOrigins: Set<string> | null = null;
-let batchTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** يُجمِّع الإشاراتِ ضمن النافذة ثمّ يرسلها مرّةً واحدة لكلّ صفحةٍ مفتوحة، ومعها مَن كتب (لتتجاهل صفحتُه صداها). */
-export function notifyChange(origin: string | null): void {
-  if (!pendingOrigins) pendingOrigins = new Set();
-  pendingOrigins.add(origin ?? "");
+/** كتابةٌ معلَّقة في الدفعة: مَن كتب، وأيُّ مواضيع، ولمن (`branchIds: null` ⟵ الجميع، و`userIds` حساباتٌ بعينها أينما كانت). */
+export interface PendingWrite { origin: string; topics: string[]; target: LiveTarget }
+let pending: PendingWrite[] = [];
+let batchTimer: ReturnType<typeof setTimeout> | null = null;
+/** سقفُ الدفعة: ما زاد يُطوى في كتابةٍ واحدة «كلُّ شيءٍ للجميع» — لا ذاكرةَ تكبر بلا حدّ. */
+const LIVE_PENDING_MAX = 500;
+
+export interface NotifyOptions {
+  /** المواضيع — بلا ⟵ `"*"`. */
+  topics?: readonly string[];
+  /** الفروع — بلا أو `null` ⟵ الجميع. */
+  branchIds?: readonly number[] | null;
+  /** حساباتٌ تصلها أينما كان فرعُها. */
+  userIds?: readonly number[];
+}
+
+/**
+ * يُجمِّع الإشاراتِ ضمن النافذة ثمّ يرسلها مرّةً واحدة لكلّ صفحةٍ **تخصّها**، ومعها مَن كتب (لتتجاهل صفحتُه صداها) والمواضيع.
+ * وما يكتبه الخادمُ نفسُه (`notifyChange(null, …)`) للجميع — بمواضيعه إن قالها، وإلّا `"*"`.
+ */
+export function notifyChange(origin: string | null, opts: NotifyOptions = {}): void {
+  const topics = unionTopics(opts.topics ? Array.from(opts.topics) : undefined);
+  const branchIds = opts.branchIds == null ? null : Array.from(opts.branchIds);
+  const w: PendingWrite = { origin: origin ?? "", topics, target: { branchIds, userIds: Array.from(opts.userIds ?? []) } };
+  if (pending.length >= LIVE_PENDING_MAX) {
+    const origins = new Set(pending.map((x) => x.origin).concat(w.origin));
+    pending = Array.from(origins).map((o) => ({ origin: o, topics: [LIVE_ALL], target: { branchIds: null, userIds: [] } }));
+  } else {
+    pending.push(w);
+  }
   if (batchTimer) return;
   batchTimer = setTimeout(flushChanges, LIVE_BATCH_MS);
 }
 
+/**
+ * **إطارُ صفحةٍ واحدة** من الدفعة — كتاباتُها التي تخصّها وحدها: مواضيعُها اتّحاداً، ومَن كتبها. ولا كتابةَ تخصّها ⟵ لا إطار.
+ * (ولا تُرسَل أرقامُ الفروع: ما يُرسَل لا يكشف فرعاً لغير أهله.)
+ */
+export function frameFor(client: { scope: number[] | null; userId: number | null }, writes: readonly PendingWrite[]): { origins: string[]; topics: string[] } | null {
+  const mine = writes.filter((w) => reaches(client.scope, client.userId, w.target));
+  if (!mine.length) return null;
+  return { origins: Array.from(new Set(mine.map((w) => w.origin))), topics: unionTopics(...mine.map((w) => w.topics)) };
+}
+
 function flushChanges() {
   batchTimer = null;
-  const origins = Array.from(pendingOrigins ?? []);
-  pendingOrigins = null;
-  if (!origins.length) return;
-  const frame = `event: changed\ndata: ${JSON.stringify({ at: Date.now(), origins })}\n\n`;
-  for (const c of Array.from(clients)) write(c, frame);
+  const writes = pending;
+  pending = [];
+  if (!writes.length) return;
+  const at = Date.now();
+  for (const c of Array.from(clients)) {
+    const f = frameFor(c, writes);
+    if (f) write(c, `event: changed\ndata: ${JSON.stringify({ at, origins: f.origins, topics: f.topics })}\n\n`);
+  }
+}
+
+/** حسابٌ عُدّل (فروعُه أو دورُه أو صلاحياتُه): صفحاتُه المفتوحة تستلم كلَّ شيء حتى تُعيد الاتصال — التوسيعُ آمنٌ دائماً. */
+/** يوسّع نطاقَ كلّ صفحةٍ مفتوحة إلى «كلّ شيء» حتى تعيد الاتصال. */
+export function widenLiveScopeForAll(): void { for (const c of Array.from(clients)) c.scope = null; }
+
+export function widenLiveScopeForUser(userId: number): void {
+  for (const c of Array.from(clients)) if (c.userId === userId) c.scope = null;
 }
 
 /**
@@ -147,20 +203,43 @@ function fireWriteListeners() {
   }
 }
 
-/** وسيطُ الكتابة: يُركَّب قبل النقاط، ويُرسل الإشارةَ بعد أن ينتهي الردّ بنجاح. */
+/** وسيطُ الكتابة: يُركَّب قبل النقاط، ويُرسل الإشارةَ بعد أن ينتهي الردّ بنجاح — بمواضيعها ولمن تخصّه (§4.ij). */
 export const liveBroadcastMiddleware: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
   const p = req.originalUrl ?? req.url;
   const m = String(req.method ?? "").toUpperCase();
   if (writeListeners.length && (m === "POST" || m === "PUT" || m === "PATCH" || m === "DELETE") && String(p).startsWith("/api/")) {
     res.on("finish", () => { if (res.statusCode < 400) fireWriteListeners(); });
   }
-  if (isBroadcastWrite(req.method, p)) {
-    const origin = typeof req.get(LIVE_ORIGIN_HEADER) === "string" ? String(req.get(LIVE_ORIGIN_HEADER)).slice(0, 64) : null;
-    res.on("finish", () => {
-      if (res.statusCode < 400) notifyChange(origin);
-    });
+  if (!isBroadcastWrite(req.method, p)) return next();
+  const origin = typeof req.get(LIVE_ORIGIN_HEADER) === "string" ? String(req.get(LIVE_ORIGIN_HEADER)).slice(0, 64) : null;
+  const path0 = String(p).split("?")[0];
+  const ruleTopics = writeTopics(path0);
+  //  الإنشاء: رقمُ المريض الجديد من الردّ.
+  let responsePatientId: number | null = null;
+  if (RESPONSE_PATIENT_ID.some((re) => re.test(path0))) {
+    const json = res.json.bind(res);
+    res.json = ((b: any) => {
+      const id = Number(b?.id ?? b?.patient?.id);
+      if (Number.isInteger(id) && id > 0) responsePatientId = id;
+      return json(b);
+    }) as any;
   }
-  next();
+  let pre: PreCapture | null | undefined;
+  res.on("finish", () => {
+    if (res.statusCode >= 400) return;
+    //  حسابٌ عُدّل ⟵ صفحاتُه تستلم كلَّ شيء حتى تعود (فروعُه أو صلاحياتُه تغيّرت).
+    const um = /^\/api\/admin\/users\/(\d+)(\/|$)/.exec(path0);
+    if (um) widenLiveScopeForUser(Number(um[1]));
+    //  فتحُ فرعٍ مغلق أو تعديلُ الفروع يغيّر نطاقَ كلّ حسابٍ فيها — تُوسَّع الصفحاتُ المفتوحة كلُّها حتى تعيد الاتصال (من المراجعة المستقلّة).
+    if (/^\/api\/admin\/branches(\/|$|\?)/.test(path0) || /^\/api\/branches(\/|$|\?)/.test(path0)) widenLiveScopeForAll();
+    const locals = res.locals ?? {};
+    const topics = Array.isArray(locals.liveTopics) ? unionTopics(ruleTopics, locals.liveTopics) : ruleTopics;
+    void resolveWriteTarget({ path: path0, topics, session: getSession(req), body: req.body, pre, responsePatientId, locals })
+      .then((t) => notifyChange(origin, { topics, branchIds: t.branchIds, userIds: t.userIds }));
+  });
+  //  أثرُ المريض **قبل** الكتابة (لمن ليس مسؤولاً) — يُنتظر فلا تسبقه النقطة.
+  if (!needsPreCapture(ruleTopics, getSession(req))) return next();
+  captureBefore(path0, req.body).then((x) => { pre = x; next(); }, () => { pre = null; next(); });
 };
 
 /** `GET /api/live/stream` — اتصالُ الصفحة الدائم (لمن دخل وحده). */
@@ -173,9 +252,10 @@ export function registerLiveStream(app: Express, isAuthenticated: RequestHandler
     res.setHeader("Connection", "keep-alive");
     res.setHeader("X-Accel-Buffering", "no");
     (res as any).flushHeaders?.();
-    const uid = Number(getSession(req)?.userId);
+    const sess = getSession(req);
+    const uid = Number(sess?.userId);
     const client: LiveClient = { res, origin: typeof req.query.origin === "string" ? req.query.origin.slice(0, 64) : null,
-      userId: Number.isFinite(uid) && uid > 0 ? uid : null };
+      userId: Number.isFinite(uid) && uid > 0 ? uid : null, scope: liveClientScope(sess) };
     clients.add(client);
     write(client, `retry: 3000\nevent: hello\ndata: ${JSON.stringify({ build: liveBuildId() })}\n\n`);
     const beat = setInterval(() => write(client, `: نبضة\n\n`), LIVE_HEARTBEAT_MS);

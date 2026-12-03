@@ -241,7 +241,7 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
       if (done) {
         setPortalCookie(res, done.token);
         //  الكودُ تبدّل وجهازٌ دخل: ملفُّ المريض المفتوح عند الاستقبال يتحدّث (وإلّا قرأ للعائلة كوداً مستعمَلاً).
-        notifyChange(null);
+        notifyChange(null, { topics: ["patients"] });
         return res.json({ ok: true, patientId: done.patientId });
       }
       //  **رسالةٌ واحدة** لا تقول أيَّ حقلٍ أخطأ — والمحاولاتُ الباقيةُ على هذا الرقم.
