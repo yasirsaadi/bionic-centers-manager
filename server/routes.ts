@@ -140,6 +140,7 @@ import {
 } from "@shared/patient_required";
 import { checkIntakeSheet, isGovernorate, mergeInjuryDate, normalizeInjuryDate } from "@shared/intake_sheet";
 import { aliasCodesByPatient } from "./patient_code/store";
+import { registerPatientSearchRoute } from "./patient_search/route";
 import {
   listPayableEpisodes, verifyEpisodeBelongs, listDeliveredEpisodes,
   getEpisodeDisplayFieldsByIds,
@@ -2159,6 +2160,9 @@ export async function registerRoutes(
   // payments), this returns one small page of table-ready rows with a
   // payments SUM, so the registry opens fast no matter how many patients
   // exist. Filtering (search / branch / visit-date) runs in SQL.
+  //  بحثُ المنتقيات — صفوفٌ خفيفة بنطاق السجلّ (§4.ig). قبل `/api/patients/:id` كي لا يُقرأ «search» رقماً.
+  registerPatientSearchRoute(app, isAuthenticated);
+
   app.get("/api/patients/registry", isAuthenticated, async (req: any, res) => {
     const branchSession = (req.session as any).branchSession;
     const isAdmin = Boolean(branchSession?.isAdmin);
@@ -7821,6 +7825,20 @@ export async function registerRoutes(
   };
 
   // Get all invoices (admin-only or branch-filtered)
+  const mayViewPatientsOf = (req: any) => {
+    const bs = (req.session as any)?.branchSession;
+    return Boolean(bs?.isAdmin) || bs?.permissions?.canViewPatients === true;
+  };
+  /** اسمُ مرضى الفواتير وهاتفُهم وعنوانُهم وعمرُهم — استعلامٌ واحد لمفاتيح الصفحة (§4.ig). */
+  async function invoicePatientNames(ids: Array<number | null | undefined>) {
+    const uniq = Array.from(new Set(ids.filter((x): x is number => Number.isFinite(x as number))));
+    const out = new Map<number, { name: string; phone: string | null; address: string | null; age: string | null }>();
+    if (!uniq.length) return out;
+    const r = await db.execute(sql`SELECT id, name, phone, address, age FROM patients WHERE id IN (${sql.join(uniq.map((x) => sql`${x}`), sql`, `)})`);
+    for (const row of r.rows as any[]) out.set(Number(row.id), { name: row.name, phone: row.phone, address: row.address, age: row.age == null ? null : String(row.age) });
+    return out;
+  }
+
   app.get("/api/invoices", isAuthenticated, async (req: any, res) => {
     //  **المفتاحُ يحكم** (قرارُ المالك ٢٠٢٦-٠٩-٣٠، تدقيقُ لوحة الصلاحيات): الفواتيرُ وثائقُ المحاسبة،
     //  وكانت تُقرأ لكلّ مسجَّل. تُقرأ الآن بمفتاح «إدارة المحاسبة» — نفسِ ما يُظهر تبويبَها.
@@ -7834,7 +7852,10 @@ export async function registerRoutes(
     const filterBranchId = enforceBranchAccess(req);
 
     const invoices = await storage.getInvoices(filterBranchId, status as string, patientId ? parseInt(patientId) : undefined, startDate as string, endDate as string);
-    res.json(invoices);
+    //  اسمُ المريض مع الفاتورة (§4.ig) — كانت الصفحةُ تجلب كلَّ المرضى بزياراتهم ودفعاتهم لتقرأ الاسم وحده.
+    //  وبصلاحية «عرض المرضى» وحدها — مَن يملك المحاسبةَ بلا عرض المرضى يرى «#رقم» كما كان (من المراجعة المستقلّة).
+    const names = mayViewPatientsOf(req) ? await invoicePatientNames(invoices.map((i: any) => i.patientId)) : new Map();
+    res.json(invoices.map((i: any) => ({ ...i, patientName: names.get(i.patientId)?.name ?? null })));
   });
 
   // Bulk-fetch items for multiple invoices in one query — used by the
@@ -7890,7 +7911,9 @@ export async function registerRoutes(
       return res.status(403).json({ error: "غير مصرح لك بهذا الفرع" });
     }
     const items = await storage.getInvoiceItems(id);
-    res.json({ ...invoice, items });
+    //  وبياناتُ المريض لورقة الفاتورة المطبوعة (§4.ig).
+    const patient = mayViewPatientsOf(req) ? (await invoicePatientNames([invoice.patientId])).get(invoice.patientId) ?? null : null;
+    res.json({ ...invoice, items, patientName: patient?.name ?? null, patient });
   });
 
   // Generate next invoice number

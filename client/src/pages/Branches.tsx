@@ -1,4 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { useDebouncedSearch } from "@/hooks/use-debounced-search";
+import { Highlighted, type PatientSearchRow } from "@/components/PatientSearchPicker";
+import { highlightRanges } from "@shared/patient_search";
 import { useLocation, Link } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -6,12 +9,10 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Building2, MapPin, Users, ArrowLeft, ArrowRight, Search, Eye, X } from "lucide-react";
 import { AdminGate } from "@/components/AdminGate";
-import { useState, useMemo } from "react";
-import type { Branch, Patient, Visit } from "@shared/schema";
+import { useState } from "react";
+import type { Branch } from "@shared/schema";
 import { PatientDepartmentBadges } from "@/components/PatientDepartmentBadges";
 import { useTranslation } from "@/i18n/LanguageContext";
-
-type PatientWithVisits = Patient & { visits?: Visit[] };
 
 export default function Branches() {
   const [, setLocation] = useLocation();
@@ -24,13 +25,17 @@ export default function Branches() {
     queryKey: ["/api/branches"],
   });
 
-  const { data: allPatients } = useQuery<PatientWithVisits[]>({
-    queryKey: ["/api/patients"],
+  //  البحثُ في الخادم (§4.ig) — كانت الصفحةُ تجلب كلَّ المرضى بزياراتهم ودفعاتهم لتبحث فيهم بمقارنةٍ خام.
+  const debouncedTerm = useDebouncedSearch(searchTerm);
+  const { data: searchData, isFetching: searchFetching, isPlaceholderData: searchStale } = useQuery<{ items: PatientSearchRow[]; hasMore: boolean }>({
+    queryKey: ["/api/patients", "search", debouncedTerm, "", ""],
     queryFn: async () => {
-      const res = await fetch("/api/patients", { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to fetch patients");
+      const res = await fetch(`/api/patients/search?q=${encodeURIComponent(debouncedTerm)}`, { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to search patients");
       return res.json();
     },
+    enabled: debouncedTerm.length > 0,
+    placeholderData: keepPreviousData,
   });
 
   const getBranchName = (branchId: number) => {
@@ -39,14 +44,9 @@ export default function Branches() {
   };
 
 
-  const searchResults = useMemo(() => {
-    if (!searchTerm.trim() || !allPatients) return [];
-    const term = searchTerm.toLowerCase();
-    return allPatients.filter(p => 
-      p.name.toLowerCase().includes(term) ||
-      p.phone?.includes(term)
-    ).slice(0, 10);
-  }, [searchTerm, allPatients]);
+  const searchPending = searchTerm.trim() !== debouncedTerm || searchFetching;
+  //  نتائجُ بحثٍ سابق لا تُعرض لنصٍّ جديد — «جارٍ البحث…» بدلها.
+  const searchResults = searchTerm.trim() && !(searchPending && searchStale) ? (searchData?.items ?? []) : [];
 
   const showSearchResults = searchTerm.trim().length > 0;
 
@@ -95,7 +95,9 @@ export default function Branches() {
 
         {showSearchResults && (
           <div className="mt-3 border-t pt-3">
-            {searchResults.length === 0 ? (
+            {searchResults.length === 0 && searchPending ? (
+              <div className="text-center py-6 text-muted-foreground" data-testid="search-all-pending">جارٍ البحث…</div>
+            ) : searchResults.length === 0 ? (
               <div className="text-center py-6 text-muted-foreground">
                 <Search className="w-8 h-8 mx-auto mb-2 text-slate-300" />
                 <p>{t.branchesPage.noResults} "{searchTerm}"</p>
@@ -103,7 +105,9 @@ export default function Branches() {
             ) : (
               <div className="space-y-2">
                 <p className="text-sm text-muted-foreground mb-2">
-                  {t.branchesPage.foundResults} {searchResults.length} {t.branchesPage.resultUnit}
+                  {searchData?.hasMore
+                    ? <>أكثر من {searchResults.length} {t.branchesPage.resultUnit} — اكتب أكثر لتضييق البحث</>
+                    : <>{t.branchesPage.foundResults} {searchResults.length} {t.branchesPage.resultUnit}</>}
                 </p>
                 {searchResults.map((patient) => (
                   <Link key={patient.id} href={`/patients/${patient.id}`}>
@@ -115,7 +119,7 @@ export default function Branches() {
                               {patient.name.charAt(0)}
                             </div>
                             <div>
-                              <h4 className="font-bold text-slate-800">{patient.name}</h4>
+                              <h4 className="font-bold text-slate-800"><Highlighted text={patient.name} ranges={highlightRanges(patient.name, debouncedTerm)} /></h4>
                               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                                 <span>{patient.age} {t.branchesPage.years}</span>
                                 <span className="text-slate-300">|</span>

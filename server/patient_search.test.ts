@@ -19,7 +19,7 @@ import { pool, db } from "./db";
 import { registerRoutes } from "./routes";
 import { patients } from "@shared/schema";
 import {
-  normalizeSearchText, digitsOnly, matchPatient, filterAndRank, RANK,
+  normalizeSearchText, digitsOnly, matchPatient, filterAndRank, RANK, highlightRanges,
 } from "@shared/patient_search";
 import { buildPatientSearch, hasTrigram, resetTrigramCache } from "./patient_search/sql";
 
@@ -449,6 +449,68 @@ async function main() {
     same("١٧. «---» لا تُرجع السجلّ كلّه",
       (await search(S.recv1, "---")).names, []);
     same("   ولا «؟؟»", (await search(S.recv1, "؟؟")).names, []);
+
+    // ══ م. بحثٌ كالتطبيقات العالمية (§4.ig) ═══════════════════════════
+    console.log("\n── ١٨. الكلمات بأيّ ترتيب، وآخرُ أرقام الهاتف، والمفتاحُ الدوليّ ──");
+    same("١٨. «حسن أحمد» تجد «أحمد علي حسن» في فرعها وحده",
+      (await search(S.recv1, "حسن أحمد")).ids.includes(A) && !(await search(S.recv1, "حسن أحمد")).ids.includes(F), true);
+    same("   و«علي حسن احمد» كذلك", (await search(S.recv1, "علي حسن احمد")).ids[0], A);
+    same("   وآخرُ أربعة أرقام «4567» تجد صاحبَ 07701234567", (await search(S.recv1, "4567")).ids.includes(A), true);
+    same("   و«+964 770 123 4567» تجده أوّلاً (هاتفٌ تامّ)", (await search(S.recv1, "+964 770 123 4567")).ids[0], A);
+    same("   و«009647701234567» كذلك", (await search(S.recv1, "009647701234567")).ids[0], A);
+    same("   وثلاثةُ أرقامٍ أخيرة لا تكفي للآخر («567» لا تجد صاحبَها بالآخر)",
+      (await search(S.recv1, "567")).ids.includes(A), false);
+    same("   والذاكرة كالخادم: «حسن أحمد» بادئةُ كلمات · «4567» آخرُ الهاتف · «+964…» تامّ",
+      [matchPatient("حسن أحمد", { name: "أحمد علي حسن" })?.rank, matchPatient("4567", { name: "x", phone: "07701234567" })?.rank,
+       matchPatient("+9647701234567", { name: "x", phone: "07701234567" })?.rank],
+      [RANK.TOKEN_PREFIX, RANK.ID_PREFIX, RANK.PHONE_EXACT]);
+    //  وبلا ترايغرام: الكلماتُ بأيّ ترتيب لا تتّكئ على التسامح مع الخطأ المطبعي (هو يجدها أيضاً حين يكون مثبَّتاً).
+    const noTri = buildPatientSearch("حسن أحمد", { trigram: false });
+    same("   وبلا ترايغرام تجدها بادئةُ الكلمات، برتبة بادئة الكلمة",
+      (await db.select({ id: patients.id, r: noTri.rank }).from(patients).where(noTri.where)).filter((x: any) => x.id === A).map((x: any) => Number(x.r)),
+      [RANK.TOKEN_PREFIX]);
+    same("   والتظليلُ في النصّ الأصليّ بهمزته وإلى آخر الكلمة (لا يُقطع وصلُ الحروف)", highlightRanges("أحمد علي حسن", "حسن احم"), [[0, 4], [9, 12]]);
+
+    console.log("\n── ١٩. نقطةُ المنتقيات `/api/patients/search` ──");
+    const ps = async (sess: any, qs: string) => http("GET", `/api/patients/search?${qs}`, sess);
+    const p1 = await ps(S.recv1, "q=" + encodeURIComponent("حسن أحمد"));
+    same("١٩. فرعُ ١ يرى ملفَّه وحده — معرفةُ الاسم لا تُخرجه من فرعه",
+      [p1.status, p1.body.items.map((r: any) => r.id).includes(A), p1.body.items.map((r: any) => r.id).includes(F)], [200, true, false]);
+    const p2 = await ps(S.recv2, "q=" + encodeURIComponent("حسن أحمد"));
+    same("   وفرعُ ٢ ملفَّه", p2.body.items.map((r: any) => r.id).includes(F) && !p2.body.items.map((r: any) => r.id).includes(A), true);
+    const pa = await ps(S.admin, "q=" + encodeURIComponent("أحمد علي حسن") + "&exclude=" + A);
+    same("   والمسؤولُ كلَّ الفروع، و`exclude` يستثني الملفَّ نفسَه",
+      [pa.body.items.map((r: any) => r.id).includes(F), pa.body.items.map((r: any) => r.id).includes(A)], [true, false]);
+    same("   والمسؤولُ بفرعٍ يختاره يرى ذلك الفرعَ وحده",
+      (await ps(S.admin, "q=" + encodeURIComponent("أحمد علي حسن") + "&branchId=2")).body.items.every((r: any) => r.branchId === 2), true);
+    same("   والصفُّ خفيف: بلا زياراتٍ ولا دفعات",
+      ["visits", "payments"].some((k) => k in (p1.body.items[0] ?? {})), false);
+    same("   وعشرون على الأكثر بـ`hasMore`", (await ps(S.admin, "limit=999")).body.items.length <= 20, true);
+    same("   وأقسامُ الحالات مع كلّ صفّ (دليلُ القسم الأقوى من الأعلام)", Array.isArray(p1.body.items[0]?.caseTypes), true);
+    //  الفاتورةُ تحمل اسمَ المريض لمن يرى المرضى، و«#رقم» لمن يملك المحاسبةَ وحدها.
+    const inv = (await q<{ id: number }>(`INSERT INTO invoices (invoice_number, patient_id, branch_id, invoice_date, subtotal, total, paid_amount, status)
+       VALUES ($2, $1, 1, '2026-12-03', 1000, 1000, 0, 'pending') RETURNING id`, [A, `PS-T-${A}`]))[0].id;
+    await q(`UPDATE system_users SET can_manage_accounting = true WHERE id = $1`, [RECV1]);
+    const acc = { ...S.recv1, permissions: { ...S.recv1.permissions, canManageAccounting: true } };
+    const invRow = (b: any) => (b ?? []).find((x: any) => x.id === inv);
+    same("   والفاتورةُ تحمل اسمَ المريض لمن يرى المرضى", invRow((await http("GET", "/api/invoices", acc)).body)?.patientName, "أحمد علي حسن");
+    await q(`UPDATE system_users SET can_view_patients = false WHERE id = $1`, [RECV1]);
+    same("   ولا اسمَ ولا هاتفَ لمن يملك المحاسبةَ بلا «عرض المرضى»",
+      [invRow((await http("GET", "/api/invoices", { ...acc, permissions: { canManageAccounting: true } })).body)?.patientName ?? null,
+       (await http("GET", `/api/invoices/${inv}`, { ...acc, permissions: { canManageAccounting: true } })).body?.patient ?? null], [null, null]);
+    await q(`UPDATE system_users SET can_manage_accounting = false WHERE id = $1`, [RECV1]);
+    await q(`DELETE FROM invoices WHERE id = $1`, [inv]);
+    await q(`UPDATE system_users SET can_view_patients = false WHERE id = $1`, [RECV1]);
+    same("   وبلا صلاحية عرض المرضى ٤٠٣",
+      (await ps({ ...S.recv1, permissions: {} }, "q=a")).status, 403);
+    await q(`UPDATE system_users SET can_view_patients = true WHERE id = $1`, [RECV1]);
+    await q(`UPDATE patients SET deleted_at = now(), deleted_reason = 'اختبار', restore_until = now() + interval '30 days', deleted_total_cost = 0, deleted_total_paid = 0, deleted_remaining = 0,
+               deleted_needed_admin = false, deleted_pending_json = '{"pendingCharges":0,"pendingDiscounts":0,"pendingPriceRequests":0,"openFollowups":0,"openSettlements":0}'::jsonb
+             WHERE id = $1`, [A]);
+    same("   والمحذوفُ لا يظهر",
+      (await ps(S.recv1, "q=" + encodeURIComponent("أحمد علي حسن"))).body.items.map((r: any) => r.id).includes(A), false);
+    await q(`UPDATE patients SET deleted_at = NULL, deleted_reason = NULL, restore_until = NULL, deleted_total_cost = NULL, deleted_total_paid = NULL, deleted_remaining = NULL,
+               deleted_needed_admin = NULL, deleted_pending_json = NULL WHERE id = $1`, [A]);
   } finally {
     await cleanup();
     await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [[ADMIN, RECV1, RECV2]]);

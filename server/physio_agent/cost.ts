@@ -284,7 +284,8 @@ export async function costReport(month?: string, ex: any = db) {
   if (!b) return null;
   const list = (await cycleJobs(b, ex, sql`j.id, j.created_at, j.kind, j.trigger, j.status, j.error_code, j.exam_id, j.draft_id, j.base_job_id, j.cost_usd, j.fast_path, j.finished_at,
       j.cost_usage, j.cost_by_day, j.result, j.checkpoint,
-      (SELECT p.patient_code FROM patients p WHERE p.id = j.patient_id) AS patient_code`)).sort((x, y) => Number(y.r.id) - Number(x.r.id));
+      (SELECT p.patient_code FROM patients p WHERE p.id = j.patient_id) AS patient_code,
+      j.patient_id, (SELECT p.name FROM patients p WHERE p.id = j.patient_id) AS patient_name`)).sort((x, y) => Number(y.r.id) - Number(x.r.id));
   let total = 0;
   const stats = await cyclePlanStats(b, ex);
   //  **ما انتهت إليه الوظيفة بالخطّة**: «خطّة» لوظيفةٍ وُلدت منها خطّةٌ فعلاً (سطرُ `create_by_agent` بـ`jobId`) — فاقتراحُ الاستمارة الذي لم يصر خطّةً
@@ -305,6 +306,8 @@ export async function costReport(month?: string, ex: any = db) {
     total += monthUsd;
     const t = totalUsage(c.usage);
     return { jobId: Number(r.id), at: r.created_at, kind: r.kind, trigger: r.trigger, status: r.status, errorCode: r.error_code ?? null,
+      //  اسمُ المريض بجانب رمزه (طلبُ المالك ٢٠٢٦-١٢-٠٣، §4.ig): الرمزُ وحده لا يُعرف به المريض.
+      patientId: r.patient_id == null ? null : Number(r.patient_id), patientName: r.patient_name ?? null,
       patientCode: r.patient_code ?? null, examId: r.exam_id == null ? null : Number(r.exam_id), draftId: r.draft_id == null ? null : Number(r.draft_id),
       baseJobId: r.base_job_id == null ? null : Number(r.base_job_id),
       //  §4.hz — المسارُ السريع وزمنُ الوظيفة من طلبها إلى نهايتها (ما ينتظره الطبيب).

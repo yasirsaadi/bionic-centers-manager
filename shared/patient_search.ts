@@ -70,6 +70,25 @@ export function digitsOnly(input: string | null | undefined): string {
   return normalizeDigits(String(input ?? "")).replace(/\D+/g, "");
 }
 
+/**
+ * ══ رقمُ الهاتف كما يُكتب دولياً (§4.ig) ══════════════════════════════════
+ * «+964 770 …» أو «00964 770 …» هو «0770 …» المحفوظ — فالمكتوبُ يُقرأ بصيغته المحلّية أيضاً.
+ * ولا يُمسّ ما لا يبدأ بمفتاح العراق.
+ */
+export function canonicalPhoneQuery(qDigits: string): string {
+  if (qDigits.startsWith("00964") && qDigits.length > 5) return "0" + qDigits.slice(5);
+  if (qDigits.startsWith("964") && qDigits.length > 4) return "0" + qDigits.slice(3);
+  return qDigits;
+}
+
+/** أقلُّ عددٍ من آخر أرقام الهاتف يُبحث به (§4.ig) — ثلاثةٌ تطابق ألفاً من كلّ مليون، وأربعةٌ مئة. */
+export const PHONE_SUFFIX_MIN = 4;
+
+/** كلماتُ المكتوب بعد التطبيع — لبحث الاسم بأيّ ترتيبٍ للكلمات (§4.ig). */
+export function queryTokens(normalized: string): string[] {
+  return normalized.split(" ").filter(Boolean);
+}
+
 // ── سُلّم الترتيب ─────────────────────────────────────────────────────────
 // **الأصغر أدقّ.** والسلّم واحدٌ للذاكرة وللـSQL، فلا ترتيبان ينحرفان.
 //
@@ -224,7 +243,9 @@ export function matchPatient(
       return { rank: RANK.ALIAS_EXACT, tie: 0 };
     }
   }
-  if (phone && qDigits && phone === qDigits) return { rank: RANK.PHONE_EXACT, tie: 0 };
+  const qPhone = canonicalPhoneQuery(qDigits);
+  const myPhone = canonicalPhoneQuery(phone);
+  if (myPhone && qPhone && myPhone === qPhone) return { rank: RANK.PHONE_EXACT, tie: 0 };
 
   //  ٤-٦: الاسم — تامٌّ، ثمّ ببادئة الاسم، ثمّ ببادئة أي كلمة فيه.
   //  وبادئةُ الكلمة مهمّة عملياً: الموظّف يكتب اسم الأب أو الجدّ كثيراً.
@@ -236,11 +257,18 @@ export function matchPatient(
     for (let i = 0; i < tokens.length; i++) {
       if (tokens[i].startsWith(q)) return { rank: RANK.TOKEN_PREFIX, tie: i };
     }
+    //  **وبأيّ ترتيبٍ للكلمات** (§4.ig): «حسين أحمد» يجد «أحمد حسين» و«أحمد علي حسين» — كلُّ كلمةٍ مكتوبة بادئةُ كلمةٍ في الاسم.
+    const qt = queryTokens(q);
+    if (qt.length >= 2 && qt.every((t) => tokens.some((n) => n.startsWith(t)))) {
+      return { rank: RANK.TOKEN_PREFIX, tie: tokens.length };
+    }
   }
 
   //  ٧: بادئةُ الهاتف أو الرمز — «0770» يجد كل من يبدأ به.
   if (qDigits && qDigits.length >= 2) {
-    if (phone && phone.startsWith(qDigits)) return { rank: RANK.ID_PREFIX, tie: 0 };
+    if (myPhone && myPhone.startsWith(qPhone)) return { rank: RANK.ID_PREFIX, tie: 0 };
+    //  **وآخرُ أرقام الهاتف** (§4.ig): «4567» يجد «0770 123 4567» — أربعةُ أرقامٍ فأكثر.
+    if (qPhone.length >= PHONE_SUFFIX_MIN && myPhone && myPhone.endsWith(qPhone)) return { rank: RANK.ID_PREFIX, tie: 2 };
     if (code && digitsOnly(code).startsWith(qDigits)) return { rank: RANK.ID_PREFIX, tie: 1 };
   }
 
@@ -293,4 +321,44 @@ export function filterAndRank<T>(
   scored.sort((a, b) =>
     a.rank - b.rank || a.tie - b.tie || a.idx - b.idx);
   return scored.map((s) => s.item);
+}
+
+/**
+ * ══ تظليلُ ما طابق في الاسم (§4.ig) ═══════════════════════════════════════
+ * يُرجع مدياتٍ **في النصّ الأصليّ** لكلّ كلمةٍ مكتوبة: بادئةُ كلمةٍ في الاسم أوّلاً، وإلّا أوّلُ احتواء — حتى آخر الكلمة.
+ * والتطبيعُ يحذف حركاتٍ ويبدّل حروفاً (أ ⟵ ا)، فيُبنى نصٌّ مطبَّع بخريطةٍ إلى مواضع الأصل — فـ«احمد» يظلّل «أحمد».
+ * والمديات مرتّبةٌ لا تتداخل.
+ */
+export function highlightRanges(text: string | null | undefined, query: string): Array<[number, number]> {
+  const src = String(text ?? "");
+  const toks = queryTokens(normalizeSearchText(query));
+  if (!src || toks.length === 0) return [];
+  let norm = "";
+  const map: number[] = [];
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    const n = /\s/.test(ch) ? " " : normalizeSearchText(ch);
+    for (const c of n) { norm += c; map.push(i); }
+  }
+  const ranges: Array<[number, number]> = [];
+  for (const t of toks) {
+    let at = -1;
+    for (let k = norm.indexOf(t); k >= 0; k = norm.indexOf(t, k + 1)) {
+      if (k === 0 || norm[k - 1] === " ") { at = k; break; }
+    }
+    if (at < 0) at = norm.indexOf(t);
+    if (at < 0) continue;
+    //  إلى آخر الكلمة: تظليلُ نصف كلمةٍ عربية يقطع وصلَ حروفها («احم» من «أحمد» تُظهر «د» منفصلة).
+    let end = map[at + t.length - 1] + 1;
+    while (end < src.length && !/\s/.test(src[end])) end++;
+    ranges.push([map[at], end]);
+  }
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const r of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else merged.push([r[0], r[1]]);
+  }
+  return merged;
 }
