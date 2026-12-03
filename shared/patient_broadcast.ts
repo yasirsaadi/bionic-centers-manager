@@ -10,3 +10,11 @@ export function parseBroadcastText(raw: unknown): { text: string } | string {
   if (text.length > BROADCAST_TEXT_MAX) return `الرسالة أطول من ${BROADCAST_TEXT_MAX} حرف`;
   return { text };
 }
+
+/** بصمةُ صفّ الرسالة في صندوق المريض — `broadcast:<الرسالة>:<المريض>`. */
+export const broadcastDedupeKey = (broadcastId: number, patientId: number) => `broadcast:${broadcastId}:${patientId}`;
+/** مفتاحُ طيّ صفوف الرسالة الواحدة في الصندوق (العائلةُ ترى صفوفَ بعضها) — `null` لغير الرسائل الجماعية. */
+export function broadcastGroupOf(dedupeKey: string | null | undefined): string | null {
+  const m = /^broadcast:(\d+):\d+$/.exec(String(dedupeKey ?? ""));
+  return m ? `broadcast:${m[1]}` : null;
+}

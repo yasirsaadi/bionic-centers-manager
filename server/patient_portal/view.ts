@@ -107,7 +107,9 @@ export async function portalHomeExercises(patientId: number) {
 export async function unreadCount(patientIds: number[]): Promise<number> {
   if (!patientIds.length) return 0;
   const [r] = await rows<{ n: number }>(sql`
-    SELECT COUNT(*)::int AS n FROM patient_inbox WHERE read_at IS NULL AND patient_id IN (${sql.join(patientIds.map((i) => sql`${i}`), sql`, `)})`);
+    SELECT COUNT(DISTINCT CASE WHEN kind = 'broadcast' AND dedupe_key LIKE 'broadcast:%' THEN split_part(dedupe_key, ':', 2) ELSE 'row:' || id END)::int AS n
+      FROM patient_inbox WHERE read_at IS NULL AND patient_id IN (${sql.join(patientIds.map((i) => sql`${i}`), sql`, `)})`);
+  //  رسالةُ المالك الجماعية صفٌّ لكلّ فردٍ من العائلة (§4.il) — تُعدّ مرّةً واحدة.
   return Number(r?.n ?? 0);
 }
 
