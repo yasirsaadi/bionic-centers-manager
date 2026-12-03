@@ -125,7 +125,8 @@ function BranchDetailDialog({ endpoint, branch, hidden, onClose }: { endpoint: s
       return res.json();
     },
     enabled: Boolean(url),
-    refetchInterval: 3000,
+    //  الوارد يتحدّث بإشارة كلّ كتابة (§4.cy) في الحال، وهذا شبكةُ أمانٍ كلَّ ٣٠ ثانية لا استطلاعٌ كلَّ ٣ ثوانٍ (فحصُ البطء، §4.if).
+    refetchInterval: 30_000,
     refetchIntervalInBackground: false,
     staleTime: 0,
     retry: false,
@@ -206,7 +207,8 @@ export function LiveRevenueBoard({ privacy, variant = "all" }: { privacy?: { hid
       if (!res.ok) throw new Error(String(res.status));
       return res.json();
     },
-    refetchInterval: 3000,
+    //  الوارد يتحدّث بإشارة كلّ كتابة (§4.cy) في الحال، وهذا شبكةُ أمانٍ كلَّ ٣٠ ثانية لا استطلاعٌ كلَّ ٣ ثوانٍ (فحصُ البطء، §4.if).
+    refetchInterval: 30_000,
     refetchIntervalInBackground: false,
     staleTime: 0,
     retry: false,

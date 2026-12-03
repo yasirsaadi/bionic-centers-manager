@@ -75,6 +75,8 @@ installAiBrandJson(app);
 //  أرقامٌ إنكليزية في كلّ ردّ (قرارُ المالك ٢٠٢٦-١١-٢٩) — والمخزَّنُ كما هو (`server/english_digits_json.ts`).
 installEnglishDigitsJson(app);
 
+const IS_PROD = process.env.NODE_ENV === "production";
+
 export function log(message: string, source = "express") {
   const formattedTime = new Date().toLocaleTimeString("en-US", {
     hour: "numeric",
@@ -101,8 +103,11 @@ app.use((req, res, next) => {
     const duration = Date.now() - start;
     if (path.startsWith("/api")) {
       let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(redactForLog(capturedJsonResponse))}`;
+      //  **البطء** (فحصُ ٢٠٢٦-١٢-٠٣، §4.if): نسخُ كلّ ردٍّ وتنقيحُه وتحويلُه نصّاً للسجلّ كان يحجب الخادمَ كلَّه عند الردود الكبيرة
+      //  (قائمةُ المرضى بزياراتهم ودفعاتهم). فالسجلُّ في الإنتاج سطرُ الطلب وحده، وجسمُ الخطأ (٤٠٠ فما فوق) أوّلُ ١٠٠٠ حرف.
+      if (capturedJsonResponse && (!IS_PROD || res.statusCode >= 400)) {
+        const body = JSON.stringify(redactForLog(capturedJsonResponse));
+        logLine += ` :: ${IS_PROD && body.length > 1000 ? `${body.slice(0, 1000)}…` : body}`;
       }
 
       log(logLine);

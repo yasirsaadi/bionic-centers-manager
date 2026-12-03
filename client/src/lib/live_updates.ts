@@ -8,11 +8,11 @@
 //   • **ورقمُ نسخة الخادم** عند كلّ اتصال ⟵ إن خالف رقمَ هذه الصفحة فقد وصل نشرٌ جديد.
 //
 // **ومتى لا تُحدَّث الشاشةُ فوراً** — وهو شرطُ سلامةٍ لا تحسين:
-//   • **الصفحةُ مخفيّة** (تبويبٌ آخر، أو التطبيقُ في الخلفية): لا طلبَ لشاشةٍ لا يراها أحد؛ وعند العودة يُعاد الجلبُ كلُّه
-//     (`refetchOnWindowFocus: "always"`).
+//   • **الصفحةُ مخفيّة** (تبويبٌ آخر، أو التطبيقُ في الخلفية): لا طلبَ لشاشةٍ لا يراها أحد؛ **وعند العودة يُعاد الجلبُ إن فاتتها إشارة**
+//     (`missedWhileHidden`) — لا مع كلّ فتحٍ للهاتف كما كان (`"always"`، فحصُ البطء ٢٠٢٦-١٢-٠٣، §4.if).
 //   • **نافذةٌ مفتوحة أو قائمةٌ منسدلة أو كتابةٌ جارية**: نموذجٌ يُملأ من البيانات قد يُعاد ملؤه فيضيع ما كتبه الموظّف. فيُؤجَّل
 //     التحديثُ حتى تُغلق النافذةُ أو يخرج من الخانة.
-//   • **ولا أكثرَ من تحديثٍ كلَّ ثلاث ثوانٍ** — فحلقةُ كتاباتٍ متتابعة لا تصير عاصفةَ طلبات.
+//   • **ولا أكثرَ من تحديثٍ كلَّ خمس ثوانٍ** (كانت ثلاثاً — §4.if) — فحلقةُ كتاباتٍ متتابعة لا تصير عاصفةَ طلبات.
 //
 // **والنسخةُ الجديدة**: تُحمَّل وحدها **إن كان ذلك آمناً** — لا نافذةَ مفتوحة ولا نصَّ كتبه الموظّفُ في خانةٍ ما زالت ظاهرة — **والصفحةُ مخفيّة أو لم
 // يلمسها أحدٌ دقيقتين**؛ وإلّا ظهر شريط «نسخةٌ أحدث — تحديث» ويُعاد الفحصُ كلَّ ١٥ ثانية. ولا تُعاد التحميلُ مرّتين لرقمٍ واحد
@@ -22,7 +22,7 @@ declare const __APP_BUILD__: string | undefined;
 
 export const LIVE_STREAM_URL = "/api/live/stream";
 export const LIVE_ORIGIN_HEADER = "x-live-origin";
-export const LIVE_MIN_GAP_MS = 3_000;
+export const LIVE_MIN_GAP_MS = 5_000;
 export const LIVE_BUSY_RECHECK_MS = 1_500;
 export const LIVE_IDLE_RELOAD_MS = 120_000;
 export const LIVE_UPDATE_RECHECK_MS = 15_000;
@@ -159,6 +159,8 @@ export function startLiveUpdates(d: LiveDeps): () => void {
   let retryTimer: any = null;
   let flushTimer: any = null;
   let pending = false;
+  //  إشارةٌ وصلت والصفحةُ مخفيّة ⟵ تُحدَّث عند العودة إليها وحدها (§4.if).
+  let missedWhileHidden = false;
   let lastRefreshAt = -Infinity;
   let lastActivityAt = d.now();
   let newBuild: string | null = null;
@@ -176,7 +178,7 @@ export function startLiveUpdates(d: LiveDeps): () => void {
     flushTimer = null;
     if (!pending || stopped) return;
     //  المخفيّةُ لا تُحدَّث — والعودةُ إليها تُعيد الجلبَ كلَّه.
-    if (hidden()) { pending = false; return; }
+    if (hidden()) { pending = false; missedWhileHidden = true; return; }
     if (isBusyDom(d.doc)) { flushTimer = d.setTimeout(flush, LIVE_BUSY_RECHECK_MS); return; }
     const wait = lastRefreshAt + LIVE_MIN_GAP_MS - d.now();
     if (wait > 0) { flushTimer = d.setTimeout(flush, wait); return; }
@@ -260,6 +262,7 @@ export function startLiveUpdates(d: LiveDeps): () => void {
   const onInput = (ev: any) => { const t = ev?.target; if (isEditable(t)) typed.add(t); };
   const onVisibility = () => {
     if (!hidden() && !es && retryTimer !== null) { d.clearTimeout(retryTimer); retryTimer = null; connect(); }
+    if (!hidden() && missedWhileHidden) { missedWhileHidden = false; requestRefresh(); }
     maybeReload();
   };
   const ACTIVITY = ["pointerdown", "keydown", "wheel", "touchstart"];

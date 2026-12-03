@@ -369,7 +369,11 @@ export const queryClient = new QueryClient({
       //  §4.cy) — طلبُ المالك ٢٠٢٦-١٠-٠٩: «كلُّ ما في التطبيق يتحدّث بدون
       //  ريفريش ولكلّ مستخدم». (وكان قولُه ٢٠٢٦-٠٩-٢٣ شرطاً لا منعاً: «إن
       //  كان يُثقل النظامَ فلا» — والإشارةُ لا تُثقله: تقع عند الكتابة وحدها.)
-      refetchOnWindowFocus: "always",
+      //  **و`true` لا «always»** (فحصُ البطء ٢٠٢٦-١٢-٠٣، §4.if): «always» كانت تُعيد جلبَ كلّ ما في الشاشة مع كلّ فتحٍ للهاتف
+      //  أو عودةٍ إلى التبويب ولو لم يتغيّر شيء. والوعدُ أعلاه باقٍ بطريقٍ آخر: إشارةُ «تغيّر شيء» التي تصل والصفحةُ مخفيّة
+      //  تُحفظ فتُعيد الجلبَ عند العودة (`missedWhileHidden` في `live_updates.ts`)، واتصالٌ عاد بعد انقطاع يُعيده مرّةً،
+      //  وما مضى عليه ستّون ثانية يُعاد بالتركيز كما هو.
+      refetchOnWindowFocus: true,
       // Was Infinity which made every query a one-shot for the session.
       // 60s gives a good balance: same query within a minute uses cache
       // (no flicker, no re-fetch on tab switch) but stale data doesn't

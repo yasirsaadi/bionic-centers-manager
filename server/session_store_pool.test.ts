@@ -324,6 +324,16 @@ async function main() {
     same("هـ.٤.د **وبعد التحرير يعود الطلبُ نفسُه ٢٠٠ فوراً** — الجلسةُ سليمة، لا أثرَ عالق", r5.status, 200);
     check(r5.elapsedMs < 3_000, "هـ.٤.هـ وفي أقلّ من ثلاث ثوانٍ", `elapsed=${r5.elapsedMs}ms`);
 
+    // ── هـ.٦ تمديدُ الجلسة لا يُكتب مع كلّ طلب (§4.if) ───────────────────
+    console.log("\n── هـ.٦ لا كتابةَ تمديدٍ في القاعدة مع كلّ طلب — مرّةً كلَّ خمس دقائق ──");
+    const sid = decodeURIComponent(realCookie.slice("connect.sid=".length)).replace(/^s:/, "").split(".")[0];
+    await sessionPool.query(`UPDATE sessions SET expire = to_timestamp(1999999999) WHERE sid = $1`, [sid]);
+    const r6a = await boundedFetch(`${BASE}/api/admin/users`, { headers: { ...https, cookie: realCookie } }, 10_000);
+    const r6b = await boundedFetch(`${BASE}/api/admin/users`, { headers: { ...https, cookie: realCookie } }, 10_000);
+    const exp6 = await sessionPool.query(`SELECT extract(epoch FROM expire)::bigint AS e FROM sessions WHERE sid = $1`, [sid]);
+    same("هـ.٦.أ طلبان مصادَقان بعد تمديدٍ قريب يُردّان ٢٠٠", [r6a.status, r6b.status], [200, 200]);
+    same("هـ.٦.ب **ولم يُكتب تمديدٌ في القاعدة** (الصفُّ كما تركناه)", Number(exp6.rows[0]?.e), 1999999999);
+
     // ── هـ.٥ المِجمَعُ الرئيسيّ لم يُمَسّ طوال ذلك ────────────────────────
     const mainProbe = await q(`SELECT 1 AS ok`);
     same("هـ.٥ المِجمَعُ الرئيسيّ حرٌّ ويعمل — التشبّعُ كان في مِجمَع الجلسات وحده", mainProbe.rows[0]?.ok, 1);
