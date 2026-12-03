@@ -44,7 +44,10 @@ assertDatabaseSafeForEntryPoint({ env: process.env, argv: process.argv });
 //  بقي بلا مهلة لبقي بابُ التعليق الأبديّ مفتوحاً قبل هذا المِجمَع أصلاً.
 //  القيمةُ مُصدَّرة فيقرؤها الاثنان من مصدرٍ واحد ولا ينحرفان.
 export const DB_CONNECTION_TIMEOUT_MS = 8_000;
-export const pool = new Pool({ connectionString, connectionTimeoutMillis: DB_CONNECTION_TIMEOUT_MS });
+//  **عشرون اتّصالاً لا عشرة** (فحصُ البطء ٢٠٢٦-١٢-٠٣، §4.if): الافتراضيُّ ١٠ فتقف الطلباتُ في طابورٍ وقتَ الذروة (كلُّ كتابةٍ تُحدِّث كلَّ صفحةٍ مفتوحة).
+//  وNeon يتّسع لأكثرَ من ذلك بكثير. ويُغيَّر بلا نشرٍ بـ`DB_POOL_MAX`.
+export const DB_POOL_MAX = Math.max(5, Math.min(50, Number(process.env.DB_POOL_MAX) || 20));
+export const pool = new Pool({ connectionString, connectionTimeoutMillis: DB_CONNECTION_TIMEOUT_MS, max: DB_POOL_MAX });
 
 // Idle clients can emit errors when the backend (Neon) drops a connection
 // after a network blip or maintenance. Without a listener pg surfaces this

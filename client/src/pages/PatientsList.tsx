@@ -32,7 +32,7 @@ import { PhysioPricingDialog } from "@/components/PhysioPricingDialog";
 import { Activity } from "lucide-react";
 import { DatePickerIraq } from "@/components/DatePickerIraq";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, lazy, Suspense } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent } from "@/components/ui/card";
@@ -42,7 +42,8 @@ import { usePermissions } from "@/hooks/usePermissions";
 import type { Branch } from "@shared/schema";
 import { specialtyShortLabel } from "@shared/medical";
 import { useDoctorGrant } from "@/components/medical/useDoctorGrant";
-import { NewExamDialog } from "@/components/medical/NewExamDialog";
+//  تحميلٌ عند الحاجة (فحصُ البطء، §4.if): نافذةُ المعاينة وحدها نحو ثلث حجم التطبيق، ولا تُفتح إلّا بضغطة.
+const NewExamDialog = lazy(() => import("@/components/medical/NewExamDialog").then((m) => ({ default: m.NewExamDialog })));
 import { Stethoscope } from "lucide-react";
 import { formatDateIraq, formatDateTimeIraq, formatTimeIraq, getTodayIraq } from "@/lib/utils";
 import { useTranslation, useLanguage } from "@/i18n/LanguageContext";
@@ -951,6 +952,7 @@ export default function PatientsList() {
       />
 
       {examPatient && (
+        <Suspense fallback={null}>
         <NewExamDialog
           patientId={examPatient.id}
           patientName={examPatient.name}
@@ -959,6 +961,7 @@ export default function PatientsList() {
           onOpenChange={(o) => { if (!o) setExamPatient(null); }}
           onDone={() => setExamPatient(null)}
         />
+        </Suspense>
       )}
       {/* ══ اختيارُ الأقسام قبل التصدير (طلبُ المالك ٢٠٢٦-٠٩-٢٧) ══ */}
       <Dialog open={exportKind !== null} onOpenChange={(o) => { if (!o) setExportKind(null); }}>

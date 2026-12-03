@@ -163,8 +163,9 @@ async function main() {
   // ══ (و) الافتراضاتُ والتركيب ══════════════════════════════════════════
   {
     const q = queryClient.getDefaultOptions().queries as any;
-    check("و١. **والعودةُ إلى النافذة تُحدِّث دائماً** — لا القديمَ وحده",
-      q?.refetchOnWindowFocus === "always", String(q?.refetchOnWindowFocus));
+    //  §4.if: `true` — والعودةُ بعد إشارةٍ فاتت الصفحةَ المخفيّة تُحدِّث (و.١٣ب في `test:live-updates`).
+    check("و١. **والعودةُ إلى النافذة تُحدِّث القديمَ وحده** — لا كلَّ شيءٍ مع كلّ فتحٍ للهاتف",
+      q?.refetchOnWindowFocus === true, String(q?.refetchOnWindowFocus));
     check("و١أ. و`staleTime` باقٍ ستّين ثانية — فلا يُعاد الجلبُ مع كلّ تركيب",
       q?.staleTime === 60_000, String(q?.staleTime));
     check("و٢. وبلا استطلاعٍ دوريّ", q?.refetchInterval === false);

@@ -366,7 +366,7 @@ async function main() {
     same("و.١٠ وكتابةُ زميلي تُحدِّث شاشتي", h.out.refreshes, 1);
     h.es().emit("changed", { origins: ["tab-other"] });
     h.clock.advance(10);
-    same("و.١١ والثانيةُ في الثواني الثلاث تنتظر…", h.out.refreshes, 1);
+    same("و.١١ والثانيةُ في الثواني الخمس تنتظر…", h.out.refreshes, 1);
     h.clock.advance(LIVE_MIN_GAP_MS);
     same("و.١٢ …ثمّ تقع مرّةً واحدة", h.out.refreshes, 2);
     h.doc.hidden = true;
@@ -374,16 +374,22 @@ async function main() {
     h.clock.advance(LIVE_MIN_GAP_MS * 2);
     same("و.١٣ والصفحةُ المخفيّة لا تُحدَّث (العودةُ إليها تُعيد الجلب)", h.out.refreshes, 2);
     h.doc.hidden = false;
+    h.doc.fire("visibilitychange");
+    h.clock.advance(LIVE_MIN_GAP_MS + 10);
+    same("و.١٣ب **والعودةُ إليها بعد إشارةٍ فاتتها تُحدِّث مرّةً** (§4.if — بدل «always» مع كلّ فتح)", h.out.refreshes, 3);
+    h.doc.hidden = true; h.doc.fire("visibilitychange"); h.doc.hidden = false; h.doc.fire("visibilitychange");
+    h.clock.advance(LIVE_MIN_GAP_MS * 2);
+    same("و.١٣ج **وعودةٌ بلا إشارةٍ فاتتها لا تُحدِّث شيئاً**", h.out.refreshes, 3);
     h.doc.overlay = true;
     h.es().emit("changed", { origins: ["tab-other"] });
     h.clock.advance(LIVE_MIN_GAP_MS * 3);
-    same("و.١٤ ونافذةٌ مفتوحة تؤجّله — فلا يُعاد ملءُ نموذجٍ يكتبه الموظّف", h.out.refreshes, 2);
+    same("و.١٤ ونافذةٌ مفتوحة تؤجّله — فلا يُعاد ملءُ نموذجٍ يكتبه الموظّف", h.out.refreshes, 3);
     h.doc.overlay = false;
     h.clock.advance(2000);
-    same("و.١٥ وحين تُغلق يقع", h.out.refreshes, 3);
+    same("و.١٥ وحين تُغلق يقع", h.out.refreshes, 4);
     h.es().emit("hello", { build: "build-A" });
     h.clock.advance(LIVE_MIN_GAP_MS + 10);
-    same("و.١٦ واتصالٌ عاد بعد انقطاع يُحدِّث مرّةً — ربّما فاتته إشارات", h.out.refreshes, 4);
+    same("و.١٦ واتصالٌ عاد بعد انقطاع يُحدِّث مرّةً — ربّما فاتته إشارات", h.out.refreshes, 5);
     const first = h.es();
     first.fail();
     h.clock.advance(3000);
@@ -391,7 +397,7 @@ async function main() {
     h.stop();
     h.es().emit("changed", { origins: ["tab-other"] });
     h.clock.advance(LIVE_MIN_GAP_MS * 2);
-    same("و.١٨ وبعد الإيقاف لا شيء", h.out.refreshes, 4);
+    same("و.١٨ وبعد الإيقاف لا شيء", h.out.refreshes, 5);
   }
   {
     //  تاريخُ اليوم ورقمٌ افتراضيّ مملوءان سلفاً في صفحة تقرير — لم يكتبهما أحد.

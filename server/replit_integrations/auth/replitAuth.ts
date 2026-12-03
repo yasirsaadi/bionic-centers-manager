@@ -44,6 +44,9 @@ sessionPool.on("error", (err) => {
   console.error("[session-store] Unexpected error on idle PostgreSQL client:", err);
 });
 
+/** أقلُّ ما بين كتابتَي تمديدٍ للجلسة نفسِها (§4.if). */
+export const SESSION_TOUCH_EVERY_MS = 5 * 60 * 1000;
+
 export function getSession() {
   // Sliding (rolling) session: expires 1 day after the LAST activity, and the
   // expiry is refreshed on every request while the user is active. So an
@@ -76,6 +79,26 @@ export function getSession() {
         });
       }
       return this.tableEnsured;
+    }
+    //  ══ تمديدُ الصلاحية مرّةً كلَّ خمس دقائق لا مع كلّ طلب (فحصُ البطء ٢٠٢٦-١٢-٠٣، §4.if) ══
+    //  `rolling` مع `resave: false` يجعل المكتبةَ تكتب `UPDATE sessions SET expire` بعد **كلّ** طلبٍ لم يغيّر الجلسة —
+    //  فكلُّ فتحِ صفحةٍ بعشرة استعلامات كان عشرَ كتاباتٍ في القاعدة. والجلسةُ يومٌ من آخر نشاط، فتأخيرُ تمديدها خمسَ دقائق
+    //  لا يُخرج نشِطاً؛ والكتابةُ التي تغيّر الجلسة (`set`) لا تمرّ من هنا فتبقى فورية. والخريطةُ في ذاكرة النسخة وحدها.
+    private touchedAt = new Map<string, number>();
+    touch(sid: string, sess: any, fn?: (err?: unknown) => void): void {
+      const now = Date.now();
+      const last = this.touchedAt.get(sid);
+      if (last !== undefined && now - last < SESSION_TOUCH_EVERY_MS) { fn?.(); return; }
+      if (this.touchedAt.size >= 50_000) this.touchedAt.clear();
+      this.touchedAt.set(sid, now);
+      (pgStore.prototype as any).touch.call(this, sid, sess, (err?: unknown) => {
+        if (err) this.touchedAt.delete(sid);
+        fn?.(err);
+      });
+    }
+    destroy(sid: string, fn?: (err?: unknown) => void): void {
+      this.touchedAt.delete(sid);
+      (pgStore.prototype as any).destroy.call(this, sid, fn);
     }
   }
 
