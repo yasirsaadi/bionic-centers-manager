@@ -48,7 +48,7 @@ function filledIn(a: PhysioExamV2 | null, key: string): boolean {
 /** نصُّ «غير معروف» لسؤالٍ مكتوب — جوابٌ تامّ، ويُذكر نقصاً في الخطّة. */
 export const UNKNOWN_TEXT_ANSWER = "غير معروف / لم يُقَس";
 
-export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCancel, onJumpTo, mayStart, answers, onAnswersChange, onToggleUnknown }: {
+export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCancel, onJumpTo, onMarkMissing, mayStart, answers, onAnswersChange, onToggleUnknown }: {
   state: DraftState | undefined;
   /** الاستمارةُ كما هي الآن (لا المحفوظة) — لتقول أيُّ خاناتِ الأسئلة أُجيبت. */
   assessment: PhysioExamV2 | null;
@@ -59,6 +59,8 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
   onCancel: (jobId: number) => void;
   /** ينقل إلى الخانة في الاستمارة. */
   onJumpTo: (key: string) => void;
+  /** طلبُ المالك ٢٠٢٦-١٢-٠٤ — يعلّم الخاناتِ بالأحمر وينزل إلى أوّلها. */
+  onMarkMissing?: (keys: string[]) => void;
   /** لكاتب المعاينة والمعتمِد والمسؤول وحدهم (الخادمُ يقول — `canEdit`). */
   mayStart: boolean;
   /** المراجعة — **الأجوبةُ المكتوبة تُحفظ مع المسوّدة** (`payload.aiAnswerDrafts`، خارجَ بصمة المحتوى): الخروجُ والعودةُ لا يضيّعانها.
@@ -96,6 +98,16 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
   }, [job, assessment, unknownKeys]);
   const textLeft = job?.status === "needs_answers" ? job.questions.filter((q) => !(q.examFields?.length) && !(text[q.id] ?? "").trim()).length : 0;
 
+  /** أوّلُ جوابٍ مكتوبٍ فارغ: إطارُه أحمر والمؤشّرُ فيه. */
+  const [textMarked, setTextMarked] = useState(false);
+  const focusFirstTextAnswer = () => {
+    setTextMarked(true);
+    const q = job?.questions.find((x) => !(x.examFields?.length) && !(text[x.id] ?? "").trim());
+    if (!q) return;
+    const el = document.querySelector<HTMLTextAreaElement>(`[data-testid="draft-ai-answer-${q.id}"]`);
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    el?.focus({ preventScroll: true });
+  };
   const startButton = (label: string) => mayStart ? (
     <div className="flex flex-col gap-1">
       <Button type="button" size="sm" className="bg-violet-700 hover:bg-violet-800 gap-1 self-start" disabled={busy || Boolean(disabledReason)}
@@ -178,7 +190,9 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
                 ) : (
                   <div className="flex flex-col gap-1 min-w-0">
                     <Textarea rows={2} value={text[q.id] ?? ""} onChange={(e) => setText((t) => ({ ...t, [q.id]: e.target.value }))}
-                      placeholder="الجواب" data-testid={`draft-ai-answer-${q.id}`} />
+                      placeholder="الجواب" data-testid={`draft-ai-answer-${q.id}`}
+                      className={cn(textMarked && !(text[q.id] ?? "").trim() && "border-red-500 ring-2 ring-red-400 bg-red-50")}
+                      data-missing={textMarked && !(text[q.id] ?? "").trim() ? "1" : undefined} />
                     {!(text[q.id] ?? "").trim() && (
                       <button type="button" className="self-start rounded-md border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] text-slate-700"
                         onClick={() => setText((t) => ({ ...t, [q.id]: UNKNOWN_TEXT_ANSWER }))} data-testid={`draft-ai-answer-unknown-${q.id}`}>
@@ -191,13 +205,27 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
             );
           })}
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" className="bg-violet-700 hover:bg-violet-800" disabled={busy || typedMissing.length > 0 || textLeft > 0}
-              onClick={() => onContinue(job.questions.filter((q) => !(q.examFields?.length)).map((q) => ({ id: q.id, answer: (text[q.id] ?? "").trim() })))}
-              data-testid="button-draft-ai-continue">أكمل — أرسل لـ Bionic AI</Button>
+            {/*  طلبُ المالك ٢٠٢٦-١٢-٠٤ — **الزرُّ لا يُعطَّل بالناقص**: ضغطُه يعلّم ما بقي بالأحمر وينزل إلى أوّله (كان معطَّلاً فلا يدلّ على شيء). */}
+            <Button type="button" size="sm" className="bg-violet-700 hover:bg-violet-800" disabled={busy}
+              onClick={() => {
+                if (typedMissing.length > 0) { onMarkMissing ? onMarkMissing(typedMissing) : onJumpTo(typedMissing[0]); return; }
+                if (textLeft > 0) { focusFirstTextAnswer(); return; }
+                onContinue(job.questions.filter((q) => !(q.examFields?.length)).map((q) => ({ id: q.id, answer: (text[q.id] ?? "").trim() })));
+              }}
+              data-testid="button-draft-ai-continue" data-left={typedMissing.length + textLeft}>أكمل — أرسل لـ Bionic AI</Button>
             {(typedMissing.length > 0 || textLeft > 0) && (
-              <span className="text-[11px] text-slate-700 min-w-0" data-testid="draft-ai-left">
-                بقي: {[...typedMissing.slice(0, 4).map((k) => examFieldLabel(k, group)), ...(typedMissing.length > 4 ? ["…"] : []),
-                  ...(textLeft ? [`${ar(textLeft)} ${textLeft === 1 ? "جوابٌ مكتوب" : "أجوبةٌ مكتوبة"}`] : [])].join("، ")}
+              <span className="flex flex-wrap items-center gap-1 text-[11px] font-semibold text-red-700 min-w-0" data-testid="draft-ai-left">
+                <span>بقي:</span>
+                {typedMissing.map((k) => (
+                  <button key={k} type="button" className="rounded border border-red-400 bg-red-50 px-1.5 py-0.5 text-red-800 hover:bg-red-100"
+                    onClick={() => (onMarkMissing ? onMarkMissing([k]) : onJumpTo(k))} data-testid={`draft-ai-left-${k.replace(".", "-")}`}>
+                    {examFieldLabel(k, group)}
+                  </button>
+                ))}
+                {textLeft > 0 && (
+                  <button type="button" className="rounded border border-red-400 bg-red-50 px-1.5 py-0.5 text-red-800 hover:bg-red-100" onClick={focusFirstTextAnswer}
+                    data-testid="draft-ai-left-text">{`${ar(textLeft)} ${textLeft === 1 ? "جوابٌ مكتوب" : "أجوبةٌ مكتوبة"}`}</button>
+                )}
               </span>
             )}
           </div>
@@ -266,6 +294,12 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
               ) : <div><b>لم يكتب Bionic AI الخطّة:</b> {errorText(job)}</div>}
               {(job.blockingGates ?? []).length > 0 && (
                 <ul className="m-0 ps-4 list-disc">{job.blockingGates!.map((g) => <li key={g.code}>{g.reasonAr}</li>)}</ul>
+              )}
+              {(job.errorFields ?? []).length > 0 && (
+                <Button type="button" size="sm" variant="outline" className="h-7 border-red-400 bg-white text-red-800 hover:bg-red-100"
+                  onClick={() => (onMarkMissing ? onMarkMissing(job.errorFields!) : onJumpTo(job.errorFields![0]))} data-testid="button-draft-ai-failed-go">
+                  اذهب إلى الخانات ({ar(job.errorFields!.length)}) — مُعلَّمةٌ بالأحمر
+                </Button>
               )}
             </div>
           </div>

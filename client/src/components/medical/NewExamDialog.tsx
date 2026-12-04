@@ -62,6 +62,7 @@ import { RedFlagReviewBox } from "@/components/physio/RedFlagReviewBox";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { formatTimeIraq } from "@/lib/utils";
 import { DraftAiCard, askedFieldsOf } from "@/components/physio/DraftAiCard";
+import { examRoot, focusExamField, keepMarksAfterEdit, revealFirstMissing, unionMarks } from "@/lib/exam_missing";
 import {
   OPEN_DRAFTS_KEY, draftFetch, draftJobStatusLabel, draftKey, signOutcomeLine, signedAgentToast, type DraftState, type DraftView,
 } from "@/lib/exam_draft";
@@ -795,10 +796,22 @@ export function NewExamDialog({
     if (e?.code === "draft_version_changed") draftConflictRef.current = true;
     if (e?.code === "draft_version_changed") setDraftConflict({ currentVersion: Number(e.body?.currentVersion), draft: e.body?.draft ?? null });
     const missing = Array.isArray(e?.body?.missingLabels) ? `: ${e.body.missingLabels.slice(0, 5).join("، ")}` : "";
-    toast({ title: "Bionic AI", description: `${e?.message ?? "تعذّر الطلب"}${missing}`, variant: "destructive" });
+    //  طلبُ المالك ٢٠٢٦-١٢-٠٤ — **ما ينقص يُعلَّم بالأحمر ويُنزَل إليه**، لا رسالةٌ وحدها (`draft_incomplete` و`answer_incomplete_fields` يحملان المفاتيح).
+    if (Array.isArray(e?.body?.missing) && e.body.missing.length) markMissing(e.body.missing.filter((k: unknown): k is string => typeof k === "string"));
+    toast({ title: "Bionic AI", description: `${e?.message ?? "تعذّر الطلب"}${missing}${Array.isArray(e?.body?.missing) && e.body.missing.length ? " — مُعلَّمةٌ بالأحمر في الاستمارة" : ""}`, variant: "destructive" });
     refreshDraft();
   };
+  /** الإلزاميُّ الناقص قبل Bionic AI — بقاعدة الخادم نفسِها (`parseExamV2`): يُعلَّم ويُنزَل إليه ولا يُرسَل طلبٌ يُردّ. */
+  const aiPrecheck = (): boolean => {
+    if (!isExamV2(assessment)) return true;
+    const r = parseExamV2(assessment, { today, diagnosis: form.diagnosis });
+    if (r.ok && !r.missing.length) return true;
+    markMissing(r.missing);
+    toast({ title: "أكمل قبل Bionic AI", description: r.ok ? missingToast(r.missing, r.value.core?.group) : r.error, variant: "destructive" });
+    return false;
+  };
   const startAi = async () => {
+    if (!aiPrecheck()) return;
     setAiBusy(true);
     try {
       const d = await flushDraft(true);
@@ -809,6 +822,7 @@ export function NewExamDialog({
     } catch (e: any) { aiErr(e); } finally { setAiBusy(false); }
   };
   const continueAi = async (answers: { id: string; answer: string }[]) => {
+    if (!aiPrecheck()) return;
     setAiBusy(true);
     try {
       const d = await flushDraft(true);
@@ -834,19 +848,27 @@ export function NewExamDialog({
       onOpenChange(false);
     } catch (e: any) { aiErr(e); }
   };
+  //  ينقل إلى الخانة بمفتاحها — وخانةُ الوحدة قبل اختيار المجموعة لا تُرسم بعد: يُنزَل إلى «مجموعة التشخيص» ويُقال ذلك (كان يرجع صامتاً).
   const jumpToField = (key: string) => {
-    const [part, k] = key.split(".");
-    const tid = key === "core.group" ? "pt-v2-group-pick" : part === "redFlags" ? `pt-v2-rf-${k}` : `pt-v2-${part}-${k}`;
-    const el = document.querySelector<HTMLElement>(`[role="dialog"] [data-testid="${tid}"]`);
-    if (!el) return;
-    //  والخانةُ في قسمٍ مطويّ يُفتح قبل النزول إليها — وإلّا نزلت الشاشةُ إلى ما لا يُرى.
-    const fold = el.closest("details");
-    if (fold && !fold.open) fold.open = true;
-    el.scrollIntoView({ block: "center", behavior: "smooth" });
-    el.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
+    void focusExamField(key).then((r) => {
+      if (r === "group") toast({ title: "اختر مجموعة التشخيص أوّلاً", description: "هذه الخانةُ تظهر في الاستمارة بعد اختيار المجموعة." });
+    });
+  };
+  /** **يعلّم الناقصَ بالأحمر وينزل إلى أوّله** — مع ما بقي معلَّماً قبله (لا يمحوه). */
+  const markMissing = (keys: readonly string[]) => {
+    if (!keys.length) return;
+    setAssessMissing((m) => unionMarks(m, keys));
+    scrollToFirstMissing();
   };
   const draftState = draftOn ? draftQ.data : undefined;
   const askedKeys = askedFieldsOf(draftState);
+  //  طلبُ المالك ٢٠٢٦-١٢-٠٤ — **توقّف Bionic AI يطلب خاناتٍ** (`exam_confirmation_needed`): تُعلَّم بالأحمر حين تُفتح الاستمارة (والزرُّ في بطاقته ينزل إليها).
+  const failedFieldsSig = draftState?.job?.status === "failed" ? `${draftState.job.id}:${(draftState.job.errorFields ?? []).join(",")}` : "";
+  useEffect(() => {
+    const f = draftState?.job?.status === "failed" ? draftState.job.errorFields ?? [] : [];
+    if (f.length) setAssessMissing((m) => unionMarks(m, f));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [failedFieldsSig]);
 
   // ══ §4.hf — **زرُّ Bionic AI في آخر الاستمارة وقسمُه تحته** ═══════════════════════════════════════════════════════════
   //  الاستمارةُ الأولى كما كانت، وفي آخرها «استعن بـ Bionic AI لكتابة الخطة العلاجية»: مَن يحقّ له يفتح القسمَ (فتصير المسوّدةُ الثالثة وتحمل الأولى كاملةً)،
@@ -1118,22 +1140,8 @@ export function NewExamDialog({
   //  §4.hf (التكملة — واقعةُ أمير سداد صباح): **إلى خانةٍ ظاهرة**، وقسمُ Bionic AI أوّلاً حين يكون مفتوحاً (ورقةُ الاستمارة الأولى فوقه تُعلَّم بالمفتاح نفسِه
   //  — «الإحساس» — فكانت الشاشةُ تنزل إلى «تقييم الألم» أعلاه لا إلى الخانة الناقصة في القسم)، والمطويُّ (`<details>`) يُفتح قبل النزول.
   const scrollToFirstMissing = () => {
-    setTimeout(() => {
-      const root = document.querySelector<HTMLElement>('[role="dialog"]');
-      if (!root) return;
-      const scopes = [root.querySelector<HTMLElement>('[data-testid="exam-ai-section"]'), root].filter((x): x is HTMLElement => Boolean(x));
-      let el: HTMLElement | null = null;
-      for (const sc of scopes) {
-        for (const c of Array.from(sc.querySelectorAll<HTMLElement>('[data-missing="1"]'))) {
-          for (let d = c.parentElement?.closest("details"); d; d = d.parentElement?.closest("details")) if (!(d as HTMLDetailsElement).open) (d as HTMLDetailsElement).open = true;
-          if (c.getClientRects().length > 0) { el = c; break; }
-        }
-        if (el) break;
-      }
-      if (!el) return;
-      el.scrollIntoView({ block: "center", behavior: "smooth" });
-      el.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
-    }, 50);
+    //  بعد أن تُرسم العلاماتُ الجديدة — ثمّ أوّلُ خانةٍ ظاهرة (يُفتح المطويُّ فوقها)، في نافذة المعاينة لا في نافذة تأكيدٍ فوقها (`examRoot`).
+    setTimeout(() => { void revealFirstMissing(examRoot()); }, 50);
   };
   //  المراجعة: الأسماءُ لا العددُ وحده — أوّلُ أربعةٍ منها ثمّ «…».
   const missingToast = (keys: string[], group?: unknown) => {
@@ -1238,7 +1246,7 @@ export function NewExamDialog({
       </AlertDialogContent>
     </AlertDialog>
     <AlertDialog open={aiIncompleteAsk !== null} onOpenChange={(o) => { if (!o) setAiIncompleteAsk(null); }}>
-      <AlertDialogContent dir="rtl" data-testid="dialog-exam-ai-incomplete">
+      <AlertDialogContent dir="rtl" data-testid="dialog-exam-ai-incomplete" onCloseAutoFocus={(e) => { e.preventDefault(); scrollToFirstMissing(); }}>
         <AlertDialogHeader>
           <AlertDialogTitle>قسمُ Bionic AI مفتوح — خاناتُه ناقصة</AlertDialogTitle>
           <AlertDialogDescription>
@@ -1293,7 +1301,7 @@ export function NewExamDialog({
     </AlertDialog>
     <Dialog open={open} onOpenChange={(o) => { if (!o && rfStep !== null) finishRfStep(); else if (!o) closeWithDraft(); else onOpenChange(o); }}>
       {/*  §4.hf — عمودُ الشبكة لا يتّسع لأعرض محتوى (جدولُ الوظائف في الأولى كان يمدّه ٢١ نقطة على الهاتف فينزاح المحتوى). */}
-      <DialogContent className={`${onSheetForm ? "sm:max-w-4xl overflow-x-hidden grid-cols-[minmax(0,1fr)]" : "sm:max-w-[620px]"} max-h-[92vh] overflow-y-auto`} dir="rtl">
+      <DialogContent className={`${onSheetForm ? "sm:max-w-4xl overflow-x-hidden grid-cols-[minmax(0,1fr)]" : "sm:max-w-[620px]"} max-h-[92vh] overflow-y-auto`} dir="rtl" data-exam-dialog="1">
         {rfStep !== null ? (
           //  ══ **«أرسل للاعتماد» داخل المعاينة** — المعاينةُ حُفظت، والإجراءُ العاجل لا ينتظر؛ هنا الملاحظةُ والإرسال ══
           <>
@@ -1491,7 +1499,7 @@ export function NewExamDialog({
                 notes={form.notes}
                 onNotes={(v) => setForm((p) => ({ ...p, notes: v }))}
                 assessment={assessment}
-                onAssessment={(v) => { setAssessment(v); setAssessMissing([]); }}
+                onAssessment={(v) => { setAssessMissing((m) => keepMarksAfterEdit(m, assessment, v, isExamV2(v) ? parseExamV2(v, { today, diagnosis: form.diagnosis }).missing : null)); setAssessment(v); }}
                 lang={assessLang}
                 onLang={setAssessLang}
                 missing={sheetMissing}
@@ -1554,21 +1562,27 @@ export function NewExamDialog({
               </p>
             )}
             <div className="rounded-lg border border-slate-300 bg-slate-50 p-2 md:p-3 min-w-0">
-              <ExamV2Form value={assessment as PhysioExamV2} onChange={(v) => { setAssessment(v); setAssessMissing([]); }}
+              <ExamV2Form value={assessment as PhysioExamV2} onChange={(v) => { setAssessMissing((m) => keepMarksAfterEdit(m, assessment, v, parseExamV2(v, { today, diagnosis: form.diagnosis }).missing)); setAssessment(v); }}
                 diagnosis={form.diagnosis}
-                onDiagnosis={(v) => { setForm((p) => ({ ...p, diagnosis: v })); setRx((r) => ({ ...r, diseaseType: v })); setSheetMissing((m) => m.filter((k) => k !== "diagnosis")); }}
+                onDiagnosis={(v) => { setForm((p) => ({ ...p, diagnosis: v })); setRx((r) => ({ ...r, diseaseType: v })); setSheetMissing((m) => m.filter((k) => k !== "diagnosis")); if (v.trim()) setAssessMissing((m) => m.filter((k) => k !== "diagnosis")); }}
                 missing={[...assessMissing, ...(sheetMissing.includes("diagnosis") ? ["diagnosis"] : [])]} today={today} prefilled={v2Prefilled} testIdPrefix="pt-v2"
                 onRedFlagsBulkNo={(stillAccurate = true) => { redFlagsBulkNoRef.current = stillAccurate; }}
                 diagnosisStarter={sheetVals?.presentingComplaint ?? null} asked={askedKeys}
                 safetyTexts={[form.chiefComplaint, form.clinicalFindings, form.notes, ...(draftState?.job?.qa ?? []).flatMap((r) => r.answers.map((x) => x.answer))]} />
             </div>
             {aiGapsText && (
-              <p className="m-0 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800" data-testid="exam-ai-gaps">إلزاميّ قبل الحفظ — {aiGapsText}.</p>
+              <div className="m-0 flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800" data-testid="exam-ai-gaps">
+                <span className="min-w-0">إلزاميّ قبل الحفظ — {aiGapsText}.</span>
+                <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 border-red-400 bg-white text-red-800 hover:bg-red-100" data-testid="button-exam-ai-gaps-go"
+                  onClick={() => { if (isExamV2(assessment)) markMissing(parseExamV2(assessment, { today, diagnosis: form.diagnosis }).missing); }}>
+                  اذهب إلى الناقص
+                </Button>
+              </div>
             )}
             <div data-testid="exam-draft-ai">
               <DraftAiCard state={draftState} assessment={assessment as PhysioExamV2} busy={aiBusy || save.isPending}
                 mayStart={Boolean(draftState?.canEdit || !draftState?.draft) && aiAllowed(aiAccess)}
-                onStart={() => void startAi()} onContinue={(a) => void continueAi(a)} onCancel={(id) => void cancelAi(id)} onJumpTo={jumpToField}
+                onStart={() => void startAi()} onContinue={(a) => void continueAi(a)} onCancel={(id) => void cancelAi(id)} onJumpTo={jumpToField} onMarkMissing={markMissing}
                 answers={aiAnswerDrafts} onAnswersChange={setAiAnswerDrafts}
                 onToggleUnknown={(k) => setAssessment((cur) => {
                   const a0 = cur as PhysioExamV2;

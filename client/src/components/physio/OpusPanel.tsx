@@ -24,6 +24,7 @@ import { BionicAiGate } from "@/components/physio/BionicAiGate";
 import { V1_NO_AI_NOTICE } from "@/lib/ai_access";
 import { aiAllowed, aiMayContinue, requestAiAccess, withdrawAiAccess } from "@/lib/ai_access";
 import { examFieldLabel } from "@/lib/exam_field_label";
+import { revealElement } from "@/lib/exam_missing";
 
 export const RUN_LABEL = "اكتب الخطّة بـ Bionic AI";
 export const RERUN_LABEL = "أعد";
@@ -151,7 +152,14 @@ export function OpusPanel({ examId, patientId, gate, summary, assessment }: {
       toast({ title: "أُرسلت الأجوبة — يكمل Bionic AI", description: n ? `وحُفظت في المعاينة — النسخة ${ar(n)}` : undefined });
     },
     onError: (e: any) => {
-      if ((e?.code === "answer_incomplete_fields" || e?.code === "exam_field_not_requested") && Array.isArray(e?.body?.missing)) setFieldMissing(e.body.missing);
+      if ((e?.code === "answer_incomplete_fields" || e?.code === "exam_field_not_requested") && Array.isArray(e?.body?.missing)) {
+        setFieldMissing(e.body.missing);
+        //  طلبُ المالك ٢٠٢٦-١٢-٠٤ — ويُنزَل إلى أوّل خانةٍ حمراء (لا رسالةٌ وحدها).
+        setTimeout(() => {
+          const el = document.querySelector<HTMLElement>('[data-testid^="opus-field-"][data-missing="1"]');
+          if (el) void revealElement(el);
+        }, 50);
+      }
       //  المعاينةُ تغيّرت بعد السؤال — أُعيد التشغيل؛ الأجوبةُ المكتوبة هنا لا تنطبق على الأسئلة الجديدة.
       if (e?.code === "exam_changed") { setAnswers({}); setFieldVals({}); setFieldMissing([]); }
       if (e?.code === "exam_field_already_answered") setAlreadyAnswered(true);

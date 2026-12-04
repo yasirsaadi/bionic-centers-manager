@@ -7,7 +7,7 @@ import { logAudit } from "../accounting/ledger";
 import { notifyChange, notifyUser } from "../live/updates";
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
 import {
-  AUTO_TRIGGERS, isActiveJobStatus, providerBlockApplies, JOB_ERROR_TEXTS, JOB_MAX_FAILURES, MAX_QUESTION_ROUNDS, REVISE_TRIGGER, jobErrorDetailAr, validateAnswers,
+  AUTO_TRIGGERS, isActiveJobStatus, providerBlockApplies, JOB_ERROR_TEXTS, JOB_MAX_FAILURES, MAX_QUESTION_ROUNDS, REVISE_TRIGGER, examConfirmFields, jobErrorDetailAr, validateAnswers,
   isOpusAwaiting, type AgentQuestion, type JobStatus, type JobTrigger, type QaRound, type ReviseScope,
 } from "@shared/physio_agent";
 import { EDIT_GATE_REASONS } from "@shared/physio_plan_edit_gates";
@@ -88,6 +88,8 @@ export function jobView(j: JobRecord, planId: number | null = null, opts: { appr
       savedVersion: j.savedVersion, errorDetailAr: jobErrorDetailAr(j.errorCode, j.errorDetail, GATE_REASONS_ALL) }
       //  **وما يكمله الفاحصُ في المعاينة يصله بأسمائه** (واقعةُ ٣٢٩٠): أسماءُ خاناتٍ لا ملاحظةُ معتمِد — بلاها يرى «أكمل مجموعةَ التشخيص» ولا يعرف ماذا.
       : j.errorCode === "exam_confirmation_needed" ? { errorDetailAr: jobErrorDetailAr(j.errorCode, j.errorDetail, GATE_REASONS_ALL) } : {}),
+    //  طلبُ المالك ٢٠٢٦-١٢-٠٤ — **مفاتيحُ ما يكمله الفاحصُ** لكلّ قارئ (أسماءُ خاناتٍ لا ملاحظات): تُعلَّم بالأحمر ويُنزَل إليها.
+    ...(j.errorCode === "exam_confirmation_needed" ? { errorFields: examConfirmFields(j.errorCode, j.errorDetail) } : {}),
     questions: j.status === "needs_answers" ? j.questions : [], questionRounds: j.questionRounds, qa: j.qa.map((r) => ({ round: r.round, at: r.at, byName: r.byName,
       ...(r.examVersion ? { examVersion: r.examVersion } : {}),
       answers: r.answers.map((a) => ({ id: a.id, questionAr: a.questionAr, answer: a.answer, ...(a.fields ? { fields: a.fields, examVersion: a.examVersion ?? null } : {}) })) })),
