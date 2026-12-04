@@ -23,7 +23,7 @@ import { storage } from "./storage";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
 import { setExamAnswerInvariantHookForTests, writeAnswersToExamTx } from "./physio_agent/exam_answers";
 import { applyProductionChecks, productionChecksDrift } from "./test_fixtures/production_checks";
-import { applyPlanGates, buildLibraryPlan, protocolNumberRange, rescalePhaseRanges, type GateContext, type GateProtocol } from "@shared/physio_agent_gates";
+import { applyPlanGates, buildLibraryPlan, paramsAtPlanMinutes, protocolNumberRange, rescalePhaseRanges, restampPhaseTimeframes, staleVisitNumbers, type GateContext, type GateProtocol } from "@shared/physio_agent_gates";
 import {
   ASK_QUESTIONS_SCHEMA, OPUS_AWAITING_LABEL, opusPlanStub, parseDecline, parseNewFinding, parseQuestions, parseReview, parseSubmittedPlan, planAccessFor,
   protocolSessionCeiling, STRICT_TOOLS, SUBMIT_PLAN_SCHEMA, SUBMIT_REVIEW_SCHEMA, normalizeSourceUrl, validateAnswers,
@@ -420,6 +420,70 @@ async function main() {
       { phase: 2, from_exercise_id: 1, to_exercise_id: 3, reason_ar: "x" }] }));
     return [r.plan.phases.map((p) => p.exercises.map((x) => x.exerciseId)), codes(r).filter((c) => c.startsWith("exercise_"))]; })(),
     [[[3, 2], [2]], ["exercise_draft", "exercise_draft", "exercise_changed", "exercise_draft_substitute", "exercise_not_in_protocol"]]);
+  //  تقريرُ وكيل المتصفّح (الحالة ٣): التحفيزُ ١٥ دقيقة في الجدول و٢٠ في الإعدادات — المدّةُ في الإعدادات بدقائق الخطّة، وسطرٌ يقول ما تغيّر.
+  same("DM.1 **مدّةُ الإعدادات بدقائق الخطّة** وسطرٌ «المدّة عُدّلت من 20 إلى 15»، وبلا اختلافٍ لا سطر", (() => {
+    const pr = proto({ devices: proto().devices.map((l) => (l.deviceCode === "electro" ? { ...l, params: { frequencyHz: "100", durationMin: "20" } } : l)) });
+    const r15 = gate(lib({ devices: [dev("electro", { minutes: 15 })] }), { protocol: pr });
+    const r20 = gate(lib({ devices: [dev("electro", { minutes: 20 })] }), { protocol: pr });
+    const e = r15.log.find((x) => x.code === "device_minutes_from_plan");
+    return [r15.plan.devices[0].protocolParams, e?.kind, e?.reasonAr, r20.plan.devices[0].protocolParams.durationMin, codes(r20).includes("device_minutes_from_plan")]; })(),
+    [{ frequencyHz: "100", durationMin: "15" }, "info", "المدّة عُدّلت من 20 إلى 15", "20", false]);
+  same("DM.2 `paramsAtPlanMinutes`: المدى يُكتب بالدقائق، والرقمُ الهنديُّ المساوي لا يتغيّر، وبلا خانةٍ أو بلا دقائق كما هو",
+    [paramsAtPlanMinutes({ durationMin: "15–20" }, 15), paramsAtPlanMinutes({ durationMin: "١٥" }, 15).from, paramsAtPlanMinutes({ mode: "x" }, 15), paramsAtPlanMinutes({ durationMin: "20" }, null).from],
+    [{ params: { durationMin: "15" }, from: "15–20" }, null, { params: { mode: "x" }, from: null }, null]);
+  same("DM.3 **غيرُ الرقم الصرف يبقى كما كُتب**: «حسب التحمّل» و«10 لكل منطقة» لا تصيران دقائقَ الخطّة، و«٢٠» تصير",
+    [paramsAtPlanMinutes({ durationMin: "حسب التحمّل" }, 15), paramsAtPlanMinutes({ durationMin: "10 لكل منطقة" }, 30), paramsAtPlanMinutes({ durationMin: "٢٠" }, 15).params.durationMin],
+    [{ params: { durationMin: "حسب التحمّل" }, from: null }, { params: { durationMin: "10 لكل منطقة" }, from: null }, "15"]);
+  //  تقريرُ وكيل المتصفّح (الحالتان ٢ و١٠): توقيتُ المرحلة المنسوخ لا يطابق العددَ والتواتر، و«في الجلسة ١٨» في خطّةٍ من ١٢ زيارة.
+  const proto18 = () => proto({ totalSessions: 18, maxTotalSessions: 24, sessionsPerWeek: 6, phases: [
+    { ...proto().phases[0], sessionFrom: 1, sessionTo: 6, timeframe: "نحو الأسبوع الأوّل", timeframeEn: "About the first week" },
+    { ...proto().phases[1], sessionFrom: 7, sessionTo: 12, timeframe: "نحو الأسبوع الثاني", timeframeEn: "About week 2" },
+    { ...proto().phases[1], position: 3, nameAr: "ثالثة", nameEn: "Three", sessionFrom: 13, sessionTo: 18, timeframe: "نحو الأسبوع الثالث", timeframeEn: "About week 3",
+      progressCriteria: "في الجلسة ١٨: تمديدٌ واحد بستّ جلسات (حتى ٢٤) إن لم يبلغ الهدف؛ والألمُ حتى ٥ من ١٠", progressCriteriaEn: "At session 18: one extension of six sessions (to 24)" }] });
+  const iso = (t: string | null | undefined) => String(t ?? "").replace(/[\u2066\u2069]/g, "");
+  same("TF.1 **خطّةٌ من ١٢ زيارة من بروتوكولٍ من ١٨**: «في الجلسة ١٨ … حتى ٢٤» يُنبَّه للكاتب والمعتمِد تنبيهاً لا منعاً، بالعربية والإنكليزية", (() => {
+    const r = gate(lib({ dose: { total_sessions: 12, sessions_per_week: 6, session_minutes: 50, why_en: null } }), { protocol: proto18() });
+    const st = r.log.filter((x) => x.code === "stale_visit_reference");
+    return [st.map((x) => [x.kind, x.target, x.after]), r.blocking.some((b) => b.code === "stale_visit_reference"), /الزيارات 18، 24 وآخرُ زيارةٍ في الخطّة 12/.test(st[0]?.reasonAr ?? "")]; })(),
+    [[["warning", "phase:3", [18, 24]], ["warning", "phase:3", [18, 24]]], false, true]);
+  same("TF.2 **التوقيتُ يُحسب من النطاق الجديد** (١٢ × ٦ ⟵ 1–4 · 5–8 · 9–12) **قبل نصّ البروتوكول الباقي** («— نحو الأسبوع الأوّل»)", (() => {
+    const r = gate(lib({ dose: { total_sessions: 12, sessions_per_week: 6, session_minutes: 50, why_en: null } }), { protocol: proto18() });
+    return r.plan.phases.map((p) => [p.sessionFrom, p.sessionTo, iso(p.timeframe), p.timeframeEn]); })(),
+    [[1, 4, "الزيارات 1–4 ≈ الأسبوع 1 بمعدّل 6 في الأسبوع — نحو الأسبوع الأوّل", "Visits 1–4 ≈ week 1 at 6/week — About the first week"],
+      [5, 8, "الزيارات 5–8 ≈ الأسبوعان 1–2 بمعدّل 6 في الأسبوع — نحو الأسبوع الثاني", "Visits 5–8 ≈ weeks 1–2 at 6/week — About week 2"],
+      [9, 12, "الزيارات 9–12 ≈ الأسبوع 2 بمعدّل 6 في الأسبوع — نحو الأسبوع الثالث", "Visits 9–12 ≈ week 2 at 6/week — About week 3"]]);
+  same("TF.3 **والتواترُ وحده يغيّره** (١٨ × ٣)، **والعددُ والتواترُ كالبروتوكول ⟵ النصُّ كما كُتب ولا تنبيه** (التمديدُ بعد آخر زيارة مقصود)", (() => {
+    const r3 = gate(lib({ dose: { total_sessions: 18, sessions_per_week: 3, session_minutes: 50, why_en: null } }), { protocol: proto18() });
+    const r6 = gate(lib({ dose: { total_sessions: 18, sessions_per_week: 6, session_minutes: 50, why_en: null } }), { protocol: proto18() });
+    return [iso(r3.plan.phases[2].timeframe), r6.plan.phases.map((p) => p.timeframe), codes(r6).includes("stale_visit_reference")]; })(),
+    ["الزيارات 13–18 ≈ الأسبوعان 5–6 بمعدّل 3 في الأسبوع — نحو الأسبوع الثالث", ["نحو الأسبوع الأوّل", "نحو الأسبوع الثاني", "نحو الأسبوع الثالث"], false]);
+  //  مراجعةُ التحقّق: بروتوكولُ الكتل (الكفّةُ المدوّرة ١٧٨) — الزياراتُ غيرُ متّصلة بالأسابيع، فلا أسبوعَ خطّيّاً ونصُّه بحرفه.
+  const protoBlocks = () => proto({ totalSessions: 18, maxTotalSessions: 24, sessionsPerWeek: 6, phases: [
+    { ...proto().phases[0], sessionFrom: 1, sessionTo: 6, timeframe: "الكتلةُ الأولى — الأسبوعان ١–٢ (المحميّ: حين يأذن الجرّاح)، ثمّ البيتُ حتى الأسبوع ٦ (المحميّ: ٨)",
+      timeframeEn: "Block 1 — weeks 1–2 (protected: when the surgeon allows), then home to week 6 (protected: 8)" },
+    { ...proto().phases[1], sessionFrom: 7, sessionTo: 18, timeframe: "الكتلةُ الثانية — من الأسبوع ٦ (المحميّ: ٨) يومياً أسبوعين، ثمّ البيتُ حتى الأسبوع ١٢",
+      timeframeEn: "Block 2 — from week 6 (protected: 8), daily for two weeks, then home to week 12" }] });
+  same("TF.5 **بروتوكولُ الكتل لا يُمحى توقيتُه** (١٢ × ٣ من ١٨ × ٦): «من الأسبوع ٦ (المحميّ: ٨)» و«حين يأذن الجرّاح» بحرفهما بلا «≈ الأسبوع»، **وبأسابيع ما بعد العملية بلا «كتلة» كذلك**", (() => {
+    const r = gate(lib({ dose: { total_sessions: 12, sessions_per_week: 3, session_minutes: 50, why_en: null } }), { protocol: protoBlocks() });
+    const postOp = restampPhaseTimeframes([{ sessionFrom: 1, sessionTo: 6, timeframe: "الأسابيعُ ١–٤ بعد العملية", timeframeEn: null }], 3);
+    return [r.plan.phases.map((p) => [p.sessionFrom, p.sessionTo, p.timeframe, p.timeframeEn]), postOp[0].timeframe]; })(),
+    [[[1, 4, protoBlocks().phases[0].timeframe, protoBlocks().phases[0].timeframeEn], [5, 12, protoBlocks().phases[1].timeframe, protoBlocks().phases[1].timeframeEn]],
+      "الأسابيعُ ١–٤ بعد العملية"]);
+  same("TF.6 **مرحلةٌ بلا نطاق تُبقي نصَّها** (التواترُ وحده تغيّر ولا محسوبَ لها)، **وإعادةُ الحساب لا تكرّر السطر المحسوب**", (() => {
+    const pr = proto18();
+    pr.phases = pr.phases.map((p) => ({ ...p, sessionFrom: null, sessionTo: null }));
+    const r = gate(lib({ dose: { total_sessions: 18, sessions_per_week: 3, session_minutes: 50, why_en: null } }), { protocol: pr });
+    const once = restampPhaseTimeframes([{ sessionFrom: 1, sessionTo: 6, timeframe: "نحو الأسبوع الأوّل", timeframeEn: "About the first week" }], 6);
+    const twice = restampPhaseTimeframes([{ ...once[0], sessionTo: 9 }], 3);
+    return [r.plan.phases.map((p) => p.timeframe), iso(twice[0].timeframe), twice[0].timeframeEn]; })(),
+    [["نحو الأسبوع الأوّل", "نحو الأسبوع الثاني", "نحو الأسبوع الثالث"], "الزيارات 1–9 ≈ الأسابيع 1–3 بمعدّل 3 في الأسبوع — نحو الأسبوع الأوّل",
+      "Visits 1–9 ≈ weeks 1–3 at 3/week — About the first week"]);
+  same("TF.4 **ما ليس رقمَ زيارة لا يُعدّ**: «حتى ٣٠ ثانية» و«حتى ٨٠٪» و«حتى 110°» و«حتى ٥ من ١٠» و«حتى ١٠–١٥ دقيقة» — وأمّا «الجلسات ١٣–١٨» و«(to 30)» و«حتى ٢٤)» فنعم",
+    [staleVisitNumbers("ثبات حتى ٣٠ ثانية، وشدّةٌ حتى ٨٠٪، والثني حتى 110°، والألمُ حتى ٥ من ١٠، والمدّةُ حتى ١٠–١٥ دقيقة، وحتى 0.5 كغم", 12),
+      staleVisitNumbers("الجلساتُ ١٣–١٨ للتقوية (حتى ٢٤). Sessions 7-20; one extension (to 30)", 12)],
+    [[], [13, 18, 20, 24, 30]]);
+  same("TF.4ب **مدّةُ الجلسة ونسبتُها ليست رقمَ زيارة**: «جلسة 45 دقيقة» و«جلسة ٥٠ دقيقة» و«الجلسات 92٪» — و«في الجلسة ١٨ من الخطّة» رقمُ زيارة",
+    [staleVisitNumbers("جلسة 45 دقيقة، وجلسة ٥٠ دقيقة، ونجحت الجلسات 92٪", 12), staleVisitNumbers("في الجلسة ١٨ من الخطّة", 12)], [[], [18]]);
   same("G.12c **الثباتُ صفر ⟵ فارغ**، والجرعةُ بقيود القاعدة", (() => {
     const r = gate(oolPlan({ phases: [phase([{ exercise_id: 1, proposed_key: null, sets: 20, reps: 0, hold_seconds: 0, rest_seconds: 900, dose_note_ar: null, dose_note_en: null, why_en: null }])] }), { protocol: null });
     const x = r.plan.phases[0].exercises[0]; return [x.sets, x.reps, x.holdSeconds, x.restSeconds]; })(), [10, 1, null, 600]);

@@ -7,7 +7,7 @@
 // وما يمنع في كلّ حال: البوّابةُ مغلقة أو لا معاينةَ حيّة، والعددُ دون ما نُفّذ، والجرعةُ غيرُ صالحة، والخطّةُ الفارغة، والمراحلُ خارجَ بنية البروتوكول.
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr } from "./btl_devices";
-import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, planDeviceCount, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
+import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, paramsAtPlanMinutes, planDeviceCount, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, restampPhaseTimeframes, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_agent";
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText } from "./physio_agent_gates";
@@ -124,6 +124,7 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
     const v = clampInt(fixed.sessionsPerWeek, 1, spwMax);
     fix("spw_clamped", "clamped", "dose.sessions_per_week", `${GATE_REASONS.spw_clamped} (1–${arDigits(spwMax)})`, fixed.sessionsPerWeek, v, untouchedField("sessionsPerWeek"));
     fixed.sessionsPerWeek = v;
+    fixed.phases = restampPhaseTimeframes(fixed.phases, v);
   }
   const minMax = pr?.sessionMinutes ? Math.min(90, pr.sessionMinutes) : 90;
   if (fixed.sessionMinutes !== null && (fixed.sessionMinutes < 10 || fixed.sessionMinutes > minMax)) {
@@ -151,7 +152,8 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
     }
     if (!ok) {
       const before = ph.map((p) => [p.sessionFrom, p.sessionTo]);
-      fixed.phases = rescalePhaseRanges(ph, base?.totalSessions ?? null, fixed.totalSessions);
+      //  والتوقيتُ المحسوب يتبع النطاقاتِ المصحَّحة (ونصُّ البروتوكول باقٍ).
+      fixed.phases = restampPhaseTimeframes(rescalePhaseRanges(ph, base?.totalSessions ?? null, fixed.totalSessions), fixed.sessionsPerWeek);
       fix("phase_ranges_fixed", "clamped", "phases", GATE_REASONS.phase_ranges_fixed, before, fixed.phases.map((p) => [p.sessionFrom, p.sessionTo]),
         Boolean(base && canonicalJson(base.phases.map((p) => [p.sessionFrom, p.sessionTo])) === canonicalJson(before)));
     }
@@ -235,6 +237,8 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
       const v = clampInt(d.minutes, 1, minCap);
       fix("minutes_clamped", "clamped", target, `${GATE_REASONS.minutes_clamped} (1–${arDigits(minCap)})`, d.minutes, v, untouched);
       d.minutes = v;
+      //  المدّةُ في الإعدادات تتبع الدقائق المصحَّحة (`paramsAtPlanMinutes`).
+      d.protocolParams = paramsAtPlanMinutes(d.protocolParams, v).params;
     }
     //  EG6 — الموعدُ الدوريّ.
     if (line) {

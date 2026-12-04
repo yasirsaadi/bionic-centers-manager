@@ -174,6 +174,20 @@ async function main() {
       parseSubmittedPlan({ ...lib, phases: [{ name_ar: "x", exercises: [] }] }, lock).ok,
       parseSubmittedPlan({ mode: "out_of_library", protocol_id: null, phases: [{ name_ar: "x", exercises: [] }], exercise_changes: [{ phase: 1, from_exercise_id: 1, to_exercise_id: 2, reason_ar: "x" }] },
         { mode: "out_of_library", protocolId: null }).ok]; })(), [true, false, false, false, false]);
+  same("P.7tf **تعديلُ العدد أو التواتر يعيد حسابَ توقيت المرحلة** ونصُّ البروتوكول باقٍ، **وتصحيحُ النطاقات في البوّابة كذلك**، والتعديلُ الذي لم يمسّهما لا يلمسه", (() => {
+    const iso = (t: string | null) => String(t ?? "").replace(/[\u2066\u2069]/g, "");
+    const b = baseSnap();
+    b.phases[0].timeframe = "الزيارات 1–6 ≈ الأسبوع 1 بمعدّل 6 في الأسبوع — نحو الأسبوع الأوّل";
+    b.phases[1].timeframe = "نحو الأسبوع الثاني";
+    const run = (fn: (e: ReturnType<typeof editFromSnapshot>) => void) => { const e = editFromSnapshot(b); fn(e); return applyPlanEdit(b, e, lookups); };
+    const spw = run((e) => { e.sessionsPerWeek = 3; });
+    const same0 = run(() => {});
+    const total = run((e) => { e.totalSessions = 18; });
+    const g = applyEditGates(total, ectx({ protocol: proto({ maxTotalSessions: 24 }) }), "opus_amend", b);
+    return [spw.phases.map((p) => iso(p.timeframe)), same0.phases.map((p) => p.timeframe), g.snapshot.phases.map((p) => [p.sessionFrom, p.sessionTo, iso(p.timeframe)])]; })(),
+    [["الزيارات 1–6 ≈ الأسبوعان 1–2 بمعدّل 3 في الأسبوع — نحو الأسبوع الأوّل", "الزيارات 7–12 ≈ الأسبوعان 3–4 بمعدّل 3 في الأسبوع — نحو الأسبوع الثاني"],
+      ["الزيارات 1–6 ≈ الأسبوع 1 بمعدّل 6 في الأسبوع — نحو الأسبوع الأوّل", "نحو الأسبوع الثاني"],
+      [[1, 9, "الزيارات 1–9 ≈ الأسبوعان 1–2 بمعدّل 6 في الأسبوع — نحو الأسبوع الأوّل"], [10, 18, "الزيارات 10–18 ≈ الأسبوعان 2–3 بمعدّل 6 في الأسبوع — نحو الأسبوع الثاني"]]]);
   same("P.7a **التعديلُ المباشر لا يغيّر شيئاً بصمت** — بلا مانعٍ اللقطةُ هي المرشَّح بعينه", (() => {
     const c = edited((e) => { e.texts.precautionsAr = "احتياطٌ آخر"; }); c.forbidden = ectx().forbidden.slice(); c.basis = baseSnap().basis;
     const r = dgate(c); return [r.blocking.length, canonicalJson(r.snapshot) === canonicalJson(c), r.suggestedEdit]; })(), [0, true, null]);
