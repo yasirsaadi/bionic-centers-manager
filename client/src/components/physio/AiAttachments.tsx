@@ -8,6 +8,9 @@ import { ATTACHMENT_KINDS, ATTACHMENT_LIMITS, ATTACHMENT_MIME, ATTACHMENT_PRIVAC
 import type { DraftAttachment } from "@/lib/exam_draft";
 import { ar } from "@/lib/opus_agent";
 
+/** عددُ الصفحات بجمعه العربيّ: صفحة · صفحتان · ٣–١٠ صفحات · ١١ فما فوق صفحة. */
+const pagesText = (n: number) => (n === 1 ? "صفحة واحدة" : n === 2 ? "صفحتان" : n <= 10 ? `${ar(n)} صفحات` : `${ar(n)} صفحة`);
+
 const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} ميغابايت` : `${Math.max(1, Math.round(n / 1024))} كيلوبايت`);
 
 export function AiAttachments({ items, busy, lockedReason, onUpload, onRemove }: {
@@ -40,7 +43,7 @@ export function AiAttachments({ items, busy, lockedReason, onUpload, onRemove }:
                 <span className="truncate">المرفق {ar(i + 1)} — {attachmentKindAr(a.kind)}</span>
               </a>
               <span className="flex items-center gap-2 text-xs text-slate-600">
-                {a.pages ? <span>{ar(a.pages)} صفحة</span> : null}
+                {a.pages ? <span>{pagesText(a.pages)}</span> : null}
                 <span>{sizeText(a.sizeBytes)}</span>
                 <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-red-700 hover:bg-red-50" disabled={disabled}
                   onClick={() => void onRemove(a.id)} data-testid={`button-ai-attachment-remove-${a.id}`} aria-label="أزِل المرفق">
