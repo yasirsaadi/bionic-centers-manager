@@ -27,7 +27,7 @@ import { runAgentOnce, setAgentTimingForTests } from "./physio_agent/worker";
 import { reconcilerScan } from "./physio_agent/reconcile";
 import { softDeletePatient } from "./patients/trash_store";
 import { isBroadcastWrite } from "./live/updates";
-import { contentFingerprint } from "./physio_agent/fingerprint";
+import { contentFingerprint, examFingerprint } from "./physio_agent/fingerprint";
 import { draftSubjectOf } from "./medical/physio_assessment_input";
 import { JOB_ERROR_TEXTS } from "@shared/physio_agent";
 import { AI_CAP_REACHED_TEXT, baghdadDayOf, baghdadMonthOf } from "@shared/ai_pricing";
@@ -879,6 +879,114 @@ async function main() {
       await q(`UPDATE system_users SET role = $2, extra_roles = $3::jsonb WHERE id = $1`, [SPEC, specBefore.role, JSON.stringify(specBefore.extra_roles ?? [])]);
       same("K.4 **بلا الاختصاص لا «تعديل»** (والخادمُ ٤٠٣) — ويعود بعودته",
         [asSpecNo?.canEdit, editSpecNo.status, (await listAs(S.spec))?.canEdit], [false, 403, true]);
+    }
+
+    console.log("\n── ل. مرفقاتٌ لـ Bionic AI — تقريرٌ أو رنينٌ أو أشعّة (§4.im) ──");
+    {
+      //  صورةُ PNG بكسلٌ واحد (صالحة)، وPDF بصفحتين — والاسمُ في اسم الملفّ اسمُ المريض: **لا يصل النموذجَ**.
+      const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+      const PDF = Buffer.from("%PDF-1.4\n1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj\n2 0 obj <</Type /Pages /Kids [3 0 R 4 0 R] /Count 2>> endobj\n3 0 obj <</Type /Page /Parent 2 0 R>> endobj\n4 0 obj <</Type /Page /Parent 2 0 R>> endobj\ntrailer <</Root 1 0 R>>\n%%EOF\n", "latin1");
+      const FILE_NAME = "مريض-سرّي-اسمه-في-الملف.png";
+      const upload = async (draftId: number, buf: Buffer, mime: string, kind: string, s = S.spec, name = FILE_NAME) => {
+        const fd = new FormData();
+        fd.append("file", new Blob([buf], { type: mime }), name);
+        fd.append("kind", kind);
+        const r = await fetch(`${BASE}/api/physio/exam-drafts/${draftId}/attachments`, { method: "POST", headers: { "x-test-session": s }, body: fd });
+        let json: any = null; try { json = await r.json(); } catch { /* */ }
+        return { status: r.status, json };
+      };
+      const pA = await patient("مرفقات المعاينة");
+      const dA = await openDraft(pA);
+      const u1 = await upload(dA.id, PNG, "image/png", "mri");
+      const u2 = await upload(dA.id, PDF, "application/pdf", "report");
+      const badKind = await upload(dA.id, PNG, "image/png", "photo");
+      const badType = await upload(dA.id, Buffer.from("hello"), "text/plain", "report");
+      const otherBranch = await upload(dA.id, PNG, "image/png", "xray", S.other);
+      const stA = await call("GET", `/api/physio/patients/${pA}/exam-draft`, S.spec);
+      const docs = await q(`SELECT document_type FROM documents WHERE patient_id = $1 ORDER BY id`, [pA]);
+      same("L.1 **الرفعُ**: صورةٌ وPDF بنوعيهما وصفحاتِه، وفي مستندات المريض بنوعهما، والنوعُ والصيغةُ وفرعٌ آخر مرفوضة",
+        [u1.status, u1.json?.attachment?.kind, u2.status, u2.json?.attachment?.pages, (stA.json?.attachments ?? []).length, docs.map((d) => d.document_type),
+          badKind.json?.code, badType.json?.code, otherBranch.status, "sha256" in (u1.json?.attachment ?? {})],
+        [201, "mri", 201, 2, 2, ["رنين مغناطيسي — لـ Bionic AI", "تقرير طبّي — لـ Bionic AI"], "attachment_kind", "attachment_type", 403, false]);
+      const before = await call("POST", `/api/physio/exam-drafts/${dA.id}/opus`, S.spec, { baseVersion: dA.version });
+      const busy = await upload(dA.id, PNG, "image/png", "xray");
+      const jA = (await jobsOf(pA))[0];
+      same("L.2 **اللقطةُ تحمل المرفقاتِ مراجعَ** (بلا اسم ملفٍّ ولا بايتات) وبصمتُها غيرُ بصمة الاستمارة وحدها، ولا تغييرَ والوكيلُ يعمل",
+        [before.status, (jA.subject_snapshot?.attachments ?? []).map((a: any) => [a.kind, a.mime, typeof a.sha256, "fileName" in a, "content" in a]),
+          jA.exam_fingerprint === contentFingerprint(jA.subject_snapshot), jA.exam_fingerprint !== contentFingerprint({ ...jA.subject_snapshot, attachments: undefined }), busy.json?.code],
+        [202, [["mri", "image/png", "string", false, false], ["report", "application/pdf", "string", false, false]], true, true, "job_active"]);
+      resetModel(); writePlan();
+      await runAgentOnce({ skipReconcile: true });
+      const w = calls.find((c) => c.role === "writer")!;
+      const r = calls.find((c) => c.role === "reviewer")!;
+      const blocks = (c: AgentModelCall) => ((c.body.messages[0] as any).content as any[]).map((b) => b.type);
+      const ctxA = JSON.parse(((w.body.messages[0] as any).content as any[]).find((b) => b.type === "text" && String(b.text).startsWith("{")).text);
+      const cacheAt = (c: AgentModelCall) => ((c.body.messages[0] as any).content as any[]).findIndex((b) => b.cache_control);
+      same("L.3 **الكاتبُ والمراجعُ يقرآن المرفقين** كتلتين **قبل** السياق بنقطة تخزينٍ على آخرها (فلا تُعاد كتابتُها كلَّ جولة)، والسياقُ يسرد نوعيهما — **واسمُ الملفّ لا يصل النموذج**",
+        [blocks(w), blocks(r), cacheAt(w), cacheAt(r), ctxA.exam.attachments, ((w.body.messages[0] as any).content as any[]).find((b) => b.type === "document")?.title,
+          JSON.stringify(calls).includes("سرّي-اسمه"), ((w.body.messages[0] as any).content as any[]).find((b) => b.type === "image")?.source?.data === PNG.toString("base64")],
+        [["text", "image", "text", "document", "text"], ["text", "image", "text", "document", "text"], 3, 3,
+          [{ n: 1, kind: "MRI", format: "image", pages: null }, { n: 2, kind: "medical report", format: "pdf", pages: 2 }], "Attachment 2", false, true]);
+      //  إزالةُ مرفقٍ بعد أن كتب ⟵ «على النسخة السابقة»؛ والمرفقُ يبقى في مستندات المريض.
+      const rm = await call("POST", `/api/physio/exam-drafts/${dA.id}/attachments/${u2.json?.attachment?.id}/remove`, S.spec, {});
+      const stA2 = await call("GET", `/api/physio/patients/${pA}/exam-draft`, S.spec);
+      same("L.4 **الإزالةُ** تغيّر اللقطة فيُرى ما كتبه «على النسخة السابقة»، والمستندُ باقٍ في ملفّ المريض",
+        [rm.status, (stA2.json?.attachments ?? []).length, stA2.json?.stale, (await q(`SELECT count(*)::int AS n FROM documents WHERE patient_id = $1`, [pA]))[0].n],
+        [200, 1, true, 2]);
+      await park();
+
+      //  التوقيعُ على المحتوى نفسِه ⟵ المرفقاتُ تصير مرفقاتِ المعاينة، والاقتراحُ يُتبنّى (البصمتان تتطابقان).
+      const pB = await patient("مرفقات التوقيع");
+      const dB = await openDraft(pB);
+      await upload(dB.id, PNG, "image/png", "xray");
+      await call("POST", `/api/physio/exam-drafts/${dB.id}/opus`, S.spec, { baseVersion: dB.version });
+      resetModel(); writePlan();
+      await runAgentOnce({ skipReconcile: true });
+      const sB = await signFrom(pB, dB, form());
+      const relinked = await q(`SELECT exam_id FROM physio_exam_attachments WHERE patient_id = $1`, [pB]);
+      same("L.5 **التوقيعُ ينقل المرفقاتِ إلى المعاينة** والاقتراحُ على المحتوى نفسِه يُتبنّى بلا نموذج",
+        [sB.status, sB.json?.agent, relinked.map((x) => Number(x.exam_id) === sB.json?.id), calls.length], [200, "adopted", [true], 2]);
+      await park();
+
+      //  المراجعةُ المستقلّة — **حذفُ الملفّ من مستندات المريض مرفوض** ما دام مرفقَ معاينةٍ موقّعة (بصمتُها وخطّتُها قائمتان عليه).
+      const docB = Number((await q(`SELECT document_id FROM physio_exam_attachments WHERE patient_id = $1`, [pB]))[0].document_id);
+      const delB = await call("DELETE", `/api/documents/${docB}`, S.admin);
+      same("L.5ب **لا يُحذف مرفقُ معاينةٍ موقّعة** من مستندات المريض", [delB.status, delB.json?.code, (await q(`SELECT count(*)::int AS n FROM documents WHERE id = $1`, [docB]))[0].n],
+        [409, "document_is_exam_attachment", 1]);
+
+      //  النوعُ من البايتات لا من المتصفّح، والأبعادُ وعددُ الصفحات بقارئٍ حقيقيّ (PDF مضغوطُ البنية لا يمرّ بلا حدّ).
+      const pC = await patient("مرفقات الفحص");
+      const dC = await openDraft(pC);
+      const JPEG = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
+      const wrongExt = await upload(dC.id, JPEG, "image/png", "xray");
+      const huge = Buffer.from(PNG); huge.writeUInt32BE(9000, 16);
+      const tooWide = await upload(dC.id, huge, "image/png", "xray");
+      const junk = await upload(dC.id, Buffer.from("%PDF-1.4 not really a pdf"), "application/pdf", "report");
+      const { PDFDocument } = await import("pdf-lib");
+      const big = await PDFDocument.create(); for (let i = 0; i < 31; i++) big.addPage([200, 200]);
+      const bigBuf = Buffer.from(await big.save({ useObjectStreams: true }));
+      const tooLong = await upload(dC.id, bigBuf, "application/pdf", "report");
+      same("L.5ج **الفحصُ في الخادم**: صورةٌ بامتدادٍ خاطئ تُحفظ بنوعها الحقيقيّ، وأطولُ من ٨٠٠٠ بكسل وPDF تالفٌ وPDF مضغوطٌ بـ٣١ صفحة مرفوضة",
+        [wrongExt.status, wrongExt.json?.attachment?.mime, tooWide.json?.code, junk.json?.code, tooLong.json?.code, bigBuf.includes(Buffer.from("/Type /Page\n"))],
+        [201, "image/jpeg", "attachment_dimensions", "attachment_unreadable", "attachment_pages", false]);
+      //  «ينتظر أجوبتك» ليس عملاً — يُرفق ما سأل عنه (الرنينُ نفسُه)، و«يعمل» يُمنع.
+      await call("POST", `/api/physio/exam-drafts/${dC.id}/opus`, S.spec, { baseVersion: dC.version });
+      const busyC = await upload(dC.id, PNG, "image/png", "mri");
+      await q(`UPDATE physio_agent_jobs SET status = 'needs_answers', questions = '[{"id":"q1","textAr":"هل لديه رنين؟","textEn":"MRI?","affects":"plan"}]'::jsonb WHERE patient_id = $1`, [pC]);
+      const askingC = await upload(dC.id, PNG, "image/png", "mri");
+      same("L.5د الوكيلُ يعمل ⟵ ٤٠٩، وينتظر الأجوبة ⟵ يُرفق", [busyC.json?.code, askingC.status], ["job_active", 201]);
+      await park();
+
+      //  معاينةٌ بلا مرفقٍ بصمتُها كما كانت حرفاً — فلا تصير الوظائفُ والخططُ القائمة «قديمة» بالنشر.
+      const e0 = { assessment: completeExamV2(), diagnosis: "س", chiefComplaint: null, clinicalFindings: null, plan: null, notes: null };
+      same("L.6 **البصمةُ القديمة كما هي** بلا مرفقٍ أو بقائمةٍ فارغة (الصفُّ والمحتوى)",
+        [examFingerprint({ ...e0, attachments: [] }) === examFingerprint(e0), contentFingerprint({ ...e0, attachments: [] }) === contentFingerprint(e0)], [true, true]);
+
+      //  الحذفُ النهائيّ للمريض يمحو المرفقاتِ ومستنداتِها (CLAUDE.md §٨).
+      await storage.deletePatient(pA);
+      same("L.7 **الحذفُ النهائيّ** يمحو المرفقاتِ ومستنداتِها ومحتواها",
+        [(await q(`SELECT count(*)::int AS n FROM physio_exam_attachments WHERE patient_id = $1`, [pA]))[0].n,
+          (await q(`SELECT count(*)::int AS n FROM documents WHERE patient_id = $1`, [pA]))[0].n], [0, 0]);
     }
 
     console.log("\n── ي. نقاطُ القراءة ──");

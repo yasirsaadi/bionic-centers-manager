@@ -18,9 +18,14 @@ export interface DraftProposal {
   deviceNames?: Record<string, string>;
   fingerprint: string | null; at: string | null;
 }
+/** مرفقٌ لـ Bionic AI على المسوّدة (§4.im). */
+export interface DraftAttachment { id: number; documentId: number; kind: string; mime: string; pages: number | null; sizeBytes: number; createdAt: string; addedByName: string | null; fileUrl: string }
+
 export interface DraftState {
   draft: DraftView | null; job: OpusJobView | null; proposal: DraftProposal | null; stale: boolean; enabled: boolean;
   canEdit: boolean; canDiscard: boolean; canCancelJob: boolean;
+  /** §4.im — مرفقاتُ المسوّدة لـ Bionic AI (تقريرٌ أو رنينٌ أو أشعّة) — الملفُّ برابطه في مستندات المريض. */
+  attachments?: DraftAttachment[];
   /** الحدُّ الشهريّ بلغ (لغير المسؤول) — الزرُّ معطَّلٌ بسببه. */
   costCap: { code: string; reason: string } | null;
   /** §4.hf — حكمُ السائل على Bionic AI لهذه المسوّدة (مباشرةً، أو باعتماد، أو يطلبه، أو ينتظر، أو رُفض). */

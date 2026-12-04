@@ -63,6 +63,7 @@ const MERGE_DECISIONS: Record<string, string> = {
   //  اعتمادُ العلامة الحمراء (ترحيل ١٩٨، §4.gz): يتبع معاينتَه (`exam_id` ثابت) وصاحبَها — والمعلَّقُ يبقى معلَّقاً على المعاينة نفسِها.
   "physio_exam_red_flag_reviews.patient_id": "repoint — الطلبُ يتبع معاينتَه وصاحبَها",
   "physio_agent_jobs.patient_id": "repoint — وظيفةُ Bionic AI تتبع معاينتَها وصاحبَها (وتُلغى النشطةُ قبل الدمج)",
+  "physio_exam_attachments.patient_id": "repoint — مرفقاتُ المعاينة تتبع مستنداتِها إلى الملف الهدف (§4.im)",
   "physio_exam_drafts.patient_id": "repoint — مسوّدةُ المعاينة تتبع صاحبَها، ومسوّدةُ المصدر المفتوحة تُغلق قبل النقل (§4.he)",
   "physio_ai_access_requests.patient_id": "repoint — طلباتُ استعمال Bionic AI تتبع صاحبَها تاريخاً، والمعلَّقُ يسقط قبل النقل (§4.hf)",
   "physio_plan_versions.patient_id": "repoint — نسخُ خطّة Bionic AI تتبع خطّتَها ومريضَها (§4.hb)",

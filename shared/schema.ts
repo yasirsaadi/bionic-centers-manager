@@ -3651,6 +3651,30 @@ export const physioExamDrafts = pgTable("physio_exam_drafts", {
 }, (t) => [index("ix_ped_patient").on(t.patientId, t.id)]);
 export type PhysioExamDraft = typeof physioExamDrafts.$inferSelect;
 
+// ══ مرفقاتُ المعاينة لـ Bionic AI (ترحيل ٢٣١، §4.im) — تقريرٌ أو رنينٌ أو أشعّة: المستندُ نفسُه مستندُ المريض، وهذا ربطُه بالمسوّدة ثمّ بالمعاينة. قيدُ `kind` في الترحيل وحده ══
+export const physioExamAttachments = pgTable("physio_exam_attachments", {
+  id: serial("id").primaryKey(),
+  patientId: integer("patient_id").notNull().references(() => patients.id),
+  documentId: integer("document_id").notNull().references(() => documents.id, { onDelete: "cascade" }),
+  draftId: integer("draft_id").references(() => physioExamDrafts.id, { onDelete: "set null" }),
+  examId: integer("exam_id").references(() => medicalExams.id, { onDelete: "set null" }),
+  kind: text("kind").notNull(),
+  mimeType: text("mime_type").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  pages: integer("pages"),
+  sha256: text("sha256").notNull(),
+  addedBy: integer("added_by"),
+  addedByName: text("added_by_name"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  removedAt: timestamp("removed_at", { withTimezone: true }),
+  removedBy: integer("removed_by"),
+}, (t) => [
+  uniqueIndex("uq_pea_document").on(t.documentId),
+  index("ix_pea_draft").on(t.draftId).where(sql`removed_at IS NULL`),
+  index("ix_pea_exam").on(t.examId).where(sql`removed_at IS NULL`),
+  index("ix_pea_patient").on(t.patientId),
+]);
+
 // ══ طلبُ استعمال Bionic AI من المسؤول (ترحيل ٢٠٤، §4.hf) — لمسوّدةٍ أو لمعاينةٍ (لا الاثنين)، وطلبٌ معلَّقٌ واحد لكلّ هدف، والقيودُ CHECK في الترحيل وحده ══
 export const physioAiAccessRequests = pgTable("physio_ai_access_requests", {
   id: serial("id").primaryKey(),

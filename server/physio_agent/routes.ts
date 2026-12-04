@@ -288,6 +288,7 @@ export function registerPhysioAgentRoutes(app: Express, isAuthenticated: any) {
     try {
       const exam = await loadExam(db, examId);
       if (!exam) return res.status(404).json({ error: "المعاينةُ غير موجودة", code: "exam_not_found" });
+      if (exam.attachments?.length) return res.json({ eligible: false, pathway: null, protocolCode: null, entry: [], exits: [{ code: "has_attachments", ar: "للمعاينة مرفقاتٌ يدرسها المسارُ الكامل" }] });
       res.json(fastPathEligibility(readStoredAssessment(exam.assessment), { today: baghdadTodayYmd(), texts: examSafetyTexts(exam) }));
     } catch (e) { fail(res, e); }
   });

@@ -39,7 +39,7 @@ import {
   type SurveyQuestion, type InsertSurveyQuestion,
   type SurveyResponse, type InsertSurveyResponse,
   type SurveyAnswer, type InsertSurveyAnswer,
-  medicalExams, medicalExamAddenda, medicalExamRevisions, medicalExamCancellations, physioExamRedFlagReviews, physioAgentJobs, physioExamDrafts, physioAiAccessRequests, physioPlanVersions, patientAppointments, patientInbox,
+  medicalExams, medicalExamAddenda, medicalExamRevisions, medicalExamCancellations, physioExamRedFlagReviews, physioAgentJobs, physioExamDrafts, physioExamAttachments, physioAiAccessRequests, physioPlanVersions, patientAppointments, patientInbox,
   costEntries, patientEvents, patientContacts, patientLinkTokens,
   patientNotificationDeliveries,
   pendingServiceCharges, pendingServiceChargeEvents, patientCodeAliases,
@@ -2819,6 +2819,8 @@ export class DatabaseStorage implements IStorage {
       await tx.delete(invoices).where(eq(invoices.patientId, id));
       await tx.delete(installmentPlans).where(eq(installmentPlans.patientId, id));
       await tx.delete(payments).where(eq(payments.patientId, id));
+      //  §4.im (ترحيل ٢٣١) — **مرفقاتُ المعاينة صراحةً قبل المستندات** (CLAUDE.md §٨): تشير إلى المريض بلا كاسكيد (والمستندُ يمحوها معه حزامَ أمان).
+      await tx.execute(sql`DELETE FROM physio_exam_attachments WHERE patient_id = ${id}`);
       await tx.delete(documents).where(eq(documents.patientId, id));
       //  §4.hc (ترحيل ٢٠١) — **أجزاءُ الجلسات صراحةً قبل الجلسات** (CLAUDE.md §٨): تشير إلى البديل بلا كاسكيد (`NO ACTION`) فتُحذف قبله.
       await tx.execute(sql`DELETE FROM physio_plan_session_parts WHERE session_id IN (SELECT id FROM physio_plan_sessions WHERE patient_id = ${id})`);
@@ -3800,6 +3802,8 @@ export class DatabaseStorage implements IStorage {
         .map((r: any) => Number(r?.id))
         .filter((n: number) => Number.isInteger(n) && n > 0);
       await repoint("documents", documents, documents.patientId);
+      //  §4.im — مرفقاتُ المعاينة تتبع مستنداتِها إلى الملفّ الباقي.
+      await repoint("physioExamAttachments", physioExamAttachments, physioExamAttachments.patientId);
       await repoint("invoices", invoices, invoices.patientId);
       await repoint("installmentPlans", installmentPlans, installmentPlans.patientId);
       await repoint("followUpCalls", followUpCalls, followUpCalls.patientId);
