@@ -7,7 +7,7 @@
 // **حدودُ الدخول اقتراحٌ للتحقّق السريريّ** لا دليلٌ مكتوب: العمرُ ٤٥ لخشونة الركبة من معيار التشخيص السريريّ عند NICE (NG226 · 2022)،
 // والباقي استبعادٌ محافظ — كلُّ ما يحتاج حكماً فردياً يخرج إلى المسار الكامل. يراجعها سليم قبل أيّ استعمالٍ سريريّ.
 import {
-  conditionOf, examCautionInputsMissing, examMustAskBeforePlan, examUnknownSet, examV2Acuity, isExamV2, redFlagsOf,
+  conditionOf, examCautionInputsMissing, examMustAskBeforePlan, examUnknownSet, examV2Acuity, isExamV2, redFlagsOf, sheetUnknownKeys,
 } from "./physio_exam_v2";
 import { examConstraints } from "./physio_constraint_gate";
 
@@ -82,6 +82,9 @@ export function fastPathEligibility(a: unknown, opts: { today: string; texts: re
   //  ٤. ما يحتاج حكماً فردياً — يخرج إلى المسار الكامل.
   if (core.surgery === "yes") exits.push(X("post_surgery", "بعد عمليةٍ جراحية لهذه الحالة"));
   if (core.pregnant === "yes") exits.push(X("pregnancy", "حامل"));
+  //  «غير معروف — يُعامَل بالأسوأ» في ورقة السلامة (قرارُ المالك ٢٠٢٦-١٢-٠٤) — حكمٌ فرديّ لا مسارٌ سريع.
+  const sheetUnk = sheetUnknownKeys(core);
+  if (sheetUnk.length) exits.push(X("sheet_unknown", `ورقةُ السلامة فيها «غير معروف» (${sheetUnk.length})`));
   if (core.cancer === "current" || core.cancerInField === "yes") exits.push(X("cancer", "ورمٌ حاليّ أو في منطقة العلاج"));
   if (core.irritability === "high") exits.push(X("high_irritability", "التهيّجُ عالٍ — الجرعةُ تحتاج حكماً فردياً"));
   const constraints = examConstraints(a, opts.texts);

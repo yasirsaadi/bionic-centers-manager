@@ -28,8 +28,10 @@ import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
 import {
   answerFollowUps, coreFieldsFor, examAskableFields, examCautionInputsMissing, examGateInputsMissing, examGroupConfirmed, examMustAskBeforePlan,
   examV2SummaryAr, GATE_INPUTS, HIGH_INTENSITY_PROTOCOLS, isNotRecordedReason, redFlagQuestionsOfExam, UNKNOWN_ONSET_REASON, V3_REQUIRED_CORE, type V2Value,
-  onsetTextConflict, textStatesOnset,
+  onsetTextConflict, textStatesOnset, SHEET_UNKNOWN, SHEET_UNKNOWN_WORST, sheetUnknownKeys, exclusiveCodes, V2_ANTICOAG, V2_IMPLANTS, V2_BONE, V2_METAL_TYPES, type V2Values,
 } from "@shared/physio_exam_v2";
+import { fastPathEligibility } from "@shared/physio_fast_path";
+import { asSelect } from "../client/src/components/physio/ExamFields";
 import { otherGroupTextConflicts, textSafetyHitsOf } from "@shared/physio_exam_text_safety";
 import { readFileSync } from "fs";
 import { db } from "./db";
@@ -437,9 +439,21 @@ async function main() {
     [examMustAskBeforePlan(minimalExamV3()), examMustAskBeforePlan(minimalExamV3({ core: { group: "foot_ankle", diabetes: "no", fasting: "no" }, module: { condition: "achilles" } }))],
     [["core.group", "module.condition", "core.diabetes", "core.fasting"], ["module.tendonType", "module.priorRupture"]]);
   const ask = examAskableFields(minimalExamV3()).map((f) => f.key);
-  same("ث.١٦ **ما يجوز السؤالُ عنه**: المجموعةُ والحالةُ والاختياريّ — لا ورقةَ السلامة ولا الجنسَ والعمرَ ولا العلامات",
+  same("ث.١٦ **ما يجوز السؤالُ عنه**: المجموعةُ والحالةُ والاختياريّ — لا ورقةَ السلامة ولا الجنسَ والعمرَ ولا العلامات، **ولا خانةَ وحدةٍ قبل المجموعة**",
     [ask.includes("core.group"), ask.includes("module.condition"), ask.includes("module.tendonType"), ask.includes("core.diabetes"),
-      ask.some((k) => k === "core.sex" || k === "core.ageYears" || k === "core.metalInField" || k.startsWith("redFlags."))], [true, true, true, true, false]);
+      ask.some((k) => k === "core.sex" || k === "core.ageYears" || k === "core.metalInField" || k.startsWith("redFlags.")),
+      ask.filter((k) => k.startsWith("module.") && k !== "module.condition")], [true, true, false, true, false, []]);
+  //  تقريرُ وكيل المتصفّح (الإعادة ٢): مسوّدةُ خشونة ركبة بلا مجموعةٍ بعد سُئلت «الصلاة على الأرض» (`module.floorPrayer` — وحدةُ الاستبدال وحدها)،
+  //  فرُدّ جوابُها «غير معروف». الآن: لا تُعرض قبل المجموعة، ولا في الركبة بعدها، وتُعرض لاستبدال الركبة.
+  {
+    const askOf = (a: unknown) => examAskableFields(a).map((f) => f.key);
+    same("ث.١٦ب **«الصلاة على الأرض» لا تُسأل قبل المجموعة ولا لخشونة الركبة، وتُسأل لاستبدال الركبة**",
+      [askOf(minimalExamV3({ core: { diabetes: "no", fasting: "no" } })).includes("module.floorPrayer"),
+        askOf(minimalExamV3({ core: { group: "hip_knee", diabetes: "no", fasting: "no" } })).includes("module.floorPrayer"),
+        askOf(minimalExamV3({ core: { group: "hip_knee", diabetes: "no", fasting: "no" }, module: { condition: "knee_oa" } })).includes("module.floorPrayer"),
+        askOf(minimalExamV3({ core: { group: "joint_replacement", diabetes: "no", fasting: "no" }, module: { condition: "tka" } })).includes("module.floorPrayer")],
+      [false, false, false, true]);
+  }
   same("ث.١٧ **ما يفرضه الجوابُ على نفسه**: المجموعةُ ⟵ حالتُها، والعرقوبُ ⟵ نوعُه وتمزّقُه، والسكّريُّ ⟵ اعتلالُ القدم",
     [answerFollowUps(minimalExamV3(), minimalExamV3({ core: { group: "foot_ankle" } }), ["core.group"]),
       answerFollowUps(minimalExamV3(), minimalExamV3({ core: { group: "foot_ankle" }, module: { condition: "achilles" } }), ["core.group", "module.condition"]),
@@ -478,6 +492,70 @@ async function main() {
       [answerFollowUps(unk, minimalExamV3({ core: { onsetKind: "date", onsetDate: null, diabetes: "no", fasting: "no" } }), ["core.onsetKind"]).includes("core.onsetDate"),
         answerFollowUps(unk, minimalExamV3({ core: { onsetKind: "congenital", onsetDate: null, diabetes: "no", fasting: "no" } }), ["core.onsetKind"]).includes("core.onsetDate")],
       [true, false]);
+  }
+
+  // ── قرارُ المالك ٢٠٢٦-١٢-٠٤ — «غير معروف — يُعامَل بالأسوأ» في ورقة السلامة (تقريرُ وكيل المتصفّح: خانةٌ لا يعرفها الفاحصُ فيخترع قيمتَها)
+  {
+    const KEYS = ["anticoagulant", "implants", "boneHealth", "canReportHeat", "metalInField", "pregnant", "epilepsy"];
+    same("غم.١ **الخاناتُ السبع** فيها الخيار بنصّه، وكلُّها في ورقة السلامة ولا يُسأل عنها Bionic AI ولا تدخل `unknownFields`",
+      [Object.keys(SHEET_UNKNOWN_WORST).sort(), KEYS.map((k) => V2_CORE_FIELDS.find((f) => f.key === k)?.options?.find((o) => o.code === SHEET_UNKNOWN)?.ar ?? null),
+        KEYS.filter((k) => !V3_REQUIRED_CORE.has(k) || !isNeverAskable(`core.${k}`) || canBeUnknown(`core.${k}`))],
+      [[...KEYS].sort(), KEYS.map(() => "غير معروف — يُعامَل بالأسوأ"), []]);
+    const fem = { sex: "female", ageYears: 30, breastfeeding: "no" };
+    const allUnk = minimalExamV3({ core: { ...fem, anticoagulant: [SHEET_UNKNOWN], implants: [SHEET_UNKNOWN], boneHealth: [SHEET_UNKNOWN], canReportHeat: SHEET_UNKNOWN,
+      metalInField: SHEET_UNKNOWN, pregnant: SHEET_UNKNOWN, epilepsy: SHEET_UNKNOWN } });
+    const pr = parseExamV2(allUnk, { today: TODAY, diagnosis: "د" });
+    same("غم.٢ **يملأ الإلزام**: المعاينةُ بالسبع «غير معروف» بلا ناقصٍ منها، وتُحفظ كما هي (ولا شهرَ حملٍ يُطلب)",
+      [pr.ok, pr.ok ? pr.missing.filter((k) => KEYS.some((x) => k === `core.${x}`) || k === "core.pregnancyMonth" || k === "core.metalTypes") : null,
+        pr.ok ? KEYS.map((k) => JSON.stringify(pr.value.core[k])) : null, sheetUnknownKeys(allUnk.core).sort(), examAskableFields(allUnk).filter((f) => KEYS.includes(f.key.slice(5))).length],
+      [true, [], ['["unknown"]', '["unknown"]', '["unknown"]', '"unknown"', '"unknown"', '"unknown"', '"unknown"'], [...KEYS].sort(), 0]);
+    const norm = (raw: string[]) => { const r = parseExamV2(minimalExamV3({ core: { anticoagulant: raw } }), { today: TODAY, diagnosis: "د" }); return r.ok ? r.value.core.anticoagulant : r.error; };
+    same("غم.٣ **«غير معروف» و«لا شيء» لا يجتمعان مع غيرهما** — والأسوأُ يغلب حين يُرسَلان معاً",
+      [norm(["warfarin", SHEET_UNKNOWN]), norm(["none", SHEET_UNKNOWN]), norm(["none", "warfarin"]), norm(["doac", "aspirin"]), exclusiveCodes(V2_CORE_FIELDS.find((f) => f.key === "implants")!)],
+      [[SHEET_UNKNOWN], [SHEET_UNKNOWN], ["none"], ["doac", "aspirin"], [SHEET_UNKNOWN, "none"]]);
+    //  **الخاصّية**: لكلّ خانةٍ ولكلّ سياق — ما تمنعه أيُّ قيمةٍ حقيقية يمنعه «غير معروف».
+    const subsets = (codes: string[]): string[][] => codes.reduce<string[][]>((acc, c) => acc.concat(acc.map((x) => [...x, c])), [[]]);
+    const concrete = (opts: readonly { code: string }[]) => opts.map((x) => x.code).filter((c) => c !== "none" && c !== SHEET_UNKNOWN);
+    const valuesOf: Record<string, Record<string, unknown>[]> = {
+      anticoagulant: [["none"], ...subsets(concrete(V2_ANTICOAG)).filter((x) => x.length)].map((v) => ({ anticoagulant: v })),
+      implants: [["none"], ...subsets(concrete(V2_IMPLANTS)).filter((x) => x.length)].map((v) => ({ implants: v })),
+      boneHealth: [["none"], ...subsets(concrete(V2_BONE)).filter((x) => x.length)].map((v) => ({ boneHealth: v })),
+      canReportHeat: [{ canReportHeat: "yes" }, { canReportHeat: "no" }],
+      metalInField: [{ metalInField: "no" }, ...subsets(concrete(V2_METAL_TYPES)).map((t) => ({ metalInField: "yes", metalTypes: t }))],
+      pregnant: [{ pregnant: "no" }, { pregnant: "yes", pregnancyMonth: 4 }],
+      epilepsy: [{ epilepsy: "none" }, { epilepsy: "controlled" }, { epilepsy: "uncontrolled" }],
+    };
+    const ctxs: [string, (core: V2Values) => PhysioExamV2][] = [
+      ["الثالثة بلا مجموعة", (core) => minimalExamV3({ core: { ...fem, ...core } })],
+      ["الثالثة أسفل الظهر", (core) => minimalExamV3({ core: { ...fem, group: "lumbar", side: "axial", ...core }, module: { condition: "nonspecific" } })],
+      ["الثالثة خشونة الركبة", (core) => minimalExamV3({ core: { ...fem, group: "hip_knee", side: "right", ...core }, module: { condition: "knee_oa" } })],
+      ["الثالثة الكتف التكلّسيّ", (core) => minimalExamV3({ core: { ...fem, group: "shoulder", side: "right", ...core }, module: { condition: "calcific", acuteAttack: "no" } })],
+      ["الثانية أسفل الظهر", (core) => completeExamV2({ core: { ...fem, ...core } })],
+    ];
+    const bad: string[] = [];
+    let compared = 0;
+    for (const key of KEYS) for (const [name, mk] of ctxs) {
+      const unk = new Set(fd(mk({ [key]: Array.isArray((valuesOf[key][0] as any)[key]) ? [SHEET_UNKNOWN] : SHEET_UNKNOWN })));
+      for (const v of valuesOf[key]) {
+        compared++;
+        const miss = fd(mk(v as V2Values)).filter((d) => !unk.has(d));
+        if (miss.length) bad.push(`${name} · ${key}=${JSON.stringify(v)} ⟵ ${miss.join(",")}`);
+      }
+    }
+    same(`غم.٤ **الخاصّية: الموانعُ مع «غير معروف» ⊇ الموانعَ مع أيّ قيمةٍ حقيقية** — سبعُ خاناتٍ في خمسة سياقات (${compared > 1500 ? "أكثرُ من ١٥٠٠ مقارنة" : compared})`,
+      [bad.slice(0, 5), compared > 1500], [[], true]);
+    const why = (core: V2Values, dev: string) => forbiddenDevices(minimalExamV3({ core: { ...fem, ...core } }), { today: TODAY }).find((d) => d.deviceCode === dev)?.reasonAr ?? null;
+    same("غم.٥ **سببُ المنع يسمّي الخانةَ المجهولة** — ولا «لم يُسجَّل بعد» (ليست ناقصة)",
+      [why({ anticoagulant: [SHEET_UNKNOWN] }, "needle"), why({ canReportHeat: SHEET_UNKNOWN }, "hot_pack"), why({ pregnant: SHEET_UNKNOWN }, "megnatik"),
+        why({ implants: [SHEET_UNKNOWN] }, "electro"), why({ boneHealth: [SHEET_UNKNOWN] }, "traction"), why({ epilepsy: SHEET_UNKNOWN }, "electro")],
+      ["«مضادّاتُ التخثّر أو اضطرابُ نزف» غير معروف — يُعامَل بالأسوأ", "«يستطيع أن يقول «حارّ» أو «يؤلم» في وقته» غير معروف — يُعامَل بالأسوأ",
+        "«حامل» غير معروف — يُعامَل بالأسوأ", "«أجهزةٌ مزروعة» غير معروف — يُعامَل بالأسوأ", "«هشاشةُ العظام أو الكورتيزون الفمويّ» غير معروف — يُعامَل بالأسوأ",
+        "«الصرع» غير معروف — يُعامَل بالأسوأ"]);
+    same("غم.٦ و«غير معروف» لا يحوّل «نعم / لا» إلى قائمةٍ منسدلة (`asSelect`)",
+      ["canReportHeat", "metalInField", "pregnant", "epilepsy"].map((k) => asSelect(V2_CORE_FIELDS.find((f) => f.key === k)!)), [false, false, false, false]);
+    const fp = fastPathEligibility(minimalExamV3({ core: { group: "hip_knee", side: "right", ageYears: 60, diabetes: "no", fasting: "no", anticoagulant: [SHEET_UNKNOWN] },
+      module: { condition: "knee_oa" } }), { today: TODAY, texts: [] });
+    same("غم.٧ **والمسارُ السريع يخرج** حين في ورقة السلامة «غير معروف»", fp.exits.some((x) => x.code === "sheet_unknown"), true);
   }
   same("ث.١٩ وكلُّ بروتوكولٍ في قائمة الشدّة العالية موجودٌ في المجموعات",
     HIGH_INTENSITY_PROTOCOLS.filter((c) => !V2_MODULES.some((m) => m.protocols.includes(c))), []);

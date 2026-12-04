@@ -1,12 +1,13 @@
 // **خاناتُ معاينة العلاج الطبيعي** — مشتركةٌ بين الاستمارة الثانية (`ExamV2Form`) والثالثة (`ExamV3Form`) ولوح أسئلة Bionic AI (§4.hd):
 // الخانةُ نفسُها والقيمُ نفسُها من `shared/physio_exam_v2.ts`، فما يُكتب جواباً في اللوح يُكتب كما لو كُتب في المعاينة.
 import { toEnglishDigits } from "@shared/digits";
-import type { ReactNode } from "react";
-import { examV2ValueText, isMedicalChoiceField, type V2Field, type V2Value } from "@shared/physio_exam_v2";
+import { useState, type ReactNode } from "react";
+import { examV2ValueText, exclusiveCodes, isMedicalChoiceField, SHEET_UNKNOWN, type V2Field, type V2Value } from "@shared/physio_exam_v2";
 import { MedicalTerm } from "@/components/MedicalTerm";
 import { DISEASE_CORE_FIELD_KEYS, redFlagEnglish } from "@shared/medical_terms_en";
 import { cn } from "@/lib/utils";
 import { baghdadTodayYmd } from "@shared/visit_date";
+import { DATE_INCOMPLETE_NOTE, dateEntryIncomplete } from "@/lib/date_entry";
 
 export const segBtn = (on: boolean, tone: "accent" | "bad" | "ok" = "accent") => cn(
   "rounded-md border px-2.5 py-1 text-sm leading-6 transition-colors",
@@ -18,7 +19,8 @@ export const segBtn = (on: boolean, tone: "accent" | "bad" | "ok" = "accent") =>
 export const inputCls = "h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600 min-w-0";
 
 /** قائمةٌ منسدلة حين تكثر الخيارات أو تطول — فلا تفيض الشاشةُ بعرض ٣٩٠ نقطة. */
-export const asSelect = (f: V2Field) => (f.options?.length ?? 0) > 5 || (f.options ?? []).some((o) => o.ar.length > 16);
+//  و«غير معروف — يُعامَل بالأسوأ» (ورقةُ السلامة) لا يحوّل «نعم / لا» إلى قائمة.
+export const asSelect = (f: V2Field) => (f.options?.length ?? 0) > 5 || (f.options ?? []).some((o) => o.code !== SHEET_UNKNOWN && o.ar.length > 16);
 
 export function Card({ title, sub, children, testId, tone }: { title: ReactNode; sub?: ReactNode; children: ReactNode; testId: string; tone?: "module" | "flags" }) {
   return (
@@ -101,7 +103,9 @@ export function FieldInput({ f, value, onChange, testId }: { f: V2Field; value: 
           const on = list.includes(o.code);
           const toggle = () => {
             let next = on ? list.filter((c) => c !== o.code) : [...list, o.code];
-            if (f.exclusive) next = o.code === f.exclusive && !on ? [f.exclusive] : next.filter((c) => o.code === f.exclusive || c !== f.exclusive);
+            //  «لا شيء» و«غير معروف» لا يجتمعان مع غيرهما (`exclusiveCodes`).
+            const ex = exclusiveCodes(f);
+            if (ex.length) next = ex.includes(o.code) && !on ? [o.code] : next.filter((c) => !ex.includes(c));
             onChange(opts.map((x) => x.code).filter((c) => next.includes(c)));
           };
           return <button key={o.code} type="button" aria-pressed={on} className={segBtn(on)} onClick={toggle} data-testid={`${testId}-${o.code}`}>{o.ar}</button>;
@@ -112,9 +116,7 @@ export function FieldInput({ f, value, onChange, testId }: { f: V2Field; value: 
   if (f.kind === "date") {
     //  **السنةُ أربعُ خانات** (تقرير وكيل المتصفّح ٢٠٢٦-١٢-٠١ — «dd/11/252026»): خانةُ التاريخ الأصلية تقبل في السنة حتى ستّة أرقام ما لم يُحدَّد
     //  `max`، فأرقامٌ تُكتب وهي في غير خانة اليوم تتراكم سنةً. فالحدّان يقصران السنةَ على أربعٍ، وما ليس تاريخاً تامّاً بسنةٍ رباعية لا يُرسَل.
-    return <input type="date" className={cn(inputCls, "max-w-[12rem]")} dir="ltr" value={typeof value === "string" ? value : ""}
-      min="1900-01-01" max={f.noFuture ? baghdadTodayYmd() : "9999-12-31"}
-      onChange={(e) => { const v = e.target.value; onChange(/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null); }} data-testid={testId} />;
+    return <DateInput f={f} value={value} onChange={onChange} testId={testId} />;
   }
   if (f.kind === "int" || f.kind === "num") {
     return (
@@ -136,3 +138,18 @@ export function FieldInput({ f, value, onChange, testId }: { f: V2Field; value: 
   return <input className={inputCls} dir="auto" value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value || null)} data-testid={testId} />;
 }
 
+/** خانةُ التاريخ — والناقصُ بسطرٍ أحمر عند الكتابة وعند الخروج (`dateEntryIncomplete`)، ولا يُرسَل. */
+function DateInput({ f, value, onChange, testId }: { f: V2Field; value: V2Value; onChange: (v: V2Value) => void; testId: string }) {
+  const [incomplete, setIncomplete] = useState(false);
+  const check = (el: HTMLInputElement) => setIncomplete(dateEntryIncomplete(el));
+  return (
+    <div className="flex flex-col gap-1 min-w-0">
+      <input type="date" className={cn(inputCls, "max-w-[12rem]", incomplete && "border-red-500 ring-2 ring-red-500")} dir="ltr"
+        value={typeof value === "string" ? value : ""} aria-invalid={incomplete || undefined}
+        min="1900-01-01" max={f.noFuture ? baghdadTodayYmd() : "9999-12-31"}
+        onChange={(e) => { const v = e.target.value; check(e.currentTarget); onChange(/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null); }}
+        onInput={(e) => check(e.currentTarget)} onBlur={(e) => check(e.currentTarget)} data-testid={testId} />
+      {incomplete && <span className="text-xs font-semibold text-red-700" role="alert" data-testid={`${testId}-incomplete`}>{DATE_INCOMPLETE_NOTE}</span>}
+    </div>
+  );
+}
