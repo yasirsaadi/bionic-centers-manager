@@ -1,6 +1,7 @@
 // **ما يراه Opus — وما لا يراه أبداً** (§4.ha، الفقرة ٣.٤). يُبنى من القاعدة لكلّ تشغيل: المعاينةُ بنصّها الإنكليزيّ، والعمرُ والجنس والوزن،
 // والتواريخُ صريحة، والموانعُ الحتمية **مسبقاً**، وملاحظاتُ المعتمِدين كلُّها، وتاريخُ المريض، وفهرسُ المكتبة، وأجهزةُ الفرع، وكتالوجُ BTL.
 // **ولا اسمَ ولا هاتفَ ولا رمزَ ملفٍّ ولا عنوانَ ولا محافظةَ ولا اسمَ موظّف** — وما كتبه الموظّفون نصّاً حرّاً يُنقّى قبل أن يدخل.
+import type Anthropic from "@anthropic-ai/sdk";
 import { examConstraintsOfRow } from "./constraints";
 import { sameJsonMeaning } from "@shared/digits";
 import { sql } from "drizzle-orm";
@@ -20,6 +21,8 @@ import { BODY_REGIONS, EXERCISE_KINDS } from "@shared/physio_exercises";
 import { planLineFromProtocol } from "@shared/physio_plan_diff";
 import { V2_DEVICE_NAMES, examPrecautions, examUnknownSet } from "@shared/physio_exam_v2";
 import { examFingerprint } from "./fingerprint";
+import { attachmentKindEn, type AttachmentRef } from "@shared/physio_exam_attachments";
+import { attachmentBlocks, bareRef, examAttachments } from "../physio_exam_attachments/store";
 import { textSafetyHitsOf } from "@shared/physio_exam_text_safety";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
@@ -29,6 +32,8 @@ export interface ExamRow {
   id: number; patientId: number; branchId: number | null; caseType: string; doctorId: number | null; doctorName: string;
   assessment: unknown; diagnosis: string | null; chiefComplaint: string | null; clinicalFindings: string | null; plan: string | null; notes: string | null;
   signedAt: string | null; cancelled: boolean;
+  /** §4.im — مرفقاتُ المعاينة (تقريرٌ أو رنينٌ أو أشعّة) مراجعَ بلا بايتات؛ تدخل البصمةَ حين توجد. */
+  attachments?: AttachmentRef[];
 }
 
 export async function loadExam(ex: any, examId: number, lock = false): Promise<ExamRow | null> {
@@ -41,6 +46,7 @@ export async function loadExam(ex: any, examId: number, lock = false): Promise<E
     doctorId: e.doctor_id == null ? null : Number(e.doctor_id), doctorName: String(e.doctor_name ?? ""), assessment: e.assessment,
     diagnosis: e.diagnosis ?? null, chiefComplaint: e.chief_complaint ?? null, clinicalFindings: e.clinical_findings ?? null, plan: e.plan ?? null,
     notes: e.notes ?? null, signedAt: e.signed_at ? new Date(e.signed_at).toISOString() : null, cancelled: Boolean(e.cancelled),
+    attachments: (await examAttachments(ex, Number(e.id))).map(bareRef),
   };
 }
 export const fingerprintOf = (e: ExamRow): string => examFingerprint(e);
@@ -55,7 +61,8 @@ export function subjectFromSnapshot(job: SubjectJob): ExamRow {
   const s = job.subjectSnapshot ?? {};
   return { id: 0, patientId: job.patientId, branchId: job.branchId, caseType: "physiotherapy", doctorId: job.requestedBy ?? null, doctorName: String(job.requestedByName ?? ""),
     assessment: s.assessment ?? null, diagnosis: s.diagnosis ?? null, chiefComplaint: s.chiefComplaint ?? null, clinicalFindings: s.clinicalFindings ?? null,
-    plan: s.plan ?? null, notes: s.notes ?? null, signedAt: null, cancelled: false };
+    plan: s.plan ?? null, notes: s.notes ?? null, signedAt: null, cancelled: false,
+    attachments: Array.isArray(s.attachments) ? (s.attachments as AttachmentRef[]) : [] };
 }
 /** معاينةُ الوظيفة أو لقطةُ مسوّدتها. */
 export async function loadSubject(ex: any, job: SubjectJob): Promise<ExamRow | null> {
@@ -287,6 +294,8 @@ export interface AgentContext {
   revisionBlock: string | null;
   /** كائنُ «التعديل» منقّىً في العمق — للمراجع والمدقّق. */
   revisionRedacted: Record<string, unknown> | null;
+  /** §4.im — **المرفقاتُ كتلَ محتوى** (صورةٌ أو PDF) في الرسالة الأولى للكاتب والمراجع والمدقّق — خارجَ JSON السياق. */
+  attachmentBlocks: Anthropic.ContentBlockParam[];
 }
 
 /** ما يقوله الخادمُ لـ Opus في وظيفة «تعديل» بدل مهمّة الكتابة. */
@@ -359,6 +368,9 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
       chiefComplaint: redactAuthoredText(clip(exam.chiefComplaint, 4000), ids), clinicalFindings: redactAuthoredText(clip(exam.clinicalFindings, 4000), ids),
       plan: redactAuthoredText(clip(exam.plan, 4000), ids), notes: redactAuthoredText(clip(exam.notes, 4000), ids), text: examText,
       conditionGroup: core.group ?? null, condition: (v2?.module as any)?.condition ?? null, suggestedProtocolCodes: hint,
+      //  §4.im — ما أرفقه الفاحص: نوعُه وشكلُه فقط هنا، والملفُّ نفسُه كتلةٌ بعد هذا السياق («ATTACHMENT n»).
+      ...(exam.attachments?.length ? { attachments: exam.attachments.map((x, i) => ({ n: i + 1, kind: attachmentKindEn(x.kind),
+        format: x.mime === "application/pdf" ? "pdf" : "image", pages: x.pages })) } : {}),
       ...(v3 ? {
         ruleset: "v3", groupConfirmed: examGroupConfirmed(a), gateInputsMissing: examGateInputsMissing(a), cautionInputsMissing: examCautionInputsMissing(a),
         askableFields, textSafetyHits: textSafetyHits(a, examSafetyTexts(exam, job.qa)),
@@ -399,8 +411,9 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
   };
   const revisionRedacted = revision ? redactDeep(revision.obj, ids) : null;
   if (revisionRedacted) payload.revision = revisionRedacted;
+  const attachmentBlocksOut = await attachmentBlocks(ex, exam.patientId, exam.attachments);
   return { exam, fingerprint: fingerprintOf(exam), ids, today, v3, askable: new Set(askableFields.map((f) => f.key)), mustAsk, forbidden, constraints, library, knownDevices, branchDevices, initialUser: JSON.stringify(payload),
-    revisionBlock: revision ? revisionBlockText(revision.scope, redactAuthoredText(revision.note, ids)) : null, revisionRedacted };
+    revisionBlock: revision ? revisionBlockText(revision.scope, redactAuthoredText(revision.note, ids)) : null, revisionRedacted, attachmentBlocks: attachmentBlocksOut };
 }
 
 /** سياقُ البوّابة — يُعاد بناؤه طازجاً قبل كلّ تطبيق (البوّابةُ والممنوعُ والتوفّرُ تتغيّر). */

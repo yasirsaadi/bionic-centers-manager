@@ -8,6 +8,8 @@
 //   POST /api/physio/exam-drafts/:id/opus             — «استعن بـ Bionic AI للمعاينة والخطّة» — **البابُ الوحيد لوظيفة المسوّدة** ⟵ ٢٠٢ {job}
 //   POST /api/physio/exam-drafts/:id/opus/continue    — «أكمل — أرسل لـ Bionic AI» بعد أسئلته ⟵ ٢٠٢ {job}
 //   GET  /api/physio/exam-drafts/open                 — المسوّداتُ المفتوحة في نطاق السائل («متابعة المعاينة» في «معايناتي»)
+//   POST /api/physio/exam-drafts/:id/attachments      — §4.im: رفعُ تقريرٍ أو رنينٍ أو أشعّة لـ Bionic AI (ملفٌّ ونوعُه) ⟵ ٢٠١ {attachment}
+//   POST /api/physio/exam-drafts/:id/attachments/:attachmentId/remove — إزالتُه من المعاينة (يبقى في مستندات المريض)
 //   والإلغاءُ: `POST /api/physio/opus-jobs/:id/cancel` القائم.
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
@@ -23,6 +25,12 @@ import { jobView, type Actor } from "../physio_agent/store";
 import { costCapBlock } from "../physio_agent/cost";
 import * as drafts from "./store";
 import { aiContinuesJob, aiDirect, aiUseAuthTx, aiUseVerdict, requestView } from "../physio_ai_access/store";
+import multer from "multer";
+import { draftAttachments } from "../physio_exam_attachments/store";
+import { ATTACHMENT_LIMITS } from "@shared/physio_exam_attachments";
+
+//  §4.im — الملفُّ في الذاكرة بحدّ أكبر الأنواع (PDF)؛ والحدُّ الأدقّ لكلّ نوعٍ في `checkNewAttachment`.
+const attachmentUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: ATTACHMENT_LIMITS.maxPdfBytes, files: 1 } });
 
 export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any) {
   const sess = (req: any) => getSession(req) ?? ({} as any);
@@ -73,7 +81,9 @@ export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any
       proposal,
       //  §4.he (C5) — الحدُّ الشهريّ بلغ ⟵ الزرُّ معطَّلٌ بسببه لغير المسؤول (والخادمُ يردّ ٤٠٩ `cost_cap` على أيّ حال).
       costCap: await costCapBlock(Boolean(sess(req).isAdmin)),
-      stale: d ? drafts.draftStale(d, job) : false,
+      stale: d ? await drafts.draftStale(d, job) : false,
+      //  §4.im — مرفقاتُ المسوّدة لـ Bionic AI (بلا بايتات؛ الملفُّ برابطه في مستندات المريض).
+      attachments: d ? (await draftAttachments(db, d.id)).map(({ sha256: _s, ...a }) => a) : [],
       enabled: agentEnabled(),
       canEdit: Boolean(d && d.status === "open"),
       canDiscard: Boolean(d && d.status === "open" && (await mayDiscard(req)(d))),
@@ -107,7 +117,7 @@ export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any
       const payload = await planViewPayload(db, { snapshot, draft: true, version: null, versionAt: null, versionBy: null, exam, qa: job.qa ?? [], patientId: d.patientId,
         branchId: job.branchId, startDay: baghdadTodayYmd(), forDoctor: true, assumptions: Array.isArray(g.assumptions) ? g.assumptions : [],
         questionsPending: 0 });
-      res.json({ ...payload, draftId: d.id, jobId: job.id, stale: drafts.draftStale(d, job) });
+      res.json({ ...payload, draftId: d.id, jobId: job.id, stale: await drafts.draftStale(d, job) });
     } catch (e) { fail(res, e); }
   });
 
@@ -171,6 +181,32 @@ export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any
     try {
       const job = await drafts.enqueueDraftJob(id, req.body?.baseVersion, actorOf(req), mayEdit(req), (tx, t, resume) => aiUseAuthTx(tx, sess(req), t, { resume }));
       res.status(202).json({ job: jobView(job, null, { approver: canApproveProtocols(sess(req)) }) });
+    } catch (e) { fail(res, e); }
+  });
+
+  app.post("/api/physio/exam-drafts/:id/attachments", isAuthenticated, (req: any, res: any, next: any) => {
+    attachmentUpload.single("file")(req, res, (err: any) => {
+      if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: `الملفُّ أكبرُ من ${Math.round(ATTACHMENT_LIMITS.maxPdfBytes / 1024 / 1024)} ميغابايت`, code: "attachment_size" });
+      if (err) return res.status(400).json({ error: "تعذّر قراءة الملفّ", code: "attachment_unreadable" });
+      next();
+    });
+  }, async (req: any, res) => {
+    const id = idOf(req.params.id);
+    if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    if (!req.file) return res.status(400).json({ error: "لم يُختر ملفّ", code: "attachment_missing_file" });
+    try {
+      const a = await drafts.addDraftAttachment(id, req.file, req.body?.kind, actorOf(req), mayEdit(req));
+      const { sha256: _s, ...view } = a;
+      res.status(201).json({ attachment: view });
+    } catch (e) { fail(res, e); }
+  });
+
+  app.post("/api/physio/exam-drafts/:id/attachments/:attachmentId/remove", isAuthenticated, async (req: any, res) => {
+    const id = idOf(req.params.id), attId = idOf(req.params.attachmentId);
+    if (!id || !attId) return res.status(400).json({ error: "رقمٌ غير صالح" });
+    try {
+      await drafts.removeDraftAttachment(id, attId, actorOf(req), mayEdit(req));
+      res.json({ ok: true });
     } catch (e) { fail(res, e); }
   });
 

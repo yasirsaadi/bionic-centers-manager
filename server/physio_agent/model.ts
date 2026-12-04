@@ -43,6 +43,8 @@ export function authoredTextOf(body: Anthropic.MessageCreateParamsNonStreaming):
     if (typeof m.content === "string") { parts.push(m.content); continue; }
     for (const b of m.content as any[]) {
       if (b.type === "text") parts.push(String(b.text ?? ""));
+      //  §4.im — عنوانُ المرفق وسياقُه نصٌّ نكتبه نحن (لا اسمَ ملفٍّ فيه) فيُفحص كغيره؛ وما داخل الصورة أو PDF ليس نصّاً كتبناه (قرارُ المالك: يُرسَل كما هو).
+      else if (b.type === "document") { if (b.title) parts.push(String(b.title)); if (b.context) parts.push(String(b.context)); }
       else if (b.type === "tool_result") {
         if (typeof b.content === "string") parts.push(b.content);
         else if (Array.isArray(b.content)) for (const c of b.content) if (c?.type === "text") parts.push(String(c.text ?? ""));

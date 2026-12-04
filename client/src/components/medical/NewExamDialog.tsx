@@ -63,6 +63,9 @@ import { baghdadTodayYmd } from "@shared/visit_date";
 import { formatTimeIraq } from "@/lib/utils";
 import { DraftAiCard, askedFieldsOf } from "@/components/physio/DraftAiCard";
 import { examRoot, focusExamField, keepMarksAfterEdit, revealFirstMissing, unionMarks, valueAtKey } from "@/lib/exam_missing";
+import { AiAttachments } from "@/components/physio/AiAttachments";
+import { compressImageForUpload } from "@/lib/compress_image";
+import { isActiveJobStatus } from "@shared/physio_agent";
 import {
   OPEN_DRAFTS_KEY, draftFetch, draftJobStatusLabel, draftKey, signOutcomeLine, signedAgentToast, type DraftState, type DraftView,
 } from "@/lib/exam_draft";
@@ -833,6 +836,29 @@ export function NewExamDialog({
       refreshDraft();
     } catch (e: any) { aiErr(e); } finally { setAiBusy(false); }
   };
+  //  §4.im — **مرفقاتٌ لـ Bionic AI**: تُحفظ المسوّدةُ أوّلاً (تُنشأ إن لم تكن)، والصورةُ تُضغط في المتصفّح كمستندات المريض.
+  const uploadAttachment = async (file: File, kind: string) => {
+    setAiBusy(true);
+    try {
+      const d = await flushDraft(true);
+      if (!d) throw Object.assign(new Error("تعذّر حفظ الاستمارة قبل الرفع — حاول ثانيةً"), { code: null });
+      const fd = new FormData();
+      fd.append("file", await compressImageForUpload(file));
+      fd.append("kind", kind);
+      const res = await fetch(`/api/physio/exam-drafts/${d.id}/attachments`, { method: "POST", credentials: "include", body: fd });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) throw Object.assign(new Error(json?.error || "تعذّر رفع الملفّ"), { code: json?.code ?? null, body: json });
+      toast({ title: "أُرفق الملفّ", description: "يقرؤه Bionic AI مع المعاينة، وحُفظ في مستندات المريض." });
+      refreshDraft();
+    } catch (e: any) { aiErr(e); } finally { setAiBusy(false); }
+  };
+  const removeAttachment = async (attId: number) => {
+    const id = draftRef.current?.id ?? draftQ.data?.draft?.id;
+    if (!id) return;
+    setAiBusy(true);
+    try { await opusPost(`/api/physio/exam-drafts/${id}/attachments/${attId}/remove`, {}); toast({ title: "أُزيل المرفق من المعاينة", description: "يبقى في مستندات المريض." }); refreshDraft(); }
+    catch (e: any) { aiErr(e); } finally { setAiBusy(false); }
+  };
   const cancelAi = async (jobId: number) => {
     setAiBusy(true);
     try { await opusPost(`/api/physio/opus-jobs/${jobId}/cancel`, {}); toast({ title: "أُوقف Bionic AI — الاستمارةُ كما هي" }); refreshDraft(); }
@@ -1594,6 +1620,12 @@ export function NewExamDialog({
                 </Button>
               </div>
             )}
+            {(Boolean(draftState?.canEdit || !draftState?.draft) && aiAllowed(aiAccess)) || (draftState?.attachments?.length ?? 0) > 0 ? (
+              <AiAttachments items={draftState?.attachments ?? []} busy={aiBusy || save.isPending}
+                lockedReason={draftState?.job && isActiveJobStatus(draftState.job.status) ? "Bionic AI يعمل الآن — أوقفه أو انتظر حتى ينتهي ثمّ غيّر المرفقات."
+                  : !(Boolean(draftState?.canEdit || !draftState?.draft) && aiAllowed(aiAccess)) ? "تغييرُ المرفقات لمن يستعمل Bionic AI في هذه المعاينة." : null}
+                onUpload={uploadAttachment} onRemove={removeAttachment} />
+            ) : null}
             <div data-testid="exam-draft-ai">
               <DraftAiCard state={draftState} assessment={assessment as PhysioExamV2} busy={aiBusy || save.isPending}
                 mayStart={Boolean(draftState?.canEdit || !draftState?.draft) && aiAllowed(aiAccess)}

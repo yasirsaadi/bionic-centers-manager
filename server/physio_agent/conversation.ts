@@ -218,13 +218,16 @@ function scanServerBlocks(role: AgentRole, msg: Anthropic.Message, ctx: RunCtx, 
 
 /** **محادثةٌ واحدة حتى أداة إنهاء** — `outcome` ما أرجعه معالجُ الإنهاء. */
 export async function runConversation(role: AgentRole, initialUser: string, ctx: RunCtx, onTerminal: TerminalHandler, finalBlocks: string[] = [],
-  opts: { mode?: WebMode } = {}): Promise<unknown> {
+  opts: { mode?: WebMode; attachments?: Anthropic.ContentBlockParam[] } = {}): Promise<unknown> {
   //  §4.he (C1) — الأدواتُ والميزانيةُ بوضع المحادثة، **ثابتان طوالَها** (التخزينُ المؤقّت). المدقّقُ لخارج المكتبة دائماً.
   const mode: WebMode = role === "auditor" ? "out_of_library" : opts.mode ?? "out_of_library";
   const budget = webBudgetFor(role, mode);
   const terminalsHere = TERMINALS[role].filter((n) => (mode === "library" || n !== "request_out_of_library_research") && (mode !== "fast" || n !== "ask_questions"));
   //  §4.hb — «كتلةُ التعديل» من الخادم آخرَ كتلة نصٍّ في الرسالة الأولى وحدها (لا في JSON، ولا في رسالةٍ بعدها).
-  let messages: Anthropic.MessageParam[] = [{ role: "user", content: [{ type: "text", text: initialUser }, ...finalBlocks.map((t) => ({ type: "text" as const, text: t }))] }];
+  //  §4.im — **مرفقاتُ المعاينة** (صورٌ وPDF) بعد السياق وقبل «كتلة التعديل»: تبقى كتلةُ التعديل آخرَ كتلة نصّ، والمرفقاتُ في الرسالة الأولى وحدها
+  //  فتُخزَّن مع بادئتها وتُقرأ من المخزّن في كلّ دور.
+  let messages: Anthropic.MessageParam[] = [{ role: "user", content: [{ type: "text", text: initialUser }, ...(opts.attachments ?? []),
+    ...finalBlocks.map((t) => ({ type: "text" as const, text: t }))] }];
   let pauses = 0, trunc = 0, nudges = 0, refusals = 0;
   for (let turn = 0; ; turn++) {
     if (turn >= MAX_TURNS) throw new AgentFatal("too_many_turns");

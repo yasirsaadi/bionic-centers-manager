@@ -154,7 +154,9 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
   let fast: FastPathVerdict | null = null;
   if (job.fastPath) {
     const subj = job.kind === "eval" ? await loadSubject(db, job) : null;
-    fast = subj ? fastPathEligibility(readStoredAssessment(subj.assessment), { today: baghdadTodayYmd(), texts: examSafetyTexts(subj, job.qa) })
+    //  §4.im — **معاينةٌ بمرفقات خارجَ المسار السريع**: الكاتبُ الواحد بلا مراجعٍ لا يدرس تقريراً أو صورة.
+    fast = subj?.attachments?.length ? { eligible: false, pathway: null, protocolCode: null, entry: [], exits: [{ code: "has_attachments", ar: "للمعاينة مرفقاتٌ يدرسها المسارُ الكامل" }] } as FastPathVerdict
+      : subj ? fastPathEligibility(readStoredAssessment(subj.assessment), { today: baghdadTodayYmd(), texts: examSafetyTexts(subj, job.qa) })
       : { eligible: false, pathway: null, protocolCode: null, entry: [], exits: [{ code: "not_eval", ar: "المسارُ السريع للتجربة وحدها" }] };
     if (!fast.eligible) return { kind: "failed", code: "fast_path_ineligible", detail: fast.exits.map((x) => x.code).join(","), result: { fastPath: fast, ...runMeta } };
   }
@@ -280,14 +282,14 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
       if (name === "submit_review") { const r = parseReview(input); return r.ok ? { kind: "done", outcome: { kind: "review", review: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) }; }
       if (name === "decline_plan") { const r = parseDecline(input, "reviewer"); return r.ok ? { kind: "done", outcome: { kind: "declined", decline: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) }; }
       const r = parseNewFinding(input); return r.ok ? { kind: "done", outcome: { kind: "new_finding", finding: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) };
-    }, revisionBlocks, { mode: planMode(plan) }) as Sub;
+    }, revisionBlocks, { mode: planMode(plan), attachments: ctxA.attachmentBlocks }) as Sub;
   };
   const runAuditor = async (plan: GatedPlan, round: number): Promise<Sub> => {
     stageNow = "audit"; await rt.setStage("audit");
     return await runConversation("auditor", auditInput(plan, round), runCtx, async (name, input): Promise<TerminalResult> => {
       if (name === "submit_audit") { const r = parseAudit(input); return r.ok ? { kind: "done", outcome: { kind: "audit", audit: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) }; }
       const r = parseNewFinding(input); return r.ok ? { kind: "done", outcome: { kind: "new_finding", finding: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) };
-    }, revisionBlocks) as Sub;
+    }, revisionBlocks, { attachments: ctxA.attachmentBlocks }) as Sub;
   };
   const subOutcome = (s: Sub): Outcome | null => {
     if (s.kind === "declined") { st.decline = s.decline; return { kind: "declined", decline: s.decline, result: resultOf() }; }
@@ -434,7 +436,7 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
       let writerOut: any;
       for (;;) {
         const first = writerMode === "out_of_library" && oolReason !== null ? `${ctxA.initialUser}\n\n${oolPassNote(oolReason)}` : ctxA.initialUser;
-        writerOut = await runConversation("writer", first, runCtx, writerHandler, revisionBlocks, { mode: writerMode });
+        writerOut = await runConversation("writer", first, runCtx, writerHandler, revisionBlocks, { mode: writerMode, attachments: ctxA.attachmentBlocks });
         if (writerOut?.kind === "switch_ool" && writerMode === "library") {
           writerMode = "out_of_library"; oolReason = String(writerOut.reason);
           await note("writing", "لا بروتوكولَ في المكتبة يناسب — يبحث في الإرشادات");

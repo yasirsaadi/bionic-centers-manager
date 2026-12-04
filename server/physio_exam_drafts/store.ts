@@ -24,6 +24,8 @@ import { contentFingerprint } from "../physio_agent/fingerprint";
 import { loadExam, subjectFromSnapshot } from "../physio_agent/context";
 import { draftAgentGate } from "../physio_exam_reviews/store";
 import { draftSubjectOf } from "../medical/physio_assessment_input";
+import { bareRef, countPdfPages, draftAttachments, insertDraftAttachmentTx, relinkDraftAttachmentsTx, removeDraftAttachmentTx } from "../physio_exam_attachments/store";
+import { checkNewAttachment, isAttachmentKind } from "@shared/physio_exam_attachments";
 import { physioOfferingBranchIds } from "../physio_plans/store";
 import { EXAM_UNKNOWN_VALUE, examUnknownSet, examV2Missing, examV2MissingLabel, isExamV2 } from "@shared/physio_exam_v2";
 import { lapsePendingAiAccessTx, type AiResume, type AiTarget, type AiUseResult } from "../physio_ai_access/store";
@@ -285,7 +287,7 @@ export async function enqueueDraftJob(draftId: number, baseVersion: unknown, act
     if (!pt || pt.deleted_at) throw new DraftError(409, "المريضُ في السلّة", "patient_deleted");
     //  §4.hf — المسؤولُ أو حاملُ المفتاح أو اعتمادُ المسؤول لهذه المسوّدة — وإلّا ٤٠٣ قبل أيّ نداءٍ للنموذج.
     const auth = await assertAiUse(tx, aiUse, d);
-    const subject = draftSubjectOf(d.payload);
+    const subject = await draftSubjectFull(tx, d);
     if (!subject.diagnosis) throw new DraftError(400, "اكتب التشخيص أوّلاً", "draft_needs_diagnosis");
     //  §4.hf — الاستمارةُ بلا قسم Bionic AI (الإصدارُ الأوّل) لا يكتب عليها: يفتح الفاحصُ القسمَ فتصير الثالثةَ بورقة سلامتها.
     if (!isExamV2(subject.assessment)) throw new DraftError(400, "افتح قسم Bionic AI في الاستمارة وأكمل ورقةَ السلامة أوّلاً", "not_v2");
@@ -342,7 +344,7 @@ export async function continueDraftJob(draftId: number, body: { baseVersion?: un
     //  التتمّةُ بإذن الوظيفة نفسِها لطالب اعتمادها — أو مباشرٌ، أو اعتمادٌ جديد (والحارسُ قبل حال الوظيفة كما كان).
     await assertAiUse(tx, aiUse, d, j && j.status === "needs_answers" ? j : null);
     if (!j || j.status !== "needs_answers") throw new DraftError(409, "لا أسئلةَ مفتوحة من Bionic AI على هذه المعاينة", "no_open_questions");
-    const subject = draftSubjectOf(d.payload);
+    const subject = await draftSubjectFull(tx, d);
     const a = (subject.assessment ?? {}) as Record<string, any>;
     const valueOf = (key: string) => { const [part, k] = key.split("."); return part === "core" ? a.core?.[k] : part === "module" ? a.module?.[k] : a.redFlags?.[k]; };
     //  تقريرُ وكيل المتصفّح — ما علّمه الفاحصُ في الاستمارة «غير معروف / لم يُقَس» (`unknownFields`) جوابٌ تامّ لخانته.
@@ -460,6 +462,8 @@ export async function signDraftTx(tx: any, p: { draftId: number; draftVersion: n
   if (d.version !== p.draftVersion) throw new DraftSignError(409, "عُدّلت المعاينة من جهازٍ آخر — راجعها ثمّ وقّع", "draft_version_changed", { currentVersion: d.version });
   await tx.execute(sql`UPDATE physio_exam_drafts SET status = 'signed', signed_exam_id = ${p.examId}, close_reason = 'signed', closed_at = now(),
       closed_by = ${p.actor.userId}, closed_by_name = ${p.actor.name}, version = version + 1, updated_at = now() WHERE id = ${d.id}`);
+  //  §4.im — **مرفقاتُ المسوّدة تصير مرفقاتِ المعاينة** قبل أن تُقارَن بصمتُها بلقطة الوظيفة (فالاقتراحُ على المحتوى نفسِه يُتبنّى).
+  await relinkDraftAttachmentsTx(tx, d.id, p.examId);
   //  §4.hf — **توقيعٌ بلا Bionic AI** (الإصدارُ الأوّل) ⟵ طلبُ الاعتماد المعلَّق على المسوّدة يسقط؛ والثالثةُ تُبقيه فيتبع المعاينة (`signed_exam_id`).
   {
     const signed = rows(await tx.execute(sql`SELECT assessment FROM medical_exams WHERE id = ${p.examId}`))[0];
@@ -530,8 +534,60 @@ export function proposalSummary(j: JobRecord | null): Record<string, any> | null
     fingerprint: pr.fingerprint ?? null, at: pr.at ?? null,
   };
 }
-/** «تغيّرت المعاينة بعد أن بدأ Bionic AI» — لقطةُ الوظيفة غيرُ المسوّدة الحيّة. */
-export function draftStale(d: DraftRecord, j: JobRecord | null): boolean {
+/** «تغيّرت المعاينة بعد أن بدأ Bionic AI» — لقطةُ الوظيفة غيرُ المسوّدة الحيّة (ومرفقاتُها — §4.im). */
+export async function draftStale(d: DraftRecord, j: JobRecord | null, ex: any = db): Promise<boolean> {
   if (!j || !j.draftId) return false;
-  return contentFingerprint(draftSubjectOf(d.payload)) !== j.examFingerprint;
+  return contentFingerprint(await draftSubjectFull(ex, d)) !== j.examFingerprint;
+}
+/**
+ * **لقطةُ المسوّدة كما يقرؤها Bionic AI** — الاستمارةُ (`draftSubjectOf`) **ومرفقاتُها القائمة** مراجعَ بلا بايتات (§4.im). المفتاحُ يغيب حين لا مرفق،
+ * فلقطاتُ المسوّدات بلا مرفقاتٍ وبصماتُها كما كانت.
+ */
+export async function draftSubjectFull(ex: any, d: DraftRecord) {
+  const base = draftSubjectOf(d.payload);
+  const att = (await draftAttachments(ex, d.id)).map(bareRef);
+  return att.length ? { ...base, attachments: att } : base;
+}
+
+// ══ §4.im — **مرفقاتُ المسوّدة لـ Bionic AI** (تقريرٌ أو رنينٌ أو أشعّة) ═══════════════════════════════════════════════════════════════════
+//  مَن يعمل على المسوّدة (`mayEdit`) وهي مفتوحة، **ولا وظيفةَ نشطةَ للمريض** (ما يقرؤه Bionic AI الآن لا يتغيّر تحته). القفلُ بترتيب الوظيفة نفسِه:
+//  قفلُ المريض الاستشاريّ ثمّ صفُّ المسوّدة. وإضافةُ مرفقٍ أو حذفُه يغيّر لقطةَ المسوّدة وبصمتَها — فوظيفةٌ انتهت تُرى «على النسخة السابقة».
+async function attachmentGuardTx(tx: any, draftId: number): Promise<DraftRecord> {
+  const d = (await getDraft(draftId, tx, true))!;
+  if (d.status !== "open") throw closedError(d);
+  const pt = rows(await tx.execute(sql`SELECT deleted_at FROM patients WHERE id = ${d.patientId}`))[0];
+  if (!pt || pt.deleted_at) throw new DraftError(409, "المريضُ في السلّة", "patient_deleted");
+  const active = await activeJobOfPatient(tx, d.patientId);
+  if (active) throw new DraftError(409, "Bionic AI يعمل الآن — أوقفه أو انتظر حتى ينتهي ثمّ غيّر المرفقات", "job_active", { jobId: active.id });
+  return d;
+}
+export async function addDraftAttachment(draftId: number, file: { buffer: Buffer; mimetype: string; originalname: string }, kind: unknown, actor: Actor,
+  mayEdit: (d: DraftRecord) => Promise<boolean>) {
+  if (!isAttachmentKind(kind)) throw new DraftError(400, "اختر نوعَ المرفق (تقرير، رنين، أشعّة، …)", "attachment_kind");
+  const pre = await getDraft(draftId);
+  if (!pre) throw new DraftError(404, "المسوّدة غير موجودة", "draft_missing");
+  if (!(await mayEdit(pre))) throw new DraftError(403, "يرفعه كاتبُ معاينة العلاج الطبيعي في فرع المريض أو المعتمِد", "draft_forbidden");
+  const pages = file.mimetype === "application/pdf" ? countPdfPages(file.buffer) : null;
+  return db.transaction(async (tx) => {
+    await lockPatientAgent(tx, pre.patientId);
+    const d = await attachmentGuardTx(tx, draftId);
+    const existing = await draftAttachments(tx, d.id);
+    const chk = checkNewAttachment({ mime: file.mimetype, sizeBytes: file.buffer.length, pages }, existing);
+    if (!chk.ok) throw new DraftError(400, chk.error, chk.code);
+    //  اسمُ الملفّ كما أرسله المتصفّح يصل بترميز latin1 — يُعاد UTF-8 (كمستندات المريض). ولا يُرسَل إلى Bionic AI.
+    const fileName = Buffer.from(file.originalname || "مرفق", "latin1").toString("utf8");
+    return insertDraftAttachmentTx(tx, { patientId: d.patientId, draftId: d.id, kind, mime: file.mimetype, content: file.buffer, pages, fileName,
+      actor: { userId: actor.userId, name: actor.name } });
+  });
+}
+export async function removeDraftAttachment(draftId: number, attachmentId: number, actor: Actor, mayEdit: (d: DraftRecord) => Promise<boolean>) {
+  const pre = await getDraft(draftId);
+  if (!pre) throw new DraftError(404, "المسوّدة غير موجودة", "draft_missing");
+  if (!(await mayEdit(pre))) throw new DraftError(403, "يحذفه كاتبُ معاينة العلاج الطبيعي في فرع المريض أو المعتمِد", "draft_forbidden");
+  return db.transaction(async (tx) => {
+    await lockPatientAgent(tx, pre.patientId);
+    const d = await attachmentGuardTx(tx, draftId);
+    if (!(await removeDraftAttachmentTx(tx, { draftId: d.id, attachmentId, actorId: actor.userId }))) throw new DraftError(404, "المرفقُ غير موجود", "attachment_missing");
+    return true;
+  });
 }
