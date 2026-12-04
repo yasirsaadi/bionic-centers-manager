@@ -28,7 +28,7 @@ import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
 import {
   answerFollowUps, coreFieldsFor, examAskableFields, examCautionInputsMissing, examGateInputsMissing, examGroupConfirmed, examMustAskBeforePlan,
   examV2SummaryAr, GATE_INPUTS, HIGH_INTENSITY_PROTOCOLS, isNotRecordedReason, redFlagQuestionsOfExam, UNKNOWN_ONSET_REASON, V3_REQUIRED_CORE, type V2Value,
-  onsetTextConflict, textStatesOnset, SHEET_UNKNOWN, SHEET_UNKNOWN_WORST, sheetUnknownKeys, exclusiveCodes, V2_ANTICOAG, V2_IMPLANTS, V2_BONE, V2_METAL_TYPES, type V2Values,
+  onsetTextConflict, textStatesOnset, SHEET_UNKNOWN, SHEET_UNKNOWN_WORST, baseRulesCallsForTests, sheetUnknownKeys, exclusiveCodes, V2_ANTICOAG, V2_IMPLANTS, V2_BONE, V2_METAL_TYPES, type V2Values,
 } from "@shared/physio_exam_v2";
 import { fastPathEligibility } from "@shared/physio_fast_path";
 import { asSelect } from "../client/src/components/physio/ExamFields";
@@ -428,10 +428,14 @@ async function main() {
   {
     const v3src = readFileSync(new URL("../client/src/components/physio/ExamV3Form.tsx", import.meta.url), "utf8");
     const dlg = readFileSync(new URL("../client/src/components/medical/NewExamDialog.tsx", import.meta.url), "utf8");
+    //  §4.in نقل القفزَ إلى `client/src/lib/exam_missing.ts` (`openFolds` في `revealElement`) والنافذةُ تستورد `focusExamField` منه.
+    const jump = readFileSync(new URL("../client/src/lib/exam_missing.ts", import.meta.url), "utf8");
     const knee = minimalExamV3({ core: { group: "hip_knee", side: null, diabetes: "no", fasting: "no" } });
     same("ث.٢٠ب **الجهةُ بجانب المجموعة** لكلّ مجموعةٍ غير «غير ذلك» (`sideBesideGroup`)، والقفزُ يفتح المطويّ، وهي تُسأل للركبة",
       [/sideBesideGroup = Boolean\(ctx\.group && ctx\.group !== V3_OTHER_GROUP\)/.test(v3src), /\{sideBesideGroup && /.test(v3src),
-        /el\.closest\("details"\)/.test(dlg), examAskableFields(knee).some((f) => f.key === "core.side")], [true, true, true, true]);
+        /el\.parentElement\?\.closest\("details"\)/.test(jump) && /export async function revealElement[\s\S]{0,120}openFolds\(el\)/.test(jump)
+          && /export async function focusExamField[\s\S]*?await revealElement\(el\)/.test(jump) && /\bfocusExamField\b[^;]*from "@\/lib\/exam_missing"/.test(dlg),
+        examAskableFields(knee).some((f) => f.key === "core.side")], [true, true, true, true]);
   }
   const src = readFileSync(new URL("../shared/physio_exam_v2.ts", import.meta.url), "utf8");
   same("ث.١٣ **لا يقرأ `.version` في الاستمارة غيرُ `examRuleset`**", (src.match(/\.version\b/g) ?? []).length, 1);
@@ -556,6 +560,16 @@ async function main() {
     const fp = fastPathEligibility(minimalExamV3({ core: { group: "hip_knee", side: "right", ageYears: 60, diabetes: "no", fasting: "no", anticoagulant: [SHEET_UNKNOWN] },
       module: { condition: "knee_oa" } }), { today: TODAY, texts: [] });
     same("غم.٧ **والمسارُ السريع يخرج** حين في ورقة السلامة «غير معروف»", fp.exits.some((x) => x.code === "sheet_unknown"), true);
+    //  غم.٨ (مراجعةُ الفرع — السرعة): القواعدُ مع المجهول تُقرأ **مرّةً لكلّ خانةٍ مجهولة** لا لكلّ جهازٍ إضافيّ. العدُّ لا الوقت (الوقتُ يتذبذب تحت الحِمل):
+    //  نفسُ المعاينة بقيمٍ حقيقية تعطي عددَ مرّات قراءة القواعد (مرّةٌ لكلّ إكمال)، والسبعُ المجهولة لا تزيد على ١ + ٧ + ١ لكلّ قراءة.
+    const known = minimalExamV3({ core: { ...fem, anticoagulant: ["none"], implants: ["none"], boneHealth: ["none"], canReportHeat: "yes", metalInField: "no", pregnant: "no", epilepsy: "none" } });
+    const callsOf = (x: PhysioExamV2) => { const b = baseRulesCallsForTests(); forbiddenDevices(x, { today: TODAY }); return baseRulesCallsForTests() - b; };
+    const reads = callsOf(known), unkCalls = callsOf(allUnk);
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) forbiddenDevices(allUnk, { today: TODAY });
+    const avgMs = (performance.now() - t0) / 20;
+    same(`غم.٨ **السبعُ المجهولة بلا مجموعة**: قراءةُ القواعد ≤ ٩ لكلّ إكمال (${unkCalls} لـ${reads} إكمالاً، ومتوسّطُ الوقت ${avgMs.toFixed(2)} مللي ثانية — للعلم)`,
+      [reads > 10, unkCalls <= reads * (1 + KEYS.length + 1)], [true, true]);
   }
   same("ث.١٩ وكلُّ بروتوكولٍ في قائمة الشدّة العالية موجودٌ في المجموعات",
     HIGH_INTENSITY_PROTOCOLS.filter((c) => !V2_MODULES.some((m) => m.protocols.includes(c))), []);

@@ -8,3 +8,8 @@ export const DATE_INCOMPLETE_NOTE = "التاريخ غير مكتمل — أكم
 export function dateEntryIncomplete(el: { value: string; validity?: { badInput?: boolean } | null }): boolean {
   return el.value === "" && Boolean(el.validity?.badInput);
 }
+
+/** **قيمةُ تاريخٍ تامّة** (`YYYY-MM-DD`) — حين تصل الخانةَ من خارجها (فتحُ مسوّدة، جوابٌ يُكتب في الاستمارة) يزول سطرُ «غير مكتمل». */
+export function dateValueComplete(v: unknown): v is string {
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+}

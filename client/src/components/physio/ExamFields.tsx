@@ -1,13 +1,13 @@
 // **خاناتُ معاينة العلاج الطبيعي** — مشتركةٌ بين الاستمارة الثانية (`ExamV2Form`) والثالثة (`ExamV3Form`) ولوح أسئلة Bionic AI (§4.hd):
 // الخانةُ نفسُها والقيمُ نفسُها من `shared/physio_exam_v2.ts`، فما يُكتب جواباً في اللوح يُكتب كما لو كُتب في المعاينة.
 import { toEnglishDigits } from "@shared/digits";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { examV2ValueText, exclusiveCodes, isMedicalChoiceField, SHEET_UNKNOWN, type V2Field, type V2Value } from "@shared/physio_exam_v2";
 import { MedicalTerm } from "@/components/MedicalTerm";
 import { DISEASE_CORE_FIELD_KEYS, redFlagEnglish } from "@shared/medical_terms_en";
 import { cn } from "@/lib/utils";
 import { baghdadTodayYmd } from "@shared/visit_date";
-import { DATE_INCOMPLETE_NOTE, dateEntryIncomplete } from "@/lib/date_entry";
+import { DATE_INCOMPLETE_NOTE, dateEntryIncomplete, dateValueComplete } from "@/lib/date_entry";
 
 export const segBtn = (on: boolean, tone: "accent" | "bad" | "ok" = "accent") => cn(
   "rounded-md border px-2.5 py-1 text-sm leading-6 transition-colors",
@@ -142,6 +142,8 @@ export function FieldInput({ f, value, onChange, testId }: { f: V2Field; value: 
 function DateInput({ f, value, onChange, testId }: { f: V2Field; value: V2Value; onChange: (v: V2Value) => void; testId: string }) {
   const [incomplete, setIncomplete] = useState(false);
   const check = (el: HTMLInputElement) => setIncomplete(dateEntryIncomplete(el));
+  //  مراجعةُ الفرع: قيمةٌ تامّة تصل من الخارج (مسوّدةٌ تُفتح، جوابٌ يُكتب) تُزيل السطرَ الأحمر — كان يبقى وفي الخانة تاريخٌ تامّ.
+  useEffect(() => { if (dateValueComplete(value)) setIncomplete(false); }, [value]);
   return (
     <div className="flex flex-col gap-1 min-w-0">
       <input type="date" className={cn(inputCls, "max-w-[12rem]", incomplete && "border-red-500 ring-2 ring-red-500")} dir="ltr"

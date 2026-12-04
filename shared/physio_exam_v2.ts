@@ -1668,15 +1668,21 @@ function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
   if (!unk.length) return base;
   const reasons = new Map(base.map((d) => [d.deviceCode, d.reasonAr]));
   const label = (k: string) => V2_CORE_FIELDS.find((f) => f.key === k)?.ar ?? k;
+  //  **مرّةً لكلّ خانةٍ مجهولة** (مراجعةُ الفرع): كان يُعاد لكلّ جهازٍ إضافيّ — ٩٫٥ مللي ثانية للسبع بلا مجموعة.
+  const perKey = unk.map((k) => [k, new Set(baseRules(withSheetWorst(a, [k]), opts).map((x) => x.deviceCode))] as const);
   for (const d of baseRules(withSheetWorst(a, unk), opts)) {
     if (reasons.has(d.deviceCode)) continue;
-    const who = unk.filter((k) => baseRules(withSheetWorst(a, [k]), opts).some((x) => x.deviceCode === d.deviceCode));
+    const who = perKey.filter(([, devs]) => devs.has(d.deviceCode)).map(([k]) => k);
     reasons.set(d.deviceCode, `${(who.length ? who : unk).map((k) => `«${label(k)}»`).join(" و")} غير معروف — يُعامَل بالأسوأ`);
   }
   return DEVICE_ORDER.filter((d) => reasons.has(d)).map((d) => ({ deviceCode: d, reasonAr: reasons.get(d)! }));
 }
+/** عددُ مرّات `baseRules` — للاختبار وحده (غم.٨: لا يُعاد لكلّ جهاز). */
+let baseRulesCalls = 0;
+export const baseRulesCallsForTests = (): number => baseRulesCalls;
 /** **جسمُ القواعد** كما كان — يُقرأ على المعاينة الحقيقية وعلى كلّ إكمالٍ لمجهولها. */
 function baseRules(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
+  baseRulesCalls++;
   const core = a.core ?? {};
   const mod = a.module ?? {};
   const c = examV2Ctx(a);

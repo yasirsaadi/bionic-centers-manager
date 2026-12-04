@@ -3,7 +3,7 @@ import { fieldTestId, keepMarksAfterEdit, unionMarks, valueAtKey } from "./exam_
 import { V2_CORE_FIELDS, V2_MODULES, V2_RED_FLAGS, moduleFieldsOf, examV2Missing } from "@shared/physio_exam_v2";
 import { examConfirmFields, examConfirmDetail } from "@shared/physio_agent";
 import { minimalExamV3 } from "../../../server/test_fixtures/physio_exam_v2";
-import { DATE_INCOMPLETE_NOTE, dateEntryIncomplete } from "./date_entry";
+import { DATE_INCOMPLETE_NOTE, dateEntryIncomplete, dateValueComplete } from "./date_entry";
 import { readFileSync } from "fs";
 
 let failed = 0;
@@ -79,6 +79,10 @@ console.log("\n── د. التاريخُ الناقص لا يُفرَّغ صا
       /dateEntryIncomplete\(el\)/.test(dateInput), /\{incomplete && <span[^>]*role="alert"[^>]*>\{DATE_INCOMPLETE_NOTE\}/.test(dateInput),
       /onChange\(\/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(v\) \? v : null\)/.test(dateInput), DATE_INCOMPLETE_NOTE],
     [true, true, true, true, true, true, "التاريخ غير مكتمل — أكمل اليوم والشهر والسنة"]);
+  same("د.٣ **القيمةُ التامّة من الخارج تُزيل السطرَ الأحمر**: `dateValueComplete` للتامّ وحده، و`useEffect` على القيمة يطفئ «غير مكتمل»",
+    [dateValueComplete("2026-11-02"), dateValueComplete("2026-11"), dateValueComplete(""), dateValueComplete(null), dateValueComplete(20261102),
+      /useEffect\(\(\) => \{ if \(dateValueComplete\(value\)\) setIncomplete\(false\); \}, \[value\]\)/.test(dateInput)],
+    [true, false, false, false, false, true]);
 }
 
 if (failed) { console.log(`\n❌ ${failed} تأكيداً سقط`); process.exit(1); }
