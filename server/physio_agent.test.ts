@@ -513,6 +513,14 @@ async function main() {
         findAuthoredLeaks("0770 000 0106", idsB), findAuthoredLeaks("+964 770 000 0106", idsB), findAuthoredLeaks("07700000106", idsB),
         redactAuthoredText("هاتفه 0770 000 0106 والجرعة [7, 0, 0, 0, 0, 0, 106]", idsB)],
       [[], [], ["digits"], ["digits"], ["digits"], "هاتفه [REDACTED] والجرعة [7, 0, 0, 0, 0, 0, 106]"]);
+    //  **الكشفُ يفشل مغلقاً** (مراجعةُ المرحلة): فواصلُ أطول وصيغٌ أخرى للهاتف تُكشف، والمنفصلُ بفواصل القوائم لا يُجمع.
+    const idsP = patientIdentifierSet({ name: "مريض", phones: ["07701234567"] });
+    same("R.9b **صيغُ الهاتف الأخرى تُكشف** (« - » · +9640… · / · _ · رقمٌ ملاصق)، و+9640… يُنقّى كلُّه، والجرعةُ المنفصلة لا تُكشف",
+      [findAuthoredLeaks("0770 - 123 - 4567", idsP), findAuthoredLeaks("+96407701234567", idsP), findAuthoredLeaks("0770/123/4567", idsP),
+        findAuthoredLeaks("0770_123_4567", idsP), findAuthoredLeaks("07701234567٥", idsP),
+        redactAuthoredText("هاتفه +96407701234567 اليوم", idsP),
+        findAuthoredLeaks(JSON.stringify({ sets: [7, 0, 0, 0, 0, 0, 106] }), idsB), findAuthoredLeaks("7, 0, 0, 0, 0, 0, 106", idsB)],
+      [["digits"], ["digits"], ["digits"], ["digits"], ["digits"], "هاتفه [REDACTED] اليوم", [], []]);
   }
   {
     //  **الحارسُ الأخير قبل الإرسال** (`callModel`): نصٌّ كتبه الخادمُ (نتيجةُ أداة) فيه اسمُ المريض ⟵ `identifier_leak` ولا نداءَ للنموذج.

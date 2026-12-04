@@ -92,12 +92,23 @@ export function patientIdentifierSet(p: {
 
 const wordRe = (phrase: string) => new RegExp(`(^|\\s)${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`);
 
-/** **مطابِقُ الأرقام الواحد للكشف والتنقية**: رقمُ المريض امتدادٌ واحد بشكل هاتف — بين أرقامه فواصلُ الهاتف وحدها (فراغ - . ( ))،
+/** **مطابِقُ الأرقام للتنقية** (وللكشف في القصير وحده — الطويلُ بـ`hasDigitRun`): رقمُ المريض امتدادٌ واحد بشكل هاتف — بين أرقامه فواصلُ الهاتف وحدها (فراغ - . ( ))،
  *  وقبله «+» أو «00» اختياراً، ولا رقمَ ملاصقٌ قبله ولا بعده. فأرقامٌ منفصلة بفواصل («7, 0, 0 …» في JSON) لا تُجمع رقماً واحداً.
  *  والقصيرُ (رمزُ الملفّ) متّصلٌ بلا فواصل — «12.34» ليس «1234». */
 function digitRunRe(r: string, flags = ""): RegExp {
   const sep = r.length >= 7 ? "[\\s\\-.()]{0,2}" : "";
-  return new RegExp(`(?<!\\d)(?:\\+|00)?${r.split("").join(sep)}(?!\\d)`, flags);
+  //  «+964» أو «00964» ملاصقاً للصيغة المحلّية بصفرها («+96407701234567» — خطأٌ شائع) يُنقّى كلُّه.
+  const cc = r.length >= 7 ? `(?:964${sep})?` : "";
+  return new RegExp(`(?<!\\d)(?:\\+|00)?${cc}${r.split("").join(sep)}(?!\\d)`, flags);
+}
+
+/** **الكشفُ يفشل مغلقاً** (مراجعةُ المرحلة): الطويلُ (٩ أرقام فأكثر) يُبحث عنه داخل أرقام كلّ مقطعٍ بعد نزع فواصل الهاتف كلّها
+ *  («0770 - 123 - 4567» · «0770/123/4567» · «0770_123_4567» · «+96407701234567» · رقمٌ ملاصق بعده) — والمقاطعُ تفصلها علاماتُ
+ *  القوائم وJSON («, ; : [ ] { } " وسطرٌ جديد») فلا تُجمع أرقامٌ منفصلة («[7, 0, 0 …, 106]») هاتفاً. والقصيرُ مطابقةٌ محدودة كما في التنقية. */
+const SEGMENT_BREAK = /[,;:\[\]{}"\n]/;
+function hasDigitRun(text: string, r: string): boolean {
+  if (r.length < 9) return digitRunRe(r).test(text);
+  return text.split(SEGMENT_BREAK).some((seg) => digitsOf(seg.replace(/[\s\-()+./_]/g, "")).includes(r));
 }
 
 /** ما يطابق في نصٍّ واحد — أنواعُ المطابقة لا قيمُها (لا يُكتب اسمُ المريض في سجلّ). */
@@ -109,7 +120,7 @@ function matchesIn(text: string, ids: IdentifierSet, withLatin: boolean): string
   if (ids.namePairs.some((n) => wordRe(n).test(norm))) out.push("name_pair");
   if (withLatin && ids.latinPairs.some((n) => wordRe(n).test(norm))) out.push("latin_name");
   if (ids.exact.some((c) => lower.includes(c))) out.push("patient_code");
-  if (ids.digitRuns.some((r) => digitRunRe(r).test(lower))) out.push("digits");
+  if (ids.digitRuns.some((r) => hasDigitRun(lower, r))) out.push("digits");
   return out;
 }
 
