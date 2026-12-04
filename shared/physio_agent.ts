@@ -227,6 +227,14 @@ export function examConfirmDetail(blocking: readonly { code: string; target: str
     ? b.target.split(",").filter(Boolean).map((k) => `${TEXT_CONFLICT_PREFIX}${k}`) : [b.target ?? b.code]).join(",");
 }
 
+/** **مفاتيحُ الخانات التي يكملها الفاحصُ** من تفصيل `exam_confirmation_needed` (طلبُ المالك ٢٠٢٦-١٢-٠٤): تُعلَّم بالأحمر ويُنزَل إليها —
+ *  الأسماءُ وحدها (`jobErrorDetailAr`) لا تدلّ على المكان. **وتناقضُ النصّ ليس خانةً ناقصة** (بادئةُ `text:` والعلامةُ القديمة) فلا يدخل. */
+export function examConfirmFields(code: string | null, detail: string | null): string[] {
+  if (code !== "exam_confirmation_needed" || !detail) return [];
+  const parts = detail.split(",").map((c) => c.trim()).filter(Boolean);
+  return Array.from(new Set(parts.filter((k) => !k.startsWith(TEXT_CONFLICT_PREFIX) && /^(core|module)\./.test(k))));
+}
+
 /** **سببُ الإخفاق مفصَّلاً للمعتمِد** (C3) — الرموزُ في `error_detail` بأسبابها العربية حيث تُعرف، وإلّا نصُّ الإخفاق وحده. */
 export function jobErrorDetailAr(code: string | null, detail: string | null, reasons: Record<string, string> = {}): string | null {
   if (!code) return null;

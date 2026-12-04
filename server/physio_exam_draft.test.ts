@@ -18,6 +18,7 @@ import { pool } from "./db";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
+import { examV2Missing } from "@shared/physio_exam_v2";
 import { examUnknownSet } from "@shared/physio_exam_v2";
 import { applyProductionChecks } from "./test_fixtures/production_checks";
 import { setAgentModelForTests, type AgentModelCall } from "./physio_agent/model";
@@ -333,6 +334,18 @@ async function main() {
       [noDx.json?.code, rf.json?.code, /وقّعها وأرسلها للاعتماد/.test(rf.json?.error ?? ""), stale.json?.code, ask.status, jD?.trigger, jD?.exam_id, Number(jD?.draft_id),
         jD?.subject_snapshot?.diagnosis, jD?.exam_fingerprint === contentFingerprint(jD?.subject_snapshot), ask.json?.job?.examId, ask.json?.job?.draftId],
       ["draft_needs_diagnosis", "gate_closed", true, "draft_version_changed", 202, "draft", null, dD.id, DX_A, true, null, dD.id]);
+    {
+      //  طلبُ المالك ٢٠٢٦-١٢-٠٤ — **`draft_incomplete` يحمل مفاتيحَ الناقص** بقاعدة البوّابة (`examV2Missing`) وأسماءَها: الاستمارةُ تعلّمها بالأحمر وتنزل إليها.
+      const pI = await patient("ناقصٌ قبل الوكيل");
+      const inc = minimalExamV3(); inc.redFlags = {}; (inc.core as Record<string, unknown>).irritability = null;
+      const dI = await openDraft(pI, form({ assessment: inc }));
+      const r = await call("POST", `/api/physio/exam-drafts/${dI.id}/opus`, S.spec, { baseVersion: 1 });
+      const expect = examV2Missing(inc, form().diagnosis);
+      same("D.1ج **الناقصُ بمفاتيحه وأسمائه** — مفاتيحُ القاعدة نفسُها، وفيها خانةُ النواة والعلاماتُ الحمراء",
+        [r.status, r.json?.code, JSON.stringify(r.json?.missing), Array.isArray(r.json?.missingLabels) && r.json.missingLabels.length === expect.length,
+          expect.includes("core.irritability"), expect.some((k: string) => k.startsWith("redFlags."))],
+        [400, "draft_incomplete", JSON.stringify(expect), true, true, true]);
+    }
     //  الحفظُ التلقائيّ بعد الطلب يغيّر المسوّدةَ لا اللقطة — والعاملُ يكتب على اللقطة (لا على ما في المسوّدة الآن).
     const later = await put(dD.id, 3, form({ diagnosis: "ألم أسفل الظهر — نصٌّ لاحق" }));
     check(later.status === 200, "D.1ب الحفظُ التلقائيّ بعد الطلب يمرّ", JSON.stringify(later.json));

@@ -32,6 +32,8 @@ export interface OpusJobView {
   reviseNote?: string | null; proposalStatus?: string | null; baseVersion?: number | null; savedVersion?: number | null;
   /** C3 — سببُ الإخفاق مفصَّلاً بالعربية للمعتمِد. */
   errorDetailAr?: string | null;
+  /** مفاتيحُ ما يكمله الفاحصُ (`exam_confirmation_needed`) — تُعلَّم بالأحمر ويُنزَل إليها. */
+  errorFields?: string[];
 }
 export interface OpusJobResponse { job: OpusJobView | null; planStatus: string | null; enabled: boolean; canRun: boolean; canAnswer: boolean;
   /** §4.hd — يجيب عن خانة المعاينة كاتبُها أو أخصائيّو فرعها وحدهم. */

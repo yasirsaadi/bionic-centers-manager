@@ -25,7 +25,7 @@ import { loadExam, subjectFromSnapshot } from "../physio_agent/context";
 import { draftAgentGate } from "../physio_exam_reviews/store";
 import { draftSubjectOf } from "../medical/physio_assessment_input";
 import { physioOfferingBranchIds } from "../physio_plans/store";
-import { EXAM_UNKNOWN_VALUE, examUnknownSet, examV2MissingLabel, isExamV2 } from "@shared/physio_exam_v2";
+import { EXAM_UNKNOWN_VALUE, examUnknownSet, examV2Missing, examV2MissingLabel, isExamV2 } from "@shared/physio_exam_v2";
 import { lapsePendingAiAccessTx, type AiResume, type AiTarget, type AiUseResult } from "../physio_ai_access/store";
 import { stampAuthTx, type AiAuth } from "../physio_ai_access/auth";
 
@@ -49,6 +49,15 @@ export const ADOPT_MAX_AGE_HOURS = 24;
 
 export class DraftError extends Error {
   constructor(public status: number, message: string, public code: string, public extra: Record<string, unknown> = {}) { super(message); }
+}
+
+/** طلبُ المالك ٢٠٢٦-١٢-٠٤ — **`draft_incomplete` يحمل مفاتيحَ الناقص** بقاعدة البوّابة نفسِها (`examV2Missing` في `agentGateFor`): الاستمارةُ تعلّمها بالأحمر
+ *  وتنزل إلى أوّلها. كانت رسالةً وحدها فلا يعرف الفاحصُ أين النقص. */
+function incompleteExtra(subject: { assessment: unknown; diagnosis: unknown }): Record<string, unknown> {
+  if (!isExamV2(subject.assessment)) return {};
+  const missing = examV2Missing(subject.assessment, subject.diagnosis);
+  const group = subject.assessment.core?.group;
+  return { missing, missingLabels: missing.map((k) => examV2MissingLabel(k, group)) };
 }
 
 export interface DraftRecord {
@@ -282,7 +291,7 @@ export async function enqueueDraftJob(draftId: number, baseVersion: unknown, act
     if (!isExamV2(subject.assessment)) throw new DraftError(400, "افتح قسم Bionic AI في الاستمارة وأكمل ورقةَ السلامة أوّلاً", "not_v2");
     const gate = await draftAgentGate(tx, d.patientId, subject);
     if (!gate.allowed) {
-      if (gate.code === "incomplete") throw new DraftError(400, `أكمل قبل Bionic AI: ${gate.reason}`, "draft_incomplete");
+      if (gate.code === "incomplete") throw new DraftError(400, `أكمل قبل Bionic AI: ${gate.reason}`, "draft_incomplete", incompleteExtra(subject));
       throw new DraftError(409, gate.code === "red_flag_unreviewed" ? DRAFT_GATE_RED_FLAG_TEXT : gate.reason, "gate_closed");
     }
     const active = await activeJobOfPatient(tx, d.patientId);
@@ -349,7 +358,7 @@ export async function continueDraftJob(draftId: number, body: { baseVersion?: un
     }
     const gate = await draftAgentGate(tx, d.patientId, subject);
     if (!gate.allowed) {
-      if (gate.code === "incomplete") throw new DraftError(400, `أكمل قبل Bionic AI: ${gate.reason}`, "draft_incomplete");
+      if (gate.code === "incomplete") throw new DraftError(400, `أكمل قبل Bionic AI: ${gate.reason}`, "draft_incomplete", incompleteExtra(subject));
       //  علامةٌ حمراء «نعم» أُجيبت في الاستمارة: تُلغى الوظيفة (سببٌ من النظام) ويوقّع الفاحصُ ويرسلها للاعتماد.
       await cancelActiveJobsTx(tx, { patientId: d.patientId, draftId: d.id, reason: "gate_closed", actor });
       return (await getJob(j.id, tx))!;
