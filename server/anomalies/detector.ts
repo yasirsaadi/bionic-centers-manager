@@ -214,11 +214,13 @@ async function detectOverdueInvoices(branchId?: number): Promise<Anomaly[]> {
   ];
   if (branchId) conditions.push(eq(invoices.branchId, branchId));
 
-  const overdue = await db
-    .select()
+  //  طلبُ المالك ٢٠٢٦-١٢-٠٤ — **اسمُ المريض بجانب رقم الفاتورة** في القائمة (`source.name` للعرض وحده — لا يُرسَل إلى المساعد الذكي).
+  const overdue = (await db
+    .select({ inv: invoices, patientName: patients.name, patientCode: patients.patientCode })
     .from(invoices)
+    .leftJoin(patients, eq(patients.id, invoices.patientId))
     .where(and(...conditions))
-    .orderBy(invoices.invoiceDate);
+    .orderBy(invoices.invoiceDate)).map((r) => ({ ...r.inv, patientName: r.patientName, patientCode: r.patientCode }));
 
   return overdue.map((inv) => {
     const daysOverdue = Math.floor(
@@ -233,7 +235,8 @@ async function detectOverdueInvoices(branchId?: number): Promise<Anomaly[]> {
       description: `فاتورة ${inv.invoiceNumber} لم تُسدَّد بالكامل، المتبقّي ${formatAmount(remaining)} د.ع.`,
       date: inv.invoiceDate,
       branchId: inv.branchId,
-      source: { type: "invoice" as const, id: inv.id, name: inv.invoiceNumber },
+      source: { type: "invoice" as const, id: inv.id,
+        name: inv.patientName ? `${inv.invoiceNumber} — ${inv.patientName}${inv.patientCode ? ` (${inv.patientCode})` : ""}` : inv.invoiceNumber },
       amount: remaining,
       context: { daysOverdue, status: inv.status, patientId: inv.patientId },
     };

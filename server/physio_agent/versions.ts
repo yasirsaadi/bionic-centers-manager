@@ -806,7 +806,7 @@ export async function approveOpusPlanVersioned(planId: number, body: any, actor:
       notes: `اعتُمدت خطّةُ Bionic AI — ${versionLabel(1)}${draftProtocolId ? ` وحُفظت بروتوكولاً مسوّدة #${draftProtocolId}` : ""}`, ipAddress: actor.ip ?? null, userAgent: actor.userAgent ?? null, tx });
     if (plan.created_by) {
       await enqueueStaffEvent(tx, { event: "physio_plan_decided", targetUserIds: [Number(plan.created_by)], excludeUserId: actor.userId,
-        text: `✅ اعتُمدت خطّة Bionic AI: ${plan.title_ar} — ${actor.name ?? ""}`, linkPath: `/physio/plans/${planId}` });
+        text: `✅ اعتُمدت خطّة Bionic AI لـ${await patientLine(tx, plan)}: ${plan.title_ar} — ${actor.name ?? ""}`, linkPath: `/physio/plans/${planId}` });
     }
     return { ok: true as const, after, draftProtocolId, version };
   });

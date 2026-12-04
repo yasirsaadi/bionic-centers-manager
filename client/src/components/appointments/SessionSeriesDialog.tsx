@@ -24,6 +24,8 @@ import {
 import { invalidateAppointments, mayManageAppointmentsClient } from "./AppointmentDialog";
 
 export interface SeriesOptions {
+  /** اسمُ المريض ورمزُه — لنافذة ما بعد الشراء (طلبُ المالك ٢٠٢٦-١٢-٠٤). */
+  patientName?: string | null; patientCode?: string | null;
   caseId: number; caseClosed: boolean; branchIds: number[]; paidRemaining: number; giftRemaining: number;
   /** مواعيدُ قادمة قائمة تأخذ من الباقي أوّلاً. */
   queued: number; toSchedule: { paid: number; gift: number };
@@ -326,5 +328,6 @@ export function SessionSeriesNotice() {
   useEffect(() => { if (patientId != null && nothing) done(); }); // eslint-disable-line react-hooks/exhaustive-deps
   if (!ready || nothing || !fresh) return null;
   //  مفتاحٌ لكلّ مريض: نافذةٌ جديدة بلا فرع المريض السابق وملاحظته (مراجعةُ الفرع).
-  return <SessionSeriesDialog key={patientId!} open onOpenChange={(v) => { if (!v) done(); }} patientId={patientId!} afterPurchase />;
+  return <SessionSeriesDialog key={patientId!} open onOpenChange={(v) => { if (!v) done(); }} patientId={patientId!} afterPurchase
+    patientName={opts.data?.patientName ? `${opts.data.patientName}${opts.data.patientCode ? ` (${opts.data.patientCode})` : ""}` : null} />;
 }
