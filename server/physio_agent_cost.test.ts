@@ -23,7 +23,7 @@ import { applyProductionChecks } from "./test_fixtures/production_checks";
 import { setAgentModelForTests, type AgentModelCall } from "./physio_agent/model";
 import { isCreditExhausted, isSpendLimitReached, isTransient, setRetryDelaysForTests } from "./physio_agent/conversation";
 import { runAgentOnce, setAgentTimingForTests } from "./physio_agent/worker";
-import { clearProviderBlock, costThresholdNotices, providerBlock, providerBlockedJobSql, PROVIDER_BLOCK_KEY } from "./physio_agent/cost";
+import { clearProviderBlock, jobDurationParts, costThresholdNotices, providerBlock, providerBlockedJobSql, PROVIDER_BLOCK_KEY } from "./physio_agent/cost";
 import { reconcilerScan } from "./physio_agent/reconcile";
 import { enqueueTx, lockPatientAgent, SYSTEM_ACTOR } from "./physio_agent/store";
 import { JOB_ERROR_TEXTS, JOB_TRIGGERS, providerBlockApplies } from "@shared/physio_agent";
@@ -101,6 +101,20 @@ async function main() {
     const t = turnUsageFromApi(U({ server_tool_use: { web_search_requests: 2, web_fetch_requests: 1 } }));
     same("Q.1 **جولةٌ من `usage`**: الكتابةُ مقسومةٌ بمدّتها (خمسُ دقائق · ساعة) والبحثُ والفتح",
       [t.in, t.out, t.cacheRead, t.cacheWrite5m, t.cacheWrite1h, t.webSearches, t.webFetches, t.turns], [1000, 500, 20000, 2000, 1000, 2, 1, 1]);
+    {
+      //  (الزمن) «المدّة» تُقسم: الطابورُ من الطلب إلى أوّل بدء، وانتظارُ الأجوبة من كلّ سؤالٍ إلى جوابه (والمعلَّقُ إلى النهاية)، والمعالجةُ مجموعُ `timing`.
+      const T0 = Date.parse("2026-12-04T10:00:00Z"), at = (min: number) => new Date(T0 + min * 60_000).toISOString();
+      const timing = [{ k: "run", resumed: false }, { k: "call", role: "writer", turn: 0, atMs: 0, ms: 90_000, attempts: 1 }, { k: "step", step: "gates", role: "writer", atMs: 90_000, ms: 5_000 },
+        { k: "run", resumed: true }, { k: "call", role: "reviewer", turn: 0, atMs: 0, ms: 60_000, attempts: 2 }, { k: "step", step: "save", role: null, atMs: 60_000, ms: 2_000 }];
+      const full = jobDurationParts({ createdAt: at(0), startedAt: at(4), finishedAt: at(60), asks: [{ round: 1, at: at(6) }, { round: 2, at: at(30) }],
+        qa: [{ round: 1, at: at(26) }, { round: 2, at: at(50) }], timing });
+      const open = jobDurationParts({ createdAt: at(0), startedAt: at(1), finishedAt: at(20), asks: [{ round: 1, at: at(5) }], qa: [], timing: [] });
+      const running = jobDurationParts({ createdAt: at(0), startedAt: null, finishedAt: null, timing: null });
+      same("Q.dur **أجزاءُ المدّة**: الطابورُ ٤ د، وانتظارُ الجولتين ٢٠ + ٢٠ د، والمعالجةُ ٩٠ + ٥ + ٦٠ + ٢ ث (لا ساعةُ الطلب كلُّها)؛ وسؤالٌ بلا جوابٍ ينتظر حتى النهاية؛ والجاريةُ بلا طابورٍ ولا مجموع",
+        [full, open, running],
+        [{ totalMs: 3_600_000, queueMs: 240_000, waitingMs: 2_400_000, processingMs: 157_000 }, { totalMs: 1_200_000, queueMs: 60_000, waitingMs: 900_000, processingMs: null },
+          { totalMs: null, queueMs: null, waitingMs: 0, processingMs: null }]);
+    }
     const noSplit = turnUsageFromApi({ input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 700 });
     same("Q.2 بلا `cache_creation` ⟵ الكتابةُ كلُّها بخمس دقائق", [noSplit.cacheWrite5m, noSplit.cacheWrite1h], [700, 0]);
     check(near(usageUsd(t), TURN_USD + 2 * 0.01), "Q.3 **السعرُ**: ٤ · ٢٠ · ٠٫٢٠ · ٥ · ٨ دولارات لكلّ مليون، والبحثُ ١٠ لكلّ ألف", `${usageUsd(t)} vs ${TURN_USD + 0.02}`);
@@ -543,6 +557,9 @@ async function main() {
       [notAdmin.status, rep.status, rep.json?.capUsd, typeof rep.json?.totalUsd, rep.json?.jobs >= 6, rep.json?.finishedPlans >= 2, typeof rep.json?.avgPerPlanUsd,
         /^WB-/.test(rowD?.patientCode ?? ""), rowD?.usd, rowD?.tokens?.cacheWrite, rowD?.turns],
       [403, 200, 180, "number", true, true, "number", true, Math.round(TURN_USD * 10000) / 10000, 3000, 1]);
+    same("E.1ب **أجزاءُ المدّة في الصفّ** (والقديمُ `durationMs` باقٍ): المعالجةُ من `timing` والطابورُ والانتظارُ أرقام",
+      [typeof rowD?.durationMs, typeof rowD?.processingMs, typeof rowD?.queueMs, typeof rowD?.waitingMs, rowD?.processingMs <= rowD?.durationMs],
+      ["number", "number", "number", "number", true]);
     const badCap = await call("PUT", `/api/physio/ai-cost/cap`, S.admin, { capUsd: -1 });
     const supCap = await call("PUT", `/api/physio/ai-cost/cap`, S.sup, { capUsd: 1 });
     const setCap = await call("PUT", `/api/physio/ai-cost/cap`, S.admin, { capUsd: 0.01 });

@@ -33,10 +33,11 @@ import { baghdadTodayYmd } from "@shared/visit_date";
 import { findAuthoredLeaks, findQueryLeaks, patientIdentifierSet, redactAuthoredText } from "@shared/physio_agent_privacy";
 import { BTL_MODELS, NO_MODEL_DEVICE_CODES } from "@shared/btl_devices";
 import { setAgentModelForTests, type AgentModelCall, authoredTextOf } from "./physio_agent/model";
-import { isPromptTooLong, isTransient, setRetryDelaysForTests } from "./physio_agent/conversation";
+import { isPromptTooLong, isTransient, retryDelayMs, setRetryDelaysForTests } from "./physio_agent/conversation";
 import { TOOLS } from "./physio_agent/tools";
 import { claimOne, recoverStale, releaseAllForTests, runAgentOnce, runClaimed, setAgentTimingForTests, workerStartedForTest } from "./physio_agent/worker";
-import { setPipelineHookForTests } from "./physio_agent/pipeline";
+import { reviewNeedsRewrite, setPipelineHookForTests } from "./physio_agent/pipeline";
+import { examConstraintsUnion } from "./physio_agent/versions";
 import { reconcilerScan } from "./physio_agent/reconcile";
 import { libraryIndex } from "./physio_agent/context";
 import { AgentStop } from "./physio_agent/model";
@@ -291,8 +292,29 @@ async function main() {
         isTransient(new Anthropic.APIUserAbortError()), isTransient(new AgentStop("cancel")),
         isTransient(new Error("random")), isTransient(Object.assign(new Error("x"), { cause: Object.assign(new Error("y"), { code: "ECONNRESET" }) }))],
       [true, true, true, true, true, true, false, false, false, true, false, false, false, true]);
+    //  (الزمن) مهلُ الإعادة: القصيرةُ لانقطاع الاتّصال و٥xx، والطويلةُ لـ٤٢٩ و٥٢٩ (أو نوعِهما في منتصف البثّ)، و`retry-after` الأطولُ يغلب، والعددُ واحد.
+    const mid = () => 0.5;
+    const drop = new Anthropic.AnthropicError("terminated", { cause: new TypeError("terminated", { cause: sock }) } as any);
+    const e500 = Anthropic.APIError.generate(500, { type: "error", error: { type: "api_error", message: "x" } }, "x", H());
+    const e529 = Anthropic.APIError.generate(529, { type: "error", error: { type: "overloaded_error", message: "o" } }, "o", H());
+    const e429 = Anthropic.APIError.generate(429, { type: "error", error: { type: "rate_limit_error", message: "r" } }, "r", H());
+    const sseOver = new (Anthropic.APIError as any)(undefined, { type: "error", error: { type: "overloaded_error", message: "o" } }, "Overloaded", undefined);
+    const e503ra = Anthropic.APIError.generate(503, { type: "error", error: { type: "api_error", message: "x" } }, "x", H({ "retry-after": "30" }));
+    same("T.3 **مهلُ الإعادة**: الانقطاعُ و٥٠٠ ⟵ ٥ ث · ١٥ ث · ٤٥ ث · دقيقتان؛ ٥٢٩ و٤٢٩ والحِملُ الزائد في منتصف البثّ ⟵ ٢٠ ث · دقيقة · ٣ د · ٨ د؛ `retry-after` الأطولُ يغلب؛ والخامسةُ لا",
+      [[0, 1, 2, 3].map((a) => retryDelayMs(a, drop, mid)), [0, 1, 2, 3].map((a) => retryDelayMs(a, e500, mid)), [0, 1, 2, 3].map((a) => retryDelayMs(a, e529, mid)),
+        retryDelayMs(0, e429, mid), retryDelayMs(0, sseOver, mid), retryDelayMs(0, e503ra, mid), retryDelayMs(2, e503ra, mid), retryDelayMs(4, drop, mid), retryDelayMs(4, e529, mid)],
+      [[5000, 15000, 45000, 120000], [5000, 15000, 45000, 120000], [20000, 60000, 180000, 480000], 20000, 20000, 30000, 45000, null, null]);
     same("T.2 «الطلبُ أطولُ من النافذة» يُعرف بنصّه", [isPromptTooLong(Anthropic.APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 1000201 tokens > 1000000 maximum" } },
       "prompt is too long: 1000201 tokens > 1000000 maximum", H())), isPromptTooLong(Anthropic.APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: "bad" } }, "bad", H()))], [true, false]);
+  }
+  {
+    const iss = (severity: string, area = "dose", problemAr = "كثيرة") => ({ id: "x", severity, area, problemEn: "too many", problemAr, fixEn: "x" }) as any;
+    same("RV.0 **الحرجةُ وحدها تُعيد الكاتب** — والكبيرةُ والصغيرةُ لا؛ وملاحظةُ قيدٍ صريح تُعيده حين في المعاينة قيد (لا يرفعها إقرار) ولا تُعيده بلا قيد",
+      [reviewNeedsRewrite([iss("critical")], false), reviewNeedsRewrite([iss("major"), iss("minor")], false), reviewNeedsRewrite([], false),
+        reviewNeedsRewrite([iss("major", "contraindication")], true), reviewNeedsRewrite([iss("major", "contraindication")], false), reviewNeedsRewrite([iss("minor", "contraindication")], true)],
+      [true, false, false, true, false, false]);
+    same("RV.0b **في «أعِده» والتعديل (`revision`) كلُّ كبيرةٍ تُعيد الكاتب** (ملاحظةُ المعتمِد التي لم تُنفَّذ «كبيرة») — والصغيرةُ لا",
+      [reviewNeedsRewrite([iss("major")], false, true), reviewNeedsRewrite([iss("minor")], false, true), reviewNeedsRewrite([iss("major")], false, false)], [true, false, false]);
   }
   same("P.dup **مفتاحُ بطاقةٍ مقترحة مكرّر يُردّ للكاتب** (وإلّا تعذّر الاعتمادُ على رمز البطاقة الفريد)", (() => {
     const r = parseSubmittedPlan(oolPlan({ proposed_cards: [card(), card({ name_en: "Other" })] })); return [r.ok, r.ok ? [] : r.errors.some((e) => /duplicated/.test(e))]; })(), [false, true]);
@@ -766,7 +788,7 @@ async function main() {
         devices: [dev("electro", { btl_model_id: "btl-4825s-electro", fallback: [{ key: "frequency_hz", value: 100, unit: "Hz", source: GUIDE }] }), dev("shockwaves", { btl_model_id: "rswt-elite" })],
         exercise_changes: [{ phase: 1, from_exercise_id: EX1, to_exercise_id: EX3, reason_ar: "أسهل لهذا المريض" }] }))]),
     );
-    queues.reviewer.push(revise("major", "r1"), pass());
+    queues.reviewer.push(revise("critical", "r1"), pass());
     await runAgentOnce({ skipReconcile: true });
     const j1 = (await jobsOf(p1))[0];
     const plan1 = await planOfJob(Number(j1.id));
@@ -1530,6 +1552,41 @@ async function main() {
     await runAgentOnce({ skipReconcile: true });
     same("E.13b **ملاحظةٌ حرجة لم تُحلّ بعد جولتين ⟵ فشلٌ ولا خطّة**", [(await jobsOf(p19))[0].error_code, await planOfJob(Number((await jobsOf(p19))[0].id)), writerCalls().length],
       ["unresolved_critical", null, 3]);
+    //  (الكلفة) **الكبيرةُ وحدها لا تُعيد الكاتب**: جولةُ كاتبٍ واحدة ومراجعٌ واحد، والملاحظةُ «لم تُحلّ» للمعتمِد.
+    const p19m = await patient("كبيرة فقط");
+    await sign(p19m); await waitJobs(p19m, 1);
+    resetModel();
+    for (let i = 0; i < 3; i++) queues.writer.push(msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(revise("major", "m1"), pass(), pass());
+    await runAgentOnce({ skipReconcile: true });
+    const j19m = (await jobsOf(p19m))[0];
+    same("E.13m **ملاحظاتٌ كبيرة فقط ⟵ لا جولةَ كاتبٍ ثانية**: الوظيفةُ نجحت والكبيرةُ «لم تُحلّ» على الاقتراح ليُقرّ بها المعتمِد",
+      [j19m.status, writerCalls().length, calls.filter((c) => c.role === "reviewer").length, (j19m.result?.unresolved?.reviewer ?? []).map((i: any) => [i.id, i.severity]),
+        Boolean(await planOfJob(Number(j19m.id)))], ["succeeded", 1, 1, [["m1", "major"]], true]);
+    //  (الكلفة) **الحرجةُ تُعيده، وسياقُ المعاينة يُقرأ من المخزّن في الجولة الثانية**: كتلةٌ ثابتة بنقطة تخزين ساعةً قبل نصّ الجولة.
+    const p19c = await patient("حرجة ثم سليمة");
+    await sign(p19c); await waitJobs(p19c, 1);
+    resetModel();
+    for (let i = 0; i < 2; i++) queues.writer.push(msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(revise("critical", "c2"), pass());
+    await runAgentOnce({ skipReconcile: true });
+    const rcC = calls.filter((c) => c.role === "reviewer").map((c) => (c.body.messages[0] as any).content as any[]);
+    const cacheIdx = (bs: any[]) => bs.findIndex((b) => b.cache_control?.ttl === "1h");
+    const roundIdx = (bs: any[]) => bs.findIndex((b) => /^REVIEW TASK — round \d/.test(String(b.text ?? "")));
+    same("E.13r2 **الحرجةُ ⟵ جولةُ كاتبٍ ثانية ومراجعٌ ثانٍ؛ والسياقُ في الجولتين كتلةٌ واحدةٌ حرفاً بنقطة تخزين ساعةً قبل نصّ الجولة** (فتُقرأ الثانيةُ من المخزّن)",
+      [(await jobsOf(p19c))[0].status, writerCalls().length, rcC.length, rcC.map(cacheIdx), rcC.map(roundIdx), rcC.map((bs) => String(bs[cacheIdx(bs)]?.text ?? "").startsWith("CONTEXT (JSON)")),
+        rcC[0]?.[cacheIdx(rcC[0])]?.text === rcC[1]?.[cacheIdx(rcC[1])]?.text, rcC.map((bs) => /round (\d)/.exec(String(bs[roundIdx(bs)]?.text))?.[1]),
+        rcC.map((bs) => bs.filter((b: any) => b.cache_control).length)],
+      ["succeeded", 2, 2, [0, 0], [1, 1], [true, true], true, ["1", "2"], [1, 1]]);
+    //  (الكلفة) قرارُ إعادة الكاتب يقرأ القيودَ من مصدر الاعتماد نفسِه: الحيّةُ **وأحدثُ معاينةٍ موقّعة بأيّ استمارة** (`examConstraintsUnion`).
+    const p19u = await patient("قيد في معاينة أخرى");
+    await sign(p19u, { notes: "تجنب رفع الأحمال والانحناء والالتواء حتى المراجعة" }, S.spec, false);
+    same("RV.0c **قيدٌ في أحدث معاينةٍ موقّعة يُعدّ ولو لم تكن المعاينةُ الحيّة للوظيفة** (كما في الاعتماد)",
+      [(await examConstraintsUnion(db, p19u, null, [])).length > 0], [true]);
+    //  خارجَ مرشّحي المصالِح الدوريّ في ما بعده (N.6 يمسح بحدٍّ واحد).
+    for (const pid of [p19m, p19c, p19u]) {
+      await softDeletePatient({ patientId: pid, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
+    }
     const p20 = await patient("فارغة");
     await sign(p20); await waitJobs(p20, 1);
     resetModel();
@@ -1619,6 +1676,12 @@ async function main() {
     same("E.13r **وبعد الجواب يُعاد الكاتبُ بالأجوبة** (لا تُحفظ الخطّةُ القديمة)، ثمّ المراجعُ والمدقّق",
       [(await jobsOf(p23q))[0].status, writerCalls().length, JSON.parse((writerCalls()[0]?.body.messages[0] as any)?.content?.[0]?.text ?? "{}").qa?.[0]?.answers?.[0]?.answer,
         calls.filter((c) => c.role === "auditor").length], ["succeeded", 2, "يمشي يومياً", 1]);
+    {
+      //  (الكلفة) المدقّقُ يُشغَّل مرّةً وبادئتُه لا يشاركها المراجع ⟵ سياقُه بخمس دقائق (بلا `ttl`)؛ والمراجعُ بساعة.
+      const ctxOf = (role: string) => ((calls.find((c) => c.role === role)?.body.messages[0] as any)?.content ?? []).find((b: any) => String(b.text ?? "").startsWith("CONTEXT (JSON)"));
+      same("E.13r3 **سياقُ المدقّق بنقطة تخزين خمس دقائق (بلا ساعة)، والمراجعُ بساعة**", [ctxOf("auditor")?.cache_control, ctxOf("reviewer")?.cache_control],
+        [{ type: "ephemeral" }, { type: "ephemeral", ttl: "1h" }]);
+    }
 
     console.log("\n── ر. مراجعةُ المرحلة: العاملُ والحفظُ واللوح ──");
     //  بوّابةٌ تغلق عند الحفظ (البروتوكولُ أُرشف بعد المراجعة) ⟵ الوظيفةُ تفشل في معاملة الحفظ، **والتنبيهُ يصل**، والسببُ على اللوح بالعربية.
