@@ -35,6 +35,7 @@ import { readStoredAssessment, type Lang, type PhysioInitialAssessment } from "@
 import { InitialAssessmentSheet } from "@/components/physio/InitialAssessmentSheet";
 import { ExamV2Form } from "@/components/physio/ExamV2Form";
 import { RedFlagReviewBox } from "@/components/physio/RedFlagReviewBox";
+import { ExamAttachments } from "@/components/physio/ExamAttachments";
 import { OpusPanel } from "@/components/physio/OpusPanel";
 import type { OpusJobSummary } from "@/lib/opus_agent";
 import {
@@ -755,6 +756,8 @@ ${addenda}
                   {exam.caseType === "physiotherapy" && !isExamV2(exam.assessment) && aiAssistedOf(exam.assessment) === false && (
                     <p className="mb-2 text-xs text-slate-600 rounded-md border border-slate-200 bg-slate-50 px-2 py-1" data-testid={`opus-v1-${exam.id}`}>{V1_NO_AI_NOTICE}</p>
                   )}
+                  {/*  §4.im التكملة — مرفقاتُ المعاينة بعد توقيعها: الأخصائيُّ يضيف وينتظر الاعتماد، والمسؤولُ والمشرفُ العام يضيفان ويعتمدان. */}
+                  {exam.caseType === "physiotherapy" && <ExamAttachments examId={exam.id} />}
                   {exam.caseType === "physiotherapy" && isExamV2(exam.assessment) && (
                     <OpusPanel examId={exam.id} patientId={patientId} gate={exam.agentGate ?? null} summary={exam.opusJob ?? null} assessment={exam.assessment} />
                   )}

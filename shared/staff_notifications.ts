@@ -68,6 +68,9 @@ export const STAFF_EVENTS: readonly StaffEventDef[] = [
   //  §4.hf (ترحيل ٢٠٤) — طلبُ استعمال Bionic AI لمعاينة: للمسؤول العام والمشرف العام (ترحيل ٢١٣)؛ وقرارُه لصاحب الطلب.
   { key: "physio_ai_access_pending", label: "طلبُ استعمال Bionic AI لمعاينةٍ ينتظر اعتمادك", group: "العلاج الطبيعي", scope: "global" },
   { key: "physio_ai_access_decided", label: "قرارُ طلبه لاستعمال Bionic AI — اعتُمد أو رُفض", group: "العلاج الطبيعي", scope: "targeted" },
+  //  §4.im التكملة (ترحيل ٢٣٢) — مرفقٌ أضافه الأخصائيُّ بعد توقيع المعاينة: للمسؤول والمشرف العام؛ وقرارُه لمن أضافه.
+  { key: "physio_exam_attachment_pending", label: "مرفقٌ (تقريرٌ أو رنينٌ أو أشعّة) أُضيف بعد توقيع معاينةٍ ينتظر اعتمادك", group: "العلاج الطبيعي", scope: "global" },
+  { key: "physio_exam_attachment_decided", label: "مرفقُه بعد توقيع المعاينة اعتُمد أو رُفض", group: "العلاج الطبيعي", scope: "targeted" },
 ] as const;
 
 export const STAFF_EVENT_KEYS: readonly string[] = STAFF_EVENTS.map((e) => e.key);
@@ -126,7 +129,9 @@ export const REQUESTER_REPLY_EVENTS: readonly string[] = ["reserve_withdrawal_de
   //  §4.hc — قرارُ طلب البديل لصاحبه وللمُسنَد وللبديل.
   "physio_substitute_decided",
   //  §4.hf — قرارُ طلب استعمال Bionic AI لصاحبه.
-  "physio_ai_access_decided"];
+  "physio_ai_access_decided",
+  //  §4.im التكملة — قرارُ مرفقه بعد التوقيع لصاحبه.
+  "physio_exam_attachment_decided"];
 
 /** هل يُرسَل النوعُ لهذا الموظّف؟ — بالدور، أو ردّاً موجَّهاً على طلبه. */
 export function staffEventDeliverable(u: StaffEligibilityUser, event: string, targeted: boolean): boolean {
@@ -135,9 +140,9 @@ export function staffEventDeliverable(u: StaffEligibilityUser, event: string, ta
 }
 const PHYSIO_APPROVER_EVENTS = ["physio_plan_pending", "physio_exam_red_flag_pending", "physio_opus_plan_ready", "physio_opus_plan_versioned", "physio_substitute_pending",
   //  §4.hf التكملة ٢ — طلبُ استعمال Bionic AI يعتمده المشرفُ العام أيضاً (قرارُ المالك ٢٠٢٦-١٢-٠١، ترحيل ٢١٣).
-  "physio_ai_access_pending"];
+  "physio_ai_access_pending", "physio_exam_attachment_pending"];
 const PHYSIO_WRITER_EVENTS = ["physio_plan_decided", "physio_session_note", "physio_assessment_due", "physio_exam_red_flag_decided", "physio_opus_questions",
-  "physio_opus_plan_versioned", "physio_ai_access_decided"];
+  "physio_opus_plan_versioned", "physio_ai_access_decided", "physio_exam_attachment_decided"];
 const PHYSIO_EXECUTOR_EVENTS = ["physio_plan_assigned", "physio_opus_plan_versioned", "physio_substitute_decided"];
 
 export function eligibleStaffEvents(u: StaffEligibilityUser): string[] {

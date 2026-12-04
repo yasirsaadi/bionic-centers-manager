@@ -27,17 +27,19 @@ export function physioApprover(req: any): boolean {
  */
 export async function physioApprovalsBadge(): Promise<{
   count: number; redFlags: number; opusPlans: number; opusProposals: number; opusUnassigned: number;
-  substitutes: number; aiAccess: number; opusStale: number;
+  substitutes: number; aiAccess: number; opusStale: number; attachments: number;
 }> {
   const { unassignedOpusCount, pendingSubstituteCount } = await import("../physio_plans/assignment");
   const { pendingRequestCount } = await import("../physio_ai_access/store");
-  const [redFlags, opusPlans, opusProposals, opusUnassigned, substitutes, aiAccess, opusStale] = await Promise.all([
+  //  §4.im التكملة — المرفقُ الذي أضافه الأخصائيُّ بعد التوقيع ينتظر الاعتماد.
+  const { pendingAttachmentCount } = await import("../physio_exam_attachments/after_sign");
+  const [redFlags, opusPlans, opusProposals, opusUnassigned, substitutes, aiAccess, opusStale, attachments] = await Promise.all([
     store.pendingCount(), pendingOpusCount(), pendingProposalCount(), unassignedOpusCount(), pendingSubstituteCount(),
-    pendingRequestCount(), staleOpusCount(),
+    pendingRequestCount(), staleOpusCount(), pendingAttachmentCount(),
   ]);
   return {
-    count: redFlags + opusPlans + opusProposals + opusUnassigned + substitutes + aiAccess,
-    redFlags, opusPlans, opusProposals, opusUnassigned, substitutes, aiAccess, opusStale,
+    count: redFlags + opusPlans + opusProposals + opusUnassigned + substitutes + aiAccess + attachments,
+    redFlags, opusPlans, opusProposals, opusUnassigned, substitutes, aiAccess, opusStale, attachments,
   };
 }
 

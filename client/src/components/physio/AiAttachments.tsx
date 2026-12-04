@@ -9,9 +9,9 @@ import type { DraftAttachment } from "@/lib/exam_draft";
 import { ar } from "@/lib/opus_agent";
 
 /** عددُ الصفحات بجمعه العربيّ: صفحة · صفحتان · ٣–١٠ صفحات · ١١ فما فوق صفحة. */
-const pagesText = (n: number) => (n === 1 ? "صفحة واحدة" : n === 2 ? "صفحتان" : n <= 10 ? `${ar(n)} صفحات` : `${ar(n)} صفحة`);
+export const pagesText = (n: number) => (n === 1 ? "صفحة واحدة" : n === 2 ? "صفحتان" : n <= 10 ? `${ar(n)} صفحات` : `${ar(n)} صفحة`);
 
-const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} ميغابايت` : `${Math.max(1, Math.round(n / 1024))} كيلوبايت`);
+export const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} ميغابايت` : `${Math.max(1, Math.round(n / 1024))} كيلوبايت`);
 
 export function AiAttachments({ items, busy, lockedReason, onUpload, onRemove }: {
   items: DraftAttachment[];

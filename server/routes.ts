@@ -96,6 +96,7 @@ import { registerPhysioPlanRoutes } from "./physio_plans/routes";
 import { registerPhysioExamReviewRoutes } from "./physio_exam_reviews/routes";
 import { registerPhysioAgentRoutes } from "./physio_agent/routes";
 import { registerPhysioExamDraftRoutes } from "./physio_exam_drafts/routes";
+import { registerPhysioExamAttachmentRoutes } from "./physio_exam_attachments/routes";
 import { registerPhysioAiAccessRoutes } from "./physio_ai_access/routes";
 import { physioOfferingBranchIds } from "./physio_plans/store";
 import { createDocumentWithFile, getDocument, getDocumentFile, ALLOWED_MIME as DOCUMENT_MIME, MAX_BYTES as MAX_DOCUMENT_BYTES } from "./documents/files";
@@ -9589,6 +9590,8 @@ export async function registerRoutes(
   registerPhysioAgentRoutes(app, isAuthenticated);
   //  §4.he — مسوّدةُ معاينة العلاج الطبيعي وBionic AI داخل الاستمارة.
   registerPhysioExamDraftRoutes(app, isAuthenticated);
+  //  §4.im التكملة — مرفقٌ بعد توقيع المعاينة واعتمادُه (ترحيل ٢٣٢).
+  registerPhysioExamAttachmentRoutes(app, isAuthenticated);
   //  §4.hf (ترحيل ٢٠٤) — طلبُ استعمال Bionic AI من المسؤول العام.
   registerPhysioAiAccessRoutes(app, isAuthenticated);
   registerAdminReversalRoutes(app, isAuthenticated);

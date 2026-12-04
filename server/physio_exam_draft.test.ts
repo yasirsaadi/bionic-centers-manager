@@ -14,7 +14,7 @@ import express from "express";
 import { createServer } from "http";
 import { randomUUID } from "crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import { pool } from "./db";
+import { db, pool } from "./db";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
@@ -981,6 +981,72 @@ async function main() {
       const e0 = { assessment: completeExamV2(), diagnosis: "س", chiefComplaint: null, clinicalFindings: null, plan: null, notes: null };
       same("L.6 **البصمةُ القديمة كما هي** بلا مرفقٍ أو بقائمةٍ فارغة (الصفُّ والمحتوى)",
         [examFingerprint({ ...e0, attachments: [] }) === examFingerprint(e0), contentFingerprint({ ...e0, attachments: [] }) === contentFingerprint(e0)], [true, true]);
+
+      //  ══ §4.im التكملة (ترحيل ٢٣٢) — **مرفقٌ بعد توقيع المعاينة**: الأخصائيُّ يضيف وينتظر، والمسؤولُ أو المشرفُ العام يعتمد أو يضيف معتمَداً ══
+      {
+        const examB = Number(sB.json?.id);
+        const exUpload = async (buf: Buffer, mime: string, kind: string, s: string) => {
+          const fd = new FormData();
+          fd.append("file", new Blob([buf], { type: mime }), FILE_NAME);
+          fd.append("kind", kind);
+          const r = await fetch(`${BASE}/api/physio/exams/${examB}/attachments`, { method: "POST", headers: { "x-test-session": s }, body: fd });
+          let json: any = null; try { json = await r.json(); } catch { /* */ }
+          return { status: r.status, json };
+        };
+        const { loadExam, fingerprintOf } = await import("./physio_agent/context");
+        const fp = async () => fingerprintOf((await loadExam(db, examB))!);
+        const planStale = async () => (await q(`SELECT opus_stale_reason FROM physio_plans WHERE patient_id = $1 AND origin = 'opus' ORDER BY id DESC LIMIT 1`, [pB]))[0]?.opus_stale_reason ?? null;
+        const fp0 = await fp();
+        const ob0 = await maxOutbox();
+        const a1 = await exUpload(PDF, "application/pdf", "mri", S.spec);
+        const listSpec = await call("GET", `/api/physio/exams/${examB}/attachments`, S.spec);
+        const badge1 = await call("GET", `/api/physio/red-flag-reviews/pending-count`, S.sup);
+        const queue = await call("GET", `/api/physio/exam-attachments?view=pending`, S.sup);
+        same("LA.1 **الأخصائيُّ يضيف بعد التوقيع ⟵ «بانتظار الاعتماد»**: لا يدخل بصمةَ المعاينة ولا تقدُم خطّتُها، ويُنبَّه المعتمِد، ويظهر في طابوره وشارته",
+          [a1.status, a1.json?.attachment?.status, a1.json?.attachment?.afterSign, (await fp()) === fp0, await planStale(),
+            (await outbox("physio_exam_attachment_pending", ob0)).length, (listSpec.json?.attachments ?? []).map((a: any) => a.status), listSpec.json?.canAdd,
+            badge1.json?.attachments, (queue.json?.rows ?? []).some((r: any) => r.id === a1.json?.attachment?.id && r.patientName?.includes("مرفقات التوقيع"))],
+          [201, "pending", true, true, null, 1, ["approved", "pending"], true, 1, true]);
+        const specDecide = await call("POST", `/api/physio/exam-attachments/${a1.json?.attachment?.id}/decide`, S.spec, { decision: "approve" });
+        const otherAdd = await exUpload(PNG, "image/png", "xray", S.other);
+        const specQueue = await call("GET", `/api/physio/exam-attachments?view=pending`, S.spec);
+        same("LA.2 الأخصائيُّ لا يعتمد ولا يرى الطابور، وأخصائيُّ فرعٍ آخر لا يضيف", [specDecide.status, specDecide.json?.code, specQueue.status, otherAdd.status], [403, "approver_only", 403, 403]);
+        //  وظيفةٌ تعمل على المعاينة قبل الاعتماد — الاعتمادُ يغيّر المعاينة فتُلغى (`exam_changed`) كتنقيحها.
+        const ask = await call("POST", `/api/physio/exams/${examB}/opus-plan`, S.spec, {});
+        const askedJob = Number(ask.json?.job?.id ?? (await q(`SELECT id FROM physio_agent_jobs WHERE exam_id = $1 AND status IN ('queued','running','needs_answers') ORDER BY id DESC LIMIT 1`, [examB]))[0]?.id);
+        const ob1 = await maxOutbox();
+        const ok1 = await call("POST", `/api/physio/exam-attachments/${a1.json?.attachment?.id}/decide`, S.sup, { decision: "approve" });
+        const askedAfter = (await q(`SELECT status, error_code FROM physio_agent_jobs WHERE id = $1`, [askedJob]))[0];
+        const again = await call("POST", `/api/physio/exam-attachments/${a1.json?.attachment?.id}/decide`, S.sup, { decision: "reject", note: "x" });
+        const decided = await outbox("physio_exam_attachment_decided", ob1);
+        same("LA.3 **اعتمادُ المشرف العام** يدخله المعاينة (البصمةُ تتغيّر فتُلغى الوظيفةُ القائمة عليها `exam_changed`) ويصل مَن أضافه — والقرارُ مرّةً واحدة",
+          [ask.status, ok1.status, ok1.json?.attachment?.status, (await fp()) !== fp0, [askedAfter?.status, askedAfter?.error_code], decided.map((o) => [o.target_user_ids, /اعتُمد/.test(o.text) && /مرفقات التوقيع/.test(o.text)]), again.json?.code],
+          [202, 200, "approved", true, ["cancelled", "exam_changed"], [[[SPEC], true]], "already_decided"]);
+        await park();
+        const fp1 = await fp();
+        const a2 = await exUpload(PNG, "image/png", "report", S.spec);
+        const noNote = await call("POST", `/api/physio/exam-attachments/${a2.json?.attachment?.id}/decide`, S.admin, { decision: "reject" });
+        const ob2 = await maxOutbox();
+        const rej = await call("POST", `/api/physio/exam-attachments/${a2.json?.attachment?.id}/decide`, S.admin, { decision: "reject", note: "صورةٌ غير واضحة" });
+        const a2row = (await q(`SELECT status, removed_at, document_id FROM physio_exam_attachments WHERE id = $1`, [a2.json?.attachment?.id]))[0];
+        same("LA.4 **الرفضُ بسببٍ إلزاميّ**: يُزال من المعاينة ويبقى في المستندات، والبصمةُ كما هي، والسببُ يصل مَن أضافه",
+          [noNote.json?.code, rej.json?.attachment?.status, a2row.removed_at != null, (await q(`SELECT count(*)::int AS n FROM documents WHERE id = $1`, [a2row.document_id]))[0].n,
+            (await fp()) === fp1, (await outbox("physio_exam_attachment_decided", ob2)).map((o) => /صورةٌ غير واضحة/.test(o.text))],
+          ["note_required", "rejected", true, 1, true, [true]]);
+        const a3 = await exUpload(PNG, "image/png", "ct", S.admin);
+        same("LA.5 **المسؤولُ يضيف معتمَداً** في الحال (والبصمةُ تتغيّر)", [a3.status, a3.json?.attachment?.status, (await fp()) !== fp1], [201, "approved", true]);
+        const fp2 = await fp();
+        const specRmApproved = await call("POST", `/api/physio/exam-attachments/${a3.json?.attachment?.id}/remove`, S.spec, {});
+        const a4 = await exUpload(PNG, "image/png", "xray", S.spec);
+        const specRmOwn = await call("POST", `/api/physio/exam-attachments/${a4.json?.attachment?.id}/remove`, S.spec, {});
+        const fpAfterOwn = await fp();
+        const supRm = await call("POST", `/api/physio/exam-attachments/${a3.json?.attachment?.id}/remove`, S.sup, {});
+        same("LA.6 **الإزالة**: الأخصائيُّ لا يزيل المعتمَد ويزيل منتظرَه (بلا أثرٍ على البصمة)، والمشرفُ يزيل المعتمَد فتتغيّر",
+          [specRmApproved.status, specRmApproved.json?.code, specRmOwn.status, fpAfterOwn === fp2, supRm.status, (await fp()) !== fp2],
+          [403, "remove_forbidden", 200, true, 200, true]);
+        const cnt = (await q(`SELECT count(*)::int AS n FROM physio_exam_attachments WHERE exam_id = $1 AND removed_at IS NULL AND status = 'approved'`, [examB]))[0].n;
+        same("LA.7 ما يقرؤه Bionic AI الآن: مرفقُ المسوّدة والمعتمَدُ بعد التوقيع وحدهما", [cnt, ((await loadExam(db, examB))!.attachments ?? []).length], [2, 2]);
+      }
 
       //  الحذفُ النهائيّ للمريض يمحو المرفقاتِ ومستنداتِها (CLAUDE.md §٨).
       await storage.deletePatient(pA);
