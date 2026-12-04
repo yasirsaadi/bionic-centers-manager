@@ -6,6 +6,8 @@
 // **والمطابقةُ بالاسم الكامل أو باسمين متتاليين** — لا باسمٍ واحد («علي» = «على» بعد التطبيع، و«حسن» في «تحسّن»)؛
 // **والأرقامُ أرقامُ المريض وحده** — لا «أيُّ سبعة أرقام» فيسقط رقمُ PMID أو DOI.
 
+import { AI_BRAND } from "./ai_brand";
+
 export interface IdentifierSet {
   fullNames: string[];
   namePairs: string[];
@@ -41,6 +43,12 @@ const LATIN: Record<string, string[]> = {
   "سعد": ["saad"], "رقيه": ["ruqaya", "ruqayya"], "ايوب": ["ayoub", "ayub"], "صادق": ["sadiq", "sadeq"], "باقر": ["baqir", "baqer"],
 };
 
+/** **كلماتُ النظام لا تصنع هويّة** (تقريرُ وكيل المتصفّح — الحالتان ٦ و١٢): اسمُ المنتج يكتبه الخادمُ نفسُه في أسباب البوّابات
+ *  وملاحظات المراحل («لم يختره Bionic AI»)، فاسمٌ تجريبيّ فيه «Bionic AI» كان يوقف الوظيفةَ بعد أن دُفع ثمنُها.
+ *  فزوجٌ فيه كلمةٌ منها لا يُعدّ، والاسمُ الكاملُ المكوَّنُ منها وحدها لا يُعدّ. */
+export const SYSTEM_NAME_TOKENS: ReadonlySet<string> = new Set([...normalizeForMatch(AI_BRAND).split(" "), "opus", "claude"].filter(Boolean));
+const isSystemToken = (t: string) => SYSTEM_NAME_TOKENS.has(t);
+
 function digitsOf(s: string | null | undefined): string {
   return asciiDigits(String(s ?? "")).replace(/\D/g, "");
 }
@@ -55,8 +63,9 @@ export function patientIdentifierSet(p: {
   const latinPairs: string[] = [];
   for (const n of names) {
     const toks = n.split(" ").filter(Boolean);
-    if (toks.length >= 1) fullNames.push(n);
+    if (toks.length >= 1 && !toks.every(isSystemToken)) fullNames.push(n);
     for (let i = 0; i + 1 < toks.length; i++) {
+      if (isSystemToken(toks[i]) || isSystemToken(toks[i + 1])) continue;
       namePairs.push(`${toks[i]} ${toks[i + 1]}`);
       for (const a of LATIN[toks[i]] ?? []) for (const b of LATIN[toks[i + 1]] ?? []) latinPairs.push(`${a} ${b}`);
     }
@@ -83,6 +92,14 @@ export function patientIdentifierSet(p: {
 
 const wordRe = (phrase: string) => new RegExp(`(^|\\s)${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`);
 
+/** **مطابِقُ الأرقام الواحد للكشف والتنقية**: رقمُ المريض امتدادٌ واحد بشكل هاتف — بين أرقامه فواصلُ الهاتف وحدها (فراغ - . ( ))،
+ *  وقبله «+» أو «00» اختياراً، ولا رقمَ ملاصقٌ قبله ولا بعده. فأرقامٌ منفصلة بفواصل («7, 0, 0 …» في JSON) لا تُجمع رقماً واحداً.
+ *  والقصيرُ (رمزُ الملفّ) متّصلٌ بلا فواصل — «12.34» ليس «1234». */
+function digitRunRe(r: string, flags = ""): RegExp {
+  const sep = r.length >= 7 ? "[\\s\\-.()]{0,2}" : "";
+  return new RegExp(`(?<!\\d)(?:\\+|00)?${r.split("").join(sep)}(?!\\d)`, flags);
+}
+
 /** ما يطابق في نصٍّ واحد — أنواعُ المطابقة لا قيمُها (لا يُكتب اسمُ المريض في سجلّ). */
 function matchesIn(text: string, ids: IdentifierSet, withLatin: boolean): string[] {
   const out: string[] = [];
@@ -92,9 +109,7 @@ function matchesIn(text: string, ids: IdentifierSet, withLatin: boolean): string
   if (ids.namePairs.some((n) => wordRe(n).test(norm))) out.push("name_pair");
   if (withLatin && ids.latinPairs.some((n) => wordRe(n).test(norm))) out.push("latin_name");
   if (ids.exact.some((c) => lower.includes(c))) out.push("patient_code");
-  const digitRunsIn = (lower.match(/\d+/g) ?? []);
-  const joined = digitsOf(lower.replace(/[\s\-()+./]/g, ""));
-  if (ids.digitRuns.some((r) => digitRunsIn.some((d) => d === r || (r.length >= 9 && d.includes(r))) || (r.length >= 9 && joined.includes(r)))) out.push("digits");
+  if (ids.digitRuns.some((r) => digitRunRe(r).test(lower))) out.push("digits");
   return out;
 }
 
@@ -107,10 +122,7 @@ export function redactAuthoredText(text: string | null | undefined, ids: Identif
   if (!s) return s;
   s = asciiDigits(s);
   for (const c of ids.exact) s = s.replace(new RegExp(c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[REDACTED]");
-  for (const r of ids.digitRuns) {
-    const loose = r.split("").join("[\\s\\-.]?");
-    s = s.replace(new RegExp(`\\+?${loose}`, "g"), "[REDACTED]");
-  }
+  for (const r of ids.digitRuns) s = s.replace(digitRunRe(r, "g"), "[REDACTED]");
   //  الأسماءُ: تُطابَق على النصّ المطبَّع كلمةً كلمة، ثمّ تُحذف كلماتُها الأصلية بمواضعها.
   const phrases = [...ids.fullNames.filter((n) => n.includes(" ")), ...ids.namePairs].sort((a, b) => b.length - a.length);
   if (!phrases.length) return s;
