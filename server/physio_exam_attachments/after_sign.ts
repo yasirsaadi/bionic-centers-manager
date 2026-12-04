@@ -89,6 +89,8 @@ export async function addExamAttachment(examId: number, file: { buffer: Buffer; 
     await lockPatientAgent(tx, pre.patientId);
     const e = await signedExam(tx, examId, true);
     if (!e) throw new AttachmentError(404, "المعاينة غير موجودة", "exam_missing");
+    //  (المراجعة) دُمج المريضُ بين القراءة والقفل ⟵ القفلُ على غير صاحب المعاينة: أعِد المحاولة.
+    if (e.patientId !== pre.patientId) throw new AttachmentError(409, "تغيّر ملفُّ المريض الآن — أعد المحاولة", "patient_changed");
     if (e.patientDeleted) throw new AttachmentError(409, "المريضُ في «المحذوفات» — استعده أوّلاً", "patient_in_trash");
     if (await isExamCancelled(examId, tx)) throw new AttachmentError(409, "المعاينةُ مُلغاة", "exam_cancelled");
     const chk = checkNewAttachment({ mime: sniff.mime, sizeBytes: file.buffer.length, pages, width: sniff.width, height: sniff.height }, await liveRefs(tx, examId));
@@ -110,11 +112,13 @@ export async function addExamAttachment(examId: number, file: { buffer: Buffer; 
       ipAddress: actor.ip, userAgent: actor.userAgent, tx,
     });
     if (status === "pending") {
+      //  (المراجعة) **مَن أضافه يصله قرارُه** — ولو كان طبيباً أو حساباً أُنشئ بعد الترحيل؛ وما يطفئه المسؤولُ بعدها يبقى مطفأً.
+      if (actor.userId != null) await tx.execute(sql`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES (${actor.userId}, 'physio_exam_attachment_decided') ON CONFLICT DO NOTHING`);
       await enqueueStaffEvent(tx, {
         event: "physio_exam_attachment_pending", excludeUserId: actor.userId,
         text: [`📎 مرفقٌ بعد توقيع المعاينة ينتظر اعتمادك: ${label}`, `النوع: ${attachmentKindAr(kind)}`, `أضافه: ${actor.name ?? "—"}`,
           "لا يقرؤه Bionic AI قبل اعتمادك."].join("\n"),
-        linkPath: "/physio/approvals",
+        linkPath: "/physio/approvals?tab=attachments",
       });
     }
     return viewOf(r);
@@ -134,6 +138,7 @@ export async function decideExamAttachment(id: number, decision: unknown, note: 
   const attachment = await db.transaction(async (tx) => {
     await lockPatientAgent(tx, Number(pre.patient_id));
     const cur = rows(await tx.execute(sql`SELECT * FROM physio_exam_attachments WHERE id = ${id} FOR UPDATE`))[0];
+    if (cur && Number(cur.patient_id) !== Number(pre.patient_id)) throw new AttachmentError(409, "تغيّر ملفُّ المريض الآن — أعد المحاولة", "patient_changed");
     if (!cur || cur.status !== "pending" || cur.removed_at != null) throw new AttachmentError(409, "حُسم هذا المرفقُ أو أُزيل من قبل", "already_decided");
     const examId = Number(cur.exam_id);
     const e = await signedExam(tx, examId, true);
@@ -178,6 +183,7 @@ export async function removeExamAttachment(id: number, actor: AttachActor, branc
   return db.transaction(async (tx) => {
     await lockPatientAgent(tx, Number(pre.patient_id));
     const cur = rows(await tx.execute(sql`SELECT * FROM physio_exam_attachments WHERE id = ${id} FOR UPDATE`))[0];
+    if (cur && Number(cur.patient_id) !== Number(pre.patient_id)) throw new AttachmentError(409, "تغيّر ملفُّ المريض الآن — أعد المحاولة", "patient_changed");
     if (!cur || cur.removed_at != null || cur.exam_id == null) throw new AttachmentError(404, "المرفقُ غير موجود في معاينة", "attachment_missing");
     const own = cur.added_by != null && Number(cur.added_by) === actor.userId;
     if (!actor.isApprover && !(own && cur.status === "pending")) {
@@ -200,7 +206,10 @@ export async function removeExamAttachment(id: number, actor: AttachActor, branc
 /** **طابورُ المعتمِد** — المنتظرُ أو المحسومُ (آخرُ مئة) بالمريض وفرعه ومعاينته. */
 export async function approvalList(view: "pending" | "decided"): Promise<(ExamAttachmentView & { patientName: string | null; patientCode: string | null;
   branchName: string | null; diagnosis: string | null; signedAt: string | null; examinerName: string | null })[]> {
-  const where = view === "pending" ? sql`a.status = 'pending' AND a.removed_at IS NULL` : sql`a.after_sign AND a.status <> 'pending' AND a.decided_at IS NOT NULL`;
+  //  (المراجعة) المعاينةُ المُلغاة لا يبقى منتظرُها في الطابور ولا في الشارة (لا يُعتمد — ٤٠٩ `exam_cancelled`).
+  const where = view === "pending"
+    ? sql`a.status = 'pending' AND a.removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM medical_exam_cancellations c WHERE c.exam_id = a.exam_id)`
+    : sql`a.after_sign AND a.status <> 'pending' AND a.decided_at IS NOT NULL`;
   const r = rows(await db.execute(sql`
     SELECT a.*, p.name AS patient_name, p.patient_code, b.name AS branch_name, me.diagnosis, me.signed_at, me.doctor_name
       FROM physio_exam_attachments a
@@ -216,6 +225,7 @@ export async function approvalList(view: "pending" | "decided"): Promise<(ExamAt
 /** عددُ المنتظر — للشارة. */
 export async function pendingAttachmentCount(ex: any = db): Promise<number> {
   const r = rows(await ex.execute(sql`SELECT count(*)::int AS n FROM physio_exam_attachments a JOIN patients p ON p.id = a.patient_id
-      WHERE a.status = 'pending' AND a.removed_at IS NULL AND p.deleted_at IS NULL`))[0];
+      WHERE a.status = 'pending' AND a.removed_at IS NULL AND p.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM medical_exam_cancellations c WHERE c.exam_id = a.exam_id)`))[0];
   return Number(r?.n ?? 0);
 }

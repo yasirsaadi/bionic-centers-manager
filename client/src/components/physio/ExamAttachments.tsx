@@ -145,8 +145,8 @@ export function ExamAttachments({ examId }: { examId: number }) {
                     {STATUS_LABEL[a.status]}
                   </span>
                   {a.afterSign && <span className="text-slate-600">أُضيف بعد التوقيع{a.addedByName ? ` — ${a.addedByName}` : ""}</span>}
-                  {a.decidedByName && a.afterSign && a.status !== "pending" && <span className="text-slate-600">· {a.status === "approved" ? "اعتمده" : "رفضه"} {a.decidedByName}</span>}
-                  {a.status === "rejected" && a.decisionNote && <span className="text-red-800">· السبب: {a.decisionNote}</span>}
+                  {a.decidedByName && a.afterSign && a.status !== "pending" && <span className="text-slate-600">{a.status === "approved" ? "اعتمده" : "رفضه"} {a.decidedByName}</span>}
+                  {a.status === "rejected" && a.decisionNote && <span className="text-red-800">السبب: {a.decisionNote}</span>}
                 </div>
                 {a.status === "pending" && data.isApprover && <AttachmentDecision a={a} onDone={refresh} />}
               </li>

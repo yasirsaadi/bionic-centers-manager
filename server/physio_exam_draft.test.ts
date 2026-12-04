@@ -49,8 +49,8 @@ const PORT = Number(process.env.PHYSIO_EXAM_DRAFT_TEST_PORT) || 7053;
 const BASE = `http://127.0.0.1:${PORT}`;
 const MARK = "اختبار-مسوّدة-المعاينة";
 const B1 = 9961, B2 = 9962;
-const ADMIN = 9951, SUP = 9952, SPEC = 9953, SPEC2 = 9954, OTHER = 9955;
-const IDS = [ADMIN, SUP, SPEC, SPEC2, OTHER];
+const ADMIN = 9951, SUP = 9952, SPEC = 9953, SPEC2 = 9954, OTHER = 9955, SUPFAR = 9956;
+const IDS = [ADMIN, SUP, SPEC, SPEC2, OTHER, SUPFAR];
 
 // ══ النموذجُ المزيّف ══════════════════════════════════════════════════════════════════════════════════
 type Step = Anthropic.Message | ((call: AgentModelCall) => Anthropic.Message | Promise<Anthropic.Message>);
@@ -103,7 +103,8 @@ async function main() {
   setAgentTimingForTests({ heartbeatMs: 40, staleMs: 5 * 60_000, runCapMs: 60_000 });
   await q(`INSERT INTO branches (id, name) VALUES ($1, 'فرع مسوّدة المعاينة'), ($2, 'فرع آخر للمسوّدة')`, [B1, B2]);
   const users: [number, string, number, Record<string, unknown>][] = [[ADMIN, "admin", B1, {}], [SUP, "branch_manager", B1, { can_supervise_physio: true }],
-    [SPEC, "physio_specialist", B1, {}], [SPEC2, "physio_specialist", B1, {}], [OTHER, "physio_specialist", B2, {}]];
+    [SPEC, "physio_specialist", B1, {}], [SPEC2, "physio_specialist", B1, {}], [OTHER, "physio_specialist", B2, {}],
+    [SUPFAR, "branch_manager", B2, { can_supervise_physio: true }]];
   for (const [id, role, b, extra] of users) {
     await q(`INSERT INTO system_users (id, username, password_hash, display_name, role, branch_id, branch_ids, is_active, can_view_patients)
              VALUES ($1, $2, 'x', $3, $4, $5, $6::jsonb, true, true)`, [id, `draft-${id}`, `مستخدم ${id}`, role, b, JSON.stringify([b])]);
@@ -1046,6 +1047,21 @@ async function main() {
           [403, "remove_forbidden", 200, true, 200, true]);
         const cnt = (await q(`SELECT count(*)::int AS n FROM physio_exam_attachments WHERE exam_id = $1 AND removed_at IS NULL AND status = 'approved'`, [examB]))[0].n;
         same("LA.7 ما يقرؤه Bionic AI الآن: مرفقُ المسوّدة والمعتمَدُ بعد التوقيع وحدهما", [cnt, ((await loadExam(db, examB))!.attachments ?? []).length], [2, 2]);
+        //  (المراجعة المستقلّة) — مَن أضافه يصله القرار، والمعتمِدُ يفتح الملفَّ من فرعٍ آخر، والمعاينةُ المُلغاة تُخرج منتظرَها من الطابور.
+        same("LA.8 **مَن أضاف منتظراً صار يستلم تنبيهَ القرار** (صفُّ التفضيل يُكتب عند الإضافة)",
+          (await q(`SELECT count(*)::int AS n FROM staff_notification_prefs WHERE user_id = $1 AND event_type = 'physio_exam_attachment_decided'`, [SPEC]))[0].n, 1);
+        const docA1 = Number((await q(`SELECT document_id FROM physio_exam_attachments WHERE id = $1`, [a1.json?.attachment?.id]))[0].document_id);
+        const supFar = sess(SUPFAR, "branch_manager", B2, { canSupervisePhysio: true });
+        const fileSup = await fetch(`${BASE}/api/documents/${docA1}/file`, { headers: { "x-test-session": supFar } });
+        const fileOther = await fetch(`${BASE}/api/documents/${docA1}/file`, { headers: { "x-test-session": S.other } });
+        same("LA.9 **المعتمِدُ يفتح المرفقَ ولو كان المريضُ خارج فروعه**، والأخصائيُّ من فرعٍ آخر لا", [fileSup.status, fileOther.status], [200, 404]);
+        const a5 = await exUpload(PNG, "image/png", "ultrasound", S.spec);
+        const before5 = (await call("GET", `/api/physio/red-flag-reviews/pending-count`, S.sup)).json?.attachments;
+        const cancel = await call("POST", `/api/medical/exams/${examB}/cancel`, S.admin, { reason: "اختبار إلغاء المعاينة" });
+        const after5 = (await call("GET", `/api/physio/red-flag-reviews/pending-count`, S.sup)).json?.attachments;
+        const q5 = await call("GET", `/api/physio/exam-attachments?view=pending`, S.sup);
+        same("LA.10 **المعاينةُ المُلغاة تُخرج منتظرَها من الطابور والشارة**",
+          [a5.status, before5, cancel.status, after5, (q5.json?.rows ?? []).some((r: any) => r.id === a5.json?.attachment?.id)], [201, 1, 200, 0, false]);
       }
 
       //  الحذفُ النهائيّ للمريض يمحو المرفقاتِ ومستنداتِها (CLAUDE.md §٨).

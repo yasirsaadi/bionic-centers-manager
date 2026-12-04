@@ -19,6 +19,8 @@ import { noteSessionSeries, sessionSeriesMiddleware } from "./patient_portal/ser
 import { createServer, type Server } from "http";
 import { storage, baghdadDayBounds } from "./storage";
 import { db } from "./db";
+import { canApproveProtocols } from "@shared/physio_protocols";
+import { getSession as getBranchSession } from "./sessions_module/permissions";
 import { sql, eq, and, or, isNull, desc, gte, lte, inArray } from "drizzle-orm";
 import { api } from "@shared/routes";
 import { PHYSIO_TREATMENT_TYPES, PHYSIO_RETIRED_TREATMENT_TYPES, retiredPhysioTypesIn, retiredTypeInEntries, RETIRED_TYPE_ERROR, physioEntryCost, mergePhysioPlan, describePhysioPlan, resolvePurchasedSessions } from "@shared/pricing";
@@ -5720,7 +5722,10 @@ export async function registerRoutes(
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: "مستند غير صالح" });
     const doc = await getDocument(id);
     const patient = doc ? await storage.getPatient(doc.patientId) : null;
-    if (!doc || !patient || !(await reachesPatient(req, patient))) return res.status(404).json({ message: "المستند غير موجود" });
+    //  §4.im التكملة (المراجعة) — **المعتمِدُ يفتح مرفقَ المعاينة الذي يُطلب منه اعتمادُه** ولو كان المريضُ خارج فروعه (الطابورُ للفروع كلِّها).
+    const approverOfAttachment = Boolean(doc) && canApproveProtocols(getBranchSession(req) ?? ({} as any))
+      && ((await db.execute(sql`SELECT 1 FROM physio_exam_attachments WHERE document_id = ${id} AND exam_id IS NOT NULL LIMIT 1`)) as any).rows?.length > 0;
+    if (!doc || !patient || (!approverOfAttachment && !(await reachesPatient(req, patient)))) return res.status(404).json({ message: "المستند غير موجود" });
     const f = await getDocumentFile(id);
     if (!f) {
       return res.status(410).type("html").send(`<!doctype html><meta charset="utf-8"><body dir="rtl" style="font-family:sans-serif;padding:40px;text-align:center">
