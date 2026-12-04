@@ -15,6 +15,8 @@ export function usePrintAction(opts: {
   autoPrint?: boolean;
   /** ورقةٌ واحدة (الاستمارة) تُصغَّر في الملفّ لتتّسع في صفحة. */
   fitOnePage?: boolean;
+  /** **اسمُ الملفّ عنواناً للصفحة** ما دامت مفتوحة — فيقترحه «حفظ كملف PDF» في الحاسوب (اسمُ المريض — `patientPrintFileBase`). */
+  titleFromFileName?: boolean;
 }) {
   const pdfMode = useMemo(() => printNeedsPdf(), []);
   const [file, setFile] = useState<File | null>(null);
@@ -38,6 +40,13 @@ export function usePrintAction(opts: {
     });
     return () => { cancelled = true; };
   }, [pdfMode, opts.ready, file, opts.fileName]);
+
+  useEffect(() => {
+    if (!opts.titleFromFileName || !opts.ready) return;
+    const before = document.title;
+    document.title = opts.fileName.replace(/\.pdf$/i, "");
+    return () => { document.title = before; };
+  }, [opts.titleFromFileName, opts.ready, opts.fileName]);
 
   const autoPrinted = useRef(false);
   useEffect(() => {

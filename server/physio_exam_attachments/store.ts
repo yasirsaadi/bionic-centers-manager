@@ -70,14 +70,14 @@ export const bareRef = (a: AttachmentRef): AttachmentRef => ({ documentId: a.doc
 export async function draftAttachments(ex: any, draftId: number): Promise<AttachmentRow[]> {
   return rows(await ex.execute(sql`SELECT * FROM physio_exam_attachments WHERE draft_id = ${draftId} AND removed_at IS NULL ORDER BY id`)).map(refOf);
 }
-/** مرفقاتُ المعاينة الموقّعة القائمة. */
+/** مرفقاتُ المعاينة الموقّعة القائمة — **المعتمَدُ وحده** (ترحيل ٢٣٢): ما أضافه الأخصائيُّ بعد التوقيع لا يدخل البصمةَ ولا يقرؤه Bionic AI قبل اعتماده. */
 export async function examAttachments(ex: any, examId: number): Promise<AttachmentRow[]> {
-  return rows(await ex.execute(sql`SELECT * FROM physio_exam_attachments WHERE exam_id = ${examId} AND removed_at IS NULL ORDER BY id`)).map(refOf);
+  return rows(await ex.execute(sql`SELECT * FROM physio_exam_attachments WHERE exam_id = ${examId} AND removed_at IS NULL AND status = 'approved' ORDER BY id`)).map(refOf);
 }
 
 /** إضافةُ مرفقٍ إلى المسوّدة — المستندُ ومحتواه والربطُ في معاملة المسوّدة نفسِها (المستدعي يقفلها ويفحص ما يجوز). */
 export async function insertDraftAttachmentTx(tx: any, p: {
-  patientId: number; draftId: number; kind: AttachmentKind; mime: string; content: Buffer; pages: number | null; fileName: string;
+  patientId: number; draftId: number | null; kind: AttachmentKind; mime: string; content: Buffer; pages: number | null; fileName: string;
   actor: { userId: number | null; name: string | null };
 }): Promise<AttachmentRow> {
   const doc = rows(await tx.execute(sql`INSERT INTO documents (patient_id, document_type, file_name, file_url)

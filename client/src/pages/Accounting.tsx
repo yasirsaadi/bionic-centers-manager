@@ -1,4 +1,5 @@
 import { digitText, toEnglishDigits } from "@shared/digits";
+import { patientPrintFileBase } from "@shared/print_file_name";
 import { useState, useCallback, useEffect, useMemo, Fragment } from "react";
 import { EXPENSE_CATEGORIES, writableExpenseCategories } from "@/lib/expense_categories";
 import { PatientSearchPicker, type PatientSearchRow } from "@/components/PatientSearchPicker";
@@ -2598,7 +2599,7 @@ export default function Accounting() {
       doc.text(reshapeArabic("توقيع المحاسب: ____________"), 75, sigY);
       doc.text(reshapeArabic("توقيع المريض / الجهة: ____________"), 195, sigY, { align: "right" });
 
-      doc.save(`invoice-${invoice.invoiceNumber}.pdf`);
+      doc.save(`${patientPrintFileBase({ name: patient?.name, title: "فاتورة", extra: invoice.invoiceNumber, fallback: `#${invoice.patientId}` })}.pdf`);
       toast({ title: "تمّ تصدير الفاتورة" });
     } catch (err: any) {
       toast({

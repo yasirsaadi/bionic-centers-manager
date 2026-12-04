@@ -4,6 +4,7 @@
 // وما يصلح للبيت منها (`homeSheetDefaultPhase` · `homeSheetDefaultExercises`) — بصورها وجرعتها وخطواتها وما يُنتبه له ومتى يتوقّف، تحت
 // ترويسة الفرع وشعاره (`intakeHeader`). والمعالجُ يغيّر المرحلةَ ويضيف أو يحذف تمريناً قبل الطباعة. **و«إرسال عبر تلغرام» يرسل الصفحاتِ
 // المعروضة نفسَها ملفَّ PDF** (`elementsToPdf`) — فما يصل المريضَ هو ما يُطبع حرفاً. والتقطيعُ على صفحات A4 مرقّمة كبقيّة الأوراق (`packRowsIntoPages`).
+import { patientPrintFileBase } from "@shared/print_file_name";
 import { homeDoseAr } from "@shared/physio_exercise_dose";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -137,7 +138,8 @@ export default function PhysioHomeSheetPrint() {
   const printer = usePrintAction({
     ready: Boolean(counts) && lines.length > 0,
     collect,
-    fileName: `${data?.patient?.code ?? planId}-home-exercises.pdf`,
+    fileName: `${patientPrintFileBase({ name: data?.patient?.name, code: data?.patient?.code, title: "تمارين البيت", fallback: planId })}.pdf`,
+    titleFromFileName: true,
   });
 
   //  ══ **إرسالٌ عبر تلغرام** — الصفحاتُ المعروضة نفسُها ملفَّ PDF، والخادمُ يفحص المرحلةَ وتمارينَها ويكتب نصَّ الرسالة. ══

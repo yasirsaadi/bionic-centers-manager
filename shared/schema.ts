@@ -3668,11 +3668,19 @@ export const physioExamAttachments = pgTable("physio_exam_attachments", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   removedAt: timestamp("removed_at", { withTimezone: true }),
   removedBy: integer("removed_by"),
+  //  ترحيل ٢٣٢ — المرفقُ بعد التوقيع: ما أضافه الأخصائيُّ ينتظر اعتمادَ المسؤول أو المشرف العام (القيدُ CHECK في الترحيل وحده).
+  status: text("status").notNull().default("approved"),
+  afterSign: boolean("after_sign").notNull().default(false),
+  decidedBy: integer("decided_by"),
+  decidedByName: text("decided_by_name"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  decisionNote: text("decision_note"),
 }, (t) => [
   uniqueIndex("uq_pea_document").on(t.documentId),
   index("ix_pea_draft").on(t.draftId).where(sql`removed_at IS NULL`),
   index("ix_pea_exam").on(t.examId).where(sql`removed_at IS NULL`),
   index("ix_pea_patient").on(t.patientId),
+  index("ix_pea_pending").on(t.createdAt).where(sql`status = 'pending' AND removed_at IS NULL`),
 ]);
 
 // ══ طلبُ استعمال Bionic AI من المسؤول (ترحيل ٢٠٤، §4.hf) — لمسوّدةٍ أو لمعاينةٍ (لا الاثنين)، وطلبٌ معلَّقٌ واحد لكلّ هدف، والقيودُ CHECK في الترحيل وحده ══

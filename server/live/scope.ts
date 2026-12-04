@@ -54,6 +54,7 @@ export const ENTITY_PATIENT_RESOLVERS: ReadonlyArray<{ re: RegExp; sql: string }
   { re: /^\/api\/physio\/plans\/(\d+)(\/|$)/, sql: `SELECT patient_id FROM physio_plans WHERE id = $1` },
   { re: /^\/api\/physio\/sessions\/(\d+)(\/|$)/, sql: `SELECT patient_id FROM physio_plan_sessions WHERE id = $1` },
   { re: /^\/api\/physio\/exam-drafts\/(\d+)(\/|$)/, sql: `SELECT patient_id FROM physio_exam_drafts WHERE id = $1` },
+  { re: /^\/api\/physio\/exam-attachments\/(\d+)(\/|$)/, sql: `SELECT patient_id FROM physio_exam_attachments WHERE id = $1` },
   { re: /^\/api\/physio\/opus-jobs\/(\d+)(\/|$)/, sql: `SELECT patient_id FROM physio_agent_jobs WHERE id = $1` },
   { re: /^\/api\/physio\/red-flag-reviews\/(\d+)(\/|$)/, sql: `SELECT patient_id FROM physio_exam_red_flag_reviews WHERE id = $1` },
   { re: /^\/api\/physio\/suggestions\/(\d+)(\/|$)/, sql: `SELECT patient_id FROM physio_plan_suggestions WHERE id = $1` },

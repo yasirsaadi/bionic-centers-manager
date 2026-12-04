@@ -27,6 +27,9 @@ import { AI_BRAND } from "@shared/ai_brand";
 import { AiAssistedBadge } from "@/components/physio/AiAssistedBadge";
 import { AI_ACCESS_REQUESTS_KEY, AI_LAPSE_TEXTS, decideAiAccess, type AiAccessRequestView } from "@/lib/ai_access";
 import { APPROVE_LABEL, DECISION_NOTE_PLACEHOLDER, ForbiddenDevicePicker, REJECT_LABEL, requestNoteLabel } from "@/components/physio/RedFlagReviewBox";
+import { AttachmentDecision, examAttachmentsKey, type ExamAttachmentView } from "@/components/physio/ExamAttachments";
+import { pagesText, sizeText } from "@/components/physio/AiAttachments";
+import { attachmentKindAr } from "@shared/physio_exam_attachments";
 
 interface ReviewRow extends RedFlagReviewSummary {
   examId: number; patientId: number; patientName: string | null; patientCode: string | null; branchName: string | null;
@@ -259,12 +262,55 @@ export default function PhysioApprovals() {
   return <PhysioApprovalsInner />;
 }
 
+type AttachmentApprovalRow = ExamAttachmentView & { patientName: string | null; patientCode: string | null; branchName: string | null;
+  diagnosis: string | null; signedAt: string | null; examinerName: string | null };
+
+/** §4.im التكملة — بطاقةُ مرفقٍ بعد التوقيع في طابور المعتمِد. */
+function AttachmentApprovalCard({ r }: { r: AttachmentApprovalRow }) {
+  const qc = useQueryClient();
+  const done = () => {
+    void qc.invalidateQueries({ queryKey: ["/api/physio/exam-attachments"] });
+    void qc.invalidateQueries({ queryKey: ["/api/physio/red-flag-reviews", "pending-count"] });
+    if (r.examId) void qc.invalidateQueries({ queryKey: examAttachmentsKey(r.examId) });
+  };
+  return (
+    <Card className="p-3 space-y-2 min-w-0" data-testid={`attachment-approval-${r.id}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Link href={`/patients/${r.patientId}`} className="font-semibold hover:underline">{r.patientName ?? "—"}{r.patientCode ? ` (${r.patientCode})` : ""}</Link>
+        <span className="text-xs text-muted-foreground">{r.branchName ?? "—"} · الفاحص: {r.examinerName ?? "—"}{r.signedAt ? ` · ${formatDateIraq(r.signedAt)}` : ""}</span>
+        {r.status !== "pending" && (
+          <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", r.status === "approved" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800")}>
+            {r.status === "approved" ? "اعتُمد" : "رُفض"} — {r.decidedByName ?? ""}
+          </span>
+        )}
+      </div>
+      {r.diagnosis && <div className="text-xs"><span className="text-muted-foreground">التشخيص: </span><b dir="auto">{r.diagnosis}</b></div>}
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <a href={r.fileUrl} target="_blank" rel="noreferrer" className="text-sky-900 hover:underline font-semibold" data-testid={`attachment-approval-file-${r.id}`}>
+          {attachmentKindAr(r.kind)} — افتح الملفّ
+        </a>
+        <span className="text-xs text-muted-foreground">{r.pages ? `${pagesText(r.pages)} · ` : ""}{sizeText(r.sizeBytes)} · أضافه {r.addedByName ?? "—"}{r.createdAt ? ` · ${formatDateIraq(r.createdAt)} ${formatTimeIraq(r.createdAt)}` : ""}</span>
+      </div>
+      {r.status === "rejected" && r.decisionNote && <div className="text-xs text-red-800">السبب: {r.decisionNote}</div>}
+      {r.status === "pending" && <AttachmentDecision a={r} onDone={done} testPrefix="attachment-approval" />}
+    </Card>
+  );
+}
+
 function PhysioApprovalsInner() {
   const isAdmin = Boolean(useBranchSession()?.isAdmin);
-  const [kind, setKind] = useState<"redflags" | "opus" | "substitutes" | "aiaccess">(() => {
+  const [kind, setKind] = useState<"redflags" | "opus" | "substitutes" | "aiaccess" | "attachments">(() => {
     const t = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tab") : null;
-    return t === "opus" || t === "substitutes" || t === "aiaccess" ? t : "redflags";
+    return t === "opus" || t === "substitutes" || t === "aiaccess" || t === "attachments" ? t : "redflags";
   });
+  //  §4.im التكملة — مرفقاتٌ أضافها الأخصائيُّ بعد توقيع المعاينة تنتظر الاعتماد.
+  const [attView, setAttView] = useState<"pending" | "decided">("pending");
+  const tq = useQuery<{ rows: AttachmentApprovalRow[] }>({
+    queryKey: ["/api/physio/exam-attachments", attView],
+    queryFn: async () => (await apiRequest("GET", `/api/physio/exam-attachments?view=${attView}`)).json(),
+    enabled: kind === "attachments",
+  });
+  const trows = tq.data?.rows ?? [];
   //  §4.hf — طلباتُ استعمال Bionic AI: للمسؤول العام والمشرف العام (قرارُ المالك ٢٠٢٦-١٢-٠١) — والصفحةُ كلُّها للمعتمِد.
   const [aiView, setAiView] = useState<"pending" | "decided">("pending");
   const aq = useQuery<{ rows: AiAccessRow[] }>({
@@ -277,7 +323,7 @@ function PhysioApprovalsInner() {
   const viewerId = useBranchSession()?.userId ?? null;
   const [view, setView] = useState<"pending" | "decided">("pending");
   const [opusView, setOpusView] = useState<OpusView>("pending");
-  const counts = useQuery<{ count: number; aiAccess?: number; redFlags?: number; opusPlans?: number; opusStale?: number; opusProposals?: number; opusUnassigned?: number; substitutes?: number }>({
+  const counts = useQuery<{ count: number; aiAccess?: number; redFlags?: number; opusPlans?: number; opusStale?: number; opusProposals?: number; opusUnassigned?: number; substitutes?: number; attachments?: number }>({
     queryKey: ["/api/physio/red-flag-reviews", "pending-count"],
     queryFn: async () => (await apiRequest("GET", "/api/physio/red-flag-reviews/pending-count")).json(),
   });
@@ -304,10 +350,23 @@ function PhysioApprovalsInner() {
     <div className="max-w-4xl mx-auto space-y-3" dir="rtl">
       <h1 className="text-xl font-bold flex items-center gap-2"><ShieldAlert className="w-5 h-5 text-red-700" /> اعتمادات العلاج الطبيعي</h1>
       <Seg value={kind} onChange={setKind} prefix="approvals-kind"
-        options={{ redflags: "العلامات الحمراء", opus: `خطط ${AI_BRAND}`, substitutes: "البدلاء", aiaccess: `طلبات ${AI_BRAND}` }}
+        options={{ redflags: "العلامات الحمراء", opus: `خطط ${AI_BRAND}`, substitutes: "البدلاء", aiaccess: `طلبات ${AI_BRAND}`, attachments: "المرفقات" }}
         counts={{ redflags: counts.data?.redFlags ?? 0, opus: (counts.data?.opusPlans ?? 0) + (counts.data?.opusProposals ?? 0) + (counts.data?.opusUnassigned ?? 0),
-          substitutes: counts.data?.substitutes ?? 0, aiaccess: counts.data?.aiAccess ?? 0 }} />
-      {kind === "aiaccess" ? (
+          substitutes: counts.data?.substitutes ?? 0, aiaccess: counts.data?.aiAccess ?? 0, attachments: counts.data?.attachments ?? 0 }} />
+      {kind === "attachments" ? (
+        <>
+          <p className="text-xs text-muted-foreground">
+            تقاريرُ وصورُ رنينٍ وأشعّة أضافها الأخصائيّون إلى معاينةٍ بعد توقيعها. لا يقرؤها {AI_BRAND} قبل اعتمادك؛ والاعتمادُ يجعل ما كتبه على المعاينة
+            ولم يُعتمد «قديماً»، والخطّةُ المعتمَدة لا تتغيّر — «أعِده إلى {AI_BRAND}» ليأخذ المرفق. والرفضُ بسببٍ يصل مَن أضافه، والملفُّ يبقى في مستندات المريض.
+          </p>
+          <Seg value={attView} onChange={setAttView} prefix="attachments-view" options={{ pending: "بانتظار القرار", decided: "المحسومة" }}
+            counts={{ pending: counts.data?.attachments ?? 0 }} />
+          {tq.isLoading ? <Card className="p-4 text-sm text-muted-foreground">جارٍ التحميل…</Card>
+            : tq.isError ? <Card className="p-4 text-sm text-red-700">تعذّر التحميل.</Card>
+              : trows.length === 0 ? <Card className="p-4 text-sm text-muted-foreground" data-testid="attachments-empty">{attView === "pending" ? "لا مرفقَ ينتظر القرار." : "لا قرارات بعد."}</Card>
+                : <div className="space-y-2">{trows.map((r) => <AttachmentApprovalCard key={r.id} r={r} />)}</div>}
+        </>
+      ) : kind === "aiaccess" ? (
         <>
           <p className="text-xs text-muted-foreground">
             أخصائيّون ضغطوا «استعن بـ {AI_BRAND} لكتابة الخطة العلاجية» وليس لهم «استخدام {AI_BRAND} بلا اعتماد». الاعتمادُ يفتح القسمَ لتلك المعاينة وحدها

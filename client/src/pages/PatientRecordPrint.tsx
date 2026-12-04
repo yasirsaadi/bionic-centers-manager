@@ -9,6 +9,7 @@
 // مهما كانت الشاشة، ثمّ تُقطَّع زياراتُها على صفحات (`packRowsIntoPages`) — في أوّلها الترويسةُ والبيانات، وفي كلّ صفحةٍ تاليةٍ رأسٌ
 // مختصر (الاسم ورقمُ الملف) ورأسُ الجدول، وفي أسفل كلّ صفحة «صفحة ٢ من ٥»، والزياراتُ مرقّمة. وما يُرى هو ما يُطبع وما يُصنع ملفّاً.
 // والبياناتُ من البابين اللذين تقرؤهما صفحةُ المريض نفسُها (`/api/patients/:id` و`intake-sheets`) — شاشةٌ لا تحسب شيئاً يُعتمد.
+import { patientPrintFileBase } from "@shared/print_file_name";
 import { amputationSiteWithEnglish, injuryTypesWithEnglish } from "@shared/medical_terms_en";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Loader2, Printer } from "lucide-react";
@@ -124,7 +125,8 @@ export default function PatientRecordPrint() {
   const printer = usePrintAction({
     ready: Boolean(plan),
     collect: () => Array.from(document.querySelectorAll<HTMLElement>(".rp-pages .rp-page")),
-    fileName: `${p?.patientCode ?? patientId}-record.pdf`,
+    fileName: `${patientPrintFileBase({ name: p?.name, code: p?.patientCode, title: "السجل الكامل", fallback: patientId })}.pdf`,
+    titleFromFileName: true,
     autoPrint: true,
   });
 

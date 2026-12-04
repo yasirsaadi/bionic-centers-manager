@@ -4,6 +4,7 @@
 // «تتمّة» بالاسم ورقم الملف، **والأخيرةُ التقييمُ الأوّليّ** بهيئة الورقتين ولغتهما. وفي أسفل كلّ صفحة «صفحة ٢ من ٤» ومتى طُبعت ومَن طبعها.
 // والتقطيعُ نفسُه في «السجلّ الكامل» (§4.cw): الورقةُ تُقاس بعرض A4 ثابتاً مهما كانت الشاشة، ثمّ تُقطَّع سطورُ المراجعات (`packRowsIntoPages`).
 // والبياناتُ من باب الخادم الواحد (`physio-sheet`) الذي تقرؤه «عرض الاستمارة» — فما يُطبع هو ما يُرى.
+import { patientPrintFileBase } from "@shared/print_file_name";
 import { DISEASE_CORE_FIELD_KEYS, injuryTypeWithEnglish, redFlagEnglish, withEnglish } from "@shared/medical_terms_en";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -111,7 +112,8 @@ export default function PhysioSheetPrint() {
   const printer = usePrintAction({
     ready: Boolean(plan),
     collect: () => Array.from(document.querySelectorAll<HTMLElement>(".rp-pages .rp-page")),
-    fileName: `${data?.patient.patientCode ?? patientId}-physio-sheet.pdf`,
+    fileName: `${patientPrintFileBase({ name: data?.patient.name, code: data?.patient.patientCode, title: "استمارة علاج طبيعي", fallback: patientId })}.pdf`,
+    titleFromFileName: true,
     autoPrint: true,
   });
 
