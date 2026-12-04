@@ -27,6 +27,8 @@ interface CostRow {
   jobId: number; at: string; kind: string; trigger: string; status: JobStatus; errorCode: string | null; patientCode: string | null; patientId?: number | null; patientName?: string | null;
   examId: number | null; draftId: number | null; baseJobId: number | null; usd: number; estimated: boolean;
   /** §4.hz — المسارُ السريع (تجربةٌ وحدها) وزمنُ الوظيفة من طلبها إلى نهايتها. */ fastPath?: boolean; durationMs?: number | null;
+  /** أجزاءُ الزمن: المعالجةُ (نداءاتُ النموذج وخطواتُ الخادم) هي «المدّة»، والطابورُ وانتظارُ أجوبة الفاحص بخطٍّ أصغر. */
+  processingMs?: number | null; queueMs?: number | null; waitingMs?: number | null;
   /** ما انتهت إليه (`plan` · `new_finding` · `questions` · `declined` · `failed` · `cancelled`) — والجاريةُ `null`. */
   outcome: string | null;
   tokens: { in: number; out: number; cacheRead: number; cacheWrite: number }; web: { searches: number; fetches: number }; turns: number;
@@ -323,7 +325,15 @@ export default function PhysioAiCost() {
                         <Link href={`/patients/${x.patientId}`} className="font-semibold text-slate-800 hover:underline" data-testid={`ai-cost-patient-${x.jobId}`}>{x.patientName}</Link>
                       ) : null}
                       {x.patientCode && <span className="text-slate-500" dir="ltr">{x.patientCode}</span>}
-                      {x.durationMs != null && <span data-testid={`ai-cost-duration-${x.jobId}`}>المدّة <b>{durationText(x.durationMs)}</b></span>}
+                      {x.processingMs != null ? (
+                        <span data-testid={`ai-cost-duration-${x.jobId}`}>المدّة <b>{durationText(x.processingMs)}</b>
+                          {(x.queueMs ?? 0) >= 1000 || (x.waitingMs ?? 0) >= 1000 ? (
+                            <span className="text-[11px] text-slate-500" data-testid={`ai-cost-duration-parts-${x.jobId}`}>
+                              {" "}({[(x.queueMs ?? 0) >= 1000 ? `الطابور ${durationText(x.queueMs!)}` : null,
+                                (x.waitingMs ?? 0) >= 1000 ? `انتظار الأجوبة ${durationText(x.waitingMs!)}` : null].filter(Boolean).join(" · ")})</span>
+                          ) : null}
+                        </span>
+                      ) : x.durationMs != null && <span data-testid={`ai-cost-duration-${x.jobId}`}>المدّة من الطلب <b>{durationText(x.durationMs)}</b></span>}
                       {x.errorCode && x.errorCode !== x.outcome && <span className="text-red-800">{JOB_ERROR_TEXTS[x.errorCode] ?? x.errorCode}</span>}
                     </div>
                   </div>

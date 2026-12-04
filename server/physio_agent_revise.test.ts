@@ -553,9 +553,11 @@ async function main() {
     same("RT.5c **السؤالُ الأوّل خطأٌ للنموذج** (وتُكمل الوظيفة)", JSON.parse(JSON.stringify(calls.filter((c) => c.role === "writer")[1]?.body.messages.at(-1)))?.content?.[0]?.is_error, true);
     const rv0 = calls.find((c) => c.role === "reviewer")?.body as any;
     const rvFirst = rv0?.messages?.[0]?.content ?? [];
+    //  (الكلفة) السياقُ كتلةٌ ثابتة قبل نصّ الجولة — فما قبل «كتلة التعديل» يُقرأ نصّاً واحداً.
+    const rvBody = rvFirst.slice(0, -1).map((b: any) => String(b.text ?? "")).join("\n");
     same("RT.5e **المراجعُ يقرأ «التعديل» والفرقَ — والملاحظةُ في «كتلة التعديل» آخرَ رسالته الأولى لا في JSON**، و`revision` في CONTEXT مرّةً واحدة",
-      [/DIFF:/.test(rvFirst[0]?.text ?? ""), /^<<REVISION BLOCK — issued by the server>>/.test(rvFirst.at(-1)?.text ?? ""), (rvFirst.at(-1)?.text ?? "").includes(NOTE),
-        (rvFirst[0]?.text ?? "").includes(NOTE), ((rvFirst[0]?.text ?? "").match(/"previousPlan"/g) ?? []).length],
+      [/DIFF:/.test(rvBody), /^<<REVISION BLOCK — issued by the server>>/.test(rvFirst.at(-1)?.text ?? ""), (rvFirst.at(-1)?.text ?? "").includes(NOTE),
+        rvBody.includes(NOTE), (rvBody.match(/"previousPlan"/g) ?? []).length],
       [true, true, true, false, 1]);
     const pA1 = await planRow(planA);
     same("RT.6 **نجحت ⟵ الخطّةُ نفسُها أُعيدت كتابتُها** (العدد ١٠) وبقيت تنتظر، ووظيفتُها الجديدة، وتنبيهُ المعتمِدين وحدهم",
@@ -960,7 +962,7 @@ async function main() {
       resetModel(); queues.writer.push(msg([tu("submit_plan", lib({ dose: { total_sessions: 10, sessions_per_week: 6, session_minutes: 50, why_en: null } }))])); queues.reviewer.push(pass());
       await runAgentOnce({ skipReconcile: true });
       const wG = JSON.parse((calls.find((c) => c.role === "writer")?.body as any)?.messages?.[0]?.content?.[0]?.text ?? "{}");
-      const rvG = (calls.find((c) => c.role === "reviewer")?.body as any)?.messages?.[0]?.content?.[0]?.text ?? "";
+      const rvG = ((calls.find((c) => c.role === "reviewer")?.body as any)?.messages?.[0]?.content ?? []).find((b: any) => String(b.text ?? "").includes("DIFF:\n"))?.text ?? "";
       const dG = JSON.parse(rvG.slice(rvG.indexOf("DIFF:\n") + 6) || "null");
       same("FX.7 **الإعادةُ بعد تصحيح البوّابات تقرأ المصحَّح** (`correctedByGates` بلا الجهاز المحذوف)، والفرقُ لا يذكر حذفَه ثانيةً",
         [apG.json?.code, wG.revision?.previousPlan?.correctedByGates, (wG.revision?.previousPlan?.plan?.devices ?? []).map((d: any) => d.deviceCode),

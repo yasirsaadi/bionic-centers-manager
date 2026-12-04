@@ -20,6 +20,7 @@ import {
 } from "@shared/ai_pricing";
 import { JOB_ERROR_TEXTS, PROVIDER_BLOCK_HUMAN_EXEMPT, PROVIDER_BLOCKED_TRIGGERS, isActiveJobStatus } from "@shared/physio_agent";
 import type { AgentRole } from "./model";
+import { summarizeTiming } from "@shared/physio_agent_timing";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 const ROLES: readonly AgentRole[] = ["writer", "reviewer", "auditor"];
@@ -276,6 +277,32 @@ export async function costThresholdNotices(ex: any = db, at: Date = new Date()):
  * **صفحةُ «تكلفة Bionic AI»** (للمسؤول) — مجموعُ الشهر وعددُ الوظائف ومتوسّطُ الخطّة المكتملة وصفٌّ لكلّ وظيفة. ترحيل ٢٠٣: الصفُّ وظيفةٌ أنفقت في الشهر
  * و`usd` حصّتُه (فالمجموعُ مجموعُ الصفوف ويطابق الحدّ)، و`jobUsd` مجموعُ الوظيفة كلِّها — ومتوسّطُ الخطّة بمجموعها، والرموزُ للوظيفة كلِّها.
  */
+/**
+ * **أجزاءُ زمن الوظيفة** (تقريرُ وكيل المتصفّح — «المدّة» كانت من الطلب إلى النهاية): الطابورُ (من الطلب إلى أوّل بدء — `started_at` يُكتب مرّةً)،
+ * وانتظارُ أجوبة الفاحص (من كلّ سؤالٍ إلى جوابه — سطرُ `ask_questions` في السجلّ و`qa[].at`، وسؤالٌ بلا جوابٍ إلى نهاية الوظيفة)،
+ * **والمعالجةُ** مجموعُ مدخلات `timing` (نداءاتُ النموذج وخطواتُ الخادم — لا يُحسب فيها زمنٌ مرّتين، §4.ib). `null` لما لا يُعرف.
+ */
+export function jobDurationParts(j: { createdAt: Date | string; startedAt?: Date | string | null; finishedAt?: Date | string | null;
+  asks?: { round: number; at: Date | string }[]; qa?: { round?: number; at?: string }[] | null; timing?: unknown }):
+  { totalMs: number | null; queueMs: number | null; waitingMs: number | null; processingMs: number | null } {
+  const t = (d: Date | string | null | undefined) => (d == null ? NaN : new Date(d).getTime());
+  const created = t(j.createdAt), started = t(j.startedAt), finished = t(j.finishedAt);
+  const totalMs = Number.isFinite(created) && Number.isFinite(finished) ? Math.max(0, finished - created) : null;
+  const queueMs = Number.isFinite(created) && Number.isFinite(started) ? Math.max(0, started - created) : null;
+  let waitingMs: number | null = Number.isFinite(created) ? 0 : null;
+  if (waitingMs !== null) {
+    for (const a of j.asks ?? []) {
+      const asked = t(a.at);
+      const ans = (j.qa ?? []).find((r) => Number(r?.round) === Number(a.round));
+      const end = ans?.at ? t(ans.at) : finished;
+      if (Number.isFinite(asked) && Number.isFinite(end)) waitingMs += Math.max(0, end - asked);
+    }
+  }
+  const s = summarizeTiming(j.timing);
+  const processingMs = s ? s.modelMs + s.serverMs : null;
+  return { totalMs, queueMs, waitingMs, processingMs };
+}
+
 export async function costReport(month?: string, ex: any = db) {
   const day = await cycleDay(ex);
   const current = cycleOf(new Date(), day);
@@ -283,7 +310,7 @@ export async function costReport(month?: string, ex: any = db) {
   const b = cycleBounds(month, day);
   if (!b) return null;
   const list = (await cycleJobs(b, ex, sql`j.id, j.created_at, j.kind, j.trigger, j.status, j.error_code, j.exam_id, j.draft_id, j.base_job_id, j.cost_usd, j.fast_path, j.finished_at,
-      j.cost_usage, j.cost_by_day, j.result, j.checkpoint,
+      j.started_at, j.qa, j.timing, j.cost_usage, j.cost_by_day, j.result, j.checkpoint,
       (SELECT p.patient_code FROM patients p WHERE p.id = j.patient_id) AS patient_code,
       j.patient_id, (SELECT p.name FROM patients p WHERE p.id = j.patient_id) AS patient_name`)).sort((x, y) => Number(y.r.id) - Number(x.r.id));
   let total = 0;
@@ -294,6 +321,13 @@ export async function costReport(month?: string, ex: any = db) {
   const bornOf = new Set<number>(ids.length ? rows(await ex.execute(sql`SELECT DISTINCT (a.new_values::jsonb->>'jobId')::int AS job_id FROM audit_log a
       WHERE a.entity_type = 'physio_plan' AND a.action = 'create_by_agent' AND (a.new_values::jsonb->>'jobId')::int IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`))
     .map((x) => Number(x.job_id)) : []);
+  //  أوقاتُ أسئلة Bionic AI (سطرُ `ask_questions` لكلّ جولة) — لانتظار الأجوبة في «المدّة».
+  const asksOf = new Map<number, { round: number; at: Date }[]>();
+  if (ids.length) for (const a of rows(await ex.execute(sql`SELECT a.entity_id, (a.new_values::jsonb->>'round')::int AS round, (a.created_at AT TIME ZONE 'UTC') AS at FROM audit_log a
+      WHERE a.entity_type = 'physio_agent_job' AND a.action = 'ask_questions' AND a.entity_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`))) {
+    const k = Number(a.entity_id);
+    asksOf.set(k, [...(asksOf.get(k) ?? []), { round: Number(a.round), at: new Date(a.at) }]);
+  }
   const rowOutcome = (r: Record<string, any>): string | null => {
     if (isActiveJobStatus(r.status)) return null;
     const o = String(outcomeSummaryOf(r).outcome);
@@ -312,6 +346,9 @@ export async function costReport(month?: string, ex: any = db) {
       baseJobId: r.base_job_id == null ? null : Number(r.base_job_id),
       //  §4.hz — المسارُ السريع وزمنُ الوظيفة من طلبها إلى نهايتها (ما ينتظره الطبيب).
       fastPath: r.fast_path === true, durationMs: r.finished_at ? new Date(r.finished_at).getTime() - new Date(r.created_at).getTime() : null,
+      //  أجزاءُ الزمن — «المدّة» الظاهرة المعالجةُ، والطابورُ وانتظارُ الأجوبة بخطٍّ أصغر (`durationMs` باقٍ: من الطلب إلى النهاية).
+      ...(({ queueMs, waitingMs, processingMs }) => ({ queueMs, waitingMs, processingMs }))(jobDurationParts({ createdAt: r.created_at, startedAt: r.started_at,
+        finishedAt: r.finished_at, asks: asksOf.get(Number(r.id)) ?? [], qa: Array.isArray(r.qa) ? r.qa : [], timing: r.timing })),
       usd: Math.round(monthUsd * 10000) / 10000, jobUsd: Math.round(c.usd * 10000) / 10000, estimated: c.estimated,
       tokens: { in: t.in, out: t.out, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite5m + t.cacheWrite1h }, web: { searches: t.webSearches, fetches: t.webFetches },
       turns: t.turns, byRole: c.usage,

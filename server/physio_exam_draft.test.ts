@@ -926,7 +926,8 @@ async function main() {
       same("L.3 **الكاتبُ والمراجعُ يقرآن المرفقين** كتلتين **قبل** السياق بنقطة تخزينٍ على آخرها (فلا تُعاد كتابتُها كلَّ جولة)، والسياقُ يسرد نوعيهما — **واسمُ الملفّ لا يصل النموذج**",
         [blocks(w), blocks(r), cacheAt(w), cacheAt(r), ctxA.exam.attachments, ((w.body.messages[0] as any).content as any[]).find((b) => b.type === "document")?.title,
           JSON.stringify(calls).includes("سرّي-اسمه"), ((w.body.messages[0] as any).content as any[]).find((b) => b.type === "image")?.source?.data === PNG.toString("base64")],
-        [["text", "image", "text", "document", "text"], ["text", "image", "text", "document", "text"], 3, 3,
+        //  المراجعُ: سياقُ المعاينة كتلةٌ ثابتة بعد المرفقات بنقطة تخزينٍ تشملها (الكلفة) — فنقطتُه على الكتلة الخامسة لا الرابعة.
+        [["text", "image", "text", "document", "text"], ["text", "image", "text", "document", "text", "text"], 3, 4,
           [{ n: 1, kind: "MRI", format: "image", pages: null }, { n: 2, kind: "medical report", format: "pdf", pages: 2 }], "Attachment 2", false, true]);
       //  إزالةُ مرفقٍ بعد أن كتب ⟵ «على النسخة السابقة»؛ والمرفقُ يبقى في مستندات المريض.
       const rm = await call("POST", `/api/physio/exam-drafts/${dA.id}/attachments/${u2.json?.attachment?.id}/remove`, S.spec, {});

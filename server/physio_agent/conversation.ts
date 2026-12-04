@@ -13,10 +13,33 @@ export const MAX_TURNS = 80;
 export const MAX_PAUSES = 20;
 export const MAX_NUDGES = 2;
 
-/** مهلُ الإعادة داخل التشغيل (٢٠ ث · دقيقة · ٣ د · ٨ د ±١٠٪) — تُستبدل في الاختبار. */
-let retryDelaysMs = [20_000, 60_000, 180_000, 480_000];
-export function setRetryDelaysForTests(d: number[] | null): void { retryDelaysMs = d ?? [20_000, 60_000, 180_000, 480_000]; }
-export const retryDelays = () => retryDelaysMs;
+/** مهلُ الإعادة داخل التشغيل ±١٠٪ — **قصيرةٌ** لانقطاع الاتّصال و٥xx (٥ ث · ١٥ ث · ٤٥ ث · دقيقتان)، **وطويلةٌ** للحِمل الزائد وحدّ المعدّل
+ *  (٤٢٩ · ٥٢٩: ٢٠ ث · دقيقة · ٣ د · ٨ د) — والعددُ واحدٌ فيهما. تُستبدل في الاختبار (المصفوفةُ نفسُها للاثنين). */
+export const SHORT_RETRY_DELAYS_MS = [5_000, 15_000, 45_000, 120_000];
+export const LONG_RETRY_DELAYS_MS = [20_000, 60_000, 180_000, 480_000];
+let retrySchedules = { short: SHORT_RETRY_DELAYS_MS, long: LONG_RETRY_DELAYS_MS };
+export function setRetryDelaysForTests(d: number[] | null): void { retrySchedules = d ? { short: d, long: d } : { short: SHORT_RETRY_DELAYS_MS, long: LONG_RETRY_DELAYS_MS }; }
+export const retryDelays = () => retrySchedules.long;
+
+/** هل الخطأُ حِملٌ زائد أو حدُّ معدّل (٤٢٩ · ٥٢٩ · أو نوعُهما في منتصف البثّ)؟ — وحده يستحقّ المهلَ الطويلة. */
+export function isOverloadOrRateLimit(e: unknown): boolean {
+  for (const c of causeChain(e)) {
+    if (!(c instanceof Anthropic.AnthropicError)) continue;
+    const st = (c as any).status as number | undefined;
+    if (st === 429 || st === 529) return true;
+    const t = String((c as any).error?.error?.type ?? (c as any).error?.type ?? "");
+    if (t === "overloaded_error" || t === "rate_limit_error") return true;
+  }
+  return false;
+}
+/** مهلةُ الإعادة رقم `attempt` (من صفر): القصيرةُ أو الطويلةُ بنوع الخطأ، و`retry-after` إن أُرسل وكان أطولَ يغلب. `null` ⟵ نفدت المحاولات. */
+export function retryDelayMs(attempt: number, e: unknown, rand: () => number = Math.random): number | null {
+  const sched = isOverloadOrRateLimit(e) ? retrySchedules.long : retrySchedules.short;
+  if (attempt >= sched.length) return null;
+  const base = sched[attempt] * (0.9 + rand() * 0.2);
+  const ra = Number((e as any)?.headers?.get?.("retry-after") ?? (e as any)?.headers?.["retry-after"]);
+  return Number.isFinite(ra) && ra * 1000 > base ? ra * 1000 : base;
+}
 
 const NET_CODE = /^(ECONNRESET|ETIMEDOUT|ECONNREFUSED|ECONNABORTED|EPIPE|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_)/;
 /** سلسلةُ الأسباب كلُّها (`cause` بعد `cause`) — انقطاعُ المقبس في منتصف البثّ يصل ملفوفاً مرّتين (`AnthropicError("terminated")` ⟵ `TypeError` ⟵ `SocketError`). */
@@ -166,7 +189,6 @@ export const REVISION_BLOCK_OPEN = "<<REVISION BLOCK — issued by the server>>"
 
 async function callWithRetry(role: AgentRole, body: Anthropic.MessageCreateParamsNonStreaming, ctx: RunCtx, onSend: (at: Date) => void = () => {},
   meta: { attempts: number; firstTokenAt: number | null; lastSendAt: number } = { attempts: 0, firstTokenAt: null, lastSendAt: 0 }): Promise<Anthropic.Message> {
-  const delays = retryDelays();
   for (let attempt = 0; ; attempt++) {
     ctx.checkpoint();
     try {
@@ -186,11 +208,10 @@ async function callWithRetry(role: AgentRole, body: Anthropic.MessageCreateParam
         if (e instanceof Anthropic.APIError) throw new AgentFatal("api_error", undefined, `${(e as any).status ?? ""} ${(e as Error).message}`.slice(0, 2000));
         throw e;
       }
-      if (attempt >= delays.length) throw new TransientExhausted(e);
+      const wait = retryDelayMs(attempt, e);
+      if (wait === null) throw new TransientExhausted(e);
       ctx.onRetry(role, attempt + 1, e);
-      const ra = Number((e as any)?.headers?.get?.("retry-after") ?? (e as any)?.headers?.["retry-after"]);
-      const base = delays[attempt] * (0.9 + Math.random() * 0.2);
-      await ctx.sleep(Number.isFinite(ra) && ra * 1000 > base ? ra * 1000 : base);
+      await ctx.sleep(wait);
     }
   }
 }
@@ -218,7 +239,7 @@ function scanServerBlocks(role: AgentRole, msg: Anthropic.Message, ctx: RunCtx, 
 
 /** **محادثةٌ واحدة حتى أداة إنهاء** — `outcome` ما أرجعه معالجُ الإنهاء. */
 export async function runConversation(role: AgentRole, initialUser: string, ctx: RunCtx, onTerminal: TerminalHandler, finalBlocks: string[] = [],
-  opts: { mode?: WebMode; attachments?: Anthropic.ContentBlockParam[] } = {}): Promise<unknown> {
+  opts: { mode?: WebMode; attachments?: Anthropic.ContentBlockParam[]; cachedContext?: string } = {}): Promise<unknown> {
   //  §4.he (C1) — الأدواتُ والميزانيةُ بوضع المحادثة، **ثابتان طوالَها** (التخزينُ المؤقّت). المدقّقُ لخارج المكتبة دائماً.
   const mode: WebMode = role === "auditor" ? "out_of_library" : opts.mode ?? "out_of_library";
   const budget = webBudgetFor(role, mode);
@@ -227,8 +248,11 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
   //  §4.im — **مرفقاتُ المعاينة** (صورٌ وPDF) بعد السياق وقبل «كتلة التعديل»: تبقى كتلةُ التعديل آخرَ كتلة نصّ، والمرفقاتُ في الرسالة الأولى وحدها
   //  فتُخزَّن مع بادئتها وتُقرأ من المخزّن في كلّ دور.
   //  (المراجعة) **المرفقاتُ أوّلاً وبنقطة تخزين على آخرها**: نصُّ المراجع يتغيّر كلَّ جولة، فلو سبقها لأُعيدت كتابتُها في المخزّن بكلفتها في كلّ جولة.
-  const att = (opts.attachments ?? []).map((b, i, all) => (i === all.length - 1 ? { ...b, cache_control: { type: "ephemeral" as const } } : b)) as Anthropic.ContentBlockParam[];
-  let messages: Anthropic.MessageParam[] = [{ role: "user", content: [...att, { type: "text", text: initialUser },
+  //  (الكلفة) **المراجعُ والمدقّقُ**: سياقُ المعاينة كتلةٌ ثابتة بنقطة تخزين ساعةً بعد المرفقات وقبل نصّ الجولة — فجولتُهما التالية تقرؤه من المخزّن
+  //  (كان نصُّ الجولة يسبقه فيُكتب كلَّ جولة). ونقطتُه تشمل المرفقات قبلها، فلا نقطةَ على آخرها (خمسُ دقائق قبل ساعةٍ ممنوع).
+  const ctxBlock = opts.cachedContext !== undefined ? [{ type: "text" as const, text: opts.cachedContext, cache_control: { type: "ephemeral" as const, ttl: "1h" as const } }] : [];
+  const att = (opts.attachments ?? []).map((b, i, all) => (i === all.length - 1 && !ctxBlock.length ? { ...b, cache_control: { type: "ephemeral" as const } } : b)) as Anthropic.ContentBlockParam[];
+  let messages: Anthropic.MessageParam[] = [{ role: "user", content: [...att, ...ctxBlock, { type: "text", text: initialUser },
     ...finalBlocks.map((t) => ({ type: "text" as const, text: t }))] }];
   let pauses = 0, trunc = 0, nudges = 0, refusals = 0;
   for (let turn = 0; ; turn++) {
