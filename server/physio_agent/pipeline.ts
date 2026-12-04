@@ -27,7 +27,7 @@ import { examCautionInputsMissing } from "@shared/physio_exam_v2";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
 import { hasActivePlan, type JobRecord } from "./store";
 import { createPlanFromAgentTx, opusStaleness, replaceAwaitingPlanFromAgentTx } from "./plans";
-import { amendCandidate, amendGate, buildRevisionInput, createAmendProposalTx, snapshotFromGatedTx, type RevisionInput } from "./versions";
+import { amendCandidate, amendGate, buildRevisionInput, createAmendProposalTx, examConstraintsUnion, snapshotFromGatedTx, type RevisionInput } from "./versions";
 import { diffSnapshots } from "@shared/physio_plan_versions";
 import { redactDeep } from "@shared/physio_agent_privacy";
 import { examConfirmDetail, isOpusAwaiting } from "@shared/physio_agent";
@@ -107,9 +107,11 @@ export async function assertRunnable(job: JobRecord, ex: any = db): Promise<stri
 }
 
 /** (الكلفة) هل تُعيد ملاحظاتُ المراجع الكاتبَ؟ الحرجةُ وحدها — وملاحظةٌ عن قيدٍ صريح في المعاينة (لا يرفعها إقرارُ المعتمِد، `isConstraintIssue`).
+ *  **وفي «أعِده إلى Bionic AI» والتعديل (`revision`) كلُّ كبيرة**: المراجعُ يضع جزءَ ملاحظة المعتمِد الذي لم يُنفَّذ والتغييرَ غيرَ المطلوب «كبيرةً»
+ *  (prompts.ts)، ولو ذهبت إلى المعتمِد «لم تُحلّ» لحُفظت خطّةٌ تتجاهل ملاحظتَه — وهو ما طلب الإعادةَ لأجله.
  *  والباقي يذهب إلى المعتمِد «لم تُحلّ» كما بعد الجولة الأخيرة. */
-export function reviewNeedsRewrite(issues: Issue[], examHasConstraints: boolean): boolean {
-  return issues.some((i) => i.severity === "critical" || (examHasConstraints && isConstraintIssue(i)));
+export function reviewNeedsRewrite(issues: Issue[], examHasConstraints: boolean, revision = false): boolean {
+  return issues.some((i) => i.severity === "critical" || (revision && i.severity === "major") || (examHasConstraints && isConstraintIssue(i)));
 }
 
 interface State {
@@ -422,7 +424,9 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
           return { kind: "done", outcome: { kind: "done" } };
         }
         //  (الكلفة) **الحرجةُ وحدها تُعيد الكاتب** (وما لا يرفعه إقرار: ملاحظةُ قيدٍ صريح في المعاينة) — والكبيرةُ والصغيرةُ للمعتمِد «لم تُحلّ».
-        if (review.verdict === "revise" && round < 1 + MAX_WRITER_ROUNDS && reviewNeedsRewrite(review.issues, examConstraintsOfRow(ctxA.exam, job.qa).length > 0)) {
+        if (review.verdict === "revise" && round < 1 + MAX_WRITER_ROUNDS && reviewNeedsRewrite(review.issues,
+          //  قيودُ المعاينة من المصدر الذي يحجب به الاعتمادُ (`examConstraintsUnion` — الحيّةُ وأحدثُ معاينةٍ بأيّ استمارة).
+          (await examConstraintsUnion(db, job.patientId, ctxA.exam, job.qa)).length > 0, !!rev)) {
           return { kind: "continue", isError: false, content: JSON.stringify({ status: "revise", round, blockingGateIssues: [], reviewerIssues: review.issues, auditorIssues: [], gateLog: g.log }) };
         }
         st.unresolved.reviewer = review.verdict === "revise" ? review.issues : [];

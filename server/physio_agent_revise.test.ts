@@ -970,6 +970,25 @@ async function main() {
       await q(`UPDATE physio_protocol_devices SET centre_use = 'adjunct' WHERE protocol_id = $1 AND device_id = $2`, [P, devId.tecar]);
     }
 
+    //  (الكلفة) RV.1 — **في «أعِده إلى Bionic AI» الكبيرةُ تُعيد الكاتب**: ملاحظةُ المعتمِد لم تُنفَّذ (المراجعُ يضعها «كبيرة») ⟵ جولةُ كاتبٍ ثانية،
+    //  لا خطّةٌ تتجاهل الملاحظةَ تُحفظ و«لم تُحلّ» للمعتمِد.
+    {
+      const pM = await patient("مراد سالم");
+      await sign(pM);
+      const { plan: planM0 } = await writePlan(pM);
+      const planM = Number(planM0.id);
+      await call("POST", `/api/physio/plans/${planM}/opus-return`, S.sup, { note: "اجعلها ثلاثاً في الأسبوع" });
+      resetModel();
+      queues.writer.push(msg([tu("submit_plan", lib())]), msg([tu("submit_plan", lib({ dose: { total_sessions: 12, sessions_per_week: 3, session_minutes: 50, why_en: null } }))]));
+      queues.reviewer.push(msg([tu("submit_review", { verdict: "revise", summary_ar: "لم تُنفَّذ الملاحظة",
+        issues: [{ id: "n1", severity: "major", area: "dose", problem_en: "approver note unmet", problem_ar: "ملاحظةُ المعتمِد لم تُنفَّذ", fix_en: "3/week" }], checked: ["note"] })]), pass());
+      await runAgentOnce({ skipReconcile: true });
+      const jM = await lastJob(pM);
+      same("RV.1 **«أعِده» والمراجعُ يقول «الملاحظةُ لم تُنفَّذ» (كبيرة) ⟵ جولةُ كاتبٍ ثانية ومراجعٌ ثانٍ**، والخطّةُ بالملاحظة، ولا «لم تُحلّ»",
+        [jM.kind, jM.status, calls.filter((c) => c.role === "writer").length, calls.filter((c) => c.role === "reviewer").length, (await planRow(planM)).sessions_per_week,
+          (jM.result?.unresolved?.reviewer ?? []).length], ["revise", "succeeded", 2, 2, 3, 0]);
+    }
+
     //  §4.hg — **على النقاط الحقيقية: خطّةٌ مخزَّنة بأرقامٍ هنديّة والواجهةُ تعيدها لاتينية** (ردُّ الخادم يحوّلها): التعديلُ الذي لم يمسّ شيئاً ⟵ `no_change`
     //  بلا فرق، والإنكليزيُّ يبقى، ومراحلُ البروتوكول بأرقامها لا تمنع، وسطرٌ لم يُمسّ صار غيرَ متوفّرٍ تنبيهٌ والحفظُ يمرّ.
     {

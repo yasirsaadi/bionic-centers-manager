@@ -332,6 +332,10 @@ export default function PhysioAiCost() {
                               {" "}({[(x.queueMs ?? 0) >= 1000 ? `الطابور ${durationText(x.queueMs!)}` : null,
                                 (x.waitingMs ?? 0) >= 1000 ? `انتظار الأجوبة ${durationText(x.waitingMs!)}` : null].filter(Boolean).join(" · ")})</span>
                           ) : null}
+                          {/* ما انتظره الطبيبُ فعلاً (من الطلب إلى النهاية) — يشمل العودةَ إلى الطابور بعد الجواب، فلا يختفي في الأجزاء. */}
+                          {x.durationMs != null && (
+                            <span className="text-[11px] text-slate-500" data-testid={`ai-cost-duration-total-${x.jobId}`}>{" "}· الإجمالي منذ الطلب {durationText(x.durationMs)}</span>
+                          )}
                         </span>
                       ) : x.durationMs != null && <span data-testid={`ai-cost-duration-${x.jobId}`}>المدّة من الطلب <b>{durationText(x.durationMs)}</b></span>}
                       {x.errorCode && x.errorCode !== x.outcome && <span className="text-red-800">{JOB_ERROR_TEXTS[x.errorCode] ?? x.errorCode}</span>}

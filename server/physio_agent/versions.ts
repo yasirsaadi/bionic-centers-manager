@@ -29,6 +29,7 @@ import {
 import { AgentJobError, cancelActiveJobsTx, enqueueReviseTx, jobOf, lockPatientAgent, notifyApproversTx, type Actor, type JobRecord } from "./store";
 import { AgentStop } from "./model";
 import { constraintCards, examConstraintsOfRow, planJobQa } from "./constraints";
+import type { QaRound } from "@shared/physio_agent";
 import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, isConstraintIssue } from "@shared/physio_constraint_gate";
 import { DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "@shared/physio_protocols";
 
@@ -323,7 +324,11 @@ export async function buildEditGateContext(ex: any, plan: Record<string, any>, b
 }
 /** §4.hx — **قيودُ الخطّة**: معاينةُ الإصدار الثاني أو الثالث للبوّابة واتّحادُها بأحدث معاينة علاجٍ طبيعيّ بأيّ استمارة (قد تكون الأولى بنصٍّ يمنع الانحناء). */
 async function planConstraints(ex: any, patientId: number, live: ExamRow | null, plan: Record<string, any>) {
-  const qa = await planJobQa(ex, plan);
+  return examConstraintsUnion(ex, patientId, live, await planJobQa(ex, plan));
+}
+/** §4.hx — اتّحادُ قيود المعاينة الحيّة (بأجوبتها) وأحدثِ معاينة علاجٍ طبيعيّ بأيّ استمارة — **مصدرٌ واحد** للاعتماد (`planConstraints`)
+ *  ولقرار إعادة الكاتب في الوظيفة (`reviewNeedsRewrite`): ما يحجب الاعتمادَ هو ما يُعيد الكاتب. */
+export async function examConstraintsUnion(ex: any, patientId: number, live: (ExamRow & { plan?: string | null }) | null, qa: readonly QaRound[]) {
   const out = examConstraintsOfRow(live, qa);
   const newestAny = await newestPhysioExamId(ex, patientId);
   if (newestAny && newestAny !== live?.id) {

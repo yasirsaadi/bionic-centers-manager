@@ -250,7 +250,10 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
   //  (المراجعة) **المرفقاتُ أوّلاً وبنقطة تخزين على آخرها**: نصُّ المراجع يتغيّر كلَّ جولة، فلو سبقها لأُعيدت كتابتُها في المخزّن بكلفتها في كلّ جولة.
   //  (الكلفة) **المراجعُ والمدقّقُ**: سياقُ المعاينة كتلةٌ ثابتة بنقطة تخزين ساعةً بعد المرفقات وقبل نصّ الجولة — فجولتُهما التالية تقرؤه من المخزّن
   //  (كان نصُّ الجولة يسبقه فيُكتب كلَّ جولة). ونقطتُه تشمل المرفقات قبلها، فلا نقطةَ على آخرها (خمسُ دقائق قبل ساعةٍ ممنوع).
-  const ctxBlock = opts.cachedContext !== undefined ? [{ type: "text" as const, text: opts.cachedContext, cache_control: { type: "ephemeral" as const, ttl: "1h" as const } }] : [];
+  //  والمدقّقُ يُشغَّل مرّةً في الغالب وبادئتُه (نظامُه وأدواتُه) لا يشاركها المراجع ⟵ **خمسُ دقائق** (كتابتُها ١٫٢٥ لا ٢): الساعةُ للمراجع وحده.
+  //  (خمسُ دقائق بعد نظامٍ بساعة مسموح: الأطولُ قبل الأقصر.)
+  const ctxCache = role === "auditor" ? { type: "ephemeral" as const } : { type: "ephemeral" as const, ttl: "1h" as const };
+  const ctxBlock = opts.cachedContext !== undefined ? [{ type: "text" as const, text: opts.cachedContext, cache_control: ctxCache }] : [];
   const att = (opts.attachments ?? []).map((b, i, all) => (i === all.length - 1 && !ctxBlock.length ? { ...b, cache_control: { type: "ephemeral" as const } } : b)) as Anthropic.ContentBlockParam[];
   let messages: Anthropic.MessageParam[] = [{ role: "user", content: [...att, ...ctxBlock, { type: "text", text: initialUser },
     ...finalBlocks.map((t) => ({ type: "text" as const, text: t }))] }];

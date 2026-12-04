@@ -37,6 +37,7 @@ import { isPromptTooLong, isTransient, retryDelayMs, setRetryDelaysForTests } fr
 import { TOOLS } from "./physio_agent/tools";
 import { claimOne, recoverStale, releaseAllForTests, runAgentOnce, runClaimed, setAgentTimingForTests, workerStartedForTest } from "./physio_agent/worker";
 import { reviewNeedsRewrite, setPipelineHookForTests } from "./physio_agent/pipeline";
+import { examConstraintsUnion } from "./physio_agent/versions";
 import { reconcilerScan } from "./physio_agent/reconcile";
 import { libraryIndex } from "./physio_agent/context";
 import { AgentStop } from "./physio_agent/model";
@@ -312,6 +313,8 @@ async function main() {
       [reviewNeedsRewrite([iss("critical")], false), reviewNeedsRewrite([iss("major"), iss("minor")], false), reviewNeedsRewrite([], false),
         reviewNeedsRewrite([iss("major", "contraindication")], true), reviewNeedsRewrite([iss("major", "contraindication")], false), reviewNeedsRewrite([iss("minor", "contraindication")], true)],
       [true, false, false, true, false, false]);
+    same("RV.0b **في «أعِده» والتعديل (`revision`) كلُّ كبيرةٍ تُعيد الكاتب** (ملاحظةُ المعتمِد التي لم تُنفَّذ «كبيرة») — والصغيرةُ لا",
+      [reviewNeedsRewrite([iss("major")], false, true), reviewNeedsRewrite([iss("minor")], false, true), reviewNeedsRewrite([iss("major")], false, false)], [true, false, false]);
   }
   same("P.dup **مفتاحُ بطاقةٍ مقترحة مكرّر يُردّ للكاتب** (وإلّا تعذّر الاعتمادُ على رمز البطاقة الفريد)", (() => {
     const r = parseSubmittedPlan(oolPlan({ proposed_cards: [card(), card({ name_en: "Other" })] })); return [r.ok, r.ok ? [] : r.errors.some((e) => /duplicated/.test(e))]; })(), [false, true]);
@@ -1487,8 +1490,13 @@ async function main() {
         rcC[0]?.[cacheIdx(rcC[0])]?.text === rcC[1]?.[cacheIdx(rcC[1])]?.text, rcC.map((bs) => /round (\d)/.exec(String(bs[roundIdx(bs)]?.text))?.[1]),
         rcC.map((bs) => bs.filter((b: any) => b.cache_control).length)],
       ["succeeded", 2, 2, [0, 0], [1, 1], [true, true], true, ["1", "2"], [1, 1]]);
+    //  (الكلفة) قرارُ إعادة الكاتب يقرأ القيودَ من مصدر الاعتماد نفسِه: الحيّةُ **وأحدثُ معاينةٍ موقّعة بأيّ استمارة** (`examConstraintsUnion`).
+    const p19u = await patient("قيد في معاينة أخرى");
+    await sign(p19u, { notes: "تجنب رفع الأحمال والانحناء والالتواء حتى المراجعة" }, S.spec, false);
+    same("RV.0c **قيدٌ في أحدث معاينةٍ موقّعة يُعدّ ولو لم تكن المعاينةُ الحيّة للوظيفة** (كما في الاعتماد)",
+      [(await examConstraintsUnion(db, p19u, null, [])).length > 0], [true]);
     //  خارجَ مرشّحي المصالِح الدوريّ في ما بعده (N.6 يمسح بحدٍّ واحد).
-    for (const pid of [p19m, p19c]) {
+    for (const pid of [p19m, p19c, p19u]) {
       await softDeletePatient({ patientId: pid, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
     }
     const p20 = await patient("فارغة");
@@ -1580,6 +1588,12 @@ async function main() {
     same("E.13r **وبعد الجواب يُعاد الكاتبُ بالأجوبة** (لا تُحفظ الخطّةُ القديمة)، ثمّ المراجعُ والمدقّق",
       [(await jobsOf(p23q))[0].status, writerCalls().length, JSON.parse((writerCalls()[0]?.body.messages[0] as any)?.content?.[0]?.text ?? "{}").qa?.[0]?.answers?.[0]?.answer,
         calls.filter((c) => c.role === "auditor").length], ["succeeded", 2, "يمشي يومياً", 1]);
+    {
+      //  (الكلفة) المدقّقُ يُشغَّل مرّةً وبادئتُه لا يشاركها المراجع ⟵ سياقُه بخمس دقائق (بلا `ttl`)؛ والمراجعُ بساعة.
+      const ctxOf = (role: string) => ((calls.find((c) => c.role === role)?.body.messages[0] as any)?.content ?? []).find((b: any) => String(b.text ?? "").startsWith("CONTEXT (JSON)"));
+      same("E.13r3 **سياقُ المدقّق بنقطة تخزين خمس دقائق (بلا ساعة)، والمراجعُ بساعة**", [ctxOf("auditor")?.cache_control, ctxOf("reviewer")?.cache_control],
+        [{ type: "ephemeral" }, { type: "ephemeral", ttl: "1h" }]);
+    }
 
     console.log("\n── ر. مراجعةُ المرحلة: العاملُ والحفظُ واللوح ──");
     //  بوّابةٌ تغلق عند الحفظ (البروتوكولُ أُرشف بعد المراجعة) ⟵ الوظيفةُ تفشل في معاملة الحفظ، **والتنبيهُ يصل**، والسببُ على اللوح بالعربية.
