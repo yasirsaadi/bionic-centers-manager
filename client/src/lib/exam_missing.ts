@@ -72,13 +72,13 @@ export function openFolds(el: HTMLElement) {
 const nextFrame = () => new Promise<void>((r) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => r()) : setTimeout(r, 16)));
 
 /** ينزل إلى العنصر ويضع المؤشّر فيه — بعد أن يُرسم ما فُتح فوقه. */
-export async function revealElement(el: HTMLElement) {
+export async function revealElement(el: HTMLElement, focus = true) {
   openFolds(el);
   await nextFrame();
   await nextFrame();
   el.scrollIntoView({ block: "center", behavior: "smooth" });
   //  **لا مؤشّرَ في مربّع العلامة الحمراء** — ضغطُه يسجّل «نعم»؛ والنزولُ إليها يكفي (و«لا شيء ممّا فوق» معلَّمٌ أسفلها).
-  el.querySelector<HTMLElement>('input:not([type="checkbox"]), select, textarea, button')?.focus({ preventScroll: true });
+  if (focus) el.querySelector<HTMLElement>('input:not([type="checkbox"]), select, textarea, button')?.focus({ preventScroll: true });
 }
 
 /**
@@ -95,7 +95,8 @@ export async function focusExamField(key: string, root: HTMLElement | null = exa
   const el = find(fieldTestId(key, prefix));
   if (el) { await revealElement(el); return "field"; }
   const g = find(fieldTestId("core.group", prefix));
-  if (g) { await revealElement(g); return "group"; }
+  //  بلا مؤشّرٍ على أوّل مجموعة (Enter كان يختارها بلا قصد) — النزولُ ورسالةُ «اختر مجموعة التشخيص أوّلاً» يكفيان.
+  if (g) { await revealElement(g, false); return "group"; }
   return "none";
 }
 
