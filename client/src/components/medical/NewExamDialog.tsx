@@ -51,7 +51,7 @@ import {
   emptyInitialAssessment, parseInitialAssessment, readStoredAssessment, type Lang, type PhysioInitialAssessment,
 } from "@shared/physio_initial_assessment";
 import {
-  agentGateFor, anyAssessmentGapsText, examV2AgeConflict, examV2MissingLabel, isExamV2, parseExamV2, pickV1, redFlagsOf, upgradeV1ToV3, V1_CARRIED_CORE_KEYS, withCurrentSheetRev,
+  agentGateFor, anyAssessmentGapsText, examUnknownSet, examV2AgeConflict, examV2Missing, examV2MissingLabel, isExamV2, parseExamV2, pickV1, redFlagsOf, upgradeV1ToV3, V1_CARRIED_CORE_KEYS, withCurrentSheetRev,
   type AgentGate, type PhysioExamV2, type RedFlagReviewSummary,
 } from "@shared/physio_exam_v2";
 import { ExamV2Form } from "@/components/physio/ExamV2Form";
@@ -62,7 +62,7 @@ import { RedFlagReviewBox } from "@/components/physio/RedFlagReviewBox";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { formatTimeIraq } from "@/lib/utils";
 import { DraftAiCard, askedFieldsOf } from "@/components/physio/DraftAiCard";
-import { examRoot, focusExamField, keepMarksAfterEdit, revealFirstMissing, unionMarks } from "@/lib/exam_missing";
+import { examRoot, focusExamField, keepMarksAfterEdit, revealFirstMissing, unionMarks, valueAtKey } from "@/lib/exam_missing";
 import {
   OPEN_DRAFTS_KEY, draftFetch, draftJobStatusLabel, draftKey, signOutcomeLine, signedAgentToast, type DraftState, type DraftView,
 } from "@/lib/exam_draft";
@@ -201,7 +201,7 @@ export function NewExamDialog({
   deviceLabel?: string | null;
 }) {
   const isEdit = !!exam;
-  const { toast } = useToast();
+  const { toast, dismiss: dismissToasts } = useToast();
   const queryClient = useQueryClient();
   const { specialties } = useDoctorGrant();
 
@@ -802,12 +802,13 @@ export function NewExamDialog({
     refreshDraft();
   };
   /** الإلزاميُّ الناقص قبل Bionic AI — بقاعدة الخادم نفسِها (`parseExamV2`): يُعلَّم ويُنزَل إليه ولا يُرسَل طلبٌ يُردّ. */
+  //  **بقاعدة بوّابة الخادم حرفاً** (`examV2Missing` على الاستمارة — `agentGateFor`)، لا أشدَّ منها: قيمةٌ غيرُ صالحة يحكم فيها الخادمُ والتوقيع.
   const aiPrecheck = (): boolean => {
     if (!isExamV2(assessment)) return true;
-    const r = parseExamV2(assessment, { today, diagnosis: form.diagnosis });
-    if (r.ok && !r.missing.length) return true;
-    markMissing(r.missing);
-    toast({ title: "أكمل قبل Bionic AI", description: r.ok ? missingToast(r.missing, r.value.core?.group) : r.error, variant: "destructive" });
+    const missing = examV2Missing(assessment, form.diagnosis);
+    if (!missing.length) return true;
+    markMissing(missing);
+    toast({ title: "أكمل قبل Bionic AI", description: missingToast(missing, (assessment as PhysioExamV2).core?.group), variant: "destructive" });
     return false;
   };
   const startAi = async () => {
@@ -855,20 +856,31 @@ export function NewExamDialog({
     });
   };
   /** **يعلّم الناقصَ بالأحمر وينزل إلى أوّله** — مع ما بقي معلَّماً قبله (لا يمحوه). */
-  const markMissing = (keys: readonly string[]) => {
+  //  `focus` — الخانةُ التي ضُغط اسمُها تحديداً (لا أوّلُ أحمر في الشاشة)؛ وبلاها أوّلُ أحمر ظاهر، وإن لم يُرسم شيءٌ منها بعد (خانةُ وحدةٍ قبل اختيار المجموعة)
+  //  فالقفزُ إلى أوّلها يقول «اختر مجموعة التشخيص أوّلاً» ولا يرجع صامتاً.
+  const markMissing = (keys: readonly string[], focus?: string) => {
     if (!keys.length) return;
     setAssessMissing((m) => unionMarks(m, keys));
-    scrollToFirstMissing();
+    setTimeout(() => {
+      if (focus) { jumpToField(focus); return; }
+      void revealFirstMissing(examRoot()).then((ok) => { if (!ok) jumpToField(keys[0]); });
+    }, 50);
   };
   const draftState = draftOn ? draftQ.data : undefined;
   const askedKeys = askedFieldsOf(draftState);
   //  طلبُ المالك ٢٠٢٦-١٢-٠٤ — **توقّف Bionic AI يطلب خاناتٍ** (`exam_confirmation_needed`): تُعلَّم بالأحمر حين تُفتح الاستمارة (والزرُّ في بطاقته ينزل إليها).
   const failedFieldsSig = draftState?.job?.status === "failed" ? `${draftState.job.id}:${(draftState.job.errorFields ?? []).join(",")}` : "";
+  //  ما زال فارغاً ولم يُعلَّم «غير معروف» وحده — ما مُلئ بعد توقّفه لا يُعاد أحمر.
+  const stillOpenFields = (keys: readonly string[]) => {
+    const unk = examUnknownSet(assessment);
+    return keys.filter((k) => !unk.has(k) && (k === "core.group" ? !(assessment as PhysioExamV2)?.core?.group : (() => { const v = valueAtKey(assessment, k); return v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0); })()));
+  };
   useEffect(() => {
-    const f = draftState?.job?.status === "failed" ? draftState.job.errorFields ?? [] : [];
+    if (!open) return;
+    const f = draftState?.job?.status === "failed" ? stillOpenFields(draftState.job.errorFields ?? []) : [];
     if (f.length) setAssessMissing((m) => unionMarks(m, f));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [failedFieldsSig]);
+  }, [failedFieldsSig, open]);
 
   // ══ §4.hf — **زرُّ Bionic AI في آخر الاستمارة وقسمُه تحته** ═══════════════════════════════════════════════════════════
   //  الاستمارةُ الأولى كما كانت، وفي آخرها «استعن بـ Bionic AI لكتابة الخطة العلاجية»: مَن يحقّ له يفتح القسمَ (فتصير المسوّدةُ الثالثة وتحمل الأولى كاملةً)،
@@ -884,6 +896,8 @@ export function NewExamDialog({
   //  §4.hf (التكملة) — «وقّع بلا Bionic AI» من نافذة الناقص: يُغلق القسمَ ثمّ يوقّع بالأولى حين تصل الحالةُ الجديدة.
   const [aiIncompleteAsk, setAiIncompleteAsk] = useState<{ count: number; error: string | null } | null>(null);
   const signAfterCloseRef = useRef(false);
+  //  «أكمل الخانات» وحده ينزل إلى أوّل ناقص بعد إغلاق النافذة (لا «أغلق القسم ووقّع» — يفتح لوحةَ المفاتيح والحفظُ جارٍ).
+  const fillAfterCloseRef = useRef(false);
   const [aiLapseAsk, setAiLapseAsk] = useState(false);
   const aiLapseOkRef = useRef(false);
   const openAiSection = () => {
@@ -1187,7 +1201,8 @@ export function NewExamDialog({
         //  §4.hf (التكملة) — **القسمُ مفتوحٌ ولم يعمل Bionic AI بعد**: إلزامُه لمن يستعين به وحده، فيُسأل الفاحصُ صراحةً — يكمل الخانات، أو يغلق القسمَ
         //  ويوقّع بالاستمارة الأولى بلا إلزام بضغطةٍ واحدة (كانت الأخصائيّةُ تُعاد إلى الخانات مرّةً بعد مرّة ولا ترى الطريقَ إلى التوقيع بلاه).
         //  والنافذةُ تقول الناقصَ بنفسها — فلا رسالةٌ فوقها تغطّي زرّيها على الهاتف.
-        if (aiCanClose) setAiIncompleteAsk({ count: r.ok ? r.missing.length : 1, error: r.ok ? null : r.error });
+        //  الرسالةُ لا تغطّي زرَّي النافذة (على الهاتف كانت تحجب «أكمل الخانات» فلا يبقى إلّا الأحمر).
+        if (aiCanClose) { dismissToasts(); setAiIncompleteAsk({ count: r.ok ? r.missing.length : 1, error: r.ok ? null : r.error }); }
         else toast({ title: "المعاينة إلزامية — أكمل الخانات المعلَّمة", description: r.ok ? missingToast(r.missing, r.value.core?.group) : r.error, variant: "destructive" });
         return;
       }
@@ -1246,7 +1261,7 @@ export function NewExamDialog({
       </AlertDialogContent>
     </AlertDialog>
     <AlertDialog open={aiIncompleteAsk !== null} onOpenChange={(o) => { if (!o) setAiIncompleteAsk(null); }}>
-      <AlertDialogContent dir="rtl" data-testid="dialog-exam-ai-incomplete" onCloseAutoFocus={(e) => { e.preventDefault(); scrollToFirstMissing(); }}>
+      <AlertDialogContent dir="rtl" data-testid="dialog-exam-ai-incomplete" onCloseAutoFocus={(e) => { e.preventDefault(); if (fillAfterCloseRef.current) { fillAfterCloseRef.current = false; scrollToFirstMissing(); } }}>
         <AlertDialogHeader>
           <AlertDialogTitle>قسمُ Bionic AI مفتوح — خاناتُه ناقصة</AlertDialogTitle>
           <AlertDialogDescription>
@@ -1257,7 +1272,7 @@ export function NewExamDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter className="gap-2">
-          <AlertDialogCancel data-testid="button-exam-ai-incomplete-fill">أكمل الخانات</AlertDialogCancel>
+          <AlertDialogCancel data-testid="button-exam-ai-incomplete-fill" onClick={() => { fillAfterCloseRef.current = true; }}>أكمل الخانات</AlertDialogCancel>
           <AlertDialogAction className="bg-red-600 hover:bg-red-700 text-white" data-testid="button-exam-ai-incomplete-sign"
             onClick={() => { setAiIncompleteAsk(null); signAfterCloseRef.current = true; closeAiSection(); }}>
             أغلق القسم ووقّع بلا Bionic AI
@@ -1499,7 +1514,7 @@ export function NewExamDialog({
                 notes={form.notes}
                 onNotes={(v) => setForm((p) => ({ ...p, notes: v }))}
                 assessment={assessment}
-                onAssessment={(v) => { setAssessMissing((m) => keepMarksAfterEdit(m, assessment, v, isExamV2(v) ? parseExamV2(v, { today, diagnosis: form.diagnosis }).missing : null)); setAssessment(v); }}
+                onAssessment={(v) => { setAssessMissing((m) => keepMarksAfterEdit(m, assessment, v, isExamV2(v) ? examV2Missing(v, form.diagnosis) : null, isExamV2(v) ? examUnknownSet(v) : undefined)); setAssessment(v); }}
                 lang={assessLang}
                 onLang={setAssessLang}
                 missing={sheetMissing}
@@ -1562,7 +1577,7 @@ export function NewExamDialog({
               </p>
             )}
             <div className="rounded-lg border border-slate-300 bg-slate-50 p-2 md:p-3 min-w-0">
-              <ExamV2Form value={assessment as PhysioExamV2} onChange={(v) => { setAssessMissing((m) => keepMarksAfterEdit(m, assessment, v, parseExamV2(v, { today, diagnosis: form.diagnosis }).missing)); setAssessment(v); }}
+              <ExamV2Form value={assessment as PhysioExamV2} onChange={(v) => { setAssessMissing((m) => keepMarksAfterEdit(m, assessment, v, examV2Missing(v, form.diagnosis), examUnknownSet(v))); setAssessment(v); }}
                 diagnosis={form.diagnosis}
                 onDiagnosis={(v) => { setForm((p) => ({ ...p, diagnosis: v })); setRx((r) => ({ ...r, diseaseType: v })); setSheetMissing((m) => m.filter((k) => k !== "diagnosis")); if (v.trim()) setAssessMissing((m) => m.filter((k) => k !== "diagnosis")); }}
                 missing={[...assessMissing, ...(sheetMissing.includes("diagnosis") ? ["diagnosis"] : [])]} today={today} prefilled={v2Prefilled} testIdPrefix="pt-v2"
@@ -1584,11 +1599,11 @@ export function NewExamDialog({
                 mayStart={Boolean(draftState?.canEdit || !draftState?.draft) && aiAllowed(aiAccess)}
                 onStart={() => void startAi()} onContinue={(a) => void continueAi(a)} onCancel={(id) => void cancelAi(id)} onJumpTo={jumpToField} onMarkMissing={markMissing}
                 answers={aiAnswerDrafts} onAnswersChange={setAiAnswerDrafts}
-                onToggleUnknown={(k) => setAssessment((cur) => {
+                onToggleUnknown={(k) => { setAssessMissing((m) => m.filter((x) => x !== k)); setAssessment((cur) => {
                   const a0 = cur as PhysioExamV2;
                   const list = Array.isArray(a0.unknownFields) ? a0.unknownFields : [];
                   return { ...a0, unknownFields: list.includes(k) ? list.filter((x) => x !== k) : [...list, k] } as PhysioInitialAssessment;
-                })} />
+                }); }} />
             </div>
             <p className="m-0 rounded-md bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs text-slate-800" data-testid="exam-sign-outcome">
               <b>«حفظ وتوقيع»:</b> {signOutcomeLine(draftState, redFlagsOf(assessment).length > 0)}

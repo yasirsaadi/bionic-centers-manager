@@ -23,11 +23,18 @@ const same = (x: unknown, y: unknown) => JSON.stringify(x ?? null) === JSON.stri
  * العلاماتُ بعد تعديلٍ في التقييم: الخانةُ التي **تغيّرت** قيمتُها تفقد أحمرَها إن امتلأت ولم تعد ناقصةً بالقاعدة (`stillMissing` — مفاتيحُ القاعدة بعد التعديل،
  * أو `null` حين لا قاعدةَ إلزام: الاستمارةُ الأولى). وما لم يتغيّر يبقى أحمر حتى يُملأ.
  */
-export function keepMarksAfterEdit(marks: readonly string[], before: unknown, after: unknown, stillMissing: readonly string[] | null): string[] {
+export function keepMarksAfterEdit(marks: readonly string[], before: unknown, after: unknown, stillMissing: readonly string[] | null,
+  unknown: ReadonlySet<string> = new Set()): string[] {
   if (!marks.length) return marks as string[];
   const still = stillMissing ? new Set(stillMissing) : null;
+  const groupChanged = !same(valueAtKey(before, "core.group"), valueAtKey(after, "core.group"));
   const out = marks.filter((k) => {
     if (k === "diagnosis") return true;
+    //  «غير معروف / لم يُقَس» جوابٌ تامّ — لا أحمرَ عليها.
+    if (unknown.has(k)) return false;
+    //  العلامةُ الحمراء التي لم تعد إلزامية (مجموعةٌ أخرى اختيرت) لا تبقى «بلا جواب»؛ وخاناتُ وحدة المجموعة القديمة تزول بتبديلها.
+    if (still && k.startsWith("redFlags.") && !still.has(k)) return false;
+    if (groupChanged && k.startsWith("module.") && !(still?.has(k))) return false;
     const b = valueAtKey(before, k), n = valueAtKey(after, k);
     if (same(b, n)) return true;
     if (isEmpty(n)) return true;
@@ -70,7 +77,8 @@ export async function revealElement(el: HTMLElement) {
   await nextFrame();
   await nextFrame();
   el.scrollIntoView({ block: "center", behavior: "smooth" });
-  el.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
+  //  **لا مؤشّرَ في مربّع العلامة الحمراء** — ضغطُه يسجّل «نعم»؛ والنزولُ إليها يكفي (و«لا شيء ممّا فوق» معلَّمٌ أسفلها).
+  el.querySelector<HTMLElement>('input:not([type="checkbox"]), select, textarea, button')?.focus({ preventScroll: true });
 }
 
 /**

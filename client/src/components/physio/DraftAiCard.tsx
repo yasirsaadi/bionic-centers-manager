@@ -3,7 +3,7 @@
 // والنصّيُّ هنا — ثمّ «أكمل»، ثمّ ملخّصُ ما يقترحه (للقراءة)، وسببُ التوقّف إن توقّف (ومنه نفادُ رصيد الحساب بنصٍّ صريح). والفاحصُ يخرج ويعود من ملفّ المريض
 // فيجد ما عمله — الوظيفةُ في الخادم على لقطةٍ من المسوّدة لا على الشاشة.
 // **بلا `refetchInterval`** (قرارُ المالك ٢٠٢٦-٠٩-٢٣): الخادمُ يرسل إشارةً بعد كلّ مرحلة (`signalJob`) فيُعاد جلبُ حال المسوّدة.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Sparkles, AlertTriangle, CheckCircle2, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -60,7 +60,7 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
   /** ينقل إلى الخانة في الاستمارة. */
   onJumpTo: (key: string) => void;
   /** طلبُ المالك ٢٠٢٦-١٢-٠٤ — يعلّم الخاناتِ بالأحمر وينزل إلى أوّلها. */
-  onMarkMissing?: (keys: string[]) => void;
+  onMarkMissing?: (keys: string[], focus?: string) => void;
   /** لكاتب المعاينة والمعتمِد والمسؤول وحدهم (الخادمُ يقول — `canEdit`). */
   mayStart: boolean;
   /** المراجعة — **الأجوبةُ المكتوبة تُحفظ مع المسوّدة** (`payload.aiAnswerDrafts`، خارجَ بصمة المحتوى): الخروجُ والعودةُ لا يضيّعانها.
@@ -100,6 +100,8 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
 
   /** أوّلُ جوابٍ مكتوبٍ فارغ: إطارُه أحمر والمؤشّرُ فيه. */
   const [textMarked, setTextMarked] = useState(false);
+  //  جولةٌ جديدة تبدأ بلا أحمر على أجوبتها.
+  useEffect(() => { setTextMarked(false); }, [job?.id, job?.questionRounds]);
   const focusFirstTextAnswer = () => {
     setTextMarked(true);
     const q = job?.questions.find((x) => !(x.examFields?.length) && !(text[x.id] ?? "").trim());
@@ -218,7 +220,7 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
                 <span>بقي:</span>
                 {typedMissing.map((k) => (
                   <button key={k} type="button" className="rounded border border-red-400 bg-red-50 px-1.5 py-0.5 text-red-800 hover:bg-red-100"
-                    onClick={() => (onMarkMissing ? onMarkMissing([k]) : onJumpTo(k))} data-testid={`draft-ai-left-${k.replace(".", "-")}`}>
+                    onClick={() => (onMarkMissing ? onMarkMissing([k], k) : onJumpTo(k))} data-testid={`draft-ai-left-${k.replace(".", "-")}`}>
                     {examFieldLabel(k, group)}
                   </button>
                 ))}

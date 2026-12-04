@@ -41,8 +41,17 @@ console.log("\n── ب. تعديلُ خانةٍ لا يمحو أحمرَ غي�
   same("ب.٤ تغيّرت ثمّ فُرّغت ⟵ تبقى حمراء", keepMarksAfterEdit(["core.pain"], { core: { pain: 3 } }, { core: { pain: null } }, null), ["core.pain"]);
   same("ب.٥ الاستمارةُ الأولى (بلا قاعدة إلزام): المملوءةُ تزول", keepMarksAfterEdit(["core.pain", "core.irritability"], before, after1, null), ["core.irritability"]);
   same("ب.٦ التشخيصُ ليس في التقييم — يبقى حتى يُكتب في خانته", keepMarksAfterEdit(["diagnosis"], before, after1, []), ["diagnosis"]);
-  same("ب.٧ بلا تغيير ⟵ المصفوفةُ نفسُها (لا إعادةَ رسم)", keepMarksAfterEdit(marks, before, before, []) === marks, true);
+  same("ب.٧ بلا تغيير ⟵ المصفوفةُ نفسُها (لا إعادةَ رسم)", keepMarksAfterEdit(marks, before, before, marks) === marks, true);
   same("ب.٨ المجموعُ بلا تكرار", unionMarks(["a", "b"], ["b", "c"]), ["a", "b", "c"]);
+  //  مراجعةٌ مستقلّة: علاماتٌ كانت تبقى على ما لم يعد ناقصاً.
+  same("ب.١٠ «غير معروف / لم يُقَس» جوابٌ تامّ ⟵ يزول أحمرُها ولو لم تتغيّر قيمتُها",
+    keepMarksAfterEdit(["core.diabetes", "core.pain"], before, before, ["core.pain"], new Set(["core.diabetes"])), ["core.pain"]);
+  same("ب.١١ العلامةُ الحمراء التي لم تعد إلزامية (مجموعةٌ أخرى) تزول", keepMarksAfterEdit(["redFlags.x", "redFlags.y"], before, before, ["redFlags.y"]), ["redFlags.y"]);
+  same("ب.١٢ تبديلُ المجموعة يُزيل خاناتِ وحدتها القديمة، وما زال إلزامياً يبقى",
+    keepMarksAfterEdit(["module.odi", "module.oxford", "core.pain"], { core: { group: "lumbar" } }, { core: { group: "knee" } }, ["module.oxford", "core.pain"]),
+    ["module.oxford", "core.pain"]);
+  same("ب.١٣ خانةُ الوحدة المسؤولُ عنها تبقى حمراء ما دامت المجموعةُ نفسُها (ليست إلزاميةً بالقاعدة)",
+    keepMarksAfterEdit(["module.odi"], { core: { group: "lumbar", pain: 1 } }, { core: { group: "lumbar", pain: 2 } }, []), ["module.odi"]);
   same("ب.٩ القيمةُ بالمسار", [valueAtKey(after1, "core.pain"), valueAtKey(after1, "module.x"), valueAtKey(null, "core.pain")], [5, undefined, undefined]);
 }
 

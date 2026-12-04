@@ -99,6 +99,9 @@ export function ExamV3Form({
 }: ExamFormProps) {
   const edit = Boolean(onChange);
   const miss = (k: string) => missing.includes(k);
+  //  المجموعةُ ناقصةٌ ما لم تُؤكَّد (`examGroupConfirmed` — مختارةٌ وحالتُها حين تلزم)، لا ما لم تُختر وحدها: «يحتاج تأكيد المجموعة» يُرى أحمر.
+  const groupMissing = miss("core.group") && !examGroupConfirmed(value);
+  const rfMissing = missing.some((k) => k.startsWith("redFlags."));
   const isAsked = (k: string) => edit && asked.includes(k);
   const tid = (s: string) => `${testIdPrefix}-${s}`;
   const ctx = examV2Ctx(value);
@@ -162,6 +165,7 @@ export function ExamV3Form({
     const src = <SourceMark a={value} k={key} tid={tid(`src-${id}`)} />;
     return (
       <FieldBox key={key} label={fieldLabel(f)} required={edit && (opts.required ?? fieldRequired(f, ctx))} missing={miss(key)} asked={isAsked(key)} testId={tid(id)} inline={opts.inline ?? true}
+        missingNote={isEmpty(v) ? "مطلوب — لم يُجَب بعد" : "قيمةٌ تحتاج مراجعة"}
         hint={opts.hint || value.fieldSources?.[key] ? <>{opts.hint}{opts.hint && value.fieldSources?.[key] ? " · " : ""}{src}</> : undefined}>
         <FieldInput f={f} value={v} onChange={edit ? (x) => setKey(key, x) : undefined} testId={tid(`${id}-in`)} />
       </FieldBox>
@@ -255,7 +259,7 @@ export function ExamV3Form({
               onChange={(e) => setFlag(q.key, e.target.checked ? "yes" : bulkUsed && requiredKeys.has(q.key) ? "no" : null)} data-testid={tid(`rf-${q.key}-yes`)} />
             <RedFlagQuestion flagKey={q.key} questionAr={q.questionAr} className="text-sm text-slate-800 flex-1" />
             {a === "no" && <span className="shrink-0 text-xs font-semibold text-emerald-700 inline-flex items-center gap-0.5" data-testid={tid(`rf-${q.key}-isno`)}><Check className="w-3.5 h-3.5" />لا</span>}
-            {miss(`redFlags.${q.key}`) && !a && <span className="shrink-0 text-xs font-semibold text-red-700" data-testid={tid(`rf-${q.key}-missing-note`)}>بلا جواب</span>}
+            {miss(`redFlags.${q.key}`) && !a && <span className="shrink-0 text-xs font-semibold text-red-700" data-testid={tid(`rf-${q.key}-missing-note`)}>بلا جواب — علّمها إن وُجدت، وإلّا «لا شيء ممّا فوق» أسفلها</span>}
           </label>
         ) : (
           <div className="flex items-start justify-between gap-2 border-b border-slate-100 py-1.5" data-testid={tid(`rf-${q.key}`)}>
@@ -315,8 +319,8 @@ export function ExamV3Form({
           </div>
         )}
 
-        <div className={cn("mt-3 flex flex-col gap-2 min-w-0 rounded-md", miss("core.group") && !value.core?.group ? "bg-red-50 ring-2 ring-red-500 p-1.5" : isAsked("core.group") && "bg-violet-50 ring-2 ring-violet-400 p-1.5")}
-          data-testid={tid("group-pick")} data-asked={isAsked("core.group") ? "1" : undefined} data-missing={miss("core.group") && !value.core?.group ? "1" : undefined}>
+        <div className={cn("mt-3 flex flex-col gap-2 min-w-0 rounded-md", groupMissing ? "bg-red-50 ring-2 ring-red-500 p-1.5" : isAsked("core.group") && "bg-violet-50 ring-2 ring-violet-400 p-1.5")}
+          data-testid={tid("group-pick")} data-asked={isAsked("core.group") ? "1" : undefined} data-missing={groupMissing ? "1" : undefined}>
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <span className="text-sm font-semibold text-slate-800">
               مجموعةُ التشخيص {edit && <span className="text-xs font-normal text-slate-500">— اختياري، يوفّر عليك سؤالاً من Bionic AI</span>}
@@ -430,7 +434,7 @@ export function ExamV3Form({
             )}
             <button type="button" onClick={bulkNo} disabled={unanswered === 0}
               className={cn("mt-2 mb-1 w-full rounded-lg border-2 px-3 py-2.5 text-[15px] font-bold transition-colors",
-                unanswered === 0 ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700")}
+                unanswered === 0 ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700", rfMissing && unanswered > 0 && "ring-4 ring-red-400")}
               data-testid={tid("rf-none")}>
               {unanswered === 0 ? "أُجيبت العلاماتُ كلُّها" : hits.length ? "الباقي ممّا فوق: لا" : "لا شيء ممّا فوق — راجعتُها كلَّها"}
             </button>

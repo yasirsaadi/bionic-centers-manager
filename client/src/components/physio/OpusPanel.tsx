@@ -156,7 +156,7 @@ export function OpusPanel({ examId, patientId, gate, summary, assessment }: {
         setFieldMissing(e.body.missing);
         //  طلبُ المالك ٢٠٢٦-١٢-٠٤ — ويُنزَل إلى أوّل خانةٍ حمراء (لا رسالةٌ وحدها).
         setTimeout(() => {
-          const el = document.querySelector<HTMLElement>('[data-testid^="opus-field-"][data-missing="1"]');
+          const el = document.querySelector<HTMLElement>('[data-testid^="opus-field-"][data-missing="1"], [data-testid^="opus-rf-"][data-missing="1"]');
           if (el) void revealElement(el);
         }, 50);
       }
@@ -519,7 +519,8 @@ function RedFlagFollowUps({ keys, vals, setVal, missing, qid }: { keys: string[]
         const k = `redFlags.${q.key}`; const a = vals[k];
         return (
           <div key={q.key}>
-            <label className={cn("flex items-start gap-2 py-1 cursor-pointer min-w-0", missing.includes(k) && "bg-red-100 rounded")} data-testid={`opus-rf-${q.key}`} data-answer={typeof a === "string" ? a : ""}>
+            <label className={cn("flex items-start gap-2 py-1 cursor-pointer min-w-0", missing.includes(k) && "bg-red-100 rounded ring-2 ring-red-500 px-1")} data-testid={`opus-rf-${q.key}`} data-answer={typeof a === "string" ? a : ""}
+              data-missing={missing.includes(k) && a !== "yes" && a !== "no" ? "1" : undefined}>
               <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-red-600" checked={a === "yes"} onChange={(e) => setVal(k, e.target.checked ? "yes" : null)}
                 data-testid={`opus-rf-${q.key}-yes`} />
               <RedFlagQuestion flagKey={q.key} questionAr={q.questionAr} className="text-xs text-slate-800 flex-1" />

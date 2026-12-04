@@ -32,12 +32,14 @@ export function Card({ title, sub, children, testId, tone }: { title: ReactNode;
   );
 }
 
-export function FieldBox({ label, required, missing, hint, children, testId, inline, asked }: {
+export function FieldBox({ label, required, missing, hint, children, testId, inline, asked, missingNote }: {
   label: ReactNode; required: boolean; missing: boolean; hint?: ReactNode; children: ReactNode; testId: string;
   /** السؤالُ وأزرارُه في سطرٍ واحد حين يتّسع (ورقةُ السلامة — §4.hd)، ويلتفّ تحته حين لا يتّسع. */
   inline?: boolean;
   /** §4.he — سأل عنها Bionic AI وتُجاب هنا في الاستمارة (إطارٌ بنفسجيّ، لا أحمر: ليست خطأً). */
   asked?: boolean;
+  /** نصُّ الأحمر تحت الخانة — «مطلوب — لم يُجَب بعد» للفارغة، وغيرُه لقيمةٍ تحتاج مراجعة (الافتراضُ محايد). */
+  missingNote?: string;
 }) {
   return (
     <div className={cn("min-w-0 rounded-md p-1.5", inline ? "flex flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 last:border-b-0" : "flex flex-col gap-1",
@@ -48,7 +50,7 @@ export function FieldBox({ label, required, missing, hint, children, testId, inl
       </label>
       {children}
       {hint && <span className={cn("text-xs text-teal-700", inline && "basis-full")}>{hint}</span>}
-      {missing && <span className={cn("text-xs font-semibold text-red-700", inline && "basis-full")} data-testid={`${testId}-missing-note`}>مطلوب — لم يُجَب بعد</span>}
+      {missing && <span className={cn("text-xs font-semibold text-red-700", inline && "basis-full")} data-testid={`${testId}-missing-note`}>{missingNote ?? "راجع هذه الخانة"}</span>}
     </div>
   );
 }
