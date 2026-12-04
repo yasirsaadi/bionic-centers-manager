@@ -4,7 +4,7 @@ import { adjunctMetadataIssues, deviceCountAr, deviceFrequencyAr, planSchedule }
 import { defaultOffTurn, offTurnAtFinish, sessionAdjuncts } from "@shared/physio_plans";
 import { readFileSync } from "fs";
 import { individualSchedule } from "@shared/physio_agent_gates";
-import { intensityOf, splitDose } from "@shared/physio_plan_view";
+import { buildExecSheet, intensityOf, splitDose, therapistBrief } from "@shared/physio_plan_view";
 
 let failures = 0;
 function same(name: string, got: unknown, want: unknown) {
@@ -48,7 +48,8 @@ same("ص.٨ `individualSchedule`: التباعدُ من البروتوكول د�
   [[5, 4, "schedule_from_protocol"], 10, [null, null, "schedule_from_protocol"]]);
 same("ص.٨ب العددُ مرّةً واحدة: التكرارُ بلا «ويبقى» حين يُطلب ذلك، وعمودُ العدد يقولها",
   [deviceFrequencyAr("shockwaves", s29, { after: false }).includes("ويبقى"), deviceCountAr("shockwaves", s29), deviceCountAr("shockwaves", k({ afterBlock: true }, 25)), deviceCountAr("tecar", s29)],
-  [false, "4 في الخطّة — ويبقى 6 لا تتّسع لها", "10 مرّات (4 في الخطّة + 6 بعدها)", "9 زيارات"]);
+  //  التيكارُ دورُه ٩ زيارات، ودورُه في الزيارة ١ يومُ الموجات فلا يُعطى ⟵ ما طُبِّق فعلاً ٨ (تقريرُ وكيل المتصفّح، الحالة ٥).
+  [false, "4 في الخطّة — ويبقى 6 لا تتّسع لها", "10 مرّات (4 في الخطّة + 6 بعدها)", "8 زيارات"]);
 same("ص.٩ دقائقُ مجهولة ⟵ تنبيهٌ لا مانع", planSchedule({ totalSessions: 6, sessionsPerWeek: 3, sessionMinutes: 50, devices: [d("exercise", "core", null)] }).issues.map((i) => [i.code, i.kind]),
   [["device_minutes_unknown", "warning"]]);
 
@@ -162,6 +163,37 @@ same("ن.٩ **عند الإنهاء: خارجَ النطاق «ليس دورَه
   [true, false, true, true, true, true, false, false, true]);
 same("ن.١٠ **وشاشةُ التنفيذ تتحقّق بالقاعدة نفسِها** (`offTurnAtFinish` بنطاق الجهاز) — لا نسخةَ محلّية تُغفل النطاق",
   [/offTurnAtFinish\(\{ heatOff: heatOff\.has\(deviceId\), outOfRange: outOfRange\.has\(deviceId\)/.test(execSrc), /if \(isScheduled\(d\)\) return !stateOf\(d\)\.due;/.test(execSrc)], [true, false]);
+
+//  تقريرُ وكيل المتصفّح (الحالة ٥، الكتفُ المتجمّد): القائمةُ المختصرة تقول الحراريَّ «كلّ جلسة» والقالبُ يحجبه يومَ الموجات — **ما طُبِّق فعلاً
+//  مصدرُ القوائم والأعداد**، والزياراتُ المحجوبة تُقال.
+const hw = planSchedule({ totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, devices: [d("exercise", "core", 30), d("tecar", "core", 15),
+  d("shockwaves", "core", 10, { everyDays: 7, times: 4, protocolEveryDays: 7, protocolTimes: 4 }), d("hot_pack", "adjunct", 10), d("megnatik", "adjunct", 10)] });
+const swAt = hw.periodic.find((x) => x.deviceCode === "shockwaves")!.inBlock;
+const appliedHw = (c: string) => hw.applied.find((x) => x.deviceCode === c)!.sessions;
+const tplHas = (c: string) => hw.templates.flatMap((t) => (t.items.some((i) => i.deviceCode === c) ? t.sessions : [])).sort((a, b) => a - b);
+same("ي.١ الموجاتُ في 1، 4، 7، 10 — والتيكارُ الأساسيّ يُطبَّق في الثماني الباقية وحدها، ومحجوبٌ في أيّامها",
+  [swAt, appliedHw("tecar"), hw.offOnShockwave.find((x) => x.deviceCode === "tecar")?.sessions], [[1, 4, 7, 10], [2, 3, 5, 6, 8, 9, 11, 12], [1, 4, 7, 10]]);
+same("ي.٢ **القائمةُ والقالبُ من مصدرٍ واحد**: زياراتُ كلّ جهازٍ في القوالب هي ما طُبِّق، والتناوبُ بما طُبِّق (الكمادةُ دورُها يومَ الموجات لا يُحسب)",
+  [["exercise", "tecar", "hot_pack", "megnatik", "shockwaves"].every((c) => JSON.stringify(tplHas(c)) === JSON.stringify(appliedHw(c))),
+    hw.rotation.find((r) => r.deviceCode === "hot_pack")!.sessions, hw.offOnShockwave.find((x) => x.deviceCode === "hot_pack")?.sessions,
+    hw.offOnShockwave.some((x) => x.deviceCode === "megnatik")],
+  [true, [3, 5, 9, 11], [1, 7], false]);
+same("ي.٣ النصُّ المختصر «كلّ جلسة عدا أيام الموجات (الجلسات …)» والعددُ ٨ لا ١٢، والمساعدُ «ودورُه يومَ الموجات لا يُعطى»، والمغناطيسُ بلا ذكرٍ للموجات",
+  [deviceFrequencyAr("tecar", hw), deviceCountAr("tecar", hw), deviceCountAr("exercise", hw), deviceFrequencyAr("hot_pack", hw).includes("ودورُه يومَ الموجات لا يُعطى (الجلسات 1، 7)"),
+    deviceCountAr("hot_pack", hw), deviceFrequencyAr("megnatik", hw).includes("الموجات")],
+  ["كلّ جلسة عدا أيام الموجات (الجلسات 1، 4، 7، 10)", "8 زيارات", "12 زيارة", true, "4 زيارات", false]);
+{
+  //  الورقةُ وملخّصُ المعالج يقرآن النصَّ نفسَه.
+  const snap: any = { totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, phases: [], texts: {},
+    devices: [d("tecar", "core", 15), d("shockwaves", "core", 10, { everyDays: 7, times: 4, protocolEveryDays: 7, protocolTimes: 4 })]
+      .map((x) => ({ ...x, parameters: null, protocolParams: {}, btl: null })) };
+  const exec = buildExecSheet({ snapshot: snap, cards: new Map(), diagnosisLine: null, findings: [], imageUrl: () => null });
+  const brief = therapistBrief({ forbidden: [], constraints: [], stopRules: [], phases: [], home: { text: null } } as any, exec);
+  const tr = exec.devices.find((x) => x.deviceCode === "tecar")!;
+  same("ي.٤ ورقةُ التنفيذ: التكرارُ والعددُ بما طُبِّق، و«كيف» في ملخّص المعالج يقولها",
+    [tr.frequency, tr.count, brief.devices.find((x) => x.nameAr === "tecar")!.how.includes("كلّ جلسة عدا أيام الموجات (الجلسات 1، 4، 7، 10)")],
+    ["كلّ جلسة عدا أيام الموجات (الجلسات 1، 4، 7، 10)", "8 زيارات", true]);
+}
 
 console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);
 process.exit(failures ? 1 : 0);

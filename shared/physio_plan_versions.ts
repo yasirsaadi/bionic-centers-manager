@@ -10,7 +10,7 @@
 //  • `snapshotFromAmendDelta` / `snapshotFromAmendFull` — تعديلُ Opus: في المكتبة **فرقٌ** على مراحل النسخة النافذة، وخارجَها الخطّةُ كاملة.
 //  • `diffSnapshots` / `diffSummaryAr` — الفرقُ بين نسختين بالأقسام، وكلُّ تغييرٍ بمن أحدثه (البوّابات · Opus · المعتمِد).
 import { sameText, toEnglishDigits } from "./digits";
-import { btlLineText, rescalePhaseRanges, type BtlLine, type GateProtocolDevice } from "./physio_agent_gates";
+import { btlLineText, paramsAtPlanMinutes, rescalePhaseRanges, type BtlLine, type GateProtocolDevice } from "./physio_agent_gates";
 import { btlModelById } from "./btl_devices";
 import { arCount, arDigits, normalizeSourceUrl, type AgentSource, type PlanMeasure, type SubmittedPlan } from "./physio_agent";
 import { normalizeDose, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
@@ -380,7 +380,7 @@ export function applyPlanEdit(base: PlanSnapshot, e: PlanEdit, x: SnapLookups): 
       parameters: keepBtl ? b!.parameters : lineParameters(btl, proto, "ar"), parametersEn: keepBtl ? b!.parametersEn : lineParameters(btl, proto, "en"),
       note: b ? storedOr(b.note, d.noteAr) : d.noteAr, noteEn: b && sameStored(b.note, d.noteAr) ? b.noteEn : null,
       evidence: proto?.evidence ?? b?.evidence ?? null, reasonAr: b?.reasonAr ?? "أضافه المعتمِد", reasonEn: b?.reasonEn ?? "",
-      btl: keepBtl ? b!.btl : btl, protocolParams: proto?.params ?? b?.protocolParams ?? {},
+      btl: keepBtl ? b!.btl : btl, protocolParams: paramsAtPlanMinutes(proto?.params ?? b?.protocolParams, d.minutes).params,
       ...withScheduleExtras(b, "afterBlock" in d ? d.afterBlock ?? null : undefined),
     };
   });
@@ -452,7 +452,7 @@ function deviceFromSubmitted(d: SubmittedPlan["devices"][number], b: SnapDevice 
     note: b && sameStored(b.reasonAr, d.reasonAr) ? b.note : note, noteEn: b && sameStored(b.reasonAr, d.reasonAr) ? b.noteEn : [proto?.noteEn, d.reasonEn].filter(Boolean).join("\n") || null,
     evidence: proto?.evidence ?? b?.evidence ?? d.evidence, reasonAr: b ? storedOr(b.reasonAr, d.reasonAr) ?? d.reasonAr : d.reasonAr,
     reasonEn: b && sameStored(b.reasonAr, d.reasonAr) ? (b.reasonEn ?? d.reasonEn) : d.reasonEn, btl: keepBtl ? b!.btl : btl,
-    protocolParams: proto?.params ?? b?.protocolParams ?? {},
+    protocolParams: paramsAtPlanMinutes(proto?.params ?? b?.protocolParams, d.minutes).params,
     ...withScheduleExtras(b, d.afterBlock ?? undefined, d.reassessAr, d),
   };
 }

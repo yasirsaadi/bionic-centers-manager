@@ -7,7 +7,7 @@
 // وما يمنع في كلّ حال: البوّابةُ مغلقة أو لا معاينةَ حيّة، والعددُ دون ما نُفّذ، والجرعةُ غيرُ صالحة، والخطّةُ الفارغة، والمراحلُ خارجَ بنية البروتوكول.
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr } from "./btl_devices";
-import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, planDeviceCount, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
+import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, paramsAtPlanMinutes, planDeviceCount, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_agent";
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText } from "./physio_agent_gates";
@@ -235,6 +235,8 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
       const v = clampInt(d.minutes, 1, minCap);
       fix("minutes_clamped", "clamped", target, `${GATE_REASONS.minutes_clamped} (1–${arDigits(minCap)})`, d.minutes, v, untouched);
       d.minutes = v;
+      //  المدّةُ في الإعدادات تتبع الدقائق المصحَّحة (`paramsAtPlanMinutes`).
+      d.protocolParams = paramsAtPlanMinutes(d.protocolParams, v).params;
     }
     //  EG6 — الموعدُ الدوريّ.
     if (line) {
