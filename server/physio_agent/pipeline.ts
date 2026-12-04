@@ -1,11 +1,12 @@
 // **تشغيلُ وظيفةٍ واحدة** (§4.ha الفقرة ٣.٥): يقرأ ⟵ يكتب (ويبحث) ⟵ البوّابات ⟵ المراجعُ المستقلّ ⟵ (خارج المكتبة: المدقّقُ المستقلّ) ⟵ يحفظ.
-// الكاتبُ يُصلح جولتين بعد المراجع؛ وبعدها تبقى الملاحظاتُ «لم تُحلّ»: الحرجةُ تُفشل الوظيفة، والكبيرةُ يُقرّ بها المعتمِد، والصغيرةُ للعلم.
+// الكاتبُ يُصلح جولتين بعد المراجع **للحرجة وحدها** (وملاحظةِ قيدٍ صريح)؛ والكبيرةُ والصغيرةُ لا تُعيده، وبعدها تبقى الملاحظاتُ «لم تُحلّ»: الحرجةُ تُفشل الوظيفة، والكبيرةُ يُقرّ بها المعتمِد، والصغيرةُ للعلم.
 // ونقاطُ استئناف: بعد قبول الكاتب (والمراجع)، وقبل المدقّق، وقبل الحفظ — فإعادةُ النشر لا تُعيد الكاتب إن تجاوزه.
 import { scheduleGateEntries } from "./schedule_gate";
 import { exerciseDoseIssues } from "@shared/physio_exercise_dose";
 import { sanitizeTimingEntry, type TimingEntry, type TimingStep } from "@shared/physio_agent_timing";
 import { constraintCards, constraintGateEntries, examConstraintsOfRow, verdictOf } from "./constraints";
 import { jobAuthBlocker } from "../physio_ai_access/auth";
+import { isConstraintIssue } from "@shared/physio_constraint_gate";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import {
@@ -26,7 +27,7 @@ import { examCautionInputsMissing } from "@shared/physio_exam_v2";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
 import { hasActivePlan, type JobRecord } from "./store";
 import { createPlanFromAgentTx, opusStaleness, replaceAwaitingPlanFromAgentTx } from "./plans";
-import { amendCandidate, amendGate, buildRevisionInput, createAmendProposalTx, snapshotFromGatedTx, type RevisionInput } from "./versions";
+import { amendCandidate, amendGate, buildRevisionInput, createAmendProposalTx, examConstraintsUnion, snapshotFromGatedTx, type RevisionInput } from "./versions";
 import { diffSnapshots } from "@shared/physio_plan_versions";
 import { redactDeep } from "@shared/physio_agent_privacy";
 import { examConfirmDetail, isOpusAwaiting } from "@shared/physio_agent";
@@ -103,6 +104,14 @@ export async function assertRunnable(job: JobRecord, ex: any = db): Promise<stri
     }
   }
   return null;
+}
+
+/** (الكلفة) هل تُعيد ملاحظاتُ المراجع الكاتبَ؟ الحرجةُ وحدها — وملاحظةٌ عن قيدٍ صريح في المعاينة (لا يرفعها إقرارُ المعتمِد، `isConstraintIssue`).
+ *  **وفي «أعِده إلى Bionic AI» والتعديل (`revision`) كلُّ كبيرة**: المراجعُ يضع جزءَ ملاحظة المعتمِد الذي لم يُنفَّذ والتغييرَ غيرَ المطلوب «كبيرةً»
+ *  (prompts.ts)، ولو ذهبت إلى المعتمِد «لم تُحلّ» لحُفظت خطّةٌ تتجاهل ملاحظتَه — وهو ما طلب الإعادةَ لأجله.
+ *  والباقي يذهب إلى المعتمِد «لم تُحلّ» كما بعد الجولة الأخيرة. */
+export function reviewNeedsRewrite(issues: Issue[], examHasConstraints: boolean, revision = false): boolean {
+  return issues.some((i) => i.severity === "critical" || (revision && i.severity === "major") || (examHasConstraints && isConstraintIssue(i)));
 }
 
 interface State {
@@ -268,10 +277,12 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
   const revisionBlocks = ctxA.revisionBlock ? [ctxA.revisionBlock] : [];
   const planText = (plan: unknown) => JSON.stringify(rev ? redactDeep(plan, ctxA.ids) : plan);
   let lastDiff: unknown = null;
+  //  (الكلفة) السياقُ كتلةٌ ثابتة قبل نصّ الجولة (`cachedContext`) — فجولةُ المراجع التالية تقرؤه من المخزّن؛ وما يتغيّر كلَّ جولةٍ بعده.
+  const contextBlock = `CONTEXT (JSON) — the examination context the writer had:\n${ctxA.initialUser}`;
   const reviewInput = (plan: GatedPlan, gateLog: GateLogEntry[], round: number) =>
-    `REVIEW TASK — round ${round}. The examination context the writer had is CONTEXT (JSON). The plan after the deterministic gates is PLAN (JSON); GATE_LOG lists what the code removed or clamped.\nCONTEXT:\n${ctxA.initialUser}\nPLAN:\n${planText(plan)}\nGATE_LOG:\n${JSON.stringify(gateLog)}${revisionText(lastDiff)}`;
+    `REVIEW TASK — round ${round}. The examination context the writer had is CONTEXT (JSON, above). The plan after the deterministic gates is PLAN (JSON); GATE_LOG lists what the code removed or clamped.\nPLAN:\n${planText(plan)}\nGATE_LOG:\n${JSON.stringify(gateLog)}${revisionText(lastDiff)}`;
   const auditInput = (plan: GatedPlan, round: number) =>
-    `AUDIT TASK — out-of-library plan, round ${round}. CONTEXT (JSON) is the examination context; PLAN (JSON) is the plan after the gates; FETCHED lists the URLs the writer opened.\nCONTEXT:\n${ctxA.initialUser}\nPLAN:\n${planText(plan)}\nFETCHED:\n${JSON.stringify(Array.from(runCtx.fetched))}`;
+    `AUDIT TASK — out-of-library plan, round ${round}. CONTEXT (JSON, above) is the examination context; PLAN (JSON) is the plan after the gates; FETCHED lists the URLs the writer opened.\nPLAN:\n${planText(plan)}\nFETCHED:\n${JSON.stringify(Array.from(runCtx.fetched))}`;
 
   type Sub = { kind: "review"; review: Review } | { kind: "audit"; audit: Audit } | { kind: "declined"; decline: Decline } | { kind: "new_finding"; finding: NewFinding };
   //  §4.he (C1) — أدواتُ المراجع وميزانيّتُه بنوع الخطّة التي يراجعها (يُعرف قبل أن تبدأ محادثتُه، فهي ثابتةٌ فيها).
@@ -282,14 +293,14 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
       if (name === "submit_review") { const r = parseReview(input); return r.ok ? { kind: "done", outcome: { kind: "review", review: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) }; }
       if (name === "decline_plan") { const r = parseDecline(input, "reviewer"); return r.ok ? { kind: "done", outcome: { kind: "declined", decline: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) }; }
       const r = parseNewFinding(input); return r.ok ? { kind: "done", outcome: { kind: "new_finding", finding: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) };
-    }, revisionBlocks, { mode: planMode(plan), attachments: ctxA.attachmentBlocks }) as Sub;
+    }, revisionBlocks, { mode: planMode(plan), attachments: ctxA.attachmentBlocks, cachedContext: contextBlock }) as Sub;
   };
   const runAuditor = async (plan: GatedPlan, round: number): Promise<Sub> => {
     stageNow = "audit"; await rt.setStage("audit");
     return await runConversation("auditor", auditInput(plan, round), runCtx, async (name, input): Promise<TerminalResult> => {
       if (name === "submit_audit") { const r = parseAudit(input); return r.ok ? { kind: "done", outcome: { kind: "audit", audit: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) }; }
       const r = parseNewFinding(input); return r.ok ? { kind: "done", outcome: { kind: "new_finding", finding: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) };
-    }, revisionBlocks, { attachments: ctxA.attachmentBlocks }) as Sub;
+    }, revisionBlocks, { attachments: ctxA.attachmentBlocks, cachedContext: contextBlock }) as Sub;
   };
   const subOutcome = (s: Sub): Outcome | null => {
     if (s.kind === "declined") { st.decline = s.decline; return { kind: "declined", decline: s.decline, result: resultOf() }; }
@@ -412,7 +423,10 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
           st.accepted = plan; st.acceptedGated = g.plan;
           return { kind: "done", outcome: { kind: "done" } };
         }
-        if (review.verdict === "revise" && round < 1 + MAX_WRITER_ROUNDS) {
+        //  (الكلفة) **الحرجةُ وحدها تُعيد الكاتب** (وما لا يرفعه إقرار: ملاحظةُ قيدٍ صريح في المعاينة) — والكبيرةُ والصغيرةُ للمعتمِد «لم تُحلّ».
+        if (review.verdict === "revise" && round < 1 + MAX_WRITER_ROUNDS && reviewNeedsRewrite(review.issues,
+          //  قيودُ المعاينة من المصدر الذي يحجب به الاعتمادُ (`examConstraintsUnion` — الحيّةُ وأحدثُ معاينةٍ بأيّ استمارة).
+          (await examConstraintsUnion(db, job.patientId, ctxA.exam, job.qa)).length > 0, !!rev)) {
           return { kind: "continue", isError: false, content: JSON.stringify({ status: "revise", round, blockingGateIssues: [], reviewerIssues: review.issues, auditorIssues: [], gateLog: g.log }) };
         }
         st.unresolved.reviewer = review.verdict === "revise" ? review.issues : [];

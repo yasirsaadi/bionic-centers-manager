@@ -23,7 +23,7 @@ import { storage } from "./storage";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
 import { setExamAnswerInvariantHookForTests, writeAnswersToExamTx } from "./physio_agent/exam_answers";
 import { applyProductionChecks, productionChecksDrift } from "./test_fixtures/production_checks";
-import { applyPlanGates, buildLibraryPlan, protocolNumberRange, rescalePhaseRanges, type GateContext, type GateProtocol } from "@shared/physio_agent_gates";
+import { applyPlanGates, buildLibraryPlan, paramsAtPlanMinutes, protocolNumberRange, rescalePhaseRanges, restampPhaseTimeframes, staleVisitNumbers, type GateContext, type GateProtocol } from "@shared/physio_agent_gates";
 import {
   ASK_QUESTIONS_SCHEMA, OPUS_AWAITING_LABEL, opusPlanStub, parseDecline, parseNewFinding, parseQuestions, parseReview, parseSubmittedPlan, planAccessFor,
   protocolSessionCeiling, STRICT_TOOLS, SUBMIT_PLAN_SCHEMA, SUBMIT_REVIEW_SCHEMA, normalizeSourceUrl, validateAnswers,
@@ -33,10 +33,11 @@ import { baghdadTodayYmd } from "@shared/visit_date";
 import { findAuthoredLeaks, findQueryLeaks, patientIdentifierSet, redactAuthoredText } from "@shared/physio_agent_privacy";
 import { BTL_MODELS, NO_MODEL_DEVICE_CODES } from "@shared/btl_devices";
 import { setAgentModelForTests, type AgentModelCall, authoredTextOf } from "./physio_agent/model";
-import { isPromptTooLong, isTransient, setRetryDelaysForTests } from "./physio_agent/conversation";
+import { isPromptTooLong, isTransient, retryDelayMs, setRetryDelaysForTests } from "./physio_agent/conversation";
 import { TOOLS } from "./physio_agent/tools";
 import { claimOne, recoverStale, releaseAllForTests, runAgentOnce, runClaimed, setAgentTimingForTests, workerStartedForTest } from "./physio_agent/worker";
-import { setPipelineHookForTests } from "./physio_agent/pipeline";
+import { reviewNeedsRewrite, setPipelineHookForTests } from "./physio_agent/pipeline";
+import { examConstraintsUnion } from "./physio_agent/versions";
 import { reconcilerScan } from "./physio_agent/reconcile";
 import { libraryIndex } from "./physio_agent/context";
 import { AgentStop } from "./physio_agent/model";
@@ -291,8 +292,29 @@ async function main() {
         isTransient(new Anthropic.APIUserAbortError()), isTransient(new AgentStop("cancel")),
         isTransient(new Error("random")), isTransient(Object.assign(new Error("x"), { cause: Object.assign(new Error("y"), { code: "ECONNRESET" }) }))],
       [true, true, true, true, true, true, false, false, false, true, false, false, false, true]);
+    //  (الزمن) مهلُ الإعادة: القصيرةُ لانقطاع الاتّصال و٥xx، والطويلةُ لـ٤٢٩ و٥٢٩ (أو نوعِهما في منتصف البثّ)، و`retry-after` الأطولُ يغلب، والعددُ واحد.
+    const mid = () => 0.5;
+    const drop = new Anthropic.AnthropicError("terminated", { cause: new TypeError("terminated", { cause: sock }) } as any);
+    const e500 = Anthropic.APIError.generate(500, { type: "error", error: { type: "api_error", message: "x" } }, "x", H());
+    const e529 = Anthropic.APIError.generate(529, { type: "error", error: { type: "overloaded_error", message: "o" } }, "o", H());
+    const e429 = Anthropic.APIError.generate(429, { type: "error", error: { type: "rate_limit_error", message: "r" } }, "r", H());
+    const sseOver = new (Anthropic.APIError as any)(undefined, { type: "error", error: { type: "overloaded_error", message: "o" } }, "Overloaded", undefined);
+    const e503ra = Anthropic.APIError.generate(503, { type: "error", error: { type: "api_error", message: "x" } }, "x", H({ "retry-after": "30" }));
+    same("T.3 **مهلُ الإعادة**: الانقطاعُ و٥٠٠ ⟵ ٥ ث · ١٥ ث · ٤٥ ث · دقيقتان؛ ٥٢٩ و٤٢٩ والحِملُ الزائد في منتصف البثّ ⟵ ٢٠ ث · دقيقة · ٣ د · ٨ د؛ `retry-after` الأطولُ يغلب؛ والخامسةُ لا",
+      [[0, 1, 2, 3].map((a) => retryDelayMs(a, drop, mid)), [0, 1, 2, 3].map((a) => retryDelayMs(a, e500, mid)), [0, 1, 2, 3].map((a) => retryDelayMs(a, e529, mid)),
+        retryDelayMs(0, e429, mid), retryDelayMs(0, sseOver, mid), retryDelayMs(0, e503ra, mid), retryDelayMs(2, e503ra, mid), retryDelayMs(4, drop, mid), retryDelayMs(4, e529, mid)],
+      [[5000, 15000, 45000, 120000], [5000, 15000, 45000, 120000], [20000, 60000, 180000, 480000], 20000, 20000, 30000, 45000, null, null]);
     same("T.2 «الطلبُ أطولُ من النافذة» يُعرف بنصّه", [isPromptTooLong(Anthropic.APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 1000201 tokens > 1000000 maximum" } },
       "prompt is too long: 1000201 tokens > 1000000 maximum", H())), isPromptTooLong(Anthropic.APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message: "bad" } }, "bad", H()))], [true, false]);
+  }
+  {
+    const iss = (severity: string, area = "dose", problemAr = "كثيرة") => ({ id: "x", severity, area, problemEn: "too many", problemAr, fixEn: "x" }) as any;
+    same("RV.0 **الحرجةُ وحدها تُعيد الكاتب** — والكبيرةُ والصغيرةُ لا؛ وملاحظةُ قيدٍ صريح تُعيده حين في المعاينة قيد (لا يرفعها إقرار) ولا تُعيده بلا قيد",
+      [reviewNeedsRewrite([iss("critical")], false), reviewNeedsRewrite([iss("major"), iss("minor")], false), reviewNeedsRewrite([], false),
+        reviewNeedsRewrite([iss("major", "contraindication")], true), reviewNeedsRewrite([iss("major", "contraindication")], false), reviewNeedsRewrite([iss("minor", "contraindication")], true)],
+      [true, false, false, true, false, false]);
+    same("RV.0b **في «أعِده» والتعديل (`revision`) كلُّ كبيرةٍ تُعيد الكاتب** (ملاحظةُ المعتمِد التي لم تُنفَّذ «كبيرة») — والصغيرةُ لا",
+      [reviewNeedsRewrite([iss("major")], false, true), reviewNeedsRewrite([iss("minor")], false, true), reviewNeedsRewrite([iss("major")], false, false)], [true, false, false]);
   }
   same("P.dup **مفتاحُ بطاقةٍ مقترحة مكرّر يُردّ للكاتب** (وإلّا تعذّر الاعتمادُ على رمز البطاقة الفريد)", (() => {
     const r = parseSubmittedPlan(oolPlan({ proposed_cards: [card(), card({ name_en: "Other" })] })); return [r.ok, r.ok ? [] : r.errors.some((e) => /duplicated/.test(e))]; })(), [false, true]);
@@ -420,6 +442,70 @@ async function main() {
       { phase: 2, from_exercise_id: 1, to_exercise_id: 3, reason_ar: "x" }] }));
     return [r.plan.phases.map((p) => p.exercises.map((x) => x.exerciseId)), codes(r).filter((c) => c.startsWith("exercise_"))]; })(),
     [[[3, 2], [2]], ["exercise_draft", "exercise_draft", "exercise_changed", "exercise_draft_substitute", "exercise_not_in_protocol"]]);
+  //  تقريرُ وكيل المتصفّح (الحالة ٣): التحفيزُ ١٥ دقيقة في الجدول و٢٠ في الإعدادات — المدّةُ في الإعدادات بدقائق الخطّة، وسطرٌ يقول ما تغيّر.
+  same("DM.1 **مدّةُ الإعدادات بدقائق الخطّة** وسطرٌ «المدّة عُدّلت من 20 إلى 15»، وبلا اختلافٍ لا سطر", (() => {
+    const pr = proto({ devices: proto().devices.map((l) => (l.deviceCode === "electro" ? { ...l, params: { frequencyHz: "100", durationMin: "20" } } : l)) });
+    const r15 = gate(lib({ devices: [dev("electro", { minutes: 15 })] }), { protocol: pr });
+    const r20 = gate(lib({ devices: [dev("electro", { minutes: 20 })] }), { protocol: pr });
+    const e = r15.log.find((x) => x.code === "device_minutes_from_plan");
+    return [r15.plan.devices[0].protocolParams, e?.kind, e?.reasonAr, r20.plan.devices[0].protocolParams.durationMin, codes(r20).includes("device_minutes_from_plan")]; })(),
+    [{ frequencyHz: "100", durationMin: "15" }, "info", "المدّة عُدّلت من 20 إلى 15", "20", false]);
+  same("DM.2 `paramsAtPlanMinutes`: المدى يُكتب بالدقائق، والرقمُ الهنديُّ المساوي لا يتغيّر، وبلا خانةٍ أو بلا دقائق كما هو",
+    [paramsAtPlanMinutes({ durationMin: "15–20" }, 15), paramsAtPlanMinutes({ durationMin: "١٥" }, 15).from, paramsAtPlanMinutes({ mode: "x" }, 15), paramsAtPlanMinutes({ durationMin: "20" }, null).from],
+    [{ params: { durationMin: "15" }, from: "15–20" }, null, { params: { mode: "x" }, from: null }, null]);
+  same("DM.3 **غيرُ الرقم الصرف يبقى كما كُتب**: «حسب التحمّل» و«10 لكل منطقة» لا تصيران دقائقَ الخطّة، و«٢٠» تصير",
+    [paramsAtPlanMinutes({ durationMin: "حسب التحمّل" }, 15), paramsAtPlanMinutes({ durationMin: "10 لكل منطقة" }, 30), paramsAtPlanMinutes({ durationMin: "٢٠" }, 15).params.durationMin],
+    [{ params: { durationMin: "حسب التحمّل" }, from: null }, { params: { durationMin: "10 لكل منطقة" }, from: null }, "15"]);
+  //  تقريرُ وكيل المتصفّح (الحالتان ٢ و١٠): توقيتُ المرحلة المنسوخ لا يطابق العددَ والتواتر، و«في الجلسة ١٨» في خطّةٍ من ١٢ زيارة.
+  const proto18 = () => proto({ totalSessions: 18, maxTotalSessions: 24, sessionsPerWeek: 6, phases: [
+    { ...proto().phases[0], sessionFrom: 1, sessionTo: 6, timeframe: "نحو الأسبوع الأوّل", timeframeEn: "About the first week" },
+    { ...proto().phases[1], sessionFrom: 7, sessionTo: 12, timeframe: "نحو الأسبوع الثاني", timeframeEn: "About week 2" },
+    { ...proto().phases[1], position: 3, nameAr: "ثالثة", nameEn: "Three", sessionFrom: 13, sessionTo: 18, timeframe: "نحو الأسبوع الثالث", timeframeEn: "About week 3",
+      progressCriteria: "في الجلسة ١٨: تمديدٌ واحد بستّ جلسات (حتى ٢٤) إن لم يبلغ الهدف؛ والألمُ حتى ٥ من ١٠", progressCriteriaEn: "At session 18: one extension of six sessions (to 24)" }] });
+  const iso = (t: string | null | undefined) => String(t ?? "").replace(/[\u2066\u2069]/g, "");
+  same("TF.1 **خطّةٌ من ١٢ زيارة من بروتوكولٍ من ١٨**: «في الجلسة ١٨ … حتى ٢٤» يُنبَّه للكاتب والمعتمِد تنبيهاً لا منعاً، بالعربية والإنكليزية", (() => {
+    const r = gate(lib({ dose: { total_sessions: 12, sessions_per_week: 6, session_minutes: 50, why_en: null } }), { protocol: proto18() });
+    const st = r.log.filter((x) => x.code === "stale_visit_reference");
+    return [st.map((x) => [x.kind, x.target, x.after]), r.blocking.some((b) => b.code === "stale_visit_reference"), /الزيارات 18، 24 وآخرُ زيارةٍ في الخطّة 12/.test(st[0]?.reasonAr ?? "")]; })(),
+    [[["warning", "phase:3", [18, 24]], ["warning", "phase:3", [18, 24]]], false, true]);
+  same("TF.2 **التوقيتُ يُحسب من النطاق الجديد** (١٢ × ٦ ⟵ 1–4 · 5–8 · 9–12) **قبل نصّ البروتوكول الباقي** («— نحو الأسبوع الأوّل»)", (() => {
+    const r = gate(lib({ dose: { total_sessions: 12, sessions_per_week: 6, session_minutes: 50, why_en: null } }), { protocol: proto18() });
+    return r.plan.phases.map((p) => [p.sessionFrom, p.sessionTo, iso(p.timeframe), p.timeframeEn]); })(),
+    [[1, 4, "الزيارات 1–4 ≈ الأسبوع 1 بمعدّل 6 في الأسبوع — نحو الأسبوع الأوّل", "Visits 1–4 ≈ week 1 at 6/week — About the first week"],
+      [5, 8, "الزيارات 5–8 ≈ الأسبوعان 1–2 بمعدّل 6 في الأسبوع — نحو الأسبوع الثاني", "Visits 5–8 ≈ weeks 1–2 at 6/week — About week 2"],
+      [9, 12, "الزيارات 9–12 ≈ الأسبوع 2 بمعدّل 6 في الأسبوع — نحو الأسبوع الثالث", "Visits 9–12 ≈ week 2 at 6/week — About week 3"]]);
+  same("TF.3 **والتواترُ وحده يغيّره** (١٨ × ٣)، **والعددُ والتواترُ كالبروتوكول ⟵ النصُّ كما كُتب ولا تنبيه** (التمديدُ بعد آخر زيارة مقصود)", (() => {
+    const r3 = gate(lib({ dose: { total_sessions: 18, sessions_per_week: 3, session_minutes: 50, why_en: null } }), { protocol: proto18() });
+    const r6 = gate(lib({ dose: { total_sessions: 18, sessions_per_week: 6, session_minutes: 50, why_en: null } }), { protocol: proto18() });
+    return [iso(r3.plan.phases[2].timeframe), r6.plan.phases.map((p) => p.timeframe), codes(r6).includes("stale_visit_reference")]; })(),
+    ["الزيارات 13–18 ≈ الأسبوعان 5–6 بمعدّل 3 في الأسبوع — نحو الأسبوع الثالث", ["نحو الأسبوع الأوّل", "نحو الأسبوع الثاني", "نحو الأسبوع الثالث"], false]);
+  //  مراجعةُ التحقّق: بروتوكولُ الكتل (الكفّةُ المدوّرة ١٧٨) — الزياراتُ غيرُ متّصلة بالأسابيع، فلا أسبوعَ خطّيّاً ونصُّه بحرفه.
+  const protoBlocks = () => proto({ totalSessions: 18, maxTotalSessions: 24, sessionsPerWeek: 6, phases: [
+    { ...proto().phases[0], sessionFrom: 1, sessionTo: 6, timeframe: "الكتلةُ الأولى — الأسبوعان ١–٢ (المحميّ: حين يأذن الجرّاح)، ثمّ البيتُ حتى الأسبوع ٦ (المحميّ: ٨)",
+      timeframeEn: "Block 1 — weeks 1–2 (protected: when the surgeon allows), then home to week 6 (protected: 8)" },
+    { ...proto().phases[1], sessionFrom: 7, sessionTo: 18, timeframe: "الكتلةُ الثانية — من الأسبوع ٦ (المحميّ: ٨) يومياً أسبوعين، ثمّ البيتُ حتى الأسبوع ١٢",
+      timeframeEn: "Block 2 — from week 6 (protected: 8), daily for two weeks, then home to week 12" }] });
+  same("TF.5 **بروتوكولُ الكتل لا يُمحى توقيتُه** (١٢ × ٣ من ١٨ × ٦): «من الأسبوع ٦ (المحميّ: ٨)» و«حين يأذن الجرّاح» بحرفهما بلا «≈ الأسبوع»، **وبأسابيع ما بعد العملية بلا «كتلة» كذلك**", (() => {
+    const r = gate(lib({ dose: { total_sessions: 12, sessions_per_week: 3, session_minutes: 50, why_en: null } }), { protocol: protoBlocks() });
+    const postOp = restampPhaseTimeframes([{ sessionFrom: 1, sessionTo: 6, timeframe: "الأسابيعُ ١–٤ بعد العملية", timeframeEn: null }], 3);
+    return [r.plan.phases.map((p) => [p.sessionFrom, p.sessionTo, p.timeframe, p.timeframeEn]), postOp[0].timeframe]; })(),
+    [[[1, 4, protoBlocks().phases[0].timeframe, protoBlocks().phases[0].timeframeEn], [5, 12, protoBlocks().phases[1].timeframe, protoBlocks().phases[1].timeframeEn]],
+      "الأسابيعُ ١–٤ بعد العملية"]);
+  same("TF.6 **مرحلةٌ بلا نطاق تُبقي نصَّها** (التواترُ وحده تغيّر ولا محسوبَ لها)، **وإعادةُ الحساب لا تكرّر السطر المحسوب**", (() => {
+    const pr = proto18();
+    pr.phases = pr.phases.map((p) => ({ ...p, sessionFrom: null, sessionTo: null }));
+    const r = gate(lib({ dose: { total_sessions: 18, sessions_per_week: 3, session_minutes: 50, why_en: null } }), { protocol: pr });
+    const once = restampPhaseTimeframes([{ sessionFrom: 1, sessionTo: 6, timeframe: "نحو الأسبوع الأوّل", timeframeEn: "About the first week" }], 6);
+    const twice = restampPhaseTimeframes([{ ...once[0], sessionTo: 9 }], 3);
+    return [r.plan.phases.map((p) => p.timeframe), iso(twice[0].timeframe), twice[0].timeframeEn]; })(),
+    [["نحو الأسبوع الأوّل", "نحو الأسبوع الثاني", "نحو الأسبوع الثالث"], "الزيارات 1–9 ≈ الأسابيع 1–3 بمعدّل 3 في الأسبوع — نحو الأسبوع الأوّل",
+      "Visits 1–9 ≈ weeks 1–3 at 3/week — About the first week"]);
+  same("TF.4 **ما ليس رقمَ زيارة لا يُعدّ**: «حتى ٣٠ ثانية» و«حتى ٨٠٪» و«حتى 110°» و«حتى ٥ من ١٠» و«حتى ١٠–١٥ دقيقة» — وأمّا «الجلسات ١٣–١٨» و«(to 30)» و«حتى ٢٤)» فنعم",
+    [staleVisitNumbers("ثبات حتى ٣٠ ثانية، وشدّةٌ حتى ٨٠٪، والثني حتى 110°، والألمُ حتى ٥ من ١٠، والمدّةُ حتى ١٠–١٥ دقيقة، وحتى 0.5 كغم", 12),
+      staleVisitNumbers("الجلساتُ ١٣–١٨ للتقوية (حتى ٢٤). Sessions 7-20; one extension (to 30)", 12)],
+    [[], [13, 18, 20, 24, 30]]);
+  same("TF.4ب **مدّةُ الجلسة ونسبتُها ليست رقمَ زيارة**: «جلسة 45 دقيقة» و«جلسة ٥٠ دقيقة» و«الجلسات 92٪» — و«في الجلسة ١٨ من الخطّة» رقمُ زيارة",
+    [staleVisitNumbers("جلسة 45 دقيقة، وجلسة ٥٠ دقيقة، ونجحت الجلسات 92٪", 12), staleVisitNumbers("في الجلسة ١٨ من الخطّة", 12)], [[], [18]]);
   same("G.12c **الثباتُ صفر ⟵ فارغ**، والجرعةُ بقيود القاعدة", (() => {
     const r = gate(oolPlan({ phases: [phase([{ exercise_id: 1, proposed_key: null, sets: 20, reps: 0, hold_seconds: 0, rest_seconds: 900, dose_note_ar: null, dose_note_en: null, why_en: null }])] }), { protocol: null });
     const x = r.plan.phases[0].exercises[0]; return [x.sets, x.reps, x.holdSeconds, x.restSeconds]; })(), [10, 1, null, 600]);
@@ -498,6 +584,30 @@ async function main() {
     "[REDACTED] يشكو، هاتفه [REDACTED] والرمز [REDACTED]، ويستعمل على عصا");
   same("R.5 **استعلامُ بحثٍ باسم المريض لاتينيّاً يُكشف**", [findQueryLeaks("hussein ali low back", patientIdentifierSet({ name: "حسين علي" })), findQueryLeaks("ali low back pain", ids0)],
     [["latin_name"], []]);
+  {
+    //  تقريرُ وكيل المتصفّح (الحالتان ٦ و١٢): اسمٌ تجريبيّ فيه «Bionic AI» ورقمٌ يُجمع من أرقامٍ منفصلة كانا يوقفان الوظيفة.
+    const { GATE_REASONS } = await import("@shared/physio_agent_gates");
+    const idsB = patientIdentifierSet({ name: "تجربة Bionic AI — مفصل6", phones: ["07700000106"] });
+    const gateTexts = Object.values(GATE_REASONS as Record<string, unknown>).filter((v): v is string => typeof v === "string");
+    same("R.8 **كلماتُ النظام لا تصنع هويّة**: أسبابُ البوّابات وملاحظةُ «Bionic AI: …» بلا تسرّب، و«محمد علي» يُكشف",
+      [idsB.namePairs, gateTexts.length > 0, gateTexts.filter((t) => findAuthoredLeaks(t, idsB).length > 0), findAuthoredLeaks("Bionic AI: تمرينٌ للمرحلة", idsB),
+        findAuthoredLeaks("bionic ai", idsB), findAuthoredLeaks("راجعه محمد علي أمس", patientIdentifierSet({ name: "محمد علي حسن" })),
+        findAuthoredLeaks("تجربة Bionic AI — مفصل6", idsB)],
+      [[], true, [], [], [], ["name_pair"], ["full_name"]]);
+    same("R.9 **أرقامٌ منفصلة لا تُجمع هاتفاً**، والهاتفُ بفواصله أو بـ+964 أو متّصلاً يُكشف ويُنقّى",
+      [findAuthoredLeaks(JSON.stringify({ sets: [7, 0, 0, 0, 0, 0, 106] }), idsB), findAuthoredLeaks("7, 0, 0, 0, 0, 0, 106", idsB),
+        findAuthoredLeaks("0770 000 0106", idsB), findAuthoredLeaks("+964 770 000 0106", idsB), findAuthoredLeaks("07700000106", idsB),
+        redactAuthoredText("هاتفه 0770 000 0106 والجرعة [7, 0, 0, 0, 0, 0, 106]", idsB)],
+      [[], [], ["digits"], ["digits"], ["digits"], "هاتفه [REDACTED] والجرعة [7, 0, 0, 0, 0, 0, 106]"]);
+    //  **الكشفُ يفشل مغلقاً** (مراجعةُ المرحلة): فواصلُ أطول وصيغٌ أخرى للهاتف تُكشف، والمنفصلُ بفواصل القوائم لا يُجمع.
+    const idsP = patientIdentifierSet({ name: "مريض", phones: ["07701234567"] });
+    same("R.9b **صيغُ الهاتف الأخرى تُكشف** (« - » · +9640… · / · _ · رقمٌ ملاصق)، و+9640… يُنقّى كلُّه، والجرعةُ المنفصلة لا تُكشف",
+      [findAuthoredLeaks("0770 - 123 - 4567", idsP), findAuthoredLeaks("+96407701234567", idsP), findAuthoredLeaks("0770/123/4567", idsP),
+        findAuthoredLeaks("0770_123_4567", idsP), findAuthoredLeaks("07701234567٥", idsP),
+        redactAuthoredText("هاتفه +96407701234567 اليوم", idsP),
+        findAuthoredLeaks(JSON.stringify({ sets: [7, 0, 0, 0, 0, 0, 106] }), idsB), findAuthoredLeaks("7, 0, 0, 0, 0, 0, 106", idsB)],
+      [["digits"], ["digits"], ["digits"], ["digits"], ["digits"], "هاتفه [REDACTED] اليوم", [], []]);
+  }
   {
     //  **الحارسُ الأخير قبل الإرسال** (`callModel`): نصٌّ كتبه الخادمُ (نتيجةُ أداة) فيه اسمُ المريض ⟵ `identifier_leak` ولا نداءَ للنموذج.
     const { callModel } = await import("./physio_agent/model");
@@ -678,7 +788,7 @@ async function main() {
         devices: [dev("electro", { btl_model_id: "btl-4825s-electro", fallback: [{ key: "frequency_hz", value: 100, unit: "Hz", source: GUIDE }] }), dev("shockwaves", { btl_model_id: "rswt-elite" })],
         exercise_changes: [{ phase: 1, from_exercise_id: EX1, to_exercise_id: EX3, reason_ar: "أسهل لهذا المريض" }] }))]),
     );
-    queues.reviewer.push(revise("major", "r1"), pass());
+    queues.reviewer.push(revise("critical", "r1"), pass());
     await runAgentOnce({ skipReconcile: true });
     const j1 = (await jobsOf(p1))[0];
     const plan1 = await planOfJob(Number(j1.id));
@@ -1442,6 +1552,41 @@ async function main() {
     await runAgentOnce({ skipReconcile: true });
     same("E.13b **ملاحظةٌ حرجة لم تُحلّ بعد جولتين ⟵ فشلٌ ولا خطّة**", [(await jobsOf(p19))[0].error_code, await planOfJob(Number((await jobsOf(p19))[0].id)), writerCalls().length],
       ["unresolved_critical", null, 3]);
+    //  (الكلفة) **الكبيرةُ وحدها لا تُعيد الكاتب**: جولةُ كاتبٍ واحدة ومراجعٌ واحد، والملاحظةُ «لم تُحلّ» للمعتمِد.
+    const p19m = await patient("كبيرة فقط");
+    await sign(p19m); await waitJobs(p19m, 1);
+    resetModel();
+    for (let i = 0; i < 3; i++) queues.writer.push(msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(revise("major", "m1"), pass(), pass());
+    await runAgentOnce({ skipReconcile: true });
+    const j19m = (await jobsOf(p19m))[0];
+    same("E.13m **ملاحظاتٌ كبيرة فقط ⟵ لا جولةَ كاتبٍ ثانية**: الوظيفةُ نجحت والكبيرةُ «لم تُحلّ» على الاقتراح ليُقرّ بها المعتمِد",
+      [j19m.status, writerCalls().length, calls.filter((c) => c.role === "reviewer").length, (j19m.result?.unresolved?.reviewer ?? []).map((i: any) => [i.id, i.severity]),
+        Boolean(await planOfJob(Number(j19m.id)))], ["succeeded", 1, 1, [["m1", "major"]], true]);
+    //  (الكلفة) **الحرجةُ تُعيده، وسياقُ المعاينة يُقرأ من المخزّن في الجولة الثانية**: كتلةٌ ثابتة بنقطة تخزين ساعةً قبل نصّ الجولة.
+    const p19c = await patient("حرجة ثم سليمة");
+    await sign(p19c); await waitJobs(p19c, 1);
+    resetModel();
+    for (let i = 0; i < 2; i++) queues.writer.push(msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(revise("critical", "c2"), pass());
+    await runAgentOnce({ skipReconcile: true });
+    const rcC = calls.filter((c) => c.role === "reviewer").map((c) => (c.body.messages[0] as any).content as any[]);
+    const cacheIdx = (bs: any[]) => bs.findIndex((b) => b.cache_control?.ttl === "1h");
+    const roundIdx = (bs: any[]) => bs.findIndex((b) => /^REVIEW TASK — round \d/.test(String(b.text ?? "")));
+    same("E.13r2 **الحرجةُ ⟵ جولةُ كاتبٍ ثانية ومراجعٌ ثانٍ؛ والسياقُ في الجولتين كتلةٌ واحدةٌ حرفاً بنقطة تخزين ساعةً قبل نصّ الجولة** (فتُقرأ الثانيةُ من المخزّن)",
+      [(await jobsOf(p19c))[0].status, writerCalls().length, rcC.length, rcC.map(cacheIdx), rcC.map(roundIdx), rcC.map((bs) => String(bs[cacheIdx(bs)]?.text ?? "").startsWith("CONTEXT (JSON)")),
+        rcC[0]?.[cacheIdx(rcC[0])]?.text === rcC[1]?.[cacheIdx(rcC[1])]?.text, rcC.map((bs) => /round (\d)/.exec(String(bs[roundIdx(bs)]?.text))?.[1]),
+        rcC.map((bs) => bs.filter((b: any) => b.cache_control).length)],
+      ["succeeded", 2, 2, [0, 0], [1, 1], [true, true], true, ["1", "2"], [1, 1]]);
+    //  (الكلفة) قرارُ إعادة الكاتب يقرأ القيودَ من مصدر الاعتماد نفسِه: الحيّةُ **وأحدثُ معاينةٍ موقّعة بأيّ استمارة** (`examConstraintsUnion`).
+    const p19u = await patient("قيد في معاينة أخرى");
+    await sign(p19u, { notes: "تجنب رفع الأحمال والانحناء والالتواء حتى المراجعة" }, S.spec, false);
+    same("RV.0c **قيدٌ في أحدث معاينةٍ موقّعة يُعدّ ولو لم تكن المعاينةُ الحيّة للوظيفة** (كما في الاعتماد)",
+      [(await examConstraintsUnion(db, p19u, null, [])).length > 0], [true]);
+    //  خارجَ مرشّحي المصالِح الدوريّ في ما بعده (N.6 يمسح بحدٍّ واحد).
+    for (const pid of [p19m, p19c, p19u]) {
+      await softDeletePatient({ patientId: pid, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
+    }
     const p20 = await patient("فارغة");
     await sign(p20); await waitJobs(p20, 1);
     resetModel();
@@ -1531,6 +1676,12 @@ async function main() {
     same("E.13r **وبعد الجواب يُعاد الكاتبُ بالأجوبة** (لا تُحفظ الخطّةُ القديمة)، ثمّ المراجعُ والمدقّق",
       [(await jobsOf(p23q))[0].status, writerCalls().length, JSON.parse((writerCalls()[0]?.body.messages[0] as any)?.content?.[0]?.text ?? "{}").qa?.[0]?.answers?.[0]?.answer,
         calls.filter((c) => c.role === "auditor").length], ["succeeded", 2, "يمشي يومياً", 1]);
+    {
+      //  (الكلفة) المدقّقُ يُشغَّل مرّةً وبادئتُه لا يشاركها المراجع ⟵ سياقُه بخمس دقائق (بلا `ttl`)؛ والمراجعُ بساعة.
+      const ctxOf = (role: string) => ((calls.find((c) => c.role === role)?.body.messages[0] as any)?.content ?? []).find((b: any) => String(b.text ?? "").startsWith("CONTEXT (JSON)"));
+      same("E.13r3 **سياقُ المدقّق بنقطة تخزين خمس دقائق (بلا ساعة)، والمراجعُ بساعة**", [ctxOf("auditor")?.cache_control, ctxOf("reviewer")?.cache_control],
+        [{ type: "ephemeral" }, { type: "ephemeral", ttl: "1h" }]);
+    }
 
     console.log("\n── ر. مراجعةُ المرحلة: العاملُ والحفظُ واللوح ──");
     //  بوّابةٌ تغلق عند الحفظ (البروتوكولُ أُرشف بعد المراجعة) ⟵ الوظيفةُ تفشل في معاملة الحفظ، **والتنبيهُ يصل**، والسببُ على اللوح بالعربية.

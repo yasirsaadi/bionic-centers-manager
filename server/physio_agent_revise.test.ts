@@ -174,6 +174,20 @@ async function main() {
       parseSubmittedPlan({ ...lib, phases: [{ name_ar: "x", exercises: [] }] }, lock).ok,
       parseSubmittedPlan({ mode: "out_of_library", protocol_id: null, phases: [{ name_ar: "x", exercises: [] }], exercise_changes: [{ phase: 1, from_exercise_id: 1, to_exercise_id: 2, reason_ar: "x" }] },
         { mode: "out_of_library", protocolId: null }).ok]; })(), [true, false, false, false, false]);
+  same("P.7tf **تعديلُ العدد أو التواتر يعيد حسابَ توقيت المرحلة** ونصُّ البروتوكول باقٍ، **وتصحيحُ النطاقات في البوّابة كذلك**، والتعديلُ الذي لم يمسّهما لا يلمسه", (() => {
+    const iso = (t: string | null) => String(t ?? "").replace(/[\u2066\u2069]/g, "");
+    const b = baseSnap();
+    b.phases[0].timeframe = "الزيارات 1–6 ≈ الأسبوع 1 بمعدّل 6 في الأسبوع — نحو الأسبوع الأوّل";
+    b.phases[1].timeframe = "نحو الأسبوع الثاني";
+    const run = (fn: (e: ReturnType<typeof editFromSnapshot>) => void) => { const e = editFromSnapshot(b); fn(e); return applyPlanEdit(b, e, lookups); };
+    const spw = run((e) => { e.sessionsPerWeek = 3; });
+    const same0 = run(() => {});
+    const total = run((e) => { e.totalSessions = 18; });
+    const g = applyEditGates(total, ectx({ protocol: proto({ maxTotalSessions: 24 }) }), "opus_amend", b);
+    return [spw.phases.map((p) => iso(p.timeframe)), same0.phases.map((p) => p.timeframe), g.snapshot.phases.map((p) => [p.sessionFrom, p.sessionTo, iso(p.timeframe)])]; })(),
+    [["الزيارات 1–6 ≈ الأسبوعان 1–2 بمعدّل 3 في الأسبوع — نحو الأسبوع الأوّل", "الزيارات 7–12 ≈ الأسبوعان 3–4 بمعدّل 3 في الأسبوع — نحو الأسبوع الثاني"],
+      ["الزيارات 1–6 ≈ الأسبوع 1 بمعدّل 6 في الأسبوع — نحو الأسبوع الأوّل", "نحو الأسبوع الثاني"],
+      [[1, 9, "الزيارات 1–9 ≈ الأسبوعان 1–2 بمعدّل 6 في الأسبوع — نحو الأسبوع الأوّل"], [10, 18, "الزيارات 10–18 ≈ الأسبوعان 2–3 بمعدّل 6 في الأسبوع — نحو الأسبوع الثاني"]]]);
   same("P.7a **التعديلُ المباشر لا يغيّر شيئاً بصمت** — بلا مانعٍ اللقطةُ هي المرشَّح بعينه", (() => {
     const c = edited((e) => { e.texts.precautionsAr = "احتياطٌ آخر"; }); c.forbidden = ectx().forbidden.slice(); c.basis = baseSnap().basis;
     const r = dgate(c); return [r.blocking.length, canonicalJson(r.snapshot) === canonicalJson(c), r.suggestedEdit]; })(), [0, true, null]);
@@ -553,9 +567,11 @@ async function main() {
     same("RT.5c **السؤالُ الأوّل خطأٌ للنموذج** (وتُكمل الوظيفة)", JSON.parse(JSON.stringify(calls.filter((c) => c.role === "writer")[1]?.body.messages.at(-1)))?.content?.[0]?.is_error, true);
     const rv0 = calls.find((c) => c.role === "reviewer")?.body as any;
     const rvFirst = rv0?.messages?.[0]?.content ?? [];
+    //  (الكلفة) السياقُ كتلةٌ ثابتة قبل نصّ الجولة — فما قبل «كتلة التعديل» يُقرأ نصّاً واحداً.
+    const rvBody = rvFirst.slice(0, -1).map((b: any) => String(b.text ?? "")).join("\n");
     same("RT.5e **المراجعُ يقرأ «التعديل» والفرقَ — والملاحظةُ في «كتلة التعديل» آخرَ رسالته الأولى لا في JSON**، و`revision` في CONTEXT مرّةً واحدة",
-      [/DIFF:/.test(rvFirst[0]?.text ?? ""), /^<<REVISION BLOCK — issued by the server>>/.test(rvFirst.at(-1)?.text ?? ""), (rvFirst.at(-1)?.text ?? "").includes(NOTE),
-        (rvFirst[0]?.text ?? "").includes(NOTE), ((rvFirst[0]?.text ?? "").match(/"previousPlan"/g) ?? []).length],
+      [/DIFF:/.test(rvBody), /^<<REVISION BLOCK — issued by the server>>/.test(rvFirst.at(-1)?.text ?? ""), (rvFirst.at(-1)?.text ?? "").includes(NOTE),
+        rvBody.includes(NOTE), (rvBody.match(/"previousPlan"/g) ?? []).length],
       [true, true, true, false, 1]);
     const pA1 = await planRow(planA);
     same("RT.6 **نجحت ⟵ الخطّةُ نفسُها أُعيدت كتابتُها** (العدد ١٠) وبقيت تنتظر، ووظيفتُها الجديدة، وتنبيهُ المعتمِدين وحدهم",
@@ -960,12 +976,31 @@ async function main() {
       resetModel(); queues.writer.push(msg([tu("submit_plan", lib({ dose: { total_sessions: 10, sessions_per_week: 6, session_minutes: 50, why_en: null } }))])); queues.reviewer.push(pass());
       await runAgentOnce({ skipReconcile: true });
       const wG = JSON.parse((calls.find((c) => c.role === "writer")?.body as any)?.messages?.[0]?.content?.[0]?.text ?? "{}");
-      const rvG = (calls.find((c) => c.role === "reviewer")?.body as any)?.messages?.[0]?.content?.[0]?.text ?? "";
+      const rvG = ((calls.find((c) => c.role === "reviewer")?.body as any)?.messages?.[0]?.content ?? []).find((b: any) => String(b.text ?? "").includes("DIFF:\n"))?.text ?? "";
       const dG = JSON.parse(rvG.slice(rvG.indexOf("DIFF:\n") + 6) || "null");
       same("FX.7 **الإعادةُ بعد تصحيح البوّابات تقرأ المصحَّح** (`correctedByGates` بلا الجهاز المحذوف)، والفرقُ لا يذكر حذفَه ثانيةً",
         [apG.json?.code, wG.revision?.previousPlan?.correctedByGates, (wG.revision?.previousPlan?.plan?.devices ?? []).map((d: any) => d.deviceCode),
           JSON.stringify(dG ?? {}).includes("device:tecar")], ["proposal_changed", true, ["electro"], false]);
       await q(`UPDATE physio_protocol_devices SET centre_use = 'adjunct' WHERE protocol_id = $1 AND device_id = $2`, [P, devId.tecar]);
+    }
+
+    //  (الكلفة) RV.1 — **في «أعِده إلى Bionic AI» الكبيرةُ تُعيد الكاتب**: ملاحظةُ المعتمِد لم تُنفَّذ (المراجعُ يضعها «كبيرة») ⟵ جولةُ كاتبٍ ثانية،
+    //  لا خطّةٌ تتجاهل الملاحظةَ تُحفظ و«لم تُحلّ» للمعتمِد.
+    {
+      const pM = await patient("مراد سالم");
+      await sign(pM);
+      const { plan: planM0 } = await writePlan(pM);
+      const planM = Number(planM0.id);
+      await call("POST", `/api/physio/plans/${planM}/opus-return`, S.sup, { note: "اجعلها ثلاثاً في الأسبوع" });
+      resetModel();
+      queues.writer.push(msg([tu("submit_plan", lib())]), msg([tu("submit_plan", lib({ dose: { total_sessions: 12, sessions_per_week: 3, session_minutes: 50, why_en: null } }))]));
+      queues.reviewer.push(msg([tu("submit_review", { verdict: "revise", summary_ar: "لم تُنفَّذ الملاحظة",
+        issues: [{ id: "n1", severity: "major", area: "dose", problem_en: "approver note unmet", problem_ar: "ملاحظةُ المعتمِد لم تُنفَّذ", fix_en: "3/week" }], checked: ["note"] })]), pass());
+      await runAgentOnce({ skipReconcile: true });
+      const jM = await lastJob(pM);
+      same("RV.1 **«أعِده» والمراجعُ يقول «الملاحظةُ لم تُنفَّذ» (كبيرة) ⟵ جولةُ كاتبٍ ثانية ومراجعٌ ثانٍ**، والخطّةُ بالملاحظة، ولا «لم تُحلّ»",
+        [jM.kind, jM.status, calls.filter((c) => c.role === "writer").length, calls.filter((c) => c.role === "reviewer").length, (await planRow(planM)).sessions_per_week,
+          (jM.result?.unresolved?.reviewer ?? []).length], ["revise", "succeeded", 2, 2, 3, 0]);
     }
 
     //  §4.hg — **على النقاط الحقيقية: خطّةٌ مخزَّنة بأرقامٍ هنديّة والواجهةُ تعيدها لاتينية** (ردُّ الخادم يحوّلها): التعديلُ الذي لم يمسّ شيئاً ⟵ `no_change`

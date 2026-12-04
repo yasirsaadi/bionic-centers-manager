@@ -101,8 +101,8 @@ export interface V2Field {
   en: string;
   kind: V2Kind;
   options?: readonly Opt[];
-  /** في `multi`: الرمزُ الذي لا يجتمع مع غيره («لا شيء»). */
-  exclusive?: string;
+  /** في `multi`: الرمزُ أو الرموزُ التي لا تجتمع مع غيرها («لا شيء» و«غير معروف»). أوّلُها يغلب حين يُختار أكثرُ من واحد. */
+  exclusive?: string | readonly string[];
   min?: number;
   max?: number;
   /** في `num`: الخطوة (EDSS بنصف درجة). */
@@ -119,6 +119,15 @@ export interface V2Field {
 }
 
 export const V2_YES_NO: readonly Opt[] = [o("yes", "Yes", "نعم"), o("no", "No", "لا")];
+/**
+ * **«غير معروف — يُعامَل بالأسوأ» في ورقة السلامة** (قرارُ المالك ٢٠٢٦-١٢-٠٤ — تقريرُ وكيل المتصفّح): كان الفاحصُ يخترع قيمةً لخانةٍ لا يعرفها.
+ * خيارٌ في الورقة نفسِها (كـ«جلطةٌ وريدية سابقة») يملأ الإلزام، والموانعُ تقرؤه بأسوأ قيمه (`SHEET_UNKNOWN_WORST`) — لا مسارَ `unknownFields`.
+ */
+export const SHEET_UNKNOWN = "unknown";
+export const SHEET_UNKNOWN_OPT: Opt = o(SHEET_UNKNOWN, "Unknown — treated as worst case", "غير معروف — يُعامَل بالأسوأ");
+/** رموزُ `exclusive` قائمةً. */
+export const exclusiveCodes = (f: Pick<V2Field, "exclusive">): readonly string[] =>
+  f.exclusive === undefined ? [] : typeof f.exclusive === "string" ? [f.exclusive] : f.exclusive;
 const SIDES4: readonly Opt[] = [o("right", "Right", "يمين"), o("left", "Left", "يسار"), o("both", "Both sides", "الجانبان"), o("axial", "Axial (spine)", "محوريّ (العمود الفقري)")];
 const grades = (list: string[]): Opt[] => list.map((g) => o(g, g, g));
 
@@ -578,7 +587,7 @@ export const V2_IMPLANTS: readonly Opt[] = [
   o("none", "None", "لا شيء"), o("pacemaker", "Pacemaker", "منظّمُ ضربات"), o("icd", "Implanted defibrillator", "مزيلُ رجفانٍ مزروع"),
   o("dbs", "Deep brain stimulator", "منبّهُ دماغٍ عميق"), o("spinal_stim", "Spinal cord stimulator", "منبّهُ نخاع"),
   o("drug_pump", "Drug pump", "مضخّةُ دواء"), o("shunt", "Programmable shunt", "صمّامُ تحويلة قابل للبرمجة"),
-  o("cochlear", "Cochlear implant", "قوقعةٌ سمعية"), o("other", "Other", "غيرها"),
+  o("cochlear", "Cochlear implant", "قوقعةٌ سمعية"), o("other", "Other", "غيرها"), SHEET_UNKNOWN_OPT,
 ];
 export const V2_METAL_TYPES: readonly Opt[] = [
   o("joint_replacement", "Joint replacement", "مفصلٌ صناعيّ"), o("plate_screws", "Plate / screws", "صفيحةٌ أو براغي"),
@@ -588,7 +597,7 @@ export const V2_METAL_TYPES: readonly Opt[] = [
 export const V2_ANTICOAG: readonly Opt[] = [
   o("none", "None", "لا شيء"), o("warfarin", "Warfarin", "وارفارين"), o("doac", "Direct oral anticoagulant", "مضادُّ تخثّرٍ حديث"),
   o("antiplatelet", "Antiplatelet (not aspirin)", "مضادُّ صفائح غير الأسبرين"), o("aspirin", "Aspirin only", "أسبرين فقط"),
-  o("bleeding_disorder", "Bleeding disorder", "اضطرابُ نزف"),
+  o("bleeding_disorder", "Bleeding disorder", "اضطرابُ نزف"), SHEET_UNKNOWN_OPT,
 ];
 export const V2_SKIN: readonly Opt[] = [
   o("none", "None", "سليم"), o("unhealed_wound", "Unhealed wound", "جرحٌ لم يلتئم"), o("portals", "Arthroscopy portals", "منافذُ تنظير"),
@@ -619,7 +628,7 @@ export const V2_BONE: readonly Opt[] = [
   o("none", "None", "لا شيء"), o("osteoporosis", "Confirmed osteoporosis", "هشاشةٌ مؤكّدة"),
   o("fragility_fracture", "Previous fragility fracture", "كسرُ هشاشةٍ سابق"),
   //  نقدُ التصميم §أ.٣: «≥٥ ملغ ثلاثة أشهر» بلا مصدرٍ في الترحيلات — فيُسأل «طويل الأمد» بلا رقم.
-  o("long_term_oral_steroid", "Long-term oral corticosteroid", "كورتيزونٌ فمويّ طويلُ الأمد"),
+  o("long_term_oral_steroid", "Long-term oral corticosteroid", "كورتيزونٌ فمويّ طويلُ الأمد"), SHEET_UNKNOWN_OPT,
 ];
 export const V2_FAC: readonly Opt[] = [
   o("0", "FAC 0 — cannot walk", "0 — لا يمشي"), o("1", "FAC 1 — continuous help of one person", "1 — بمساعدة شخصٍ مستمرّة"),
@@ -687,20 +696,20 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   ch("sensationInArea", "هل نقصُ الإحساس داخل منطقة العلاج؟", "Is the sensory loss inside the treatment area?",
     [o("yes", "Yes — inside the treatment area", "نعم، داخل منطقة العلاج"), o("no", "No — outside the treatment area", "لا، خارجها")],
     { ...REQ, when: (c) => c.ruleset === "v3" && (c.sensation === "impaired" || c.sensation === "absent") }),
-  yn("canReportHeat", "يستطيع أن يقول «حارّ» أو «يؤلم» في وقته", "Can report heat or pain in time", REQ),
+  yn("canReportHeat", "يستطيع أن يقول «حارّ» أو «يؤلم» في وقته", "Can report heat or pain in time", { ...REQ, options: [...V2_YES_NO, SHEET_UNKNOWN_OPT] }),
   ch("fac", "مستوى المشي (FAC)", "Functional Ambulation Category", V2_FAC, REQ),
   ch("walkingAid", "أداةُ المشي", "Walking aid", [o("none", "None", "لا شيء"), o("cane", "Cane", "عصا"), o("crutches", "Crutches", "عكّازان"),
     o("walker", "Walker", "مشّاية"), o("wheelchair", "Wheelchair", "كرسيّ متحرّك")], REQ),
-  { key: "implants", ar: "أجهزةٌ مزروعة", en: "Implanted devices", kind: "multi", options: V2_IMPLANTS, exclusive: "none", required: true },
+  { key: "implants", ar: "أجهزةٌ مزروعة", en: "Implanted devices", kind: "multi", options: V2_IMPLANTS, exclusive: [SHEET_UNKNOWN, "none"], required: true },
   tx("implantsOther", "الجهازُ المزروع بالتحديد", "Implanted device (specify)", { ...REQ, when: (c) => Array.isArray(c.core.implants) && c.core.implants.includes("other") }),
   //  §4.hd — في الإصدار الثالث يُسأل المعدنُ دائماً (المجموعةُ قد لا تُعرف).
-  yn("metalInField", "معدنٌ في منطقة العلاج", "Metal in the treatment area", { ...REQ, when: (c) => c.ruleset === "v3" || metalApplies(c) }),
+  yn("metalInField", "معدنٌ في منطقة العلاج", "Metal in the treatment area", { ...REQ, options: [...V2_YES_NO, SHEET_UNKNOWN_OPT], when: (c) => c.ruleset === "v3" || metalApplies(c) }),
   { key: "metalTypes", ar: "نوعُ المعدن", en: "Metal type", kind: "multi", options: V2_METAL_TYPES, required: true,
     when: (c) => (c.ruleset === "v3" || metalApplies(c)) && c.core.metalInField === "yes" },
-  yn("pregnant", "حامل", "Pregnant", { ...REQ, when: pregnancyApplies }),
+  yn("pregnant", "حامل", "Pregnant", { ...REQ, options: [...V2_YES_NO, SHEET_UNKNOWN_OPT], when: pregnancyApplies }),
   int("pregnancyMonth", "شهرُ الحمل", "Month of pregnancy", 1, 9, { ...REQ, when: (c) => pregnancyApplies(c) && c.core.pregnant === "yes" }),
   yn("breastfeeding", "ترضع", "Breastfeeding", { ...REQ, when: pregnancyApplies }),
-  { key: "anticoagulant", ar: "مضادّاتُ التخثّر أو اضطرابُ نزف", en: "Anticoagulants / bleeding disorder", kind: "multi", options: V2_ANTICOAG, exclusive: "none", required: true },
+  { key: "anticoagulant", ar: "مضادّاتُ التخثّر أو اضطرابُ نزف", en: "Anticoagulants / bleeding disorder", kind: "multi", options: V2_ANTICOAG, exclusive: [SHEET_UNKNOWN, "none"], required: true },
   ch("diabetes", "السكّري", "Diabetes", [o("no", "No", "لا"), o("oral", "Tablets", "بالحبوب"), o("insulin", "Insulin / secretagogues", "بالإنسولين أو الغليبنكلاميد ونحوه")], REQ),
   yn("neuropathy", "اعتلالُ أعصاب القدم", "Diabetic foot neuropathy", { ...REQ, when: (c) => c.core.diabetes === "oral" || c.core.diabetes === "insulin" }),
   //  سكّرُ الأساس لمريض الإنسولين وحده (§ج.١٨) — وفحصُ ما قبل الجهد في كلّ جلسة يبقى على شاشة الجلسة لا المعاينة (§ج.١٧).
@@ -723,7 +732,7 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
     { ...REQ, when: (c) => c.ruleset === "v3" || (c.group !== null && (STEROID_GROUPS.includes(c.group) || c.condition === "jia")) }),
   dt("steroidInjectionDate", "تاريخُ آخر حقنة", "Last injection date", { ...REQ, when: (c) => c.core.steroidInjection === "yes" }),
   int("steroidInjectionsPerYear", "عددُ الحقن في السنة", "Injections per year", 1, 20, { when: (c) => c.core.steroidInjection === "yes" }),
-  { key: "boneHealth", ar: "هشاشةُ العظام أو الكورتيزون الفمويّ", en: "Bone health / oral corticosteroid", kind: "multi", options: V2_BONE, exclusive: "none", required: true },
+  { key: "boneHealth", ar: "هشاشةُ العظام أو الكورتيزون الفمويّ", en: "Bone health / oral corticosteroid", kind: "multi", options: V2_BONE, exclusive: [SHEET_UNKNOWN, "none"], required: true },
   int("fallsLastYear", "السقطاتُ في السنة الماضية", "Falls in the past year", 0, 50, REQ),
   yn("fallInjury", "أُصيب في سقطة", "Injured in a fall", { ...REQ, when: (c) => typeof c.core.fallsLastYear === "number" && c.core.fallsLastYear > 0 }),
   yn("fallLongLie", "بقي على الأرض ساعةً فأكثر", "Lay on the floor ≥1 hour", { ...REQ, when: (c) => typeof c.core.fallsLastYear === "number" && c.core.fallsLastYear > 0 }),
@@ -731,7 +740,7 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   yn("fasting", "يصوم الآن (رمضان أو غيره)", "Fasting now (Ramadan or other)", REQ),
   tx("fastingTiming", "التوقيتُ قياساً إلى الإفطار", "Timing relative to iftar", { when: (c) => c.core.fasting === "yes" }),
   //  §ب.٧: ١٤٩ و١٥٧ («uncontrolled epilepsy as a caution with stimulation») و١٧٦ و١٦٦.
-  ch("epilepsy", "الصرع", "Epilepsy", [o("none", "None", "لا يوجد"), o("controlled", "Controlled", "مضبوط"), o("uncontrolled", "Uncontrolled", "غير مضبوط")], REQ),
+  ch("epilepsy", "الصرع", "Epilepsy", [o("none", "None", "لا يوجد"), o("controlled", "Controlled", "مضبوط"), o("uncontrolled", "Uncontrolled", "غير مضبوط"), SHEET_UNKNOWN_OPT], REQ),
   //  §ب.١٢: مؤشّرٌ للعدوى في ١١٩ و١٢٤ و١٢٥ و١٢٦ و١٢٨ و١٤٩ و١٥١ و١٦٩ و١٧١ و١٧٣ و١٧٧.
   yn("immunosuppressed", "كبتُ مناعة أو دواءٌ بيولوجيّ", "Immunosuppression / biologic", REQ),
   tx("immunosuppressionType", "نوعُ كبت المناعة أو الدواء", "Immunosuppression / drug type", { when: (c) => c.core.immunosuppressed === "yes" }),
@@ -1177,8 +1186,10 @@ export function examAskableFields(a: unknown, texts?: readonly (string | null | 
     if (!m) continue;
     const cf = conditionField(m);
     if (cf && isEmptyValue(c.module.condition)) push("module.condition", c.group ? cf : { ...cf, options: V2_MODULES.flatMap((x) => x.conditions ?? []).map((x) => o(x.code, x.en, x.ar)) });
-    //  المجموعةُ مؤكَّدة: ما ينطبق الآن (وما يتبع حالةً لم تُختر بعد)؛ وبلا مجموعة: خاناتُ كلّ وحدة.
-    for (const f of m.fields) if (isEmptyValue(c.module[f.key]) && (!c.group || applies(f, c) || c.condition === null)) push(`module.${f.key}`, f);
+    //  المجموعةُ مختارة: ما ينطبق الآن (وما يتبع حالةً لم تُختر بعد). **وبلا مجموعة: لا خانةَ وحدة** (تقريرُ وكيل المتصفّح، الإعادة ٢):
+    //  كانت تُعرض خاناتُ الوحدات كلّها فسُئلت مسوّدةُ ركبةٍ «الصلاة على الأرض» من وحدة الاستبدال، ورُدّ جوابُها. تُسأل في الجولة التالية بعد المجموعة.
+    if (!c.group) continue;
+    for (const f of m.fields) if (isEmptyValue(c.module[f.key]) && (applies(f, c) || c.condition === null)) push(`module.${f.key}`, f);
   }
   for (const f of V2_CORE_FIELDS) {
     if (f.key === "group" || V3_REQUIRED_CORE.has(f.key)) continue;
@@ -1233,7 +1244,9 @@ function normalizeField(f: V2Field, raw: unknown, today?: string): FieldResult {
         if (typeof x !== "string" || !allowed.has(x)) return bad();
         if (!picked.includes(x)) picked.push(x);
       }
-      if (f.exclusive && picked.includes(f.exclusive)) return { ok: true, v: [f.exclusive] };
+      //  «غير معروف» قبل «لا شيء» — الأسوأُ يغلب حين يُختاران معاً.
+      const ex = exclusiveCodes(f).find((x) => picked.includes(x));
+      if (ex) return { ok: true, v: [ex] };
       return { ok: true, v: (f.options ?? []).map((x) => x.code).filter((c) => picked.includes(c)) };
     }
     case "int":
@@ -1627,8 +1640,49 @@ function worstCaseExtra(a: PhysioExamV2, opts: { today: string }, realBanned: Re
   return out;
 }
 
-/** **جسمُ القواعد** كما كان — يُقرأ على المعاينة الحقيقية وعلى كلّ إكمالٍ لمجهولها. */
+/**
+ * **أسوأُ قيم «غير معروف — يُعامَل بالأسوأ»** لكلّ خانةٍ فيها (`SHEET_UNKNOWN`): القائمةُ كلُّها في المتعدّد، و«لا» للحرارة، و«نعم» للحمل،
+ * والمعدنُ بأنواعه كلّها، والصرعُ غيرُ مضبوط. **ما تمنعه أيُّ قيمةٍ حقيقية يمنعه المجهول** (اختبارُ الخاصّية في `test:physio-exam-v2`).
+ */
+const concreteCodes = (opts: readonly Opt[]) => opts.map((x) => x.code).filter((c) => c !== "none" && c !== SHEET_UNKNOWN);
+export const SHEET_UNKNOWN_WORST: Readonly<Record<string, V2Values>> = {
+  anticoagulant: { anticoagulant: concreteCodes(V2_ANTICOAG) },
+  implants: { implants: concreteCodes(V2_IMPLANTS) },
+  boneHealth: { boneHealth: concreteCodes(V2_BONE) },
+  canReportHeat: { canReportHeat: "no" },
+  metalInField: { metalInField: "yes", metalTypes: concreteCodes(V2_METAL_TYPES) },
+  pregnant: { pregnant: "yes" },
+  epilepsy: { epilepsy: "uncontrolled" },
+};
+/** خاناتُ ورقة السلامة المجابة «غير معروف — يُعامَل بالأسوأ» في هذه المعاينة. */
+export function sheetUnknownKeys(core: V2Values | null | undefined): string[] {
+  const c = core ?? {};
+  return Object.keys(SHEET_UNKNOWN_WORST).filter((k) => (Array.isArray(c[k]) ? (c[k] as string[]).includes(SHEET_UNKNOWN) : c[k] === SHEET_UNKNOWN));
+}
+const withSheetWorst = (a: PhysioExamV2, keys: readonly string[]): PhysioExamV2 =>
+  ({ ...a, core: Object.assign({ ...(a.core ?? {}) }, ...keys.map((k) => SHEET_UNKNOWN_WORST[k])) });
+/** **القواعدُ مع المجهول**: ما تمنعه أسوأُ القيم ولا تمنعه المعاينةُ كما هي ⟵ يُمنع بسببٍ يسمّي الخانةَ المجهولة. */
 function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
+  const base = baseRules(a, opts);
+  const unk = sheetUnknownKeys(a.core);
+  if (!unk.length) return base;
+  const reasons = new Map(base.map((d) => [d.deviceCode, d.reasonAr]));
+  const label = (k: string) => V2_CORE_FIELDS.find((f) => f.key === k)?.ar ?? k;
+  //  **مرّةً لكلّ خانةٍ مجهولة** (مراجعةُ الفرع): كان يُعاد لكلّ جهازٍ إضافيّ — ٩٫٥ مللي ثانية للسبع بلا مجموعة.
+  const perKey = unk.map((k) => [k, new Set(baseRules(withSheetWorst(a, [k]), opts).map((x) => x.deviceCode))] as const);
+  for (const d of baseRules(withSheetWorst(a, unk), opts)) {
+    if (reasons.has(d.deviceCode)) continue;
+    const who = perKey.filter(([, devs]) => devs.has(d.deviceCode)).map(([k]) => k);
+    reasons.set(d.deviceCode, `${(who.length ? who : unk).map((k) => `«${label(k)}»`).join(" و")} غير معروف — يُعامَل بالأسوأ`);
+  }
+  return DEVICE_ORDER.filter((d) => reasons.has(d)).map((d) => ({ deviceCode: d, reasonAr: reasons.get(d)! }));
+}
+/** عددُ مرّات `baseRules` — للاختبار وحده (غم.٨: لا يُعاد لكلّ جهاز). */
+let baseRulesCalls = 0;
+export const baseRulesCallsForTests = (): number => baseRulesCalls;
+/** **جسمُ القواعد** كما كان — يُقرأ على المعاينة الحقيقية وعلى كلّ إكمالٍ لمجهولها. */
+function baseRules(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
+  baseRulesCalls++;
   const core = a.core ?? {};
   const mod = a.module ?? {};
   const c = examV2Ctx(a);
@@ -1652,7 +1706,7 @@ function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
   //  م.٣ صمّامُ التحويلة والمضخّة والقوقعة ومنبّهُ النخاع — ١٦٦ · ١٦٧ · ١٦٨ · ١١٩: المغناطيسُ إلّا بإذن الطبيب.
   if (anyOf("implants", ["shunt", "drug_pump", "cochlear", "spinal_stim"])) block(["megnatik"], "جهازٌ مزروع (صمّامُ تحويلة أو مضخّة أو قوقعة أو منبّهُ نخاع)");
   //  م.٣ب **وأيُّ جهازٍ مزروع يمنع الموجاتِ الصادمة** — CONTRA العامّ في ترحيل ١٣١ («a pacemaker or implanted device»)؛ والمنظّمُ والمزيلُ في م.١.
-  if (Array.isArray(core.implants) && core.implants.some((x) => x !== "none" && x !== "pacemaker" && x !== "icd")) {
+  if (Array.isArray(core.implants) && core.implants.some((x) => x !== "none" && x !== SHEET_UNKNOWN && x !== "pacemaker" && x !== "icd")) {
     block(["shockwaves"], "جهازٌ مزروع — مانعٌ عامّ في نشرة الموجات الصادمة");
   }
   //  م.٤ الحمل — ١١٩ · ١٢٤ · ١٢٨ · ١٤٩ · ١٤٥ · ١٥٥ · ١٥٦ · ١٦١؛ والتحفيزُ فوق البطن والحوض لمجموعة أسفل الظهر.
@@ -1709,7 +1763,7 @@ function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
   //  م.١٤ صفائحُ النموّ المفتوحة — ١٧٧ · ١٧٦ · ١٦٦ · ١٨٠ وCONTRA العامّ. واستثناءُ المراهق في آخر نموّه «بقرار» فلا تملكه القاعدةُ الحتمية.
   if (c.ageYears !== null && c.ageYears < 18) block(["shockwaves", "ultrasound", "laser"], "صفائحُ نموٍّ مفتوحة (دون 18 سنة)");
   //  م.١٥ الهشاشة وكسرُ الفقرة والعمودُ الملتحم — ١١٩ · ١٢٤ · ١٢٥ · ١٦٨ · ١٧٣ · ١٦٩ · ١٥٣ · ١٦٧: لا شدّ.
-  if (Array.isArray(core.boneHealth) && core.boneHealth.some((x) => x !== "none")) block(["traction"], "هشاشةُ عظامٍ أو كورتيزونٌ فمويّ طويل الأمد");
+  if (Array.isArray(core.boneHealth) && core.boneHealth.some((x) => x !== "none" && x !== SHEET_UNKNOWN)) block(["traction"], "هشاشةُ عظامٍ أو كورتيزونٌ فمويّ طويل الأمد");
   if (mod.boneStatus === "vertebral_fracture") block(["traction"], "كسرٌ سابق في فقرة");
   if (mod.fusedSpine === "yes") block(["traction"], "عمودٌ ملتحم");
   //  م.١٦ ذيلُ الفرس والضعفُ المتزايد واعتلالُ النخاع والأعراضُ في الجانبين — ١٤٥ · ١٥٣ · ١٥١ · ١٢٥: لا شدّ.

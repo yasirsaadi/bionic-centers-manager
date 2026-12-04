@@ -10,6 +10,7 @@ import { btlModelById, btlModelsFor, unitAr, type BtlModel } from "./btl_devices
 import { AGE_GROUPS, PROTOCOL_CATEGORIES, TOTAL_SESSIONS_MAX, doseError, normalizeDose, type CentreUse } from "./physio_protocols";
 import { BODY_REGIONS, EXERCISE_KINDS } from "./physio_exercises";
 import { EXERCISE_DEVICE_CODE } from "./physio_plans";
+import { visitSpan } from "./physio_plan_schedule";
 import { WEIGHT_BEARING_DEVICES } from "./physio_constraint_gate";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling, type AgentSource, type LibraryProtocolDraft, type PlanMeasure, type ProposedCard,
   type SubmittedPlan } from "./physio_agent";
@@ -216,6 +217,8 @@ export const GATE_REASONS: Record<string, string> = {
   library_protocol_group_other: "بروتوكولُ المكتبة يحتاج مجموعةَ التشخيص الحقيقية",
   library_protocol_outside_group: "بروتوكولُ المكتبة ليس من مجموعة المعاينة وحالتِها",
   exam_text_safety_conflict: "في النصّ ما يخالف ورقةَ السلامة",
+  device_minutes_from_plan: "مدّةُ الجهاز في الإعدادات من دقائق الخطّة",
+  stale_visit_reference: "نصٌّ منسوخ من البروتوكول يذكر زيارةً بعد آخر زيارة في الخطّة",
   no_settings: "لا برنامجَ ولا قيمَ احتياطيةً ولا إعداداتٍ في البروتوكول — لا يجد المعالجُ ما يضبط به الجهاز",
 };
 
@@ -290,7 +293,8 @@ export function rescalePhaseRanges<T extends { sessionFrom: number | null; sessi
  * **خطّةُ المكتبة تُبنى من البروتوكول** — مراحلُه وتمارينُها بجرعتها، وإعداداتُ أجهزته المكتوبة، كما ينسخها «خطة جديدة»؛ والنموذجُ يختار داخلها:
  * التبديلُ والحذفُ والإضافةُ بأرقام بطاقاتٍ **معتمَدة** في مرحلتها، وملاحظاتُ المراحل ملاحظاتٌ لا نصوص. وما لا يطابق ⟵ سطرٌ في السجلّ ويُتجاهل.
  */
-export function buildLibraryPlan(protocol: GateProtocol, s: SubmittedPlan, exercises: ReadonlyMap<number, GateExercise>, total: number, log: GateLogEntry[], at?: string): {
+export function buildLibraryPlan(protocol: GateProtocol, s: SubmittedPlan, exercises: ReadonlyMap<number, GateExercise>, total: number, log: GateLogEntry[], at?: string,
+  sessionsPerWeek?: number | null): {
   phases: BuiltPhase[]; changes: GatedPlan["exerciseChanges"];
 } {
   const add = (e: Omit<GateLogEntry, "at">) => log.push({ ...e, ...(at ? { at } : {}) });
@@ -338,7 +342,115 @@ export function buildLibraryPlan(protocol: GateProtocol, s: SubmittedPlan, exerc
     ph.notes = [ph.notes, `Bionic AI: ${n.noteAr}`].filter(Boolean).join("\n");
     if (n.noteEn) ph.notesEn = [ph.notesEn, `Bionic AI: ${n.noteEn}`].filter(Boolean).join("\n");
   }
-  return { phases: protocol.totalSessions && protocol.totalSessions !== total ? rescalePhaseRanges(phases, protocol.totalSessions, total) : phases, changes };
+  const rescaled = protocol.totalSessions && protocol.totalSessions !== total ? rescalePhaseRanges(phases, protocol.totalSessions, total) : phases;
+  //  تقريرُ وكيل المتصفّح (الحالة ٢): توقيتُ المرحلة نصٌّ كُتب لعدد البروتوكول وتواتره — فإن اختلف أحدُهما يُحسب من نطاق المرحلة الجديد وتواتر الخطّة.
+  const spw = sessionsPerWeek ?? protocol.sessionsPerWeek ?? null;
+  const changed = (protocol.totalSessions != null && protocol.totalSessions !== total)
+    || (spw != null && protocol.sessionsPerWeek != null && spw !== protocol.sessionsPerWeek);
+  //  ونصُّ البروتوكول لا يُمحى أبداً (مراجعةُ التحقّق): المحسوبُ قبله، وبروتوكولاتُ الكتل لا يُحسب لها أسبوعٌ خطّيّ (`restampPhaseTimeframes`).
+  return { phases: changed ? restampPhaseTimeframes(rescaled, spw) : rescaled, changes };
+}
+
+//  السطرُ المحسوب بصيغته في أوّل النصّ (بعزله أو بلاه) — يُنزع ليبقى نصُّ البروتوكول وحده ثمّ يُحسب من جديد.
+const COMPUTED_TF = {
+  ar: /^الزيارات [\u2066\u2069\d–-]+ ≈ .+? بمعدّل \d+ في الأسبوع(?: — |$)/,
+  en: /^Visits [\u2066\u2069\d–-]+ ≈ .+? at \d+\/week(?: — |$)/,
+} as const;
+/** نصُّ البروتوكول في توقيت المرحلة بلا السطر المحسوب. */
+export function protocolTimeframePart(t: string | null | undefined, lang: "ar" | "en"): string | null {
+  const s = String(t ?? "").replace(COMPUTED_TF[lang], "").trim();
+  return s || null;
+}
+/**
+ * **مراحلُ بالكتل أو بأسابيع ما بعد العملية** (الكفّةُ المدوّرة ١٧٨ والرباطُ الصليبيّ ١٥٩): الزياراتُ غيرُ متّصلة بالأسابيع — بينها فتراتٌ منزلية
+ * وإذنُ الجرّاح — فلا يصحّ لها «الزيارات ٧–١٢ ≈ الأسبوع ٢»، ونصُّ البروتوكول يبقى وحده.
+ */
+export function phasesAreBlocks(phases: readonly { timeframe: string | null; timeframeEn: string | null }[]): boolean {
+  return phases.some((p) => {
+    const ar = stripMarks(protocolTimeframePart(p.timeframe, "ar") ?? ""), en = protocolTimeframePart(p.timeframeEn, "en") ?? "";
+    if (/كتل/.test(ar) || /\bblocks?\b/i.test(en)) return true;
+    const week = /[اأ]سبوع|[اأ]سابيع/.test(ar) || /\bweeks?\b/i.test(en);
+    const postOp = /بعد العملي|الجراح/.test(ar) || /post-?op|after (?:the )?(?:surgery|operation)|surgeon/i.test(en);
+    return week && postOp;
+  });
+}
+/** **توقيتُ المرحلة من نطاقها وتواتر الخطّة** — المحسوبُ ثمّ نصُّ البروتوكول («… — نحو الأسبوع الأوّل»)، ولمراحل الكتل نصُّ البروتوكول وحده.
+ *  تُستدعى في البناء وفي كلّ تعديلٍ يغيّر النطاقاتِ أو التواتر. */
+export function restampPhaseTimeframes<T extends { sessionFrom: number | null; sessionTo: number | null; timeframe: string | null; timeframeEn: string | null }>(
+  phases: T[], perWeek: number | null): T[] {
+  const blocks = phasesAreBlocks(phases);
+  return phases.map((ph) => {
+    const oa = protocolTimeframePart(ph.timeframe, "ar"), oe = protocolTimeframePart(ph.timeframeEn, "en");
+    if (blocks) return { ...ph, timeframe: oa, timeframeEn: oe };
+    const join = (c: string | null, o: string | null) => [c, o].filter(Boolean).join(" — ") || null;
+    return { ...ph, timeframe: join(phaseTimeframeText(ph.sessionFrom, ph.sessionTo, perWeek, "ar"), oa),
+      timeframeEn: join(phaseTimeframeText(ph.sessionFrom, ph.sessionTo, perWeek, "en"), oe) };
+  });
+}
+
+/** «الزيارات 1–6 ≈ الأسبوعان 1–2 بمعدّل 5 في الأسبوع» — من نطاق المرحلة وتواتر الخطّة، أو `null` (الواجهةُ تشتقّه). */
+export function phaseTimeframeText(from: number | null, to: number | null, perWeek: number | null, lang: "ar" | "en"): string | null {
+  if (!from || !to || !perWeek || perWeek < 1 || to < from) return null;
+  const wa = Math.ceil(from / perWeek), wb = Math.ceil(to / perWeek);
+  if (lang === "en") return `Visits ${from}–${to} ≈ ${wa === wb ? `week ${wa}` : `weeks ${wa}–${wb}`} at ${perWeek}/week`;
+  const weeks = wa === wb ? `الأسبوع ${wa}` : `${wb - wa === 1 ? "الأسبوعان" : "الأسابيع"} ${visitSpan(wa, wb)}`;
+  return `الزيارات ${visitSpan(from, to)} ≈ ${weeks} بمعدّل ${perWeek} في الأسبوع`;
+}
+
+// ══ إشارةٌ إلى زيارةٍ بعد آخر الخطّة (تقريرُ وكيل المتصفّح، الحالتان ٥ و١٠) ═══════════════════════════════════════
+//  نصوصُ المرحلة تُنسخ من البروتوكول بحرفها؛ فإن قصُرت الخطّةُ عنه بقي «في الجلسة ١٨: تمديدٌ…» في خطّةٍ من ١٢ زيارة. لا يُعدَّل النصُّ تلقائياً
+//  (قد يكون شرطاً سريرياً) — يُقال للكاتب في الجولات وللمعتمِد في السجلّ، تنبيهاً لا منعاً (الكاتبُ لا يملك نصَّ البروتوكول).
+const STALE_FIELDS: readonly [keyof BuiltPhase, string][] = [
+  ["goals", "الأهداف"], ["goalsEn", "الأهداف بالإنكليزية"], ["progressCriteria", "معاييرُ الانتقال"], ["progressCriteriaEn", "معاييرُ الانتقال بالإنكليزية"],
+  ["education", "التثقيف"], ["educationEn", "التثقيف بالإنكليزية"], ["notes", "الملاحظات"], ["notesEn", "الملاحظات بالإنكليزية"],
+];
+const N = "(\\d+)";
+//  ما بعد الرقم يقول إنه ليس رقمَ زيارة: وحدةٌ أو «٪» أو «°» أو كسرٌ — «جلسة ٤٥ دقيقة» و«الجلسات ٩٢٪» مدّةٌ ونسبة (مراجعةُ التحقّق).
+const NOT_VISIT = `[-–—\\u066A%°]|[.,]\\d|\\d|دقيق|ثاني|مر|كغ|كيلو|سم|متر|مم|درج|اسبوع|أسبوع|يوم|شهر|ساع|نقط|خطو|ضرب|نبض|واط|هرتز|ملي`;
+const STALE_PATTERNS: readonly RegExp[] = [
+  new RegExp(`(?:الجلسات|الجلسة|الزيارات|الزيارة|جلسات|جلسة|زيارات|زيارة)\\s*${N}(?:\\s*[-–—]\\s*${N})?(?!\\s*(?:${NOT_VISIT}))`, "g"),
+  //  «حتى ٢٤» عددَ زيارات — لا «حتى ٥ من ١٠» ولا «حتى ٣٠ ثانية» ولا «حتى ٨٠٪» ولا «حتى ١٠–١٥ دقيقة».
+  new RegExp(`حت[ىي]\\s*${N}(?!\\s*(?:${NOT_VISIT}|من))`, "g"),
+  new RegExp(`\\b(?:sessions?|visits?)\\s*${N}(?:\\s*(?:-|–|—|to)\\s*${N})?`, "gi"),
+  new RegExp(`\\(\\s*(?:to|until)\\s+${N}\\s*\\)`, "gi"),
+];
+const stripMarks = (t: string) => toEnglishDigits(t).replace(/[\u064B-\u0652\u0670\u0640]/g, "");
+/** أرقامُ الزيارات التي يذكرها النصّ وتتجاوز آخرَ زيارة. */
+export function staleVisitNumbers(text: string | null | undefined, total: number): number[] {
+  const t = stripMarks(String(text ?? ""));
+  const out = new Set<number>();
+  for (const re of STALE_PATTERNS) for (const m of Array.from(t.matchAll(re))) {
+    for (const g of m.slice(1)) { const n = g === undefined ? NaN : Number(g); if (Number.isInteger(n) && n > total) out.add(n); }
+  }
+  return Array.from(out).sort((a, b) => a - b);
+}
+/** **نصٌّ منسوخ يذكر زيارةً بعد آخر الخطّة** — تنبيهٌ لكلّ مرحلةٍ وخانة. */
+export function staleVisitReferenceEntries(phases: readonly BuiltPhase[], total: number | null): Omit<GateLogEntry, "at">[] {
+  if (!total || total < 1) return [];
+  const out: Omit<GateLogEntry, "at">[] = [];
+  for (const ph of phases) for (const [k, label] of STALE_FIELDS) {
+    const nums = staleVisitNumbers(ph[k] as string | null, total);
+    if (!nums.length) continue;
+    out.push({ code: "stale_visit_reference", kind: "warning", target: `phase:${ph.position}`,
+      reasonAr: `${GATE_REASONS.stale_visit_reference}: المرحلة ${ph.position} (${label}) تذكر ${nums.length > 1 ? "الزيارات" : "الزيارة"} ${nums.join("، ")} وآخرُ زيارةٍ في الخطّة ${total} — صحّحه بملاحظة المرحلة أو تجاهله إن كان تمديداً مقصوداً`,
+      after: nums });
+  }
+  return out;
+}
+
+/**
+ * **مدّةُ الجهاز واحدة** (تقريرُ وكيل المتصفّح، الحالة ٣ — التحفيزُ ١٥ دقيقة في الجدول و٢٠ في الإعدادات): خانةُ «المدّة» في إعدادات البروتوكول
+ * تُكتب بدقائق الخطّة حين تختلف، ومعها ما كانت عليه (`from`) ليُسجَّل. بلا خانةٍ أو بلا دقائق ⟵ كما هي.
+ */
+export function paramsAtPlanMinutes(params: Record<string, string> | null | undefined, minutes: number | null): { params: Record<string, string>; from: string | null } {
+  const p = { ...(params ?? {}) };
+  const cur = typeof p.durationMin === "string" ? p.durationMin.trim() : "";
+  if (minutes == null || !cur) return { params: p, from: null };
+  const r = protocolNumberRange(cur);
+  //  رقمٌ أو مدىً صرف وحده يُكتب بالدقائق — «حسب التحمّل» و«١٠ لكلّ منطقة» معناهما غيرُ رقم الخطّة فيبقيان كما كُتبا (مراجعةُ التحقّق).
+  if (!r || (r.lo === minutes && r.hi === minutes)) return { params: p, from: null };
+  p.durationMin = String(minutes);
+  return { params: p, from: cur };
 }
 
 /** سطرُ BTL مكتوباً بجانب معاملات الجهاز في الخطّة. */
@@ -499,8 +611,10 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
 
   // ── المراحلُ والتمارين ──
   if (library && pr) {
-    const built = buildLibraryPlan(pr, s, ctx.exercises, total ?? pr.totalSessions ?? 1, log, ctx.at);
+    const built = buildLibraryPlan(pr, s, ctx.exercises, total ?? pr.totalSessions ?? 1, log, ctx.at, spw);
     plan.phases = built.phases; plan.exerciseChanges = built.changes;
+    //  نصٌّ منسوخ يذكر زيارةً بعد آخر الخطّة — حين قصُر العددُ عن البروتوكول وحده (تمديدُ البروتوكول بعد آخر زياراته مقصود).
+    if (total !== null && pr.totalSessions != null && total < pr.totalSessions) for (const e of staleVisitReferenceEntries(plan.phases, total)) add(e);
     if (s.measures.length) add({ code: "measures_from_protocol", kind: "info", target: "measures", reasonAr: GATE_REASONS.measures_from_protocol });
   } else {
     plan.phases = s.phases.map((p, i) => ({
@@ -625,12 +739,16 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
     //  G7–G9b — موديلُ BTL وبرنامجُه وقيمُه.
     const b = gateBtl(d, line, ctx, add);
     if (b.drop) { plan.removed.push({ deviceCode: d.deviceCode, reasonAr: GATE_REASONS.btl_model_missing, by: "gate", code: "btl_model_missing" }); continue; }
+    //  المدّةُ في الإعدادات بدقائق الخطّة — لا ١٥ في الجدول و٢٠ في الإعدادات.
+    const pm = paramsAtPlanMinutes(line?.params, dm);
+    if (pm.from !== null) add({ code: "device_minutes_from_plan", kind: "info", target: `device:${d.deviceCode}`,
+      reasonAr: `المدّة عُدّلت من ${pm.from} إلى ${dm}`, before: pm.from, after: dm });
     plan.devices.push({
       deviceCode: d.deviceCode, use, minutes: dm, everyDays, times,
       parameters: [line?.parameters, btlLineText(b.btl, "ar")].filter(Boolean).join("\n") || null,
       parametersEn: [line?.parametersEn, btlLineText(b.btl, "en")].filter(Boolean).join("\n") || null,
       note: [line?.note, d.reasonAr].filter(Boolean).join("\n") || null, noteEn: [line?.noteEn, d.reasonEn].filter(Boolean).join("\n") || null,
-      evidence: line ? line.evidence : d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: b.btl, protocolParams: line?.params ?? {},
+      evidence: line ? line.evidence : d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: b.btl, protocolParams: pm.params,
       protocolEveryDays: line?.everyDays ?? null, protocolTimes: line?.times ?? null, afterBlock: d.afterBlock ?? null, reassessAr: d.reassessAr ?? null,
       visitsFrom: d.visitsFrom ?? null, visitsTo: d.visitsTo ?? null,
     });
