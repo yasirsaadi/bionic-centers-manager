@@ -125,6 +125,7 @@ export function planSchedule(p: SchedulePlan): PlanSchedule {
     }
     dueAt.set(d.deviceCode, set);
     const remaining = d.times != null ? Math.max(0, d.times - set.size) : 0;
+    //  معروفٌ ومتروكٌ عمداً: `inBlock` و`remaining` قبل حجب يوم الموجات — فالجهازُ الحراريّ الدوريّ الذي حُجب يومَها يُعدّ هنا كأنه أُعطي، فينقص عن `times` مرّةً بلا تعويض.
     //  مراجعةُ Codex على #863: «يُكمَل بعد الزيارات» ينفّذه التنفيذُ للموجات الصادمة وحدها (`shockwaveRemaining` · `afterBlockOffDevices`) —
     //  فلغيرها وعدٌ بزياراتٍ لا تقع: لا يرفع المانع، ويُقال ذلك.
     //  ونطاقٌ ينتهي قبل آخر زيارة لا يُكمَل بعدها — الإكمالُ بعد الخطّة كلِّها وحده.

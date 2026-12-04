@@ -10,7 +10,7 @@
 //  • `snapshotFromAmendDelta` / `snapshotFromAmendFull` — تعديلُ Opus: في المكتبة **فرقٌ** على مراحل النسخة النافذة، وخارجَها الخطّةُ كاملة.
 //  • `diffSnapshots` / `diffSummaryAr` — الفرقُ بين نسختين بالأقسام، وكلُّ تغييرٍ بمن أحدثه (البوّابات · Opus · المعتمِد).
 import { sameText, toEnglishDigits } from "./digits";
-import { btlLineText, paramsAtPlanMinutes, rescalePhaseRanges, type BtlLine, type GateProtocolDevice } from "./physio_agent_gates";
+import { btlLineText, paramsAtPlanMinutes, rescalePhaseRanges, restampPhaseTimeframes, protocolTimeframePart, type BtlLine, type GateProtocolDevice } from "./physio_agent_gates";
 import { btlModelById } from "./btl_devices";
 import { arCount, arDigits, normalizeSourceUrl, type AgentSource, type PlanMeasure, type SubmittedPlan } from "./physio_agent";
 import { normalizeDose, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
@@ -411,6 +411,10 @@ export function applyPlanEdit(base: PlanSnapshot, e: PlanEdit, x: SnapLookups): 
       }),
     };
   });
+  //  العددُ أو التواترُ أو نطاقُ مرحلةٍ تغيّر ⟵ التوقيتُ المحسوب من جديد، ونصُّ البروتوكول باقٍ (مراجعةُ التحقّق).
+  const ranges = (ps: { sessionFrom: number | null; sessionTo: number | null }[]) => canonicalJson(ps.map((p) => [p.sessionFrom, p.sessionTo]));
+  if (c.totalSessions !== base.totalSessions || c.sessionsPerWeek !== base.sessionsPerWeek || ranges(c.phases) !== ranges(base.phases))
+    c.phases = restampPhaseTimeframes(c.phases, c.sessionsPerWeek);
   const reasons = new Map(e.exerciseReasons.map((r) => [`${r.phase}:${r.exerciseId}`, r.reasonAr]));
   const baseReason = (phase: number, id: number) => base.exerciseChanges.find((ch) => ch.by === "approver" && ch.phase === phase && ch.toId === id)?.reasonAr;
   c.exerciseChanges = [
@@ -523,6 +527,8 @@ export function snapshotFromAmendDelta(base: PlanSnapshot, s: SubmittedPlan, x: 
   }
   c.phaseNotes = [...base.phaseNotes, ...s.phaseNotes];
   if (c.totalSessions && base.totalSessions && c.totalSessions !== base.totalSessions) c.phases = rescalePhaseRanges(c.phases, base.totalSessions, c.totalSessions);
+  //  توقيتُ المرحلة المحسوب يتبع النطاقَ والتواترَ الجديدين (ونصُّ البروتوكول باقٍ — `restampPhaseTimeframes`).
+  if (c.totalSessions !== base.totalSessions || c.sessionsPerWeek !== base.sessionsPerWeek) c.phases = restampPhaseTimeframes(c.phases, c.sessionsPerWeek);
   c.texts = textsFromSubmitted(base.texts, s);
   c.sources = s.sources.map((src) => {
     const b = base.sources.find((y) => normalizeSourceUrl(y.url) === normalizeSourceUrl(src.url));
@@ -554,6 +560,9 @@ export function snapshotFromAmendFull(base: PlanSnapshot, s: SubmittedPlan, x: S
   c.phaseNotes = base.phaseNotes;
   c.measuresOwn = s.measures.length > 0 || base.measuresOwn;
   c.measures = s.measures.length ? s.measures : base.measures;
+  //  توقيتٌ محسوبٌ من الأساس لا يبقى بأرقامٍ قديمة (خارجَ المكتبة لا يُضاف ما لم يكن).
+  const computed = base.phases.some((p) => (p.timeframe ?? "").trim() !== (protocolTimeframePart(p.timeframe, "ar") ?? ""));
+  if (computed) c.phases = restampPhaseTimeframes(c.phases, c.sessionsPerWeek);
   return c;
 }
 

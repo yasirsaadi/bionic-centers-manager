@@ -347,11 +347,45 @@ export function buildLibraryPlan(protocol: GateProtocol, s: SubmittedPlan, exerc
   const spw = sessionsPerWeek ?? protocol.sessionsPerWeek ?? null;
   const changed = (protocol.totalSessions != null && protocol.totalSessions !== total)
     || (spw != null && protocol.sessionsPerWeek != null && spw !== protocol.sessionsPerWeek);
-  if (changed) for (const ph of rescaled) {
-    ph.timeframe = phaseTimeframeText(ph.sessionFrom, ph.sessionTo, spw, "ar");
-    ph.timeframeEn = phaseTimeframeText(ph.sessionFrom, ph.sessionTo, spw, "en");
-  }
-  return { phases: rescaled, changes };
+  //  ونصُّ البروتوكول لا يُمحى أبداً (مراجعةُ التحقّق): المحسوبُ قبله، وبروتوكولاتُ الكتل لا يُحسب لها أسبوعٌ خطّيّ (`restampPhaseTimeframes`).
+  return { phases: changed ? restampPhaseTimeframes(rescaled, spw) : rescaled, changes };
+}
+
+//  السطرُ المحسوب بصيغته في أوّل النصّ (بعزله أو بلاه) — يُنزع ليبقى نصُّ البروتوكول وحده ثمّ يُحسب من جديد.
+const COMPUTED_TF = {
+  ar: /^الزيارات [\u2066\u2069\d–-]+ ≈ .+? بمعدّل \d+ في الأسبوع(?: — |$)/,
+  en: /^Visits [\u2066\u2069\d–-]+ ≈ .+? at \d+\/week(?: — |$)/,
+} as const;
+/** نصُّ البروتوكول في توقيت المرحلة بلا السطر المحسوب. */
+export function protocolTimeframePart(t: string | null | undefined, lang: "ar" | "en"): string | null {
+  const s = String(t ?? "").replace(COMPUTED_TF[lang], "").trim();
+  return s || null;
+}
+/**
+ * **مراحلُ بالكتل أو بأسابيع ما بعد العملية** (الكفّةُ المدوّرة ١٧٨ والرباطُ الصليبيّ ١٥٩): الزياراتُ غيرُ متّصلة بالأسابيع — بينها فتراتٌ منزلية
+ * وإذنُ الجرّاح — فلا يصحّ لها «الزيارات ٧–١٢ ≈ الأسبوع ٢»، ونصُّ البروتوكول يبقى وحده.
+ */
+export function phasesAreBlocks(phases: readonly { timeframe: string | null; timeframeEn: string | null }[]): boolean {
+  return phases.some((p) => {
+    const ar = stripMarks(protocolTimeframePart(p.timeframe, "ar") ?? ""), en = protocolTimeframePart(p.timeframeEn, "en") ?? "";
+    if (/كتل/.test(ar) || /\bblocks?\b/i.test(en)) return true;
+    const week = /[اأ]سبوع|[اأ]سابيع/.test(ar) || /\bweeks?\b/i.test(en);
+    const postOp = /بعد العملي|الجراح/.test(ar) || /post-?op|after (?:the )?(?:surgery|operation)|surgeon/i.test(en);
+    return week && postOp;
+  });
+}
+/** **توقيتُ المرحلة من نطاقها وتواتر الخطّة** — المحسوبُ ثمّ نصُّ البروتوكول («… — نحو الأسبوع الأوّل»)، ولمراحل الكتل نصُّ البروتوكول وحده.
+ *  تُستدعى في البناء وفي كلّ تعديلٍ يغيّر النطاقاتِ أو التواتر. */
+export function restampPhaseTimeframes<T extends { sessionFrom: number | null; sessionTo: number | null; timeframe: string | null; timeframeEn: string | null }>(
+  phases: T[], perWeek: number | null): T[] {
+  const blocks = phasesAreBlocks(phases);
+  return phases.map((ph) => {
+    const oa = protocolTimeframePart(ph.timeframe, "ar"), oe = protocolTimeframePart(ph.timeframeEn, "en");
+    if (blocks) return { ...ph, timeframe: oa, timeframeEn: oe };
+    const join = (c: string | null, o: string | null) => [c, o].filter(Boolean).join(" — ") || null;
+    return { ...ph, timeframe: join(phaseTimeframeText(ph.sessionFrom, ph.sessionTo, perWeek, "ar"), oa),
+      timeframeEn: join(phaseTimeframeText(ph.sessionFrom, ph.sessionTo, perWeek, "en"), oe) };
+  });
 }
 
 /** «الزيارات 1–6 ≈ الأسبوعان 1–2 بمعدّل 5 في الأسبوع» — من نطاق المرحلة وتواتر الخطّة، أو `null` (الواجهةُ تشتقّه). */
@@ -371,10 +405,12 @@ const STALE_FIELDS: readonly [keyof BuiltPhase, string][] = [
   ["education", "التثقيف"], ["educationEn", "التثقيف بالإنكليزية"], ["notes", "الملاحظات"], ["notesEn", "الملاحظات بالإنكليزية"],
 ];
 const N = "(\\d+)";
+//  ما بعد الرقم يقول إنه ليس رقمَ زيارة: وحدةٌ أو «٪» أو «°» أو كسرٌ — «جلسة ٤٥ دقيقة» و«الجلسات ٩٢٪» مدّةٌ ونسبة (مراجعةُ التحقّق).
+const NOT_VISIT = `[-–—\\u066A%°]|[.,]\\d|\\d|دقيق|ثاني|مر|كغ|كيلو|سم|متر|مم|درج|اسبوع|أسبوع|يوم|شهر|ساع|نقط|خطو|ضرب|نبض|واط|هرتز|ملي`;
 const STALE_PATTERNS: readonly RegExp[] = [
-  new RegExp(`(?:الجلسات|الجلسة|الزيارات|الزيارة|جلسات|جلسة|زيارات|زيارة)\\s*${N}(?:\\s*[-–—]\\s*${N})?`, "g"),
+  new RegExp(`(?:الجلسات|الجلسة|الزيارات|الزيارة|جلسات|جلسة|زيارات|زيارة)\\s*${N}(?:\\s*[-–—]\\s*${N})?(?!\\s*(?:${NOT_VISIT}))`, "g"),
   //  «حتى ٢٤» عددَ زيارات — لا «حتى ٥ من ١٠» ولا «حتى ٣٠ ثانية» ولا «حتى ٨٠٪» ولا «حتى ١٠–١٥ دقيقة».
-  new RegExp(`حت[ىي]\\s*${N}(?!\\s*(?:[-–—٪%°]|[.,]\\d|\\d|من|دقيق|ثاني|مر|كغ|كيلو|سم|متر|مم|درج|اسبوع|أسبوع|يوم|شهر|ساع|نقط|خطو|ضرب|نبض|واط|هرتز|ملي))`, "g"),
+  new RegExp(`حت[ىي]\\s*${N}(?!\\s*(?:${NOT_VISIT}|من))`, "g"),
   new RegExp(`\\b(?:sessions?|visits?)\\s*${N}(?:\\s*(?:-|–|—|to)\\s*${N})?`, "gi"),
   new RegExp(`\\(\\s*(?:to|until)\\s+${N}\\s*\\)`, "gi"),
 ];
@@ -411,7 +447,8 @@ export function paramsAtPlanMinutes(params: Record<string, string> | null | unde
   const cur = typeof p.durationMin === "string" ? p.durationMin.trim() : "";
   if (minutes == null || !cur) return { params: p, from: null };
   const r = protocolNumberRange(cur);
-  if (r && r.lo === minutes && r.hi === minutes) return { params: p, from: null };
+  //  رقمٌ أو مدىً صرف وحده يُكتب بالدقائق — «حسب التحمّل» و«١٠ لكلّ منطقة» معناهما غيرُ رقم الخطّة فيبقيان كما كُتبا (مراجعةُ التحقّق).
+  if (!r || (r.lo === minutes && r.hi === minutes)) return { params: p, from: null };
   p.durationMin = String(minutes);
   return { params: p, from: cur };
 }
