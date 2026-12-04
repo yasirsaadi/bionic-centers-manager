@@ -3,6 +3,7 @@
 // «حين أضغط طباعة بعد الحسم يجب أن تظهر الورقةُ تماماً بعد أن اكتملت معلوماتُها، وحين أطبعها تكون نفسَ ورقة المريض … ليحفظها موظّفُ
 // الاستعلامات في سجلّ المريض — لأننا سنترك الورق». فالصفحةُ ورقةُ A4 وحدها بلا إطار التطبيق (كورقة الدفتر، §4.ca)، بالمكوّن نفسِه
 // الذي يعرضها في صفحة المريض (`IntakeSheetView`)، وفي أسفلها متى طُبعت ومَن طبعها. وتفتح نافذةَ الطباعة وحدَها حين تكتمل.
+import { patientPrintFileBase } from "@shared/print_file_name";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Loader2, Printer } from "lucide-react";
@@ -29,7 +30,8 @@ export default function IntakeSheetPrint() {
   const printer = usePrintAction({
     ready: Boolean(sheet),
     collect: () => Array.from(document.querySelectorAll<HTMLElement>('[data-testid="sheet-print-page"]')),
-    fileName: `${data?.patient.patientCode ?? patientId}-sheet-${sheet?.sequenceNumber ?? episodeId}.pdf`,
+    fileName: `${patientPrintFileBase({ name: data?.patient.name, code: data?.patient.patientCode, title: "استمارة مراجع", extra: sheet?.sequenceNumber ? String(sheet.sequenceNumber) : null, fallback: patientId })}.pdf`,
+    titleFromFileName: true,
     autoPrint: true,
     fitOnePage: true,
   });

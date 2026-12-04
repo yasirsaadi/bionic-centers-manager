@@ -5,6 +5,7 @@
 //   (ب) ورقةُ الأجهزة — شريطُ التوقّف الأحمر وجدولُ الأجهزة بموديل BTL وبرنامجه وقيمه ومربّعاتُ الجلسات ١..ن؛
 //   (ج) ورقةُ التمارين — التمارينُ مرحلةً مرحلة بجرعتها و«توقّف إذا» ومربّعاتها، والصورُ في الصفحات التالية.
 // **والطباعةُ تُسجَّل** بنسختها (`…/printed`) — وطباعةُ حامل الجزء ورقتَه إقرارٌ بالنسخة يُطفئ لافتتَه. والتقطيعُ بالقياس (`packRowsIntoPages`).
+import { patientPrintFileBase } from "@shared/print_file_name";
 import { homeDoseAr } from "@shared/physio_exercise_dose";
 import { deviceFrequencyAr, planSchedule } from "@shared/physio_plan_schedule";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -301,7 +302,7 @@ export default function PhysioPlanSheetPrint() {
   }, []);
 
   const collect = () => Array.from(document.querySelectorAll<HTMLElement>(".ps-pages .ps-page"));
-  const printer = usePrintAction({ ready: Boolean(counts) && rows.length > 0, collect, fileName: `${data?.plan.patient.code ?? planId}-${sheet}-v${data?.version ?? ""}.pdf` });
+  const printer = usePrintAction({ ready: Boolean(counts) && rows.length > 0, collect, fileName: `${patientPrintFileBase({ name: data?.plan.patient.name, code: data?.plan.patient.code, title: SHEET_TITLES[sheet] ?? sheet, extra: data?.version ? `النسخة ${data.version}` : null, fallback: planId })}.pdf`, titleFromFileName: true });
 
   //  ══ **سجلُّ الطباعة** — مرّةً لكلّ نسخة في هذه الصفحة: من الزرّ، ومن طباعة المتصفّح نفسِه (Ctrl+P). ══
   //  **الزرُّ لا يطبع قبل أن يؤكّد الخادمُ أنّ النسخة المعروضة ما زالت النافذة** (مراجعةُ Codex على #798): الطلبُ أوّلاً ثمّ الطباعةُ أو الملفّ،

@@ -6,6 +6,7 @@
 // مرتّبةٌ بالمراحل وتسلسل الجلسة: لكلّ مرحلةٍ هدفُها ونطاقُ جلساتها وموعدُ إعادة التقييم، والبنودُ بالترتيب بوضعيتها وأداتها ومستوى المساعدة وجرعتها
 // ومتى تتدرّج أو تُخفَّف أو تتوقّف؛ والبرنامجُ المنزليّ وحده، والاحتياطاتُ والإحالةُ العاجلة أوّلَ الورقة. **بلا تقارير النماذج ولا سجلّات التدقيق.**
 // وخلاصةُ الطبيب تُعرض فوق الصفحات على الشاشة وحدها ولا تُطبع.
+import { patientPrintFileBase } from "@shared/print_file_name";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Loader2, Printer } from "lucide-react";
@@ -210,7 +211,7 @@ export default function PhysioPlanViewPrint() {
   }, []);
   const collect = () => Array.from(document.querySelectorAll<HTMLElement>(".pv-pages .pv-page"));
   const printer = usePrintAction({ ready: Boolean(counts) && rows.length > 0, collect,
-    fileName: `${data?.patient.code ?? planId ?? draftId ?? evalId}-plan-${evalId ? `eval-${evalId}` : draft ? "draft" : `v${v?.version ?? ""}`}.pdf` });
+    fileName: `${patientPrintFileBase({ name: data?.patient.name, code: data?.patient.code, title: "خطة العلاج الطبيعي", extra: evalId ? `تجربة ${evalId}` : draft ? "مسودة" : v?.version ? `النسخة ${v.version}` : null, fallback: planId ?? draftId ?? evalId })}.pdf`, titleFromFileName: true });
 
   const hd = intakeHeader(data?.branchName ?? null);
   const today = useMemo(() => stamp(new Date()), []);

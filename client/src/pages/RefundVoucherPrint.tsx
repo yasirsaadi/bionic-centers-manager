@@ -3,6 +3,7 @@
 // كانت «سند استرجاع» بسيطاً (§4.fz)؛ صارت ورقةَ المالك نفسَها على A4: رأسُ المركز بشعاره وهاتفَي فرعه، وشريطُ العنوان، وصفوفُ اسم المريض
 // والمرافق ورقم الجنسية ورقم الملف (من الملفّ والطلب — لا تُكتب باليد)، ونوعُ الاسترداد مُعلَّماً من قسم الحالة، والمبلغُ والسبب، و«قد استلمت
 // مبلغ وقدره» بالكلمات، والتاريخُ وتوقيعُ المريض أو وليّ أمره. **ولا استمارةَ قبل اعتماد المسؤول** — والرسالةُ تقول لمن يتواصل.
+import { patientPrintFileBase } from "@shared/print_file_name";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -74,7 +75,8 @@ export default function RefundVoucherPrint() {
   const printer = usePrintAction({
     ready: Boolean(r && r.status === "approved"),
     collect: () => Array.from(document.querySelectorAll<HTMLElement>(".rf-page")),
-    fileName: `refund-form-${id}.pdf`,
+    fileName: `${patientPrintFileBase({ name: r?.patientName, code: r?.patientCode, title: "استمارة استرداد مبلغ", extra: String(id) })}.pdf`,
+    titleFromFileName: true,
     fitOnePage: true,
   });
   const goBack = () => (window.history.length > 1 ? window.history.back() : navigate(r ? `/patients/${r.patientId}` : "/"));
