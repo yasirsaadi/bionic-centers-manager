@@ -100,7 +100,7 @@ async function branchProblem(s: any, branchId: number): Promise<{ status: number
   return null;
 }
 /** الدورُ أوّلاً، ثمّ المريضُ (غيرُ محذوف)، ثمّ نطاقُ الفرع النشط — كباقي أبواب الملفّ. */
-async function appointmentPatient(req: Request, res: Response, patientId: number | null): Promise<{ id: number; branchId: number } | null> {
+async function appointmentPatient(req: Request, res: Response, patientId: number | null): Promise<{ id: number; branchId: number; name: string | null; patientCode: string | null } | null> {
   const s = sessionOf(req);
   if (!mayManageAppointments(s)) { res.status(403).json({ message: "تحديد المواعيد للاستقبال ومدير الفرع" }); return null; }
   if (patientId == null) { res.status(400).json({ message: "معرّف مريض غير صالح" }); return null; }
@@ -108,7 +108,7 @@ async function appointmentPatient(req: Request, res: Response, patientId: number
   if (!p || p.deletedAt) { res.status(404).json({ message: "المريض غير موجود" }); return null; }
   const scope = s.isAdmin ? null : (s.branchId ? [Number(s.branchId)] : []);
   if (!(await scopeReachesPatient(scope, { id: p.id, branchId: p.branchId }))) { res.status(403).json({ message: "غير مصرح لك بهذا الفرع" }); return null; }
-  return { id: p.id, branchId: p.branchId };
+  return { id: p.id, branchId: p.branchId, name: p.name ?? null, patientCode: p.patientCode ?? null };
 }
 
 /** **فروعُ موعد المريض** (ملاحظةُ المالك ٢٠٢٦-١٢-٠٣: «المريض ذي قار فلماذا يسمح له بفرع آخر»): موعدُ قسمٍ في فرع ذلك القسم وحده
@@ -488,7 +488,8 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
       if (!patient) return;
       const base = await seriesBaseTx(db as any, patient);
       if (!base) return res.status(404).json({ message: "لا قسمَ علاجٍ طبيعيّ لهذا المريض" });
-      return res.json(base);
+      //  طلبُ المالك ٢٠٢٦-١٢-٠٤ — اسمُ المريض في النافذة التي تُفتح بعد الشراء (كانت بلا اسم).
+      return res.json({ ...base, patientName: patient.name, patientCode: patient.patientCode });
     } catch {
       console.error("[portal] series options failed");
       return res.status(500).json({ message: "تعذّر قراءة جلسات المريض" });

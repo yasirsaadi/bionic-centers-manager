@@ -157,6 +157,13 @@ async function planLabelTx(ex: any, plan: any): Promise<string> {
   return `${r?.name ?? `#${plan.patient_id}`}${r?.patient_code ? ` (${r.patient_code})` : ""}${r?.branch ? ` — ${r.branch}` : ""}`;
 }
 
+/** طلبُ المالك ٢٠٢٦-١٢-٠٤ — **اسمُ المريض في إشعار البديل** حين يخصّ خطّةً بعينها (« — الاسم (الرمز) — الفرع»)، ولا شيءَ لبديل «كلّ خططي». */
+async function subPlanSuffixTx(ex: any, planId: number | null | undefined): Promise<string> {
+  if (!planId) return "";
+  const plan = rows(await ex.execute(sql`SELECT patient_id, branch_id FROM physio_plans WHERE id = ${planId}`))[0];
+  return plan ? ` — ${await planLabelTx(ex, plan)}` : "";
+}
+
 /** بدائلُ مُسنَدٍ لم يعد يحمل جزءاً يغطّيه طلبُها — تُلغى تلقائياً «تغيّر الإسناد». */
 async function lapseOrphanedSubsTx(tx: any, assigneeIds: number[], reason: string): Promise<SubstitutionRow[]> {
   if (!assigneeIds.length) return [];
@@ -187,7 +194,7 @@ export async function noticeAutoLapsedTx(tx: any, list: SubstitutionRow[], reaso
     const targets = Array.from(new Set([s.assigneeId, s.requestedBy, ...(s.status === "lapsed" && s.decidedAt ? [s.substituteId] : [])]));
     targets.forEach((u) => touched.add(u));
     await enqueueStaffEvent(tx, { event: "physio_substitute_decided", targetUserIds: targets, excludeUserId,
-      text: `⏹ أُلغي البديلُ تلقائياً — ${reason}: ${s.substituteName ?? ""} عن ${s.assigneeName ?? ""}`, linkPath: "/physio/today" });
+      text: `⏹ أُلغي البديلُ تلقائياً — ${reason}: ${s.substituteName ?? ""} عن ${s.assigneeName ?? ""}${await subPlanSuffixTx(tx, s.planId)}`, linkPath: "/physio/today" });
   }
   return Array.from(touched);
 }
@@ -258,7 +265,7 @@ export async function assignParts(planId: number, want: Partial<Record<PlanPart,
     }
     for (const s of lapsed) {
       await enqueueStaffEvent(tx, { event: "physio_substitute_decided", targetUserIds: [s.assigneeId, s.substituteId], excludeUserId: actor.userId,
-        text: `⏹ أُلغي البديلُ تلقائياً — ${LAPSE_ASSIGNMENT_CHANGED}: ${s.substituteName ?? ""} عن ${s.assigneeName ?? ""}`, linkPath: "/physio/today" });
+        text: `⏹ أُلغي البديلُ تلقائياً — ${LAPSE_ASSIGNMENT_CHANGED}: ${s.substituteName ?? ""} عن ${s.assigneeName ?? ""}${await subPlanSuffixTx(tx, s.planId)}`, linkPath: "/physio/today" });
     }
     const touched = Array.from(new Set([...changes.flatMap((c) => [c.from, c.to]), ...lapsed.flatMap((s) => [s.assigneeId, s.substituteId])].filter((x): x is number => x != null)));
     return { before, after: afterObj, lapsed: lapsed.map((s) => s.id), touched, branchId: Number(plan.branch_id) };
@@ -524,7 +531,7 @@ export async function endSubstitute(id: number, reason: string, actor: Actor, me
         WHERE id = ${id} RETURNING *`))[0]);
     await auditSub(tx, after, "substitute_end", actor, { reason: why }, `أُنهي البديلُ مبكّراً — ${why}`, meta);
     await enqueueStaffEvent(tx, { event: "physio_substitute_decided", targetUserIds: [after.assigneeId, after.substituteId], excludeUserId: actor.userId,
-      text: `⏹ انتهى البديل مبكّراً: ${after.substituteName ?? ""} عن ${after.assigneeName ?? ""} — ${why}`, linkPath: "/physio/today" });
+      text: `⏹ انتهى البديل مبكّراً: ${after.substituteName ?? ""} عن ${after.assigneeName ?? ""}${await subPlanSuffixTx(tx, after.planId)} — ${why}`, linkPath: "/physio/today" });
     return after;
   });
   notifyUser(r.assigneeId, "physio_substitution");

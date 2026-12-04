@@ -39,7 +39,7 @@ interface CompareItem { jobId: number; kind: string; status: JobStatus; at: stri
 
 interface LatencyGroup { env: "deployed" | "local"; envAr: string; mode: "fast" | "full"; simulated: boolean; modelLabel: string; total: LatencyStats; processing: LatencyStats;
   outcomes: Record<string, number>; exits: Record<string, number>; verdictAr?: string;
-  recent?: { jobId: number; at: string; ms: number | null; outcome: string; code: string | null }[];
+  recent?: { jobId: number; at: string; ms: number | null; outcome: string; code: string | null; patientName?: string | null }[];
   breakdown?: { writerModel: LatencyStats; writerFirstToken: LatencyStats; reviewModel: LatencyStats; gates: LatencyStats; server: LatencyStats } | null }
 /** §4.ib — الوسيطُ بالثواني، و«—» دون حدّ العيّنة. */
 const medSec = (s: LatencyStats): string => durationText(s.medianMs);
@@ -87,7 +87,7 @@ function LatencyCard() {
                     {g.recent.map((t) => {
                       const cls = cn("rounded px-1.5 py-0.5 border", t.ms == null ? "border-slate-200 text-slate-500"
                         : t.ms <= 60_000 ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900");
-                      const body = <><span dir="ltr">#{t.jobId}</span> {t.ms == null ? (t.code ? (JOB_ERROR_TEXTS[t.code] ?? t.code).slice(0, 40) : t.outcome) : <b>{durationText(t.ms)}</b>}</>;
+                      const body = <>{t.patientName ? <span>{t.patientName} </span> : null}<span dir="ltr">#{t.jobId}</span> {t.ms == null ? (t.code ? (JOB_ERROR_TEXTS[t.code] ?? t.code).slice(0, 40) : t.outcome) : <b>{durationText(t.ms)}</b>}</>;
                       //  §4.hz التكملة ٤ — التجربةُ التي انتهت بخطّة تُفتح كاملةً للقراءة بوسم «تجربة — لا تُنفّذ».
                       return t.outcome === "plan" ? (
                         <a key={t.jobId} href={evalPrintHref(t.jobId)} target="_blank" rel="noopener noreferrer" className={cn(cls, "underline-offset-2 hover:underline")}
@@ -161,7 +161,7 @@ function CostLine({ x }: { x: Pick<CompareItem, "usd" | "estimated" | "tokens" |
 }
 
 /** **المقارنة جنباً إلى جنب** — الأصلُ ثمّ كلُّ تجربة. */
-function CompareDialog({ jobId, onClose }: { jobId: number | null; onClose: () => void }) {
+function CompareDialog({ jobId, onClose, patientName }: { jobId: number | null; onClose: () => void; patientName?: string | null }) {
   const q = useQuery<{ original: CompareItem; evals: CompareItem[] }>({
     queryKey: [`/api/physio/opus-jobs/${jobId}/eval-compare`],
     queryFn: () => draftFetch(`/api/physio/opus-jobs/${jobId}/eval-compare`, "GET"),
@@ -172,7 +172,7 @@ function CompareDialog({ jobId, onClose }: { jobId: number | null; onClose: () =
     <Dialog open={jobId !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="sm:max-w-5xl max-h-[90vh] overflow-y-auto overflow-x-hidden" dir="rtl" data-testid="dialog-eval-compare">
         <DialogHeader>
-          <DialogTitle className="flex flex-wrap items-center gap-2 pr-10"><FlaskConical className="w-5 h-5 text-violet-700" /> الأصلُ والتجارب بالإعدادات الحالية</DialogTitle>
+          <DialogTitle className="flex flex-wrap items-center gap-2 pr-10"><FlaskConical className="w-5 h-5 text-violet-700" /> الأصلُ والتجارب بالإعدادات الحالية{patientName ? <span className="text-sm font-normal text-slate-700" data-testid="eval-compare-patient">— {patientName}</span> : null}</DialogTitle>
         </DialogHeader>
         <p className="m-0 text-xs text-slate-600">التجربةُ لا تكتب خطّةً ولا نسخةً ولا شيئاً في المعاينة ولا تنبّه أحداً — وتُحسب في الكلفة.</p>
         {q.isLoading ? <p className="text-sm text-muted-foreground">جارٍ التحميل…</p> : (
@@ -351,7 +351,9 @@ export default function PhysioAiCost() {
           <p className="text-[11px] text-slate-500">«≈» تقديرٌ لوظيفةٍ انتهت قبل حفظ الكلفة بعد كلّ جولة. والأسعار: إدخال 4 · إخراج 20 · قراءةُ المخزَّن 0.20 · كتابتُه 5 (5 دقائق) أو 8 (ساعة) دولارات لكلّ مليون رمز، والبحثُ 10 لكلّ ألف. <Link href="/physio/approvals" className="underline">اعتمادات العلاج الطبيعي</Link></p>
         </>
       )}
-      <CompareDialog jobId={compareId} onClose={() => setCompareId(null)} />
+      {/*  طلبُ المالك ٢٠٢٦-١٢-٠٤ — اسمُ المريض في رأس المقارنة (من صفّ الوظيفة أو تجربتها). */}
+      <CompareDialog jobId={compareId} onClose={() => setCompareId(null)}
+        patientName={q.data?.rows.find((y) => y.jobId === compareId || y.baseJobId === compareId)?.patientName ?? null} />
     </div>
   );
 }

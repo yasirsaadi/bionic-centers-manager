@@ -4889,7 +4889,7 @@ export default function Accounting() {
                             </div>
                             <div className="flex items-baseline gap-2 flex-wrap">
                               <span className="text-base font-bold">{selected?.name || `#${invoicePatientId}`}</span>
-                              <span className="text-xs text-muted-foreground tabular-nums">رقم #{invoicePatientId}</span>
+                              <span className="text-xs text-muted-foreground tabular-nums" dir="ltr">{(selected as any)?.patientCode ?? `#${invoicePatientId}`}</span>
                             </div>
                             <div className="grid grid-cols-2 md:grid-cols-3 gap-x-4 gap-y-1.5 text-xs">
                               <div>

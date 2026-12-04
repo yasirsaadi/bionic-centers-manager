@@ -19,16 +19,18 @@ export interface LatencyGroup {
   /** §4.ib — وسيطُ أجزاء الزمن للخطط المكتملة التي حُفظ تفصيلُها: نداءاتُ الكاتب وأوّلُ رمزٍ فيها والمراجعُ والمدقّقُ وخطواتُ الخادم. */
   breakdown: { writerModel: LatencyStats; writerFirstToken: LatencyStats; reviewModel: LatencyStats; gates: LatencyStats; server: LatencyStats } | null;
   /** آخرُ عشر تجارب بزمن كلٍّ منها (الأحدثُ أوّلاً) — `ms` للخطّة المكتملة وحدها. */
-  recent: { jobId: number; at: string; ms: number | null; outcome: string; code: string | null }[];
+  recent: { jobId: number; at: string; ms: number | null; outcome: string; code: string | null; patientName: string | null }[];
 }
 export interface LatencyReport { targetMs: number; groups: LatencyGroup[]; unlabeled: number; window: number }
 
 const WINDOW = 2000;
 export async function latencyReport(ex: any = db): Promise<LatencyReport> {
   const r = rows(await ex.execute(sql`
-    SELECT id, fast_path, status, error_code, created_at, started_at, finished_at,
-           result->>'runEnv' AS env, result->>'simulated' AS simulated, result->'eval'->>'outcome' AS outcome, result->>'model' AS model, timing
-      FROM physio_agent_jobs WHERE kind = 'eval' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT ${WINDOW}`));
+    SELECT j.id, j.fast_path, j.status, j.error_code, j.created_at, j.started_at, j.finished_at,
+           j.result->>'runEnv' AS env, j.result->>'simulated' AS simulated, j.result->'eval'->>'outcome' AS outcome, j.result->>'model' AS model, j.timing,
+           p.name AS patient_name
+      FROM physio_agent_jobs j LEFT JOIN patients p ON p.id = j.patient_id
+     WHERE j.kind = 'eval' AND j.finished_at IS NOT NULL ORDER BY j.id DESC LIMIT ${WINDOW}`));
   //  الإصداراتُ بترتيب أوّل ظهورها (الأقدمُ أوّلاً) — رقمٌ ثابتٌ ما بقي الإصدارُ الأقدم في النافذة.
   //  و**التجربةُ بلا نموذجٍ مسجَّل** (قبل #859) فئةٌ مستقلّة: مع إصدارٍ واحدٍ مسجَّل تُسمّى الفئتان — كانتا سطرين بلا تسمية (مراجعةُ Codex على #859).
   const labeled = r.filter((x) => x.env === "deployed" || x.env === "local");
@@ -51,7 +53,9 @@ export async function latencyReport(ex: any = db): Promise<LatencyReport> {
     g.outcomes[outcome] = (g.outcomes[outcome] ?? 0) + 1;
     if (x.status !== "succeeded" && x.error_code) g.exits[x.error_code] = (g.exits[x.error_code] ?? 0) + 1;
     if (g.recent.length < 10) g.recent.push({ jobId: Number(x.id), at: new Date(x.created_at).toISOString(), outcome,
-      ms: outcome === "plan" ? new Date(x.finished_at).getTime() - new Date(x.created_at).getTime() : null, code: x.error_code ?? null });
+      ms: outcome === "plan" ? new Date(x.finished_at).getTime() - new Date(x.created_at).getTime() : null, code: x.error_code ?? null,
+      //  طلبُ المالك ٢٠٢٦-١٢-٠٤ — اسمُ المريض بجانب رقم التجربة (صفحةُ المسؤول وحده).
+      patientName: x.patient_name ?? null });
     //  الزمنُ لخطّةٍ اكتملت وحدها — خروجٌ مبكّر (عدمُ الأهلية) أسرعُ بلا خطّة فيُضلّل الوسيط.
     if (outcome !== "plan") continue;
     const fin = new Date(x.finished_at).getTime();

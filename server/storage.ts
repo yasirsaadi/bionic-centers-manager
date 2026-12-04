@@ -3991,7 +3991,9 @@ export class DatabaseStorage implements IStorage {
         }
       }
       if (preserved.length > 0) {
-        const stamp = `— من الملف المدموج #${sourceId}: ${preserved.join("، ")}`;
+        //  طلبُ المالك ٢٠٢٦-١٢-٠٤ — **اسمُ المريض بجانب رمزه** حيث يُذكر (كان رقمَ الصفّ وحده).
+        const srcLabel = [(source as any).name, (source as any).patientCode ? `(${(source as any).patientCode})` : null].filter(Boolean).join(" ") || `#${sourceId}`;
+        const stamp = `— من الملف المدموج «${srcLabel}»: ${preserved.join("، ")}`;
         patch.generalNotes = target.generalNotes ? `${target.generalNotes}\n${stamp}` : stamp;
       }
       // The derived phone columns are NOT in `fillable` on purpose: copying
