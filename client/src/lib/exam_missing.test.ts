@@ -14,7 +14,7 @@ function same(msg: string, got: unknown, want: unknown) {
 console.log("── أ. مفتاحُ الخانة ⟵ عنصرُها (كما يرسمه `ExamV3Form`: `tid(key.replace(\".\", \"-\"))`) ──");
 {
   //  كلُّ خانات النواة والوحدات — بقاعدة `fieldRow` نفسِها.
-  const keys = [...V2_CORE_FIELDS.map((f) => `core.${f.key}`), ...V2_MODULES.flatMap((m) => moduleFieldsOf(m.code).map((f) => `module.${f.key}`))]
+  const keys = [...V2_CORE_FIELDS.map((f) => `core.${f.key}`), ...V2_MODULES.flatMap((m) => moduleFieldsOf(m.group).map((f) => `module.${f.key}`))]
     .filter((k) => k !== "core.group");
   const bad = keys.filter((k) => fieldTestId(k) !== `pt-v2-${k.replace(".", "-")}`);
   same("أ.١ خاناتُ النواة والوحدات كلُّها بعنصر `fieldRow`", bad, []);
