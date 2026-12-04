@@ -24,7 +24,7 @@ import { contentFingerprint } from "../physio_agent/fingerprint";
 import { loadExam, subjectFromSnapshot } from "../physio_agent/context";
 import { draftAgentGate } from "../physio_exam_reviews/store";
 import { draftSubjectOf } from "../medical/physio_assessment_input";
-import { bareRef, countPdfPages, draftAttachments, insertDraftAttachmentTx, relinkDraftAttachmentsTx, removeDraftAttachmentTx } from "../physio_exam_attachments/store";
+import { bareRef, countPdfPages, sniffAttachment, draftAttachments, insertDraftAttachmentTx, relinkDraftAttachmentsTx, removeDraftAttachmentTx } from "../physio_exam_attachments/store";
 import { checkNewAttachment, isAttachmentKind } from "@shared/physio_exam_attachments";
 import { physioOfferingBranchIds } from "../physio_plans/store";
 import { EXAM_UNKNOWN_VALUE, examUnknownSet, examV2Missing, examV2MissingLabel, isExamV2 } from "@shared/physio_exam_v2";
@@ -557,8 +557,9 @@ async function attachmentGuardTx(tx: any, draftId: number): Promise<DraftRecord>
   if (d.status !== "open") throw closedError(d);
   const pt = rows(await tx.execute(sql`SELECT deleted_at FROM patients WHERE id = ${d.patientId}`))[0];
   if (!pt || pt.deleted_at) throw new DraftError(409, "المريضُ في السلّة", "patient_deleted");
+  //  «ينتظر أجوبتك» ليس عملاً: قد يكون سؤالُه عن الرنين نفسِه — والجوابُ يأخذ لقطةً جديدة بالمرفقات (`continueDraftJob`).
   const active = await activeJobOfPatient(tx, d.patientId);
-  if (active) throw new DraftError(409, "Bionic AI يعمل الآن — أوقفه أو انتظر حتى ينتهي ثمّ غيّر المرفقات", "job_active", { jobId: active.id });
+  if (active && active.status !== "needs_answers") throw new DraftError(409, "Bionic AI يعمل الآن — أوقفه أو انتظر حتى ينتهي ثمّ غيّر المرفقات", "job_active", { jobId: active.id });
   return d;
 }
 export async function addDraftAttachment(draftId: number, file: { buffer: Buffer; mimetype: string; originalname: string }, kind: unknown, actor: Actor,
@@ -567,16 +568,19 @@ export async function addDraftAttachment(draftId: number, file: { buffer: Buffer
   const pre = await getDraft(draftId);
   if (!pre) throw new DraftError(404, "المسوّدة غير موجودة", "draft_missing");
   if (!(await mayEdit(pre))) throw new DraftError(403, "يرفعه كاتبُ معاينة العلاج الطبيعي في فرع المريض أو المعتمِد", "draft_forbidden");
-  const pages = file.mimetype === "application/pdf" ? countPdfPages(file.buffer) : null;
+  //  §4.im (المراجعة) — **النوعُ من البايتات** لا من المتصفّح، والأبعادُ وعددُ الصفحات بقارئٍ حقيقيّ.
+  const sniff = sniffAttachment(file.buffer);
+  if (!sniff) throw new DraftError(400, "نوعُ الملفّ غيرُ مقبول — صورةٌ (JPEG أو PNG أو WebP) أو PDF", "attachment_type");
+  const pages = sniff.mime === "application/pdf" ? await countPdfPages(file.buffer) : null;
   return db.transaction(async (tx) => {
     await lockPatientAgent(tx, pre.patientId);
     const d = await attachmentGuardTx(tx, draftId);
     const existing = await draftAttachments(tx, d.id);
-    const chk = checkNewAttachment({ mime: file.mimetype, sizeBytes: file.buffer.length, pages }, existing);
+    const chk = checkNewAttachment({ mime: sniff.mime, sizeBytes: file.buffer.length, pages, width: sniff.width, height: sniff.height }, existing);
     if (!chk.ok) throw new DraftError(400, chk.error, chk.code);
     //  اسمُ الملفّ كما أرسله المتصفّح يصل بترميز latin1 — يُعاد UTF-8 (كمستندات المريض). ولا يُرسَل إلى Bionic AI.
     const fileName = Buffer.from(file.originalname || "مرفق", "latin1").toString("utf8");
-    return insertDraftAttachmentTx(tx, { patientId: d.patientId, draftId: d.id, kind, mime: file.mimetype, content: file.buffer, pages, fileName,
+    return insertDraftAttachmentTx(tx, { patientId: d.patientId, draftId: d.id, kind, mime: sniff.mime, content: file.buffer, pages, fileName,
       actor: { userId: actor.userId, name: actor.name } });
   });
 }

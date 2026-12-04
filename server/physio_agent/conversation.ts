@@ -226,7 +226,9 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
   //  §4.hb — «كتلةُ التعديل» من الخادم آخرَ كتلة نصٍّ في الرسالة الأولى وحدها (لا في JSON، ولا في رسالةٍ بعدها).
   //  §4.im — **مرفقاتُ المعاينة** (صورٌ وPDF) بعد السياق وقبل «كتلة التعديل»: تبقى كتلةُ التعديل آخرَ كتلة نصّ، والمرفقاتُ في الرسالة الأولى وحدها
   //  فتُخزَّن مع بادئتها وتُقرأ من المخزّن في كلّ دور.
-  let messages: Anthropic.MessageParam[] = [{ role: "user", content: [{ type: "text", text: initialUser }, ...(opts.attachments ?? []),
+  //  (المراجعة) **المرفقاتُ أوّلاً وبنقطة تخزين على آخرها**: نصُّ المراجع يتغيّر كلَّ جولة، فلو سبقها لأُعيدت كتابتُها في المخزّن بكلفتها في كلّ جولة.
+  const att = (opts.attachments ?? []).map((b, i, all) => (i === all.length - 1 ? { ...b, cache_control: { type: "ephemeral" as const } } : b)) as Anthropic.ContentBlockParam[];
+  let messages: Anthropic.MessageParam[] = [{ role: "user", content: [...att, { type: "text", text: initialUser },
     ...finalBlocks.map((t) => ({ type: "text" as const, text: t }))] }];
   let pauses = 0, trunc = 0, nudges = 0, refusals = 0;
   for (let turn = 0; ; turn++) {

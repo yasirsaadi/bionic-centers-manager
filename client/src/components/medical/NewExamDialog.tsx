@@ -1622,7 +1622,7 @@ export function NewExamDialog({
             )}
             {(Boolean(draftState?.canEdit || !draftState?.draft) && aiAllowed(aiAccess)) || (draftState?.attachments?.length ?? 0) > 0 ? (
               <AiAttachments items={draftState?.attachments ?? []} busy={aiBusy || save.isPending}
-                lockedReason={draftState?.job && isActiveJobStatus(draftState.job.status) ? "Bionic AI يعمل الآن — أوقفه أو انتظر حتى ينتهي ثمّ غيّر المرفقات."
+                lockedReason={draftState?.job && isActiveJobStatus(draftState.job.status) && draftState.job.status !== "needs_answers" ? "Bionic AI يعمل الآن — أوقفه أو انتظر حتى ينتهي ثمّ غيّر المرفقات."
                   : !(Boolean(draftState?.canEdit || !draftState?.draft) && aiAllowed(aiAccess)) ? "تغييرُ المرفقات لمن يستعمل Bionic AI في هذه المعاينة." : null}
                 onUpload={uploadAttachment} onRemove={removeAttachment} />
             ) : null}

@@ -920,12 +920,13 @@ async function main() {
       const w = calls.find((c) => c.role === "writer")!;
       const r = calls.find((c) => c.role === "reviewer")!;
       const blocks = (c: AgentModelCall) => ((c.body.messages[0] as any).content as any[]).map((b) => b.type);
-      const ctxA = JSON.parse((w.body.messages[0] as any).content[0].text);
-      same("L.3 **الكاتبُ والمراجعُ يقرآن المرفقين** كتلتين بعد السياق (صورةٌ وPDF بعنوانٍ عامّ)، والسياقُ يسرد نوعيهما — **واسمُ الملفّ لا يصل النموذج**",
-        [blocks(w), blocks(r).filter((t) => t === "image" || t === "document"), ctxA.exam.attachments, ((w.body.messages[0] as any).content as any[]).find((b) => b.type === "document")?.title,
+      const ctxA = JSON.parse(((w.body.messages[0] as any).content as any[]).find((b) => b.type === "text" && String(b.text).startsWith("{")).text);
+      const cacheAt = (c: AgentModelCall) => ((c.body.messages[0] as any).content as any[]).findIndex((b) => b.cache_control);
+      same("L.3 **الكاتبُ والمراجعُ يقرآن المرفقين** كتلتين **قبل** السياق بنقطة تخزينٍ على آخرها (فلا تُعاد كتابتُها كلَّ جولة)، والسياقُ يسرد نوعيهما — **واسمُ الملفّ لا يصل النموذج**",
+        [blocks(w), blocks(r), cacheAt(w), cacheAt(r), ctxA.exam.attachments, ((w.body.messages[0] as any).content as any[]).find((b) => b.type === "document")?.title,
           JSON.stringify(calls).includes("سرّي-اسمه"), ((w.body.messages[0] as any).content as any[]).find((b) => b.type === "image")?.source?.data === PNG.toString("base64")],
-        [["text", "text", "image", "text", "document"], ["image", "document"], [{ n: 1, kind: "MRI", format: "image", pages: null }, { n: 2, kind: "medical report", format: "pdf", pages: 2 }],
-          "Attachment 2", false, true]);
+        [["text", "image", "text", "document", "text"], ["text", "image", "text", "document", "text"], 3, 3,
+          [{ n: 1, kind: "MRI", format: "image", pages: null }, { n: 2, kind: "medical report", format: "pdf", pages: 2 }], "Attachment 2", false, true]);
       //  إزالةُ مرفقٍ بعد أن كتب ⟵ «على النسخة السابقة»؛ والمرفقُ يبقى في مستندات المريض.
       const rm = await call("POST", `/api/physio/exam-drafts/${dA.id}/attachments/${u2.json?.attachment?.id}/remove`, S.spec, {});
       const stA2 = await call("GET", `/api/physio/patients/${pA}/exam-draft`, S.spec);
@@ -945,6 +946,35 @@ async function main() {
       const relinked = await q(`SELECT exam_id FROM physio_exam_attachments WHERE patient_id = $1`, [pB]);
       same("L.5 **التوقيعُ ينقل المرفقاتِ إلى المعاينة** والاقتراحُ على المحتوى نفسِه يُتبنّى بلا نموذج",
         [sB.status, sB.json?.agent, relinked.map((x) => Number(x.exam_id) === sB.json?.id), calls.length], [200, "adopted", [true], 2]);
+      await park();
+
+      //  المراجعةُ المستقلّة — **حذفُ الملفّ من مستندات المريض مرفوض** ما دام مرفقَ معاينةٍ موقّعة (بصمتُها وخطّتُها قائمتان عليه).
+      const docB = Number((await q(`SELECT document_id FROM physio_exam_attachments WHERE patient_id = $1`, [pB]))[0].document_id);
+      const delB = await call("DELETE", `/api/documents/${docB}`, S.admin);
+      same("L.5ب **لا يُحذف مرفقُ معاينةٍ موقّعة** من مستندات المريض", [delB.status, delB.json?.code, (await q(`SELECT count(*)::int AS n FROM documents WHERE id = $1`, [docB]))[0].n],
+        [409, "document_is_exam_attachment", 1]);
+
+      //  النوعُ من البايتات لا من المتصفّح، والأبعادُ وعددُ الصفحات بقارئٍ حقيقيّ (PDF مضغوطُ البنية لا يمرّ بلا حدّ).
+      const pC = await patient("مرفقات الفحص");
+      const dC = await openDraft(pC);
+      const JPEG = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
+      const wrongExt = await upload(dC.id, JPEG, "image/png", "xray");
+      const huge = Buffer.from(PNG); huge.writeUInt32BE(9000, 16);
+      const tooWide = await upload(dC.id, huge, "image/png", "xray");
+      const junk = await upload(dC.id, Buffer.from("%PDF-1.4 not really a pdf"), "application/pdf", "report");
+      const { PDFDocument } = await import("pdf-lib");
+      const big = await PDFDocument.create(); for (let i = 0; i < 31; i++) big.addPage([200, 200]);
+      const bigBuf = Buffer.from(await big.save({ useObjectStreams: true }));
+      const tooLong = await upload(dC.id, bigBuf, "application/pdf", "report");
+      same("L.5ج **الفحصُ في الخادم**: صورةٌ بامتدادٍ خاطئ تُحفظ بنوعها الحقيقيّ، وأطولُ من ٨٠٠٠ بكسل وPDF تالفٌ وPDF مضغوطٌ بـ٣١ صفحة مرفوضة",
+        [wrongExt.status, wrongExt.json?.attachment?.mime, tooWide.json?.code, junk.json?.code, tooLong.json?.code, bigBuf.includes(Buffer.from("/Type /Page\n"))],
+        [201, "image/jpeg", "attachment_dimensions", "attachment_unreadable", "attachment_pages", false]);
+      //  «ينتظر أجوبتك» ليس عملاً — يُرفق ما سأل عنه (الرنينُ نفسُه)، و«يعمل» يُمنع.
+      await call("POST", `/api/physio/exam-drafts/${dC.id}/opus`, S.spec, { baseVersion: dC.version });
+      const busyC = await upload(dC.id, PNG, "image/png", "mri");
+      await q(`UPDATE physio_agent_jobs SET status = 'needs_answers', questions = '[{"id":"q1","textAr":"هل لديه رنين؟","textEn":"MRI?","affects":"plan"}]'::jsonb WHERE patient_id = $1`, [pC]);
+      const askingC = await upload(dC.id, PNG, "image/png", "mri");
+      same("L.5د الوكيلُ يعمل ⟵ ٤٠٩، وينتظر الأجوبة ⟵ يُرفق", [busyC.json?.code, askingC.status], ["job_active", 201]);
       await park();
 
       //  معاينةٌ بلا مرفقٍ بصمتُها كما كانت حرفاً — فلا تصير الوظائفُ والخططُ القائمة «قديمة» بالنشر.

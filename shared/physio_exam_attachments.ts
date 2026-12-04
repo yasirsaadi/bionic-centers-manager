@@ -24,8 +24,10 @@ export const ATTACHMENT_MIME: readonly string[] = [...ATTACHMENT_IMAGE_MIME, ATT
 export const ATTACHMENT_LIMITS = {
   /** مرفقاتٌ لكلّ معاينة. */
   maxCount: 5,
-  /** الصورةُ — حدُّ واجهة النموذج للصورة الواحدة. */
-  maxImageBytes: 5 * 1024 * 1024,
+  /** الصورةُ — حدُّ واجهة النموذج ٥ ميغابايت **بعد base64** (×٤/٣) ⟵ ٣٫٧٥ خاماً. */
+  maxImageBytes: Math.floor((5 * 1024 * 1024 * 3) / 4),
+  /** أطولُ ضلعٍ للصورة تقبله واجهةُ النموذج. */
+  maxImageSide: 8000,
   /** ملفُّ PDF. */
   maxPdfBytes: 10 * 1024 * 1024,
   /** صفحاتُ ملفّ PDF الواحد — كلُّ صفحةٍ تُقرأ نصّاً وصورة. */
@@ -48,12 +50,18 @@ export const ATTACHMENT_PRIVACY_NOTE = "يُرسَل الملفُّ إلى Bioni
 
 export type AttachmentRefusal = { ok: false; code: string; error: string };
 /** فحصُ ملفٍّ جديد قبل حفظه — النوعُ والحجمُ والصفحاتُ والعددُ والمجموع. */
-export function checkNewAttachment(f: { mime: string; sizeBytes: number; pages: number | null }, existing: readonly { sizeBytes: number }[]): { ok: true } | AttachmentRefusal {
+export function checkNewAttachment(f: { mime: string; sizeBytes: number; pages: number | null; width?: number | null; height?: number | null },
+  existing: readonly { sizeBytes: number }[]): { ok: true } | AttachmentRefusal {
   if (!ATTACHMENT_MIME.includes(f.mime)) return { ok: false, code: "attachment_type", error: "نوعُ الملفّ غيرُ مقبول — صورةٌ (JPEG أو PNG أو WebP) أو PDF" };
   if (existing.length >= ATTACHMENT_LIMITS.maxCount) return { ok: false, code: "attachment_count", error: `بلغت المرفقاتُ حدَّها (${ATTACHMENT_LIMITS.maxCount}) — احذف واحداً أوّلاً` };
   const isPdf = f.mime === ATTACHMENT_PDF_MIME;
   const max = isPdf ? ATTACHMENT_LIMITS.maxPdfBytes : ATTACHMENT_LIMITS.maxImageBytes;
-  if (f.sizeBytes > max) return { ok: false, code: "attachment_size", error: `الملفُّ أكبرُ من ${Math.round(max / 1024 / 1024)} ميغابايت` };
+  if (f.sizeBytes > max) return { ok: false, code: "attachment_size", error: `الملفُّ أكبرُ من ${(max / 1024 / 1024).toFixed(isPdf ? 0 : 2).replace(/\.?0+$/, "")} ميغابايت` };
+  //  عددُ الصفحات المجهول (ملفٌّ تالفٌ أو مشفَّر) مرفوضٌ لا مقبول — كان يمرّ فيصل النموذجَ ملفٌّ بلا حدّ.
+  if (isPdf && f.pages === null) return { ok: false, code: "attachment_unreadable", error: "تعذّرت قراءةُ ملفّ PDF — احفظه من جديد أو صوّر صفحاتِه" };
+  if (!isPdf && f.width != null && f.height != null && Math.max(f.width, f.height) > ATTACHMENT_LIMITS.maxImageSide) {
+    return { ok: false, code: "attachment_dimensions", error: `الصورةُ أكبرُ من ${ATTACHMENT_LIMITS.maxImageSide} بكسل في ضلعها الأطول — صغّرها أو قسّمها` };
+  }
   if (isPdf && f.pages !== null && f.pages > ATTACHMENT_LIMITS.maxPdfPages) {
     return { ok: false, code: "attachment_pages", error: `ملفُّ PDF أطولُ من ${ATTACHMENT_LIMITS.maxPdfPages} صفحة — ارفع الصفحاتِ المهمّة وحدها` };
   }

@@ -5751,6 +5751,13 @@ export async function registerRoutes(
         return res.status(403).json({ message: "لا يمكنك حذف مستند خارج نطاقك" });
       }
     }
+    //  §4.im (المراجعة) — **مرفقُ معاينةٍ لـ Bionic AI لا يُحذف من هنا**: المعاينةُ الموقّعة وخطّتُها قائمتان عليه (بصمتُها تتغيّر فتصير الخطّةُ
+    //  «قديمة» لا تُعتمد)، ومسوّدةٌ مفتوحة تُزيله من قسم Bionic AI فيها. وما أُزيل من مسوّدةٍ (`removed_at`) يُحذف كغيره.
+    const att = ((await db.execute(sql`SELECT a.exam_id, a.draft_id FROM physio_exam_attachments a WHERE a.document_id = ${id} AND a.removed_at IS NULL LIMIT 1`)) as any).rows?.[0];
+    if (att) {
+      return res.status(409).json({ code: "document_is_exam_attachment",
+        message: att.exam_id ? "هذا الملفّ مرفقٌ في معاينةٍ موقّعة يقرؤه Bionic AI وتقوم عليه خطّتُها — لا يُحذف" : "هذا الملفّ مرفقٌ في معاينةٍ لم تُوقَّع بعد — أزِله من قسم Bionic AI في الاستمارة أوّلاً" });
+    }
     await storage.deleteDocument(id);
     res.status(204).send();
   });

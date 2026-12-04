@@ -195,6 +195,12 @@ export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any
     if (!id) return res.status(400).json({ error: "رقمٌ غير صالح" });
     if (!req.file) return res.status(400).json({ error: "لم يُختر ملفّ", code: "attachment_missing_file" });
     try {
+      //  (المراجعة) **بقاعدة زرّ Bionic AI نفسِها**: المرفقُ لـ Bionic AI — لمن يستعمله بلا اعتماد أو باعتماد المسؤول لهذه المسوّدة.
+      const pre = await drafts.getDraft(id);
+      if (pre) {
+        const v = await aiUseVerdict(db, sess(req), { patientId: pre.patientId, draftId: pre.id });
+        if (v.verdict !== "direct" && v.verdict !== "approved") return res.status(403).json({ error: "المرفقاتُ لمن يستعمل Bionic AI في هذه المعاينة", code: "ai_approval_required" });
+      }
       const a = await drafts.addDraftAttachment(id, req.file, req.body?.kind, actorOf(req), mayEdit(req));
       const { sha256: _s, ...view } = a;
       res.status(201).json({ attachment: view });
