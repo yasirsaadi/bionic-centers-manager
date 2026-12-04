@@ -499,6 +499,30 @@ async function main() {
   same("R.5 **استعلامُ بحثٍ باسم المريض لاتينيّاً يُكشف**", [findQueryLeaks("hussein ali low back", patientIdentifierSet({ name: "حسين علي" })), findQueryLeaks("ali low back pain", ids0)],
     [["latin_name"], []]);
   {
+    //  تقريرُ وكيل المتصفّح (الحالتان ٦ و١٢): اسمٌ تجريبيّ فيه «Bionic AI» ورقمٌ يُجمع من أرقامٍ منفصلة كانا يوقفان الوظيفة.
+    const { GATE_REASONS } = await import("@shared/physio_agent_gates");
+    const idsB = patientIdentifierSet({ name: "تجربة Bionic AI — مفصل6", phones: ["07700000106"] });
+    const gateTexts = Object.values(GATE_REASONS as Record<string, unknown>).filter((v): v is string => typeof v === "string");
+    same("R.8 **كلماتُ النظام لا تصنع هويّة**: أسبابُ البوّابات وملاحظةُ «Bionic AI: …» بلا تسرّب، و«محمد علي» يُكشف",
+      [idsB.namePairs, gateTexts.length > 0, gateTexts.filter((t) => findAuthoredLeaks(t, idsB).length > 0), findAuthoredLeaks("Bionic AI: تمرينٌ للمرحلة", idsB),
+        findAuthoredLeaks("bionic ai", idsB), findAuthoredLeaks("راجعه محمد علي أمس", patientIdentifierSet({ name: "محمد علي حسن" })),
+        findAuthoredLeaks("تجربة Bionic AI — مفصل6", idsB)],
+      [[], true, [], [], [], ["name_pair"], ["full_name"]]);
+    same("R.9 **أرقامٌ منفصلة لا تُجمع هاتفاً**، والهاتفُ بفواصله أو بـ+964 أو متّصلاً يُكشف ويُنقّى",
+      [findAuthoredLeaks(JSON.stringify({ sets: [7, 0, 0, 0, 0, 0, 106] }), idsB), findAuthoredLeaks("7, 0, 0, 0, 0, 0, 106", idsB),
+        findAuthoredLeaks("0770 000 0106", idsB), findAuthoredLeaks("+964 770 000 0106", idsB), findAuthoredLeaks("07700000106", idsB),
+        redactAuthoredText("هاتفه 0770 000 0106 والجرعة [7, 0, 0, 0, 0, 0, 106]", idsB)],
+      [[], [], ["digits"], ["digits"], ["digits"], "هاتفه [REDACTED] والجرعة [7, 0, 0, 0, 0, 0, 106]"]);
+    //  **الكشفُ يفشل مغلقاً** (مراجعةُ المرحلة): فواصلُ أطول وصيغٌ أخرى للهاتف تُكشف، والمنفصلُ بفواصل القوائم لا يُجمع.
+    const idsP = patientIdentifierSet({ name: "مريض", phones: ["07701234567"] });
+    same("R.9b **صيغُ الهاتف الأخرى تُكشف** (« - » · +9640… · / · _ · رقمٌ ملاصق)، و+9640… يُنقّى كلُّه، والجرعةُ المنفصلة لا تُكشف",
+      [findAuthoredLeaks("0770 - 123 - 4567", idsP), findAuthoredLeaks("+96407701234567", idsP), findAuthoredLeaks("0770/123/4567", idsP),
+        findAuthoredLeaks("0770_123_4567", idsP), findAuthoredLeaks("07701234567٥", idsP),
+        redactAuthoredText("هاتفه +96407701234567 اليوم", idsP),
+        findAuthoredLeaks(JSON.stringify({ sets: [7, 0, 0, 0, 0, 0, 106] }), idsB), findAuthoredLeaks("7, 0, 0, 0, 0, 0, 106", idsB)],
+      [["digits"], ["digits"], ["digits"], ["digits"], ["digits"], "هاتفه [REDACTED] اليوم", [], []]);
+  }
+  {
     //  **الحارسُ الأخير قبل الإرسال** (`callModel`): نصٌّ كتبه الخادمُ (نتيجةُ أداة) فيه اسمُ المريض ⟵ `identifier_leak` ولا نداءَ للنموذج.
     const { callModel } = await import("./physio_agent/model");
     resetModel();
