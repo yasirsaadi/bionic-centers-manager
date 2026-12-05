@@ -36,3 +36,32 @@ export function deviceLineName(name: string, variantLabel?: string | null): stri
 
 /** مفتاحُ سطرٍ يحمل رمزَه (`deviceCode`) — لقطاتُ خطط Bionic AI وبوّاباتُها وجدولُها. */
 export const snapLineKey = (d: { deviceCode: string; variantKey?: string | null }): string => deviceLineKey(d.deviceCode, d.variantKey);
+
+/** سطرٌ من أسطر البروتوكول كما تقرؤه الواجهة (`GET /api/physio/protocols/:id`). */
+export interface ProtocolLineView { code: string; nameAr: string; variantKey?: string | null; variantAr?: string | null; centreUse?: string | null }
+
+/**
+ * **ما يُضاف إلى خطّةٍ سطراً سطراً** (محرّرُ خطّة Bionic AI): جهازٌ فُصل في البروتوكول يُعرض بكلّ استعمالٍ منه (يحمل `variantKey`) إلّا «لا يُستخدم»،
+ * وما لم يُفصل سطرُه الوحيد؛ والمستبعَدُ **السطرُ** الذي في المسوّدة لا الجهازُ كلُّه — فيُضاف استعمالٌ ثانٍ للجهاز نفسِه.
+ */
+export function addableDeviceLines(branchDevices: readonly { code: string; nameAr: string }[], protocolLines: readonly ProtocolLineView[],
+  draft: readonly { deviceCode: string; variantKey?: string | null }[]): { code: string; variantKey: string; nameAr: string; key: string }[] {
+  const inDraft = new Set(draft.map(snapLineKey));
+  return branchDevices.flatMap((d) => {
+    const uses = protocolLines.filter((l) => l.code === d.code && variantOf(l.variantKey) !== NO_VARIANT);
+    const lines = uses.length
+      ? uses.filter((l) => l.centreUse !== "not_used").map((l) => ({ code: d.code, variantKey: variantOf(l.variantKey), nameAr: deviceLineName(d.nameAr, l.variantAr) }))
+      : [{ code: d.code, variantKey: NO_VARIANT, nameAr: d.nameAr }];
+    return lines.map((l) => ({ ...l, key: deviceLineKey(l.code, l.variantKey) })).filter((l) => !inDraft.has(l.key));
+  });
+}
+
+/** **اسمُ سطر الخطّة**: من سطره في النسخة، وإلّا من البروتوكول بالاسم واستعماله، وإلّا اسمُ الجهاز — لا اسمُ أوّل سطرٍ بالرمز. */
+export function planLineName(d: { deviceCode: string; variantKey?: string | null }, baseLines: readonly { deviceCode: string; variantKey?: string | null; nameAr: string }[],
+  protocolLines: readonly ProtocolLineView[], plainName: string): string {
+  const lk = snapLineKey(d);
+  const inBase = baseLines.find((x) => snapLineKey(x) === lk);
+  if (inBase) return inBase.nameAr;
+  const pl = protocolLines.find((x) => deviceLineKey(x.code, x.variantKey) === lk);
+  return pl ? deviceLineName(pl.nameAr || plainName, pl.variantAr) : plainName;
+}
