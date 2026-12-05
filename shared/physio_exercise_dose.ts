@@ -130,18 +130,41 @@ export function parseExerciseDose(raw: unknown): { ok: true; dose: ExerciseDoseI
 /** تمرينُ خطّةٍ كما يقرؤه الفحص — اللقطةُ أو المسوّدة (البطاقةُ إن عُرفت). */
 export interface DoseCheckExercise extends StructuredDoseFields {
   exerciseId: number; nameAr?: string | null; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
-  doseNote: string | null; card?: { dose?: { doseNote: string | null } | null } | null;
+  doseNote: string | null;
+  card?: { dose?: { doseNote: string | null; sets?: number | null; reps?: number | null; holdSeconds?: number | null; restSeconds?: number | null } | null } | null;
 }
 export interface DoseIssue { code: string; kind: "blocking"; target: string; reasonAr: string }
 /** رموزُ هذا الفحص — مانعةٌ لاعتماد الاقتراح وفي جولات الكاتب، ولا تمسّ نسخةً معتمَدة قديمة. */
-export const EXERCISE_DOSE_CODES = new Set(["exercise_dose_unstructured", "exercise_visit_dose_mixed", "exercise_home_dose_invalid"]);
+export const EXERCISE_DOSE_CODES = new Set(["exercise_dose_unstructured", "exercise_visit_dose_mixed", "exercise_home_dose_invalid", "exercise_dose_units_missing"]);
+/** رمزُ «الجرعةُ غيرُ موجودة» وحده — يُفحص أيضاً في التعديل المباشر لما غيّره التعديل (§4.ib التكملة ٢). */
+export const EXERCISE_DOSE_UNITS_MISSING = "exercise_dose_units_missing";
+
+/**
+ * **هل للتمرين جرعةٌ تُنفَّذ؟** (§4.ib التكملة ٢ — تقريرُ وكيل كروم ٢٠٢٦-١٢-٠٥، الحالة ٢: «جرعةُ المرّة تحتاج تحديداً قبل التنفيذ» في ورقةٍ اعتُمدت.)
+ * قاعدةٌ واحدة للورقة والبوّابة. الجرعةُ موجودةٌ بقولٍ صريحٍ كتبه الكاتبُ أو المعتمِد — لا برقمٍ وحده: بطاقاتُ المشي والدراجة والتعليم والصلاة والجبائر
+ * بلا أرقامٍ أصلاً، وملاحظتُها («٢٠–٣٠ دقيقة» · «تعليمٌ وتطبيقٌ في الجلسة») جرعتُها. **ولا تخمينَ من النصّ** هل فيه كمّية.
+ *   • المنظّم: المركزُ = أرقامُ التمرين أو البطاقة أو ملاحظةُ الزيارة؛ البيتُ (حين يُكتب له بيت) = ذلك أو ملاحظةُ البيت؛ «لا بيت» ⟵ `null`.
+ *   • القديم (نصّ): المركزُ = الأرقامُ أو ما في النصّ من جرعة المرّة أو جملةِ المركز؛ البيتُ مثلُه لما يصلح للبيت (`homeSuitable`)، وإلّا `null`.
+ */
+export function exerciseDosePresence(x: DoseCheckExercise, opts: { homeSuitable?: boolean } = {}): { center: boolean; home: boolean | null } {
+  const c = x.card?.dose ?? null;
+  const nums = [x.sets ?? c?.sets, x.reps ?? c?.reps, x.holdSeconds ?? c?.holdSeconds, x.restSeconds ?? c?.restSeconds].some((v) => v != null && Number(v) > 0);
+  if (x.doseStructured) {
+    const visit = nums || Boolean(x.visitNote && x.visitNote.trim());
+    return { center: visit, home: x.home ? visit || Boolean(x.home.noteAr && x.home.noteAr.trim()) : null };
+  }
+  const note = splitDoseNote(x.doseNote ?? c?.doseNote ?? null);
+  const center = nums || note.visit.length > 0 || note.center.length > 0;
+  return { center, home: opts.homeSuitable ? center : null };
+}
 
 /**
  * **الجرعةُ قرارٌ منظّم في الخطّة الجديدة** — لكلّ تمرين:
  *   • بلا قرارٍ منظّم ونصُّ جرعته (من المرحلة أو البطاقة) فيه بيتٌ أو تكرار ⟵ `exercise_dose_unstructured` (حدّد الاثنين منفصلين)؛
  *   • ملاحظةُ الزيارة فيها بيتٌ أو تكرار ⟵ `exercise_visit_dose_mixed`؛
  *   • تكرارُ البيت بلا مرّاتٍ ولا أيّام ⟵ `exercise_home_dose_invalid`.
- * بلا نصٍّ مختلط ولا قرار ⟵ لا شيء: الأرقامُ جرعةُ الزيارة كما كانت، والبيتُ بالبرنامج المنزليّ.
+ *   • لا جرعةَ تُنفَّذ (`exerciseDosePresence`) في المركز أو في البيت المكتوب ⟵ `exercise_dose_units_missing` (§4.ib التكملة ٢).
+ * بلا نصٍّ مختلط ولا قرار وفيه جرعة ⟵ لا شيء: الأرقامُ جرعةُ الزيارة كما كانت، والبيتُ بالبرنامج المنزليّ.
  */
 export function exerciseDoseIssues(phases: readonly { position: number; exercises: readonly DoseCheckExercise[] }[]): DoseIssue[] {
   const out: DoseIssue[] = [];
@@ -154,9 +177,13 @@ export function exerciseDoseIssues(phases: readonly { position: number; exercise
       if (hasHomeOrFrequency(text)) {
         out.push({ code: "exercise_dose_unstructured", kind: "blocking", target,
           reasonAr: `${where}: نصُّ الجرعة «${String(text).trim()}» يجمع جرعةَ الزيارة وتكرارَ البيت — حدّد جرعةَ الزيارة وتكرارَ البيت منفصلين (أو «لا بيت»)` });
+        continue; //  القرارُ المنظّم المطلوب يُفحص بعد كتابته — لا رسالتان على تمرينٍ واحد.
       }
+      if (!exerciseDosePresence(x).center) out.push(unitsMissing(target, where, true, false));
       continue;
     }
+    const pres = exerciseDosePresence(x);
+    if (!pres.center || pres.home === false) out.push(unitsMissing(target, where, !pres.center, pres.home === false));
     if (hasHomeOrFrequency(x.visitNote)) {
       out.push({ code: "exercise_visit_dose_mixed", kind: "blocking", target,
         reasonAr: `${where}: ملاحظةُ الزيارة «${String(x.visitNote).trim()}» تقول تكراراً أو بيتاً — مكانُه تكرارُ البيت` });
@@ -167,6 +194,14 @@ export function exerciseDoseIssues(phases: readonly { position: number; exercise
     }
   }
   return out;
+}
+
+function unitsMissing(target: string, where: string, center: boolean, home: boolean): DoseIssue {
+  const parts = [
+    center ? "جرعةُ الزيارة غيرُ محدّدة — اكتب الأرقام (المجموعات · التكرار · الثبات) أو ملاحظةَ الزيارة (المدّة أو المسافة أو ما يُعمل في الزيارة)" : null,
+    home ? "جرعةُ المرّة في البيت غيرُ محدّدة — اكتب ملاحظةَ البيت (المدّة أو المسافة) أو «لا بيت»" : null,
+  ].filter(Boolean);
+  return { code: EXERCISE_DOSE_UNITS_MISSING, kind: "blocking", target, reasonAr: `${where}: ${parts.join("، و")} — الورقةُ المطبوعة تُنفَّذ كما هي` };
 }
 
 /** يطبّق قراراً على تمرينٍ (المسوّدة أو اللقطة) — الأرقامُ والملاحظةُ والبيت، ونصُّ الجرعة القديم يُمحى (لا يبقى مصدرٌ ثانٍ). */

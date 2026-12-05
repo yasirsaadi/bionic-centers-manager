@@ -96,6 +96,10 @@ HARD RULES
    exercise_doses entry {phase, exercise_id (or proposed_key for a proposed card), sets, reps, hold_seconds, rest_seconds, visit_note_ar, home}: the numbers are what the therapist
    does in ONE visit (null = the card's number); visit_note_ar has no frequency or home words; home = {times_per_day, days_per_week, note_ar}
    or null when the exercise is not done at home. The code blocks approval of an exercise whose dose stays mixed.
+   EVERY exercise also needs an executable per-visit dose: numbers, or — when the card has none (walking, bike, functional training,
+   education, positioning, prayer, splints) — an exercise_doses entry whose visit_note_ar says the duration, distance or what is done in
+   the visit (e.g. "٢٠–٣٠ دقيقة بسرعةٍ يستطيع فيها الكلام"); and when it is done at home without numbers, home.note_ar says the amount
+   each time. An exercise with no dose at all blocks approval (exercise_dose_units_missing).
 7. Red flags answered "yes" reached you only because an approver accepted them; follow the approver notes.
 8. SPECIAL POPULATIONS: the code removes shockwave, therapeutic ultrasound and laser for EVERY patient under 18 — do not plan around them.
    Children: home program addressed to caregivers; session length = the protocol's minutes for the age; under 2 years use the corrected age
