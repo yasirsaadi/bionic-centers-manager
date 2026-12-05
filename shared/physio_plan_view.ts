@@ -232,6 +232,7 @@ export function doctorSummary(i: SummaryInput): SummaryPoint[] {
 //   توصياتٌ قصيرة للمريض. كلُّ رقمٍ فيها من الجدول الفعليّ (`planSchedule`) — المصدرُ نفسُه للشاشة والطباعة وملخّص التجربة.
 import { blockingScheduleIssues, deviceAlternates, deviceCountAr, deviceFrequencyAr, planSchedule, sessionsText, type PlanSchedule } from "./physio_plan_schedule";
 import { DEVICE_REQUIRED_SETTINGS } from "./physio_device_settings";
+import { deviceSessionsFrom } from "./physio_quick_edit";
 import { DEVICE_PARAM_FIELDS, DEVICE_PARAM_LABELS } from "./physio_exercises";
 import { EXERCISE_DEVICE_CODE, SHOCKWAVE_DEVICE_CODE, isOffOnShockwaveDay } from "./physio_plans";
 import { btlModelById, unitAr } from "./btl_devices";
@@ -570,7 +571,8 @@ export function shortPlan(view: PlanView, exec: ExecSheet, alerts: readonly stri
     const applied = sch.applied.find((x) => (x.key ?? x.deviceCode) === key)?.sessions ?? [];
     const per = sch.periodic.find((x) => (x.key ?? x.deviceCode) === key);
     const after = per && per.afterBlockAllowed ? per.afterBlock : 0;
-    const sessions = total ? applied.length + after : null;
+    //  §4.iw الجزء ٣ — قاعدةٌ واحدة مع «تعديل سريع» (`deviceSessionsFrom`).
+    const sessions = deviceSessionsFrom(sch, key);
     const rg = sch.ranges.find((x) => (x.key ?? x.deviceCode) === key);
     const when = per ? `مرّة كلّ ${per.everyDays} ${per.everyDays >= 3 && per.everyDays <= 10 ? "أيّام" : "يوم"}${after ? ` (منها ${after} بعد آخر جلسة)` : ""}`
       : d.alternates.length ? `بالتناوب مع ${d.alternates.join(" و")} — أحدهما في الجلسة`

@@ -491,7 +491,7 @@ export function doseText(x: { sets: number | null; reps: number | null; holdSeco
 }
 
 /** هدفُ سطر البوّابة بالعربية — «device:laser» ⟵ اسمُ الجهاز. */
-function targetText(t: string, devName: (c: string) => string, exName: (id: number | null) => string): string {
+export function targetText(t: string, devName: (c: string) => string, exName: (id: number | null) => string): string {
   const [k, v, key] = t.split(":");
   if (k === "device" && v) {
     //  «device:<الجهاز>:<المفتاح>» ⟵ الجهازُ ثمّ اسمُ القيمة العربيّ من الكتالوج.

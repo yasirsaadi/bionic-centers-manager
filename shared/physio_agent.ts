@@ -7,7 +7,7 @@ import { parseExerciseDose, type ExerciseDoseInput } from "./physio_exercise_dos
 import { digitText } from "./digits";
 import { arabicPluralCategory, type CountForms } from "./staff_greeting";
 import { canApproveProtocols, type ProtocolSessionLike, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
-import { canViewPlans, planVisibleTo } from "./physio_plans";
+import { canViewPlans, canWritePlans, planVisibleTo } from "./physio_plans";
 import { TEXT_SAFETY_TERMS } from "./physio_exam_text_safety";
 import { askedFieldNotNeeded, canBeUnknown, conditionOf, EXAM_UNKNOWN_VALUE, examV2MissingLabel, isNeverAskable, moduleOf, V2_MODULES, type V2Value } from "./physio_exam_v2";
 
@@ -877,7 +877,18 @@ export const OPUS_AWAITING_ALLOWED = ["approve", "opus-discard", "delete", "opus
 /** **خطّةُ Opus بعد الاعتماد** (§4.hb): تُعدَّل بـ«تعديل الخطّة» و«اطلب من Opus تعديلاً» وحدهما وبيد المعتمِد، فكلُّ حفظٍ نسخة؛
  *  وأبوابُ التعديل القديمة (الخطّةُ والمراحلُ والمقاييسُ وتغييرُ النوع) تُردّ لأيّ أحد. */
 export const OPUS_VERSIONED_BLOCKED = ["update", "phases", "measures", "change-protocol"] as const;
-export const OPUS_VERSIONED_ERROR = "خطّةُ Bionic AI المعتمَدة تُعدَّل من «تعديل الخطّة» أو «اطلب من Bionic AI تعديلاً» بيد المسؤول أو المشرف العام — فكلُّ حفظٍ نسخةٌ مرقّمة";
+export const OPUS_VERSIONED_ERROR = "خطّةُ Bionic AI المعتمَدة تُعدَّل من «تعديل سريع» أو «تعديل الخطّة» بيد المسؤول أو المشرف العام أو أخصائيّ فرع الخطّة — فكلُّ حفظٍ نسخةٌ مرقّمة";
+/**
+ * §4.iw الجزء ٣ — **مَن يعدّل خطّةَ Bionic AI المعتمَدة تعديلاً مباشراً** (قرارُ المالك ٢٠٢٦-١٢-٠٥: «قابلةٌ للتعديل والحذف والإضافة»):
+ * المعتمِد (المسؤولُ والمشرفُ العام) في كلّ فرع، **وأخصائيُّ العلاج الطبيعي في فرع الخطّة نفسِه** — فرعُها في فروعه المُسنَدة بنصّها
+ * (`scope`)، لا ملفٌّ أُتيح لفرعه. والمنفّذُ والطبيبُ والاستقبالُ لا (كـ«حذف الخطّة» §4.eh). و«اطلب من Bionic AI تعديلاً» للمعتمِد وحده كما كان.
+ */
+export function canEditOpusPlan(s: ProtocolSessionLike | null | undefined, planBranchId: number, scope: readonly number[] | null): boolean {
+  if (!s) return false;
+  if (canApproveProtocols(s)) return true;
+  return canWritePlans(s) && Array.isArray(scope) && scope.includes(Number(planBranchId));
+}
+export const OPUS_EDIT_FORBIDDEN_TEXT = "يعدّل خطّةَ Bionic AI المسؤولُ أو المشرفُ العام أو أخصائيُّ فرع الخطّة";
 export function opusApprovedBlocked(p: { origin?: string | null; status: string }, action: string): string | null {
   if (p.origin !== "opus" || isOpusAwaiting(p)) return null;
   return (OPUS_VERSIONED_BLOCKED as readonly string[]).includes(action) ? OPUS_VERSIONED_ERROR : null;
