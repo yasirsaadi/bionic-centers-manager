@@ -285,7 +285,7 @@ async function main() {
     same("ق.٢ **الخادمُ يختم الإصدارَ الحاليّ في التوقيع وفي التنقيح من الاستمارة** (فتلزم الخاناتُ الجديدة)، والتنقيحُ بلا استمارةٍ يُبقيها كاملة",
       [!signNew.ok && signNew.missing, reviseKeep.ok, !reviseForm.ok && reviseForm.missing,
         (prepareAssessmentForCreate("physiotherapy", { assessment: { ...minimalExamV3({ core: { group: "lumbar", side: "right" }, module: { condition: "nonspecific" } }), sheetRev: undefined }, diagnosis: "ألم" }) as any).value?.sheetRev],
-      [["core.skinLocation", "core.skinSite", "core.vteHistory"], true, ["core.skinLocation", "core.skinSite", "core.vteHistory"], 4]);
+      [["core.skinLocation", "core.skinSite", "core.vteHistory"], true, ["core.skinLocation", "core.skinSite", "core.vteHistory"], 5]);
   }
   same("م.٩ الصرعُ غيرُ المضبوط ⟵ التحفيز، والمضبوطُ لا", [fd(completeExamV2({ core: { epilepsy: "uncontrolled" } })), fd(completeExamV2({ core: { epilepsy: "controlled" } }))], [["electro"], []]);
   const ms = completeExamV2({ core: { group: "neuro_adult" }, module: { condition: "ms", edss: 4.5, heatSensitive: "yes" } });
@@ -500,19 +500,20 @@ async function main() {
 
   // ── قرارُ المالك ٢٠٢٦-١٢-٠٤ — «غير معروف — يُعامَل بالأسوأ» في ورقة السلامة (تقريرُ وكيل المتصفّح: خانةٌ لا يعرفها الفاحصُ فيخترع قيمتَها)
   {
-    const KEYS = ["anticoagulant", "implants", "boneHealth", "canReportHeat", "metalInField", "pregnant", "epilepsy"];
+    //  §4.iq — ومرحلةُ الالتهاب (الإصدار ٥) ثامنتُها: «غير معروف» حادّ.
+    const KEYS = ["anticoagulant", "implants", "boneHealth", "canReportHeat", "metalInField", "pregnant", "epilepsy", "inflammationStage"];
     same("غم.١ **الخاناتُ السبع** فيها الخيار بنصّه، وكلُّها في ورقة السلامة ولا يُسأل عنها Bionic AI ولا تدخل `unknownFields`",
       [Object.keys(SHEET_UNKNOWN_WORST).sort(), KEYS.map((k) => V2_CORE_FIELDS.find((f) => f.key === k)?.options?.find((o) => o.code === SHEET_UNKNOWN)?.ar ?? null),
         KEYS.filter((k) => !V3_REQUIRED_CORE.has(k) || !isNeverAskable(`core.${k}`) || canBeUnknown(`core.${k}`))],
       [[...KEYS].sort(), KEYS.map(() => "غير معروف — يُعامَل بالأسوأ"), []]);
     const fem = { sex: "female", ageYears: 30, breastfeeding: "no" };
     const allUnk = minimalExamV3({ core: { ...fem, anticoagulant: [SHEET_UNKNOWN], implants: [SHEET_UNKNOWN], boneHealth: [SHEET_UNKNOWN], canReportHeat: SHEET_UNKNOWN,
-      metalInField: SHEET_UNKNOWN, pregnant: SHEET_UNKNOWN, epilepsy: SHEET_UNKNOWN } });
+      metalInField: SHEET_UNKNOWN, pregnant: SHEET_UNKNOWN, epilepsy: SHEET_UNKNOWN, inflammationStage: SHEET_UNKNOWN } });
     const pr = parseExamV2(allUnk, { today: TODAY, diagnosis: "د" });
     same("غم.٢ **يملأ الإلزام**: المعاينةُ بالسبع «غير معروف» بلا ناقصٍ منها، وتُحفظ كما هي (ولا شهرَ حملٍ يُطلب)",
       [pr.ok, pr.ok ? pr.missing.filter((k) => KEYS.some((x) => k === `core.${x}`) || k === "core.pregnancyMonth" || k === "core.metalTypes") : null,
         pr.ok ? KEYS.map((k) => JSON.stringify(pr.value.core[k])) : null, sheetUnknownKeys(allUnk.core).sort(), examAskableFields(allUnk).filter((f) => KEYS.includes(f.key.slice(5))).length],
-      [true, [], ['["unknown"]', '["unknown"]', '["unknown"]', '"unknown"', '"unknown"', '"unknown"', '"unknown"'], [...KEYS].sort(), 0]);
+      [true, [], ['["unknown"]', '["unknown"]', '["unknown"]', '"unknown"', '"unknown"', '"unknown"', '"unknown"', '"unknown"'], [...KEYS].sort(), 0]);
     const norm = (raw: string[]) => { const r = parseExamV2(minimalExamV3({ core: { anticoagulant: raw } }), { today: TODAY, diagnosis: "د" }); return r.ok ? r.value.core.anticoagulant : r.error; };
     same("غم.٣ **«غير معروف» و«لا شيء» لا يجتمعان مع غيرهما** — والأسوأُ يغلب حين يُرسَلان معاً",
       [norm(["warfarin", SHEET_UNKNOWN]), norm(["none", SHEET_UNKNOWN]), norm(["none", "warfarin"]), norm(["doac", "aspirin"]), exclusiveCodes(V2_CORE_FIELDS.find((f) => f.key === "implants")!)],
@@ -528,6 +529,7 @@ async function main() {
       metalInField: [{ metalInField: "no" }, ...subsets(concrete(V2_METAL_TYPES)).map((t) => ({ metalInField: "yes", metalTypes: t }))],
       pregnant: [{ pregnant: "no" }, { pregnant: "yes", pregnancyMonth: 4 }],
       epilepsy: [{ epilepsy: "none" }, { epilepsy: "controlled" }, { epilepsy: "uncontrolled" }],
+      inflammationStage: [{ inflammationStage: "acute" }, { inflammationStage: "chronic" }],
     };
     const ctxs: [string, (core: V2Values) => PhysioExamV2][] = [
       ["الثالثة بلا مجموعة", (core) => minimalExamV3({ core: { ...fem, ...core } })],
@@ -580,10 +582,13 @@ async function main() {
 
   // ══ §4.hd (المراجعة) — ما أضافته مراجعةُ السلامة ══
   const onsetUnknown = fd3(minimalExamV3({ core: { group: "lymphedema", onsetKind: "unknown", onsetDate: null }, module: { limb: "arm", heartFailure: "none" } }));
-  same("ث.٢١ **بدايةُ الأعراض «غير معروف» تُعامَل حادّةً وفي أيّامها الأولى** (المجهولُ أسوأُ قيمه) — والتاريخُ القديم لا",
+  const onsetUnknownRev4 = fd3({ ...minimalExamV3({ core: { group: "lymphedema", onsetKind: "unknown", onsetDate: null }, module: { limb: "arm", heartFailure: "none" } }), sheetRev: 4 });
+  same("ث.٢١ **بدايةُ الأعراض «غير معروف» تُعامَل حادّةً وفي أيّامها الأولى** (المجهولُ أسوأُ قيمه) — والتاريخُ القديم لا؛ "
+    + "**ومن الإصدار ٥ الموجاتُ الصادمة بمرحلة الالتهاب** («مزمن» في المعاينة — جوابُ سليم Q4)، والإصدارُ ٤ كما كان",
     [["traction", "shockwaves", "needle"].map((d) => onsetUnknown.find((x) => x.deviceCode === d)?.reasonAr === UNKNOWN_ONSET_REASON),
-      fd3(minimalExamV3({ core: { group: "lymphedema" }, module: { limb: "arm", heartFailure: "none" } })).filter((x) => ["traction", "shockwaves", "needle"].includes(x.deviceCode)).length],
-    [[true, true, true], 0]);
+      fd3(minimalExamV3({ core: { group: "lymphedema" }, module: { limb: "arm", heartFailure: "none" } })).filter((x) => ["traction", "shockwaves", "needle"].includes(x.deviceCode)).length,
+      ["traction", "shockwaves", "needle"].map((d) => onsetUnknownRev4.find((x) => x.deviceCode === d)?.reasonAr === UNKNOWN_ONSET_REASON)],
+    [[true, false, true], 0, [true, true, true]]);
   const otherWith = (dx: string) => { const r = parseExamV2(minimalExamV3({ core: { group: "other" } }), { today: TODAY, diagnosis: dx }); return r.ok ? "ok" : r.missing; };
   same("ث.٢٢ **«غير ذلك» لا تصحّ والتشخيصُ يذكر حالةً من المكتبة** (موانعُها لا تسقط بضغطة) — والنفيُ والنصُّ المحايد يمرّان",
     [otherWith("بعد تبديل مفصل الورك قبل ثلاثة أسابيع"), otherWith("Post hip replacement 3 weeks"), otherWith("جلطه دماغيه قديمه"),
@@ -1114,6 +1119,44 @@ async function main() {
       same("ح.٣ الثانيةُ لا تحمل الوسم ولا الألمَ (كما كانت)", v2.ok ? [v2.value.carriesV1 ?? null, v2.value.painBest] : v2.error, [null, null]);
       const back = pickV1(up);
       same("ح.٤ «إغلاق القسم» يعيد الأولى بخاناتها وحدها", [back.form, (back as any).core, (back as any).carriesV1, back.painBest, initialHideFor(back).length], [PT_FORM_CODE, undefined, undefined, 3, 0]);
+    }
+    // ══ §4.iq — جوابُ سليم Q4: **الموجاتُ الصادمة بمرحلة الالتهاب كما يحدّدها المعالج** (الإصدار ٥) ══
+    {
+      const st = (stage: string | null, core: V2Values = {}, rev: number | null = 5) => {
+        const e = minimalExamV3({ core: { group: "foot_ankle", side: "right", inflammationStage: stage, ...core }, module: { condition: "plantar_heel", } });
+        if (rev === null) delete (e as any).sheetRev; else (e as any).sheetRev = rev;
+        return e;
+      };
+      const parsed = (e: PhysioExamV2) => { const p = parseExamV2(e, { today: TODAY, diagnosis: "ألم الكعب" }); if (!p.ok) throw new Error(p.error); return p; };
+      const why = (e: PhysioExamV2, d: string) => forbiddenDevices(e, { today: TODAY }).find((x) => x.deviceCode === d)?.reasonAr ?? null;
+      const twoWeeks = "2026-11-13";
+      same("Q4.١ **إلزاميةٌ في الإصدار ٥ وحده**: ناقصةٌ بلا قيمة، والإصدارُ ٤ والقديمةُ لا تطلبها وتُمحى منهما، والثانيةُ بلا الخانة",
+        [parsed(st(null)).missing.includes("core.inflammationStage"), parsed(st(null, {}, 4)).missing.includes("core.inflammationStage"),
+          parsed(st("acute", {}, 4)).value.core.inflammationStage ?? null, parsed(st("acute", {}, null)).value.core.inflammationStage ?? null,
+          fieldApplies(V2_CORE_FIELDS.find((f) => f.key === "inflammationStage")!, examV2Ctx(completeExamV2({ core: { inflammationStage: "acute" } })))],
+        [true, false, null, null, false]);
+      same("Q4.٢ **«حادّ» يمنع الموجاتِ الصادمة** بسببه — ولو كان التاريخُ قديماً",
+        [why(st("acute"), "shockwaves"), fd(st("acute")).includes("traction")], ["التهابٌ حادّ بتقدير المعالج", false]);
+      same("Q4.٣ **«مزمن» يسمح بها ولو كانت البدايةُ قبل أسبوعين** — والشدُّ يبقى ممنوعاً بالأسابيع",
+        [fd(st("chronic", { onsetDate: twoWeeks })).includes("shockwaves"), why(st("chronic", { onsetDate: twoWeeks }), "traction")],
+        [false, "المرحلةُ الحادّة (أقلّ من 6 أسابيع)"]);
+      same("Q4.٤ **«غير معروف» حادّ** (أسوأُ قيمه) ويُسمّى في السبب، وفي خانات «غير معروف» — وفارغُها «لم يُسجَّل بعد»",
+        [why(st(SHEET_UNKNOWN), "shockwaves"), sheetUnknownKeys(st(SHEET_UNKNOWN).core).includes("inflammationStage"), isNotRecordedReason(why(st(null), "shockwaves") ?? "")],
+        ["«مرحلةُ الالتهاب — يحدّدها المعالج» غير معروف — يُعامَل بالأسوأ", true, true]);
+      same("Q4.٥ **الإصدارُ ٤ على قاعدة الأسابيع كما كان**: بدايةٌ قبل أسبوعين تمنع الموجات، والقديمةُ كذلك",
+        [why(st(null, { onsetDate: twoWeeks }, 4), "shockwaves"), why(st(null, { onsetDate: twoWeeks }, null), "shockwaves")],
+        ["المرحلةُ الحادّة (أقلّ من 6 أسابيع)", "المرحلةُ الحادّة (أقلّ من 6 أسابيع)"]);
+      const unkOnset = st("chronic", { onsetKind: "unknown", onsetDate: null });
+      same("Q4.٦ **البدايةُ المجهولة مع «مزمن»**: الشدُّ والإبرُ بسببها، والموجاتُ لا — وفي الإصدار ٤ الثلاثةُ كما كانت",
+        [["traction", "needle", "shockwaves"].map((d) => why(unkOnset, d) === UNKNOWN_ONSET_REASON),
+          ["traction", "needle", "shockwaves"].map((d) => why(st(null, { onsetKind: "unknown", onsetDate: null }, 4), d) === UNKNOWN_ONSET_REASON)],
+        [[true, true, false], [true, true, true]]);
+      same("Q4.٧ **لا يسأل عنها Bionic AI** (ورقةُ السلامة) ولا تدخل `unknownFields`",
+        [isNeverAskable("core.inflammationStage"), canBeUnknown("core.inflammationStage"), examAskableFields(st(null)).some((f) => f.key === "core.inflammationStage"),
+          V3_REQUIRED_CORE.has("inflammationStage")], [true, false, false, true]);
+      same("Q4.٨ **ما يمنع الموجاتِ غيرُها باقٍ مع «مزمن»**: النوبةُ التكلّسية والتهيّجُ العالي",
+        [fd(minimalExamV3({ core: { group: "shoulder", side: "right", inflammationStage: "chronic" }, module: { condition: "calcific", acuteAttack: "yes" } })).includes("shockwaves"),
+          why(st("chronic", { irritability: "high" }), "shockwaves")], [true, "تهيّجٌ عالٍ"]);
     }
   } finally {
     httpServer.close();
