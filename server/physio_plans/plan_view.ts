@@ -11,6 +11,7 @@ import { protocolDefaultConstraintsForCode } from "@shared/physio_postop_default
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { buildExecSheet, buildPlanView, doctorSummary, doseChecks, shortWhole, therapistBrief, type TherapistBrief, type ExecSheet, type PlanView, type SummaryPoint, type DoseCheck } from "@shared/physio_plan_view";
 import { EXERCISE_IMAGE_FILES, exerciseImageUrl } from "@shared/physio_exercise_media";
+import { snapshotWithoutStaleVisits } from "@shared/physio_stale_visits";
 import type { PlanSnapshot } from "@shared/physio_plan_versions";
 import type { QaRound } from "@shared/physio_agent";
 import { constraintCards, examConstraintsOfRow } from "../physio_agent/constraints";
@@ -43,7 +44,9 @@ export async function planViewPayload(ex: any, a: {
   /** للطبيب والمعتمِد وحدهما — لا تقاريرَ ولا استنتاجاتٍ في ورقة المعالج. */ forDoctor: boolean;
   assumptions?: readonly string[]; questionsPending?: number;
 }): Promise<PlanViewPayload> {
-  const s = a.snapshot;
+  //  §4.iv — خطّةٌ أقصرُ من بروتوكولها لا تُعرض ولا تُطبع بزيارةٍ بعد آخرها («وفي الجلسة ٢٤: تمديد…» في خطّةٍ من ١٦) — ولو اعتُمدت قبل الإصلاح.
+  const protoTotal = a.snapshot.protocolId ? Number(rows(await ex.execute(sql`SELECT total_sessions FROM physio_protocols WHERE id = ${a.snapshot.protocolId}`))[0]?.total_sessions ?? NaN) : NaN;
+  const s = snapshotWithoutStaleVisits(a.snapshot, Number.isFinite(protoTotal) ? protoTotal : null);
   const ids = s.phases.flatMap((p) => p.exercises.map((x) => x.exerciseId));
   const cards = await constraintCards(ex, ids) as Map<number, any>;
   const uniq = Array.from(new Set(ids.filter((n) => n > 0)));

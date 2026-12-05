@@ -27,6 +27,7 @@ import {
   type PlanSnapshot,
 } from "@shared/physio_plan_versions";
 import { applyEditGates, type EditGateContext } from "@shared/physio_plan_edit_gates";
+import { extensionAtLastVisitText } from "@shared/physio_stale_visits";
 import { toEnglishDigits } from "@shared/digits";
 import type { GateProtocol } from "@shared/physio_agent_gates";
 import { setAgentModelForTests, type AgentModelCall, authoredTextOf } from "./physio_agent/model";
@@ -188,6 +189,29 @@ async function main() {
     [["الزيارات 1–6 ≈ الأسبوعان 1–2 بمعدّل 3 في الأسبوع — نحو الأسبوع الأوّل", "الزيارات 7–12 ≈ الأسبوعان 3–4 بمعدّل 3 في الأسبوع — نحو الأسبوع الثاني"],
       ["الزيارات 1–6 ≈ الأسبوع 1 بمعدّل 6 في الأسبوع — نحو الأسبوع الأوّل", "نحو الأسبوع الثاني"],
       [[1, 9, "الزيارات 1–9 ≈ الأسبوعان 1–2 بمعدّل 6 في الأسبوع — نحو الأسبوع الأوّل"], [10, 18, "الزيارات 10–18 ≈ الأسبوعان 2–3 بمعدّل 6 في الأسبوع — نحو الأسبوع الثاني"]]]);
+  //  §4.iv (إعادةُ اختبار وكيل كروم: «تمديد» عند الزيارة ٢٤ في خطّة كتفٍ من ١٦) — **EG11c في كلّ نسخة**: خطّةٌ أقصرُ من بروتوكولها بلا زيارةٍ بعد آخرها.
+  same("P.7st **لا زيارةَ بعد آخر الخطّة في نصّ المرحلة**: الاعتمادُ بعددٍ أقلّ من البروتوكول يحفظها مصحَّحة (سطرٌ في السجلّ لا مانع)، والتعديلُ المباشر "
+    + "الذي ينقص العددَ مانعٌ باقتراحٍ يحذفها ويمرّ بعده، وما كتبه المعتمِد («في الزيارة ٢٠») يُحذف كذلك، وبعدد البروتوكول يبقى التمديدُ بحرفه", (() => {
+    const EXT = "في الجلسة ٢٤: تمديدٌ واحد بستّ جلسات (حتى ٣٠) إن تحسّن؛ والألمُ حتى ٥ من ١٠";
+    const p24 = proto({ totalSessions: 24, maxTotalSessions: 30, phases: proto().phases.map((ph, i) => ({ ...ph, sessionFrom: i ? 13 : 1, sessionTo: i ? 24 : 12,
+      progressCriteria: i ? EXT : null })) });
+    const b24 = (): PlanSnapshot => { const b = baseSnap(); b.totalSessions = 24; b.phases = b.phases.map((ph, i) => ({ ...ph, sessionFrom: i ? 13 : 1, sessionTo: i ? 24 : 12,
+      progressCriteria: i ? EXT : null })); return b; };
+    const cut16 = (): PlanSnapshot => { const c = b24(); c.totalSessions = 16; c.phases[0].sessionTo = 8; c.phases[1].sessionFrom = 9; c.phases[1].sessionTo = 16; return c; };
+    const ctx = ectx({ protocol: p24 });
+    const ap = applyEditGates(cut16(), ctx, "approval", null);
+    const st = ap.log.filter((e) => e.code === "stale_visit_reference");
+    const de = applyEditGates(cut16(), ctx, "direct_edit", b24());
+    const after = de.suggestedEdit ? applyPlanEdit(b24(), de.suggestedEdit, lookups) : null;
+    const typed = cut16(); typed.phases[1].progressCriteria = null; typed.phases[0].notes = "راجِع المعتمِدَ في الزيارة ٢٠ للتمديد";
+    const ty = applyEditGates(typed, ctx, "approval", null);
+    const full = applyEditGates(b24(), ctx, "approval", null);
+    return [st.map((e) => [e.kind, e.target]), ap.blocking.some((b) => b.code === "stale_visit_reference"), ap.snapshot.phases[1].progressCriteria,
+      de.blocking.some((b) => b.code === "stale_visit_reference"), after ? applyEditGates(after, ctx, "direct_edit", b24()).blocking.some((b) => b.code === "stale_visit_reference") : "no-suggestion",
+      after?.phases[1].progressCriteria ?? null, ty.snapshot.phases[0].notes, full.snapshot.phases[1].progressCriteria, full.log.some((e) => e.code === "stale_visit_reference")];
+  })(),
+    [[["clamped", "phase:2"]], false, `والألمُ حتى ٥ من ١٠\n${extensionAtLastVisitText(16, "ar")}`, true, false, `والألمُ حتى ٥ من ١٠\n${extensionAtLastVisitText(16, "ar")}`,
+      extensionAtLastVisitText(16, "ar"), "في الجلسة ٢٤: تمديدٌ واحد بستّ جلسات (حتى ٣٠) إن تحسّن؛ والألمُ حتى ٥ من ١٠", false]);
   same("P.7a **التعديلُ المباشر لا يغيّر شيئاً بصمت** — بلا مانعٍ اللقطةُ هي المرشَّح بعينه", (() => {
     const c = edited((e) => { e.texts.precautionsAr = "احتياطٌ آخر"; }); c.forbidden = ectx().forbidden.slice(); c.basis = baseSnap().basis;
     const r = dgate(c); return [r.blocking.length, canonicalJson(r.snapshot) === canonicalJson(c), r.suggestedEdit]; })(), [0, true, null]);
