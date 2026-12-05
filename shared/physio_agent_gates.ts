@@ -7,6 +7,7 @@
 import { applyExerciseDose, type StructuredDoseFields } from "./physio_exercise_dose";
 import { snapLineKey, variantOf } from "./physio_device_variant"; // §4.is
 import { toEnglishDigits } from "./digits";
+import { staleChangeReasonAr, staleCleanupApplies, stripStaleVisitPhases } from "./physio_stale_visits"; // §4.iv
 import { btlModelById, btlModelsFor, unitAr, type BtlModel } from "./btl_devices";
 import { AGE_GROUPS, PROTOCOL_CATEGORIES, TOTAL_SESSIONS_MAX, doseError, normalizeDose, type CentreUse } from "./physio_protocols";
 import { BODY_REGIONS, EXERCISE_KINDS } from "./physio_exercises";
@@ -491,45 +492,17 @@ export function phaseTimeframeText(from: number | null, to: number | null, perWe
   return `الزيارات ${visitSpan(from, to)} ≈ ${weeks} بمعدّل ${perWeek} في الأسبوع`;
 }
 
-// ══ إشارةٌ إلى زيارةٍ بعد آخر الخطّة (تقريرُ وكيل المتصفّح، الحالتان ٥ و١٠) ═══════════════════════════════════════
-//  نصوصُ المرحلة تُنسخ من البروتوكول بحرفها؛ فإن قصُرت الخطّةُ عنه بقي «في الجلسة ١٨: تمديدٌ…» في خطّةٍ من ١٢ زيارة. لا يُعدَّل النصُّ تلقائياً
-//  (قد يكون شرطاً سريرياً) — يُقال للكاتب في الجولات وللمعتمِد في السجلّ، تنبيهاً لا منعاً (الكاتبُ لا يملك نصَّ البروتوكول).
-const STALE_FIELDS: readonly [keyof BuiltPhase, string][] = [
-  ["goals", "الأهداف"], ["goalsEn", "الأهداف بالإنكليزية"], ["progressCriteria", "معاييرُ الانتقال"], ["progressCriteriaEn", "معاييرُ الانتقال بالإنكليزية"],
-  ["education", "التثقيف"], ["educationEn", "التثقيف بالإنكليزية"], ["notes", "الملاحظات"], ["notesEn", "الملاحظات بالإنكليزية"],
-];
-const N = "(\\d+)";
-//  ما بعد الرقم يقول إنه ليس رقمَ زيارة: وحدةٌ أو «٪» أو «°» أو كسرٌ — «جلسة ٤٥ دقيقة» و«الجلسات ٩٢٪» مدّةٌ ونسبة (مراجعةُ التحقّق).
-const NOT_VISIT = `[-–—\\u066A%°]|[.,]\\d|\\d|دقيق|ثاني|مر|كغ|كيلو|سم|متر|مم|درج|اسبوع|أسبوع|يوم|شهر|ساع|نقط|خطو|ضرب|نبض|واط|هرتز|ملي`;
-const STALE_PATTERNS: readonly RegExp[] = [
-  new RegExp(`(?:الجلسات|الجلسة|الزيارات|الزيارة|جلسات|جلسة|زيارات|زيارة)\\s*${N}(?:\\s*[-–—]\\s*${N})?(?!\\s*(?:${NOT_VISIT}))`, "g"),
-  //  «حتى ٢٤» عددَ زيارات — لا «حتى ٥ من ١٠» ولا «حتى ٣٠ ثانية» ولا «حتى ٨٠٪» ولا «حتى ١٠–١٥ دقيقة».
-  new RegExp(`حت[ىي]\\s*${N}(?!\\s*(?:${NOT_VISIT}|من))`, "g"),
-  new RegExp(`\\b(?:sessions?|visits?)\\s*${N}(?:\\s*(?:-|–|—|to)\\s*${N})?`, "gi"),
-  new RegExp(`\\(\\s*(?:to|until)\\s+${N}\\s*\\)`, "gi"),
-];
+// ══ إشارةٌ إلى زيارةٍ بعد آخر الخطّة (تقريرُ وكيل المتصفّح، الحالتان ٥ و١٠ — ثمّ إعادةُ الاختبار §4.iv) ══════════════════════════════
+//  كانت تنبيهاً لا منعاً؛ وطُبع «وفي الجلسة ٢٤: تمديد…» في خطّة كتفٍ من ١٦ زيارة. فصارت الجملةُ تُحذف من نصّ المرحلة (`shared/physio_stale_visits.ts`)
+//  حين يقصُر العددُ عن البروتوكول، ويُكتب مكان قاعدة التمديد سطرٌ محسوب — والأصلُ باقٍ في البروتوكول.
+export { staleVisitNumbers } from "./physio_stale_visits";
 const stripMarks = (t: string) => toEnglishDigits(t).replace(/[\u064B-\u0652\u0670\u0640]/g, "");
-/** أرقامُ الزيارات التي يذكرها النصّ وتتجاوز آخرَ زيارة. */
-export function staleVisitNumbers(text: string | null | undefined, total: number): number[] {
-  const t = stripMarks(String(text ?? ""));
-  const out = new Set<number>();
-  for (const re of STALE_PATTERNS) for (const m of Array.from(t.matchAll(re))) {
-    for (const g of m.slice(1)) { const n = g === undefined ? NaN : Number(g); if (Number.isInteger(n) && n > total) out.add(n); }
-  }
-  return Array.from(out).sort((a, b) => a - b);
-}
-/** **نصٌّ منسوخ يذكر زيارةً بعد آخر الخطّة** — تنبيهٌ لكلّ مرحلةٍ وخانة. */
-export function staleVisitReferenceEntries(phases: readonly BuiltPhase[], total: number | null): Omit<GateLogEntry, "at">[] {
-  if (!total || total < 1) return [];
-  const out: Omit<GateLogEntry, "at">[] = [];
-  for (const ph of phases) for (const [k, label] of STALE_FIELDS) {
-    const nums = staleVisitNumbers(ph[k] as string | null, total);
-    if (!nums.length) continue;
-    out.push({ code: "stale_visit_reference", kind: "warning", target: `phase:${ph.position}`,
-      reasonAr: `${GATE_REASONS.stale_visit_reference}: المرحلة ${ph.position} (${label}) تذكر ${nums.length > 1 ? "الزيارات" : "الزيارة"} ${nums.join("، ")} وآخرُ زيارةٍ في الخطّة ${total} — صحّحه بملاحظة المرحلة أو تجاهله إن كان تمديداً مقصوداً`,
-      after: nums });
-  }
-  return out;
+/** **نصٌّ منسوخ يذكر زيارةً بعد آخر الخطّة** — يُحذف من المرحلة ويُسجَّل لكلّ مرحلةٍ وخانة (`clamped`). */
+export function stripStaleVisitReferences(phases: BuiltPhase[], total: number | null): { phases: BuiltPhase[]; entries: Omit<GateLogEntry, "at">[] } {
+  if (!total || total < 1) return { phases, entries: [] };
+  const r = stripStaleVisitPhases(phases, total);
+  return { phases: r.phases, entries: r.changes.map((c) => ({ code: "stale_visit_reference", kind: "clamped" as const, target: `phase:${c.position}`,
+    reasonAr: `${GATE_REASONS.stale_visit_reference}: ${staleChangeReasonAr(c, total)}`, before: c.before, after: c.after })) };
 }
 
 /**
@@ -708,8 +681,12 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
     const built = buildLibraryPlan(pr, s, ctx.exercises, total ?? pr.totalSessions ?? 1, log, ctx.at, spw);
     plan.phases = built.phases; plan.exerciseChanges = built.changes;
     if (built.droppedGoals.length) plan.droppedGoals = built.droppedGoals;
-    //  نصٌّ منسوخ يذكر زيارةً بعد آخر الخطّة — حين قصُر العددُ عن البروتوكول وحده (تمديدُ البروتوكول بعد آخر زياراته مقصود).
-    if (total !== null && pr.totalSessions != null && total < pr.totalSessions) for (const e of staleVisitReferenceEntries(plan.phases, total)) add(e);
+    //  نصٌّ منسوخ يذكر زيارةً بعد آخر الخطّة — حين قصُر العددُ عن البروتوكول وحده (تمديدُ البروتوكول بعد آخر زياراته مقصود): يُحذف (§4.iv).
+    if (staleCleanupApplies(total, pr.totalSessions)) {
+      const st = stripStaleVisitReferences(plan.phases, total);
+      plan.phases = st.phases;
+      for (const e of st.entries) add(e);
+    }
     if (s.measures.length) add({ code: "measures_from_protocol", kind: "info", target: "measures", reasonAr: GATE_REASONS.measures_from_protocol });
   } else {
     plan.phases = s.phases.map((p, i) => ({

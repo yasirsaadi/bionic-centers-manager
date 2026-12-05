@@ -404,6 +404,32 @@ async function main() {
       [true, true, true, true]);
     same("G.6 **ملاحظةُ الخطّة وإعداداتُ الجهاز في نافذة التنفيذ** («في يوم الموجات الصادمة لا يُعطى الجهاز الحراري» تُقرأ قبل التعليم)",
       [/exec-plan-note-\$\{lineKeyOf\(d\)\}/.test(execSrc), /d\.note\?\.trim\(\)/.test(execSrc)], [true, true]); // §4.is — البندُ بسطره
+
+    //  ══ §4.iv — إعادةُ اختبار وكيل كروم: طُبع «وفي الجلسة ٢٤: تمديد…» في خطّة كتفٍ من ١٦ زيارة ══
+    //  نسخةٌ معتمَدة قبل الإصلاح بنصٍّ منسوخ من الكتف المتجمّد (٢٤ زيارة) وعددُها ١٢: الورقةُ والخطّةُ وملخّصُ المعالج بلا زيارةٍ بعد ١٢،
+    //  والسطرُ المحسوب مكان التمديد، والنسخةُ المخزَّنة كما هي (لا يُكتب فوق المعتمَد). وبعدد البروتوكول يبقى النصُّ بحرفه.
+    {
+      const fs = (await q(`SELECT id, total_sessions FROM physio_protocols WHERE code = 'frozen-shoulder-adult'`))[0];
+      const EXT = "(اقتراح.) وقد يخرج قبل الجلسة ٢٤ إن تحقّق.\nوفي الجلسة ٢٤: تمديدٌ واحد بستّ جلسات (حتى ٣٠ — Çelik 2010) إن لم يتحقّق؛ ولا تمديدَ لمن ثبت بلا تغيّر: يُحال إلى الطبيب.";
+      const PS = await mkPlan(await mkPatient("مريض الكتف"), "خطّة الكتف", ["electro", "exercise"]);
+      const vS = await writeV(PS, (x) => { x.mode = "library"; x.protocolId = Number(fs.id); x.totalSessions = 12; x.phases[0].progressCriteria = EXT;
+        x.phases[0].progressCriteriaEn = "At session 24: one extension of six sessions (to 30) if unmet."; });
+      const fileS = await sheet(PS, S[SUP], "file");
+      const pvS = await call("GET", `/api/physio/plans/${PS}/plan-view`, S[SUP]);
+      const stored = (await q(`SELECT snapshot FROM physio_plan_versions WHERE plan_id = $1 AND version = $2`, [PS, vS]))[0].snapshot;
+      const has24 = (t: unknown) => /٢٤|\b24\b|٣٠|\b30\b/.test(JSON.stringify(t ?? ""));
+      const ph0 = fileS.json?.snapshot?.phases?.[0];
+      same("ت.١ **لا تمديدَ بعد آخر زيارة في الورقة والخطّة والملخّص** (§4.iv): الورقةُ ومعاييرُ الانتقال في الخطّة وملخّصُ المعالج بلا «٢٤» ولا «٣٠» وبالسطر المحسوب "
+        + "(آخرُ زيارةٍ 12)، و«لا تمديدَ لمن ثبت» باقية، والنسخةُ المخزَّنة كما اعتُمدت",
+        [fileS.status, has24(ph0?.progressCriteria), String(ph0?.progressCriteria ?? "").includes("(12)"), String(ph0?.progressCriteria ?? "").includes("ولا تمديدَ لمن ثبت"),
+          has24(ph0?.progressCriteriaEn), pvS.status, has24(pvS.json?.view?.phases?.[0]?.progressWhen), has24(pvS.json?.brief), String(pvS.json?.view?.phases?.[0]?.progressWhen ?? "").includes("(12)"),
+          stored.phases[0].progressCriteria === EXT],
+        [200, false, true, true, false, 200, false, false, true, true]);
+      await writeV(PS, (x) => { x.totalSessions = Number(fs.total_sessions); });
+      const fileF = await sheet(PS, S[SUP], "file");
+      same("ت.٢ **بعدد البروتوكول (24) يبقى التمديدُ بحرفه** — التمديدُ بعد آخر زيارةٍ مقصود",
+        [fileF.json?.snapshot?.phases?.[0]?.progressCriteria === EXT], [true]);
+    }
   } finally {
     httpServer.close();
   }

@@ -234,6 +234,14 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
     } catch (e) { d.fail(res, e); }
   });
 
+  async function withoutStaleVisits(snap: any) {
+    const pid = snap?.protocolId ?? null;
+    if (!pid || !Array.isArray(snap?.phases)) return snap;
+    const total = Number(((await db.execute(sql`SELECT total_sessions FROM physio_protocols WHERE id = ${pid}`)) as any).rows?.[0]?.total_sessions ?? NaN);
+    const { snapshotWithoutStaleVisits } = await import("@shared/physio_stale_visits");
+    return snapshotWithoutStaleVisits(snap, Number.isFinite(total) ? total : null);
+  }
+
   async function sheetFor(req: any, res: any) {
     const l = await d.loadPlan(req, res, d.idOf(req.params.id));
     if (!l || !opusLive(res, l.row)) return null;
@@ -294,7 +302,8 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
         exam: ex ? { id: Number(ex.id), doctorName: ex.doctor_name ?? null, chiefComplaint: ex.chief_complaint ?? null, diagnosis: ex.diagnosis ?? null,
           signedAt: ex.signed_at ? new Date(ex.signed_at).toISOString() : null } : null,
         sheet, part, version: v.version, versionId: v.id, snapshotHash: v.snapshotHash, how: v.how, reason: v.reason, versionAt: v.createdAt, versionBy: v.createdByName,
-        snapshot: withCardDoses(withSheetImages(v.snapshot), sheet === "file" ? new Map() : await cardDoses(v.snapshot)),
+        //  §4.iv — لا زيارةَ بعد آخر الخطّة في نصّ المرحلة المطبوع (خطّةٌ أقصرُ من بروتوكولها، ولو اعتُمدت قبل الإصلاح).
+        snapshot: withCardDoses(withSheetImages(await withoutStaleVisits(v.snapshot)), sheet === "file" ? new Map() : await cardDoses(v.snapshot)),
         //  مراجعةُ Codex على #817 — عددُ الجلسات المنفَّذة مع الورقة نفسِها: «المرحلةُ الحاليّة» تُحسب منه بقاعدة التنفيذ (`phaseForSession`) ولا تنتظر طلباً آخر.
         sessionsSoFar,
         plan: { id: l.row.id, titleAr: l.row.titleAr, status: l.row.status, branchName: pt?.branch ?? null, patient: { id: l.row.patientId, name: pt?.name ?? null, code: pt?.patient_code ?? null } },
