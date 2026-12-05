@@ -28,7 +28,7 @@ import {
   ASK_QUESTIONS_SCHEMA, OPUS_AWAITING_LABEL, opusPlanStub, parseDecline, parseNewFinding, parseQuestions, parseReview, parseSubmittedPlan, planAccessFor,
   protocolSessionCeiling, STRICT_TOOLS, SUBMIT_PLAN_SCHEMA, SUBMIT_REVIEW_SCHEMA, normalizeSourceUrl, validateAnswers,
 } from "@shared/physio_agent";
-import { EXAM_UNKNOWN_VALUE, examAskableFields, forbiddenDevices, isNotRecordedReason, onsetTextConflict, UNKNOWN_ONSET_REASON } from "@shared/physio_exam_v2";
+import { EXAM_UNKNOWN_VALUE, examAskableFields, examMustAskBeforePlan, forbiddenDevices, isNotRecordedReason, onsetTextConflict, UNKNOWN_ONSET_REASON } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { findAuthoredLeaks, findQueryLeaks, patientIdentifierSet, redactAuthoredText } from "@shared/physio_agent_privacy";
 import { BTL_MODELS, NO_MODEL_DEVICE_CODES } from "@shared/btl_devices";
@@ -37,6 +37,7 @@ import { isPromptTooLong, isTransient, retryDelayMs, setRetryDelaysForTests } fr
 import { TOOLS } from "./physio_agent/tools";
 import { claimOne, recoverStale, releaseAllForTests, runAgentOnce, runClaimed, setAgentTimingForTests, workerStartedForTest } from "./physio_agent/worker";
 import { reviewNeedsRewrite, setPipelineHookForTests } from "./physio_agent/pipeline";
+import { deterministicExamQuestions } from "./physio_agent/questions";
 import { examConstraintsUnion } from "./physio_agent/versions";
 import { reconcilerScan } from "./physio_agent/reconcile";
 import { libraryIndex } from "./physio_agent/context";
@@ -1474,6 +1475,200 @@ async function main() {
     await runAgentOnce({ skipReconcile: true });
     same("E.19b **إلغاءُ العاملة يصل خلال نبضة** ولا خطّة", [(await jobsOf(p15))[0].status, (await jobsOf(p15))[0].error_code, await planOfJob(Number((await jobsOf(p15))[0].id))],
       ["cancelled", "cancelled_by_user", null]);
+
+    {
+    console.log("\n── سد. أسئلةُ الخادم الحتمية ونقطةُ «submitted» وإنقاذُ الخصوصية (§4.it) ──");
+    const parkD = async () => q(`UPDATE physio_agent_jobs SET status = 'cancelled', error_code = 'cancelled_by_user', error = 'تنظيف', finished_at = now()
+      WHERE status IN ('queued','needs_answers') AND patient_id IN (SELECT id FROM patients WHERE referral_sub_source = $1)`, [MARK]);
+    const trashD = async (pids: number[]) => { for (const pid of pids) await softDeletePatient({ patientId: pid, reason: "انتهى سيناريو الاختبار",
+      actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any }); };
+    const lumbarNoCaution = (core: Record<string, any> = {}) => minimalExamV3({ core: { group: "lumbar", side: "right", ...core }, module: { condition: "nonspecific" } });
+    const auditActions = async (jobId: number) => (await q(`SELECT action, new_values FROM audit_log WHERE entity_type = 'physio_agent_job' AND entity_id = $1 ORDER BY id`, [String(jobId)]));
+    {
+      //  القاعدةُ الصرفة: المجموعةُ أو حالتُها ناقصة ⟵ للكاتب (يقترحهما)، وما لا يُسأل وحده ⟵ `not_askable`.
+      const f = (key: string, ar: string) => ({ key, en: key, ar, kind: "choice" as const, options: null });
+      same("DQ.0 **المجموعةُ ناقصة ⟵ لا أسئلةَ خادم** (الكاتبُ يقترح المجموعةَ وحالتَها)، **وما لا يُسأل وحده ⟵ `not_askable`**",
+        [deterministicExamQuestions(["core.group", "core.diabetes"], [f("core.group", "م"), f("core.diabetes", "سكّري")], new Set(["core.group", "core.diabetes"])),
+          deterministicExamQuestions(["core.weightKg"], [], new Set()), deterministicExamQuestions([], [], new Set())],
+        [null, { kind: "not_askable", keys: ["core.weightKg"] }, null]);
+    }
+    await parkD();
+    const pD1 = await patient("أسئلة الخادم");
+    const exD1 = lumbarNoCaution();
+    const eD1 = await sign(pD1, { diagnosis: "ألم أسفل الظهر", assessment: exD1 });
+    await waitJobs(pD1, 1);
+    const mustD1 = examMustAskBeforePlan(exD1);
+    resetModel();
+    await runAgentOnce({ skipReconcile: true });
+    const jD1 = (await jobsOf(pD1))[0];
+    const askAudit = (await auditActions(Number(jD1.id))).find((r) => r.action === "ask_questions");
+    same("DQ.1 **ما يلزم والمجموعةُ مؤكَّدة ⟵ يسأل الخادمُ بلا نداءٍ للنموذج**: سؤالٌ واحد بخاناته كلِّها، والتدقيقُ `source: server`، وخطوةُ «الأسئلة» في الزمن",
+      [jD1.status, calls.length, jD1.questions.map((x: any) => [x.id, x.affects, x.examFields]), mustD1.includes("core.diabetes"),
+        (typeof askAudit?.new_values === "string" ? JSON.parse(askAudit.new_values) : askAudit?.new_values)?.source,
+        (jD1.timing ?? []).some((e: any) => e.k === "step" && e.step === "questions"), /قبل أن يكتب Bionic AI الخطّة أكمل: /.test(jD1.questions[0]?.textAr ?? "")],
+      ["needs_answers", 0, [["server_fields", "exam_field", mustD1]], true, "server", true, true]);
+    const fieldsD1 = Object.fromEntries(mustD1.map((k) => [k, "no"]));
+    const ansD1 = await call("POST", `/api/physio/opus-jobs/${jD1.id}/answers`, S.spec, { answers: [{ id: "server_fields", answer: "", fields: fieldsD1 }] });
+    resetModel();
+    queues.writer.push(msg([tu("decline_plan", { reason_ar: "ينتظر التصوير", reason_en: "x", recommended_action_ar: "صورة" })]));
+    await runAgentOnce({ skipReconcile: true });
+    const ctxD1 = writerCalls()[0] ? JSON.parse((writerCalls()[0].body.messages[0] as any).content[0].text) : null;
+    same("DQ.1ب **والجوابُ يُكتب في المعاينة فيكمل الكاتبُ** (لا شيءَ يلزم بعده)", [ansD1.status, writerCalls().length, ctxD1?.rules?.mustAskBeforeSubmit,
+      (await jobsOf(pD1))[0].error_code], [202, 1, [], "agent_declined"]);
+
+    await parkD();
+    const pD2 = await patient("بداية غير معروفة");
+    await sign(pD2, { diagnosis: "ألم أسفل الظهر منذ ٦ أشهر", assessment: lumbarNoCaution({ onsetKind: "unknown", onsetDate: null, diabetes: "no", fasting: "no" }) });
+    await waitJobs(pD2, 1);
+    resetModel();
+    await runAgentOnce({ skipReconcile: true });
+    const jD2 = (await jobsOf(pD2))[0];
+    same("DQ.2 **تناقضُ «بداية الأعراض» ⟵ سؤالُ الخادم عنها وحدها** (تاريخُها يفرضه «بتاريخ») بلا نموذج",
+      [jD2.status, calls.length, jD2.questions.map((x: any) => [x.id, x.examFields])], ["needs_answers", 0, [["server_onset", ["core.onsetKind"]]]]);
+    const ansD2 = await call("POST", `/api/physio/opus-jobs/${jD2.id}/answers`, S.spec, { answers: [{ id: "server_onset", fields: { "core.onsetKind": "date", "core.onsetDate": "2026-06-01" } }] });
+    resetModel();
+    queues.writer.push(msg([tu("decline_plan", { reason_ar: "ينتظر التصوير", reason_en: "x", recommended_action_ar: "صورة" })]));
+    await runAgentOnce({ skipReconcile: true });
+    same("DQ.2ب **والجوابُ «بتاريخ» يُكمل الكاتب**", [ansD2.status, writerCalls().length, (await jobsOf(pD2))[0].error_code], [202, 1, "agent_declined"]);
+
+    await parkD();
+    const pD3 = await patient("جولات الخادم");
+    await sign(pD3, { diagnosis: "ألم أسفل الظهر", assessment: lumbarNoCaution() });
+    const jD3 = (await waitJobs(pD3, 1))[0];
+    await q(`UPDATE physio_agent_jobs SET question_rounds = 3 WHERE id = $1`, [jD3.id]);
+    resetModel();
+    await runAgentOnce({ skipReconcile: true });
+    const jD3b = (await jobsOf(pD3))[0];
+    same("DQ.3 **عند سقف الجولات وما زال ما يلزم ⟵ `exam_confirmation_needed` بخاناته** بلا نداءٍ للنموذج",
+      [jD3b.status, jD3b.error_code, jD3b.error_detail, calls.length, await planOfJob(Number(jD3.id))],
+      ["failed", "exam_confirmation_needed", examMustAskBeforePlan(lumbarNoCaution()).join(","), 0, null]);
+
+    await parkD();
+    const pD4 = await patient("بلا مجموعة");
+    await sign(pD4, { diagnosis: "ألم", assessment: minimalExamV3() });
+    await waitJobs(pD4, 1);
+    resetModel();
+    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "g", text_ar: "ما مجموعةُ التشخيص وحالتُها؟", why_en: "", affects: "exam_field",
+      exam_fields: ["core.group", "module.condition"], suggestions: [{ field: "core.group", value: "lumbar" }] }] })]));
+    await runAgentOnce({ skipReconcile: true });
+    same("DQ.4 **بلا مجموعة ⟵ الكاتبُ يسأل كما كان** (واقتراحُه للمجموعة باقٍ)", [writerCalls().length, (await jobsOf(pD4))[0].questions[0]?.suggestions],
+      [1, [{ field: "core.group", value: "lumbar" }]]);
+    await parkD();
+    await trashD([pD1, pD2, pD3, pD4]);
+
+    // ── نقطةُ «submitted»: إعادةُ النشر بعد التقديم تستأنف منه.
+    const pE = await patient("استئناف بعد التقديم");
+    await sign(pE); await waitJobs(pE, 1);
+    resetModel();
+    let stopE = true;
+    setPipelineHookForTests((point) => { if (point === "after_checkpoint_submitted" && stopE) { stopE = false; throw new AgentStop("shutdown"); } });
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    await runAgentOnce({ skipReconcile: true });
+    const jE1 = (await jobsOf(pE))[0];
+    resetModel();
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    setPipelineHookForTests(null);
+    const jE2 = (await jobsOf(pE))[0];
+    same("E.11h **إطفاءٌ بعد التقديم ⟵ الاستئنافُ من نقطة «submitted»**: البوّاباتُ والمراجعُ بلا كاتب، ومسوّدةٌ واحدة لا اثنتان",
+      [jE1.status, jE1.failures, jE1.checkpoint?.stage, Boolean(jE1.checkpoint?.pendingInput), writerCalls().length, calls.filter((c) => c.role === "reviewer").length,
+        jE2.status, (jE2.result?.drafts ?? []).length, Boolean(await planOfJob(Number(jE2.id)))],
+      ["queued", 0, "submitted", true, 0, 1, "succeeded", 1, true]);
+
+    const pE2 = await patient("استئناف ثم إصلاح");
+    await sign(pE2); await waitJobs(pE2, 1);
+    resetModel();
+    stopE = true;
+    setPipelineHookForTests((point) => { if (point === "after_checkpoint_submitted" && stopE) { stopE = false; throw new AgentStop("shutdown"); } });
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    await runAgentOnce({ skipReconcile: true });
+    resetModel();
+    queues.reviewer.push(revise("critical", "crit_resume_x"), pass());
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    await runAgentOnce({ skipReconcile: true });
+    setPipelineHookForTests(null);
+    const jE3 = (await jobsOf(pE2))[0];
+    const firstE = JSON.stringify(writerCalls()[0]?.body.messages[0] ?? null);
+    same("E.11i **والمراجعُ المستأنَف يطلب إصلاحاً ⟵ الكاتبُ يبدأ بتقديمه السابق وردِّ الخادم** لا من الصفر، ثمّ تُكتب الخطّة",
+      [writerCalls().length, firstE.includes("RESUMED JOB"), firstE.includes("\\\"protocol_id\\\""), firstE.includes("crit_resume_x"), jE3.status, (jE3.result?.drafts ?? []).length],
+      [1, true, true, true, "succeeded", 2]);
+
+    const pE3 = await patient("إطفاء أثناء المراجعة");
+    await sign(pE3); await waitJobs(pE3, 1);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(async () => { releaseAllForTests(); await wait(5); throw new Anthropic.APIUserAbortError(); });
+    await runAgentOnce({ skipReconcile: true });
+    const jE4 = (await jobsOf(pE3))[0];
+    resetModel();
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    same("E.11j **إطفاءٌ في منتصف المراجع ⟵ يُعاد المراجعُ وحده** بلا كاتب", [jE4.status, jE4.failures, jE4.checkpoint?.stage, writerCalls().length,
+      calls.filter((c) => c.role === "reviewer").length, (await jobsOf(pE3))[0].status], ["queued", 0, "submitted", 0, 1, "succeeded"]);
+
+    // ── إنقاذُ خطّةٍ سليمة بعد توقّف الخصوصية.
+    await parkD();
+    const pS1 = await patient("kadhim jasim");
+    await sign(pS1); await waitJobs(pS1, 1);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(msg(searchBlocks(`kadhim jasim ${MARK} back pain`, NICE, "x"), "pause_turn"));
+    await runAgentOnce({ skipReconcile: true });
+    const jS1 = (await jobsOf(pS1))[0];
+    const planS1 = await planOfJob(Number(jS1.id));
+    const actS1 = (await auditActions(Number(jS1.id))).map((r) => r.action);
+    const propS1 = planS1 ? (await call("GET", `/api/physio/plans/${planS1.id}/opus-proposal`, S.sup)).json : null;
+    same("PS.1 **بحثُ المراجع باسم المريض بعد خطّةٍ سليمة ⟵ تُحفظ الخطّة** بملاحظةٍ كبيرة «لم تكتمل المراجعة» يُقرّ بها المعتمِد، والتدقيقُ يقول الاثنين",
+      [jS1.status, planS1?.status, jS1.result?.privacySalvage?.code, jS1.result?.privacySalvage?.stage,
+        (jS1.result?.unresolved?.reviewer ?? []).filter((i: any) => i.id === "privacy_stop").map((i: any) => [i.severity, i.area]),
+        actS1.includes("privacy_stop"), actS1.includes("privacy_salvage"), (propS1?.majorsToAcknowledge ?? []).includes("privacy_stop")],
+      ["succeeded", "pending", "identifier_in_query", "review", [["major", "privacy"]], true, true, true]);
+
+    const pS2 = await patient("salim nadhim");
+    await sign(pS2); await waitJobs(pS2, 1);
+    resetModel();
+    queues.writer.push(msg(searchBlocks(`salim nadhim ${MARK} back pain`, NICE, "x"), "pause_turn"));
+    await runAgentOnce({ skipReconcile: true });
+    const jS2 = (await jobsOf(pS2))[0];
+    same("PS.2 **التوقّفُ قبل أيّ خطّةٍ سليمة ⟵ فشلٌ كما كان** ولا إنقاذ", [jS2.status, jS2.error_code, await planOfJob(Number(jS2.id)), jS2.result?.privacySalvage ?? null,
+      (await auditActions(Number(jS2.id))).some((r) => r.action === "privacy_salvage")], ["failed", "identifier_in_query", null, null, false]);
+
+    const pS3 = await patient("nabil karim");
+    await sign(pS3); await waitJobs(pS3, 1);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor())]), msg(searchBlocks(`nabil karim ${MARK} back pain`, NICE, "x"), "pause_turn"));
+    queues.reviewer.push(revise("critical", "rc3"));
+    await runAgentOnce({ skipReconcile: true });
+    const jS3 = (await jobsOf(pS3))[0];
+    same("PS.3 **ملاحظةٌ حرجة تُسقط الخطّةَ من «السليمة»** ⟵ التوقّفُ في جولة الإصلاح فشلٌ لا إنقاذ",
+      [jS3.status, jS3.error_code, await planOfJob(Number(jS3.id)), jS3.result?.privacySalvage ?? null], ["failed", "identifier_in_query", null, null]);
+
+    //  وملاحظةُ قيدٍ صريح (كبيرةٌ لا حرجة) تُعيد الكاتبَ كذلك — فلا يُنقذ ما قبلها، وإلّا حُفظت خطّةٌ لم يُصلَح قيدُها بإقرارٍ واحد.
+    const pS3b = await patient("omar faris");
+    await sign(pS3b, { notes: "يجب تجنب الانحناء بعد العملية" }); await waitJobs(pS3b, 1);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor())]), msg(searchBlocks(`omar faris ${MARK} back pain`, NICE, "x"), "pause_turn"));
+    queues.reviewer.push(msg([tu("submit_review", { verdict: "revise", summary_ar: "تخالف قيداً", issues: [{ id: "cons1", severity: "major", area: "contraindication",
+      problem_en: "an exercise requires trunk flexion", problem_ar: "تمرينٌ فيه انحناء", fix_en: "replace" }], checked: [] })]));
+    await runAgentOnce({ skipReconcile: true });
+    const jS3b = (await jobsOf(pS3b))[0];
+    same("PS.3ب **ملاحظةُ قيدٍ صريح تُعيد الكاتب ⟵ لا تُنقذ ما قبلها** إن توقّفت جولةُ الإصلاح",
+      [jS3b.status, jS3b.error_code, writerCalls().length, await planOfJob(Number(jS3b.id)), jS3b.result?.privacySalvage ?? null], ["failed", "identifier_in_query", 2, null, null]);
+
+    const pS4 = await patient("رقم في الخطة");
+    await sign(pS4); await waitJobs(pS4, 1);
+    const phS4 = String((await q(`SELECT phone FROM patients WHERE id = $1`, [pS4]))[0].phone);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor({ phase_notes: [{ phase: 1, note_ar: `اتّصل على ${phS4} قبل الجلسة`, note_en: null }] }))]));
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const jS4 = (await jobsOf(pS4))[0];
+    const revS4 = JSON.stringify(calls.find((c) => c.role === "reviewer")?.body.messages ?? null);
+    same("PS.4 **خطّةُ الكاتب منقّاةٌ في مدخل المراجع في كلّ وظيفة** ⟵ هاتفٌ في نصّها لا يوقف المراجعَ (`identifier_leak`)",
+      [jS4.error_code ?? null, revS4.includes(phS4), revS4.includes("[REDACTED]"), calls.filter((c) => c.role === "reviewer").length], [null, false, true, 1]);
+    await parkD();
+    await trashD([pE, pE2, pE3, pS1, pS2, pS3, pS3b, pS4]);
+    }
 
     console.log("\n── ط. الجولاتُ والإنهاء ──");
     const p16 = await patient("سقف");
