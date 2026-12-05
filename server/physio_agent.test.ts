@@ -321,6 +321,24 @@ async function main() {
 
 
   // ══ س. §4.hd — بوّاباتُ معاينة التشخيص الحرّ والأسئلةُ عن خاناتها (صرفة) ══
+  // ── §4.is (ترحيل ٢٣٣) — استعمالان للجهاز نفسِه: سطران في البروتوكول والخطّة (كتلةٌ مستقلّة) ──
+  {
+    const vline = (key: string, ar: string, minutes: number) => ({ deviceCode: "electro", variantKey: key, variantAr: ar, variantEn: key, centreUse: "adjunct" as const,
+      evidence: "optional", minutes, everyDays: null, times: null, params: {}, parameters: `P-${key}`, parametersEn: `E-${key}`, note: null, noteEn: null });
+    const pv = proto({ devices: [...proto().devices.filter((d) => d.deviceCode !== "electro"), vline("fes", "القدم", 20), vline("tens", "التشنّج", 15)] });
+    const r = gate(lib({ devices: [dev("laser"), dev("electro", { variant_key: "fes", use: "adjunct" }), dev("electro", { variant_key: "tens", use: "adjunct", minutes: 10 })] }), { protocol: pv });
+    same("VK.1 **استعمالان للتحفيز يمرّان بوّابةَ التكرار** وكلٌّ يطابق سطرَه في البروتوكول (نصُّه واستعمالُه)",
+      [codes(r).includes("duplicate_device"), r.plan.devices.filter((d) => d.deviceCode === "electro").map((d) => [d.variantKey, String(d.parameters).split("\n")[0], d.minutes])],
+      [false, [["fes", "P-fes", 15], ["tens", "P-tens", 10]]]);
+    const r3 = gate(lib({ devices: [dev("laser"), dev("electro", { use: "adjunct" })] }), { protocol: pv });
+    same("VK.3 **وجهازٌ فُصل في البروتوكول بلا استعمالٍ مسمّى يُحذف بسببه**",
+      [r3.plan.devices.some((d) => d.deviceCode === "electro"), r3.log.some((e) => e.code === "not_in_protocol" && /variant_key/.test(e.reasonAr))], [false, true]);
+    const p4 = parseSubmittedPlan(lib({ devices: [dev("electro", { variant_key: "fes" }), dev("electro", { variant_key: "fes" })] }));
+    same("VK.4 **والقراءةُ تردّ السطرَ نفسَه مرّتين** ولا تردّ استعمالين",
+      [p4.ok ? [] : p4.errors.filter((e) => /listed twice/.test(e)).length, parseSubmittedPlan(lib({ devices: [dev("electro", { variant_key: "fes" }), dev("electro", { variant_key: "tens" })] })).ok],
+      [1, true]);
+  }
+
   console.log("\n── س. التشخيصُ الحرّ: البوّاباتُ والأسئلة ──");
   const v3Ready = minimalExamV3({ core: { group: "lumbar", side: "right", diabetes: "no", fasting: "no", betaBlocker: "no", atrialFibrillation: "no", weightKg: 70 },
     module: { condition: "nonspecific" } });

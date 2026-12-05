@@ -403,7 +403,7 @@ async function main() {
         /v\.caseId == null \|\| \(physioCaseId != null && v\.caseId === physioCaseId\)/.test(pdSrc), /savedSig === JSON\.stringify\(changes\)/.test(asgSrc)],
       [true, true, true, true]);
     same("G.6 **ملاحظةُ الخطّة وإعداداتُ الجهاز في نافذة التنفيذ** («في يوم الموجات الصادمة لا يُعطى الجهاز الحراري» تُقرأ قبل التعليم)",
-      [/exec-plan-note-\$\{d\.deviceId\}/.test(execSrc), /d\.note\?\.trim\(\)/.test(execSrc)], [true, true]);
+      [/exec-plan-note-\$\{lineKeyOf\(d\)\}/.test(execSrc), /d\.note\?\.trim\(\)/.test(execSrc)], [true, true]); // §4.is — البندُ بسطره
   } finally {
     httpServer.close();
   }
