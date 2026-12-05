@@ -27,6 +27,8 @@ import { textSafetyHitsOf } from "@shared/physio_exam_text_safety";
 import { agentConstraintRuleLines, constraintIdentity } from "@shared/physio_constraint_gate";
 import { POSTOP_PROTOCOL_CODES, protocolDefaultConstraintsForCode } from "@shared/physio_postop_defaults";
 import type { ShortlistEntry } from "@shared/protocol_search";
+import { opusDraftPostOp, protocolUsable, USABLE_PROTOCOL_SQL } from "./shortlist";
+import { postOpProcedures } from "@shared/physio_postop_defaults";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 const clip = (s: unknown, n: number): string | null => (typeof s === "string" && s.trim() ? s.trim().slice(0, n) : null);
@@ -156,7 +158,7 @@ export async function libraryIndex(ex: any) {
            p.session_minutes, p.summary_en, p.origin,
            (SELECT count(*)::int FROM physio_protocol_phases ph WHERE ph.protocol_id = p.id) AS phases
       FROM physio_protocols p
-     WHERE NOT p.is_archived
+     WHERE ${USABLE_PROTOCOL_SQL}
      ORDER BY p.id`));
   return r.map((p) => ({
     id: Number(p.id), code: String(p.code), titleEn: String(p.title_en ?? ""), titleAr: String(p.title_ar ?? ""), category: p.category, ageGroup: p.age_group,
@@ -171,13 +173,16 @@ export async function loadGateProtocol(ex: any, protocolId: number | null): Prom
   if (!protocolId) return null;
   const p = rows(await ex.execute(sql`SELECT * FROM physio_protocols WHERE id = ${protocolId}`))[0];
   if (!p) return null;
+  const postOpOf = p.origin === "opus" ? await opusDraftPostOp(ex, [Number(p.id)]) : new Map<number, string[]>();
   const devs = rows(await ex.execute(sql`
     SELECT l.*, d.code FROM physio_protocol_devices l JOIN devices d ON d.id = l.device_id WHERE l.protocol_id = ${protocolId} ORDER BY l.display_order, l.id`));
   const phases = rows(await ex.execute(sql`SELECT * FROM physio_protocol_phases WHERE protocol_id = ${protocolId} ORDER BY position`));
   const links = phases.length ? rows(await ex.execute(sql`
     SELECT * FROM physio_protocol_phase_exercises WHERE phase_id IN (${sql.join(phases.map((x) => sql`${x.id}`), sql`, `)}) ORDER BY position, id`)) : [];
   return {
-    id: Number(p.id), code: String(p.code), status: String(p.status), origin: String(p.origin ?? "library"), isArchived: Boolean(p.is_archived),
+    //  §4.ix (المراجعة) — مسوّدةُ Bionic AI بلا خطّةٍ مصدر غيرُ قابلةٍ للاستعمال: تُقرأ كالمؤرشف (G13b · EG15).
+    id: Number(p.id), code: String(p.code), status: String(p.status), origin: String(p.origin ?? "library"), isArchived: !protocolUsable(p),
+    ...(p.origin === "opus" ? (() => { const x = postOpOf.get(Number(p.id)); return x ? { sourcePostOp: x } : {}; })() : {}),
     totalSessions: p.total_sessions ?? null, maxTotalSessions: p.max_total_sessions ?? null, sessionsPerWeek: p.sessions_per_week ?? null,
     sessionMinutes: p.session_minutes ?? null,
     devices: devs.map((l) => {
@@ -455,7 +460,7 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
       //  §4.ix — رموزٌ ودرجاتٌ وحدها: كيف طابق الخادمُ (`matchedOn` أسماءُ الحقول) — لا نصَّ من المعاينة.
       ...(matched?.shortlist.length ? { shortlist: matched.shortlist.map((m) => { const l = library.find((x) => x.id === m.id);
         return { id: m.id, code: m.code, titleEn: l?.titleEn ?? null, titleAr: l?.titleAr ?? null, approved: m.approved, origin: m.origin, score: m.score,
-          fromExamGroup: m.hint, matchedOn: m.matchedOn }; }) } : {}),
+          ageGroup: l?.ageGroup ?? null, fromExamGroup: m.hint, matchedOn: m.matchedOn }; }) } : {}),
       lists: { exerciseKinds: EXERCISE_KINDS, bodyRegions: BODY_REGIONS, protocolCategories: PROTOCOL_CATEGORIES, ageGroups: AGE_GROUPS } },
     branch: { devices: devs.map((d) => ({ code: d.code, nameEn: d.name_en, nameAr: d.name_ar ?? V2_DEVICE_NAMES[d.code] ?? d.code, availableInBranch: branchDevices.has(String(d.code)) })) },
     btlCatalog: btlCatalogForModel(),
@@ -495,5 +500,7 @@ export async function buildGateContext(ex: any, p: { patientId: number; examId: 
     examConfirm: exam && isExamV2(readStoredAssessment(exam.assessment)) && examRuleset(readStoredAssessment(exam.assessment)) === "v3"
       ? { exam: readStoredAssessment(exam.assessment), texts: examSafetyTexts(exam, p.qa ?? []) } : null,
     examPrecautions: exam ? examPrecautions(readStoredAssessment(exam.assessment)) : [],
+    //  §4.ix (المراجعة) — G13g: عملياتُ هذه المعاينة نفسِها (بلا رمز بروتوكول).
+    examPostOp: exam ? postOpProcedures(readStoredAssessment(exam.assessment), null).procedures : [],
   };
 }

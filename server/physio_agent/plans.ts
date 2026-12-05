@@ -11,7 +11,7 @@ import { db } from "../db";
 import { logAudit } from "../accounting/ledger";
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
 import { examAgentGate } from "../physio_exam_reviews/store";
-import { applyPlanGates, EXAM_CONFIRM_CODES, type GateLogEntry, type GatedPlan } from "@shared/physio_agent_gates";
+import { applyPlanGates, EXAM_CONFIRM_CODES, liveProtocolAlerts, type GateLogEntry, type GatedPlan } from "@shared/physio_agent_gates";
 import { examConfirmDetail, isOpusAwaiting, JOB_ERROR_TEXTS, type Issue, type SubmittedPlan } from "@shared/physio_agent";
 import { normalizeDose } from "@shared/physio_protocols";
 import { buildGateContext, fingerprintOf, loadExam, newestAgentExamId, forbiddenOf, approverConstraints, patientIds } from "./context";
@@ -351,7 +351,11 @@ export async function opusProposal(planId: number) {
   if (!plan || plan.origin !== "opus") return null;
   const job = plan.agent_job_id ? rows(await db.execute(sql`SELECT * FROM physio_agent_jobs WHERE id = ${plan.agent_job_id}`))[0] : null;
   const result = (job?.result ?? {}) as Record<string, any>;
-  const gated = result?.final?.gated as GatedPlan | undefined;
+  const gated0 = result?.final?.gated as GatedPlan | undefined;
+  //  §4.ix (المراجعة) — تنبيهُ «البروتوكول لم يعتمده المشرف» يسقط من العرض إن اعتُمد بعد الكتابة (`liveProtocolAlerts`).
+  const gatedProtoStatus = gated0?.mode === "library" && gated0.protocolId
+    ? rows(await db.execute(sql`SELECT status FROM physio_protocols WHERE id = ${gated0.protocolId}`))[0]?.status ?? null : null;
+  const gated = gated0 && gated0.alerts?.length ? { ...gated0, alerts: liveProtocolAlerts(gated0.alerts, gatedProtoStatus) } as GatedPlan : gated0;
   const ids = await patientIds(db, Number(plan.patient_id));
   const constraints = plan.source_exam_id ? await approverConstraints(db, Number(plan.patient_id), Number(plan.source_exam_id), ids) : [];
   const staleReason = isOpusAwaiting({ origin: plan.origin, status: plan.status }) ? await opusStaleness(db, plan) : null;

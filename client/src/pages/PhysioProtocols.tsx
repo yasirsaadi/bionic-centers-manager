@@ -211,6 +211,8 @@ function Library({ canEdit, lang }: { canEdit: boolean; lang: ProtocolLang }) {
   const libraryAll = (all.data ?? []).filter((r) => r.origin !== "opus");
   const opusAll = (all.data ?? []).filter((r) => r.origin === "opus");
   const detailedAll = libraryAll.filter((r) => isDetailedProtocol(r.phaseCount));
+  //  §4.ix (المراجعة) — إطارُ «المفصَّل» وشارتُه للمكتبة الأصلية وحدها (كالعدّاد والمرشّح)؛ ما اقترحه Bionic AI شارتُه البنفسجية.
+  const detailedRow = (r: ListRow) => r.origin !== "opus" && isDetailedProtocol(r.phaseCount);
 
   return (
     <div className="space-y-3 pt-3">
@@ -283,8 +285,8 @@ function Library({ canEdit, lang }: { canEdit: boolean; lang: ProtocolLang }) {
           <div className={`grid gap-2 ${term ? "" : "md:grid-cols-2"}`}>
             {rows.map((r) => (
               <Link key={r.id} href={`/physio/protocols/${r.id}`}>
-                <a className={`block rounded-lg border p-3 space-y-1 ${isDetailedProtocol(r.phaseCount) ? "border-2 border-indigo-500 bg-indigo-50/70 hover:border-indigo-700" : "bg-white hover:border-primary"}`}
-                  data-testid={`protocol-row-${r.id}`} data-detailed={isDetailedProtocol(r.phaseCount) ? "1" : "0"} dir={lang === "en" ? "ltr" : "rtl"}>
+                <a className={`block rounded-lg border p-3 space-y-1 ${detailedRow(r) ? "border-2 border-indigo-500 bg-indigo-50/70 hover:border-indigo-700" : "bg-white hover:border-primary"}`}
+                  data-testid={`protocol-row-${r.id}`} data-detailed={detailedRow(r) ? "1" : "0"} dir={lang === "en" ? "ltr" : "rtl"}>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold"><Highlighted text={lang === "en" ? r.titleEn : r.titleAr} ranges={lang === "en" ? r.match?.titleRanges.en : r.match?.titleRanges.ar} /></span>
                     <span className="text-xs text-muted-foreground" dir={lang === "en" ? "rtl" : "ltr"}>
@@ -299,7 +301,7 @@ function Library({ canEdit, lang }: { canEdit: boolean; lang: ProtocolLang }) {
                         {r.status === "approved" ? (lang === "en" ? "Suggested by Bionic AI" : "اقترحه Bionic AI")
                           : (lang === "en" ? "Suggested by Bionic AI — awaiting the supervisor's approval" : "اقترحه Bionic AI — بانتظار اعتماد المشرف")}</Badge>
                     )}
-                    {isDetailedProtocol(r.phaseCount) && (
+                    {detailedRow(r) && (
                       <Badge className="bg-indigo-600" data-testid={`protocol-detailed-${r.id}`}>
                         {r.status === "approved" ? (lang === "en" ? "Fully detailed" : "مفصَّلٌ بالكامل") : (lang === "en" ? "Fully detailed — ready for your approval" : "مفصَّلٌ بالكامل — جاهزٌ لاعتمادك")}</Badge>
                     )}

@@ -40,8 +40,12 @@ async function main() {
   same("أ.٣ **«ألم» وحدها لا تُدخل بروتوكولاً** (كلمةٌ عامّة) — «ألم الرقبة» لا يدخل لتشخيص الركبة",
     shortlistProtocols(docs, ["ألم ركبة"]).some((m) => m.code === "neck-pain"), false);
   same("أ.٤ **ما لا يلائم ⟵ لا شيء**: تشخيصٌ بلا كلمةٍ مشتركة", shortlistProtocols(docs, ["صداع نصفي"]), []);
-  same("أ.٥ **رمزُ المجموعة وحده يُدخل** البروتوكول (`hintCodes`) — ولا يغلب التشخيصَ المسمّى",
-    shortlistProtocols(docs, ["خشونة الورك"], { hintCodes: ["knee-oa"] }).map((m) => [m.code, m.hint]), [["hip-oa", false], ["knee-oa", true], ["opus-9", false]]);
+  //  §4.ix (المراجعة) — غُيّر عمداً: رمزُ المجموعة وحده لا يُدخل بروتوكولاً **حين للتشخيص كلماتٌ دالّة لا تلائمه** (ولا يُدخل منطقةً أخرى)؛
+  //  ويُدخله حين التشخيصُ بلا كلمةٍ دالّة.
+  same("أ.٥ **رمزُ المجموعة لا يغلب التشخيصَ المسمّى ولا يُدخل وحده بروتوكولاً لا يلائمه**؛ ويُدخل حين التشخيصُ بلا كلمةٍ دالّة",
+    [shortlistProtocols(docs, ["خشونة الورك"], { hintCodes: ["knee-oa"] }).map((m) => [m.code, m.hint]),
+      shortlistProtocols(docs, ["ألم مزمن"], { hintCodes: ["knee-oa"] }).map((m) => [m.code, m.hint])],
+    [[["hip-oa", false]], [["knee-oa", true]]]);
   {
     const twins = [doc(10, "a-opus", "التهاب الوتر", "Tendinitis", false, "opus"), doc(11, "a-draft", "التهاب الوتر", "Tendinitis", false), doc(12, "a-ok", "التهاب الوتر", "Tendinitis", true)];
     same("أ.٦ **المعتمَدُ مقدَّم** على مسوّدة المكتبة، وهي على مسوّدة Bionic AI — بالدرجة نفسِها قبل طبقة الاعتماد",
@@ -60,6 +64,34 @@ async function main() {
   same("أ.١١ **الكلماتُ العامّة لا تغلب الدالّة**: «متلازمة ألم التهاب» لا تقدّم بروتوكولاً على «اعتلال وتر الكتف»",
     shortlistProtocols([doc(1, "a", "متلازمة ألم التهاب الكتف", "A"), doc(2, "b", "اعتلال وتر الكتف", "B")], ["متلازمة ألم التهاب وتر الكتف"])[0]?.code, "b");
 
+  //  §4.ix (المراجعة) — المنطقةُ وكلماتُ المرحلة والنسيج والعمرُ والمعتمَدُ القريب.
+  {
+    const R = [doc(1, "lbp-acute", "ألم أسفل الظهر الحاد", "Acute low back pain"), doc(2, "stroke-sub", "الجلطة الدماغية تحت الحادة", "Subacute stroke"),
+      doc(3, "knee-oa", "خشونة الركبة", "Knee OA"), doc(4, "radius-fx", "ما بعد كسر الكعبرة", "Distal radius fracture"),
+      doc(5, "achilles", "اعتلال وتر العرقوب", "Achilles tendinopathy"), doc(6, "pfp", "ألم الرضفة الفخذي", "Patellofemoral pain"),
+      doc(7, "fibro", "الألم العضلي الليفي", "Fibromyalgia"), doc(8, "cmt", "الصعر الخلقي العضلي", "Congenital muscular torticollis")];
+    same("أ.١٢ **منطقةُ الجسم**: «ألم ركبة حاد» لا يُدخل «ألم أسفل الظهر الحاد»، و«كسر عظم الفخذ» لا يُدخل «كسر الكعبرة»، و«التهاب وتر الرضفة» لا يُدخل «وتر العرقوب»",
+      [shortlistProtocols(R, ["ألم ركبة حاد"]).map((m) => m.code), shortlistProtocols(R, ["كسر عظم الفخذ بعد التثبيت"]).map((m) => m.code),
+        shortlistProtocols(R, ["التهاب وتر الرضفة"]).map((m) => m.code)],
+      [["knee-oa"], [], ["pfp"]]);
+    same("أ.١٣ **كلمةُ المرحلة لا تُدخل بروتوكولاً**: «ألم حاد في الكتف» لا يُدخل «الجلطة تحت الحادة»", shortlistProtocols(R, ["ألم حاد في الكتف"]), []);
+    same("أ.١٤ **كلمةُ النسيج لا تُدخل بروتوكولاً**: «شد عضلي في الساق» لا يُدخل «الصعر الخلقي العضلي» ولا «الألم العضلي الليفي»",
+      shortlistProtocols(R, ["شد عضلي في الساق"]).map((m) => m.code), []);
+    same("أ.١٥ **وكلمةُ المرحلة تفرّق بين بروتوكولَي المنطقة**: «ألم أسفل الظهر الحاد» ⟵ الحادّ أوّلاً",
+      shortlistProtocols([doc(1, "lbp-chronic", "ألم أسفل الظهر المزمن", "Chronic LBP"), doc(2, "lbp-acute", "ألم أسفل الظهر الحاد", "Acute LBP")], ["ألم أسفل الظهر الحاد"])[0]?.code, "lbp-acute");
+    const aged = [{ ...doc(1, "bpp-ped", "شلل الضفيرة العضدية الولادي", "Obstetric brachial plexus palsy"), ageGroup: "pediatric" },
+      { ...doc(2, "ra-adult", "التهاب المفاصل الروماتويدي", "Rheumatoid arthritis"), ageGroup: "adult" },
+      { ...doc(3, "jia-ped", "التهاب المفاصل اليفعي", "Juvenile idiopathic arthritis"), ageGroup: "pediatric" }];
+    same("أ.١٦ **فئةُ العمر**: البالغُ لا يُقدَّم له بروتوكولُ الأطفال، والطفلُ (٨) لا يُقدَّم له بروتوكولُ البالغين، والعمرُ المجهول لا يُستبعد به",
+      [shortlistProtocols(aged, ["شلل الضفيرة العضدية"], { ageYears: 40 }).map((m) => m.code),
+        shortlistProtocols(aged, ["التهاب المفاصل الروماتويدي اليفعي"], { ageYears: 8 }).map((m) => m.code),
+        shortlistProtocols(aged, ["شلل الضفيرة العضدية"], { ageYears: null }).map((m) => m.code)],
+      [[], ["jia-ped"], ["bpp-ped"]]);
+    same("أ.١٧ **المعتمَدُ القريب يتقدّم المسوّدةَ الأولى** (ولو غطّت المسوّدةُ كلمةً أكثر)",
+      shortlistProtocols([doc(1, "opus-1", "خشونة الركبة المتقدمة", "Advanced knee OA", false, "opus"), doc(2, "knee-oa", "خشونة الركبة", "Knee OA", true)],
+        ["خشونة الركبة المتقدمة"]).map((m) => [m.code, m.approved]), [["knee-oa", true], ["opus-1", false]]);
+  }
+
   console.log("\n── ب. على المكتبة المزروعة ──");
   const lib = await shortlistDocs(db);
   same("ب.٠ المكتبةُ المزروعة ٤٤ بروتوكولاً", lib.filter((d) => d.origin === "library").length, 44);
@@ -77,9 +109,33 @@ async function main() {
     ["جلطة دماغية مزمنة مع شلل نصفي", "stroke-chronic-adult", null],
     ["التهاب اللفافة الاخمصية", "plantar-heel-pain-adult", null],
     ["شلل بل", "bells-palsy-all", null],
+    //  §4.ix (المراجعة) — «ما» ليست كلمةً دالّة («ما بعد» لا يُدخل «ما قبل تركيب الطرف»)، والمنطقةُ مع عَرَضٍ آخر تكفي.
+    ["ما بعد عملية الرباط الصليبي", "acl-reconstruction-adult", null],
+    ["ألم رقبة مع تنميل في اليد", "neck-pain-mechanical-adult", null],
   ];
   for (const [dx, code, a] of cases) same(`ب. «${dx}» ⟵ ${code}`, await first(dx, a), code);
   same("ب.١ **تشخيصٌ لا يلائم شيئاً ⟵ لا قائمة** (فيبدأ الكاتبُ في وضع المكتبة)", await first("صداع نصفي مع دوار"), null);
+  //  §4.ix (المراجعة) — أمثلةُ المراجعة على المكتبة المزروعة: لا بروتوكولَ لمنطقةٍ أخرى أوّلاً.
+  const codesOf = async (diagnosis: string, assessment: unknown = null) => (await shortlistForExam(db, { diagnosis, chiefComplaint: null, assessment })).map((m) => m.code);
+  {
+    const knee = await codesOf("ألم ركبة حاد");
+    check(knee.length > 0 && /knee|patell|tka|acl/.test(knee[0]) && !knee.includes("lbp-acute-adult"), "ب.٣ «ألم ركبة حاد» ⟵ بروتوكولُ ركبةٍ أوّلاً ولا «ألم الظهر الحاد»", JSON.stringify(knee));
+    const sh = await codesOf("ألم حاد في الكتف");
+    check(!sh.includes("stroke-subacute-adult") && sh.every((c) => /shoulder|subacromial|cuff|calcific/.test(c)), "ب.٤ «ألم حاد في الكتف» ⟵ لا «الجلطة تحت الحادة»", JSON.stringify(sh));
+    same("ب.٥ «كسر عظم الفخذ بعد التثبيت» ⟵ لا «كسر الكعبرة»", (await codesOf("كسر عظم الفخذ بعد التثبيت")).includes("distal-radius-fracture-adult"), false);
+    const pt = await codesOf("patellar tendinopathy");
+    check(pt.every((c) => !/subacromial|calcific|elbow|achilles/.test(c)), "ب.٦ «patellar tendinopathy» ⟵ لا كتفَ ولا مرفقَ ولا عرقوب", JSON.stringify(pt));
+    const st = await codesOf("شد عضلي في الفخذ");
+    check(!st.includes("torticollis-cmt-pediatric") && !st.includes("fibromyalgia-adult"), "ب.٧ «شد عضلي في الفخذ» ⟵ لا الصعر ولا الألم العضلي الليفي", JSON.stringify(st));
+    same("ب.٧ب «ما بعد عملية الرباط الصليبي» ⟵ الرباطُ وحده (لا «ما قبل تركيب الطرف السفلي»)", await codesOf("ما بعد عملية الرباط الصليبي"), ["acl-reconstruction-adult"]);
+    same("ب.٨ «التهاب وتر الرضفة» ⟵ ألمُ الرضفة الفخذي وحده (لا وتر العرقوب)", await codesOf("التهاب وتر الرضفة"), ["patellofemoral-pain-adult"]);
+    same("ب.٩ **ورمزُ المجموعة لا يُدخل بروتوكولاً لتشخيصٍ لا يلائمه**: مجموعةُ الظهر وتشخيصٌ «صداع نصفي» ⟵ لا قائمة",
+      await codesOf("صداع نصفي", completeExamV2()), []);
+    const adult = completeExamV2();
+    (adult as any).core.ageYears = 40;
+    same("ب.١٠ **البالغُ لا يُقدَّم له بروتوكولُ الأطفال**: «شلل الضفيرة العضدية» لبالغٍ ⟵ لا «الولادي»",
+      (await codesOf("شلل الضفيرة العضدية", adult)).includes("brachial-plexus-birth-pediatric"), false);
+  }
   same("ب.٢ **ومجموعةُ المعاينة وحدها تكفي** بلا تشخيص: أسفلُ الظهر غيرُ النوعيّ ⟵ بروتوكولا الظهر (رمزا الحالة) أوّلاً",
     (await shortlistForExam(db, { diagnosis: null, chiefComplaint: null, assessment: completeExamV2() })).slice(0, 2).map((m) => [m.code, m.hint]).sort(),
     [["lbp-acute-adult", true], ["lbp-chronic-adult", true]]);

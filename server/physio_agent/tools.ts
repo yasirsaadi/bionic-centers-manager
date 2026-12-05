@@ -9,6 +9,7 @@ import {
   SUBMIT_AUDIT_SCHEMA, SUBMIT_PLAN_SCHEMA, SUBMIT_REVIEW_SCHEMA, protocolSessionCeiling, REQUEST_OOL_SCHEMA, LIBRARY_WEB_BUDGET, LIBRARY_FETCH_MAX_CONTENT_TOKENS,
 } from "@shared/physio_agent";
 import type { AgentRole } from "./model";
+import { protocolUsable } from "./shortlist";
 
 const RESULT_MAX = 60_000;
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
@@ -43,6 +44,9 @@ const webFetch = (maxUses: number, maxContent = WEB_FETCH_MAX_CONTENT_TOKENS) =>
  */
 const REQUEST_OOL = tool("request_out_of_library_research", "Call this ALONE, before any guideline research, only when NO library protocol fits this patient. It ends this conversation; a new one starts with the out-of-library research budget. Do not call it to check a contraindication for a library plan — use your small web budget for that.", REQUEST_OOL_SCHEMA);
 
+//  §4.ix (المراجعة) — في «البروتوكول أوّلاً» لا ميزانيةَ بحث: فوصفُ الأداة لا يَعِد بها، ويقول ما يُفعل بسؤال سلامةٍ لا يغطّيه البروتوكول.
+const REQUEST_OOL_MATCHED = tool("request_out_of_library_research", "Call this ALONE only when NO library protocol fits this patient (not the shortlisted ones, not any other in the library index). It ends this conversation; a new one starts with the out-of-library research budget. This pass has no web research: never call it only to check a contraindication, comorbidity or drug for a protocol that fits — plan conservatively and write a short alert, or use report_new_finding / decline_plan (see PROTOCOL FIRST).", REQUEST_OOL_SCHEMA);
+
 export type ToolMode = "library" | "out_of_library" | "fast" | "matched";
 const LIB_FETCH = LIBRARY_FETCH_MAX_CONTENT_TOKENS;
 /** **القائمةُ الثابتة لكلّ دورٍ ووضع** — نفسُ المصفوفة في كلّ طلبٍ من المحادثة. والمدقّقُ لخارج المكتبة وحده. */
@@ -64,7 +68,7 @@ export const TOOLS_BY_MODE: Record<ToolMode, Record<AgentRole, Anthropic.ToolUni
   //  §4.ix — «البروتوكول أوّلاً»: طابق الخادمُ بروتوكولاً من المكتبة، فالكاتبُ يعدّل عليه **بلا بحثٍ ولا فتح** — ويبقى له «لا بروتوكولَ يناسب»
   //  (`request_out_of_library_research` ⟵ محادثةُ «خارج المكتبة» بميزانيّتها) و«أوقف» و«لا خطّة». والمراجعُ المستقلّ باقٍ بلا بحث (البوّاباتُ كما هي).
   matched: {
-    writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_PLAN, REQUEST_OOL],
+    writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_PLAN, REQUEST_OOL_MATCHED],
     reviewer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_REVIEW],
     auditor: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, NEW_FINDING, SUBMIT_AUDIT, webSearch(20), webFetch(30)],
   },
@@ -92,7 +96,8 @@ export async function runReadTool(name: string, input: unknown, ex: any = db): P
   if (name === "get_protocol") {
     const id = Number(o.protocol_id);
     const p = Number.isInteger(id) ? rows(await ex.execute(sql`SELECT * FROM physio_protocols WHERE id = ${id}`))[0] : null;
-    if (!p || p.is_archived) return { content: `No library protocol with id ${o.protocol_id}.`, isError: true };
+    //  §4.ix (المراجعة) — مسوّدةُ Bionic AI بلا خطّةٍ مصدر كالمؤرشف (`protocolUsable`).
+    if (!p || !protocolUsable(p)) return { content: `No library protocol with id ${o.protocol_id}.`, isError: true };
     const devs = rows(await ex.execute(sql`SELECT l.*, d.code, d.name_en FROM physio_protocol_devices l JOIN devices d ON d.id = l.device_id
       WHERE l.protocol_id = ${id} ORDER BY l.display_order, l.id`));
     const phases = rows(await ex.execute(sql`SELECT * FROM physio_protocol_phases WHERE protocol_id = ${id} ORDER BY position`));

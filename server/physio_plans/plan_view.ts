@@ -1,5 +1,6 @@
 // **الخطّةُ للطبيب وللمعالج** (§4.hy) — طبقةُ الخادم فوق `shared/physio_plan_view.ts`: من لقطةٍ (مسوّدة Bionic AI قبل التوقيع، أو الخطّةُ المنتظرة،
 // أو النسخةُ المعتمَدة) ومن معاينتها — الخطّةُ مرتّبةً، وخلاصةُ الطبيب بخمس نقاط، وتنبيهاتُ الجرعة، وبنودُ القيود. قراءةٌ وحدها.
+import { liveProtocolAlerts } from "@shared/physio_agent_gates";
 import { sql } from "drizzle-orm";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
 import {
@@ -56,7 +57,7 @@ export async function planViewPayload(ex: any, a: {
     const c = cards.get(Number(r.id)); if (c) c.homeSuitable = r.home_suitable !== false;
   }
   //  سليم Q7 (§4.iq) — ومعها القيودُ الافتراضية بعد العملية برمز البروتوكول، والمراحلُ من يوم بدء الخطّة (بجلسةٍ في اليوم على الأكثر).
-  const protocolRow = s.protocolId ? rows(await ex.execute(sql`SELECT title_ar, code FROM physio_protocols WHERE id = ${s.protocolId}`))[0] ?? null : null;
+  const protocolRow = s.protocolId ? rows(await ex.execute(sql`SELECT title_ar, code, status FROM physio_protocols WHERE id = ${s.protocolId}`))[0] ?? null : null;
   const constraints = examConstraintsOfRow(a.exam, a.qa, { protocolCode: protocolRow?.code ?? null });
   const verdict = constraintVerdict(s, constraints, cards, { startDay: a.startDay });
   const postOpCautions = a.exam && !a.exam.cancelled
@@ -110,7 +111,8 @@ export async function planViewPayload(ex: any, a: {
       constraints, forbidden: view.forbidden, findings: verdict.findings, questionsPending: a.questionsPending ?? 0, doseChecks: checks, hasPlan: true,
     });
   }
-  const alerts = Array.isArray(s.alerts) ? s.alerts : [];
+  //  §4.ix (المراجعة) — تنبيهُ «البروتوكول لم يعتمده المشرف» يسقط حين اعتُمد بعد كتابة الخطّة.
+  const alerts = liveProtocolAlerts(Array.isArray(s.alerts) ? s.alerts : [], protocolRow?.status ?? null);
   return {
     view, summary, doseChecks: checks, exec, brief: therapistBrief(view, exec), alerts, short: shortPlan(view, exec, alerts),
     findings: verdict.findings.map((f) => ({ target: f.target, kind: f.kind, itemLabelAr: f.itemLabelAr })),
