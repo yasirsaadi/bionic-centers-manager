@@ -4,7 +4,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { MODEL_OPUS } from "../ai/provider";
 import { findQueryLeaks, type IdentifierSet } from "@shared/physio_agent_privacy";
-import { CONTEXT_SOFT_LIMIT_TOKENS, normalizeSourceUrl, webBudgetFor, webHardCapFor, type WebMode } from "@shared/physio_agent";
+import { CONTEXT_SOFT_LIMIT_TOKENS, isNoWebMode, normalizeSourceUrl, webBudgetFor, webHardCapFor, type WebMode } from "@shared/physio_agent";
 import { AgentFatal, AgentStop, callModel, type AgentRole } from "./model";
 import { SYSTEM, NUDGE, BUDGET_NOTE, MULTI_TERMINAL_ERROR, TRUNCATION_NOTE } from "./prompts";
 import { READ_TOOLS, runReadTool, TERMINALS, TOOLS_BY_MODE } from "./tools";
@@ -243,7 +243,8 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
   //  §4.he (C1) — الأدواتُ والميزانيةُ بوضع المحادثة، **ثابتان طوالَها** (التخزينُ المؤقّت). المدقّقُ لخارج المكتبة دائماً.
   const mode: WebMode = role === "auditor" ? "out_of_library" : opts.mode ?? "out_of_library";
   const budget = webBudgetFor(role, mode);
-  const terminalsHere = TERMINALS[role].filter((n) => (mode === "library" || n !== "request_out_of_library_research") && (mode !== "fast" || n !== "ask_questions"));
+  //  §4.ix — «لا بروتوكولَ يناسب» في وضع المكتبة و«البروتوكول أوّلاً» وحدهما.
+  const terminalsHere = TERMINALS[role].filter((n) => (mode === "library" || mode === "matched" || n !== "request_out_of_library_research") && (mode !== "fast" || n !== "ask_questions"));
   //  §4.hb — «كتلةُ التعديل» من الخادم آخرَ كتلة نصٍّ في الرسالة الأولى وحدها (لا في JSON، ولا في رسالةٍ بعدها).
   //  §4.im — **مرفقاتُ المعاينة** (صورٌ وPDF) بعد السياق وقبل «كتلة التعديل»: تبقى كتلةُ التعديل آخرَ كتلة نصّ، والمرفقاتُ في الرسالة الأولى وحدها
   //  فتُخزَّن مع بادئتها وتُقرأ من المخزّن في كلّ دور.
@@ -288,7 +289,7 @@ export async function runConversation(role: AgentRole, initialUser: string, ctx:
     }
     if (web.searches > webHardCapFor(budget.searches, mode) || web.fetches > webHardCapFor(budget.fetches, mode)) throw new AgentFatal("research_budget", undefined, `${role}:${mode}`);
     //  المسارُ السريع بلا أدوات بحثٍ أصلاً — فلا «اكتفِ بالبحث» مع كلّ نتيجة (ميزانيتُه صفر) إلّا للسياق الطويل.
-    const budgetReached = (mode !== "fast" && (web.searches >= budget.searches || web.fetches >= budget.fetches)) || contextTokens >= CONTEXT_SOFT_LIMIT_TOKENS;
+    const budgetReached = (!isNoWebMode(mode) && (web.searches >= budget.searches || web.fetches >= budget.fetches)) || contextTokens >= CONTEXT_SOFT_LIMIT_TOKENS;
 
     if (msg.stop_reason === "refusal") {
       //  المصنِّفُ قد يخطئ في النصّ الطبيّ — يُعاد الطلبُ نفسُه مرّةً، ثمّ نهائيّ بفئته.

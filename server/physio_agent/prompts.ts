@@ -29,6 +29,13 @@ comorbidity, contraindication or drug question for THIS patient that the protoco
 from the web: they come from the protocol, and you choose the dose WITHIN the protocol's written range (HARD RULE 4). If NO library protocol fits, call request_out_of_library_research ALONE, before any guideline research: this
 conversation ends and a new one starts with the out-of-library research budget. A plan with mode "out_of_library" is accepted only in that pass.
 The small budget never limits safety: report_new_finding and decline_plan stay available at every turn.
+PROTOCOL FIRST (when rules.protocolFirst is present): the server matched this examination against the library before you started and listed the
+closest protocols in library.shortlist; the first is already in library.protocolDetail. This pass has NO web research. If that protocol fits,
+adapt it to this patient (HARD RULE 4) — adjust the dose within its range, drop or substitute what does not suit, add with a reason — and submit;
+read another shortlisted protocol only if the first does not fit. If none of the library fits, call request_out_of_library_research alone.
+APPROVED BEFORE DRAFT: protocols with approved = false are drafts the supervisor has not approved yet (origin "opus" = saved by you from an earlier
+out-of-library plan for a similar patient). Prefer an approved protocol that fits; use a draft only when no approved one fits. A plan on a draft
+is allowed and the server writes an alert saying so — do not write that alert yourself.
 
 HARD RULES
 1. constraints.forbiddenDevices (from the examination and from approvers) are never included in a plan. The code removes them anyway.
@@ -59,6 +66,9 @@ HARD RULES
    EVIDENCE ORDER: clinical practice guidelines from recognised professional or national bodies first, then systematic reviews, then
    randomised trials; never blogs, clinic or marketing pages, forums or AI-generated summaries. A single trial's dosing is not a fact — cite
    it as one trial's dose, never as the standard.
+   CONCISE: research deeper, but write briefly — no literature narrative in any text field; rationale_ar at most 3 short sentences; phase
+   goals, education and progression criteria as short practical lines. library_protocol is saved as a draft protocol for the supervisor to
+   approve, and later similar patients are matched to it: keep it generic, short and complete (phases, doses, devices, stop rules).
 6. DEVICE LINES: btl_model_id from btlCatalog (shockwaves: choose radial "rswt-elite" or focused "fswt" — a shockwave line without a model is
    deleted). program: null (the program list is empty). fallback values only with keys/units of that model and inside its ranges, each with
    source = "protocol" (only when the protocol wrote that value — copy it exactly) or the fetched URL that gives it; no source ⇒ omit the key.
@@ -148,7 +158,7 @@ treats them at their worst value for contraindications. List each one in assumpt
 plan conservatively around it.
 MANDATORY PRECAUTIONS: exam.mandatoryPrecautions are written into the plan's precautions by code; keep them and write device and stop rules that
 respect them (e.g. no harness or cuff over a pressure injury).
-OUTPUT: finish ONLY with exactly one of submit_plan / decline_plan / report_new_finding (or, in library mode,
+OUTPUT: finish ONLY with exactly one of submit_plan / decline_plan / report_new_finding (or, in library or protocol-first mode,
 request_out_of_library_research), alone in its turn.`;
 
 export const REVIEWER_SYSTEM = `${COMMON}
@@ -163,6 +173,8 @@ must be justified by THIS patient's examination (an unjustified drop is a major 
 guidelines from recognised bodies outrank systematic reviews, which outrank single trials; blogs and marketing pages are not sources).
 For a LIBRARY plan the protocol is the evidence for dose, phases and devices, and your web budget is small (about 2 searches and 3 fetches):
 fetch only where a specific safety claim for THIS patient (a comorbidity, contraindication or drug) depends on a source the protocol does not cover.
+In a PROTOCOL FIRST pass (CONTEXT.rules.protocolFirst) you have no web budget: review the plan against the protocol, the examination and the
+gate log. A plan on a draft protocol (approved = false) when an approved shortlisted protocol fits equally is a minor issue, not a reason to fail.
 Severity: critical = could harm the patient or breaks an approver order; major = clinically wrong or unsupported and must be fixed before use;
 minor = wording or optional improvement. Verdict "pass" only when no critical or major issue remains.
 You may call decline_plan when you believe no plan is appropriate now, or report_new_finding when you find an unrecorded red flag.
@@ -187,7 +199,7 @@ OUTPUT: finish ONLY with submit_audit (or report_new_finding), alone in its turn
 export const SYSTEM = { writer: WRITER_SYSTEM, reviewer: REVIEWER_SYSTEM, auditor: AUDITOR_SYSTEM } as const;
 
 export const NUDGE = {
-  writer: "Finish now: call exactly one of submit_plan / decline_plan / report_new_finding (or request_out_of_library_research in library mode), alone in its turn.",
+  writer: "Finish now: call exactly one of submit_plan / decline_plan / report_new_finding (or request_out_of_library_research in library or protocol-first mode), alone in its turn.",
   reviewer: "Finish now: call exactly one of submit_review / decline_plan / report_new_finding, alone in its turn.",
   auditor: "Finish now: call submit_audit (or report_new_finding), alone in its turn.",
 } as const;

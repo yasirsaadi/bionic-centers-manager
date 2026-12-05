@@ -1,6 +1,6 @@
 // **أدواتُ Opus** (§4.ha، الفقرة ٦) — كلُّها قراءةٌ على الخادم بلا أثر، وبترتيبٍ ثابتٍ لكلّ دور طوالَ المحادثة (تغييرُ `tools` يُبطل التخزين).
 // وأدواتُ الإنهاء (submit_plan · ask_questions · decline_plan · report_new_finding · submit_review · submit_audit) تُعالَج في `pipeline.ts`.
-// ونتيجةُ كلّ أداةٍ ≤ ٦٠ ألف حرف، **ولا تُرجع مسوّداتِ Opus غيرَ المعتمَدة**.
+// ونتيجةُ كلّ أداةٍ ≤ ٦٠ ألف حرف. **ومسوّداتُ Bionic AI تُقرأ منذ §4.ix** (كانت تُردّ) — بحالها (`approved` · `origin`)، والمعتمَدُ مقدَّم.
 import type Anthropic from "@anthropic-ai/sdk";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
@@ -16,7 +16,7 @@ const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string
 const tool = (name: string, description: string, input_schema: Record<string, unknown>): Anthropic.Tool =>
   ({ name, description, input_schema: input_schema as Anthropic.Tool.InputSchema, ...(STRICT_TOOLS ? { strict: true } : {}) });
 
-const GET_PROTOCOL = tool("get_protocol", "Read one library protocol in full: phases with their exercises and doses, every device line (evidence grade, centreUse core/adjunct/not_used, minutes, schedule, written settings), measures, contraindications, precautions, total sessions and the ceiling that already includes the written extension. Only protocols in the library index can be read.", GET_PROTOCOL_SCHEMA);
+const GET_PROTOCOL = tool("get_protocol", "Read one library protocol in full: phases with their exercises and doses, every device line (evidence grade, centreUse core/adjunct/not_used, minutes, schedule, written settings), measures, contraindications, precautions, total sessions and the ceiling that already includes the written extension. Only protocols in the library index can be read. A protocol with approved = false is a draft not yet approved by the supervisor (origin \"opus\" = saved from an earlier out-of-library plan): prefer an approved protocol that fits.", GET_PROTOCOL_SCHEMA);
 const SEARCH_EXERCISES = tool("search_exercises", "Search the centre's exercise card library by words (English or Arabic), optionally by region and kind. Returns card ids, names, kind, region, status (approved/draft) and default dose. Use approved cards for substitutions.", SEARCH_EXERCISES_SCHEMA);
 const GET_EXERCISES = tool("get_exercises", "Read exercise cards in full by id (steps, cues, stop-if, equipment, default dose, home suitability).", GET_EXERCISES_SCHEMA);
 //  §4.iw — **لا أداةَ أسئلة** (قرارُ المالك ٢٠٢٦-١٢-٠٥): ما كان يُسأل يكتبه الكاتبُ تنبيهاً قصيراً في `alerts_ar`.
@@ -43,7 +43,7 @@ const webFetch = (maxUses: number, maxContent = WEB_FETCH_MAX_CONTENT_TOKENS) =>
  */
 const REQUEST_OOL = tool("request_out_of_library_research", "Call this ALONE, before any guideline research, only when NO library protocol fits this patient. It ends this conversation; a new one starts with the out-of-library research budget. Do not call it to check a contraindication for a library plan — use your small web budget for that.", REQUEST_OOL_SCHEMA);
 
-export type ToolMode = "library" | "out_of_library" | "fast";
+export type ToolMode = "library" | "out_of_library" | "fast" | "matched";
 const LIB_FETCH = LIBRARY_FETCH_MAX_CONTENT_TOKENS;
 /** **القائمةُ الثابتة لكلّ دورٍ ووضع** — نفسُ المصفوفة في كلّ طلبٍ من المحادثة. والمدقّقُ لخارج المكتبة وحده. */
 export const TOOLS_BY_MODE: Record<ToolMode, Record<AgentRole, Anthropic.ToolUnion[]>> = {
@@ -60,6 +60,13 @@ export const TOOLS_BY_MODE: Record<ToolMode, Record<AgentRole, Anthropic.ToolUni
     writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_PLAN],
     reviewer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_REVIEW],
     auditor: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, NEW_FINDING, SUBMIT_AUDIT],
+  },
+  //  §4.ix — «البروتوكول أوّلاً»: طابق الخادمُ بروتوكولاً من المكتبة، فالكاتبُ يعدّل عليه **بلا بحثٍ ولا فتح** — ويبقى له «لا بروتوكولَ يناسب»
+  //  (`request_out_of_library_research` ⟵ محادثةُ «خارج المكتبة» بميزانيّتها) و«أوقف» و«لا خطّة». والمراجعُ المستقلّ باقٍ بلا بحث (البوّاباتُ كما هي).
+  matched: {
+    writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_PLAN, REQUEST_OOL],
+    reviewer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_REVIEW],
+    auditor: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, NEW_FINDING, SUBMIT_AUDIT, webSearch(20), webFetch(30)],
   },
   out_of_library: {
     writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_PLAN, webSearch(20), webFetch(25)],
@@ -85,7 +92,7 @@ export async function runReadTool(name: string, input: unknown, ex: any = db): P
   if (name === "get_protocol") {
     const id = Number(o.protocol_id);
     const p = Number.isInteger(id) ? rows(await ex.execute(sql`SELECT * FROM physio_protocols WHERE id = ${id}`))[0] : null;
-    if (!p || p.is_archived || (p.origin === "opus" && p.status !== "approved")) return { content: `No library protocol with id ${o.protocol_id}.`, isError: true };
+    if (!p || p.is_archived) return { content: `No library protocol with id ${o.protocol_id}.`, isError: true };
     const devs = rows(await ex.execute(sql`SELECT l.*, d.code, d.name_en FROM physio_protocol_devices l JOIN devices d ON d.id = l.device_id
       WHERE l.protocol_id = ${id} ORDER BY l.display_order, l.id`));
     const phases = rows(await ex.execute(sql`SELECT * FROM physio_protocol_phases WHERE protocol_id = ${id} ORDER BY position`));
@@ -93,7 +100,7 @@ export async function runReadTool(name: string, input: unknown, ex: any = db): P
       JOIN physio_exercises e ON e.id = l.exercise_id WHERE l.phase_id IN (${sql.join(phases.map((x) => sql`${x.id}`), sql`, `)}) ORDER BY l.position, l.id`)) : [];
     const measures = rows(await ex.execute(sql`SELECT code, name_en, unit_en, min_value, max_value, higher_is_better FROM physio_protocol_measures WHERE protocol_id = ${id} ORDER BY display_order`));
     return { isError: false, content: cap(JSON.stringify({
-      id: p.id, code: p.code, titleEn: p.title_en, titleAr: p.title_ar, status: p.status, category: p.category, ageGroup: p.age_group,
+      id: p.id, code: p.code, titleEn: p.title_en, titleAr: p.title_ar, status: p.status, approved: p.status === "approved", origin: p.origin === "opus" ? "opus" : "library", category: p.category, ageGroup: p.age_group,
       totalSessions: p.total_sessions, ceiling: protocolSessionCeiling({ totalSessions: p.total_sessions, maxTotalSessions: p.max_total_sessions }),
       sessionsPerWeek: p.sessions_per_week, sessionMinutes: p.session_minutes,
       summaryEn: p.summary_en, goalsEn: p.goals_en, assessmentEn: p.assessment_en, exercisesEn: p.exercises_en,

@@ -23,6 +23,7 @@ import { applyProductionChecks } from "./test_fixtures/production_checks";
 import { setAgentModelForTests, type AgentModelCall } from "./physio_agent/model";
 import { isCreditExhausted, isSpendLimitReached, isTransient, setRetryDelaysForTests } from "./physio_agent/conversation";
 import { runAgentOnce, setAgentTimingForTests } from "./physio_agent/worker";
+import { setProtocolFirstForTests } from "./physio_agent/pipeline";
 import { clearProviderBlock, jobDurationParts, costThresholdNotices, providerBlock, providerBlockedJobSql, PROVIDER_BLOCK_KEY } from "./physio_agent/cost";
 import { reconcilerScan } from "./physio_agent/reconcile";
 import { enqueueTx, lockPatientAgent, SYSTEM_ACTOR } from "./physio_agent/store";
@@ -96,6 +97,9 @@ const rate429 = () => new Anthropic.RateLimitError(429, { type: "error", error: 
   "This request would exceed the rate limit for your organization of 30,000 input tokens per minute.", new Headers());
 
 async function main() {
+  //  §4.ix — هذه الحزمةُ تقيس المسارَ الكامل في وضع المكتبة (ميزانيّتُه وأدواتُه) بمعاينةٍ تطابق بروتوكولاً — فالمطابقةُ مطفأةٌ لها،
+  //  و«البروتوكول أوّلاً» في `test:physio-agent` (ب١) و`test:protocol-shortlist`.
+  setProtocolFirstForTests(false);
   console.log("\n── ق. القواعدُ الصرفة ──");
   {
     const t = turnUsageFromApi(U({ server_tool_use: { web_search_requests: 2, web_fetch_requests: 1 } }));

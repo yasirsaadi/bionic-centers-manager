@@ -245,3 +245,114 @@ export function titleMatches(q: string | null | undefined, titleAr: string | nul
   const norm = `${normalizeSearchText(titleAr)} ${normalizeSearchText(titleEn)}`;
   return tokens.every((t) => findAll(norm, t).length > 0);
 }
+
+// ══ **«البروتوكول أوّلاً» — القائمةُ القصيرة لـ Bionic AI** (§4.ix — طلبُ المالك ٢٠٢٦-١٢-٠٥) ══
+// «حين يُكتب التشخيصُ والحالة ابدأ بالبروتوكولات المخزَّنة، فإن كان أحدُها يلائم الحالة اعرضه مباشرةً أو عدّل عليه قليلاً».
+// `rankProtocols` يشترط **كلَّ** كلمات السؤال — يصلح لبحث الأخصائيّ لا لتشخيصٍ حرّ («خشونة ركبة يسار مع ألم ليلي منذ سنتين»).
+// فهنا **تغطيةٌ لا اشتراط**: لكلّ كلمةٍ أثقلُ حقلٍ وُجدت فيه في الاسم والرمز والموجز والأهداف وحدها (لا المراجعَ ولا إعداداتِ الأجهزة)،
+// والكلمةُ العامّة («ألم» · «مزمن» · «يسار» · pain…) خُمسُ وزنها، وما لا يدلّ (حروفُ الجرّ والأرقام) يُترك. ورموزُ مجموعة المعاينة وحالتِها
+// (`suggestedProtocolCodes`) مكافأةٌ قوية. **ولا يدخل القائمةَ إلّا ما وُجدت فيه كلمةٌ دالّة في اسمه أو رمزه أو كان من رموز المعاينة**،
+// وما دون ثلث الأوّل يسقط. **والمعتمَدُ مقدَّم**: الدرجةُ مضروبةً بطبقته (المعتمَدُ من المكتبة · المعتمَدُ من Bionic AI · مسوّدةُ المكتبة · مسوّدةُ Bionic AI).
+// منطقٌ خالص بلا قاعدة — الخادمُ يبني الحقولَ (`server/physio_agent/shortlist.ts`)، ولا يخرج منه إلى النموذج إلّا الرموزُ والدرجات.
+
+export interface ShortlistDoc { id: number; code: string; approved: boolean; origin: "library" | "opus"; fields: SearchField[] }
+export interface ShortlistEntry {
+  id: number; code: string; approved: boolean; origin: "library" | "opus";
+  /** الدرجةُ بعد طبقة الاعتماد — مقرَّبة. */ score: number;
+  /** من رموز مجموعة المعاينة وحالتِها. */ hint: boolean;
+  /** أين وُجدت الكلمات — أسماءُ الحقول بلا لاحقة اللغة. */ matchedOn: string[];
+}
+/** أقلُّ درجةٍ تدخل بها القائمة (كلمةٌ دالّة في بداية كلمةٍ في الاسم ⟵ ٦٠). */
+export const SHORTLIST_MIN_SCORE = 50;
+/** ما دون هذه النسبة من درجة الأوّل يسقط — لا يُعرض على الكاتب بروتوكولٌ بعيد. */
+export const SHORTLIST_RELATIVE = 0.34;
+export const SHORTLIST_LIMIT = 5;
+/** مكافأةُ رمزٍ من رموز مجموعة المعاينة وحالتِها. */
+export const SHORTLIST_HINT_BONUS = 100;
+/** مكافأةُ التشخيص المسمّى: نسبةُ كلماته الدالّة الموجودة في اسم البروتوكول أو رمزه × هذا. */
+export const SHORTLIST_COVERAGE_BONUS = 300;
+/** وزنُ الشكوى واسمِ المجموعة والحالة من وزن التشخيص. */
+export const SHORTLIST_CONTEXT_FACTOR = 0.4;
+/** وزنُ الكلمة العامّة («ألم» · pain …) من وزن الدالّة. */
+export const SHORTLIST_GENERIC_FACTOR = 0.2;
+/** **طبقةُ الاعتماد** — المعتمَدُ يُقدَّم على المسوّدة، ومسوّدةُ Bionic AI آخراً. */
+export const SHORTLIST_TIER = { approvedLibrary: 1, approvedOpus: 0.97, draftLibrary: 0.9, draftOpus: 0.85 } as const;
+export const shortlistTier = (d: { approved: boolean; origin: string }): number =>
+  d.approved ? (d.origin === "opus" ? SHORTLIST_TIER.approvedOpus : SHORTLIST_TIER.approvedLibrary)
+    : d.origin === "opus" ? SHORTLIST_TIER.draftOpus : SHORTLIST_TIER.draftLibrary;
+
+//  ما لا يدلّ على الحالة — مطبَّعاً (`normalizeSearchText`): حروفُ الجرّ والعطف والضمائر وكلماتُ الزمن.
+const SHORTLIST_STOP = new Set([
+  "مع", "في", "من", "على", "عن", "الي", "الى", "او", "ثم", "بعد", "قبل", "منذ", "لا", "لم", "غير", "عند", "هو", "هي", "ذلك", "هذا", "هذه", "التي", "الذي",
+  "مريض", "المريض", "مريضه", "المريضه", "سنه", "سنوات", "سنتين", "شهر", "اشهر", "شهرين", "اسبوع", "اسابيع", "يوم", "ايام", "تقريبا", "حوالي",
+  "the", "of", "with", "and", "in", "on", "for", "to", "an", "at", "by", "from", "since", "after", "before", "no", "not", "or", "is", "was", "has", "had",
+  "patient", "year", "years", "month", "months", "week", "weeks", "day", "days", "old", "yo", "history", "hx", "complains", "complaint", "dx",
+]);
+//  كلماتٌ في كلّ مكان — تُحسب بخُمس وزنها فلا يُقدَّم «ألمُ الرقبة» على «خشونة الركبة» بكلمة «ألم». («مزمن» و«حاد» دالّتان: تفرّقان بين بروتوكولين.)
+const SHORTLIST_GENERIC = new Set([
+  "الم", "الام", "اوجاع", "وجع", "يمين", "يسار", "اليمني", "اليسري", "الايمن", "الايسر", "الجهتين", "شديد", "شديده", "خفيف",
+  "متوسط", "التهاب", "متلازمه", "اصابه", "علاج", "طبيعي", "تاهيل", "حاله", "مشكله", "صعوبه", "ضعف",
+  "pain", "left", "right", "bilateral", "severe", "mild", "moderate", "syndrome", "injury", "rehabilitation",
+  "rehab", "therapy", "physiotherapy", "treatment", "disorder", "condition", "dysfunction", "weakness", "problem", "lt", "rt", "post",
+]);
+/** الحقولُ التي يقرؤها التطابق — والاسمُ والرمزُ وحدهما «دالّان» (يُدخلان القائمة). */
+const SHORTLIST_STRONG = (key: string) => key === "title" || key === "titleEn" || key === "code";
+
+/** كلماتُ النصوص مطبَّعةً بلا تكرار — بلا ما لا يدلّ وبلا الأرقام. */
+export function shortlistTokens(texts: readonly (string | null | undefined)[]): { token: string; generic: boolean }[] {
+  const out = new Map<string, boolean>();
+  for (const t of texts) {
+    for (const w of queryTokens(t)) {
+      if (/^[0-9]+$/.test(w) || SHORTLIST_STOP.has(w)) continue;
+      const bare = w.startsWith("ال") && w.length >= 4 ? w.slice(2) : w;
+      out.set(w, SHORTLIST_GENERIC.has(w) || SHORTLIST_GENERIC.has(bare));
+    }
+  }
+  return Array.from(out, ([token, generic]) => ({ token, generic }));
+}
+
+/**
+ * **القائمةُ القصيرة** — البروتوكولاتُ التي تلائم التشخيصَ والحالة، الأقربُ أوّلاً والمعتمَدُ قبل المسوّدة. `[]` ⟵ لا شيء يلائم
+ * (فيبدأ الكاتبُ في وضع المكتبة كما كان).
+ *   • `primary` — **التشخيص** (كلامُ الفاحص): كلماتُه بوزنها كاملاً، **ونسبةُ ما وُجد منها الدالُّ في اسم البروتوكول أو رمزه** مكافأةٌ كبيرة
+ *     (`SHORTLIST_COVERAGE_BONUS`) — فالتشخيصُ المسمّى يغلب البروتوكولاتِ التي تشاركه المجموعةَ وحدها.
+ *   • `contextTexts` — الشكوى واسمُ المجموعة والحالة: بخُمسَي الوزن (`SHORTLIST_CONTEXT_FACTOR`).
+ *   • `hintCodes` — رموزُ المجموعة والحالة: مكافأةٌ ثابتة.
+ */
+export function shortlistProtocols(docs: readonly ShortlistDoc[], primary: readonly (string | null | undefined)[],
+  opts: { contextTexts?: readonly (string | null | undefined)[]; hintCodes?: readonly string[]; limit?: number } = {}): ShortlistEntry[] {
+  const main = shortlistTokens(primary);
+  const ctxTokens = shortlistTokens(opts.contextTexts ?? []).filter((t) => !main.some((m) => m.token === t.token));
+  const tokens = [...main.map((t) => ({ ...t, factor: 1 })), ...ctxTokens.map((t) => ({ ...t, factor: SHORTLIST_CONTEXT_FACTOR }))];
+  const mainSpecific = main.filter((t) => !t.generic).map((t) => t.token);
+  const hints = new Set(opts.hintCodes ?? []);
+  const scored: ShortlistEntry[] = [];
+  for (const doc of docs) {
+    const hint = hints.has(doc.code);
+    const best = new Map<string, number>();
+    let strong = false;
+    const inTitle = new Set<string>();
+    const matched = new Set<string>();
+    for (const f of doc.fields) {
+      if (!f.text || !String(f.text).trim()) continue;
+      const norm = normalizeSearchText(f.text);
+      for (const t of tokens) {
+        const found = findAll(norm, t.token);
+        if (!found.length) continue;
+        const w = f.weight * Math.max(...found.map(strength)) * (t.generic ? SHORTLIST_GENERIC_FACTOR : 1) * t.factor;
+        best.set(t.token, Math.max(best.get(t.token) ?? 0, w));
+        matched.add(f.key.replace(/En$/, ""));
+        if (!t.generic && SHORTLIST_STRONG(f.key)) { strong = true; inTitle.add(t.token); }
+      }
+    }
+    if (!strong && !hint) continue;
+    const coverage = mainSpecific.length ? mainSpecific.filter((t) => inTitle.has(t)).length / mainSpecific.length : 0;
+    const raw = Array.from(best.values()).reduce((a, b) => a + b, 0) + coverage * SHORTLIST_COVERAGE_BONUS + (hint ? SHORTLIST_HINT_BONUS : 0);
+    if (raw < SHORTLIST_MIN_SCORE) continue;
+    scored.push({ id: doc.id, code: doc.code, approved: doc.approved, origin: doc.origin, score: Math.round(raw * shortlistTier(doc) * 10) / 10,
+      hint, matchedOn: Array.from(matched) });
+  }
+  scored.sort((a, b) => b.score - a.score || Number(b.approved) - Number(a.approved) || a.id - b.id);
+  const top = scored[0]?.score ?? 0;
+  return scored.filter((s) => s.score >= top * SHORTLIST_RELATIVE).slice(0, opts.limit ?? SHORTLIST_LIMIT);
+}

@@ -7,7 +7,8 @@ export const TIMING_ROLES = ["writer", "reviewer", "auditor"] as const;
 export type TimingRole = (typeof TIMING_ROLES)[number];
 /** خطواتُ الخادم بين نداءات النموذج. `tool` أداةُ قراءةٍ محلّية، و`terminal` معالجُ أداة الإنهاء صافياً مما سُجّل داخله (البوّاباتُ ومحادثةُ المراجع) — فلا يُحسب زمنٌ مرّتين. */
 /** و`questions` (§4.it) أسئلةُ الخادم الحتمية بلا نموذج. */
-export const TIMING_STEPS = ["context", "questions", "gates", "tool", "terminal", "checkpoint", "save"] as const;
+//  §4.ix — «shortlist»: مطابقةُ المعاينة ببروتوكولات المكتبة قبل الكاتب («البروتوكول أوّلاً»).
+export const TIMING_STEPS = ["context", "questions", "gates", "tool", "terminal", "checkpoint", "save", "shortlist"] as const;
 export type TimingStep = (typeof TIMING_STEPS)[number];
 export const TIMING_STOPS = ["end_turn", "tool_use", "max_tokens", "pause_turn", "refusal", "stop_sequence", "other"] as const;
 /** أسماءُ أدوات القراءة المسموح تسجيلُها — ثابتةٌ في الشيفرة (`READ_TOOLS`)؛ غيرُها `other`. */
@@ -80,6 +81,6 @@ export function summarizeTiming(raw: unknown): TimingSummary | null {
 }
 
 export const TIMING_STEP_AR: Record<TimingStep, string> = {
-  context: "تجهيزُ السياق", questions: "أسئلةُ الخادم", gates: "البوّاباتُ الحتمية", tool: "أدواتُ القراءة", terminal: "معالجةُ التقديم", checkpoint: "نقاطُ الاستئناف", save: "الحفظ",
+  context: "تجهيزُ السياق", questions: "أسئلةُ الخادم", gates: "البوّاباتُ الحتمية", tool: "أدواتُ القراءة", terminal: "معالجةُ التقديم", checkpoint: "نقاطُ الاستئناف", save: "الحفظ", shortlist: "مطابقةُ البروتوكولات",
 };
 export const TIMING_ROLE_AR: Record<TimingRole, string> = { writer: "الكاتب", reviewer: "المراجع", auditor: "المدقّق" };

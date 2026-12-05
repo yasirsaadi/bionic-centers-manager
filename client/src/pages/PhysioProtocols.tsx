@@ -46,6 +46,8 @@ interface ListRow {
   /** §4.dn — أجهزةٌ مستعمَلةٌ ناقصةُ الإعدادات (لا يُعتمد قبلها). */
   /** §4.dy — مراحلُه (مكتملُ التفصيل إن كانت له)، وبنودُ سليم المفتوحة. */
   phaseCount?: number; openItems?: number;
+  /** §4.ix — `opus`: حفظه Bionic AI من خطّةٍ «خارج المكتبة» (مسوّدةٌ حتى يعتمدها سليم)، ومن أيّ خطّة. */
+  origin?: "library" | "opus"; sourcePlanId?: number | null;
   /** مع البحث (§4.dc): أين وُجدت الكلمات ومقتطفٌ حولها. */
   match?: ProtocolMatch;
 }
@@ -197,6 +199,7 @@ function Library({ canEdit, lang }: { canEdit: boolean; lang: ProtocolLang }) {
   if (category !== "all") params.set("category", category);
   if (age !== "all") params.set("ageGroup", age);
   if (status === "detailed") params.set("detailed", "1");
+  else if (status === "opus") params.set("origin", "opus");
   else if (status !== "all") params.set("status", status);
   if (archived) params.set("archived", "1");
   const url = `/api/physio/protocols${params.toString() ? `?${params}` : ""}`;
@@ -204,16 +207,25 @@ function Library({ canEdit, lang }: { canEdit: boolean; lang: ProtocolLang }) {
   const rows = list.data ?? [];
   //  §4.dy — **كم اكتمل**: المكتبةُ كلُّها (بلا مرشّح) — المفصَّلُ منها والمعتمَدُ من المفصَّل؛ والطلبُ نفسُه المخزَّن حين لا مرشّح.
   const all = useQuery<ListRow[]>({ queryKey: ["/api/physio/protocols", "/api/physio/protocols"], queryFn: async () => (await apiRequest("GET", "/api/physio/protocols")).json() });
-  const detailedAll = (all.data ?? []).filter((r) => isDetailedProtocol(r.phaseCount));
+  //  §4.ix — العدّادُ للمكتبة الأصلية وحدها («٤٤ من ٤٤»)، وما اقترحه Bionic AI سطرٌ بجانبه.
+  const libraryAll = (all.data ?? []).filter((r) => r.origin !== "opus");
+  const opusAll = (all.data ?? []).filter((r) => r.origin === "opus");
+  const detailedAll = libraryAll.filter((r) => isDetailedProtocol(r.phaseCount));
 
   return (
     <div className="space-y-3 pt-3">
       {all.data && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm" data-testid="protocols-detailed-count">
           <span className="inline-block h-3 w-3 rounded-sm bg-indigo-600" />
-          <b className="text-indigo-900">{lang === "en" ? `Fully detailed: ${detailedAll.length} of ${all.data.length}` : `المفصَّلة بالكامل: ${detailedAll.length.toLocaleString("ar-IQ-u-nu-latn")} من ${all.data.length.toLocaleString("ar-IQ-u-nu-latn")}`}</b>
+          <b className="text-indigo-900">{lang === "en" ? `Fully detailed: ${detailedAll.length} of ${libraryAll.length}` : `المفصَّلة بالكامل: ${detailedAll.length.toLocaleString("ar-IQ-u-nu-latn")} من ${libraryAll.length.toLocaleString("ar-IQ-u-nu-latn")}`}</b>
           <span className="text-indigo-900/80">{lang === "en" ? `· approved: ${detailedAll.filter((r) => r.status === "approved").length}` : `· المعتمَدُ منها: ${detailedAll.filter((r) => r.status === "approved").length.toLocaleString("ar-IQ-u-nu-latn")}`}</span>
           <span className="text-xs text-indigo-900/70">{lang === "en" ? "— framed in blue below, ready for the supervisor's approval" : "— مؤطَّرةٌ بالأزرق أدناه، وجاهزةٌ لاعتماد المشرف العام"}</span>
+          {opusAll.length > 0 && (
+            <button type="button" className="rounded-full bg-violet-100 text-violet-900 px-2 py-0.5 text-xs font-semibold" onClick={() => setStatus("opus")} data-testid="protocols-opus-count">
+              {lang === "en" ? `+ ${opusAll.length} suggested by Bionic AI (${opusAll.filter((r) => r.status !== "approved").length} awaiting approval)`
+                : `+ ${opusAll.length.toLocaleString("ar-IQ-u-nu-latn")} اقترحها Bionic AI (${opusAll.filter((r) => r.status !== "approved").length.toLocaleString("ar-IQ-u-nu-latn")} بانتظار الاعتماد)`}
+            </button>
+          )}
         </div>
       )}
       <div className="flex flex-wrap gap-2 items-center">
@@ -243,6 +255,7 @@ function Library({ canEdit, lang }: { canEdit: boolean; lang: ProtocolLang }) {
             <SelectItem value="approved">معتمَدة</SelectItem>
             <SelectItem value="draft">مسوّدات</SelectItem>
             <SelectItem value="detailed">المفصَّلة بالكامل</SelectItem>
+            <SelectItem value="opus">اقترحها Bionic AI</SelectItem>
           </SelectContent>
         </Select>
         {canEdit && (
@@ -281,6 +294,11 @@ function Library({ canEdit, lang }: { canEdit: boolean; lang: ProtocolLang }) {
                     <Badge variant="secondary">{L.category[r.category]}</Badge>
                     <Badge variant="outline">{L.age[r.ageGroup]}</Badge>
                     <Badge className={r.status === "approved" ? "bg-emerald-600" : "bg-amber-500"}>{lang === "en" ? (r.status === "approved" ? "Approved" : "Draft") : (r.status === "approved" ? "معتمَد" : "مسوّدة")}</Badge>
+                    {r.origin === "opus" && (
+                      <Badge className="bg-violet-600" data-testid={`protocol-opus-${r.id}`}>
+                        {r.status === "approved" ? (lang === "en" ? "Suggested by Bionic AI" : "اقترحه Bionic AI")
+                          : (lang === "en" ? "Suggested by Bionic AI — awaiting the supervisor's approval" : "اقترحه Bionic AI — بانتظار اعتماد المشرف")}</Badge>
+                    )}
                     {isDetailedProtocol(r.phaseCount) && (
                       <Badge className="bg-indigo-600" data-testid={`protocol-detailed-${r.id}`}>
                         {r.status === "approved" ? (lang === "en" ? "Fully detailed" : "مفصَّلٌ بالكامل") : (lang === "en" ? "Fully detailed — ready for your approval" : "مفصَّلٌ بالكامل — جاهزٌ لاعتمادك")}</Badge>

@@ -21,6 +21,12 @@ import { examCautionInputsMissing, examCautionSafetyMissing, examHrInputsUnknown
 import { textSafetyConflictsOf } from "./physio_exam_text_safety";
 
 // ══ السياق ══════════════════════════════════════════════════════════════════════════════════════════════
+/**
+ * §4.ix — **تنبيهُ البروتوكول غيرِ المعتمَد** أوّلَ الخطّة: مسوّدةُ المكتبة، أو بروتوكولٌ حفظه Bionic AI من خطّةٍ «خارج المكتبة» سابقة (`origin = 'opus'`).
+ */
+export const protocolUnapprovedAlert = (origin: string | null | undefined): string => origin === "opus"
+  ? "البروتوكولُ اقترحه Bionic AI من حالةٍ سابقة ولم يعتمده المشرفُ بعد — راجِعه قبل الاعتماد"
+  : "البروتوكولُ مسوّدةٌ لم يعتمدها المشرفُ بعد — راجِعه قبل الاعتماد";
 export interface GateProtocolDevice {
   deviceCode: string; centreUse: CentreUse; evidence: string; minutes: number | null; everyDays: number | null; times: number | null;
   params: Record<string, string>;
@@ -255,7 +261,8 @@ export const GATE_REASONS: Record<string, string> = {
   source_not_fetched: "مصدرٌ لم يفتحه Bionic AI",
   sources_missing: "خطّةٌ خارج المكتبة بلا مصادر",
   source_dropped: "مصدرٌ لم يظهر في البحث",
-  protocol_missing: "البروتوكولُ غيرُ موجود أو مؤرشف أو مسوّدةٌ غيرُ معتمَدة",
+  protocol_missing: "البروتوكولُ غيرُ موجود أو مؤرشف",
+  protocol_unapproved: "البروتوكولُ مسوّدةٌ لم يعتمدها المشرفُ بعد",
   measure_dropped: "مقياسٌ غيرُ صالح",
   measures_from_protocol: "مقاييسُ البروتوكول تحكم",
   card_enum_invalid: "نوعُ البطاقة أو منطقتُها خارجَ القائمة",
@@ -678,10 +685,18 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
     for (const i of issues) add({ code: i.code, kind: EXAM_ALERT_ONLY_CODES.has(i.code) ? "warning" : "blocking", target: i.target, reasonAr: i.reasonAr });
     examAlerts = examConfirmAlerts(issues);
   }
+  //  G13c — §4.ix: **خطّةٌ على بروتوكولٍ لم يعتمده المشرف** (مسوّدةُ المكتبة، أو ما حفظه Bionic AI من حالةٍ سابقة) تُكتب وتُعتمد كما كانت
+  //  لمسوّدات المكتبة — **وتحمل تنبيهاً أوّلَها** (الخادمُ أوّلاً) وسطراً في سجلّ البوّابات، فلا تُقرأ كأنّها على بروتوكولٍ معتمَد.
+  const protoAlerts: string[] = [];
+  if (library && pr && pr.id === s.protocolId && !pr.isArchived && pr.status !== "approved") {
+    const text = protocolUnapprovedAlert(pr.origin);
+    protoAlerts.push(text);
+    add({ code: "protocol_unapproved", kind: "warning", target: `protocol:${pr.id}`, reasonAr: text });
+  }
   //  §4.iw — **تنبيهاتُ الخطّة**: الخادمُ أوّلاً ثمّ الكاتب، بلا تكرار (والمفتاحُ غائبٌ بلا تنبيه — فبصمةُ ما قبلها كما هي).
-  { const al = mergePlanAlerts(examAlerts, s.alertsAr); if (al.length) plan.alerts = al; }
-  //  G13b — بروتوكولُ المكتبة موجودٌ حيٌّ معتمَدٌ إن كان من Opus.
-  if (library && (!pr || pr.id !== s.protocolId || pr.isArchived || (pr.origin === "opus" && pr.status !== "approved"))) {
+  { const al = mergePlanAlerts(protoAlerts, examAlerts, s.alertsAr); if (al.length) plan.alerts = al; }
+  //  G13b — بروتوكولُ المكتبة موجودٌ حيٌّ (والمسوّدةُ — ومنها مسوّداتُ Bionic AI منذ §4.ix — تمرّ بتنبيه G13c).
+  if (library && (!pr || pr.id !== s.protocolId || pr.isArchived)) {
     add({ code: "protocol_missing", kind: "blocking", target: `protocol:${s.protocolId}`, reasonAr: GATE_REASONS.protocol_missing });
     return done();
   }

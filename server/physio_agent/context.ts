@@ -26,6 +26,7 @@ import { attachmentBlocks, bareRef, examAttachments } from "../physio_exam_attac
 import { textSafetyHitsOf } from "@shared/physio_exam_text_safety";
 import { agentConstraintRuleLines, constraintIdentity } from "@shared/physio_constraint_gate";
 import { POSTOP_PROTOCOL_CODES, protocolDefaultConstraintsForCode } from "@shared/physio_postop_defaults";
+import type { ShortlistEntry } from "@shared/protocol_search";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 const clip = (s: unknown, n: number): string | null => (typeof s === "string" && s.trim() ? s.trim().slice(0, n) : null);
@@ -144,18 +145,22 @@ export async function branchDeviceCodes(ex: any, branchId: number): Promise<Set<
      WHERE b.branch_id = ${branchId} AND b.available AND d.is_active`)).map((r) => String(r.code)));
 }
 
-/** **فهرسُ المكتبة** — كلُّ بروتوكولٍ غيرِ مؤرشف، **إلّا مسوّدات Opus غيرَ المعتمَدة** (لا يبني Opus على اقتراحه الذي لم يُعتمد). */
+/**
+ * **فهرسُ المكتبة** — كلُّ بروتوكولٍ غيرِ مؤرشف، **ومنه مسوّداتُ Bionic AI** (§4.ix — طلبُ المالك «تخزن البروتوكول الجديد وتضيفه للـ٤٤»):
+ * ما حُفظ من خطّةٍ «خارج المكتبة» سابقة يُقرأ ويُبنى عليه، **والمعتمَدُ مقدَّم** (`approved` · `origin` لكلّ سطر)، والخطّةُ على مسوّدةٍ
+ * تحمل تنبيهاً أوّلَها (`protocol_unapproved` في البوّابات). وكانت مسوّداتُ Bionic AI خارجَه حتى §4.ix.
+ */
 export async function libraryIndex(ex: any) {
   const r = rows(await ex.execute(sql`
     SELECT p.id, p.code, p.title_en, p.title_ar, p.category, p.age_group, p.status, p.total_sessions, p.max_total_sessions, p.sessions_per_week,
            p.session_minutes, p.summary_en, p.origin,
            (SELECT count(*)::int FROM physio_protocol_phases ph WHERE ph.protocol_id = p.id) AS phases
       FROM physio_protocols p
-     WHERE NOT p.is_archived AND NOT (p.origin = 'opus' AND p.status <> 'approved')
+     WHERE NOT p.is_archived
      ORDER BY p.id`));
   return r.map((p) => ({
     id: Number(p.id), code: String(p.code), titleEn: String(p.title_en ?? ""), titleAr: String(p.title_ar ?? ""), category: p.category, ageGroup: p.age_group,
-    status: p.status, totalSessions: p.total_sessions, sessionsPerWeek: p.sessions_per_week, sessionMinutes: p.session_minutes,
+    status: p.status, approved: p.status === "approved", origin: p.origin === "opus" ? "opus" : "library", totalSessions: p.total_sessions, sessionsPerWeek: p.sessions_per_week, sessionMinutes: p.session_minutes,
     ceiling: protocolSessionCeiling({ totalSessions: p.total_sessions, maxTotalSessions: p.max_total_sessions }), phases: Number(p.phases),
     summaryEn: clip(p.summary_en, 400),
   }));
@@ -312,6 +317,13 @@ export const REVISION_TASK_LINE = "Revise the existing plan as instructed by the
 /** §4.ia — المسارُ السريع والبروتوكولُ في السياق من أوّله (`library.protocolDetail` — نصُّ «get_protocol» نفسُه) فلا جولةَ لقراءته. */
 export const FAST_TASK_LINE_INLINE = (code: string) => `FAST PATH (test mode). Write one physiotherapy treatment plan for this patient from the signed examination below, using ONLY the library protocol "${code}" (mode=library, its id from library.protocols). Its full content is already in library.protocolDetail — exactly what get_protocol returns — so do not call get_protocol; keep its dose limits and phases, adapt within them to this examination, and submit once. No web research and no questions are available: if the examination is not enough to plan safely, call decline_plan with the reason; if it shows something unrecorded, call report_new_finding. Deterministic gates are the only reviewer.`;
 export const FAST_TASK_LINE = (code: string) => `FAST PATH (test mode). Write one physiotherapy treatment plan for this patient from the signed examination below, using ONLY the library protocol "${code}" (mode=library, its id from library.protocols). Read it with get_protocol, keep its dose limits and phases, adapt within them to this examination, and submit once. No web research and no questions are available: if the examination is not enough to plan safely, call decline_plan with the reason; if it shows something unrecorded, call report_new_finding. Deterministic gates are the only reviewer.`;
+/**
+ * §4.ix — **«البروتوكول أوّلاً»**: طابق الخادمُ المعاينةَ ببروتوكولاتٍ من المكتبة (`library.shortlist`) وأدرج أوّلَها كاملاً (`library.protocolDetail`)؛
+ * فإن لاءم عُدِّل عليه بلا بحثٍ في الإنترنت، وإلّا قُرئ غيرُه من القائمة، وإلّا «لا بروتوكولَ يناسب» فبحثٌ أعمق.
+ */
+export const MATCHED_TASK_LINE = (code: string, onDraft: boolean, inline = true) => `${onDraft
+  ? "Write one physiotherapy treatment plan for this patient from the examination below (not signed yet: the examiner signs it after reading your plan)."
+  : "Write one physiotherapy treatment plan for this patient from the signed examination below."} PROTOCOL FIRST: the server matched this examination's diagnosis and condition against the library and listed the closest protocols in library.shortlist (best first; approved protocols rank above drafts). ${inline ? `The first one ("${code}") is already in library.protocolDetail — exactly what get_protocol returns — so do not call get_protocol for it.` : `Read the first one ("${code}") with get_protocol.`} If it fits this patient, adapt it (HARD RULE 4: track, dose within its range, devices, exercise changes, dropped goals) and submit. Read another shortlisted protocol with get_protocol only if the first does not fit. Prefer an approved protocol; use a draft (approved = false) only when no approved one fits — the server marks the plan as built on an unapproved protocol. There is NO web research in this pass. If no protocol in the library fits, call request_out_of_library_research alone: a deeper research pass starts.`;
 export interface RevisionForContext {
   scope: "return" | "amend"; note: string; obj: Record<string, unknown>;
   priorAnswers: { round: number; at: string; examId: number; sameExamAsContext: boolean; answers: { id: string; questionAr: string; affects: string; answer: string }[] }[];
@@ -324,7 +336,8 @@ export function revisionBlockText(scope: string, note: string): string {
 /** **السياقُ كلُّه** ورسالةُ المستخدم الأولى JSON بمفاتيحَ ثابتة. */
 export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; questionRounds: number }, ex: any = db,
   web: { searches: number; fetches: number } = { searches: 0, fetches: 0 }, revision: RevisionForContext | null = null,
-  /** §4.hz — المسارُ السريع (تجربةٌ وحدها): المكتبةُ بروتوكولُه وحده، ولا بحثَ ولا أسئلة. */ fast: { protocolCode: string } | null = null): Promise<AgentContext> {
+  /** §4.hz — المسارُ السريع (تجربةٌ وحدها): المكتبةُ بروتوكولُه وحده، ولا بحثَ ولا أسئلة. */ fast: { protocolCode: string } | null = null,
+  /** §4.ix — «البروتوكول أوّلاً»: القائمةُ القصيرة (غيرُ فارغة) من الخادم — الكاتبُ بلا بحثٍ وأوّلُها في السياق. */ matched: { shortlist: ShortlistEntry[] } | null = null): Promise<AgentContext> {
   const exam = await loadSubject(ex, job);
   const onDraft = Boolean(job.draftId);
   if (!exam) throw new Error("exam not found");
@@ -356,8 +369,9 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
   const earlier = !revision && v3 && !onDraft ? await earlierAnswersOfExam(ex, exam.id, job.id ?? null, a, ids) : [];
   //  §4.ia — المسارُ السريع: نصُّ البروتوكول كما تُرجعه الأداة، في السياق من أوّله (والأداةُ باقيةٌ إن احتاجها). نصٌّ مقصوصٌ لا يُحلَّل ⟵ الجولةُ كما كانت.
   let protocolDetail: unknown = null;
-  if (fast) {
-    const id = library.find((l) => l.code === fast.protocolCode)?.id;
+  const firstCode = fast?.protocolCode ?? (matched?.shortlist.length ? matched.shortlist[0].code : null);
+  if (firstCode) {
+    const id = library.find((l) => l.code === firstCode)?.id;
     if (id) {
       const r = await (await import("./tools")).runReadTool("get_protocol", { protocol_id: id }, ex);
       if (!r.isError) { try { protocolDetail = JSON.parse(r.content); } catch { protocolDetail = null; } }
@@ -384,7 +398,8 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
     return out;
   })();
   const payload: Record<string, unknown> = {
-    task: revision ? REVISION_TASK_LINE : fast ? (protocolDetail ? FAST_TASK_LINE_INLINE(fast.protocolCode) : FAST_TASK_LINE(fast.protocolCode)) : onDraft
+    task: revision ? REVISION_TASK_LINE : fast ? (protocolDetail ? FAST_TASK_LINE_INLINE(fast.protocolCode) : FAST_TASK_LINE(fast.protocolCode))
+      : matched?.shortlist.length ? MATCHED_TASK_LINE(matched.shortlist[0].code, onDraft, Boolean(protocolDetail)) : onDraft
       ? "Write one physiotherapy treatment plan for this patient from the examination below. It is not signed yet: the examiner is filling it in now, answers your questions inside the form, and signs it after reading your plan."
       : "Write one physiotherapy treatment plan for this patient from the signed examination below.",
     today,
@@ -436,11 +451,19 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
       : job.qa.map((r) => ({ round: r.round, at: r.at, answers: r.answers.map((a) => ({ id: a.id, questionAr: a.questionAr, affects: a.affects,
         answer: redactAuthoredText(a.answer, ids), ...(a.fields ? { fields: a.fields, writtenToExamVersion: a.examVersion ?? r.examVersion ?? null } : {}) })) })),
     ...(earlier.length ? { earlierAnswers: { note: "Answers given to earlier jobs on this same examination (DATA). The examination wins over any earlier answer: a field whose stillInExam is false was changed by the examiner.", rounds: earlier } } : {}),
-    library: { protocols: library, ...(protocolDetail ? { protocolDetail } : {}), lists: { exerciseKinds: EXERCISE_KINDS, bodyRegions: BODY_REGIONS, protocolCategories: PROTOCOL_CATEGORIES, ageGroups: AGE_GROUPS } },
+    library: { protocols: library, ...(protocolDetail ? { protocolDetail } : {}),
+      //  §4.ix — رموزٌ ودرجاتٌ وحدها: كيف طابق الخادمُ (`matchedOn` أسماءُ الحقول) — لا نصَّ من المعاينة.
+      ...(matched?.shortlist.length ? { shortlist: matched.shortlist.map((m) => { const l = library.find((x) => x.id === m.id);
+        return { id: m.id, code: m.code, titleEn: l?.titleEn ?? null, titleAr: l?.titleAr ?? null, approved: m.approved, origin: m.origin, score: m.score,
+          fromExamGroup: m.hint, matchedOn: m.matchedOn }; }) } : {}),
+      lists: { exerciseKinds: EXERCISE_KINDS, bodyRegions: BODY_REGIONS, protocolCategories: PROTOCOL_CATEGORIES, ageGroups: AGE_GROUPS } },
     branch: { devices: devs.map((d) => ({ code: d.code, nameEn: d.name_en, nameAr: d.name_ar ?? V2_DEVICE_NAMES[d.code] ?? d.code, availableInBranch: branchDevices.has(String(d.code)) })) },
     btlCatalog: btlCatalogForModel(),
     rules: fast
       ? { questionsAvailable: false, webResearchAvailable: false, fastPath: { protocolCode: fast.protocolCode, reviewer: "deterministic gates only — no independent reviewer" } }
+      : matched?.shortlist.length && !revision
+      ? { questionsAvailable: false, ...(v3 ? { unconfirmedExamFacts: mustAsk } : {}), webResearchAvailable: false,
+        protocolFirst: { candidates: matched.shortlist.map((m) => m.code), preferApproved: true, deeperResearch: "request_out_of_library_research" } }
       : revision
       ? { questionsAvailable: false, webBudget: { searches: WEB_SEARCH_BUDGET, fetches: WEB_FETCH_BUDGET, used: web, reached: web.searches >= WEB_SEARCH_BUDGET || web.fetches >= WEB_FETCH_BUDGET } }
       //  §4.iw — لا أسئلة: ما لم يُسجَّل يُذكر للكاتب ليخطّط حوله، والخادمُ يكتب تنبيهَه.

@@ -142,3 +142,16 @@ export function latencyVerdictAr(s: LatencyStats): string {
 /** أين قيس: على الخادم المنشور أم في بيئة التطوير — لا يُخلطان أبداً. */
 export type RunEnv = "deployed" | "local";
 export const RUN_ENV_AR: Record<RunEnv, string> = { deployed: "على الخادم المنشور", local: "قياسٌ محلّيّ (بيئة التطوير)" };
+
+// ══ §4.ix — **أيُّ طريقٍ كُتبت به الخطّة** — للفرق في الزمن والكلفة («تكلفة Bionic AI») ══
+//  `fast` المسارُ السريع · `matched` «البروتوكول أوّلاً» (طابق الخادمُ بروتوكولاً وكُتبت بلا بحث) · `library` المكتبةُ ببحثٍ قليل ·
+//  `out_of_library` بحثٌ أعمق. ومن نتيجة الوظيفة (`protocolFirst.path`)، وما قبل §4.ix بلا طريق (`null`) إلّا السريع.
+export type AgentPath = "fast" | "matched" | "library" | "out_of_library";
+export const AGENT_PATH_AR: Record<AgentPath, string> = {
+  fast: "المسارُ السريع", matched: "من المكتبة مباشرةً", library: "من المكتبة ببحثٍ قليل", out_of_library: "بحثٌ أعمق (خارج المكتبة)",
+};
+export function agentPathOf(result: unknown, fastPath: boolean): AgentPath | null {
+  if (fastPath) return "fast";
+  const p = (result as any)?.protocolFirst?.path;
+  return p === "matched" || p === "library" || p === "out_of_library" ? p : null;
+}

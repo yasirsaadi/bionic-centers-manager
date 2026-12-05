@@ -5,6 +5,7 @@
 // **قراءةٌ وحدها**: لا خطّةَ ولا نسخةَ ولا اعتمادَ ولا تنبيهَ ولا سطرَ تدقيق — وللمسؤول وحده كصفحة «تكلفة Bionic AI». وما لم يُحفظ لا يُخترع:
 //   تجربةٌ بلا اقتراحٍ محفوظ ⟵ ٤٠٩ `eval_no_proposal` بنصّه، ولا تُعاد كتابتُها من الملخّص.
 import { deviceLineName, snapLineKey } from "@shared/physio_device_variant"; // §4.is
+import { agentPathOf, type AgentPath } from "@shared/physio_fast_path";
 import { sql } from "drizzle-orm";
 import { summarizeTiming, type TimingSummary } from "@shared/physio_agent_timing";
 import { db } from "../db";
@@ -42,6 +43,7 @@ export interface EvalTiming {
 export interface EvalMeta {
   jobId: number; fastPath: boolean; outcome: string; status: string; createdAt: string; finishedAt: string | null; costUsd: number | null;
   examChangedSince: boolean; markAr: string;
+  /** §4.ix — الطريقُ: «من المكتبة مباشرةً» أم «بحثٌ أعمق» (`agentPathOf`) — وما قبل §4.ix `null`. */ path: AgentPath | null;
   /** §4.ia — مقترحُ التجربة لا يُنفَّذ أبداً؛ وما يمنعه لو كان خطّةً من الجدول الفعليّ نفسِه. */ executable: false; scheduleIssues: ScheduleIssue[];
   timing: EvalTiming;
   /** كلُّ جولةٍ للنموذج: مَن وبماذا انتهت — من `result.trace` المحفوظ. */
@@ -162,7 +164,7 @@ export async function evalPlanView(jobId: number, ex: any = db): Promise<PlanVie
   const examNow = exam ? (await import("./context")).fingerprintOf(exam) : null;
   const costUsd = num(rows(await ex.execute(sql`SELECT cost_usd FROM physio_agent_jobs WHERE id = ${job.id}`))[0]?.cost_usd);
   const evalMeta: EvalMeta = {
-    jobId: job.id, fastPath: job.fastPath, outcome: String(job.result?.eval?.outcome ?? job.status), status: job.status,
+    jobId: job.id, fastPath: job.fastPath, path: agentPathOf(job.result, job.fastPath), outcome: String(job.result?.eval?.outcome ?? job.status), status: job.status,
     createdAt: new Date(job.createdAt).toISOString(), finishedAt: job.finishedAt ? new Date(job.finishedAt).toISOString() : null, costUsd,
     examChangedSince: Boolean(examNow && job.examFingerprint && examNow !== job.examFingerprint), markAr: EVAL_MARK,
     executable: false, scheduleIssues: sch.issues,

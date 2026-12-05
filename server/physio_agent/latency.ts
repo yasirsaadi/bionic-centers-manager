@@ -6,10 +6,13 @@ import { db } from "../db";
 import { summarizeTiming } from "@shared/physio_agent_timing";
 import { FAST_PATH_TARGET_MS, RUN_ENV_AR, latencyStats, latencyVerdictAr, type LatencyStats, type RunEnv } from "@shared/physio_fast_path";
 
+/** §4.ix — المسارُ في القياس: السريع، و«من المكتبة مباشرةً» (البروتوكول أوّلاً)، والكاملُ (المكتبةُ ببحثٍ أو خارجها، وما قبل §4.ix). */
+export type LatencyMode = "fast" | "matched" | "full";
+
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 
 export interface LatencyGroup {
-  env: RunEnv; envAr: string; mode: "fast" | "full"; simulated: boolean;
+  env: RunEnv; envAr: string; mode: LatencyMode; simulated: boolean;
   /** إصدارُ النموذج بترتيب أوّل ظهوره («الإصدار 1» …) — لا يُعرض اسمُ النموذج في الواجهة (`AI_BRAND`)، ولا يُخلط إصداران في وسيطٍ واحد. */
   modelLabel: string;
   /** من الطلب حتى النهاية — ما ينتظره الطبيب. */ total: LatencyStats;
@@ -27,7 +30,7 @@ const WINDOW = 2000;
 export async function latencyReport(ex: any = db): Promise<LatencyReport> {
   const r = rows(await ex.execute(sql`
     SELECT j.id, j.fast_path, j.status, j.error_code, j.created_at, j.started_at, j.finished_at,
-           j.result->>'runEnv' AS env, j.result->>'simulated' AS simulated, j.result->'eval'->>'outcome' AS outcome, j.result->>'model' AS model, j.timing,
+           j.result->>'runEnv' AS env, j.result->>'simulated' AS simulated, j.result->'eval'->>'outcome' AS outcome, j.result->>'model' AS model, j.result->'protocolFirst'->>'path' AS path, j.timing,
            p.name AS patient_name
       FROM physio_agent_jobs j LEFT JOIN patients p ON p.id = j.patient_id
      WHERE j.kind = 'eval' AND j.finished_at IS NOT NULL ORDER BY j.id DESC LIMIT ${WINDOW}`));
@@ -38,12 +41,12 @@ export async function latencyReport(ex: any = db): Promise<LatencyReport> {
   const hasUnrecorded = labeled.some((x) => !x.model);
   const modelLabel = (m: string) => (models.length + (hasUnrecorded ? 1 : 0) <= 1 ? "" : m ? `الإصدار ${models.indexOf(m) + 1}` : "إصدارٌ غير مسجَّل");
   type Parts = { writerModel: number[]; writerFirstToken: number[]; reviewModel: number[]; gates: number[]; server: number[] };
-  const map = new Map<string, { env: RunEnv; mode: "fast" | "full"; simulated: boolean; modelLabel: string; recent: LatencyGroup["recent"]; total: number[]; processing: number[]; parts: Parts; outcomes: Record<string, number>; exits: Record<string, number> }>();
+  const map = new Map<string, { env: RunEnv; mode: LatencyMode; simulated: boolean; modelLabel: string; recent: LatencyGroup["recent"]; total: number[]; processing: number[]; parts: Parts; outcomes: Record<string, number>; exits: Record<string, number> }>();
   let unlabeled = 0;
   for (const x of r) {
     const env = x.env === "deployed" || x.env === "local" ? (x.env as RunEnv) : null;
     if (!env) { unlabeled++; continue; }
-    const mode = x.fast_path === true ? "fast" : "full";
+    const mode: LatencyMode = x.fast_path === true ? "fast" : x.path === "matched" ? "matched" : "full";
     const simulated = x.simulated === "true";
     const model = String(x.model ?? "");
     const key = `${env}|${mode}|${simulated}|${model}`;
@@ -68,7 +71,7 @@ export async function latencyReport(ex: any = db): Promise<LatencyReport> {
       g.parts.gates.push(t.steps.gates.ms); g.parts.server.push(t.serverMs);
     }
   }
-  const order = (g: { env: RunEnv; mode: string; simulated: boolean }) => (g.env === "deployed" ? 0 : 2) + (g.simulated ? 4 : 0) + (g.mode === "fast" ? 0 : 1);
+  const order = (g: { env: RunEnv; mode: string; simulated: boolean }) => (g.env === "deployed" ? 0 : 2) + (g.simulated ? 4 : 0) + (g.mode === "fast" ? 0 : g.mode === "matched" ? 0.5 : 1);
   const groups = Array.from(map.values()).sort((a, b) => order(a) - order(b)).map((g) => ({
     env: g.env, envAr: RUN_ENV_AR[g.env], mode: g.mode, simulated: g.simulated, modelLabel: g.modelLabel,
     total: latencyStats(g.total), processing: latencyStats(g.processing), outcomes: g.outcomes, exits: g.exits,

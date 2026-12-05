@@ -4,6 +4,7 @@
 
 import { durationText } from "@/lib/duration_minutes";
 import { TIMING_ROLES, TIMING_ROLE_AR, TIMING_STEPS, TIMING_STEP_AR, type TimingSummary } from "@shared/physio_agent_timing";
+import { AGENT_PATH_AR, type AgentPath } from "@shared/physio_fast_path";
 
 export const EVAL_MARK = "تجربة — لا تُنفّذ";
 export const evalPlanViewUrl = (jobId: number) => `/api/physio/opus-jobs/${jobId}/eval-plan-view`;
@@ -11,7 +12,7 @@ export const evalPrintHref = (jobId: number) => `/physio-plan/print?eval=${jobId
 
 export interface EvalMeta {
   jobId: number; fastPath: boolean; outcome: string; status: string; createdAt: string; finishedAt: string | null; costUsd: number | null;
-  examChangedSince: boolean; markAr: string; executable?: false; scheduleIssues?: { code: string; kind: string; target: string; reasonAr: string }[];
+  examChangedSince: boolean; markAr: string; path?: AgentPath | null; executable?: false; scheduleIssues?: { code: string; kind: string; target: string; reasonAr: string }[];
   timing: { totalMs: number | null; queueMs: number | null; processingMs: number | null; segments: { stage: string; stageAr: string; ms: number }[]; breakdown?: TimingSummary | null; noteAr: string };
   turns: { role: string; roleAr: string; turn: number; toolsAr: string[]; stop: string | null }[]; turnsNoteAr: string;
   dose: {
@@ -41,7 +42,7 @@ export function EvalDetails({ meta: m }: { meta: EvalMeta }) {
     <div className="rounded-md border-2 border-red-300 bg-white p-2.5 space-y-3 min-w-0 text-xs" data-testid="eval-details">
       <div className="rounded bg-red-700 text-white text-center font-bold py-1 text-sm" data-testid="eval-mark">{m.markAr}</div>
       <p className="m-0 text-slate-700">
-        مقترحُ التجربة رقم <b dir="ltr">{m.jobId}</b>{m.fastPath ? " — المسارُ السريع" : " — المسارُ الكامل"} كما حُفظ لحظةَ انتهائها. للقراءة وحدها:
+        مقترحُ التجربة رقم <b dir="ltr">{m.jobId}</b>{m.fastPath ? " — المسارُ السريع" : m.path ? ` — ${AGENT_PATH_AR[m.path]}` : " — المسارُ الكامل"} كما حُفظ لحظةَ انتهائها. للقراءة وحدها:
         لا ينشئ خطّةً ولا نسخةً ولا اعتماداً ولا تنبيهاً.
       </p>
       <div className="rounded border border-red-300 bg-red-50 text-red-900 p-2 space-y-0.5" data-testid="eval-not-executable">

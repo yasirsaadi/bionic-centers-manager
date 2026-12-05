@@ -21,6 +21,7 @@ import {
 import { JOB_ERROR_TEXTS, PROVIDER_BLOCK_HUMAN_EXEMPT, PROVIDER_BLOCKED_TRIGGERS, isActiveJobStatus } from "@shared/physio_agent";
 import type { AgentRole } from "./model";
 import { summarizeTiming } from "@shared/physio_agent_timing";
+import { agentPathOf } from "@shared/physio_fast_path";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 const ROLES: readonly AgentRole[] = ["writer", "reviewer", "auditor"];
@@ -345,7 +346,9 @@ export async function costReport(month?: string, ex: any = db) {
       patientCode: r.patient_code ?? null, examId: r.exam_id == null ? null : Number(r.exam_id), draftId: r.draft_id == null ? null : Number(r.draft_id),
       baseJobId: r.base_job_id == null ? null : Number(r.base_job_id),
       //  §4.hz — المسارُ السريع وزمنُ الوظيفة من طلبها إلى نهايتها (ما ينتظره الطبيب).
-      fastPath: r.fast_path === true, durationMs: r.finished_at ? new Date(r.finished_at).getTime() - new Date(r.created_at).getTime() : null,
+      fastPath: r.fast_path === true,
+      //  §4.ix — الطريقُ: «من المكتبة مباشرةً» أم «بحثٌ أعمق» — ليُرى الفرقُ في الزمن والكلفة.
+      path: agentPathOf(r.result, r.fast_path === true), durationMs: r.finished_at ? new Date(r.finished_at).getTime() - new Date(r.created_at).getTime() : null,
       //  أجزاءُ الزمن — «المدّة» الظاهرة المعالجةُ، والطابورُ وانتظارُ الأجوبة بخطٍّ أصغر (`durationMs` باقٍ: من الطلب إلى النهاية).
       ...(({ queueMs, waitingMs, processingMs }) => ({ queueMs, waitingMs, processingMs }))(jobDurationParts({ createdAt: r.created_at, startedAt: r.started_at,
         finishedAt: r.finished_at, asks: asksOf.get(Number(r.id)) ?? [], qa: Array.isArray(r.qa) ? r.qa : [], timing: r.timing })),

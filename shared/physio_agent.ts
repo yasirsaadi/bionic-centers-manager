@@ -95,16 +95,19 @@ export const OUT_OF_LIBRARY_WEB_BUDGET = { searches: WEB_SEARCH_BUDGET, fetches:
 /** ما يُقرأ من الصفحة الواحدة في وضع المكتبة (وخارجَه ١٢ ألفاً كما كان). */
 export const LIBRARY_FETCH_MAX_CONTENT_TOKENS = 6_000;
 /** §4.hz — «fast»: المسارُ السريع (تجربةٌ وحدها) — كاتبٌ واحد بلا بحثٍ ولا أسئلة على بروتوكولٍ واحد، والبوّاباتُ المراجع. */
-export type WebMode = "library" | "out_of_library" | "fast";
+/** §4.ix — «matched»: «البروتوكول أوّلاً» — طابق الخادمُ بروتوكولاً من المكتبة، فالكاتبُ والمراجعُ بلا بحثٍ ولا فتح. */
+export type WebMode = "library" | "out_of_library" | "fast" | "matched";
+/** الأوضاعُ التي لا بحثَ فيها للكاتب والمراجع (أدواتُهما بلا `web_search` ولا `web_fetch`). */
+export const isNoWebMode = (mode: WebMode): boolean => mode === "fast" || mode === "matched";
 export function webBudgetFor(role: "writer" | "reviewer" | "auditor", mode: WebMode): { searches: number; fetches: number } {
-  if (mode === "fast" && role !== "auditor") return { searches: 0, fetches: 0 };
+  if (isNoWebMode(mode) && role !== "auditor") return { searches: 0, fetches: 0 };
   if (role === "auditor" || mode === "out_of_library") return { ...OUT_OF_LIBRARY_WEB_BUDGET };
   return { ...LIBRARY_WEB_BUDGET[role] };
 }
 /** الحدُّ الصلب الذي يُنهي الوظيفة (`research_budget`) — بعد ملاحظة «اكتفِ» عند الميزانية: خارجَ المكتبة مرّةٌ ونصف كما كان، وفي المكتبة ضعفُها واثنان
  *  (`max_uses` للطلب الواحد، فجولةٌ واحدة قد تتجاوز الميزانيةَ قليلاً قبل أن يقرأ الملاحظة — وإنهاءُ الوظيفة يضيّع ما دُفع). */
 export function webHardCapFor(budget: number, mode: WebMode): number {
-  if (mode === "fast") return 0;
+  if (isNoWebMode(mode)) return 0;
   return mode === "out_of_library" ? budget * 1.5 : budget * 2 + 2;
 }
 
