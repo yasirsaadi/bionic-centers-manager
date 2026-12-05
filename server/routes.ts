@@ -4717,7 +4717,9 @@ export async function registerRoutes(
     //  إحالةٌ لا علاج — القاعدةُ قاعدةُ الخطّة (`assertNoEmergencyRedFlagTx`) بيوم الزيارة، في المعاملة نفسِها قبل الكتابة.
     //  والاستشارةُ وزيارةُ التدريب وزيارةُ الجهاز وسجلُّ الشراء خارجها — فطلبُ المعاينة الجديدة التي ترفع العلامة يبقى ممكناً.
     let visit: Awaited<ReturnType<typeof storage.createVisit>>;
-    const physioSession = !isTraining && (input as any).deviceEpisodeId == null && isPhysioSessionVisit(input as any);
+    //  والفحصُ من النوع المحفوظ وحده (مراجعةُ التحقّق): لا «تدريب» ولا جهازٌ ولا تفاصيلُ يرسلها الطلبُ تُعفي نوعَ علاجٍ طبيعيّ — الواجهةُ لا ترسل
+    //  نوعاً مع التدريب أو الجهاز، و«خدمة جديدة» لا تمرّ من هنا (تكتبها `new_service` وحدها).
+    const physioSession = isSameDaySessionType((input as any).treatmentType);
     const sameDayGuard = !isTraining && (input as any).deviceEpisodeId == null && isSameDaySessionType((input as any).treatmentType);
     if (sameDayGuard || physioSession) {
       const day = (input as any).customDate || baghdadTodayYmd();
@@ -4725,7 +4727,7 @@ export async function registerRoutes(
       try {
         r = await db.transaction(async (tx) => {
           await lockSameDayTx(tx, input.patientId);
-          if (physioSession) await assertNoEmergencyForPhysioVisitTx(tx, input.patientId, input as any, day);
+          if (physioSession) await assertNoEmergencyForPhysioVisitTx(tx, input.patientId, { treatmentType: (input as any).treatmentType, details: null }, day);
           if (sameDayGuard && confirmSameDay !== true) {
             const existing = await findSameDaySession(tx, { patientId: input.patientId, treatmentType: (input as any).treatmentType, day });
             if (existing) return { existing, visit: null };

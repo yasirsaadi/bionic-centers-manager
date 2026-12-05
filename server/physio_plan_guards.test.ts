@@ -361,6 +361,10 @@ async function main() {
     same("V.1 **معاينةٌ موقَّعة بذيل الفرس «نعم»** ⟵ «تسجيل زيارة جلسة علاج طبيعي» (تمارين تأهيلية · روبوت بلا تأكيد اليوم) ٤٠٩ `red_flag_emergency` بنصّ الإحالة ولا زيارة",
       [e1.status, e1.json?.code, /إحالةٌ لا علاج/.test(e1.json?.message ?? ""), (e1.json?.flags ?? []).includes("cauda_equina"), e1b.status, e1b.json?.code, v1 - vE0],
       [409, "red_flag_emergency", true, true, 409, "red_flag_emergency", 0]);
+    const b1 = await addV({ treatmentType: "تمارين تأهيلية", details: "خدمة جديدة" });
+    const b2 = await addV({ treatmentType: "تمارين تأهيلية", details: "زيارة", visitReason: "training" });
+    same("V.1b **طلبٌ مصنوع لا يُعفي**: نوعُ علاجٍ طبيعيّ بتفاصيل «خدمة جديدة» أو بسبب «تدريب» ٤٠٩ ولا زيارة",
+      [b1.status, b1.json?.code, b2.status, (await visitsOf(PE)) - v1], [409, "red_flag_emergency", 409, 0]);
     const c1 = await addV({ treatmentType: "استشارة طبية", details: "استشارة" });
     const n1 = await addV({ treatmentType: null, details: "مراجعة أطراف" });
     const y1 = await addV({ treatmentType: "تمارين تأهيلية", details: "جلسة علاج طبيعي", customDate: yday });
