@@ -31,7 +31,9 @@ const WINDOW = 2000;
 export async function latencyReport(ex: any = db): Promise<LatencyReport> {
   const r = rows(await ex.execute(sql`
     SELECT j.id, j.fast_path, j.status, j.error_code, j.created_at, j.started_at, j.finished_at,
-           j.result->>'runEnv' AS env, j.result->>'simulated' AS simulated, j.result->'eval'->>'outcome' AS outcome, j.result->>'model' AS model, j.result->'protocolFirst'->>'path' AS path, j.result->>'reviewSkipped' AS review_skipped, j.timing,
+           j.result->>'runEnv' AS env, j.result->>'simulated' AS simulated, j.result->'eval'->>'outcome' AS outcome, j.result->>'model' AS model, j.result->'protocolFirst'->>'path' AS path, j.result->>'reviewSkipped' AS review_skipped,
+           (jsonb_array_length(CASE WHEN jsonb_typeof(j.result->'reviews') = 'array' THEN j.result->'reviews' ELSE '[]'::jsonb END) > 0
+             OR COALESCE(NULLIF(j.result->'usage'->'reviewer'->>'turns', '')::numeric, 0) > 0) AS reviewer_ran, j.timing,
            p.name AS patient_name
       FROM physio_agent_jobs j LEFT JOIN patients p ON p.id = j.patient_id
      WHERE j.kind = 'eval' AND j.finished_at IS NOT NULL ORDER BY j.id DESC LIMIT ${WINDOW}`));
@@ -47,7 +49,9 @@ export async function latencyReport(ex: any = db): Promise<LatencyReport> {
   for (const x of r) {
     const env = x.env === "deployed" || x.env === "local" ? (x.env as RunEnv) : null;
     if (!env) { unlabeled++; continue; }
-    const mode: LatencyMode = x.fast_path === true ? "fast" : x.path === "matched" ? (x.review_skipped === "matched" ? "matched" : "matched_reviewed") : "full";
+    //  §4.iy (المراجعة) — **الفئةُ بما جرى لا بالقبول وحده**: «مع المراجع» لمن استُدعي فيها المراجعُ فعلاً (مراجعةٌ محفوظة أو جولةٌ محسوبة)؛
+    //  ووظيفةُ «matched» انتهت قبله (بوّابةٌ مانعة · رفضُ الكاتب · لا تقديم) لم يرها مراجعٌ — فلا تُحسب نتيجتُها على فئة «مع المراجع».
+    const mode: LatencyMode = x.fast_path === true ? "fast" : x.path === "matched" ? (x.review_skipped === "matched" || x.reviewer_ran !== true ? "matched" : "matched_reviewed") : "full";
     const simulated = x.simulated === "true";
     const model = String(x.model ?? "");
     const key = `${env}|${mode}|${simulated}|${model}`;

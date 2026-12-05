@@ -502,7 +502,8 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         //  §4.iy — **«البروتوكول أوّلاً» بلا مراجعٍ ثانٍ** (قرارُ المالك ٢٠٢٦-١٢-٠٥ «استغنِ عن المراجع الثاني»): خطّةُ مكتبةٍ على بروتوكولٍ
         //  من القائمة القصيرة (التي طابقها الخادمُ بالتشخيص والمنطقة والعمر) تُقبل بالبوّابات الحتمية وحدها — وكلُّ مانعٍ فيها أوقفها أعلاه.
         //  وخطّةٌ على بروتوكولٍ اختاره الكاتبُ من خارج القائمة (لم يُطابَق عمرُه ولا منطقتُه) يراجعها المراجعُ كما كان؛ و«خارج المكتبة» كما كان.
-        if (writerMode === "matched" && plan.mode === "library" && shortlist.some((m) => m.id === plan.protocolId)) {
+        //  §4.iy (المراجعة) — **ومعاينةٌ بمرفقات تبقى للمراجع** (قاعدةُ §4.im/§4.hz): البوّاباتُ لا تقرأ تقريراً ولا صورة، فلا يكون الكاتبُ وحده قارئَها.
+        if (writerMode === "matched" && plan.mode === "library" && !ctxA.attachmentBlocks?.length && shortlist.some((m) => m.id === plan.protocolId)) {
           st.accepted = plan; st.acceptedGated = g.plan; st.reviewSkipped = "matched";
           await note("gates", "طابق بروتوكولاً من المكتبة — البوّاباتُ الحتمية تكفي، بلا مراجعٍ ثانٍ");
           return { kind: "done", outcome: { kind: "done" } };

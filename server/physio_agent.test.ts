@@ -2597,6 +2597,30 @@ async function main() {
       await q(`UPDATE physio_protocols SET status = 'draft' WHERE id = $1`, [draftId]);
       same("PF.10 **المعتمَدُ يتقدّم على المسوّدة** — البروتوكولُ نفسُه معتمَداً درجتُه أعلى (`approved` في القائمة)", [after?.approved, (after?.score ?? 0) > before, before > 0], [true, true, true]);
       same("PF.10ب **والخطّةُ على بروتوكولٍ معتمَد بلا تنبيه المسوّدة** (PF.1)", (jf1.result?.final?.gated?.alerts ?? []).some((a: string) => /المشرفُ بعد/.test(a)), false);
+      // (e٢) §4.iy (المراجعة) — **معاينةٌ بمرفق تبقى للمراجع** ولو طابقت القائمةَ القصيرة (قاعدةُ §4.im/§4.hz: البوّاباتُ لا تقرأ تقريراً ولا صورة).
+      {
+        const pfa = await patient("ابهام زنادي مع رنين");
+        const exA = await sign(pfa, { diagnosis: "إبهام زنادي مع تيبّس" }); await waitJobs(pfa, 1); await onlyThis(pfa);
+        const content = Buffer.from("fake-mri-image-bytes");
+        const sha = (await import("crypto")).createHash("sha256").update(content).digest("hex");
+        const docId = Number((await q(`INSERT INTO documents (patient_id, document_type, file_name, file_url) VALUES ($1, 'رنين مغناطيسي — لـ Bionic AI', 'mri.png', '') RETURNING id`, [pfa]))[0].id);
+        await q(`INSERT INTO document_files (document_id, content, mime_type, size_bytes) VALUES ($1, $2, 'image/png', $3)`, [docId, content, content.length]);
+        await q(`INSERT INTO physio_exam_attachments (patient_id, document_id, exam_id, kind, mime_type, size_bytes, pages, sha256, status)
+          VALUES ($1, $2, $3, 'mri', 'image/png', $4, NULL, $5, 'approved')`, [pfa, docId, exA, content.length, sha]);
+        //  المرفقُ يدخل بصمةَ المعاينة (§4.im) — فالوظيفةُ المنتظرة تُحمل على البصمة الجديدة كما لو أُضيف قبل طلبها.
+        await q(`UPDATE physio_agent_jobs SET exam_fingerprint = $1 WHERE patient_id = $2 AND status = 'queued'`, [fingerprintOf((await loadExam(db, exA))!), pfa]);
+        resetModel();
+        queues.writer.push(msg([tu("submit_plan", onDraft())]));
+        queues.reviewer.push(pass());
+        await runAgentOnce({ skipReconcile: true });
+        const jfa = (await jobsOf(pfa))[0];
+        const rv = calls.find((c) => c.role === "reviewer");
+        const rvHasImage = JSON.stringify(rv?.body.messages ?? []).includes('"type":"image"');
+        same("PF.10ج §4.iy **خطّةٌ على بروتوكولٍ من القائمة القصيرة لمعاينةٍ بمرفق ⟵ المراجعُ يراجعها ويرى المرفق** — لا `reviewSkipped`، والطريقُ «matched»",
+          [jfa.status, (jfa.result?.protocolFirst?.candidates ?? []).some((c: any) => c.code === (jf4.result?.protocolFirst?.chosenCode ?? "")), jfa.result?.protocolFirst?.path,
+            calls.filter((c) => c.role === "reviewer").length, rvHasImage, jfa.result?.reviewSkipped ?? null, (jfa.result?.reviews ?? []).length],
+          ["succeeded", true, "matched", 1, true, null, 1]);
+      }
 
       // (f) المؤرشفُ مانعٌ كما كان ولو طابق.
       {
