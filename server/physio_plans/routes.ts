@@ -29,7 +29,7 @@ import {
 } from "@shared/physio_plans";
 import * as store from "./store";
 import * as opusPlans from "../physio_agent/plans";
-import { isOpusAwaiting, opusApprovedBlocked, opusAwaitingBlocked, opusPlanStub, planAccessFor } from "@shared/physio_agent";
+import { canEditOpusPlan, CONSTRAINT_REVIEW_APPROVER_ONLY_TEXT, isOpusAwaiting, OPUS_EDIT_FORBIDDEN_TEXT, opusApprovedBlocked, opusAwaitingBlocked, opusPlanStub, planAccessFor } from "@shared/physio_agent";
 import * as versions from "../physio_agent/versions";
 import { canApproveProtocols } from "@shared/physio_protocols";
 import { VERSION_HOW_LABELS } from "@shared/physio_plan_versions";
@@ -379,7 +379,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
         homeSheet: await homeSheetFor(l.row, l.s, scope),
         parallelOpus: parallel,
         settingsGaps: null,
-        ...(await opusPlanFields(l.row, l.s)) });
+        ...(await opusPlanFields(l.row, l.s, req)) });
     } catch (e) { fail(res, e); }
   });
 
@@ -618,8 +618,24 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
     res.status(403).json({ error: "تعديلُ خطّة Bionic AI للمسؤول والمشرف العام", code: "approver_only" });
     return false;
   };
+  /** §4.iw الجزء ٣ — **التعديلُ المباشر** للمعتمِد ولأخصائيّ فرع الخطّة (`canEditOpusPlan` — فروعُه المُسنَدة بنصّها، لا ملفٌّ أُتيح لفرعه). */
+  const opusEditScope = (req: any) => accessibleBranchesFor(req);
+  const editorOnly = (req: any, res: any, s: any, row: { branchId: number }) => {
+    if (canEditOpusPlan(s, row.branchId, opusEditScope(req))) return true;
+    res.status(403).json({ error: OPUS_EDIT_FORBIDDEN_TEXT, code: "opus_edit_forbidden" });
+    return false;
+  };
+  /** §4.iw (المراجعة) — **مراجعةُ بندٍ «لم يُتحقَّق» مع قيود المعاينة للمعتمِد وحده** (§4.hx): الأخصائيُّ يعدّل الخطّة، ولا يرفع بإقراره قيداً
+   *  وضعه الجرّاحُ أو المعاينة — يحذف البندَ أو يعدّله أو يبدّله. فـ`constraintReviewTargets` غيرُ فارغة من غير المعتمِد ⟵ ٤٠٣. */
+  const constraintReviewOk = (res: any, s: any, body: any) => {
+    const listOf = (o: any) => (o && typeof o === "object" && Array.isArray(o.constraintReviewTargets) ? o.constraintReviewTargets as unknown[] : []);
+    const t = [...listOf(body), ...listOf(body?.edit)];
+    if (t.length === 0 || canApproveProtocols(s)) return true;
+    res.status(403).json({ error: CONSTRAINT_REVIEW_APPROVER_ONLY_TEXT, code: "constraint_review_approver_only" });
+    return false;
+  };
   /** ما تضيفه خطّةُ Opus إلى صفحة الخطّة: النسخةُ وعددُ النسخ ومَن يعدّل، والممنوعُ الآن، وطلبُ التعديل الجاري (بلا ملاحظته لغير المعتمِد). */
-  async function opusPlanFields(row: any, s: any) {
+  async function opusPlanFields(row: any, s: any, req: any) {
     if (row.origin !== "opus") return {};
     const approver = canApproveProtocols(s);
     const plan = (await db.execute(sql`SELECT * FROM physio_plans WHERE id = ${row.id}`) as any).rows[0];
@@ -636,7 +652,10 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       opusVersion: current?.version ?? null, versionCount: vs.versions.length, versionsVirtual: vs.virtual,
       //  ما يُرسَل مع «تنفيذ جلسة» — النسخةُ النافذة نفسُها: والتنفيذُ يكتب النسخَ المحسوبة لخطّةٍ قبل نظام النسخ ثمّ يطابقها (§4.hb D9).
       executionVersion: awaiting || row.status !== "approved" ? null : (current?.version ?? null),
-      canOpusEdit: approver && row.status === "approved", editLocked: awaiting ? null : "opus_versioned",
+      //  §4.iw الجزء ٣ — التعديلُ المباشر للمعتمِد ولأخصائيّ فرع الخطّة؛ و«اطلب من Bionic AI تعديلاً» للمعتمِد وحده كما كان.
+      canOpusEdit: row.status === "approved" && canEditOpusPlan(s, row.branchId, opusEditScope(req)), canOpusAmend: approver && row.status === "approved", editLocked: awaiting ? null : "opus_versioned",
+      //  §4.iw — تنبيهاتُ النسخة النافذة القصيرة (بدل أسئلة Bionic AI) — لكلّ مَن يرى الخطّة.
+      opusAlerts: Array.isArray(current?.snapshot?.alerts) ? current!.snapshot.alerts : [],
       opusRevision: active ? { jobId: Number(active.id), scope: active.revise_scope, status: active.status, stage: active.stage, stages: active.stages,
         ...(approver ? { note: active.revise_note } : {}) } : null,
       pendingProposal: approver && pending ? { jobId: Number(pending.id), baseVersion: pending.base_version } : null,
@@ -677,7 +696,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
     try {
       const l = await loadPlan(req, res, idOf(req.params.id));
       if (!l) return;
-      if (!approverOnly(res, l.s)) return;
+      if (!editorOnly(req, res, l.s, l.row)) return;
+      if (!constraintReviewOk(res, l.s, req.body)) return;
       const r = await versions.previewOpusEdit(l.row.id, req.body);
       if (!r.ok) return sendRefused(res, r);
       res.json(r.preview);
@@ -688,7 +708,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
     try {
       const l = await loadPlan(req, res, idOf(req.params.id));
       if (!l) return;
-      if (!approverOnly(res, l.s)) return;
+      if (!editorOnly(req, res, l.s, l.row)) return;
+      if (!constraintReviewOk(res, l.s, req.body)) return;
       const r = await versions.saveOpusEdit(l.row.id, req.body, vActor(req, l.s));
       if (!r.ok) return sendRefused(res, r);
       //  §4.hc — جزءٌ أضافته النسخةُ بلا إسناد ⟵ تفتح الشاشةُ «إسناد».

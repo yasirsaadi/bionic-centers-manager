@@ -7,9 +7,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { OpusProposalView } from "@/components/physio/OpusProposalView";
+import { DetailsToggle, PlanAlerts, PlanShortSheet, planPrintHref, usePlanView } from "@/components/physio/PlanViewPanel";
 import { OpusVersionBadge, OpusVersionHistory } from "@/components/physio/OpusVersions";
 import { OpusRevisionStrip, RequestOpusAmendDialog } from "@/components/physio/OpusAmend";
 import { OpusPlanEditor } from "@/components/physio/OpusPlanEditor";
+import { OpusQuickEdit } from "@/components/physio/OpusQuickEdit";
 import { AssignedToYouBanner, AssignPartsDialog, holdersOf, OpusAssignmentCard, SubstituteRequestDialog, useAssignmentRefresh, type AssignmentView } from "@/components/physio/OpusAssignment";
 import { PartVersionNotices } from "@/components/physio/PartVersionNotice";
 import { AI_BRAND } from "@shared/ai_brand";
@@ -94,7 +96,8 @@ interface Plan {
   parallelOpus?: ParallelOpusView | null;
   /** §4.hb — خطّةُ Opus بعد الاعتماد: النسخةُ النافذة، ومَن يعدّلها، والطلبُ الجاري، والممنوعُ الآن. */
   opusVersion?: number | null; versionCount?: number; versionsVirtual?: boolean; executionVersion?: number | null;
-  canOpusEdit?: boolean; editLocked?: "opus_versioned" | null;
+  canOpusEdit?: boolean; canOpusAmend?: boolean; editLocked?: "opus_versioned" | null;
+  /** §4.iw — تنبيهاتُ النسخة النافذة القصيرة (بدل أسئلة Bionic AI). */ opusAlerts?: string[];
   opusRevision?: { jobId: number; scope: "return" | "amend" | null; status: string; stage: string | null; note?: string | null } | null;
   pendingProposal?: { jobId: number; baseVersion: number } | null;
   forbiddenNow?: { deviceCode: string; nameAr: string; reasonAr: string }[];
@@ -207,10 +210,16 @@ export default function PhysioPlanPage() {
   const [typeOpen, setTypeOpen] = useState(false);
   const [execOpen, setExecOpen] = useState(false);
   //  §4.hb — خطّةُ Opus المعتمَدة: «تعديل الخطّة» (نسخةٌ جديدة) و«اطلب من Opus تعديلاً».
-  const [opusEditing, setOpusEditing] = useState(false);
+  //  §4.iw الجزء ٣ — «تعديل سريع» افتراضاً، و«التعديل الكامل» للمراحل والنصوص.
+  const [opusEditing, setOpusEditing] = useState<false | "quick" | "full">(false);
   const [amendOpen, setAmendOpen] = useState(false);
   //  «طباعة التقدّم» (§4.cp): تُخفى أقسامُ الخطّة في الطباعة ويظهر رأسُها وقسمُ التقدّم وحده، ثمّ تعود.
   const [printMode, setPrintMode] = useState<"plan" | "progress">("plan");
+  //  §4.iw الجزء ٢ — **خطّةُ Bionic AI المعتمَدة مختصرةً أوّلاً** (قرارُ المالك ٢٠٢٦-١٢-٠٥): جهازاً جهازاً ثمّ التمارين ثمّ التنبيهات؛
+  //  والتفصيلُ كلُّه (الجرعةُ والجدولُ والمراحلُ والنصوص) خلف «التفاصيل». ومَن لا تصله ورقةُ الخطّة يرى التفصيلَ كما كان.
+  const [showDetails, setShowDetails] = useState(false);
+  const opusShortQ = usePlanView({ planId: id, enabled: Boolean(q.data && q.data.origin === "opus" && q.data.editLocked === "opus_versioned"),
+    refreshKey: q.data ? `${q.data.opusVersion ?? ""}` : null });
   useEffect(() => {
     const back = () => setPrintMode("plan");
     window.addEventListener("afterprint", back);
@@ -265,9 +274,14 @@ export default function PhysioPlanPage() {
   const canWrite = plan.canWrite && !opusLocked;
   const canDelete = plan.canDelete && (!isOpus || plan.canApprove);
   const opusCanEdit = Boolean(plan.canOpusEdit && plan.opusVersion);
+  //  «اطلب من Bionic AI تعديلاً» للمعتمِد وحده (الأخصائيُّ يعدّل مباشرةً).
+  const opusCanAmend = Boolean(plan.canOpusAmend && plan.opusVersion);
   const amendRunning = plan.opusRevision?.scope === "amend";
   //  §4.hi — يدويةٌ تقف بجانب خطّة Bionic AI نافذة: «بدء العلاج» و«اعتماد» معطّلان حتى يُسمح بها (والخادمُ يردّهما ٤٠٩).
   const parallelBlocked = Boolean(plan.parallelOpus?.blocked);
+  //  §4.iw الجزء ٢ — المختصرةُ حين تصل (والتفصيلُ خلف «التفاصيل»)، وإلّا التفصيلُ كما كان.
+  const opusShort = isOpus && opusLocked ? opusShortQ.data?.short ?? null : null;
+  const detailsHidden = Boolean(opusShort) && !showDetails;
   const homeSheetLocked = plan.homeSheet?.allowed && (plan.phases?.length ?? 0) > 0 && plan.homeSheet.canPrint === false;
 
   return (
@@ -300,6 +314,7 @@ export default function PhysioPlanPage() {
           <Home className="w-3.5 h-3.5 inline-block me-1 align-[-2px]" />{plan.homeSheet!.blockedReason}
         </p>
       )}
+      {isOpus && !opusShort && <PlanAlerts alerts={plan.opusAlerts} testId="plan-opus-alerts" />}
       <Card><CardContent className="p-4 space-y-2 print:p-0">
         <div className="flex items-center gap-2 flex-wrap">
           <ClipboardList className="w-5 h-5 text-green-700 print:hidden" />
@@ -360,8 +375,8 @@ export default function PhysioPlanPage() {
       {isOpus && (plan.forbiddenNow?.length ?? 0) > 0 && (
         <div className="rounded-md border-2 border-red-400 bg-red-50 p-2 text-sm text-red-950 flex flex-wrap items-center gap-2 print:hidden" dir="rtl" data-testid="plan-forbidden-now">
           <ShieldAlert className="w-4 h-4 shrink-0" />
-          <span className="min-w-0 flex-1">معاينةٌ أحدث تمنع جهازاً في هذه الخطّة: {plan.forbiddenNow!.map((f) => `${f.nameAr} — ${f.reasonAr}`).join("؛ ")}. على المعتمِد تعديلُ الخطّة — وحتى ذلك لا يُعلَّم في الجلسة «نُفّذ».</span>
-          {opusCanEdit && !opusEditing && <Button size="sm" variant="outline" className="border-red-300 text-red-800" onClick={() => setOpusEditing(true)} data-testid="button-forbidden-now-edit">تعديل الخطّة</Button>}
+          <span className="min-w-0 flex-1">معاينةٌ أحدث تمنع جهازاً في هذه الخطّة: {plan.forbiddenNow!.map((f) => `${f.nameAr} — ${f.reasonAr}`).join("؛ ")}. على المعتمِد أو أخصائيّ فرعها تعديلُ الخطّة — وحتى ذلك لا يُعلَّم في الجلسة «نُفّذ».</span>
+          {opusCanEdit && !opusEditing && <Button size="sm" variant="outline" className="border-red-300 text-red-800" onClick={() => setOpusEditing("quick")} data-testid="button-forbidden-now-edit">تعديل الخطّة</Button>}
         </div>
       )}
       {plan.parallelOpus && <ParallelOpusBanner view={plan.parallelOpus} status={plan.status} onPermit={() => setPermitOpen(true)} />}
@@ -391,9 +406,9 @@ export default function PhysioPlanPage() {
           )}
           {/*  §4.hb — المعتمِدُ يعدّل خطّةَ Bionic AI بسببٍ إلزاميّ، أو يطلب من Bionic AI؛ وكلُّ حفظٍ نسخةٌ مرقّمة. */}
           {opusCanEdit && (
-            <Button variant="outline" size="sm" className="gap-1" onClick={() => setOpusEditing(true)} data-testid="button-opus-edit-plan"><Pencil className="w-4 h-4" /> تعديل الخطّة</Button>
+            <Button variant="outline" size="sm" className="gap-1" onClick={() => setOpusEditing("quick")} data-testid="button-opus-edit-plan"><Pencil className="w-4 h-4" /> تعديل الخطّة</Button>
           )}
-          {opusCanEdit && (
+          {opusCanAmend && (
             <Button size="sm" className="gap-1 bg-violet-700 hover:bg-violet-800" disabled={amendRunning} onClick={() => setAmendOpen(true)} data-testid="button-opus-amend">
               <Sparkles className="w-4 h-4" /> {amendRunning ? "Bionic AI يعدّلها الآن…" : "اطلب من Bionic AI تعديلاً"}
             </Button>
@@ -440,7 +455,7 @@ export default function PhysioPlanPage() {
       )}
       {!editing && !opusEditing && isOpus && opusLocked && (
         <OpusRevisionStrip planId={plan.id} patientId={plan.patientId} approver={Boolean(plan.canApprove)} revising={Boolean(plan.opusRevision)}
-          onEdit={opusCanEdit ? () => setOpusEditing(true) : undefined} />
+          onEdit={opusCanEdit ? () => setOpusEditing("quick") : undefined} />
       )}
       {plan.printOnly && (
         <p className="text-[11px] text-muted-foreground print:hidden" dir="rtl" data-testid="plan-print-only">
@@ -469,14 +484,30 @@ export default function PhysioPlanPage() {
         </p>
       )}
 
-      {opusEditing && opusCanEdit ? (
+      {opusEditing === "quick" && opusCanEdit ? (
+        <OpusQuickEdit planId={plan.id} patientId={plan.patientId} branchId={plan.branchId} opusVersion={plan.opusVersion!}
+          onDone={() => { setOpusEditing(false); refresh(); }} onCancel={() => setOpusEditing(false)} onFull={() => setOpusEditing("full")} />
+      ) : opusEditing && opusCanEdit ? (
         <OpusPlanEditor planId={plan.id} patientId={plan.patientId} branchId={plan.branchId} opusVersion={plan.opusVersion!}
-          revisionRunning={Boolean(plan.opusRevision && plan.opusRevision.scope === "amend")} hasPendingProposal={Boolean(plan.pendingProposal)}
+          revisionRunning={Boolean(plan.opusRevision && plan.opusRevision.scope === "amend")} hasPendingProposal={Boolean(plan.pendingProposal)} canReviewConstraints={Boolean(plan.canOpusAmend)}
           sessionsDone={plan.rotation?.sessionsSoFar ?? 0} onDone={() => { setOpusEditing(false); refresh(); }} onCancel={() => setOpusEditing(false)} />
       ) : editing ? (
         <PlanEditor plan={plan} lang={lang} onDone={() => { setEditing(false); refresh(); }} onCancel={() => setEditing(false)} />
       ) : (
         <>
+          {opusShort && (
+            <Card className="print:shadow-none print:border-0"><CardContent className="p-4 print:p-0 space-y-2">
+              <PlanShortSheet short={opusShort} testId="plan-short" />
+              <div className="flex flex-wrap gap-2 items-center print:hidden">
+                <DetailsToggle open={showDetails} onToggle={() => setShowDetails((v) => !v)} testId="plan-details-toggle" />
+                <a href={planPrintHref({ planId: plan.id }, showDetails)} target="_blank" rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  data-testid="plan-short-print">
+                  <Printer className="w-3.5 h-3.5" /> {showDetails ? "طباعة الخطّة كاملةً" : "طباعة الخطّة المختصرة"}
+                </a>
+              </div>
+            </CardContent></Card>
+          )}
           {/*  §4.hc — **الإسناد** بأجزائه أوّلَ الخطّة: مَن ينفّذ ماذا، والبدلاء. */}
           {isOpus && plan.assignment && (
             <OpusAssignmentCard planId={plan.id} assignment={plan.assignment} viewerId={viewerId} closed={isPlanClosed(plan.status)}
@@ -487,9 +518,9 @@ export default function PhysioPlanPage() {
           {!plan.printOnly && <div className={printMode === "progress" ? "" : "print:hidden"}>
             <PlanProgress planId={plan.id} planStatus={plan.status} lang={lang} patientId={plan.patientId}
               modifyByApprover={opusLocked ? (opusCanEdit ? "me" : "other") : null}
-              onModify={() => (opusLocked ? (opusCanEdit ? setOpusEditing(true) : undefined) : setEditing(true))} />
+              onModify={() => (opusLocked ? (opusCanEdit ? setOpusEditing("quick") : undefined) : setEditing(true))} />
           </div>}
-          <div className={`space-y-3 ${printMode === "progress" ? "print:hidden" : ""}`}>
+          <div className={`space-y-3 ${printMode === "progress" ? "print:hidden" : ""} ${detailsHidden ? "hidden" : ""}`} data-testid="plan-details">
           <Section title={t.dose}>
             <div className="text-sm flex flex-wrap gap-4 items-center" data-testid="plan-dose">
               {plan.totalSessions ? <span><b>{plan.totalSessions}</b> {t.total}</span> : null}
@@ -600,7 +631,7 @@ export default function PhysioPlanPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {opusCanEdit && <RequestOpusAmendDialog planId={plan.id} patientId={plan.patientId} baseVersion={plan.opusVersion!} open={amendOpen} onClose={() => setAmendOpen(false)}
+      {opusCanAmend && <RequestOpusAmendDialog planId={plan.id} patientId={plan.patientId} baseVersion={plan.opusVersion!} open={amendOpen} onClose={() => setAmendOpen(false)}
         hasPendingProposal={Boolean(plan.pendingProposal)} />}
       {plan.assignment && plan.assignment.canAssign && (
         <AssignPartsDialog planId={plan.id} branchName={plan.branchName} assignment={plan.assignment} open={partsOpen} onClose={() => setPartsOpen(false)} />

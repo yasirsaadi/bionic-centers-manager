@@ -5,7 +5,7 @@ import { defaultOffTurn, offTurnAtFinish, sessionAdjuncts } from "@shared/physio
 import { readFileSync } from "fs";
 import { addableDeviceLines, planLineName } from "@shared/physio_device_variant";
 import { individualSchedule } from "@shared/physio_agent_gates";
-import { buildExecSheet, DEVICE_INTERNAL_PROGRAM_AR, intensityOf, splitDose, therapistBrief } from "@shared/physio_plan_view";
+import { buildExecSheet, DEVICE_INTERNAL_PROGRAM_AR, intensityOf, minutesCountAr, sessionsCountAr, shortPlan, splitDose, therapistBrief } from "@shared/physio_plan_view";
 
 let failures = 0;
 function same(name: string, got: unknown, want: unknown) {
@@ -243,6 +243,58 @@ same("ي.٣ النصُّ المختصر «كلّ جلسة عدا أيام الم
   same("ش.١٢ **أهدافُ صفوف الأجهزة بالسطر، ولا مفتاحَ ولا معرّفَ برمز الجهاز وحده في صفحات Bionic AI الخمس**",
     [exec.devices.map((d) => d.target), files.filter((f) => /key=\{d\.deviceCode\}|key: `dev-\$\{d\.deviceCode\}`|-\$\{d\.deviceCode\}`\}/.test(src(f)))],
     [["device:electro#a", "device:electro#b", "device:tecar"], []]);
+}
+
+{
+  //  §4.iw الجزء ٢ — **الخطّةُ المختصرة** (قرارُ المالك ٢٠٢٦-١٢-٠٥): جهازاً جهازاً «الاسم — N جلسات — M دقائق كلّ جلسة» والعددُ من الجدول الفعليّ
+  //  (`applied` بعد حجب يوم الموجات، ونطاقُ الزيارات، والتناوب، والدوريُّ وما بعد الزيارات المسموح)، ثمّ التمارين بصورتها وجرعتها وسطرٍ شارح.
+  const snap: any = { totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, phases: [], texts: {},
+    devices: [d("tecar", "core", 15, { nameAr: "التيكار" }), d("laser", "core", 10, { nameAr: "الليزر", visitsFrom: 1, visitsTo: 7 }),
+      d("hot_pack", "adjunct", 10, { nameAr: "الكمّادة", reasonAr: "سببٌ خاصّ بهذا المريض", reassessAr: "بعد ست جلسات" }),
+      d("megnatik", "adjunct", 20, { nameAr: "المغناطيس", reasonAr: "سببٌ خاصّ بهذا المريض", reassessAr: "بعد ست جلسات" }),
+      d("shockwaves", "core", 10, { nameAr: "الموجات الصادمة", everyDays: 7, times: 5, protocolEveryDays: 7, protocolTimes: 5, afterBlock: true })]
+      .map((x) => ({ ...x, parameters: null, protocolParams: {}, btl: null })) };
+  const exec = buildExecSheet({ snapshot: snap, cards: new Map(), diagnosisLine: null, findings: [], imageUrl: () => null });
+  exec.exercises.push(
+    { target: "exercise:1:7", targets: ["exercise:1:7", "exercise:2:7"], group: "center", phase: 1, phases: [1, 2], nameAr: "جسر الورك", image: { key: "k", url: "/x.png", credit: null },
+      imageMissing: false, dose: "3 مجموعات × 10 تكرار", when: "المراحل 1، 2 · الجلسات 1–12 · في كلّ زيارة", adapted: false, steps: [], stopIf: null, needs: [] },
+    { target: "exercise:2:9", targets: ["exercise:2:9"], group: "center", phase: 2, phases: [2], nameAr: "القرفصاء", image: null,
+      imageMissing: true, dose: "2 مجموعات × 8 تكرار", when: "المرحلة 2 · الجلسات 7–12 · في كلّ زيارة", adapted: false, steps: [], stopIf: null, needs: [] },
+    { target: "exercise:2:7", targets: ["exercise:2:7"], group: "home", phase: null, phases: [], nameAr: "جسر الورك", image: null,
+      imageMissing: true, dose: "10 تكرار", when: "في البيت — مرّتين يومياً", adapted: false, steps: [], stopIf: null, needs: [] });
+  const view: any = { dose: { totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60 }, forbidden: ["الليزر فوق الغدة الدرقية"], constraints: [], cautions: [],
+    stopRules: ["توقّف إذا زاد الألم فوق 5 من 10"],
+    phases: [{ position: 1, items: [{ kind: "exercise", target: "exercise:1:7", steps: ["استلقِ على ظهرك واثنِ الركبتين ثمّ ارفع الحوض ببطء", "ثانية"] }] }] };
+  const sp = shortPlan(view, exec, ["تأكّد من السكر قبل الجلسة الأولى", "تأكّد من السكر قبل الجلسة الأولى"]);
+  const sch = exec.schedule;
+  const appliedN = (k: string) => sch.applied.find((x) => x.deviceCode === k)!.sessions.length;
+  same("خ.١ **سطرُ كلّ جهاز من الجدول الفعليّ**: التيكارُ يُحجب يومَ الموجات، والليزرُ بنطاقه 1–7، والمساعدان بالتناوب، والموجاتُ ٥ (٤ في الخطّة + ١ بعدها)",
+    [sp.devices.map((x) => [x.nameAr, x.sessions, x.minutes]), sp.devices.find((x) => x.nameAr === "التيكار")!.sessions === appliedN("tecar"),
+      sp.devices.find((x) => x.nameAr === "الكمّادة")!.sessions === appliedN("hot_pack")],
+    [[["التيكار", appliedN("tecar"), 15], ["الليزر", 7, 10], ["الكمّادة", appliedN("hot_pack"), 10], ["المغناطيس", appliedN("megnatik"), 20], ["الموجات الصادمة", 5, 10]], true, true]);
+  same("خ.٢ **النصُّ كما طلبه المالك**: «الليزر — 7 جلسات — 10 دقائق كلّ جلسة»، ومتى حين لا يُعطى كلَّ جلسة، والأرقامُ إنكليزية",
+    [sp.devices.find((x) => x.nameAr === "الليزر")!.line, sp.devices.find((x) => x.nameAr === "الليزر")!.when?.replace(/[⁦⁩]/g, ""),
+      sp.devices.find((x) => x.nameAr === "الموجات الصادمة")!.when, sp.devices.find((x) => x.nameAr === "الكمّادة")!.when,
+      sp.devices.some((x) => /[٠-٩]/.test(x.line))],
+    ["الليزر — 7 جلسات — 10 دقائق كلّ جلسة", "الجلسات 1–7", "مرّة كلّ 7 أيّام (منها 1 بعد آخر جلسة)", "بالتناوب مع المغناطيس — أحدهما في الجلسة", false]);
+  same("خ.٣ **التمارين**: الصورةُ والجرعة، والنطاقُ حين لا يكون الخطّةَ كلَّها، والسطرُ الشارح أوّلُ خطوة البطاقة، والبيتُ بتكراره",
+    [sp.exercises.map((x) => [x.place, x.nameAr, x.image?.url ?? null, x.dose, x.when, x.line])],
+    [[["center", "جسر الورك", "/x.png", "3 مجموعات × 10 تكرار", null, "استلقِ على ظهرك واثنِ الركبتين ثمّ ارفع الحوض ببطء"],
+      ["center", "القرفصاء", null, "2 مجموعات × 8 تكرار", "الجلسات \u20667–12\u2069", null],
+      ["home", "جسر الورك", null, "10 تكرار", "مرّتين يومياً", null]]]);
+  same("خ.٤ **التنبيهاتُ قصيرة بلا تكرار**: تنبيهاتُ الخطّة ثمّ الممنوعُ ثمّ «أوقف إذا»، والرأسُ بعدد الجلسات",
+    [sp.alerts, sp.header], [["تأكّد من السكر قبل الجلسة الأولى", "ممنوع: الليزر فوق الغدة الدرقية", "أوقف إذا: زاد الألم فوق 5 من 10"], "12 جلسة · 3 في الأسبوع · 60 دقيقة للجلسة"]);
+  same("خ.٥ **تمييزُ العدد**", [sessionsCountAr(1), sessionsCountAr(2), sessionsCountAr(7), sessionsCountAr(12), minutesCountAr(10), minutesCountAr(15), minutesCountAr(2)],
+    ["جلسة واحدة", "جلستان", "7 جلسات", "12 جلسة", "10 دقائق", "15 دقيقة", "دقيقتان"]);
+  const noTotal = buildExecSheet({ snapshot: { ...snap, totalSessions: null }, cards: new Map(), diagnosisLine: null, findings: [], imageUrl: () => null });
+  same("خ.٦ **بلا عددٍ للخطّة لا عددَ يُخترع**", shortPlan({ ...view, dose: { totalSessions: null } }, noTotal, []).devices.map((x) => [x.sessions, x.line]),
+    [[null, "التيكار — 15 دقيقة كلّ جلسة"], [null, "الليزر — 10 دقائق كلّ جلسة"], [null, "الكمّادة — 10 دقائق كلّ جلسة"], [null, "المغناطيس — 20 دقيقة كلّ جلسة"], [null, "الموجات الصادمة — 10 دقائق كلّ جلسة"]]);
+  const src = (f: string) => readFileSync(new URL(`../client/src/${f}`, import.meta.url), "utf8");
+  same("خ.٧ **المختصرةُ افتراضاً والتفصيلُ خلف «التفاصيل»** في الاقتراح والخطّة المعتمدة واللوح والطباعة",
+    [/PlanShortSheet/.test(src("components/physio/OpusProposalView.tsx")), /\{details && finalLog/.test(src("components/physio/OpusProposalView.tsx")),
+      /PlanShortSheet/.test(src("pages/PhysioPlan.tsx")), /detailsHidden \? "hidden"/.test(src("pages/PhysioPlan.tsx")),
+      /if \(!full && sp\)/.test(src("pages/PhysioPlanViewPrint.tsx")), /params\.get\("full"\) === "1"/.test(src("pages/PhysioPlanViewPrint.tsx"))],
+    [true, true, true, true, true, true]);
 }
 
 console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);

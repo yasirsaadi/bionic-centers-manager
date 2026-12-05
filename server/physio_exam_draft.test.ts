@@ -168,6 +168,15 @@ async function main() {
   const form = (over: Record<string, unknown> = {}) => ({ caseType: "physiotherapy", chiefComplaint: "", clinicalFindings: "", plan: "", notes: "ملاحظة الفاحص",
     diagnosis: "ألم أسفل الظهر المزمن", prescription: { treatments: [{ treatmentType: "تمارين تأهيلية", sessionCount: 12 }] }, assessment: completeExamV2(), ...over });
   const jobsOf = async (pid: number) => q(`SELECT * FROM physio_agent_jobs WHERE patient_id = $1 ORDER BY id`, [pid]);
+  //  §4.iw — **الأسئلةُ تقاعدت** (قرارُ المالك ٢٠٢٦-١٢-٠٥): مسوّدةٌ تركها العاملُ القديم «تنتظر الأجوبة» يومَ النشر تُجاب بمسارها («أكمل»)
+  //  — فهذه الحالةُ تُوضع كما تركها العاملُ القديم ليُختبر مسارُ الأجوبة لها.
+  const legacyAsk = async (pid: number, raw: { questions: any[] }) => {
+    const qs = raw.questions.map((x: any) => ({ id: x.id, textAr: x.text_ar, whyEn: x.why_en ?? "", affects: x.affects,
+      ...(x.exam_fields ? { examFields: x.exam_fields } : {}), ...(x.suggestions ? { suggestions: x.suggestions } : {}) }));
+    const j = (await q(`SELECT id FROM physio_agent_jobs WHERE patient_id = $1 AND status IN ('queued','needs_answers') ORDER BY id DESC LIMIT 1`, [pid]))[0];
+    await q(`UPDATE physio_agent_jobs SET status = 'needs_answers', stage = 'questions', questions = $2::jsonb, locked_by = NULL, locked_at = NULL, updated_at = now()
+      WHERE id = $1`, [j.id, JSON.stringify(qs)]);
+  };
   const draftRow = async (id: number) => (await q(`SELECT * FROM physio_exam_drafts WHERE id = $1`, [id]))[0];
   const examsOf = async (pid: number) => q(`SELECT id, assessment FROM medical_exams WHERE patient_id = $1 ORDER BY id`, [pid]);
   const maxOutbox = async () => Number((await q(`SELECT COALESCE(max(id),0) AS m FROM staff_notification_outbox`))[0].m);
@@ -633,11 +642,9 @@ async function main() {
     const pQ = await patient("أسئلة");
     const dQ = await openDraft(pQ, form({ diagnosis: DX, assessment: v3 }));
     await call("POST", `/api/physio/exam-drafts/${dQ.id}/opus`, S.spec, { baseVersion: 1 });
-    resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [
+    await legacyAsk(pQ, { questions: [
       { id: "g", text_ar: "ما مجموعةُ التشخيص وحالتُها؟", why_en: "group", affects: "exam_field", exam_fields: ["core.group", "module.condition"] },
-      { id: "w", text_ar: "هل يعمل واقفاً طوال اليوم؟", why_en: "load", affects: "history" }] })]));
-    await runAgentOnce({ skipReconcile: true });
+      { id: "w", text_ar: "هل يعمل واقفاً طوال اليوم؟", why_en: "load", affects: "history" }] });
     const jQ = (await jobsOf(pQ))[0];
     const viaExamRoute = await call("POST", `/api/physio/opus-jobs/${jQ.id}/answers`, S.spec, { answers: [] });
     const missing = await call("POST", `/api/physio/exam-drafts/${dQ.id}/opus/continue`, S.spec, { baseVersion: 1, answers: [{ id: "w", answer: "نعم" }] });
@@ -657,10 +664,8 @@ async function main() {
     const pQ2 = await patient("إلغاء المجموعة");
     const dQ2 = await openDraft(pQ2, form({ diagnosis: DX, assessment: v3 }));
     await call("POST", `/api/physio/exam-drafts/${dQ2.id}/opus`, S.spec, { baseVersion: 1 });
-    resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [
-      { id: "g", text_ar: "ما مجموعةُ التشخيص؟", why_en: "group", affects: "exam_field", exam_fields: ["core.group", "module.condition"] }] })]));
-    await runAgentOnce({ skipReconcile: true });
+    await legacyAsk(pQ2, { questions: [
+      { id: "g", text_ar: "ما مجموعةُ التشخيص؟", why_en: "group", affects: "exam_field", exam_fields: ["core.group", "module.condition"] }] });
     await put(dQ2.id, 1, form({ diagnosis: DX, assessment: filled }));
     await put(dQ2.id, 2, form({ diagnosis: DX, assessment: { ...filled, core: { ...filled.core, group: null }, module: {} } }));
     const gQ2 = await call("GET", `/api/physio/patients/${pQ2}/exam-draft`, S.spec);
@@ -681,9 +686,9 @@ async function main() {
       const aU = { ...v3, core: { ...v3.core, group: "foot_ankle", diabetes: "no", fasting: "no" }, module: { condition: "achilles", priorRupture: "no" } };
       const dU = await openDraft(pU, form({ diagnosis: DX, assessment: aU }));
       await call("POST", `/api/physio/exam-drafts/${dU.id}/opus`, S.spec, { baseVersion: 1 });
-      resetModel();
-      await runAgentOnce({ skipReconcile: true });
-      same("F.4 (تمهيد) **سؤالُ الخادم عن نوع الوتر بلا نداءٍ للنموذج**", [calls.length, (await jobsOf(pU))[0].questions?.map((x: any) => x.examFields)], [0, [["module.tendonType"]]]);
+      //  §4.iw — مسوّدةٌ تنتظر سؤالَ الخادم القديم عن نوع الوتر (يومَ النشر).
+      await legacyAsk(pU, { questions: [{ id: "server_fields", text_ar: "قبل أن يكتب Bionic AI الخطّة أكمل: نوعُ الاعتلال", why_en: "server", affects: "exam_field",
+        exam_fields: ["module.tendonType"] }] });
       const blank = await call("POST", `/api/physio/exam-drafts/${dU.id}/opus/continue`, S.spec, { baseVersion: 1, answers: [] });
       await put(dU.id, 1, form({ diagnosis: DX, assessment: { ...aU, unknownFields: ["module.tendonType", "core.group"] } }));
       const contU = await call("POST", `/api/physio/exam-drafts/${dU.id}/opus/continue`, S.spec, { baseVersion: 2, answers: [] });
@@ -699,8 +704,7 @@ async function main() {
     const pS = await patient("توقيع بلا مسوّدة");
     const dS = await openDraft(pS);
     await call("POST", `/api/physio/exam-drafts/${dS.id}/opus`, S.spec, { baseVersion: 1 });
-    resetModel(); queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "w", text_ar: "هل يعمل واقفاً؟", why_en: "load", affects: "history" }] })]));
-    await runAgentOnce({ skipReconcile: true });
+    await legacyAsk(pS, { questions: [{ id: "w", text_ar: "هل يعمل واقفاً؟", why_en: "load", affects: "history" }] });
     const old = await call("POST", `/api/medical/patients/${pS}/exams`, S.spec2, { ...form(), idempotencyKey: randomUUID() });
     await wait(300);
     const drS = await draftRow(dS.id);

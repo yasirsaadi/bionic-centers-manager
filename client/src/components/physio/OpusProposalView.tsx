@@ -24,7 +24,7 @@ import { CancelRevisionButton, ReturnToOpusDialog, RevisionStages, revisionOutco
 import { PlanDiffView, when } from "@/components/physio/OpusVersions";
 import { OpusConstraintPanel, constraintsBlockApproval, type ConstraintCheck } from "@/components/physio/OpusConstraintPanel";
 import { OpusSchedulePanel, scheduleBlocksApproval, type ScheduleCheck } from "@/components/physio/OpusSchedulePanel";
-import { PlanViewPanel } from "@/components/physio/PlanViewPanel";
+import { DetailsToggle, PlanAlerts, PlanShortSheet, PlanViewPanel, planPrintHref, usePlanView } from "@/components/physio/PlanViewPanel";
 import { DEVICE_INTERNAL_PROGRAM_AR } from "@shared/physio_plan_view";
 
 const SEVERITY_AR: Record<string, string> = { critical: "حرجة", major: "كبيرة", minor: "صغيرة" };
@@ -60,6 +60,9 @@ export function OpusProposalView({ planId }: { planId: number }) {
   const [acks, setAcks] = useState<Set<string>>(new Set());
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [returnOpen, setReturnOpen] = useState(false);
+  //  §4.iw الجزء ٢ — **المختصرةُ أوّلاً** (قرارُ المالك ٢٠٢٦-١٢-٠٥) والتفصيلُ كلُّه خلف «التفاصيل».
+  const [details, setDetails] = useState(false);
+  const pv = usePlanView({ planId, refreshKey: q.data?.proposalHash ?? null, enabled: Boolean(q.data?.final) });
   const refresh = (patientId?: number) => {
     qc.invalidateQueries({ queryKey: opusProposalKey(planId) });
     qc.invalidateQueries({ queryKey: [`/api/physio/plans/${planId}`] });
@@ -142,6 +145,17 @@ export function OpusProposalView({ planId }: { planId: number }) {
         كتبها Bionic AI من معاينة {p.plan.createdByName ?? "الفاحص"}{p.job?.finishedAt ? ` في ${arText(formatDateIraq(p.job.finishedAt))}` : ""}. لا يراها المعالجون ولا تُنفَّذ قبل اعتمادك.
       </p>
 
+      {/* §4.iw — ما كان Bionic AI يسأل عنه: تنبيهاتٌ قصيرة أوّلَ الاقتراح — و(الجزء ٢) الخطّةُ المختصرة كلُّها: جهازاً جهازاً ثمّ التمارين. */}
+      {pv.data?.short
+        ? <PlanShortSheet short={pv.data.short} testId="opus-proposal-short" />
+        : <PlanAlerts alerts={f?.alerts} testId="opus-proposal-alerts" />}
+      <div className="flex flex-wrap items-center gap-2">
+        <DetailsToggle open={details} onToggle={() => setDetails((v) => !v)} testId="opus-proposal-details-toggle" />
+        <a href={planPrintHref({ planId })} target="_blank" rel="noopener noreferrer"
+          className="inline-flex items-center rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+          data-testid="opus-proposal-print-short">طباعة الخطّة المختصرة</a>
+      </div>
+
       {revising && (
         <div className="rounded-md border border-violet-300 bg-violet-50 p-2 space-y-2" data-testid="opus-proposal-revising">
           <div className="text-sm font-semibold text-violet-950">يعيد Bionic AI كتابةَ الخطّة بملاحظتك — «اعتماد» معطّلٌ حتى تعود.</div>
@@ -162,7 +176,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </div>
       )}
 
-      {(f?.rationaleAr || p.alternatives.length > 0) && (
+      {details && (f?.rationaleAr || p.alternatives.length > 0) && (
         <div className={cn("rounded-md p-2 text-sm space-y-1", out ? "bg-violet-50 text-violet-950" : "bg-emerald-50 text-emerald-950")}>
           {out && <div>لا يوجد في المكتبة بروتوكولٌ يناسب هذه الحالة؛ بُنيت من الإرشادات ومن بطاقات المكتبة، وراجعها مدقّقٌ ثالث. وعند الاعتماد تُحفظ مسوّدةَ بروتوكولٍ جديد.</div>}
           {f?.rationaleAr && <div dir="auto" className="whitespace-pre-line">{f.rationaleAr}</div>}
@@ -172,7 +186,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </div>
       )}
 
-      {f && (
+      {details && f && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" data-testid="opus-proposal-dose">
           <Fact label="الجلسات" value={`${f.totalSessions ? arCount(f.totalSessions, COUNT_FORMS.session) : "—"}${f.sessionsPerWeek ? `، ${ar(f.sessionsPerWeek)} في الأسبوع` : ""}${weeks ? `، نحو ${arCount(weeks, COUNT_FORMS.week)}` : ""}`} />
           <Fact label="مدّة الجلسة" value={f.sessionMinutes ? arCount(f.sessionMinutes, COUNT_FORMS.minute) : "—"} />
@@ -181,7 +195,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </div>
       )}
 
-      {f && f.phases.length > 0 && (
+      {details && f && f.phases.length > 0 && (
         <Section title="المراحل" testId="opus-proposal-phases">
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {f.phases.map((ph) => {
@@ -216,7 +230,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </div>
       )}
 
-      {f && (
+      {details && f && (
         <Section title="الأجهزة — ما يضبطه المعالج" testId="opus-proposal-devices">
           {f.devices.length === 0 ? <p className="m-0 text-sm text-muted-foreground">لا جهازَ في هذه الخطّة — تمارينُ وحدها.</p> : (
             <div className="grid gap-2">
@@ -229,7 +243,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </Section>
       )}
 
-      {p.removed.length > 0 && (
+      {details && p.removed.length > 0 && (
         <Section title="ما حُذف من الأجهزة" testId="opus-proposal-removed">
           <ul className="m-0 p-0 list-none space-y-1">
             {p.removed.map((r, i) => (
@@ -243,7 +257,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </Section>
       )}
 
-      {f && f.phases.some((ph) => ph.exercises.length > 0) && (
+      {details && f && f.phases.some((ph) => ph.exercises.length > 0) && (
         <Section title="التمارين" testId="opus-proposal-exercises">
           <div className="space-y-2">
             {f.phases.filter((ph) => ph.exercises.length > 0).map((ph) => (
@@ -269,7 +283,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </Section>
       )}
 
-      {f && f.proposedCards.length > 0 && (
+      {details && f && f.proposedCards.length > 0 && (
         <Section title="بطاقاتُ تمارين جديدة يقترحها Bionic AI" testId="opus-proposal-cards">
           <p className="m-0 text-[11px] text-muted-foreground">تُحفظ مسوّداتٍ في مكتبة التمارين عند الاعتماد، ويعتمدها المشرف بعد ذلك.</p>
           <div className="grid gap-2 sm:grid-cols-2">
@@ -284,7 +298,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </Section>
       )}
 
-      {f && (f.precautionsAr || f.stopRulesAr || f.homeProgramAr || f.goalsAr) && (
+      {details && f && (f.precautionsAr || f.stopRulesAr || f.homeProgramAr || f.goalsAr) && (
         <Section title="الأهداف والاحتياطات وبرنامج البيت">
           <Txt label="الأهداف" value={f.goalsAr} />
           <Txt label="الاحتياطات" value={f.precautionsAr} />
@@ -292,13 +306,13 @@ export function OpusProposalView({ planId }: { planId: number }) {
           <Txt label="برنامج البيت" value={f.homeProgramAr} />
         </Section>
       )}
-      {f && f.measures.length > 0 && (
+      {details && f && f.measures.length > 0 && (
         <Section title="المقاييس">
           <ul className="m-0 ps-5 list-disc text-sm">{f.measures.map((m) => <li key={m.code}>{m.nameAr} ({ar(m.min)}–{ar(m.max)}{m.unitAr ? ` ${m.unitAr}` : ""})</li>)}</ul>
         </Section>
       )}
 
-      {(p.reviews.length > 0 || p.audits.length > 0) && (
+      {details && (p.reviews.length > 0 || p.audits.length > 0) && (
         <Section title="ما وجده المراجع والمدقّق" testId="opus-proposal-reviews">
           {p.reviews.map((r, i) => (
             <div key={`r${i}`} className="text-sm rounded border p-2 space-y-1">
@@ -324,7 +338,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </div>
       )}
 
-      <PlanViewPanel planId={planId} refreshKey={p.proposalHash ?? null} testId="opus-plan-view" />
+      {details && <PlanViewPanel planId={planId} refreshKey={p.proposalHash ?? null} testId="opus-plan-view" showAlerts={false} detailOnly />}
       {constraintCheck && (
         <OpusConstraintPanel planId={planId} check={constraintCheck} agentJobId={p.agentJobId ?? null} proposalHash={p.proposalHash ?? null}
           onChanged={() => refresh(p.plan.patientId)} />
@@ -350,7 +364,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </div>
       )}
 
-      {finalLog.length > 0 && (
+      {details && finalLog.length > 0 && (
         <Section title={`ما فعلته البوّاباتُ في الشيفرة (${ar(finalLog.length)})`} testId="opus-proposal-gatelog">
           <GateLogList entries={finalLog} devName={devName} exName={exName} />
           {earlierLog.length > 0 && (
@@ -362,7 +376,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </Section>
       )}
 
-      {p.sources.length > 0 && (
+      {details && p.sources.length > 0 && (
         <Section title="المصادر" testId="opus-proposal-sources">
           <ul className="m-0 ps-5 list-disc text-xs space-y-0.5">
             {p.sources.map((s, i) => (
@@ -377,7 +391,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </Section>
       )}
 
-      {out && p.libraryProtocol && (
+      {details && out && p.libraryProtocol && (
         <Section title="ما يُحفظ مسوّدةَ بروتوكول عند الاعتماد" testId="opus-proposal-library">
           <div className="rounded-md bg-slate-50 border p-2 space-y-1">
             <Txt label="العنوان" value={p.libraryProtocol.titleAr} />
@@ -388,7 +402,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </Section>
       )}
 
-      {rounds.length > 0 && (
+      {details && rounds.length > 0 && (
         <Section title={`جولاتُ الإعادة إلى Bionic AI (${ar(rounds.length)})`} testId="opus-proposal-rounds">
           <ul className="m-0 p-0 list-none space-y-1.5">
             {rounds.map((r, i) => { const o = revisionOutcome({ ...r, proposalStatus: null, savedVersion: null, lostByExamChange:
@@ -477,7 +491,7 @@ export function doseText(x: { sets: number | null; reps: number | null; holdSeco
 }
 
 /** هدفُ سطر البوّابة بالعربية — «device:laser» ⟵ اسمُ الجهاز. */
-function targetText(t: string, devName: (c: string) => string, exName: (id: number | null) => string): string {
+export function targetText(t: string, devName: (c: string) => string, exName: (id: number | null) => string): string {
   const [k, v, key] = t.split(":");
   if (k === "device" && v) {
     //  «device:<الجهاز>:<المفتاح>» ⟵ الجهازُ ثمّ اسمُ القيمة العربيّ من الكتالوج.

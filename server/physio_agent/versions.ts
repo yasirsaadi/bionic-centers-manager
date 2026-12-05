@@ -148,6 +148,8 @@ export async function snapshotFromGatedTx(ex: any, gated: GatedPlan, p: { patien
     basis: await basisOf(ex, p.patientId, p.exam, p.gateCode ?? null, p.branchId, gated.mode === "library" ? gated.protocolId : null),
     //  §4.ir — أهدافُ المراحل التي أسقطها Bionic AI بسببها (لا مفتاحَ بلا إسقاط — فبصمةُ ما قبلها كما هي).
     ...(gated.droppedGoals?.length ? { droppedGoals: gated.droppedGoals } : {}),
+    //  §4.iw — تنبيهاتُ الخطّة (لا مفتاحَ بلا تنبيه).
+    ...(gated.alerts?.length ? { alerts: gated.alerts } : {}),
   };
 }
 

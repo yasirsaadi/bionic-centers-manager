@@ -40,6 +40,14 @@ export default function PhysioPlanViewPrint() {
   const draftId = Number(params.get("draft") ?? 0) || null;
   const evalId = Number(params.get("eval") ?? 0) || null;
   const url = evalId ? evalPlanViewUrl(evalId) : planViewUrl({ planId, draftId });
+  //  §4.iw الجزء ٢ — **الطباعةُ مختصرةٌ افتراضاً** (قرارُ المالك ٢٠٢٦-١٢-٠٥): الأجهزةُ بعدد جلساتها ودقائقها ثمّ التمارين بصورها ثمّ التنبيهات؛
+  //  و«الخطّة كاملةً» (`&full=1`) للتفصيل كما كان.
+  const [full, setFull] = useState(() => params.get("full") === "1");
+  const toggleFull = () => {
+    const next = !full;
+    setFull(next);
+    try { const u = new URL(window.location.href); if (next) u.searchParams.set("full", "1"); else u.searchParams.delete("full"); window.history.replaceState(null, "", u.toString()); } catch { /* لا شيء */ }
+  };
   const { data, isLoading, error } = useQuery<PlanViewResponse & { evalMeta?: EvalMeta }>({
     queryKey: [url], queryFn: async () => (await apiRequest("GET", url)).json(), enabled: Boolean(planId || draftId || evalId), retry: false,
   });
@@ -66,6 +74,57 @@ export default function PhysioPlanViewPrint() {
     ) : null;
     //  **ملخّصُ المعالج — اقرأه أوّلاً** (ملاحظةُ سليم ٢٠٢٦-١٢-٠٣): الممنوعُ ومتى يتوقّف، والأجهزةُ، وتمارينُ كلّ مرحلة بجرعتها ومتى تصعب أو تسهل،
     //  ومتى ينتقل إلى المرحلة التالية — من الخطّة نفسِها (`therapistBrief`)، والورقةُ الكاملة بعده.
+    //  §4.iw الجزء ٢ — **الخطّةُ المختصرة** (الافتراض): رأسُ الجرعة وما يمنع البدء والتنبيهات، ثمّ جهازاً جهازاً، ثمّ التمارينُ بصورها.
+    const sp = data?.short;
+    if (!full && sp) {
+      if (sp.header) out.push({ key: "s-head", node: <div className="pv-s-head" data-testid="pv-short-header">{sp.header}</div> });
+      if (sp.blockers.length) out.push({ key: "s-block", node: (
+        <div className="pv-block-red" data-testid="pv-short-blockers"><b>لا يبدأ التنفيذ قبل تصحيح:</b>{sp.blockers.map((b, i) => <div key={i}>• {b}</div>)}</div>
+      ) });
+      if (sp.alerts.length) out.push({ key: "s-alerts", node: (
+        <div className="pv-brief pv-alerts" data-testid="pv-alerts"><b>⚠ تنبيهات:</b>{sp.alerts.map((a, i) => <div key={i} dir="auto">• {a}</div>)}</div>
+      ) });
+      out.push({ key: "s-dev-h", node: <div className="pv-h pv-s-h" data-testid="pv-short-devices">الأجهزة{sp.devices.length ? "" : ": لا أجهزة — تمارين فقط"}</div> });
+      sp.devices.forEach((d, i) => out.push({ key: `s-dev-${d.target}`, node: (
+        <div className="pv-s-dev" data-testid={`pv-short-device-${i}`}>
+          <b>{i + 1}. {d.line}</b>{d.when ? <div className="pv-small">{d.when}</div> : null}{flagOf(d.target)}
+        </div>
+      ) }));
+      const exRow = (x: (typeof sp.exercises)[number]) => (
+        <div className="pv-s-ex" data-testid={`pv-short-ex-${x.place}-${x.target}`}>
+          {x.image ? <img src={x.image.url} alt={x.nameAr} className="pv-s-img" /> : <span className="pv-noimg pv-s-noimg">بلا صورة</span>}
+          <div className="min-w-0">
+            <b>{x.nameAr}</b>
+            <div className="pv-dose">{x.dose}</div>
+            {x.when && <div className="pv-small">{x.when}</div>}
+            {x.line && <div className="pv-small">{x.line}</div>}
+            {x.targets.map((t) => <span key={t}>{flagOf(t)}</span>)}
+          </div>
+        </div>
+      );
+      const center = sp.exercises.filter((x) => x.place === "center"), home = sp.exercises.filter((x) => x.place === "home");
+      if (center.length) {
+        out.push({ key: "s-ex-h", node: <div className="pv-h pv-s-h" data-testid="pv-short-exercises">التمارين</div> });
+        center.forEach((x) => out.push({ key: `s-ex-${x.target}`, node: exRow(x) }));
+      }
+      if (home.length) {
+        out.push({ key: "s-home-h", node: <div className="pv-h pv-s-h" data-testid="pv-short-home">في البيت</div> });
+        home.forEach((x) => out.push({ key: `s-home-${x.target}`, node: exRow(x) }));
+      }
+      out.push({ key: "s-end", node: <div className="pv-brief-end">التفصيلُ كاملاً (المراحلُ والشدّةُ ومتى يتوقّف) في «الخطّة كاملةً»</div> });
+      out.push({ key: "sign", node: (
+        <div className="pv-sign">
+          {evalId ? <div>تجربةٌ لقياس Bionic AI — لا تُوقَّع ولا تُعطى لمريض.</div> : <>
+            <div>{draft ? "مراجعةُ الطبيب: ................................" : "المعتمِد: ................................ التوقيع: ............"}</div>
+            <div>أخصائيّ العلاج الطبيعي: ................. التوقيع: ............</div></>}
+        </div>
+      ) });
+      return out;
+    }
+    //  §4.iw — **التنبيهاتُ القصيرة أوّلاً** (بدل أسئلة Bionic AI — قرارُ المالك ٢٠٢٦-١٢-٠٥).
+    if (data?.alerts?.length) out.push({ key: "alerts", node: (
+      <div className="pv-brief pv-alerts" data-testid="pv-alerts"><b>⚠ تنبيهات:</b>{data.alerts.map((a, i) => <div key={i} dir="auto">• {a}</div>)}</div>
+    ) });
     const b = data?.brief;
     if (b) {
       //  صفوفٌ صغيرة لا كتلةٌ واحدة — الصفُّ الأطول من الصفحة يُقصّ في ملفّ الآيفون (مراجعةُ الفرع المستقلّة).
@@ -178,11 +237,11 @@ export default function PhysioPlanViewPrint() {
       </div>
     ) });
     return out;
-  }, [v, data, draft, flag, evalId]);
+  }, [v, data, draft, flag, evalId, full]);
 
   const [counts, setCounts] = useState<number[] | null>(null);
   const measureRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { setCounts(null); }, [data]);
+  useEffect(() => { setCounts(null); }, [data, full]);
   useLayoutEffect(() => {
     if (counts || !data || !rows.length || !measureRef.current) return;
     let cancelled = false;
@@ -256,6 +315,11 @@ export default function PhysioPlanViewPrint() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" variant="outline" className="h-9 gap-1" onClick={goBack} data-testid="button-pv-back"><ArrowRight className="w-4 h-4" /> رجوع</Button>
           {v && <span className={draft ? "text-sm font-bold text-red-700" : "text-sm font-semibold text-emerald-800"} data-testid="pv-status">{verLine}</span>}
+          {data?.short && (
+            <Button size="sm" variant="outline" className="h-9" onClick={toggleFull} data-testid="button-pv-full">
+              {full ? "الخطّة المختصرة" : "الخطّة كاملةً"}
+            </Button>
+          )}
           <Button size="sm" className="h-9 gap-1" onClick={() => printer.run()} disabled={printer.disabled} data-testid="button-pv-print">
             {printer.preparing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} {printer.label}
           </Button>
@@ -377,6 +441,12 @@ const PV_CSS = `
 .pv-dev { grid-template-columns: 1.3fr 1.9fr 0.5fr 1.6fr 1.1fr; }
 .pv-ex { grid-template-columns: 1.5fr 26mm 1.3fr 1.4fr; }
 .pv-subh { font-weight:700; color:var(--pv-accent); background:#f8fafc; border:1px solid #cbd5e1; border-top:none; padding:0.8mm 2mm; font-size:11px; }
+.pv-s-head { font-weight:700; font-size:13px; color:#0f172a; }
+.pv-s-h { font-size:13.5px; margin-top:1mm; }
+.pv-s-dev { font-size:13px; padding:1mm 0; border-bottom:1px solid #e2e8f0; }
+.pv-s-ex { display:flex; gap:3mm; align-items:flex-start; font-size:12.5px; padding:1.2mm 0; border-bottom:1px solid #e2e8f0; }
+.pv-s-img { width:22mm; height:22mm; object-fit:contain; border:1px solid #e2e8f0; border-radius:3px; background:#fff; flex-shrink:0; }
+.pv-s-noimg { width:22mm; flex-shrink:0; }
 .pv-img { width:24mm; height:24mm; object-fit:contain; border:1px solid #e2e8f0; border-radius:3px; background:#fff; }
 .pv-noimg { display:inline-block; font-size:10px; color:#b91c1c; border:1px dashed #b91c1c; border-radius:3px; padding:2mm 1mm; text-align:center; width:24mm; }
 .pv-alt { display:block; color:#b45309; font-weight:700; font-size:10.5px; }
@@ -388,6 +458,7 @@ const PV_CSS = `
 .pv-brief-phead { border-top:2px solid var(--pv-accent); padding-top:1.5mm; }
 .pv-brief-t { font-weight:800; font-size:14px; color:var(--pv-accent); }
 .pv-brief-no { color:#991b1b; }
+.pv-alerts { border-color:#b45309; color:#78350f; }
 .pv-brief-stop { color:#7c2d12; }
 .pv-brief-pt { font-weight:800; color:#0f172a; }
 .pv-brief-ex { padding-inline-start:2mm; font-size:12px; overflow-wrap:anywhere; }

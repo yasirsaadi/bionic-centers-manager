@@ -13,7 +13,7 @@ import { deviceLineName, snapLineKey, variantKeyError, variantOf } from "./physi
 import { sameText, toEnglishDigits } from "./digits";
 import { applyGoalDrops, btlLineText, paramsAtPlanMinutes, type DroppedGoal, rescalePhaseRanges, restampPhaseTimeframes, protocolTimeframePart, type BtlLine, type GateProtocolDevice } from "./physio_agent_gates";
 import { btlModelById } from "./btl_devices";
-import { arCount, arDigits, normalizeSourceUrl, type AgentSource, type PlanMeasure, type SubmittedPlan } from "./physio_agent";
+import { arCount, arDigits, mergePlanAlerts, normalizeSourceUrl, type AgentSource, type PlanMeasure, type SubmittedPlan } from "./physio_agent";
 import { normalizeDose, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
 import type { ConstraintReview } from "./physio_constraint_gate";
 import { applyExerciseDose, type StructuredDoseFields } from "./physio_exercise_dose";
@@ -100,6 +100,8 @@ export interface PlanSnapshot {
   constraintReviews?: ConstraintReview[];
   /** §4.ir — **أهدافُ مراحل أُسقطت لهذا المريض** بعبارتها وسببها ومَن أسقطها (قرارُ سليم ٦). غائبٌ في النسخ الأقدم وحين لا إسقاط. */
   droppedGoals?: DroppedGoal[];
+  /** §4.iw — **تنبيهاتٌ قصيرة أوّلَ الخطّة** بدل أسئلة Bionic AI (قرارُ المالك ٢٠٢٦-١٢-٠٥). غائبٌ في النسخ الأقدم وحين لا تنبيه — فبصمتُها كما هي. */
+  alerts?: string[];
 }
 
 export const EMPTY_PROTOCOL_TEXTS: SnapProtocolTexts = { goals: null, goalsEn: null, exercises: null, exercisesEn: null, contraindications: null,
@@ -172,6 +174,8 @@ export interface PlanEditDevice {
   btlModelId: string | null; program: string | null; fallback: { key: string; value: number; source: string }[];
   /** §4.ia — اختياريّ: «يُكمَل بعد الزيارات» للجهاز الدوريّ (غيابُ المفتاح يُبقي ما في الأساس). */ afterBlock?: boolean | null;
   /** §4.is — اختياريّ: استعمالُ الجهاز (غيابُه = السطرُ الوحيد). */ variantKey?: string;
+  /** §4.iw الجزء ٣ — اختياريّ: نطاقُ استعمال الجهاز بالزيارات (§4.ia التكملة ٤) — «كم جلسة» في التعديل السريع؛ غيابُ المفتاح يُبقي الأساس و`null` يمحو. */
+  visitsFrom?: number | null; visitsTo?: number | null;
 }
 export interface PlanEditExercise { exerciseId: number; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null; doseNote: string | null;
   /** اختياريّ: التعليماتُ المعدَّلة لقيدٍ في المعاينة (`null` يمحوها، وغيابُ المفتاح يُبقي ما في الأساس). */ adaptedAr?: string | null }
@@ -193,7 +197,9 @@ export interface PlanEdit {
 }
 
 const EDIT_KEYS = ["totalSessions", "sessionsPerWeek", "sessionMinutes", "startingPhase", "devices", "phases", "exerciseReasons", "texts", "measures", "keepSourceUrls", "addSources"];
-const DEVICE_KEYS = ["deviceCode", "use", "minutes", "everyDays", "times", "noteAr", "btlModelId", "program", "fallback", "afterBlock", "variantKey"];
+/** مفاتيحُ اختيارية في جسم التعديل — غيابُها يُبقي الأساس (جسمٌ قبلها يبقى صالحاً). */
+const OPTIONAL_EDIT_KEYS = new Set(["afterBlock", "variantKey", "visitsFrom", "visitsTo"]);
+const DEVICE_KEYS = ["deviceCode", "use", "minutes", "everyDays", "times", "noteAr", "btlModelId", "program", "fallback", "afterBlock", "variantKey", "visitsFrom", "visitsTo"];
 const FALLBACK_KEYS = ["key", "value", "source"];
 const PHASE_KEYS = ["position", "nameAr", "sessionFrom", "sessionTo", "goals", "progressCriteria", "education", "notes", "exercises"];
 const EXERCISE_KEYS = ["exerciseId", "sets", "reps", "holdSeconds", "restSeconds", "doseNote"];
@@ -210,7 +216,7 @@ export function parsePlanEdit(raw: unknown): { ok: true; value: PlanEdit } | { o
     const extra = Object.keys(o).filter((k) => !allowed.includes(k));
     if (extra.length) return `مفتاحٌ غيرُ معروف في ${where}: ${extra.join("، ")}`;
     //  §4.ia — `afterBlock` اختياريّ (جسمُ تعديلٍ قبله بلا المفتاح يبقى صالحاً).
-    const missing = allowed.filter((k) => !(k in o) && k !== "afterBlock" && k !== "variantKey");
+    const missing = allowed.filter((k) => !(k in o) && !OPTIONAL_EDIT_KEYS.has(k));
     if (missing.length) return `مفتاحٌ ناقص في ${where}: ${missing.join("، ")}`;
     return null;
   };
@@ -249,8 +255,15 @@ export function parsePlanEdit(raw: unknown): { ok: true; value: PlanEdit } | { o
     if ("afterBlock" in d && d.afterBlock !== null && typeof d.afterBlock !== "boolean") return bad(`«يُكمَل بعد الزيارات» للجهاز ${code} نعم أو لا`);
     const variantKey = variantOf(typeof d.variantKey === "string" ? d.variantKey : null);
     if (variantKeyError(variantKey)) return bad(`استعمالُ الجهاز ${code} غيرُ صالح`);
+    const range: Pick<PlanEditDevice, "visitsFrom" | "visitsTo"> = {};
+    for (const k of ["visitsFrom", "visitsTo"] as const) {
+      if (!(k in d)) continue;
+      const v = int(d[k], 1, 300);
+      if (v === undefined) return bad(`نطاقُ زيارات الجهاز ${code} رقمٌ صحيح من 1 إلى 300`);
+      range[k] = v;
+    }
     devices.push({ deviceCode: code, use: d.use, minutes, everyDays, times, noteAr, btlModelId, program, fallback, ...("afterBlock" in d ? { afterBlock: (d.afterBlock as boolean | null) ?? null } : {}),
-      ...(variantKey ? { variantKey } : {}) });
+      ...(variantKey ? { variantKey } : {}), ...range });
   }
   if (!Array.isArray(raw.phases) || raw.phases.length > 20) return bad("المراحلُ غيرُ صالحة");
   const phases: PlanEditPhase[] = [];
@@ -328,7 +341,8 @@ export function editFromSnapshot(s: PlanSnapshot): PlanEdit {
     totalSessions: s.totalSessions, sessionsPerWeek: s.sessionsPerWeek, sessionMinutes: s.sessionMinutes, startingPhase: s.startingPhase,
     devices: s.devices.map((d) => ({ deviceCode: d.deviceCode, use: d.use, minutes: d.minutes, everyDays: d.everyDays, times: d.times, noteAr: d.note,
       btlModelId: d.btl?.modelId ?? null, program: d.btl?.program ?? null, fallback: (d.btl?.fallback ?? []).map((f) => ({ key: f.key, value: f.value, source: f.source })),
-      ...(d.afterBlock != null ? { afterBlock: d.afterBlock } : {}), ...(d.variantKey ? { variantKey: d.variantKey } : {}) })),
+      ...(d.afterBlock != null ? { afterBlock: d.afterBlock } : {}), ...(d.variantKey ? { variantKey: d.variantKey } : {}),
+      ...(d.visitsFrom != null ? { visitsFrom: d.visitsFrom } : {}), ...(d.visitsTo != null ? { visitsTo: d.visitsTo } : {}) })),
     phases: s.phases.map((p) => ({ position: p.position, nameAr: p.nameAr, sessionFrom: p.sessionFrom, sessionTo: p.sessionTo, goals: p.goals,
       progressCriteria: p.progressCriteria, education: p.education, notes: p.notes,
       exercises: p.exercises.map((x) => ({ exerciseId: x.exerciseId, sets: x.sets, reps: x.reps, holdSeconds: x.holdSeconds, restSeconds: x.restSeconds, doseNote: x.doseNote })) })),
@@ -390,7 +404,9 @@ export function applyPlanEdit(base: PlanSnapshot, e: PlanEdit, x: SnapLookups): 
       note: b ? storedOr(b.note, d.noteAr) : d.noteAr, noteEn: b && sameStored(b.note, d.noteAr) ? b.noteEn : null,
       evidence: proto?.evidence ?? b?.evidence ?? null, reasonAr: b?.reasonAr ?? "أضافه المعتمِد", reasonEn: b?.reasonEn ?? "",
       btl: keepBtl ? b!.btl : btl, protocolParams: paramsAtPlanMinutes(proto?.params ?? b?.protocolParams, d.minutes).params,
-      ...withScheduleExtras(b, "afterBlock" in d ? d.afterBlock ?? null : undefined),
+      ...withScheduleExtras(b, "afterBlock" in d ? d.afterBlock ?? null : undefined, undefined,
+        //  §4.iw الجزء ٣ — النطاقُ كما أرسله المعدِّل إن ذكره (`null` يمحو)، وإلّا الأساس.
+        { ...("visitsFrom" in d ? { visitsFrom: d.visitsFrom ?? null } : {}), ...("visitsTo" in d ? { visitsTo: d.visitsTo ?? null } : {}) }),
       ...variantFields(d.variantKey, proto, b),
     };
   });
@@ -556,6 +572,8 @@ export function snapshotFromAmendDelta(base: PlanSnapshot, s: SubmittedPlan, x: 
     return b ?? { ...src, addedBy: "opus" as const, fetchedInJob: null };
   });
   c.removed = s.removedDevices.map((r) => ({ deviceCode: r.deviceCode, reasonAr: r.reasonAr, by: "model" as const, code: null }));
+  //  §4.iw — تنبيهاتُ النسخة باقية، وما يضيفه «التعديل» بعدها (بلا مفتاحٍ إن لم يكن تنبيه).
+  { const al = mergePlanAlerts(base.alerts, s.alertsAr); if (al.length) c.alerts = al; }
   applySubmittedDoses(c, s);
   return c;
 }
@@ -604,7 +622,7 @@ export const FIELD_LABELS: Record<string, string> = {
   protocolParams: "معاملاتُ البروتوكول", btl: "إعداداتُ الجهاز", goalsAr: "الأهداف", precautionsEn: "الاحتياطاتُ بالإنكليزية",
   stopRulesEn: "قواعدُ التوقّف بالإنكليزية", homeProgramEn: "البرنامجُ المنزليّ بالإنكليزية", rationaleEn: "المبرّراتُ بالإنكليزية",
   titleAr: "عنوانُ الخطّة", titleEn: "عنوانُ الخطّة بالإنكليزية", mode: "نوعُ الخطّة", protocolId: "البروتوكول", draftProtocolId: "البروتوكولُ المسوّدة",
-  protocolCode: "رمزُ البروتوكول", exerciseChanges: "تبديلاتُ التمارين", phaseNotes: "ملاحظاتُ المراحل", droppedGoals: "أهدافٌ أُسقطت", title: "العنوان", org: "الجهة", year: "السنة",
+  protocolCode: "رمزُ البروتوكول", exerciseChanges: "تبديلاتُ التمارين", phaseNotes: "ملاحظاتُ المراحل", droppedGoals: "أهدافٌ أُسقطت", alerts: "التنبيهات", title: "العنوان", org: "الجهة", year: "السنة",
   usedFor: "استُعمل لـ", reason: "السبب", source: "المصدر", unitAr: "الوحدة", unitEn: "الوحدةُ بالإنكليزية", min: "الحدُّ الأدنى", max: "الحدُّ الأعلى",
   higherIsBetter: "الأعلى أفضل", addedBy: "أضافه", fetchedInJob: "فُتح في الوظيفة", whyEn: "سببُ المسار بالإنكليزية", sets: "المجموعات", reps: "التكرارات",
   holdSeconds: "ثواني الثبات", restSeconds: "ثواني الراحة", doseNote: "ملاحظةُ الجرعة", sessionFrom: "من الجلسة", sessionTo: "إلى الجلسة",

@@ -20,7 +20,9 @@ import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
 import { applyProductionChecks } from "./test_fixtures/production_checks";
-import { JOB_ERROR_TEXTS, normalizeSourceUrl, parseSubmittedPlan } from "@shared/physio_agent";
+import { canEditOpusPlan, JOB_ERROR_TEXTS, normalizeSourceUrl, parseSubmittedPlan } from "@shared/physio_agent";
+import { deviceSessionsFrom, draftDeviceSessions, setDeviceSessions, withDeviceSessions } from "@shared/physio_quick_edit";
+import { planSchedule } from "@shared/physio_plan_schedule";
 import { findAuthoredLeaks, patientIdentifierSet, redactDeep, stripNoteEcho } from "@shared/physio_agent_privacy";
 import {
   applyPlanEdit, canonicalJson, snapshotContent, composePlanColumns, diffSnapshots, diffSummaryAr, editFromSnapshot, parsePlanEdit, snapshotFromAmendDelta, FORBIDDEN_LINE_PREFIX,
@@ -51,8 +53,9 @@ const PORT = Number(process.env.PHYSIO_AGENT_REVISE_TEST_PORT) || 7043;
 const BASE = `http://127.0.0.1:${PORT}`;
 const MARK = "زوزو-قيقي";
 const B1 = 9951;
-const ADMIN = 9961, SUP = 9962, SPEC = 9963, TECH = 9965;
-const IDS = [ADMIN, SUP, SPEC, TECH];
+const B2 = 9952;
+const ADMIN = 9961, SUP = 9962, SPEC = 9963, TECH = 9965, SPEC2 = 9966, REC = 9967;
+const IDS = [ADMIN, SUP, SPEC, TECH, SPEC2, REC];
 
 // ══ النموذجُ المزيّف ══════════════════════════════════════════════════════════════════════════════════
 type Step = Anthropic.Message | ((call: AgentModelCall) => Anthropic.Message | Promise<Anthropic.Message>);
@@ -317,17 +320,24 @@ async function main() {
     const approver = dgate(edited((e) => { e.devices[0].fallback[0].value = 80; e.devices[0].fallback[0].source = "approver"; }));
     return [kept.blocking.length, changed.blocking.map((b) => b.code), approver.blocking.length]; })(), [0, ["param_unsourced"], 0]);
   //  §4.hd (المراجعة) — **تعديلُ الخطّة بعد اعتمادها على معاينة التشخيص الحرّ** يمرّ بما تمرّ به كتابتُها الأولى (`examConfirmIssues`).
-  same("P.7v3 **إضافةُ الإبر بتعديلٍ مباشر وكبتُ المناعة لم يُسجَّل ⟵ مانع**، وبتسجيله يمرّ، **وبروتوكولٌ من غير المجموعة ⟵ مانع**", (() => {
+  //  §4.iw — ومعلومةُ الحذر الناقصة صارت **تنبيهاً قصيراً لا مانعاً** (قرارُ المالك ٢٠٢٦-١٢-٠٥)، والبروتوكولُ من غير المجموعة مانعٌ كما كان.
+  //  §4.iw (المراجعة) — **إلّا كبتَ المناعة مع الإبر**: لا موانعَ تقرؤه، فيبقى مانعاً (`exam_caution_safety_missing`) ولا يصير تنبيهاً.
+  same("P.7v3 **إضافةُ الإبر بتعديلٍ مباشر وكبتُ المناعة لم يُسجَّل ⟵ مانعٌ مسمّى** (§4.iw المراجعة)، وبتسجيله يمرّ، **وبروتوكولٌ من غير المجموعة ⟵ مانع**", (() => {
     const v3e = (core: Record<string, unknown> = {}) => minimalExamV3({ core: { group: "lumbar", side: "right", diabetes: "no", fasting: "no", ...core } as any,
       module: { condition: "nonspecific" } });
     const b = { ...baseSnap(), protocolCode: "lbp-chronic-adult" };
     const withNeedle = { ...b, devices: [...b.devices, { ...b.devices[0], deviceCode: "needle", btl: null }] };
     const ex = (c: PlanSnapshot, exam: unknown) => applyEditGates(c, ectx({ examConfirm: { exam } }), "direct_edit", b).blocking.map((x) => x.code).filter((x) => /^(exam_|library_)/.test(x));
-    return [ex(withNeedle, v3e()), ex(withNeedle, v3e({ immunosuppressed: "no" })), ex({ ...b, protocolCode: "stroke-chronic-adult" }, v3e({ betaBlocker: "no", atrialFibrillation: "no", weightKg: 70 })), ex(withNeedle, completeExamV2())];
-  })(), [["exam_caution_inputs_missing"], [], ["library_protocol_outside_group"], []]);
+    const warn = (c: PlanSnapshot, exam: unknown) => applyEditGates(c, ectx({ examConfirm: { exam } }), "direct_edit", b).log
+      .filter((x) => x.kind === "warning" && x.code === "exam_caution_inputs_missing").map((x) => x.reasonAr);
+    return [ex(withNeedle, v3e()), warn(withNeedle, v3e()), warn(withNeedle, v3e({ immunosuppressed: "no" })),
+      ex({ ...b, protocolCode: "stroke-chronic-adult" }, v3e({ betaBlocker: "no", atrialFibrillation: "no", weightKg: 70 })), ex(withNeedle, completeExamV2())];
+  })(), [["exam_caution_safety_missing"], [], [], ["library_protocol_outside_group"], []]);
   //  §4.ib — **الجرعةُ المنظّمة لا ترفع مانعاً آخر**: في الاعتماد تُحجب الجرعةُ المختلطة بلا قرار، والقرارُ المنظّم يزيل مانعَها وحده —
   //  ومعلومةُ الحذر الناقصة (كبتُ المناعة مع الإبر) تبقى مانعةً معه. والتعديلُ المباشر لخطّةٍ قديمة لا يُحجب بنصّها الموروث.
-  same("P.7ib **الاعتمادُ: الجرعةُ المختلطة مانع، والمنظّمةُ تزيله وحده، ونقصُ معلومةٍ حرجة يبقى مانعاً**", (() => {
+  //  §4.iw — ونقصُ معلومة الحذر تنبيهٌ لا مانع في الاعتماد والتعديل كليهما.
+  //  §4.iw (المراجعة) — وكبتُ المناعة مع الإبر عاد مانعاً (لا تقرؤه الموانع): يبقى مع الجرعة المنظّمة كما كان قبل §4.iw.
+  same("P.7ib **الاعتمادُ: الجرعةُ المختلطة مانع، والمنظّمةُ تزيله وحده، وكبتُ المناعة الناقص مع الإبر يبقى مانعاً**", (() => {
     const v3e = minimalExamV3({ core: { group: "lumbar", side: "right", diabetes: "no", fasting: "no" } as any, module: { condition: "nonspecific" } });
     const b = { ...baseSnap(), protocolCode: "lbp-chronic-adult" };
     const mixed: PlanSnapshot = { ...b, devices: [...b.devices, { ...b.devices[0], deviceCode: "needle", btl: null }],
@@ -338,7 +348,7 @@ async function main() {
     const codes = (c: PlanSnapshot, policy: "approval" | "direct_edit") => applyEditGates(c, ectx({ examConfirm: { exam: v3e } }), policy, b).blocking
       .map((x) => x.code).filter((x) => /^(exam_caution|exercise_)/.test(x)).sort();
     return [codes(mixed, "approval"), codes(structured, "approval"), codes(visitMixed, "approval"), codes(mixed, "direct_edit")];
-  })(), [["exam_caution_inputs_missing", "exercise_dose_unstructured"], ["exam_caution_inputs_missing"], ["exam_caution_inputs_missing", "exercise_visit_dose_mixed"], ["exam_caution_inputs_missing"]]);
+  })(), [["exam_caution_safety_missing", "exercise_dose_unstructured"], ["exam_caution_safety_missing"], ["exam_caution_safety_missing", "exercise_visit_dose_mixed"], ["exam_caution_safety_missing"]]);
   //  مراجعةُ Codex على #872: **نصُّ جرعةٍ جديد على تمرينٍ منظّم يُسقط القرار** (وإلّا حُفظ النصُّ وتجاهلته العروض)، وتعديلٌ لا يمسّ النصَّ يُبقيه.
   same("P.7id **تعديلُ نصّ الجرعة على تمرينٍ منظّم**: النصُّ الجديد هو الجرعة والقرارُ يسقط، وتغييرُ الأرقام وحدها يُبقي القرار", (() => {
     const st: PlanSnapshot = { ...baseSnap(), phases: baseSnap().phases.map((p, i) => (i === 0 ? { ...p, exercises: [{ ...p.exercises[0],
@@ -511,15 +521,21 @@ async function main() {
   setRetryDelaysForTests([1, 1, 1, 1]);
   setAgentTimingForTests({ heartbeatMs: 40, staleMs: 5 * 60_000, runCapMs: 60_000 });
   await q(`INSERT INTO branches (id, name) VALUES ($1, 'فرع تعديل Bionic AI')`, [B1]);
+  await q(`INSERT INTO branches (id, name) VALUES ($1, 'فرع آخر لتعديل Bionic AI')`, [B2]);
   for (const [id, role, extra] of [[ADMIN, "admin", {}], [SUP, "branch_manager", { can_supervise_physio: true }], [SPEC, "physio_specialist", {}], [TECH, "therapist", {}]] as const) {
     await q(`INSERT INTO system_users (id, username, password_hash, display_name, role, branch_id, branch_ids, is_active, can_view_patients)
              VALUES ($1, $2, 'x', $3, $4, $5, $6::jsonb, true, true)`, [id, `opusrev-${id}`, `مستخدم ${id}`, role, B1, JSON.stringify([B1])]);
     for (const [k, v] of Object.entries(extra)) await q(`UPDATE system_users SET ${k} = $2 WHERE id = $1`, [id, v]);
   }
+  //  §4.iw الجزء ٣ — أخصائيٌّ في فرعٍ آخر، والاستقبال.
+  for (const [id, role, br] of [[SPEC2, "physio_specialist", B2], [REC, "reception", B1]] as const) {
+    await q(`INSERT INTO system_users (id, username, password_hash, display_name, role, branch_id, branch_ids, is_active, can_view_patients)
+             VALUES ($1, $2, 'x', $3, $4, $5, $6::jsonb, true, true)`, [id, `opusrev-${id}`, `مستخدم ${id}`, role, br, JSON.stringify([br])]);
+  }
   //  §4.hf — **مَن يستعمل Bionic AI بلا اعتماد** صار مفتاحاً لكلّ مستخدم (والمسؤولُ بسلطته): هذه الحزمةُ تختبر الوكيلَ لا الإذن، فمستخدموها
   //  يحملونه؛ وطلبُ الاعتماد ورفضُ مَن لا يحمله في `test:physio-ai-access`.
   await q(`UPDATE system_users SET can_use_bionic_ai = true WHERE id = ANY($1::int[])`, [[ADMIN, SUP, SPEC, TECH]]);
-  for (const u of IDS) for (const ev of ["physio_opus_plan_ready", "physio_opus_questions", "physio_opus_plan_versioned"]) {
+  for (const u of [ADMIN, SUP, SPEC, TECH]) for (const ev of ["physio_opus_plan_ready", "physio_opus_questions", "physio_opus_plan_versioned"]) {
     await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [u, ev]);
   }
   const devId = Object.fromEntries((await q(`SELECT id, code FROM devices`)).map((d) => [d.code, Number(d.id)]));
@@ -541,7 +557,11 @@ async function main() {
   }
   const sess = (id: number, role: string, perms: Record<string, unknown> = {}) => hdr({ userId: id, displayName: `م ${id}`, role, roles: [role], branchId: B1,
     accessibleBranches: [B1], isAdmin: role === "admin", permissions: { canViewPatients: true, ...perms } });
-  const S = { admin: sess(ADMIN, "admin"), sup: sess(SUP, "branch_manager", { canSupervisePhysio: true }), spec: sess(SPEC, "physio_specialist"), tech: sess(TECH, "therapist") };
+  const S = { admin: sess(ADMIN, "admin"), sup: sess(SUP, "branch_manager", { canSupervisePhysio: true }), spec: sess(SPEC, "physio_specialist"), tech: sess(TECH, "therapist"),
+    //  §4.iw الجزء ٣ — أخصائيٌّ في فرعٍ آخر، والاستقبال.
+    spec2: hdr({ userId: SPEC2, displayName: `م ${SPEC2}`, role: "physio_specialist", roles: ["physio_specialist"], branchId: B2, accessibleBranches: [B2], isAdmin: false,
+      permissions: { canViewPatients: true } }),
+    rec: hdr({ userId: REC, displayName: "استقبال", role: "reception", roles: ["reception"], branchId: B1, accessibleBranches: [B1], isAdmin: false, permissions: { canViewPatients: true } }) };
   const app = express();
   app.use(express.json({ limit: "4mb" }));
   app.use((req: any, _res, next) => {
@@ -699,8 +719,8 @@ async function main() {
     const pv = await call("POST", `/api/physio/plans/${planA}/opus-edit/preview`, S.sup, { baseVersion: 1, edit: editPrec() });
     same("DE.1 **المعاينةُ قراءةٌ وحدها**: الفرقُ والبوّابات بلا كتابةٍ ولا تدقيق", [pv.status, pv.json?.blocking?.length, /الاحتياطات/.test(pv.json?.diffSummaryAr ?? ""), await countV(), await auditN()],
       [200, 0, true, 1, a0]);
-    same("DE.5 **غيرُ المعتمِد لا يعدّل** (٤٠٣)، و**أبوابُ التعديل القديمة ٤٠٩ لأيّ أحد** على خطّة Bionic AI المعتمَدة",
-      [(await call("POST", `/api/physio/plans/${planA}/opus-edit/preview`, S.spec, { baseVersion: 1, edit: editPrec() })).status,
+    same("DE.5 **المنفّذُ لا يعدّل** (٤٠٣ — والأخصائيُّ في فرعها يعدّل منذ §4.iw الجزء ٣، قسم «تع»)، و**أبوابُ التعديل القديمة ٤٠٩ لأيّ أحد** على خطّة Bionic AI المعتمَدة",
+      [(await call("POST", `/api/physio/plans/${planA}/opus-edit/preview`, S.tech, { baseVersion: 1, edit: editPrec() })).status,
         (await call("PUT", `/api/physio/plans/${planA}`, S.sup, { titleAr: "x", devices: [] })).json?.code,
         (await call("PUT", `/api/physio/plans/${planA}/phases`, S.sup, { phases: [] })).json?.code, (await call("DELETE", `/api/physio/plans/${planA}`, S.spec)).json?.code],
       [403, "opus_plan_versioned", "opus_plan_versioned", "opus_delete_approver_only"]);
@@ -1132,6 +1152,125 @@ async function main() {
       await q(`UPDATE physio_protocol_phase_exercises SET dose_note = NULL, dose_note_en = NULL WHERE phase_id = (SELECT id FROM physio_protocol_phases WHERE protocol_id = $1 AND position = 1)`, [P]);
     }
 
+    console.log("\n── تع. «تعديل سريع» — المعتمِدُ وأخصائيُّ فرع الخطّة (§4.iw الجزء ٣) ──");
+    {
+      const SP = { isAdmin: false, roles: ["physio_specialist"], role: "physio_specialist", permissions: {} } as any;
+      same("تع.١ **مَن يعدّل** (`canEditOpusPlan`): المعتمِدُ في أيّ فرع، والأخصائيُّ في فرع الخطّة وحده، والمنفّذُ والاستقبالُ لا",
+        [canEditOpusPlan({ isAdmin: true } as any, B1, null), canEditOpusPlan({ isAdmin: false, permissions: { canSupervisePhysio: true } } as any, B1, [B2]),
+          canEditOpusPlan(SP, B1, [B1]), canEditOpusPlan(SP, B1, [B2]), canEditOpusPlan(SP, B1, null), canEditOpusPlan(SP, B1, []),
+          canEditOpusPlan({ isAdmin: false, roles: ["therapist"], role: "therapist", permissions: {} } as any, B1, [B1]),
+          canEditOpusPlan({ isAdmin: false, roles: ["reception"], role: "reception", permissions: {} } as any, B1, [B1])],
+        [true, true, true, false, false, false, false, false]);
+      const d0 = { deviceCode: "electro", use: "core" as const, minutes: 15, everyDays: null, times: null, noteAr: null, btlModelId: null, program: null, fallback: [] };
+      same("تع.٢ **«N جلسة» بلا حقلٍ جديد** (`withDeviceSessions`): ٧ من ١٢ ⟵ ١–٧، والخطّةُ كلُّها ⟵ لا نطاق، والبدايةُ تتقدّم لتسع العدد، والدوريُّ مرّاتُه",
+        [[withDeviceSessions(d0, 7, 12).visitsFrom, withDeviceSessions(d0, 7, 12).visitsTo], [withDeviceSessions(d0, 12, 12).visitsFrom, withDeviceSessions(d0, 30, 12).visitsTo],
+          [withDeviceSessions({ ...d0, visitsFrom: 10, visitsTo: 12 }, 7, 12).visitsFrom, withDeviceSessions({ ...d0, visitsFrom: 10, visitsTo: 12 }, 7, 12).visitsTo],
+          withDeviceSessions({ ...d0, everyDays: 7, times: 3 }, 2, 12).times, withDeviceSessions({ ...d0, everyDays: 7, times: 3 }, 2, 12).visitsTo],
+        [[1, 7], [null, null], [6, 12], 2, undefined]);
+      same("تع.٣ **نطاقُ الجهاز في جسم التعديل رقمٌ صحيح** — غيرُه ٤٠٠ بنصّه (لا يُتجاهل)",
+        [parsePlanEdit({ ...editFromSnapshot({ totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 50, startingPhase: 1, devices: [], phases: [], exerciseChanges: [],
+          texts: {}, measuresOwn: false, measures: [], sources: [] } as any), devices: [{ ...d0, visitsFrom: 0, visitsTo: 7 }] }).ok],
+        [false]);
+
+      const pQ = await patient("قاسم حسين");
+      await sign(pQ);
+      const { plan: q0 } = await writePlan(pQ);
+      const planQ = Number(q0.id);
+      await call("POST", `/api/physio/plans/${planQ}/approve`, S.sup, await approveBody(planQ));
+      const v1 = (await call("GET", `/api/physio/plans/${planQ}/versions/1`, S.sup)).json.snapshot as PlanSnapshot;
+      const pageSpec = (await call("GET", `/api/physio/plans/${planQ}`, S.spec)).json;
+      const pageTech = (await call("GET", `/api/physio/plans/${planQ}`, S.tech)).json;
+      same("تع.٤ **صفحةُ الخطّة**: الأخصائيُّ في فرعها يعدّل ولا يطلب من Bionic AI، والمنفّذُ لا هذا ولا ذاك، والمعتمِدُ الاثنان",
+        [pageSpec?.canOpusEdit, pageSpec?.canOpusAmend, pageTech?.canOpusEdit, pageTech?.canOpusAmend,
+          (await call("GET", `/api/physio/plans/${planQ}`, S.sup)).json?.canOpusEdit, (await call("GET", `/api/physio/plans/${planQ}`, S.sup)).json?.canOpusAmend],
+        [true, false, false, false, true, true]);
+
+      //  الأخصائيُّ: الكهربائيُّ ٧ جلسات ١٠ دقائق — نسخةٌ جديدة باسمه، والتدقيقُ مَن ومتى، والمعتمِدُ يُنبَّه.
+      const quick = () => { const e = editFromSnapshot(v1); e.devices = e.devices.map((d) => (d.deviceCode === "electro" ? { ...withDeviceSessions(d, 7, e.totalSessions), minutes: 10 } : d)); return e; };
+      const b0 = await maxOutbox();
+      const pvS = await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.spec, { baseVersion: 1, edit: quick() });
+      const svS = await call("POST", `/api/physio/plans/${planQ}/opus-edit`, S.spec, { baseVersion: 1, edit: quick(), reason: "تعديلٌ سريع", gateHash: pvS.json?.gateHash });
+      const vs = await versionsOf(planQ);
+      const v2 = vs[1]?.snapshot as PlanSnapshot | undefined;
+      const el = v2?.devices.find((d) => d.deviceCode === "electro");
+      const au = (await q(`SELECT user_id, user_name, created_at FROM audit_log WHERE entity_type = 'physio_plan' AND entity_id = $1 AND action = 'opus_version' ORDER BY id DESC LIMIT 1`, [planQ]))[0];
+      const ob = await outbox("physio_opus_plan_versioned", b0);
+      same("تع.٥ **الأخصائيُّ في فرعها يحفظ** «الكهربائيّ ٧ جلسات ١٠ دقائق»: النسخةُ ٢ باسمه، والنطاقُ ١–٧ والعددُ الفعليّ ٧، والتدقيقُ مَن ومتى، والمعتمِدُ يُنبَّه",
+        [pvS.status, pvS.json?.blocking?.length, svS.status, svS.json?.version, vs.length, Number(vs[1]?.created_by), vs[1]?.how, [el?.visitsFrom, el?.visitsTo, el?.minutes],
+          v2 ? draftDeviceSessions(v2, editFromSnapshot(v2)).get("electro") : null, Number(au?.user_id), Boolean(au?.created_at),
+          ob.some((o: any) => (o.target_user_ids ?? []).map(Number).includes(SUP))],
+        [200, 0, 200, 2, 2, SPEC, "direct_edit", [1, 7, 10], 7, SPEC, true, true]);
+
+      const v2e = () => editFromSnapshot(v2!);
+      same("تع.٦ **مَن لا يعدّل**: المنفّذُ ٤٠٣ والاستقبالُ ٤٠٣ (معاينةً وحفظاً)، والأخصائيُّ لا يطلب من Bionic AI (٤٠٣)",
+        [(await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.tech, { baseVersion: 2, edit: v2e() })).json?.code,
+          (await call("POST", `/api/physio/plans/${planQ}/opus-edit`, S.tech, { baseVersion: 2, edit: v2e(), reason: "x x x", gateHash: "x" })).json?.code,
+          (await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.rec, { baseVersion: 2, edit: v2e() })).status,
+          (await call("POST", `/api/physio/plans/${planQ}/opus-amend`, S.spec, { baseVersion: 2, request: "قلّل الجلسات" })).status],
+        ["opus_edit_forbidden", "opus_edit_forbidden", 403, 403]);
+
+      //  أخصائيُّ فرعٍ آخر: بلا إتاحة الملفّ لا يرى الخطّة؛ وبإتاحته لفرعه يراها ولا يعدّلها — فرعُ الخطّة لا فرعُ الملفّ.
+      const unshared = (await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.spec2, { baseVersion: 2, edit: v2e() })).status;
+      await q(`INSERT INTO patient_branch_access (patient_id, branch_id) VALUES ($1, $2)`, [pQ, B2]);
+      const sharedPv = await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.spec2, { baseVersion: 2, edit: v2e() });
+      const sharedSv = await call("POST", `/api/physio/plans/${planQ}/opus-edit`, S.spec2, { baseVersion: 2, edit: v2e(), reason: "x x x", gateHash: "x" });
+      const page2 = (await call("GET", `/api/physio/plans/${planQ}`, S.spec2)).json;
+      same("تع.٧ **أخصائيُّ فرعٍ آخر** لا يعدّل ولو أُتيح له الملفّ: بلا إتاحةٍ ٤٠٤، وبها يرى الخطّة (`canOpusEdit` لا) والتعديلُ ٤٠٣",
+        [unshared, page2?.canOpusEdit, sharedPv.status, sharedPv.json?.code, sharedSv.json?.code, (await versionsOf(planQ)).length],
+        [404, false, 403, "opus_edit_forbidden", "opus_edit_forbidden", 2]);
+      await q(`DELETE FROM patient_branch_access WHERE patient_id = $1`, [pQ]);
+
+      //  البوّاباتُ على تعديل الأخصائيّ كتعديل المعتمِد: تمرينٌ بلا جرعة ⟵ مانعٌ مسمّى، ولا نسخة.
+      const noDose = () => { const e = v2e(); e.phases = e.phases.map((p, i) => (i === 0 ? { ...p, exercises: p.exercises.map((x) => ({ ...x, sets: null, reps: null, holdSeconds: null, restSeconds: null, doseNote: null })) } : p)); return e; };
+      const pvB = await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.spec, { baseVersion: 2, edit: noDose() });
+      const svB = await call("POST", `/api/physio/plans/${planQ}/opus-edit`, S.spec, { baseVersion: 2, edit: noDose(), reason: "تعديلٌ سريع", gateHash: pvB.json?.gateHash });
+      //  وجهازٌ ممنوعٌ في الفرع (غيرُ متوفّر) يُضاف ⟵ يُردّ كذلك.
+      await q(`UPDATE physio_device_branches SET available = false WHERE device_id = $1 AND branch_id = $2`, [devId.megnatik, B1]);
+      const addUnavail = () => { const e = v2e(); e.devices = [...e.devices, { deviceCode: "megnatik", use: "core", minutes: 10, everyDays: null, times: null, noteAr: null, btlModelId: null, program: null, fallback: [] }]; return e; };
+      const pvU = await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.spec, { baseVersion: 2, edit: addUnavail() });
+      await q(`UPDATE physio_device_branches SET available = true WHERE device_id = $1 AND branch_id = $2`, [devId.megnatik, B1]);
+      same("تع.٨ **البوّاباتُ على تعديل الأخصائيّ**: تمرينٌ بلا جرعة ⟵ مانعٌ مسمّى والحفظُ ٤٠٩، وجهازٌ غيرُ متوفّرٍ في الفرع ⟵ مانع — ولا نسخةَ جديدة",
+        [pvB.json?.blocking?.some((b: any) => b.code === "exercise_dose_units_missing"), svB.json?.code, (pvU.json?.blocking ?? []).length > 0, (await versionsOf(planQ)).length],
+        [true, "edit_gates_blocking", true, 2]);
+
+      //  §4.iw (المراجعة) — **مراجعةُ القيد للمعتمِد وحده** (§4.hx): الأخصائيُّ لا يرفع بإقراره بنداً «لم يُتحقَّق» — ٤٠٣ معاينةً وحفظاً، ولا نسخة؛
+      //  وبلا بنود (أو قائمةٍ فارغة) يمرّ كما كان، والمعتمِدُ لا يُردّ بهذا.
+      const rvT = ["exercise:1:999"];
+      const pvR = await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.spec, { baseVersion: 2, edit: { ...v2e(), constraintReviewTargets: rvT } });
+      const svR = await call("POST", `/api/physio/plans/${planQ}/opus-edit`, S.spec, { baseVersion: 2, edit: { ...v2e(), constraintReviewTargets: rvT }, reason: "تعديلٌ سريع", gateHash: "x" });
+      const pvE = await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.spec, { baseVersion: 2, edit: { ...v2e(), constraintReviewTargets: [] } });
+      const pvSup = await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.sup, { baseVersion: 2, edit: { ...v2e(), constraintReviewTargets: rvT } });
+      same("تع.٩ **الأخصائيُّ لا يراجع قيدَ المعاينة**: `constraintReviewTargets` ⟵ ٤٠٣ `constraint_review_approver_only` (معاينةً وحفظاً) ولا نسخة، والفارغةُ تمرّ، والمعتمِدُ يمرّ الحارسَ (وبندُه المجهول يُردّ بسببه)",
+        [pvR.status, pvR.json?.code, svR.status, svR.json?.code, (await versionsOf(planQ)).length, pvE.status, pvSup.json?.code === "constraint_review_approver_only", pvSup.json?.code],
+        [403, "constraint_review_approver_only", 403, "constraint_review_approver_only", 2, 200, false, "constraint_review_unknown"]);
+
+      //  §4.iw (المراجعة) — **«N جلسة» لمساعدٍ بالتناوب تعطي N فعلاً**، والجهازُ الآخر الذي تغيّر يُسمّى (`setDeviceSessions`).
+      const adj = (code: string) => ({ deviceCode: code, use: "adjunct" as const, minutes: 10, everyDays: null, times: null, noteAr: null, btlModelId: null, program: null, fallback: [] });
+      const baseAB = { ...v2!, totalSessions: 12, sessionsPerWeek: 3,
+        devices: [{ ...v2!.devices[0], ...adj("electro"), visitsFrom: null, visitsTo: null }, { ...v2!.devices[0], ...adj("megnatik"), visitsFrom: null, visitsTo: null }] } as PlanSnapshot;
+      const eAB = editFromSnapshot(baseAB);
+      const before = draftDeviceSessions(baseAB, eAB);
+      const r4 = setDeviceSessions(baseAB, eAB, 0, 4);
+      const after4 = r4.ok ? draftDeviceSessions(baseAB, r4.edit) : null;
+      const old4 = draftDeviceSessions(baseAB, { ...eAB, devices: [withDeviceSessions(eAB.devices[0], 4, 12), eAB.devices[1]] });
+      same("تع.١٠ **مساعدان بالتناوب، ١٢ × ٣: «الكهربائيّ ٤»** ⟵ يقع ٤ فعلاً (كان ٢ بالنطاق وحده)، والمغناطيسُ الذي تغيّر معه يُسمّى بعدده قبل وبعد",
+        [[before.get("electro"), before.get("megnatik")], old4.get("electro"), r4.ok, after4?.get("electro"),
+          r4.ok ? r4.others.map((o) => [o.key, o.before, o.after]) : null],
+        [[6, 6], 2, true, 4, [["megnatik", 6, 8]]]);
+      const r7 = setDeviceSessions(baseAB, eAB, 0, 7);
+      same("تع.١١ **عددٌ لا يقع بالتناوب ⟵ رسالةٌ قصيرة بأقصى الممكن وسببِه** ولا تعديل (٧ من مساعدَين في ١٢ — أقصاه ٦)",
+        [r7.ok, r7.ok ? null : r7.max, r7.ok ? null : /^أقصى ما يقع لهذا الجهاز 6 جلسة لأنّه بالتناوب/.test(r7.messageAr)], [false, 6, true]);
+
+      //  §4.iw (المراجعة) — **بلا «جلسات في الأسبوع» لا جدولَ فعليّاً ⟵ لا عدد** (لا «0 جلسة»)، و«N جلسة» نطاقٌ بطوله كما كان.
+      const noSpw = { ...baseAB, sessionsPerWeek: null } as PlanSnapshot;
+      const schNo = planSchedule({ totalSessions: 12, sessionsPerWeek: null, sessionMinutes: 50, phases: [], devices: [{ deviceCode: "laser", nameAr: "ليزر", use: "core", minutes: 10 } as any] });
+      const rNo = setDeviceSessions(noSpw, editFromSnapshot(noSpw), 0, 5);
+      same("تع.١٢ **بلا تواتر**: `deviceSessionsFrom` ⟵ null لا ٠، والمسوّدةُ بلا عدد، و«٥ جلسات» ⟵ النطاقُ ١–٥",
+        [deviceSessionsFrom(schNo, "laser"), draftDeviceSessions(noSpw, editFromSnapshot(noSpw)).get("electro"),
+          rNo.ok ? [rNo.edit.devices[0].visitsFrom, rNo.edit.devices[0].visitsTo] : null],
+        [null, null, [1, 5]]);
+    }
+
     console.log("\n── د. حذفُ المريض كاملاً ──");
     let delErr = "";
     try { await storage.deletePatient(pA); } catch (e: any) { delErr = e.message; }
@@ -1161,7 +1300,8 @@ async function cleanup() {
   await q(`DELETE FROM staff_notification_prefs WHERE user_id = ANY($1::int[])`, [IDS]);
   await q(`DELETE FROM audit_log WHERE user_id = ANY($1::int[]) OR branch_id = $2`, [IDS, B1]);
   await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [IDS]);
-  await q(`DELETE FROM branches WHERE id = $1`, [B1]);
+  await q(`DELETE FROM patient_branch_access WHERE branch_id = $1`, [B2]);
+  await q(`DELETE FROM branches WHERE id = ANY($1::int[])`, [[B1, B2]]);
 }
 
 main().catch(async (e) => {

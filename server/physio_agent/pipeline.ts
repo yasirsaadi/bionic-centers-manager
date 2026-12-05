@@ -10,7 +10,7 @@ import { isConstraintIssue } from "@shared/physio_constraint_gate";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import {
-  AUTO_TRIGGERS, gatesStageNote, researchStageNote, reviewStageNote, MAX_QUESTION_ROUNDS, MAX_WRITER_ROUNDS, OPUS_MODEL_ID, parseAudit, parseDecline, parseNewFinding, parseQuestions, parseReview,
+  AUTO_TRIGGERS, gatesStageNote, researchStageNote, reviewStageNote, MAX_WRITER_ROUNDS, OPUS_MODEL_ID, parseAudit, parseDecline, parseNewFinding, parseReview,
   parseSubmittedPlan, type AgentQuestion, type Audit, type Decline, type Issue, type NewFinding, type Review, type SubmittedPlan,
 } from "@shared/physio_agent";
 import { applyPlanGates, EXAM_CONFIRM_CODES, type GateLogEntry, type GatedPlan } from "@shared/physio_agent_gates";
@@ -20,17 +20,16 @@ import { fastPathEligibility, type FastPathVerdict } from "@shared/physio_fast_p
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { runConversation, type RunCtx, type TerminalResult, type TraceEntry, type Usage } from "./conversation";
 import { AgentFatal, AgentStop, agentModelIsSimulated, runEnvNow, type AgentRole } from "./model";
-import { askFirstError, OOL_NEEDS_PASS_ERROR, oolPassNote, QUESTION_LIMIT_ERROR, QUESTIONS_DISABLED_ERROR } from "./prompts";
+import { NO_QUESTIONS_ERROR, OOL_NEEDS_PASS_ERROR, oolPassNote, QUESTIONS_DISABLED_ERROR } from "./prompts";
 import { turnUsageFromApi, type TurnUsage } from "@shared/ai_pricing";
 import type { WebMode } from "@shared/physio_agent";
-import { examCautionInputsMissing } from "@shared/physio_exam_v2";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
 import { hasActivePlan, type JobRecord } from "./store";
 import { createPlanFromAgentTx, opusStaleness, replaceAwaitingPlanFromAgentTx } from "./plans";
 import { amendCandidate, amendGate, buildRevisionInput, createAmendProposalTx, examConstraintsUnion, snapshotFromGatedTx, type RevisionInput } from "./versions";
 import { diffSnapshots } from "@shared/physio_plan_versions";
 import { findAuthoredLeaks, redactAuthoredText, redactDeep } from "@shared/physio_agent_privacy";
-import { deterministicExamQuestions, resumeRewriteNote } from "./questions";
+import { resumeRewriteNote } from "./questions";
 import { examConfirmDetail, isOpusAwaiting } from "@shared/physio_agent";
 
 export type Outcome =
@@ -379,17 +378,8 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
 
   async function runStages(): Promise<Outcome> {
     let outcome: Outcome | null = null;
-    // ══ §4.it — أسئلةُ الخادم الحتمية: ما يلزم قبل الخطّة والمجموعةُ مؤكَّدة ⟵ يُسأل بلا نداءٍ للنموذج ══
-    if (!rev && !st.accepted && ctxA.v3 && ctxA.mustAsk.length) {
-      const d = await tm.step("questions", async () => deterministicExamQuestions(ctxA.mustAsk, ctxA.askableFields, ctxA.askable));
-      if (d) {
-        //  لا جولةَ باقية، أو المسارُ السريع (لا يسأل)، أو لا شيءَ منه يُسأل ⟵ يكمله الفاحصُ في المعاينة.
-        if (d.kind === "not_askable" || job.questionRounds >= MAX_QUESTION_ROUNDS || fast) {
-          return { kind: "failed", code: "exam_confirmation_needed", detail: (d.kind === "not_askable" ? d.keys : ctxA.mustAsk).join(","), result: resultOf() };
-        }
-        return { kind: "questions", questions: d.questions, result: resultOf(), source: "server" };
-      }
-    }
+    //  §4.iw — **لا أسئلةَ قبل الخطّة** (قرارُ المالك ٢٠٢٦-١٢-٠٥): ما كان يُسأل (المجموعةُ ومدخلاتُ الموانع والحذر وبدايةُ الأعراض) يصير
+    //  تنبيهاً قصيراً أوّلَ الخطّة (`examConfirmAlerts` في البوّابات)، والموانعُ تحسب المجهولَ بأسوأ قيمه. والعلاماتُ الحمراء بوّابةٌ قبل الوظيفة كما كانت.
     // ══ الكاتب (ما لم يتجاوزه الاستئناف) ══
     if (!st.accepted) {
       stageNow = "writing"; await rt.setStage("writing");
@@ -403,18 +393,10 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
           return { kind: "done", outcome: { kind: "switch_ool", reason: reason || "no library protocol fits" } };
         }
         if (name === "ask_questions") {
-          //  §4.hb D8 — لا أسئلة في «التعديل»: مرّةً خطأ، والثانيةُ تُنهي الوظيفة.
-          if (rev) {
-            if (asksInRevision++ >= 1) throw new AgentFatal("questions_in_revision");
-            return { kind: "continue", isError: true, content: QUESTIONS_DISABLED_ERROR };
-          }
-          if (job.questionRounds >= MAX_QUESTION_ROUNDS) {
-            //  §4.hd — انتهت الجولاتُ وما زال في المعاينة ما يلزم: لا «افترض واكتب» — تنتهي الوظيفةُ ويكمله الفاحصُ في المعاينة.
-            if (ctxA.v3 && ctxA.mustAsk.length) return { kind: "done", outcome: { kind: "failed", code: "exam_confirmation_needed", detail: ctxA.mustAsk.join(","), result: resultOf() } };
-            return { kind: "continue", isError: true, content: QUESTION_LIMIT_ERROR };
-          }
-          const q = parseQuestions(input, { askable: ctxA.askable, v3: ctxA.v3 });
-          return q.ok ? { kind: "done", outcome: { kind: "questions", questions: q.value, result: resultOf() } } : err(q.errors);
+          //  §4.iw — الأسئلةُ معطّلة: الأداةُ ليست في قائمة الكاتب؛ ومَن يناديها يُردّ مرّةً بالبديل (`alerts_ar`)، والثانيةُ تُنهي الوظيفة.
+          //  §4.hb D8 — وفي «التعديل» كما كانت.
+          if (asksInRevision++ >= 1) throw new AgentFatal(rev ? "questions_in_revision" : "questions_disabled");
+          return { kind: "continue", isError: true, content: rev ? QUESTIONS_DISABLED_ERROR : NO_QUESTIONS_ERROR };
         }
         if (name === "decline_plan") {
           const d = parseDecline(input, "writer");
@@ -427,12 +409,6 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
           st.newFinding = f.value; return { kind: "done", outcome: { kind: "new_finding", finding: f.value, result: resultOf() } };
         }
         // ── submit_plan ──
-        //  §4.hd — في الإصدار الثالث: ما يلزم قبل الخطّة يُسأل أوّلاً — قبل المحلّل والبوّابات، ولا يُحسب تقديماً.
-        //  المسارُ السريع لا يسأل — ما يلزم قبل الخطّة يُنهي التجربة (`exam_confirmation_needed`) فتُكتب بالمسار الكامل.
-        const askFirst = (keys: string[]): TerminalResult => job.questionRounds >= MAX_QUESTION_ROUNDS || writerMode === "fast"
-          ? { kind: "done", outcome: { kind: "failed", code: "exam_confirmation_needed", detail: keys.join(","), result: resultOf() } }
-          : { kind: "continue", isError: true, content: askFirstError(keys) };
-        if (!rev && ctxA.v3 && ctxA.mustAsk.length) return askFirst(ctxA.mustAsk);
         const parsed = parseSubmittedPlan(input, amend?.base ? { mode: amend.base.snapshot.mode, protocolId: amend.base.snapshot.protocolId } : null);
         if (!parsed.ok) return err(parsed.errors);
         const plan = parsed.value;
@@ -440,12 +416,6 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         //  §4.hz — المسارُ السريع على بروتوكوله وحده: غيرُه خطأٌ يُصحَّح ولا يُحسب تقديماً.
         if (writerMode === "fast" && (plan.mode !== "library" || plan.protocolId !== fastProtocolId)) {
           return { kind: "continue", isError: true, content: JSON.stringify({ errors: [`Fast path: submit a library plan on protocol_id ${fastProtocolId} only.`] }) };
-        }
-        if (!rev && ctxA.v3) {
-          const protocolCode = plan.mode === "library" ? ctxA.library.find((l) => l.id === plan.protocolId)?.code ?? null : null;
-          const caution = examCautionInputsMissing(readStoredAssessment(ctxA.exam.assessment),
-            { deviceCodes: plan.devices.map((d) => d.deviceCode), protocolCode, outOfLibrary: plan.mode !== "library" });
-          if (caution.length) return askFirst(caution);
         }
         //  §4.it — **نقطةُ `submitted`**: التقديمُ محفوظٌ قبل البوّابات والمراجع — فإعادةُ النشر في أثنائهما تستأنف منه لا من أوّل الكتابة.
         //  والمسوّداتُ وسجلُّ البوّابات فيها ما قبل هذا التقديم، فالإعادةُ لا تكرّرهما.

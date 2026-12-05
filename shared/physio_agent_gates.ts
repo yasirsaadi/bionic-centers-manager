@@ -15,9 +15,9 @@ import { EXERCISE_DEVICE_CODE } from "./physio_plans";
 import { visitSpan } from "./physio_plan_schedule";
 import { WEIGHT_BEARING_DEVICES } from "./physio_constraint_gate";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling, type AgentSource, type LibraryProtocolDraft, type PlanMeasure, type ProposedCard,
-  type SubmittedPlan } from "./physio_agent";
+  type SubmittedPlan, mergePlanAlerts } from "./physio_agent";
 import { findAuthoredLeaks, type IdentifierSet } from "./physio_agent_privacy";
-import { examCautionInputsMissing, examGateInputsMissing, examGroupConfirmed, examRuleset, examV2MissingLabel, isExamV2, protocolsOfExam, V3_OTHER_GROUP } from "./physio_exam_v2";
+import { examCautionInputsMissing, examCautionSafetyMissing, examHrInputsUnknown, examGateInputsMissing, examGroupConfirmed, examRuleset, examV2MissingLabel, isExamV2, onsetTextConflict, protocolsOfExam, V3_OTHER_GROUP } from "./physio_exam_v2";
 import { textSafetyConflictsOf } from "./physio_exam_text_safety";
 
 // ══ السياق ══════════════════════════════════════════════════════════════════════════════════════════════
@@ -73,9 +73,25 @@ export interface ExamConfirmInput { exam: unknown; texts?: readonly (string | nu
 /** رموزُ ما يلزم الفاحصَ أن يكمله في المعاينة — بها يُعرف أنّ الوظيفةَ تنتهي `exam_confirmation_needed` لا «بوّاباتٌ مانعة». */
 export const EXAM_CONFIRM_CODES: ReadonlySet<string> = new Set([
   "exam_group_unconfirmed", "exam_gate_inputs_missing", "exam_caution_inputs_missing", "library_protocol_group_other", "library_protocol_outside_group",
-  "exam_text_safety_conflict",
+  "exam_text_safety_conflict", "exam_caution_safety_missing",
 ]);
-export interface ExamConfirmIssue { code: string; target: string | null; reasonAr: string; keys: string[] }
+export interface ExamConfirmIssue { code: string; target: string | null; reasonAr: string; keys: string[]; /** §4.iw — تنبيهٌ قصير أوّلَ الخطّة (لما لا يمنع). */ alertAr?: string }
+/**
+ * §4.iw — **ما كان يُسأل صار تنبيهاً** (قرارُ المالك ٢٠٢٦-١٢-٠٥: «بسّط لا تصعّب»): المجموعةُ غيرُ المؤكَّدة، ومدخلاتُ الموانع، ومدخلاتُ الحذر،
+ * وبدايةُ الأعراض المتناقضة — لا تمنع الخطّةَ ولا اعتمادَها ولا تعديلَها، وتُكتب سطراً قصيراً أوّلَ الخطّة. والأمانُ لا ينقص: الموانعُ تحسب
+ * المجهولَ بأسوأ قيمه (`forbiddenDevices` · `worstCaseExtra`) والمجموعةُ غيرُ المؤكَّدة باتّحاد موانع المجموعات، والبدايةُ المجهولة حادّة.
+ * **وما يبقى مانعاً**: تناقضُ النصّ وورقةِ السلامة، وبروتوكولُ مكتبةٍ لمجموعة «غير ذلك» أو من غير مجموعةٍ مؤكَّدة (خطأُ كاتبٍ يُصلحه، لا سؤال)،
+ * والعلاماتُ الحمراء الطارئة والمجهولة الخطيرة والمعلَّقة (`agentGateFor` — بوّابةٌ لا سؤال).
+ */
+export const EXAM_ALERT_ONLY_CODES: ReadonlySet<string> = new Set([
+  "exam_group_unconfirmed", "exam_gate_inputs_missing", "exam_caution_inputs_missing", "exam_onset_unconfirmed", "exam_hr_inputs_unknown",
+]);
+/** تنبيهاتُ الخطّة من المعاينة — بترتيب `examConfirmIssues`، بلا تكرار. */
+export function examConfirmAlerts(issues: readonly ExamConfirmIssue[]): string[] {
+  const out: string[] = [];
+  for (const i of issues) if (i.alertAr && EXAM_ALERT_ONLY_CODES.has(i.code) && !out.includes(i.alertAr)) out.push(i.alertAr);
+  return out;
+}
 /**
  * **ما يمنع خطّةً على معاينة الإصدار الثالث** — قاعدةٌ واحدة لكتابة Bionic AI (`applyPlanGates`) ولتعديل الخطّة بعد اعتمادها (`applyEditGates`):
  * المجموعةُ وحالتُها، ومدخلاتُ الموانع، ومدخلاتُ سلامة التمرين بأجهزة الخطّة وبروتوكولها (و«خارج المكتبة» مدخلاتُ الشدّة كلُّها)،
@@ -87,11 +103,25 @@ export function examConfirmIssues(c: ExamConfirmInput, plan: { deviceCodes: read
   const g = (a as any)?.core?.group;
   const out: ExamConfirmIssue[] = [];
   const names = (keys: string[]) => keys.map((k) => examV2MissingLabel(k, g)).join("، ");
-  if (!examGroupConfirmed(a)) out.push({ code: "exam_group_unconfirmed", target: "core.group", reasonAr: GATE_REASONS.exam_group_unconfirmed, keys: ["core.group", "module.condition"] });
+  if (!examGroupConfirmed(a)) out.push({ code: "exam_group_unconfirmed", target: "core.group", reasonAr: GATE_REASONS.exam_group_unconfirmed, keys: ["core.group", "module.condition"],
+    alertAr: "التشخيص لم يُؤكَّد في المعاينة — تأكّد أنّ البروتوكول يناسبه" });
+  //  §4.iw — بدايةُ الأعراض «غير معروف» والنصُّ يذكر مدّة: كانت تُسأل، وصارت تنبيهاً (والمجهولةُ حادّةٌ في الموانع).
+  if (onsetTextConflict(a, c.texts ?? [])) out.push({ code: "exam_onset_unconfirmed", target: "core.onsetKind", reasonAr: GATE_REASONS.exam_onset_unconfirmed, keys: ["core.onsetKind"],
+    alertAr: "بداية الأعراض غير مؤكّدة — عوملت الحالة حادّة احتياطاً" });
   const gi = examGateInputsMissing(a);
-  if (gi.length) out.push({ code: "exam_gate_inputs_missing", target: gi.join(","), reasonAr: `${GATE_REASONS.exam_gate_inputs_missing}: ${names(gi)}`, keys: gi });
-  const cm = examCautionInputsMissing(a, { deviceCodes: plan.deviceCodes, protocolCode: plan.library ? plan.protocolCode : null, outOfLibrary: !plan.library });
-  if (cm.length) out.push({ code: "exam_caution_inputs_missing", target: cm.join(","), reasonAr: `${GATE_REASONS.exam_caution_inputs_missing}: ${names(cm)}`, keys: cm });
+  if (gi.length) out.push({ code: "exam_gate_inputs_missing", target: gi.join(","), reasonAr: `${GATE_REASONS.exam_gate_inputs_missing}: ${names(gi)}`, keys: gi,
+    alertAr: `لم يُسجَّل: ${names(gi)} — مُنع ما يتأثّر به احتياطاً` });
+  const planIn = { deviceCodes: plan.deviceCodes, protocolCode: plan.library ? plan.protocolCode : null, outOfLibrary: !plan.library };
+  //  §4.iw (المراجعة) — **ما لا تقرؤه الموانع يبقى مانعاً**: كبتُ المناعة مع الإبر (والمجهولُ أسوؤه: لا إبر)، وحاصراتُ بيتا والرجفانُ والوزنُ
+  //  للشدّة العالية و«خارج المكتبة». والباقي (السكّريّ والاعتلالُ والصيامُ…) تنبيهٌ قصير.
+  const hard = examCautionSafetyMissing(a, planIn);
+  if (hard.length) out.push({ code: "exam_caution_safety_missing", target: hard.join(","), reasonAr: `${GATE_REASONS.exam_caution_safety_missing}: ${names(hard)}`, keys: hard });
+  const cm = examCautionInputsMissing(a, planIn).filter((k) => !hard.includes(k));
+  if (cm.length) out.push({ code: "exam_caution_inputs_missing", target: cm.join(","), reasonAr: `${GATE_REASONS.exam_caution_inputs_missing}: ${names(cm)}`, keys: cm,
+    alertAr: `تأكّد قبل الجلسة الأولى من: ${names(cm)}` });
+  const hr = examHrInputsUnknown(a, planIn);
+  if (hr.length) out.push({ code: "exam_hr_inputs_unknown", target: hr.join(","), reasonAr: `${GATE_REASONS.exam_hr_inputs_unknown}: ${names(hr)}`, keys: hr,
+    alertAr: `${names(hr)}: غير معروف — الشدّة بمقياس الجهد لا بالنبض` });
   if (plan.library && g === V3_OTHER_GROUP) out.push({ code: "library_protocol_group_other", target: "core.group", reasonAr: GATE_REASONS.library_protocol_group_other, keys: ["core.group"] });
   //  §4.hd (المراجعة) — بروتوكولُ مكتبةٍ من غير مجموعة المعاينة وحالتِها يُسقط موانعَ الحالة (الروبوتُ للجلطة وحدها…) — مانعٌ لا ملاحظة.
   const allowed = protocolsOfExam(a);
@@ -236,6 +266,9 @@ export const GATE_REASONS: Record<string, string> = {
   exam_group_unconfirmed: "مجموعةُ التشخيص وحالتُها لم يؤكّدهما الفاحص",
   exam_gate_inputs_missing: "خانةٌ في المعاينة تحتاجها موانعُ هذه الحالة",
   exam_caution_inputs_missing: "خانةٌ تحتاجها سلامةُ التمرين لم تُسجَّل",
+  exam_caution_safety_missing: "لم يُسجَّل في المعاينة ما تحتاجه سلامةُ هذه الخطّة (الإبر الجافّة أو الشدّة العالية) — احذف ما يحتاجه أو سجّله في المعاينة",
+  exam_hr_inputs_unknown: "غير معروف — يُعامَل بالأسوأ: الشدّةُ بمقياس الجهد لا بالنبض",
+  exam_onset_unconfirmed: "بدايةُ الأعراض «غير معروف» والنصُّ يذكر مدّة — عوملت حادّة",
   library_protocol_group_other: "بروتوكولُ المكتبة يحتاج مجموعةَ التشخيص الحقيقية",
   library_protocol_outside_group: "بروتوكولُ المكتبة ليس من مجموعة المعاينة وحالتِها",
   exam_text_safety_conflict: "في النصّ ما يخالف ورقةَ السلامة",
@@ -300,6 +333,8 @@ export interface GatedPlan {
   phaseNotes: SubmittedPlan["phaseNotes"];
   /** §4.ir — أهدافُ المراحل التي أُسقطت بسببها (غائبٌ في الخطط الأقدم). */
   droppedGoals?: DroppedGoal[];
+  /** §4.iw — تنبيهاتٌ قصيرة أوّلَ الخطّة (الخادمُ ثمّ الكاتب) — غائبٌ بلا تنبيه وفي الخطط الأقدم. */
+  alerts?: string[];
 }
 export interface GateResult { plan: GatedPlan; log: GateLogEntry[]; blocking: GateLogEntry[] }
 
@@ -635,12 +670,16 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
 
   //  G0 — البوّابة.
   if (!ctx.agentGate.allowed) { add({ code: "gate_closed", kind: "blocking", target: null, reasonAr: `${GATE_REASONS.gate_closed}: ${ctx.agentGate.reason}` }); return done(); }
+  let examAlerts: string[] = [];
   //  G0b — §4.hd: معاينةُ الإصدار الثالث — لا خطّةَ على مجموعةٍ لم تُؤكَّد أو مدخلٍ للموانع أو لسلامة التمرين لم يُسجَّل (الكاتبُ يُردّ قبلها؛ وهذه احتياط).
   if (ctx.examConfirm) {
-    for (const i of examConfirmIssues(ctx.examConfirm, { deviceCodes: s.devices.map((d) => d.deviceCode), library, protocolCode: library ? pr?.code ?? null : null })) {
-      add({ code: i.code, kind: "blocking", target: i.target, reasonAr: i.reasonAr });
-    }
+    const issues = examConfirmIssues(ctx.examConfirm, { deviceCodes: s.devices.map((d) => d.deviceCode), library, protocolCode: library ? pr?.code ?? null : null });
+    //  §4.iw — ما كان يُسأل تنبيهٌ لا مانع، والباقي مانعٌ كما كان.
+    for (const i of issues) add({ code: i.code, kind: EXAM_ALERT_ONLY_CODES.has(i.code) ? "warning" : "blocking", target: i.target, reasonAr: i.reasonAr });
+    examAlerts = examConfirmAlerts(issues);
   }
+  //  §4.iw — **تنبيهاتُ الخطّة**: الخادمُ أوّلاً ثمّ الكاتب، بلا تكرار (والمفتاحُ غائبٌ بلا تنبيه — فبصمةُ ما قبلها كما هي).
+  { const al = mergePlanAlerts(examAlerts, s.alertsAr); if (al.length) plan.alerts = al; }
   //  G13b — بروتوكولُ المكتبة موجودٌ حيٌّ معتمَدٌ إن كان من Opus.
   if (library && (!pr || pr.id !== s.protocolId || pr.isArchived || (pr.origin === "opus" && pr.status !== "approved"))) {
     add({ code: "protocol_missing", kind: "blocking", target: `protocol:${s.protocolId}`, reasonAr: GATE_REASONS.protocol_missing });

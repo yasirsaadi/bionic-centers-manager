@@ -8,7 +8,7 @@
 import { snapLineKey, variantOf } from "./physio_device_variant"; // §4.is
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr } from "./btl_devices";
-import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, allowedPlanDeviceTiers, isAgainstEvidence, paramsAtPlanMinutes, planDeviceCount, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, restampPhaseTimeframes, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
+import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, allowedPlanDeviceTiers, isAgainstEvidence, paramsAtPlanMinutes, planDeviceCount, individualSchedule, examConfirmIssues, EXAM_ALERT_ONLY_CODES, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, restampPhaseTimeframes, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_agent";
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText } from "./physio_agent_gates";
@@ -104,7 +104,9 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   // ── EG0b — §4.hd (المراجعة): معاينةُ التشخيص الحرّ — جهازٌ يُضاف (الإبرُ ⟵ كبتُ المناعة) أو بروتوكولٌ شديد لا يُحفظ قبل أن تُسجَّل مدخلاتُه ──
   if (ctx.examConfirm) {
     for (const i of examConfirmIssues(ctx.examConfirm, { deviceCodes: candidate.devices.map((d) => d.deviceCode), library, protocolCode: library ? candidate.protocolCode ?? pr?.code ?? null : null })) {
-      always(i.code, i.target, i.reasonAr);
+      //  §4.iw — ما كان يُسأل تنبيهٌ قصير لا يمنع الحفظ؛ والباقي مانعٌ كما كان.
+      if (EXAM_ALERT_ONLY_CODES.has(i.code)) warn(i.code, i.target, i.alertAr ?? i.reasonAr);
+      else always(i.code, i.target, i.reasonAr);
     }
   }
   // ── EG15 — البروتوكول ──

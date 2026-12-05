@@ -443,7 +443,8 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
       ? { questionsAvailable: false, webResearchAvailable: false, fastPath: { protocolCode: fast.protocolCode, reviewer: "deterministic gates only — no independent reviewer" } }
       : revision
       ? { questionsAvailable: false, webBudget: { searches: WEB_SEARCH_BUDGET, fetches: WEB_FETCH_BUDGET, used: web, reached: web.searches >= WEB_SEARCH_BUDGET || web.fetches >= WEB_FETCH_BUDGET } }
-      : { maxQuestionRounds: MAX_QUESTION_ROUNDS, roundsUsed: job.questionRounds, ...(v3 ? { mustAskBeforeSubmit: mustAsk } : {}),
+      //  §4.iw — لا أسئلة: ما لم يُسجَّل يُذكر للكاتب ليخطّط حوله، والخادمُ يكتب تنبيهَه.
+      : { questionsAvailable: false, ...(v3 ? { unconfirmedExamFacts: mustAsk } : {}),
         webBudget: { searches: WEB_SEARCH_BUDGET, fetches: WEB_FETCH_BUDGET, used: web, reached: web.searches >= WEB_SEARCH_BUDGET || web.fetches >= WEB_FETCH_BUDGET } },
   };
   const revisionRedacted = revision ? redactDeep(revision.obj, ids) : null;

@@ -232,6 +232,7 @@ export function doctorSummary(i: SummaryInput): SummaryPoint[] {
 //   توصياتٌ قصيرة للمريض. كلُّ رقمٍ فيها من الجدول الفعليّ (`planSchedule`) — المصدرُ نفسُه للشاشة والطباعة وملخّص التجربة.
 import { blockingScheduleIssues, deviceAlternates, deviceCountAr, deviceFrequencyAr, planSchedule, sessionsText, type PlanSchedule } from "./physio_plan_schedule";
 import { DEVICE_REQUIRED_SETTINGS } from "./physio_device_settings";
+import { deviceSessionsFrom } from "./physio_quick_edit";
 import { DEVICE_PARAM_FIELDS, DEVICE_PARAM_LABELS } from "./physio_exercises";
 import { EXERCISE_DEVICE_CODE, SHOCKWAVE_DEVICE_CODE, isOffOnShockwaveDay } from "./physio_plans";
 import { btlModelById, unitAr } from "./btl_devices";
@@ -524,3 +525,91 @@ export function therapistBrief(view: PlanView, exec: ExecSheet): TherapistBrief 
   }));
   return { forbidden, stopWhen, devices, phases, home: briefText(view.home.text, 220) };
 }
+
+// ══ الخطّةُ المختصرة (§4.iw الجزء ٢ — قرارُ المالك ٢٠٢٦-١٢-٠٥) ═══════════════════════════════════════════════
+/**
+ * **الخطّةُ المختصرة العملية** — ما يُعرض ويُطبع افتراضاً، والتفصيلُ كلُّه خلف «التفاصيل». قولُ المالك: «توليدُ الخطّة فيه كتابةٌ كثيرة
+ * جدّاً حتى أنا كطبيب لم أقرأ ربّما ٢٠٪ منها» — «الجهازُ الفلانيّ مثلاً ٧ جلسات و١٠ دقائق في كلّ جلسة، ثمّ الجهازُ الذي بعده… ثمّ التمارين:
+ * اسمُه وصورتُه ومدّتُه وشرحٌ بسيطٌ جدّاً».
+ * حتميّةٌ بلا نموذج: **كلُّ عددٍ من الجدول الفعليّ** (`planSchedule` — `applied` بعد حجب يوم الموجات، ومعه ما بعد الزيارات المسموح)،
+ * والجرعةُ من ورقة التنفيذ، والسطرُ الشارح أوّلُ خطوةٍ في البطاقة مختصراً — لا نصَّ يُخترع.
+ */
+export interface ShortPlanDevice {
+  target: string; nameAr: string;
+  /** عددُ الجلسات التي يُعطى فيها فعلاً — `null` حين لا عددَ للخطّة. */ sessions: number | null;
+  minutes: number | null;
+  /** متى — حين لا يُعطى في كلّ جلسة: «الجلسات 1–6» · «مرّة كلّ 7 أيّام» · «بالتناوب مع …». */ when: string | null;
+  /** «الليزر — 7 جلسات — 10 دقائق كلّ جلسة». */ line: string;
+}
+export interface ShortPlanExercise {
+  target: string; targets: string[]; place: "center" | "home"; nameAr: string; image: ExecImage | null;
+  /** الجرعةُ كما تُنفَّذ (مجموعاتٌ وتكرار أو مدّة). */ dose: string;
+  /** متى — نطاقُ الجلسات في المركز إن لم يكن الخطّةَ كلَّها، أو تكرارُ البيت. */ when: string | null;
+  /** شرحٌ بسيطٌ جدّاً — أوّلُ خطوة في البطاقة (أو التعليماتُ المعدَّلة) مختصرةً. */ line: string | null;
+}
+export interface ShortPlan {
+  /** «24 جلسة · 3 في الأسبوع · 45 دقيقة». */ header: string | null;
+  devices: ShortPlanDevice[]; exercises: ShortPlanExercise[];
+  /** تنبيهاتٌ قصيرة: تنبيهاتُ الخطّة ثمّ الممنوعُ وقيودُ المعاينة ثمّ متى يتوقّف. */ alerts: string[];
+  /** ما يمنع البدء (بالأحمر). */ blockers: string[];
+}
+/** تمييزُ العدد بالعربية بالأرقام الإنكليزية (§4.hg): «جلسة واحدة» · «جلستان» · «7 جلسات» · «12 جلسة». */
+export function sessionsCountAr(n: number): string {
+  return n === 1 ? "جلسة واحدة" : n === 2 ? "جلستان" : n >= 3 && n <= 10 ? `${n} جلسات` : `${n} جلسة`;
+}
+export function minutesCountAr(n: number): string {
+  return n === 1 ? "دقيقة واحدة" : n === 2 ? "دقيقتان" : n >= 3 && n <= 10 ? `${n} دقائق` : `${n} دقيقة`;
+}
+export const SHORT_LINE_MAX = 90;
+export const SHORT_ALERT_MAX = 110;
+
+export function shortPlan(view: PlanView, exec: ExecSheet, alerts: readonly string[] | null | undefined): ShortPlan {
+  const sch = exec.schedule;
+  const total = sch.totalSessions;
+  const devices: ShortPlanDevice[] = exec.devices.map((d) => {
+    const key = d.target.replace(/^device:/, "");
+    const applied = sch.applied.find((x) => (x.key ?? x.deviceCode) === key)?.sessions ?? [];
+    const per = sch.periodic.find((x) => (x.key ?? x.deviceCode) === key);
+    const after = per && per.afterBlockAllowed ? per.afterBlock : 0;
+    //  §4.iw الجزء ٣ — قاعدةٌ واحدة مع «تعديل سريع» (`deviceSessionsFrom`).
+    const sessions = deviceSessionsFrom(sch, key);
+    const rg = sch.ranges.find((x) => (x.key ?? x.deviceCode) === key);
+    const when = per ? `مرّة كلّ ${per.everyDays} ${per.everyDays >= 3 && per.everyDays <= 10 ? "أيّام" : "يوم"}${after ? ` (منها ${after} بعد آخر جلسة)` : ""}`
+      : d.alternates.length ? `بالتناوب مع ${d.alternates.join(" و")} — أحدهما في الجلسة`
+      : rg ? `الجلسات ${visitSpanText(rg.from, rg.to)}`
+      : total && applied.length && applied.length < total ? `الجلسات ${sessionsText(applied)}` : null;
+    const line = [d.nameAr, sessions != null ? sessionsCountAr(sessions) : null, d.minutes ? `${minutesCountAr(d.minutes)} كلّ جلسة` : null].filter(Boolean).join(" — ");
+    return { target: d.target, nameAr: d.nameAr, sessions, minutes: d.minutes, when, line };
+  });
+  //  السطرُ الشارح من البطاقة (خطواتُها في `PlanView`) أو التعليماتِ المعدَّلة.
+  const stepsOf = new Map<string, string[]>();
+  for (const ph of view.phases) for (const it of ph.items) if (it.kind === "exercise") stepsOf.set(it.target, it.steps);
+  const whole = total ? `1–${total}` : null;
+  const exercises: ShortPlanExercise[] = exec.exercises.map((x) => {
+    const steps = x.steps.length ? x.steps : stepsOf.get(x.target) ?? [];
+    let when: string | null;
+    if (x.group === "home") when = x.when.replace(/^في البيت\s*—\s*/, "").trim() || null;
+    else {
+      const m = /الجلسات ([^·]+)/.exec(x.when);
+      const span = m ? m[1].trim() : null;
+      //  النطاقُ معزولٌ باتّجاهه — «1–6» داخل سطرٍ عربيّ ينقلب «6-1» (صورةُ التحقّق).
+      when = span && span !== whole ? `الجلسات \u2066${span}\u2069` : null;
+    }
+    return { target: x.target, targets: x.targets, place: x.group, nameAr: x.nameAr, image: x.image, dose: x.dose, when, line: briefText(steps[0], SHORT_LINE_MAX) };
+  });
+  const out: string[] = [];
+  const push = (t: string | null) => { const s = (t ?? "").replace(/\s+/g, " ").trim(); if (s && !out.includes(s)) out.push(s); };
+  for (const a of alerts ?? []) push(a);
+  for (const f of view.forbidden) push(`ممنوع: ${briefText(f, SHORT_ALERT_MAX)}`);
+  for (const c of view.constraints) push(`قيدُ المعاينة: ${briefText(c, SHORT_ALERT_MAX)}`);
+  for (const c of view.cautions ?? []) push(briefText(c, SHORT_ALERT_MAX));
+  for (const r of view.stopRules.slice(0, 3)) {
+    const t = r.replace(/^(?:توقّف|توقف|أوقف|اوقف)\s*(?:التمرين|الجلسة)?\s*(?:إذا|اذا|عند)?\s*/, "").trim();
+    if (t) push(`أوقف إذا: ${briefText(t, SHORT_ALERT_MAX)}`);
+  }
+  const d = view.dose;
+  const header = [d.totalSessions ? sessionsCountAr(d.totalSessions) : null, d.sessionsPerWeek ? `${d.sessionsPerWeek} في الأسبوع` : null,
+    d.sessionMinutes ? `${minutesCountAr(d.sessionMinutes)} للجلسة` : null].filter(Boolean).join(" · ") || null;
+  return { header, devices, exercises, alerts: out, blockers: exec.diagnosis.blockers.map((b) => briefText(b, 160) ?? b) };
+}
+const visitSpanText = (a: number, b: number) => `⁦${a}–${b}⁩`;

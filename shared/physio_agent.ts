@@ -7,7 +7,7 @@ import { parseExerciseDose, type ExerciseDoseInput } from "./physio_exercise_dos
 import { digitText } from "./digits";
 import { arabicPluralCategory, type CountForms } from "./staff_greeting";
 import { canApproveProtocols, type ProtocolSessionLike, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
-import { canViewPlans, planVisibleTo } from "./physio_plans";
+import { canViewPlans, canWritePlans, planVisibleTo } from "./physio_plans";
 import { TEXT_SAFETY_TERMS } from "./physio_exam_text_safety";
 import { askedFieldNotNeeded, canBeUnknown, conditionOf, EXAM_UNKNOWN_VALUE, examV2MissingLabel, isNeverAskable, moduleOf, V2_MODULES, type V2Value } from "./physio_exam_v2";
 
@@ -203,6 +203,7 @@ export const JOB_ERROR_TEXTS: Record<string, string> = {
   revision_declined: "يرى Bionic AI ألّا يُنفَّذ التعديلُ المطلوب",
   revision_no_change: "لم يغيّر Bionic AI شيئاً في الخطّة بعد البوّابات",
   questions_in_revision: "سأل Bionic AI مرّتين — الأسئلةُ غيرُ متاحة في التعديل",
+  questions_disabled: "حاول Bionic AI أن يسأل مرّتين — الأسئلةُ معطّلة، أعِد المحاولة",
   //  §4.hz — المسارُ السريع (تجربةٌ وحدها).
   fast_path_ineligible: "لا تصلح المعاينةُ للمسار السريع — تُكتب بالمسار الكامل",
   fast_path_protocol_missing: "بروتوكولُ المسار السريع غيرُ موجود في المكتبة",
@@ -457,10 +458,59 @@ export interface SubmittedPlan {
   alternatives: { protocolId: number; whyNotAr: string }[];
   assumptions: string[];
   sources: AgentSource[];
+  /** §4.iw — **تنبيهاتٌ قصيرة أوّلَ الخطّة** بدل الأسئلة (قرارُ المالك ٢٠٢٦-١٢-٠٥): ما كان Bionic AI سيسأل عنه يكتبه سطراً قصيراً واضحاً للمعالج. */
+  alertsAr?: string[];
 }
 
 const T = PROTOCOL_TEXT_MAX;
 const D = DEVICE_TEXT_MAX;
+
+
+// ══ §4.iw — تنبيهاتُ الخطّة بدل الأسئلة (قرارُ المالك ٢٠٢٦-١٢-٠٥) ═══════════════════════════════════════
+/** أقصى عدد تنبيهات الكاتب، وأقصى طول التنبيه — والزائدُ يُردّ إلى الكاتب بسببه ولا يُقصّ صامتاً (درسُ §4.fp). */
+export const PLAN_ALERTS_MAX = 5;
+export const PLAN_ALERT_MAX_CHARS = 120;
+function parseAlerts(v: unknown, errors: string[]): string[] {
+  if (v == null) return [];
+  if (!Array.isArray(v)) { errors.push("alerts_ar must be an array of short Arabic strings."); return []; }
+  const out: string[] = [];
+  for (const raw of v) {
+    const t = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+    if (!t) continue;
+    if (t.length > PLAN_ALERT_MAX_CHARS) { errors.push(`alerts_ar: "${t.slice(0, 60)}…" is ${t.length} characters — each alert must be one short line of at most ${PLAN_ALERT_MAX_CHARS} characters.`); continue; }
+    if (!out.includes(t)) out.push(t);
+  }
+  if (out.length > PLAN_ALERTS_MAX) errors.push(`alerts_ar has ${out.length} alerts — at most ${PLAN_ALERTS_MAX}; keep only what the therapist must check before or during the sessions.`);
+  return out;
+}
+// ══ §4.iw الجزء ٢ — **نصوصُ الكاتب قصيرة** (قرارُ المالك ٢٠٢٦-١٢-٠٥: «الخطّةُ فيها كتابةٌ كثيرة جدّاً … اجعلها مختصرة جدّاً») ══
+/** الحدُّ الذي يُطلب في التعليمات (جملةٌ أو جملتان) — والسقفُ الذي يُردّ فوقه إلى الكاتب بسببه ضعفُه تقريباً، فلا تسقط وظيفةٌ بحرفٍ زائد
+ *  ولا يُقصّ نصٌّ صامتاً (درسُ §4.fp). للخطّة الجديدة وحدها: التعديلُ (`amend`) يعيد نصوصَ نسخةٍ قديمة قد تطول. */
+export const PLAN_TEXT_SOFT: Record<string, number> = {
+  rationale_ar: 300, goals_ar: 300, precautions_ar: 400, stop_rules_ar: 400, home_program_ar: 400,
+  "devices[].reason_ar": 120, "devices[].reassess_ar": 120, "phase_notes[].note_ar": 150, "assumptions[]": 150,
+};
+export const PLAN_TEXT_HARD: Record<string, number> = {
+  rationale_ar: 700, goals_ar: 700, precautions_ar: 900, stop_rules_ar: 900, home_program_ar: 900,
+  "devices[].reason_ar": 300, "devices[].reassess_ar": 300, "phase_notes[].note_ar": 350, "assumptions[]": 350,
+};
+/** نصٌّ فوق سقفه ⟵ سببٌ يُردّ إلى الكاتب (يقول الحدَّ المطلوب لا السقف). */
+export function planTextLengthErrors(fields: readonly { key: string; label: string; text: string | null | undefined }[]): string[] {
+  const out: string[] = [];
+  for (const f of fields) {
+    const hard = PLAN_TEXT_HARD[f.key], soft = PLAN_TEXT_SOFT[f.key];
+    const n = (f.text ?? "").trim().length;
+    if (hard && n > hard) out.push(`${f.label} is ${n} characters — too long. Keep it short: about ${soft} characters (one or two short sentences). The therapist reads a short practical plan.`);
+  }
+  return out;
+}
+
+/** **تنبيهاتُ الخطّة بالترتيب**: تنبيهاتُ الخادم أوّلاً ثمّ الكاتب، بلا تكرار. */
+export function mergePlanAlerts(...lists: readonly (readonly string[] | null | undefined)[]): string[] {
+  const out: string[] = [];
+  for (const l of lists) for (const raw of l ?? []) { const t = String(raw ?? "").replace(/\s+/g, " ").trim(); if (t && !out.includes(t)) out.push(t); }
+  return out;
+}
 
 /** **قفلُ التعديل بعد الاعتماد** (§4.hb ٣.٥): الوضعُ والبروتوكولُ من النسخة النافذة، ولا بطاقاتٍ مقترحة ولا بروتوكولَ عامّاً؛
  *  في المكتبة تعديلٌ بالفرق (`exercise_changes`) بلا مراحل، وخارجَها المراحلُ كاملةً بلا `exercise_changes`. */
@@ -586,6 +636,22 @@ export function parseSubmittedPlan(input: unknown, amend: AmendLock | null = nul
   }
   const sources: AgentSource[] = arr(o.sources).map((raw) => { const s = obj(raw); return { title: str(s.title, 1000), url: str(s.url, 1000),
     org: strOrNull(s.org, 300), year: intOrNull(s.year), usedFor: strOrNull(s.used_for, 1000) }; }).filter((s) => s.url || s.title);
+  //  §4.iw الجزء ٢ — النصوصُ قصيرة في الخطّة الجديدة (التعديلُ يعيد نصوصاً قديمة فلا يُحاسَب بها).
+  if (!amend) {
+    errors.push(...planTextLengthErrors([
+      { key: "rationale_ar", label: "rationale_ar", text: strOrNull(o.rationale_ar, T) },
+      { key: "goals_ar", label: "goals_ar", text: strOrNull(o.goals_ar, T) },
+      { key: "precautions_ar", label: "precautions_ar", text: strOrNull(o.precautions_ar, T) },
+      { key: "stop_rules_ar", label: "stop_rules_ar", text: strOrNull(o.stop_rules_ar, T) },
+      { key: "home_program_ar", label: "home_program_ar", text: strOrNull(o.home_program_ar, T) },
+      ...devices.flatMap((d) => [
+        { key: "devices[].reason_ar", label: `devices ${d.deviceCode} reason_ar`, text: d.reasonAr },
+        { key: "devices[].reassess_ar", label: `devices ${d.deviceCode} reassess_ar`, text: d.reassessAr },
+      ]),
+      ...arr(o.phase_notes).map((raw, i) => ({ key: "phase_notes[].note_ar", label: `phase_notes[${i}].note_ar`, text: str(obj(raw).note_ar, D) })),
+      ...arr(o.assumptions).map((a, i) => ({ key: "assumptions[]", label: `assumptions[${i}]`, text: str(a, D) })),
+    ]));
+  }
   const value: SubmittedPlan = {
     mode: (mode ?? "library") as SubmittedPlan["mode"], protocolId, track,
     startingPhase: intOrNull(o.starting_phase) ?? 1,
@@ -610,12 +676,13 @@ export function parseSubmittedPlan(input: unknown, amend: AmendLock | null = nul
       .filter((a) => a.protocolId > 0),
     assumptions: arr(o.assumptions).map((a) => str(a, D)).filter(Boolean).slice(0, 30),
     sources,
+    alertsAr: parseAlerts(o.alerts_ar, errors),
   };
   //  قرارُ المالك ٢٠٢٦-١٢-٠١ — **لا نصَّ في الخطّة يخاطب الفاحص**: الخطّةُ تُعتمد وتُطبع للمعالجين، وسطرُ «يُرجى من الفاحص … قبل التوقيع» يبقى فيها.
   //  يُردّ إلى الكاتب (لا يُحذف صامتاً): يسأل بدله أو يكتبه افتراضاً محايداً.
   for (const hit of examinerAddressedTexts(value)) {
     errors.push(`${hit.path} addresses the examiner ("${hit.text.slice(0, 120)}"). Plan texts are approved and printed for the therapists: never ask the examiner for anything or mention signing. `
-      + "If an exam fact is missing or contradicts the free text, ask it with ask_questions (affects = \"exam_field\"); otherwise state it as a neutral fact in assumptions (\"UNKNOWN: …\").");
+      + "If an exam fact is missing, write one short alert in alerts_ar for the therapist (e.g. \"تأكّد من السكري قبل الجلسة الأولى\"); if it contradicts the free text, call report_new_finding.");
   }
   return errors.length ? { ok: false, errors } : { ok: true, value };
 }
@@ -749,6 +816,7 @@ export const SUBMIT_PLAN_SCHEMA: Js = O({
   alternatives: A(O({ protocol_id: I(), why_not_ar: S() })),
   assumptions: A(S()),
   sources: A(O({ title: S(), url: S(), org: nul(S()), year: nul(I()), used_for: nul(S()) })),
+  alerts_ar: A(S()),
 });
 export const ASK_QUESTIONS_SCHEMA: Js = O({ questions: A(O({ id: S(), text_ar: S(), why_en: S(), affects: E(QUESTION_AFFECTS),
   exam_fields: A(S()), suggestions: A(O({ field: S(), value: S() })) })) });
@@ -809,7 +877,20 @@ export const OPUS_AWAITING_ALLOWED = ["approve", "opus-discard", "delete", "opus
 /** **خطّةُ Opus بعد الاعتماد** (§4.hb): تُعدَّل بـ«تعديل الخطّة» و«اطلب من Opus تعديلاً» وحدهما وبيد المعتمِد، فكلُّ حفظٍ نسخة؛
  *  وأبوابُ التعديل القديمة (الخطّةُ والمراحلُ والمقاييسُ وتغييرُ النوع) تُردّ لأيّ أحد. */
 export const OPUS_VERSIONED_BLOCKED = ["update", "phases", "measures", "change-protocol"] as const;
-export const OPUS_VERSIONED_ERROR = "خطّةُ Bionic AI المعتمَدة تُعدَّل من «تعديل الخطّة» أو «اطلب من Bionic AI تعديلاً» بيد المسؤول أو المشرف العام — فكلُّ حفظٍ نسخةٌ مرقّمة";
+export const OPUS_VERSIONED_ERROR = "خطّةُ Bionic AI المعتمَدة تُعدَّل من «تعديل سريع» أو «تعديل الخطّة» بيد المسؤول أو المشرف العام أو أخصائيّ فرع الخطّة — فكلُّ حفظٍ نسخةٌ مرقّمة";
+/**
+ * §4.iw الجزء ٣ — **مَن يعدّل خطّةَ Bionic AI المعتمَدة تعديلاً مباشراً** (قرارُ المالك ٢٠٢٦-١٢-٠٥: «قابلةٌ للتعديل والحذف والإضافة»):
+ * المعتمِد (المسؤولُ والمشرفُ العام) في كلّ فرع، **وأخصائيُّ العلاج الطبيعي في فرع الخطّة نفسِه** — فرعُها في فروعه المُسنَدة بنصّها
+ * (`scope`)، لا ملفٌّ أُتيح لفرعه. والمنفّذُ والطبيبُ والاستقبالُ لا (كـ«حذف الخطّة» §4.eh). و«اطلب من Bionic AI تعديلاً» للمعتمِد وحده كما كان.
+ */
+export function canEditOpusPlan(s: ProtocolSessionLike | null | undefined, planBranchId: number, scope: readonly number[] | null): boolean {
+  if (!s) return false;
+  if (canApproveProtocols(s)) return true;
+  return canWritePlans(s) && Array.isArray(scope) && scope.includes(Number(planBranchId));
+}
+export const OPUS_EDIT_FORBIDDEN_TEXT = "يعدّل خطّةَ Bionic AI المسؤولُ أو المشرفُ العام أو أخصائيُّ فرع الخطّة";
+/** §4.iw (المراجعة) — مراجعةُ بندٍ «لم يُتحقَّق» مع قيود المعاينة للمعتمِد وحده (§4.hx): غيرُه يحذف البندَ أو يعدّله. */
+export const CONSTRAINT_REVIEW_APPROVER_ONLY_TEXT = "مراجعةُ القيد للمسؤول أو المشرف العام — احذف البندَ أو عدّله";
 export function opusApprovedBlocked(p: { origin?: string | null; status: string }, action: string): string | null {
   if (p.origin !== "opus" || isOpusAwaiting(p)) return null;
   return (OPUS_VERSIONED_BLOCKED as readonly string[]).includes(action) ? OPUS_VERSIONED_ERROR : null;
