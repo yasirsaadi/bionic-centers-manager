@@ -318,7 +318,13 @@ export function useUpdateVisit() {
         credentials: "include",
       });
 
-      if (!res.ok) throw new Error("فشل في تحديث الزيارة");
+      //  §4.iv التكملة ٢ — **والسببُ يُقال** كما في التسجيل (العلامةُ الطارئة، قاعدةُ التاريخ…) لا «فشل» عامّاً.
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        const err: any = new Error(body?.message || body?.error || "فشل في تحديث الزيارة");
+        err.code = body?.code ?? null;
+        throw err;
+      }
       return { patientId, visit: await res.json() };
     },
     //  السجلّ (تحكّمُ الذاكرة، 2026-08-30): نفسُ اعتماد تبويب التاريخ على
