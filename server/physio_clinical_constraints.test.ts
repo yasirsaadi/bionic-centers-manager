@@ -142,6 +142,11 @@ async function main() {
   same("ق.٦ **الحكم**: المخالفُ `violation` والباقي `unverified`؛ التعليماتُ المعدَّلة تزيل المخالفة، والمراجعةُ ببصمتها تقبل البندَ — وأيُّ تغييرٍ بعدها يُسقطها",
     [v1.findings.map((f) => [f.target, f.kind]), v2.findings.map((f) => [f.target, f.kind]), v2.reviewedTargets, v3.findings.map((f) => [f.target, f.kind])],
     [[["exercise:1:1", "violation"], ["exercise:1:2", "unverified"]], [["exercise:1:1", "unverified"]], ["exercise:1:2"], [["exercise:1:1", "violation"], ["exercise:1:2", "unverified"]]]);
+  //  §4.is — **هدفُ الجهاز بالسطر**: استعمالان للتحفيز بندان مستقلّان (`device:electro#a` و`device:electro#b`) — فالمراجعةُ والإزالةُ لأحدهما لا تمسّ الآخر،
+  //  والسطرُ الوحيد هدفُه الرمزُ كما كان.
+  same("ق.٦ب **بندُ الجهاز بالسطر**: هدفان لاستعمالَي التحفيز، والسطرُ الوحيد `device:tecar`", constraintVerdict({ ...view(null), phases: [],
+    devices: [{ deviceCode: "electro", variantKey: "a", nameAr: "تحفيز أ", parameters: "x" }, { deviceCode: "electro", variantKey: "b", nameAr: "تحفيز ب", parameters: "y" },
+      { deviceCode: "tecar", nameAr: "تيكار", parameters: "z" }] }, C, new Map()).findings.map((f) => f.target), ["device:electro#a", "device:electro#b", "device:tecar"]);
   same("ق.٧ بلا قيودٍ لا حكم، والبصمةُ ثابتةٌ بترتيب المفاتيح", [constraintVerdict(view(null), [], new Map()).findings.length,
     stableFingerprint({ a: 1, b: [2] }) === stableFingerprint({ b: [2], a: 1 }), stableFingerprint({ a: 1 }) === stableFingerprint({ a: 2 })], [0, true, false]);
   same("ق.٨ **ملاحظةُ المراجِع عن قيدٍ طبّيّ** (كبيرةٌ أو حرجة، بمجالها أو بكلماتها) لا تُقرّ، والصغيرةُ والجرعةُ لا", [
@@ -759,6 +764,32 @@ async function main() {
     if (ap31c.json?.code === "proposal_changed") ap31c = await approve(Number(pl31c.id));
     same("ك.١٤ **ونسخةُ الكاتب بالنطاق الموافق تُقبل كما هي**: جولةُ كتابةٍ واحدة والاعتمادُ ٢٠٠",
       [calls.filter((c) => c.role === "writer").length, ap31c.status], [1, 200]);
+    //  §4.is — **تصحيحُ الجدول بالسطر**: استعمالان للتيكار (`pre` بلا شرط إعادة نظر و`post` بشرطه) — المانعُ على `tecar#pre` وحده، والشرطُ يُكتب فيه
+    //  وحده، وإزالةُ `post` لا تزيل `pre`. (كانت المطابقةُ بالرمز: الشرطُ على أوّل تيكار، والإزالةُ تمحو الاثنين.)
+    await q(`INSERT INTO physio_protocol_devices (protocol_id, device_id, evidence, minutes, params, centre_use, display_order, variant_key, variant_ar, variant_en) VALUES
+      ($1, $2, 'optional', 15, '{}'::jsonb, 'adjunct', 5, 'pre', 'قبل التمرين', 'before exercise'), ($1, $2, 'optional', 15, '{}'::jsonb, 'adjunct', 6, 'post', 'بعد التمرين', 'after exercise'),
+      ($1, $2, 'optional', 15, '{}'::jsonb, 'adjunct', 7, 'mid', 'أثناء التمرين', 'during exercise')`, [P, devId.tecar]);
+    const K15 = planK([devLine("exercise", "core", 35), devLine("tecar", "adjunct", 15, { variant_key: "pre", reassess_ar: null }),
+      devLine("tecar", "adjunct", 15, { variant_key: "post", reassess_ar: "يُعاد النظر بعد 6 جلسات: إن لم يخفّ الألم يُوقف" }),
+      devLine("tecar", "adjunct", 15, { variant_key: "mid", reassess_ar: "يُعاد النظر بعد 6 جلسات: إن لم يخفّ الألم يُوقف" })], { sessions_per_week: 6 });
+    const p15 = await patient("سطران للتيكار");
+    await sign(p15, "ألم أسفل الظهر المزمن غير النوعي", plain());
+    resetModel(); for (let k = 0; k < 3; k++) queues.writer.push(msg([tu("submit_plan", K15)])); queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const pl15 = await planOfJob(Number((await jobsOf(p15))[0].id));
+    const sc15 = (await proposal(Number(pl15.id))).constraintCheck?.schedule;
+    const R15 = "يُعاد النظر بعد 4 جلسات: إن لم يتحسّن المدى يُوقف";
+    const fx15 = await fix(Number(pl15.id), { deviceSchedule: [{ deviceCode: "tecar", variantKey: "pre", reassessAr: R15 }] });
+    const rm15 = await fix(Number(pl15.id), { deviceSchedule: [{ deviceCode: "tecar", variantKey: "post", remove: true }] });
+    const rmc15 = await fix(Number(pl15.id), { removeDevices: ["tecar#mid"] });
+    const res15 = (await q(`SELECT result FROM physio_agent_jobs WHERE id = (SELECT agent_job_id FROM physio_plans WHERE id = $1)`, [pl15.id]))[0]?.result;
+    const devs15 = (res15?.final?.regated?.snapshot?.devices ?? []) as any[];
+    same("ك.١٥ **تصحيحُ «جدول الأجهزة» بالسطر**: مانعُ الشرط على `tecar#pre` وحده واللوحُ يحمل الاستعمالاتِ بمفاتيحها، والشرطُ يُكتب في `pre` وحده، وإزالةُ `post` من الجدول و`mid` من لوح القيود تُبقي `pre`",
+      [(sc15?.issues ?? []).filter((i: any) => i.code === "adjunct_reassess_missing").map((i: any) => i.target),
+        (sc15?.devices ?? []).filter((d: any) => d.deviceCode === "tecar").map((d: any) => d.variantKey ?? ""),
+        fx15.status, rm15.status, rmc15.status, devs15.filter((d) => d.deviceCode === "tecar").map((d) => [d.variantKey ?? "", d.reassessAr])],
+      [["device:tecar#pre"], ["pre", "post", "mid"], 200, 200, 200, [["pre", R15]]]);
+    await q(`DELETE FROM physio_protocol_devices WHERE protocol_id = $1 AND device_id = $2 AND variant_key IN ('pre', 'post', 'mid')`, [P, devId.tecar]);
     //  عرضُ التجربة (المسؤولُ وحده) يقرأ الجدولَ نفسَه: الأجهزةُ في ورقته كما في «الخطّة كاملة» للاقتراح نفسِه، وغيرُ قابلٍ للتنفيذ.
     const srcJ = (await q(`SELECT * FROM physio_agent_jobs WHERE id = $1`, [jK.id]))[0];
     const evalRow = (await q(`INSERT INTO physio_agent_jobs (patient_id, exam_id, branch_id, kind, trigger, exam_fingerprint, status, finished_at, started_at, result)

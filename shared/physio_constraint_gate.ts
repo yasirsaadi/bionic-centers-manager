@@ -13,6 +13,7 @@
 //     بنصّها وبوسومها المنظّمة (`movement_tags` — ترحيل ٢٣٤) وبكلّ زاويةٍ مكتوبة فيها لذلك المفصل فوق الحدّ (`angleHits`).
 import { normalizeArabicForSearch } from "./physio_exam_text_safety";
 import { toEnglishDigits } from "./digits";
+import { snapLineKey } from "./physio_device_variant";
 import { baghdadTodayYmd } from "./visit_date";
 import { addDaysYmd, protocolDefaultConstraintsForCode } from "./physio_postop_defaults";
 
@@ -565,7 +566,7 @@ export interface ConstraintCardTexts {
 }
 /** ما يحتاجه الحكمُ من اللقطة — بنيةٌ دنيا لا تستورد `physio_plan_versions` (يستورد هذا الملفّ). */
 export interface ConstraintSnapshotView {
-  devices: readonly { deviceCode: string; nameAr: string; parameters?: string | null; parametersEn?: string | null; note?: string | null; noteEn?: string | null; reasonAr?: string | null }[];
+  devices: readonly { deviceCode: string; variantKey?: string | null; nameAr: string; parameters?: string | null; parametersEn?: string | null; note?: string | null; noteEn?: string | null; reasonAr?: string | null }[];
   phases: readonly { position: number; nameAr: string; education: string | null; educationEn: string | null; notes: string | null; notesEn: string | null;
     /** سليم Q7 — أوّلُ جلسةٍ في المرحلة: بدايتُها الممكنة للقيد ذي النهاية (`ConstraintTiming`). */
     sessionFrom?: number | null;
@@ -593,7 +594,8 @@ export function stableFingerprint(v: unknown): string {
 export const exerciseTarget = (phase: number, exerciseId: number) => `exercise:${phase}:${exerciseId}`;
 export const HOME_TARGET = "texts:home_program";
 export const phaseTextTarget = (phase: number) => `phase_text:${phase}`;
-export const deviceTarget = (code: string) => `device:${code}`;
+/** §4.is — **بالسطر** (`snapLineKey`): الرمزُ للسطر الوحيد، و`code#variant` لاستعمال الجهاز — فاستعمالان لا يتشاركان هدفاً. */
+export const deviceTarget = (lineKey: string) => `device:${lineKey}`;
 
 interface CheckedItem {
   target: string; labelAr: string; parts: ItemPart[]; freeText: boolean;
@@ -646,7 +648,7 @@ function itemsOf(s: ConstraintSnapshotView, cards: ReadonlyMap<number, Constrain
   }
   //  الأجهزةُ بنصوصها (الإعداداتُ والملاحظةُ والسبب) — وضعيةُ الجلسة قد تُكتب فيها («واقفاً منحنياً على الطاولة»).
   for (const d of s.devices) {
-    out.push({ target: deviceTarget(d.deviceCode), labelAr: d.nameAr, freeText: true, deviceCode: d.deviceCode,
+    out.push({ target: deviceTarget(snapLineKey(d)), labelAr: d.nameAr, freeText: true, deviceCode: d.deviceCode,
       //  جهازُ التحريك المستمرّ يثني الركبةَ أو الوركَ نفسَه — زاويتُه بلا ذكر مفصل للركبة.
       fallbackJoint: d.deviceCode === "cpm" ? "knee" : null, parts: [
       { field: "deviceName", labelAr: "الجهاز", text: d.nameAr }, { field: "parameters", labelAr: "الإعدادات", text: d.parameters }, { field: "parametersEn", labelAr: "الإعدادات (إنكليزية)", text: d.parametersEn },
@@ -739,8 +741,8 @@ export function constraintVerdict(s: ConstraintSnapshotView, constraints: readon
     for (const d of s.devices) {
       if (!WEIGHT_BEARING_DEVICES.has(d.deviceCode)) continue;
       //  الروبوتُ مخالفةٌ دائماً — تحلّ محلَّ «لم يُتحقَّق» لبنده.
-      for (let i = findings.length - 1; i >= 0; i--) if (findings[i].target === deviceTarget(d.deviceCode)) findings.splice(i, 1);
-      findings.push({ target: deviceTarget(d.deviceCode), itemLabelAr: d.nameAr, kind: "violation", constraints: wbKeys, hits: [], fingerprint: stableFingerprint({ keys: startKeys, d: d.deviceCode }),
+      for (let i = findings.length - 1; i >= 0; i--) if (findings[i].target === deviceTarget(snapLineKey(d))) findings.splice(i, 1);
+      findings.push({ target: deviceTarget(snapLineKey(d)), itemLabelAr: d.nameAr, kind: "violation", constraints: wbKeys, hits: [], fingerprint: stableFingerprint({ keys: startKeys, d: d.deviceCode }),
         reasonAr: `«${d.nameAr}» يحمّل الساقَ وقيدُ المعاينة: ${wbKeys.map((k) => startLabel.get(k) ?? CONSTRAINT_LABELS[k]).join("؛ ")}`, fixAr: "أزل الجهازَ من الخطّة" });
     }
   }

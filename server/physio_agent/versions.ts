@@ -6,7 +6,7 @@
 //  • **يُلتزم ثمّ ٤٠٩** (D14): ما يجب حفظُه مع الردّ ٤٠٩ (اقتراحٌ صُحّح · قدُم) يُكتب ويُعاد نتيجةً `{ ok: false, code }` — لا كتابةَ ثمّ رميٌ في معاملةٍ واحدة.
 //  • الممنوعُ لكلّ ما بعد الاعتماد (D10): مصفوفةُ أحدث معاينةٍ حيّة ∪ ما منعه المعتمِدون في **كلّ** اعتمادٍ حيّ للمريض ∪ ما منعه المعتمِدُ في النسخة النافذة.
 import { applyExerciseDose, EXERCISE_DOSE_CODES, parseExerciseDose, structuredFromRow, structuredRow } from "@shared/physio_exercise_dose";
-import { deviceLineName, snapLineKey } from "@shared/physio_device_variant"; // §4.is
+import { deviceLineKey, deviceLineName, snapLineKey } from "@shared/physio_device_variant"; // §4.is
 import { structuredOf } from "@shared/physio_plan_versions";
 import { createHash } from "crypto";
 import { sql } from "drizzle-orm";
@@ -565,7 +565,7 @@ function proposalScheduleCheck(res: EditGateResult) {
   const issues = res.blocking.filter((b) => SCHEDULE_FIX_CODES.has(b.code)).map((b) => ({ code: b.code, target: b.target, reasonAr: b.reasonAr }));
   return {
     issues,
-    devices: res.snapshot.devices.filter((d) => d.deviceCode !== "exercise").map((d) => ({ deviceCode: d.deviceCode, nameAr: d.nameAr, use: d.use,
+    devices: res.snapshot.devices.filter((d) => d.deviceCode !== "exercise").map((d) => ({ deviceCode: d.deviceCode, ...(d.variantKey ? { variantKey: d.variantKey } : {}), nameAr: d.nameAr, use: d.use,
       minutes: d.minutes ?? null, everyDays: d.everyDays ?? null, times: d.times ?? null, afterBlock: d.afterBlock === true,
       reasonAr: d.reasonAr || null, reassessAr: d.reassessAr ?? null, visitsFrom: d.visitsFrom ?? null, visitsTo: d.visitsTo ?? null })),
     totalSessions: res.snapshot.totalSessions ?? null,
@@ -640,18 +640,21 @@ export async function correctProposalConstraints(planId: number, body: any, acto
       //  العربيُّ ما كتبه المعتمِد، والإنكليزيُّ القديم يُمحى دائماً (قد يحمل المخالفةَ وحده).
       c.texts.homeProgramAr = t; c.texts.homeProgramEn = null;
     }
-    for (const code of removeDevices) {
-      const d = c.devices.find((x) => x.deviceCode === code);
+    //  §4.is — **بالسطر** (`snapLineKey`): مفتاحُ الإزالة هدفُ البند نفسُه (`device:<الرمز>` للسطر الوحيد و`device:<الرمز>#<الاستعمال>`)، فإزالةُ استعمالٍ
+    //  لا تزيل استعمالَ الجهاز الآخر، وتصحيحُ الجدول على السطر المسمّى لا على أوّل سطرٍ بالرمز.
+    for (const lineKey of removeDevices) {
+      const d = c.devices.find((x) => snapLineKey(x) === lineKey);
       if (!d) return refused(400, "correction_invalid", "جهازٌ ليس في الخطّة — أعد تحميلها");
-      c.devices = c.devices.filter((x) => x.deviceCode !== code);
-      c.removed.push({ deviceCode: code, reasonAr: "أزاله المعتمِدُ لقيدٍ في المعاينة", by: "approver", code: "constraint_fix" });
+      c.devices = c.devices.filter((x) => snapLineKey(x) !== lineKey);
+      c.removed.push({ deviceCode: d.deviceCode, reasonAr: "أزاله المعتمِدُ لقيدٍ في المعاينة", by: "approver", code: "constraint_fix" });
     }
     for (const sd of schedIn) {
-      const d = c.devices.find((x) => x.deviceCode === String(sd?.deviceCode ?? ""));
+      const lineKey = deviceLineKey(String(sd?.deviceCode ?? ""), typeof sd?.variantKey === "string" ? sd.variantKey : null);
+      const d = c.devices.find((x) => snapLineKey(x) === lineKey);
       if (!d) return refused(400, "correction_invalid", "جهازٌ ليس في الخطّة — أعد تحميلها");
       //  إزالةُ الجهاز من «جدول الأجهزة» (مراجعةُ Codex على #867): بديلُ كتابة السبب والشرط أو جدولٍ يتّسع.
       if (sd.remove === true) {
-        c.devices = c.devices.filter((x) => x.deviceCode !== d.deviceCode);
+        c.devices = c.devices.filter((x) => snapLineKey(x) !== lineKey);
         c.removed.push({ deviceCode: d.deviceCode, reasonAr: "أزاله المعتمِدُ لتصحيح جدول الأجهزة", by: "approver", code: "schedule_fix" });
         continue;
       }
