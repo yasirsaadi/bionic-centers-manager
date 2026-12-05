@@ -44,7 +44,22 @@ import { specialtyShortLabel } from "@shared/medical";
 import { useDoctorGrant } from "@/components/medical/useDoctorGrant";
 //  تحميلٌ عند الحاجة (فحصُ البطء، §4.if): نافذةُ المعاينة وحدها نحو ثلث حجم التطبيق، ولا تُفتح إلّا بضغطة.
 const NewExamDialog = lazy(() => import("@/components/medical/NewExamDialog").then((m) => ({ default: m.NewExamDialog })));
-import { Stethoscope } from "lucide-react";
+import { Stethoscope, Smartphone } from "lucide-react";
+
+/** **«لديه تطبيق المريض»** (طلبُ المالك ٢٠٢٦-١٢-٠٥ — §4.id التكملة ٩): شارةٌ صغيرة بجانب الاسم لمن نزّل التطبيقَ ودخل به
+ *  (بتعريف مستلمي الرسالة الجماعية — `hasPatientApp` من الخادم). مضمّنةٌ في السطر لا تكسره على الهاتف. */
+const PATIENT_APP_LABEL = "لديه تطبيق المريض";
+function PatientAppBadge({ patientId }: { patientId: number }) {
+  return (
+    <span
+      className="inline-flex items-center justify-center align-middle ms-1.5 w-5 h-5 rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 shrink-0"
+      title={PATIENT_APP_LABEL} aria-label={PATIENT_APP_LABEL} role="img"
+      data-testid={`patient-app-badge-${patientId}`}
+    >
+      <Smartphone className="w-3 h-3" aria-hidden="true" />
+    </span>
+  );
+}
 import { formatDateIraq, formatDateTimeIraq, formatTimeIraq, getTodayIraq } from "@/lib/utils";
 import { useTranslation, useLanguage } from "@/i18n/LanguageContext";
 import { onlyRoles } from "@shared/user_roles";
@@ -276,6 +291,8 @@ export default function PatientsList() {
     activeDeviceAssignments?: ActiveAssignment[];
     /** الفروعُ المُتاحُ لها الملفّ غيرَ فرع التسجيل، بترتيب المنح (§4.gr). */
     sharedBranchIds?: number[];
+    /** «لديه تطبيق المريض» — مؤهَّلٌ وله جهازٌ داخلٌ نشِط على ملفّه (`portalAppInstalledSql`، §4.id التكملة ٩). */
+    hasPatientApp?: boolean;
   }
   interface RegistryResponse {
     total: number; page: number; pageSize: number;
@@ -723,6 +740,7 @@ export default function PatientsList() {
                               className="font-bold text-slate-900 text-base hover:text-primary hover:underline underline-offset-4">
                               <h3 className="inline">{patient.name}</h3>
                             </Link>
+                            {patient.hasPatientApp && <PatientAppBadge patientId={patient.id} />}
                             <div
                               className="text-xs font-mono text-slate-500"
                               data-testid={`patient-code-${patient.id}`}
@@ -805,6 +823,7 @@ export default function PatientsList() {
                             className="hover:text-primary hover:underline underline-offset-4">
                             {patient.name}
                           </Link>
+                          {patient.hasPatientApp && <PatientAppBadge patientId={patient.id} />}
                           {/*  الهوية العلنية: صغيرةٌ لكنها ظاهرة، وبخطٍّ ثابت
                               العرض كي تُقرأ رقماً رقماً على الهاتف. */}
                           <div
