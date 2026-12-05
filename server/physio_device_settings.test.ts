@@ -19,7 +19,7 @@ import { pool } from "./db";
 import { registerRoutes } from "./routes";
 import { LINES, REFS, sql as MIGRATION_SQL } from "./migrations/131_physio_shockwave_settings";
 import {
-  addDaysYmd, missingDeviceSettings, normalizeSchedule, scheduleOffNote, scheduleState,
+  addDaysYmd, INTERNAL_PROGRAM_AR, normalizeSchedule, runsOnInternalProgram, scheduleOffNote, scheduleState, unsetKeySettings,
 } from "@shared/physio_device_settings";
 import { AFTER_BLOCK_NOTE, afterBlockOffDevices, shockwaveRemaining, heatOffOnShockwaveDay, HEAT_ON_SHOCKWAVE_DAY, SHOCKWAVE_DAY_HEAT_NOTE, sessionAdjuncts } from "@shared/physio_plans";
 import { KNEE_PARAMS, MARK_AR, RADIAL_PRESSURE, sql as MIGRATION_214 } from "./migrations/214_physio_shockwave_centre_settings";
@@ -67,8 +67,10 @@ async function cleanup() {
 async function main() {
   // ══ ق. القواعد المشتركة ══
   console.log("\n── ق. القواعد ──");
-  const keys = (l: any) => missingDeviceSettings(l).map((m) => m.keys.join("|"));
-  same("ق.١ **الموجاتُ الصادمة المستعمَلة بلا إعدادات تنقصها أربع**: النوع، والشدّة (بار أو مللي جول)، والتردّد، والنبضات",
+  //  §4.dn التكملة — جوابُ سليم Q5 (٢٠٢٦-١٢-٠٥): الخاناتُ الأساسية **للعلم وحده** (`unsetKeySettings` — كانت `missingDeviceSettings` تمنع الاعتماد)،
+  //  والفارغُ «يعمل ببرنامج الجهاز الداخليّ». القاعدةُ نفسُها (أيُّ خانةٍ فارغة) فالتأكيداتُ ق.١–٣ كما هي، وق.٣ب يقول ما تعنيه الآن.
+  const keys = (l: any) => unsetKeySettings(l).map((m) => m.keys.join("|"));
+  same("ق.١ **الموجاتُ الصادمة المستعمَلة بلا إعدادات فارغةٌ خاناتُها الأربع**: النوع، والشدّة (بار أو مللي جول)، والتردّد، والنبضات",
     keys({ code: "shockwaves", params: {}, centreUse: "adjunct" }), ["mode", "pressureBar|energyMj", "frequencyHz", "impulses"]);
   same("ق.٢ **والشدّةُ بأحد بديليها تكفي**، والقيمةُ الفارغة كغيابها",
     [keys({ code: "shockwaves", params: { mode: "Focused", energyMj: "0.15", frequencyHz: "5", impulses: " " }, centreUse: "core" }),
@@ -78,6 +80,11 @@ async function main() {
     [keys({ code: "shockwaves", params: {}, centreUse: "not_used" }), keys({ code: "shockwaves", params: {}, centreUse: null, evidence: "not_recommended" }),
       keys({ code: "shockwaves", params: {}, centreUse: null, evidence: "optional" }).length, keys({ code: "tecar", params: {}, centreUse: "core" })],
     [[], [], 4, []]);
+  same("ق.٣ب **والفارغُ يعمل ببرنامج الجهاز الداخليّ** (Q5) — والمكتملُ و«لا يُستخدم» لا",
+    [runsOnInternalProgram({ code: "shockwaves", params: {}, centreUse: "core" }),
+      runsOnInternalProgram({ code: "shockwaves", params: { mode: "Radial", pressureBar: "2.5", frequencyHz: "8", impulses: "2000" }, centreUse: "core" }),
+      runsOnInternalProgram({ code: "shockwaves", params: {}, centreUse: "not_used" }), /برنامج الجهاز الداخليّ/.test(INTERNAL_PROGRAM_AR)],
+    [true, false, false, true]);
   same("ق.٤ **الموعدُ الدوريّ**: كلّ ١–٦٠ يوماً، والمرّاتُ ١–١٠٠ أو بلا حدّ، والمرّاتُ بلا تباعدٍ تُردّ",
     [normalizeSchedule(7, 4), normalizeSchedule("", ""), normalizeSchedule(undefined, null), typeof normalizeSchedule(0, null),
       typeof normalizeSchedule(61, null), typeof normalizeSchedule(null, 4), typeof normalizeSchedule(7, 101), typeof normalizeSchedule(1.5, null)],
@@ -230,39 +237,42 @@ async function main() {
 
   try {
     console.log("\n── ب. من الأبواب الحقيقية ──");
+    //  ══ §4.dn التكملة — **تغييرٌ مقصود بجواب سليم Q5 (٢٠٢٦-١٢-٠٥)، لا تخفيفُ اختبار** ══
+    //  كانت ب.١–ب.٨ تقول: الصفحةُ تُظهر موانعَ الاعتماد، والمكتبةُ شارتَها، والاعتمادُ يُردّ ٤٠٩ ناقصاً، والمعتمَدُ يعود مسوّدةً بخانةٍ فارغة.
+    //  **وسليم رفع الشرط: أجهزةُ المركز تعمل ببرامجها الداخلية** — فتقول الآن العكسَ نفسَه بالأبواب الحقيقية، ومراجعتُها العكسية تُعيد المانعَ.
     const k0 = (await call("GET", `/api/physio/protocols/${kneeId}`, S.sup)).json;
     const shock0 = (k0?.devices ?? []).find((d: any) => d.code === "shockwaves");
-    same("ب.١ **صفحةُ الركبة تقول موانعَ الاعتماد**: الموجاتُ الصادمة بخاناتها الأربع — والسطرُ بموعده",
-      [(k0?.settingsBlockers ?? []).map((b: any) => [b.code, b.missing.map((m: any) => m.keys.join("|"))]), shock0?.everyDays, shock0?.times, shock0?.centreUse],
-      [[["shockwaves", ["mode", "pressureBar|energyMj", "frequencyHz", "impulses"]]], 7, 4, "core"]);
+    same("ب.١ **صفحةُ الركبة بلا موانع اعتماد** (Q5) — والموجاتُ الصادمة بخاناتٍ فارغة تبقى بموعدها",
+      [k0?.settingsBlockers ?? null, k0?.settingsReminder ?? null, runsOnInternalProgram(shock0 ?? {}), shock0?.everyDays, shock0?.times, shock0?.centreUse],
+      [null, null, true, 7, 4, "core"]);
     const list = (await call("GET", `/api/physio/protocols`, S.sup)).json ?? [];
     const rowOf = (id: number) => (Array.isArray(list) ? list : list.rows ?? []).find((r: any) => r.id === id);
-    same("ب.٢ **وشارتُها في المكتبة**: الركبةُ تنتظر إعداداتِ جهاز، والرقبةُ (لا يُستخدم فيها) لا", [rowOf(kneeId)?.settingsMissing, rowOf(neckId)?.settingsMissing], [1, 0]);
+    same("ب.٢ **ولا شارةَ «إعداداتُ جهازٍ قبل الاعتماد» في المكتبة**", [rowOf(kneeId)?.settingsMissing ?? null, rowOf(neckId)?.settingsMissing ?? null], [null, null]);
     const a1 = await call("POST", `/api/physio/protocols/${kneeId}/approve`, S.sup);
-    same("ب.٣ **والاعتمادُ يُردّ ناقصاً** — والرسالةُ تسمّي الجهازَ وخاناتِه",
-      [a1.status, /الشدّة/.test(a1.json?.error ?? "") && /التردّد/.test(a1.json?.error ?? "") && /صادمة/.test(a1.json?.error ?? "")], [409, true]);
+    same("ب.٣ **والاعتمادُ يمرّ بخاناتٍ فارغة** (Q5 — كان ٤٠٩)", [a1.status, a1.json?.status], [200, "approved"]);
     const p1 = await call("PUT", `/api/physio/protocols/${kneeId}`, S.sup, bodyOf(k0, (d) => ({ ...d, params: { mode: "Radial", pressureBar: "2.5" } })));
-    const a2 = await call("POST", `/api/physio/protocols/${kneeId}/approve`, S.sup);
-    same("ب.٤ **ونصفُ الإعدادات لا يكفي**: الحفظُ يمرّ ويقول ما بقي، والاعتمادُ يُردّ بالتردّد والنبضات",
-      [p1.status, (p1.json?.settingsBlockers ?? [])[0]?.missing?.map((m: any) => m.keys.join("|")), a2.status], [200, ["frequencyHz", "impulses"], 409]);
     const k1 = (await call("GET", `/api/physio/protocols/${kneeId}`, S.sup)).json;
+    same("ب.٤ **ونصفُ الإعدادات يُحفظ والبروتوكولُ يبقى معتمَداً** — والردُّ بلا موانع",
+      [p1.status, p1.json?.demoted, p1.json?.settingsBlockers ?? null, k1?.status], [200, false, null, "approved"]);
+    const ordKeys = (o: any) => Object.fromEntries(Object.entries(o ?? {}).sort(([a], [b]) => a.localeCompare(b)));
     const p2 = await call("PUT", `/api/physio/protocols/${kneeId}`, S.sup,
       bodyOf(k1, (d) => ({ ...d, params: { mode: "Focused", energyMj: "0.15", frequencyHz: "5", impulses: "1500" } })));
-    const a3 = await call("POST", `/api/physio/protocols/${kneeId}/approve`, S.sup);
-    same("ب.٥ **ومكتملةً يُعتمد** — والشدّةُ بالمللي جول (المركّز) تكفي بدل البار",
-      [p2.status, p2.json?.settingsBlockers, a3.status, a3.json?.status], [200, [], 200, "approved"]);
     const k2 = (await call("GET", `/api/physio/protocols/${kneeId}`, S.sup)).json;
-    const p3 = await call("PUT", `/api/physio/protocols/${kneeId}`, S.sup, bodyOf(k2, (d) => ({ ...d, params: { ...d.params, impulses: "" } })));
+    same("ب.٥ **والمكتملُ يُحفظ كما هو** — والقراءةُ القديمة سليمة: الخاناتُ المكتوبة تُعاد كما كُتبت",
+      [p2.status, k2?.status, ordKeys((k2?.devices ?? []).find((d: any) => d.code === "shockwaves")?.params)],
+      [200, "approved", ordKeys({ mode: "Focused", energyMj: "0.15", frequencyHz: "5", impulses: "1500" })]);
+    const p3 = await call("PUT", `/api/physio/protocols/${kneeId}`, S.sup, bodyOf(k2, (d) => ({ ...d, params: {} })));
     const k3 = (await call("GET", `/api/physio/protocols/${kneeId}`, S.sup)).json;
-    const note3 = (await q(`SELECT notes FROM audit_log WHERE entity_type = 'physio_protocol' AND entity_id = $1 AND user_id = $2 ORDER BY id DESC LIMIT 1`, [kneeId, SUP])).rows[0]?.notes;
-    same("ب.٦ **ولا يبقى معتمَداً ناقصاً ولو عدّله المشرف**: يعود مسوّدةً ويقول لماذا — في الردّ وسطر التدقيق",
-      [p3.status, p3.json?.demoted, k3?.status, /عاد مسوّدةً/.test(note3 ?? "") && /النبضات/.test(note3 ?? "")], [200, true, "draft", true]);
-    const p4 = await call("PUT", `/api/physio/protocols/${kneeId}`, S.sup, bodyOf(k3, (d) => ({ ...d, params: { ...d.params, impulses: "1500" } })));
-    const a4 = await call("POST", `/api/physio/protocols/${kneeId}/approve`, S.sup);
-    same("ب.٧ تهيئة: أُكملت فاعتُمدت ثانيةً", [p4.status, a4.status], [200, 200]);
+    const note3 = (await q(`SELECT notes FROM audit_log WHERE entity_type = 'physio_protocol' AND entity_id = $1 AND user_id = $2 ORDER BY id DESC LIMIT 1`, [kneeId, SUP])).rows[0]?.notes ?? null;
+    same("ب.٦ **ويبقى معتمَداً ولو أفرغ المشرفُ الخاناتِ كلَّها** (كان يعود مسوّدةً) — ولا «عاد مسوّدةً» في سطر التدقيق",
+      [p3.status, p3.json?.demoted, k3?.status, /عاد مسوّدةً/.test(note3 ?? "")], [200, false, "approved", false]);
+    const briefR = await call("GET", `/api/physio/protocols/${kneeId}/brief`, S.admin);
+    const bshock = (briefR.json?.protocol?.devices ?? []).find((d: any) => d.code === "shockwaves");
+    same("ب.٧ **وموجزُ المساعد يقول «يعمل ببرنامج الجهاز الداخليّ»** لا «مطلوبٌ قبل الاعتماد»",
+      [briefR.status, bshock?.internalProgram, "settingsMissingBeforeApproval" in (bshock ?? {})], [200, INTERNAL_PROGRAM_AR, false]);
     const n0 = (await call("GET", `/api/physio/protocols/${neckId}`, S.sup)).json;
     const na = await call("POST", `/api/physio/protocols/${neckId}/approve`, S.sup);
-    same("ب.٨ **و«لا يُستخدم» لا يمنع الاعتماد** — الرقبةُ بلا موانع", [n0?.settingsBlockers, na.status], [[], 200]);
+    same("ب.٨ **و«لا يُستخدم» يُعتمد كما كان** — الرقبةُ بلا موانع", [n0?.settingsBlockers ?? null, na.status], [null, 200]);
     const badSched = await call("PUT", `/api/physio/protocols/${neckId}`, S.sup, bodyOf(n0, (d) => ({ ...d, everyDays: null, times: 3 })));
     same("ب.٩ **والمرّاتُ بلا تباعدٍ تُردّ** في البروتوكول", badSched.status, 400);
 
@@ -365,8 +375,9 @@ async function main() {
     same("د.١ **الركبةُ بإعدادات المشرف كلِّها**: شعاعيّ أو مركّز، أعلى ما يتحمّله المريض، 0.35، أعلى تردّد، 2500، الشعاعيّ 10 والمركّز 6 — كلَّ 5 أيّامٍ على الأقلّ و10 مرّات",
       [sortKeys(k1line?.params), k1line?.every_days, k1line?.times], [sortKeys({ ...k0line?.params, ...KNEE_PARAMS }), 5, 10]);
     same("د.٢ **وتبقى معتمَدةً بلا مانع** — والنصُّ الذي كتبه سليم باقٍ تحت فقرة المشرف، والملاحظةُ تقول 5–10 أيّام",
-      [kp?.status, kp?.settingsBlockers, (k1line?.parameters ?? "").startsWith(MARK_AR), (k1line?.parameters ?? "").endsWith("نصُّ سليم"), /5–10 أيّام/.test(k1line?.note ?? "")],
-      ["approved", [], true, true, true]);
+      //  Q5 — `settingsBlockers` تقاعد من الصفحة (كان `[]` هنا): «بلا مانع» صار غيابَ الحقل نفسِه.
+      [kp?.status, kp?.settingsBlockers ?? null, (k1line?.parameters ?? "").startsWith(MARK_AR), (k1line?.parameters ?? "").endsWith("نصُّ سليم"), /5–10 أيّام/.test(k1line?.note ?? "")],
+      ["approved", null, true, true, true]);
     const a214 = (await audits214()).slice(before);
     const axial = (await q(`SELECT pd.params FROM physio_protocol_devices pd JOIN devices d ON d.id = pd.device_id JOIN physio_protocols p ON p.id = pd.protocol_id
         WHERE d.code = 'shockwaves' AND p.code = 'axial-spa-adult'`)).rows[0]?.params;

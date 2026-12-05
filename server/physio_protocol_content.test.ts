@@ -86,6 +86,7 @@ import * as m184 from "./migrations/184_physio_multiple_sclerosis_detail";
 import * as m185 from "./migrations/185_physio_last_three_image_captions";
 import * as m186 from "./migrations/186_physio_protocol_references_restore";
 import * as m233 from "./migrations/233_physio_device_modes_split";
+import * as m235 from "./migrations/235_physio_device_modes_borderline";
 import { executionItemsError, sessionAdjunctLines } from "@shared/physio_plans";
 import { planSchedule } from "@shared/physio_plan_schedule";
 import { deviceLineKey } from "@shared/physio_device_variant";
@@ -297,15 +298,20 @@ async function main() {
   //  §4.is — **لا سطرَ جهازٍ مستعمَلٍ بأوضاعٍ مختلطة** (« · » بين وضعين، أو «if …; if …»): ما فصله ترحيلُ ٢٣٣ يُقرأ من سطوره،
   //  وما ينتظر سليم (`PENDING`) مسمّىً — فبروتوكولٌ قادم بسطرٍ مختلط يُسقط هذا التأكيد.
   const mixed = (v: string) => v.includes(" · ") || /\bif\b[^;]*;\s*if\b/i.test(v);
-  const splitOf = (code: string, d: unknown) => m233.SPLITS.find((s) => s.protocol === code && s.seed === d);
-  const waiting = new Set(m233.PENDING.map((p) => p.protocol));
+  //  §4.is التكملة — جوابُ سليم Q4: **ترحيلُ ٢٣٥ فصل الأسطرَ الحدّية أيضاً**، فلا ينتظر سليمَ منها شيء (كان `waiting` = بروتوكولاتِ `PENDING` كلَّها).
+  const splitOf = (code: string, d: unknown) => [...m233.SPLITS, ...m235.SPLITS].find((s) => s.protocol === code && s.seed === d);
+  const waiting = new Set(m233.PENDING.map((p) => p.protocol).filter((code) => !(code in m235.PENDING_DONE_WHEN)));
   const mixedLines = CONTENT.flatMap((c) => c.PROTOCOL.devices.flatMap((d) => {
     const lines = splitOf(c.PROTOCOL.code, d)?.lines ?? [d];
     return lines.filter((l) => (l.centreUse ?? "core") !== "not_used" && Object.values(l.params ?? {}).some((v) => mixed(String(v))))
       .map((l) => `${c.PROTOCOL.code}:${l.code}`);
   })).filter((k) => !waiting.has(k.split(":")[0]));
-  same("ق.١٦ **لا سطرَ جهازٍ مستعمَلٍ بأوضاعٍ مختلطة** في البروتوكولات الأربعة والأربعين بعد ترحيل ٢٣٣ — والحدّيُّ ينتظر سليم مسمّىً", mixedLines, []);
-  const splitIssues = m233.SPLITS.flatMap((s) => s.lines.flatMap((l) => {
+  same("ق.١٦ **لا سطرَ جهازٍ مستعمَلٍ بأوضاعٍ مختلطة** في البروتوكولات الأربعة والأربعين بعد ترحيلَي ٢٣٣ و٢٣٥ — ولا حدّيَّ ينتظر سليم", [mixedLines, [...waiting]], [[], []]);
+  //  ترحيلُ ٢٣٥ — أسطرُه كأسطر ٢٣٣، والاستعمالُ الرابع للجلطة المزمنة معها.
+  const ALL_SPLITS: m233.Split[] = [...m233.SPLITS, ...m235.SPLITS,
+    { protocol: "stroke-chronic-adult", seed: m233.SPLITS.find((x) => x.protocol === "stroke-chronic-adult")!.seed,
+      lines: [...m233.SPLITS.find((x) => x.protocol === "stroke-chronic-adult")!.lines, m235.APPEND157] }];
+  const splitIssues = ALL_SPLITS.flatMap((s) => s.lines.flatMap((l) => {
     const n = normalizeDeviceParams(l.code, l.params ?? {});
     return [
       ...(typeof n === "string" || JSON.stringify(n) !== JSON.stringify(l.params ?? {}) ? [`${s.protocol}:${l.variantKey} خانات`] : []),
@@ -313,8 +319,8 @@ async function main() {
       ...(l.variant[0].trim() && l.variant[1].trim() ? [] : [`${s.protocol}:${l.variantKey} وصف`]),
     ];
   }));
-  same("ق.١٧ **وكلُّ استعمالٍ في ترحيل ٢٣٣ بخاناتٍ تقبلها الشاشة ومفتاحٍ صالح ووصفٍ باللغتين**، ولا مفتاحَ مكرّر في السطر",
-    [splitIssues, m233.SPLITS.map((s) => s.lines.length - new Set(s.lines.map((l) => l.variantKey)).size)], [[], m233.SPLITS.map(() => 0)]);
+  same("ق.١٧ **وكلُّ استعمالٍ في ترحيلَي ٢٣٣ و٢٣٥ بخاناتٍ تقبلها الشاشة ومفتاحٍ صالح ووصفٍ باللغتين**، ولا مفتاحَ مكرّر في السطر",
+    [splitIssues, ALL_SPLITS.map((s) => s.lines.length - new Set(s.lines.map((l) => l.variantKey)).size)], [[], ALL_SPLITS.map(() => 0)]);
   //  §4.is — **الاستعمالان سطران في الجلسة والتناوب والجدول** (القواعدُ الصرفة نفسُها التي يحكم بها التنفيذُ والورقة).
   const twoLines = [{ deviceId: 7, variantKey: "a", centreUse: "adjunct", displayOrder: 1 }, { deviceId: 7, variantKey: "b", centreUse: "adjunct", displayOrder: 2 },
     { deviceId: 1, centreUse: "core", displayOrder: 0 }];
@@ -1081,6 +1087,78 @@ async function main() {
     //  الجلسةُ وزيارتُها لا تبقيان بعد الاختبار (التنظيفُ يحذف الخطط والمرضى).
     await q(`DELETE FROM physio_plan_sessions WHERE plan_id = $1`, [fresh.id]);
     await q(`DELETE FROM visits WHERE patient_id = $1`, [ptNew]);
+
+    // ══ ن. الأسطرُ الحدّية — ترحيل ٢٣٥ (جوابُ سليم Q4) وبنودُ إعدادات الموجات (Q5) ══
+    console.log("\n── ن. ترحيل ٢٣٥ — الأسطرُ الحدّية وإعداداتُ الأجهزة ──");
+    const B_CODES = Object.keys(m235.PENDING_DONE_WHEN);
+    const EDITED5 = "brachial-plexus-birth-pediatric";
+    //  البروتوكولاتُ الخمسة كما زرعها ترحيلُها، ثمّ ٢٣٣ (الجلطةُ المزمنة ثلاثةُ أسطر)، وبندُ ١٧٦ عدّله المشرف.
+    for (const code of B_CODES) await q(CONTENT.find((c) => c.PROTOCOL.code === code)!.sql);
+    await q(`DELETE FROM physio_protocol_checklist WHERE item_key LIKE 'devices-modes-%' OR item_key = 'shockwaves-age'`);
+    await q(m233.DATA_SQL);
+    await q(`UPDATE physio_protocol_devices pd SET note_en = 'Edited by the supervisor' FROM devices d
+        WHERE d.id = pd.device_id AND d.code = 'electro' AND pd.protocol_id = $1`, [await pidOf(EDITED5)]);
+    await q(`UPDATE physio_protocol_checklist c SET done_at = NULL, done_by = NULL, done_by_name = NULL, note = NULL FROM physio_protocols p
+        WHERE p.id = c.protocol_id AND (p.code, c.item_key) IN (${m235.SETTINGS_ITEMS.map((x) => `('${x.code}', '${x.key}')`).join(", ")})`);
+    const audits235 = async () => Number((await q(`SELECT count(*)::int AS n FROM audit_log WHERE user_name = $1`, [m235.AUDIT_USER])).rows[0].n);
+    const aud0 = await audits235();
+    await q(m235.sql);
+    for (const sp of m235.SPLITS.filter((x) => x.protocol !== EDITED5)) {
+      const rows = await lineRows(sp.protocol);
+      const seed = CONTENT.find((c) => c.PROTOCOL.code === sp.protocol)!.PROTOCOL.devices;
+      const base = sp.protocol === "stroke-chronic-adult"
+        ? seed.flatMap((d) => (d.code === "electro" ? [...m233.SPLITS.find((x) => x.protocol === sp.protocol)!.lines, m235.APPEND157].map(() => d.code) : [d.code])) : null;
+      const expectCodes = (base ?? seed.map((d) => d.code)).flatMap((c, i, arr) => {
+        const isSeed = c === sp.seed.code && arr.indexOf(c) === i;
+        return isSeed ? sp.lines.map(() => c) : [c];
+      });
+      same(`ن.١٠/${sp.protocol} **فُصل «${sp.seed.code}» إلى ${sp.lines.length} أسطرٍ في مكانه** والترتيبُ متّصل والباقي كما هو`,
+        [rows.map((r) => r.code), rows.map((r) => Number(r.o)), rows.filter((r) => r.code === sp.seed.code).map((r) => r.v)],
+        [expectCodes, expectCodes.map((_, i) => i), sp.lines.map((l) => l.variantKey)]);
+      same(`ن.١١/${sp.protocol} **ولكلّ استعمالٍ إعداداتُه** كما كُتبت — ولا رقمَ خارجَ نصّ السطر المزروع`,
+        rows.filter((r) => r.code === sp.seed.code).map((r) => sortKeys(r.params)),
+        sp.lines.map((l) => sortKeys(normalizeDeviceParams(sp.seed.code, l.params ?? {}) as Record<string, string>)));
+    }
+    const sc5 = (await lineRows("stroke-chronic-adult")).filter((r) => r.code === "electro");
+    same("ن.١٢ **والجلطةُ المزمنة: الاستعمالُ الرابع بعد أسطر ٢٣٣ الثلاثة** بإعدادات «برنامج الجهاز»",
+      [sc5.map((r) => r.v), sc5.map((r) => Number(r.o)).every((o, i, a) => i === 0 || o === a[i - 1] + 1), sc5[3]?.params?.frequencyHz],
+      [[...m233.SPLITS.find((x) => x.protocol === "stroke-chronic-adult")!.lines.map((l) => l.variantKey), m235.APPEND157.variantKey], true, "Device programme"]);
+    const ed5 = (await lineRows(EDITED5)).filter((r) => r.code === "electro");
+    const itemsOf = async (code: string) => Object.fromEntries((await q(`SELECT c.item_key, c.done_at IS NOT NULL AS done, c.note FROM physio_protocol_checklist c
+        JOIN physio_protocols p ON p.id = c.protocol_id WHERE p.code = $1`, [code])).rows.map((r) => [r.item_key, [r.done, r.note]]));
+    const it5 = await itemsOf(EDITED5);
+    same("ن.١٣ **وما عدّله المشرفُ لا يُفصل** — سطرُه كما هو، وبندٌ «افصله من المحرّر»، وبندُه الحدّيّ يبقى مفتوحاً",
+      [ed5.map((r) => r.v), it5["devices-modes-electro"]?.[0], it5["devices-modes-pending"]?.[0]], [[""], false, false]);
+    const pend = await Promise.all(B_CODES.filter((c) => c !== EDITED5).map(async (c) => (await itemsOf(c))["devices-modes-pending"]));
+    same("ن.١٤ **والبندُ الحدّيّ «تمّ» حيث فُصلت أسطرُه** بملاحظة Q4",
+      pend, B_CODES.filter((c) => c !== EDITED5).map(() => [true, m235.Q4_NOTE]));
+    const sets = await Promise.all(m235.SETTINGS_ITEMS.map(async (x) => (await itemsOf(x.code))[x.key]));
+    same("ن.١٥ **وبنودُ ملء إعدادات الموجات الصادمة «تمّ» بملاحظة Q5** — وسؤالُ العمر في الشلل الدماغيّ يبقى بنداً مفتوحاً",
+      [sets, (await itemsOf("cerebral-palsy-pediatric"))["shockwaves-age"]], [m235.SETTINGS_ITEMS.map(() => [true, m235.Q5_NOTE]), [false, null]]);
+    const aud1 = await audits235();
+    //  ٤ فصول (١٧٦ عُدّل) + الرابعُ للجلطة + ٤ بنودٍ حدّية + ٤ بنودِ إعدادات.
+    same("ن.١٦ **سطرُ تدقيقٍ لكلّ فصلٍ وإضافةٍ وبند**", aud1 - aud0, 4 + 1 + 4 + 4);
+    const snap5 = await Promise.all(B_CODES.map((c) => snapshot(c)));
+    const ck0 = (await q(`SELECT count(*)::int AS n, count(done_at)::int AS d FROM physio_protocol_checklist`)).rows[0];
+    await q(m235.sql);
+    same("ن.١٧ **والإعادةُ لا تفعل شيئاً** — لا سطرَ ولا تدقيقَ ولا بندَ ثانٍ",
+      [(await Promise.all(B_CODES.map((c) => snapshot(c)))).map((x, i) => x === snap5[i]), (await audits235()) - aud1,
+        (await q(`SELECT count(*)::int AS n, count(done_at)::int AS d FROM physio_protocol_checklist`)).rows[0]],
+      [B_CODES.map(() => true), 0, ck0]);
+    //  ما عدّله المشرفُ في أسطر ٢٣٣ لا يُلحق به الرابع (بندٌ بدله)، وما علّمه سليم بقراره لا يُكتب فوقه.
+    await q(CONTENT.find((c) => c.PROTOCOL.code === "stroke-chronic-adult")!.sql);
+    await q(`DELETE FROM physio_protocol_checklist WHERE item_key LIKE 'devices-modes-%'`);
+    await q(m233.DATA_SQL);
+    await q(`UPDATE physio_protocol_devices pd SET note = 'عدّله سليم' FROM devices d
+        WHERE d.id = pd.device_id AND d.code = 'electro' AND pd.variant_key = 'ces-weakness' AND pd.protocol_id = $1`, [scPid]);
+    await q(`UPDATE physio_protocol_checklist c SET done_at = now(), done_by_name = 'سليم', note = 'قراري' FROM physio_protocols p
+        WHERE p.id = c.protocol_id AND p.code = 'frozen-shoulder-adult' AND c.item_key = 'device-shockwaves'`);
+    await q(m235.sql);
+    const sc6 = (await lineRows("stroke-chronic-adult")).filter((r) => r.code === "electro").map((r) => r.v);
+    const it6 = await itemsOf("stroke-chronic-adult");
+    same("ن.١٨ **وأسطرُ ٢٣٣ التي عدّلها المشرفُ لا يُلحق بها الرابع** — بندٌ «أضِفه من المحرّر» والبندُ الحدّيّ مفتوح",
+      [sc6.includes(m235.APPEND157.variantKey), it6["devices-modes-electro-shoulder"]?.[0], it6["devices-modes-pending"]?.[0]], [false, false, false]);
+    same("ن.١٩ **وما علّمه سليم بقراره لا يُكتب فوقه**", (await itemsOf("frozen-shoulder-adult"))["device-shockwaves"], [true, "قراري"]);
   } finally {
     await cleanup();
     httpServer.close();

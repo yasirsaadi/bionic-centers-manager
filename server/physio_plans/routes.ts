@@ -339,7 +339,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       const plan = await store.getPlan(l.row.id);
       const scope = scopeOf(req, l.s);
       //  §4.ir (قرارُ سليم ٢) — لافتةُ «إعداداتُ الجهاز ناقصة — ذكّر سليم» (§4.dq) تقاعدت للخطط: الجهازُ يعمل ببرنامجه الداخليّ ويختار إعداداتِه،
-      //  فلا يُطلب من الأخصائيّ تذكير. ومسارُ اعتماد البروتوكول (`DEVICE_REQUIRED_SETTINGS`) وتذكيرُه باقيان كما كانا حتى يقرّر المالك.
+      //  فلا يُطلب من الأخصائيّ تذكير. **وجوابُ سليم Q5 (٢٠٢٦-١٢-٠٥) رفع شرطَ اعتماد البروتوكول نفسَه** (§4.dn التكملة) — `settingsGaps: null` لقارئٍ قديم.
       const isOpusLive = l.row.origin === "opus" && !isOpusAwaiting(l.row);
       //  §4.hi — يدويةٌ بجانب خطّة Bionic AI معتمَدة: لا تبدأ ولا تُنفَّذ بلا سماحٍ مكتوب.
       const parallel = await parallelView(l.row, l.s);
@@ -361,16 +361,10 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
     } catch (e) { fail(res, e); }
   });
 
-  //  §4.dq — **«ذكّر المشرف»** بإعدادات الجهاز الناقصة في البروتوكول: لمن يكتب الخططَ أو يعتمدها، وبسطر تدقيقٍ على البروتوكول يراه المشرف.
-  app.post("/api/physio/plans/:id/remind-settings", isAuthenticated, async (req: any, res) => {
-    try {
-      const l = await loadPlan(req, res, idOf(req.params.id));
-      if (!l) return;
-      if (!canWritePlans(l.s) && !canApprovePlans(l.s)) return res.status(403).json({ error: "لكاتبي الخطط والمشرف والمسؤول" });
-      if (isPlanClosed(l.row.status)) return res.status(409).json({ error: "الخطّةُ منتهية" });
-      //  الإرسالُ وسطرُ التدقيق في معاملةٍ واحدة تحت قفل البروتوكول (`remindPlanSettings`).
-      res.json(await store.remindPlanSettings(l.row, actor(l.s), { ip: req.ip ?? null, userAgent: req.get("user-agent") ?? null }));
-    } catch (e) { fail(res, e); }
+  //  §4.dq — «ذكّر المشرف» بإعدادات الجهاز الناقصة **تقاعد بجواب سليم Q5 (٢٠٢٦-١٢-٠٥)**: أجهزةُ المركز تعمل ببرامجها الداخلية، فلا إعداداتٍ
+  //  تُطلب قبل الاعتماد ولا تذكير. والنقطةُ باقيةٌ بردٍّ صريح (٤١٠) لصفحةٍ قديمةٍ مفتوحة — لا ترسل شيئاً ولا تكتب شيئاً.
+  app.post("/api/physio/plans/:id/remind-settings", isAuthenticated, (_req: any, res) => {
+    res.status(410).json({ error: "لم يعد التذكيرُ بإعدادات الجهاز مطلوباً — أجهزةُ المركز تعمل ببرامجها الداخلية", code: "settings_reminder_retired" });
   });
 
   //  §4.ds — **ورقةُ تمارين البيت إلى تلغرام المريض**: الملفُّ من صفحة الطباعة، والمرحلةُ وتمارينُها تُفحص على الخطّة، ونصُّ الرسالة من الخادم.
