@@ -12,8 +12,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useToast } from "@/hooks/use-toast";
 import { baghdadParts } from "@shared/patient_portal";
 import {
-  DEFAULT_REMINDER_RULES, REMINDER_DAYS_MAX, REMINDER_RULES_MAX, REMINDER_SOURCE_LABELS, parseReminderRules, reminderDaysOptionLabel,
-  reminderMomentLabel, reminderPlan, reminderRuleLabel, type ReminderRule,
+  DEFAULT_REMINDER_RULES, REMINDER_DAYS_MAX, REMINDER_RULES_MAX, REMINDER_SOURCE_LABELS, appointmentReminderRuleIssue, parseReminderRules,
+  reminderDaysOptionLabel, reminderMomentLabel, reminderOverrideKeys, reminderPlan, reminderRuleLabel, type ReminderRule,
 } from "@shared/appointment_reminders";
 import { invalidateAppointments, type AppointmentReminders, type StaffAppointment } from "./AppointmentDialog";
 
@@ -224,14 +224,22 @@ export function AppointmentRemindersDialog({ open, onOpenChange, a }: { open: bo
   const r = a.reminders;
   const [mode, setMode] = useState<ApptMode>("inherit");
   const [drafts, setDrafts] = useState<Draft[]>([]);
+  const at = useMemo(() => new Date(a.scheduledAt), [a.scheduledAt]);
+  //  ما كان محفوظاً في تخصيص الموعد: تذكيرٌ بتاريخٍ مضى (أُرسل) يبقى ولا يمنع الحفظ — كالخادم.
+  const kept = useMemo(() => reminderOverrideKeys(r?.mode === "custom" ? r.rules : null), [r]);
   useEffect(() => {
     if (!open) return;
     setMode(r?.mode ?? "inherit");
-    setDrafts((r?.mode === "custom" && r.rules ? r.rules : (r?.effective?.length ? r.effective : DEFAULT_REMINDER_RULES)).map(draftOf));
+    if (r?.mode === "custom" && r.rules) setDrafts(r.rules.map(draftOf));
+    else {
+      //  البدايةُ من القائمة النافذة بلا ما لا يقبله هذا الموعد (تذكيرٌ يقع بعده أو معه) — فلا يُعرض «حفظ» لما يرفضه الخادم.
+      const start = (r?.effective?.length ? r.effective : DEFAULT_REMINDER_RULES).filter((x) => !appointmentReminderRuleIssue(x, at, new Date()));
+      setDrafts(start.map(draftOf));
+    }
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const parsed = useMemo(() => parseDrafts(drafts, true), [drafts]);
-  //  «كإعداد المريض»: ما يرثه الآن (من الخادم — ما دام الموعدُ يرث؛ وإلّا لا نعرفه هنا فتُعرض القائمةُ التي كانت تحكم).
-  const inherited: ReminderRule[] | null = r?.mode === "inherit" ? r.effective : null;
+  //  «كإعداد المريض»: ما يرثه الموعدُ من إعداد المريض (من الخادم) أيّاً كان وضعُه الآن.
+  const inherited: ReminderRule[] | null = r?.patientEffective ?? (r?.mode === "inherit" ? r.effective : null);
   const effective: ReminderRule[] = mode === "none" ? [] : mode === "inherit" ? (inherited ?? []) : ("rules" in parsed ? parsed.rules : []);
   const save = useMutation({
     mutationFn: () => put(`/api/appointments/${a.id}/reminders`, mode === "custom" ? { mode, rules: "rules" in parsed ? parsed.rules : [] } : { mode }),
@@ -243,7 +251,11 @@ export function AppointmentRemindersDialog({ open, onOpenChange, a }: { open: bo
     },
     onError: (e: any) => toast({ title: "لم تُحفظ", description: e?.message, variant: "destructive" }),
   });
-  const error = mode === "custom" ? ("error" in parsed ? parsed.error : drafts.length === 0 ? "أضف تذكيراً واحداً على الأقلّ، أو اختر «بلا تذكير»" : null) : null;
+  //  الحارسُ نفسُه الذي يردّ به الخادم (`appointmentReminderRuleIssue`): ما يقع بعد الموعد أو معه، والتاريخُ الذي مضى — يُكتب هنا ويعطّل «حفظ».
+  const error = mode === "custom"
+    ? ("error" in parsed ? parsed.error : drafts.length === 0 ? "أضف تذكيراً واحداً على الأقلّ، أو اختر «بلا تذكير»"
+      : parsed.rules.map((x) => appointmentReminderRuleIssue(x, at, new Date(), kept)).find(Boolean) ?? null)
+    : null;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent dir="rtl" className="max-w-lg max-h-[90dvh] overflow-y-auto" data-testid="appointment-reminders-dialog">
@@ -262,7 +274,7 @@ export function AppointmentRemindersDialog({ open, onOpenChange, a }: { open: bo
           </div>
           {mode === "custom" && <RulesEditor drafts={drafts} setDrafts={setDrafts} allowAt defaultDate={a.day} />}
           {error && <p className="text-sm text-red-700" data-testid="reminder-error">{error}</p>}
-          {(mode !== "inherit" || inherited) && <Preview rules={effective} appointment={a} />}
+          {(mode !== "inherit" || inherited) && <Preview rules={effective} appointment={a} sentKeys={r?.sentKeys} />}
         </div>
         <DialogFooter className="gap-2 sm:gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>إلغاء</Button>

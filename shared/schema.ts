@@ -3921,6 +3921,8 @@ export const patientAppointments = pgTable("patient_appointments", {
   reminderRules: jsonb("reminder_rules"),
   /** آخرُ تغييرٍ لوقت الموعد أو لتذكيراته — ما فاتت لحظتُه قبله لا يُطلَق. */
   remindersArmedAt: timestamp("reminders_armed_at", { withTimezone: true }),
+  /** تسليحُ كلّ قاعدةٍ وحدها (مفتاحُ القاعدة ⟵ وقتُه) بعد تغيير التذكيرات أو الدمج — `NULL` ⟵ `reminders_armed_at`. */
+  reminderArms: jsonb("reminder_arms"),
 }, (t) => [
   check("ck_pappt_reminder_rules_array", sql`${t.reminderRules} IS NULL OR jsonb_typeof(${t.reminderRules}) = 'array'`),
   check("ck_pappt_session_pay", sql`${t.sessionPay} IS NULL OR ${t.sessionPay} IN ('paid','gift')`),

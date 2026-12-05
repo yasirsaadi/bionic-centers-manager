@@ -50,8 +50,10 @@ import { physioQueueTx, relabelPhysioQueueTx, toScheduleOf } from "./physio_queu
 import { hasInviteGrant } from "./invite_notice";
 import { notifyChange } from "../live/updates";
 import {
-  DEFAULT_REMINDER_RULES, LEGACY_DAY_BEFORE_KEY, LEGACY_SAME_DAY_KEY, parseReminderRules, reminderMomentLabel, reminderPlan, reminderRuleLabel, resolveReminderRules, type ReminderRule,
+  DEFAULT_REMINDER_RULES, LEGACY_DAY_BEFORE_KEY, LEGACY_SAME_DAY_KEY, appointmentReminderRuleIssue, parseReminderRules, reminderMomentLabel, reminderOverrideKeys,
+  reminderPlan, resolveReminderRules, sameReminderOverride, type ReminderRule,
 } from "@shared/appointment_reminders";
+import { armingStatesTx, rearmAppointmentsTx } from "./reminder_arms";
 
 const rowsOf = async <T = any>(ex: { execute: (q: any) => Promise<any> }, q: any): Promise<T[]> => ((await ex.execute(q)).rows ?? []) as T[];
 const sessionOf = (req: Request): any => (req.session as any)?.branchSession ?? null;
@@ -166,7 +168,9 @@ function parseWhen(body: any, cur: any | null): Date | null {
 const staffAppointmentSelect = sql`
   SELECT a.*, b.name AS branch_name, p.name AS patient_name, p.patient_code, p.phone AS patient_phone,
          cu.display_name AS created_by_name, uu.display_name AS updated_by_name,
-         rs.enabled AS rs_enabled, rs.rules AS rs_rules, (rs.patient_id IS NOT NULL) AS rs_has
+         rs.enabled AS rs_enabled, rs.rules AS rs_rules, (rs.patient_id IS NOT NULL) AS rs_has,
+         (SELECT COALESCE(json_agg(x.rule_key ORDER BY x.rule_key), '[]'::json) FROM patient_appointment_reminder_sends x
+           WHERE x.appointment_id = a.id AND x.scheduled_at = a.scheduled_at AND NOT x.skipped) AS sent_rule_keys
     FROM patient_appointments a
     JOIN patients p ON p.id = a.patient_id
     LEFT JOIN branches b ON b.id = a.branch_id
@@ -194,13 +198,21 @@ function staffAppointmentOf(r: any) {
 /** **تذكيراتُ الموعد للموظّف** (§4.iu): مصدرُها (الافتراضيّ · إعدادُ المريض · هذا الموعد)، وقواعدُه، ولحظاتُ إطلاقها. */
 function appointmentReminderView(r: any) {
   const override = r.reminder_rules ?? null;
-  const resolved = resolveReminderRules(r.rs_has ? { enabled: r.rs_enabled !== false, rules: r.rs_rules } : null, override);
+  const setting = r.rs_has ? { enabled: r.rs_enabled !== false, rules: r.rs_rules } : null;
+  const resolved = resolveReminderRules(setting, override);
   const plan = reminderPlan(resolved.rules, new Date(r.scheduled_at));
+  //  ما أُرسل لوقت الموعد الحاليّ (لا ما تُخطّي) — ومعه العمودان القديمان: نافذةُ الموعد تقول «أُرسل» كنافذة المريض.
+  const sent = new Set<string>(Array.isArray(r.sent_rule_keys) ? r.sent_rule_keys.map(String) : []);
+  if (r.reminded_day_before_at) sent.add(LEGACY_DAY_BEFORE_KEY);
+  if (r.reminded_same_day_at) sent.add(LEGACY_SAME_DAY_KEY);
   return {
     mode: override == null ? "inherit" : (Array.isArray(override) && override.length === 0 ? "none" : "custom"),
     source: resolved.source, off: resolved.off,
     rules: override == null ? null : resolved.rules,
     effective: resolved.rules,
+    //  ما يرثه الموعدُ لو عاد «كإعداد المريض» — يُعرض في النافذة أيّاً كان وضعُه الآن.
+    patientEffective: resolveReminderRules(setting, null).rules,
+    sentKeys: Array.from(sent).sort(),
     times: plan.map((x) => ({ key: x.key, at: x.at.toISOString(), label: reminderMomentLabel(x.at) })),
   };
 }
@@ -226,20 +238,10 @@ async function reminderSettingsView(patientId: number) {
   const mode = settingMode(row ?? null);
   const up = await rowsOf(db as any, sql`${staffAppointmentSelect}
      WHERE a.patient_id = ${patientId} AND a.status = 'scheduled' AND a.scheduled_at > ${portalNow()} ORDER BY a.scheduled_at, a.id LIMIT 5`);
-  const sentRows = up.length ? await rowsOf(db as any, sql`
-    SELECT appointment_id, rule_key, scheduled_at, skipped FROM patient_appointment_reminder_sends
-     WHERE appointment_id IN (${sql.join(up.map((u) => sql`${Number(u.id)}`), sql`, `)})`) : [];
   return {
     mode: mode.mode, rules: mode.rules, defaults: DEFAULT_REMINDER_RULES,
     updatedByName: row?.updated_by_name ?? null, updatedAt: row?.updated_at ? new Date(row.updated_at).toISOString() : null,
-    upcoming: up.map((r) => {
-      const a = staffAppointmentOf(r);
-      const ts = new Date(r.scheduled_at).getTime();
-      const sent = sentRows.filter((x) => Number(x.appointment_id) === a.id && new Date(x.scheduled_at).getTime() === ts && !x.skipped).map((x) => String(x.rule_key));
-      if (r.reminded_day_before_at) sent.push(LEGACY_DAY_BEFORE_KEY);
-      if (r.reminded_same_day_at) sent.push(LEGACY_SAME_DAY_KEY);
-      return { ...a, sentKeys: Array.from(new Set(sent)) };
-    }),
+    upcoming: up.map((r) => { const a = staffAppointmentOf(r); return { ...a, sentKeys: a.reminders.sentKeys }; }),
   };
 }
 
@@ -623,7 +625,8 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
           await tx.execute(sql`
             UPDATE patient_appointments SET branch_id = ${branchId}, scheduled_at = ${m}, patient_note = ${keepNotes ? (locked.patient_note ?? null) : patientNote}, series_key = ${seriesKey},
                    updated_by = ${s.userId}, updated_at = ${now}, reminded_day_before_at = ${dayBefore}, reminded_same_day_at = ${sameDay},
-                   reminders_armed_at = ${timeChanged ? now : (locked.reminders_armed_at ?? null)}
+                   reminders_armed_at = ${timeChanged ? now : (locked.reminders_armed_at ?? null)},
+                   reminder_arms = ${timeChanged ? null : (locked.reminder_arms == null ? null : JSON.stringify(locked.reminder_arms))}::jsonb
              WHERE id = ${r.id}`);
           moved.push(r.id);
         }
@@ -760,7 +763,8 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
           UPDATE patient_appointments SET branch_id = ${v.branchId}, kind = ${v.kind}, kind_note = ${v.kindNote}, scheduled_at = ${v.scheduledAt},
                  patient_note = ${v.patientNote}, updated_by = ${s.userId}, updated_at = ${now},
                  reminded_day_before_at = ${dayBefore}, reminded_same_day_at = ${sameDay},
-                 reminders_armed_at = ${moved ? now : (locked.reminders_armed_at ?? null)}
+                 reminders_armed_at = ${moved ? now : (locked.reminders_armed_at ?? null)},
+                 reminder_arms = ${moved ? null : (locked.reminder_arms == null ? null : JSON.stringify(locked.reminder_arms))}::jsonb
            WHERE id = ${id}`);
         const before = { branchId: Number(locked.branch_id), kind: locked.kind, kindNote: locked.kind_note, scheduledAt: new Date(locked.scheduled_at).toISOString(), patientNote: locked.patient_note };
         const after = { branchId: v.branchId, kind: v.kind, kindNote: v.kindNote, scheduledAt: v.scheduledAt.toISOString(), patientNote: v.patientNote };
@@ -859,11 +863,14 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
         const after = settingMode(next);
         //  لا تغيير ⟵ لا كتابة (ولا يتقدّم وقتُ التسليح فيُسقط تذكيراً حان للتوّ).
         if (JSON.stringify(before) === JSON.stringify(after)) return;
+        //  مواعيدُه القادمة التي ترث الإعداد — تُسلَّح قاعدةً قاعدة بعده (الباقيةُ بتسليحها، فلا يُسقط الحفظُ تذكيراً حان ولم يُرسَل).
+        const arming = await armingStatesTx(tx as any, sql`a.patient_id = ${patient.id} AND a.reminder_rules IS NULL`, now);
         await tx.execute(sql`
           INSERT INTO patient_reminder_settings (patient_id, enabled, rules, updated_by, updated_by_name, updated_at)
           VALUES (${patient.id}, ${next.enabled}, ${next.rules == null ? null : JSON.stringify(next.rules)}::jsonb, ${s.userId ?? null}, ${s.displayName ?? null}, ${now})
           ON CONFLICT (patient_id) DO UPDATE SET enabled = EXCLUDED.enabled, rules = EXCLUDED.rules,
             updated_by = EXCLUDED.updated_by, updated_by_name = EXCLUDED.updated_by_name, updated_at = EXCLUDED.updated_at`);
+        await rearmAppointmentsTx(tx as any, arming, now);
         await logAudit({ tx, entityType: "patient", entityId: patient.id, action: "reminder_settings", branchId: patient.branchId,
           oldValues: before, newValues: after, notes: "إعدادُ تذكير مواعيد المريض", ...auditBase(req) });
       });
@@ -902,17 +909,21 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
         if (locked.status !== "scheduled") return { status: 409, message: "لا تُعدَّل تذكيراتُ إلّا الموعدِ المحدَّد" };
         const at = new Date(locked.scheduled_at);
         if (at.getTime() <= now.getTime()) return { status: 409, message: "الموعدُ مضى" };
-        //  كلُّ تذكيرٍ قبل الموعد — والتاريخُ المحدّد في المستقبل (ما مضى لا يُرسَل فلا يُحفظ وهماً).
+        //  كلُّ تذكيرٍ قبل الموعد — والتاريخُ المحدّد في المستقبل (ما مضى لا يُرسَل فلا يُحفظ وهماً)، **إلّا ما كان محفوظاً**:
+        //  تذكيرٌ بتاريخٍ أُرسل يبقى في القائمة وتُعدَّل الأخرى (القاعدةُ نفسُها التي تعطّل بها النافذةُ «حفظ»).
+        const kept = reminderOverrideKeys(locked.reminder_rules);
         for (const r of rules ?? []) {
-          const due = reminderPlan([r], at)[0]?.at ?? null;
-          if (!due) return { status: 400, message: `«${reminderRuleLabel(r)}» يقع بعد الموعد أو معه` };
-          if (r.kind === "at" && due.getTime() <= now.getTime()) return { status: 400, message: `«${reminderRuleLabel(r)}» وقتٌ مضى` };
+          const issue = appointmentReminderRuleIssue(r, at, now, kept);
+          if (issue) return { status: 400, message: issue };
         }
         const before = locked.reminder_rules ?? null;
-        if (JSON.stringify(before) === JSON.stringify(rules)) return { status: 200 };
+        //  بالمعنى لا بالنصّ: jsonb يعيد ترتيبَ مفاتيح القاعدة، فحفظُ ما لم يتغيّر لا يُسلّح ولا يكتب تدقيقاً.
+        if (sameReminderOverride(before, rules)) return { status: 200 };
+        const arming = await armingStatesTx(tx as any, sql`a.id = ${id}`, now);
         await tx.execute(sql`
           UPDATE patient_appointments SET reminder_rules = ${rules == null ? null : JSON.stringify(rules)}::jsonb, reminders_armed_at = ${now}
            WHERE id = ${id}`);
+        await rearmAppointmentsTx(tx as any, arming, now);
         const modeOf = (v: unknown) => v == null ? "inherit" : (Array.isArray(v) && v.length === 0 ? "none" : "custom");
         await logAudit({ tx, entityType: "appointment", entityId: id, action: "reminders", branchId: Number(locked.branch_id),
           oldValues: { mode: modeOf(before), rules: before }, newValues: { mode: modeOf(rules), rules }, notes: "تذكيراتُ هذا الموعد", ...auditBase(req) });

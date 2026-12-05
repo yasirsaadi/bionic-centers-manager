@@ -197,3 +197,78 @@ export const REMINDER_SOURCE_LABELS: Readonly<Record<"custom" | "none", string>>
   custom: "تذكيرٌ مخصّص",
   none: "بلا تذكير",
 };
+
+// ══ التسليحُ لكلّ قاعدة (مراجعةُ §4.iu) ═══════════════════════════════════════════════════════════════════════
+// «لا دفعةَ ماضية» تمنع القاعدةَ **الجديدة** وحدها: القاعدةُ التي كانت في القائمة النافذة قبل التغيير تبقى بتسليحها القديم،
+// فتغييرُ التذكيرات (أو الدمجُ) بعد لحظةِ قاعدةٍ باقية وقبل أن يُرسلها المشغّل لا يُسقطها. `reminder_arms`: مفتاحُ القاعدة ⟵ وقتُ تسليحها.
+
+/** حالُ موعدٍ كما يقرؤه المشغّل — يكفي لحلّ قواعده ولحظة تسليح كلٍّ منها. */
+export interface ReminderArmingState {
+  scheduled_at: string | Date; created_at: string | Date; reminders_armed_at: string | Date | null;
+  reminder_rules: unknown; reminder_arms?: unknown;
+  s_enabled: boolean | null; s_rules: unknown; s_updated_at: string | Date | null; has_setting: boolean;
+}
+
+/** القواعدُ النافذة لموعدٍ بحاله. */
+export function effectiveReminderRulesOf(c: ReminderArmingState): ReminderRule[] {
+  return resolveReminderRules(c.has_setting ? { enabled: c.s_enabled !== false, rules: c.s_rules } : null, c.reminder_rules).rules;
+}
+
+const msOf = (v: string | Date | null | undefined): number => {
+  if (v == null) return 0;
+  const t = new Date(v).getTime();
+  return Number.isNaN(t) ? 0 : t;
+};
+
+/** لحظةُ تسليح قاعدةٍ لموعد: ما سُجّل لها في `reminder_arms`، وإلّا آخرُ إنشاءٍ أو تأجيلٍ أو تغييرٍ للتذكيرات (وإعدادُ المريض لما يرثه). */
+export function reminderArmedAt(c: ReminderArmingState, key: string): number {
+  const arms = c.reminder_arms;
+  if (arms && typeof arms === "object" && !Array.isArray(arms)) {
+    const v = (arms as Record<string, unknown>)[key];
+    if (typeof v === "string") { const t = Date.parse(v); if (!Number.isNaN(t)) return t; }
+  }
+  return Math.max(msOf(c.created_at), msOf(c.reminders_armed_at), c.reminder_rules == null ? msOf(c.s_updated_at) : 0);
+}
+
+/**
+ * **تسليحُ القواعد بعد تغييرٍ لا يمسّ وقتَ الموعد** (إعدادُ المريض · تخصيصُ الموعد · الدمج): كلُّ قاعدةٍ نافذةٍ بعده كانت نافذةً قبله
+ * تحمل تسليحَها القديم، والجديدةُ تُسلَّح «الآن». (`null` حين لا قاعدة.)
+ */
+export function carryReminderArms(before: ReminderArmingState, after: ReminderArmingState, now: Date): Record<string, string> | null {
+  const old = new Set(effectiveReminderRulesOf(before).map(reminderRuleKey));
+  const out: Record<string, string> = {};
+  for (const r of effectiveReminderRulesOf(after)) {
+    const k = reminderRuleKey(r);
+    out[k] = old.has(k) ? new Date(reminderArmedAt(before, k)).toISOString() : now.toISOString();
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** هل تخصيصا موعدٍ واحدٌ بمعناهما؟ (`null` يرث، و`[]` بلا تذكير، والقائمةُ بقواعدها أيّاً كان ترتيبُ مفاتيح JSON أو القواعد.) */
+export function sameReminderOverride(a: unknown, b: unknown): boolean {
+  const norm = (v: unknown): string | null => {
+    if (v === null || v === undefined) return null;
+    if (!Array.isArray(v)) return `!${JSON.stringify(v)}`;
+    const p = parseReminderRules(v, { allowAt: true });
+    return "rules" in p ? `[${p.rules.map(reminderRuleKey).sort().join("|")}]` : `!${JSON.stringify(v)}`;
+  };
+  return norm(a) === norm(b);
+}
+
+/**
+ * **ما يمنع حفظ قاعدةٍ لموعدٍ بعينه** — أو `null`. الخادمُ يحرس بها، والنافذةُ تعطّل «حفظ» بها فلا يُرفض الحفظُ مفاجأة:
+ * القاعدةُ بعد الموعد أو معه، والتاريخُ المحدّد الذي مضى — **إلّا ما كان محفوظاً قبلُ** (`kept`: مفاتيحُ التخصيص المحفوظ؛ ما أُرسل لا يُمنع إبقاؤه).
+ */
+export function appointmentReminderRuleIssue(r: ReminderRule, scheduledAt: Date, now: Date, kept?: ReadonlySet<string>): string | null {
+  const due = reminderPlan([r], scheduledAt)[0]?.at ?? null;
+  if (!due) return `«${reminderRuleLabel(r)}» يقع بعد الموعد أو معه`;
+  if (r.kind === "at" && due.getTime() <= now.getTime() && !kept?.has(reminderRuleKey(r))) return `«${reminderRuleLabel(r)}» وقتٌ مضى`;
+  return null;
+}
+
+/** مفاتيحُ تخصيصٍ محفوظ (لـ`kept` أعلاه). */
+export function reminderOverrideKeys(v: unknown): Set<string> {
+  if (!Array.isArray(v)) return new Set();
+  const p = parseReminderRules(v, { allowAt: true });
+  return new Set("rules" in p ? p.rules.map(reminderRuleKey) : []);
+}

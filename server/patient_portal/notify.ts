@@ -12,7 +12,8 @@ import { familyOfTx, isPortalEligibleTx } from "./eligibility";
 import { insertInboxTx, portalNow } from "./store";
 import { relabelPhysioQueueTx } from "./physio_queue";
 import {
-  LEGACY_DAY_BEFORE_KEY, LEGACY_SAME_DAY_KEY, REMINDER_DAYS_MAX, baghdadDayDiff, reminderPlan, resolveReminderRules,
+  LEGACY_DAY_BEFORE_KEY, LEGACY_SAME_DAY_KEY, REMINDER_DAYS_MAX, baghdadDayDiff, effectiveReminderRulesOf, reminderArmedAt, reminderPlan, resolveReminderRules,
+  type ReminderArmingState,
 } from "@shared/appointment_reminders";
 
 type Ex = { execute: (q: any) => Promise<any> };
@@ -96,7 +97,8 @@ export function firePortalPush(p: PendingPush | null): void {
 //   • حين تحين لحظتُها، والموعدُ ما زال محدَّداً وقادماً؛
 //   • **وفي يوم لحظتها وحده** (بعد منتصف ليل بغداد فاتت — كما كان: «غداً» لا يصل صباحَ الموعد بعد تعطّل)؛
 //   • **ولا لقاعدةٍ فاتت لحظتُها قبل آخر تغيير** — إنشاءُ الموعد أو تأجيلُه أو تغييرُ تذكيراته (`reminders_armed_at`)، أو تغييرُ إعداد المريض
-//     لموعدٍ يرثه (`patient_reminder_settings.updated_at`): لا دفعةَ تذكيراتٍ ماضية بعد التعديل؛
+//     لموعدٍ يرثه (`patient_reminder_settings.updated_at`): لا دفعةَ تذكيراتٍ ماضية بعد التعديل؛ **وهذا للقاعدة الجديدة وحدها**:
+//     ما بقي من القواعد بعد التغيير يحمل تسليحَه القديم (`reminder_arms` — `reminder_arms.ts`)؛
 //   • وإن حانت قاعدتان معاً (بعد تعطّل) يُرسَل الأحدثُ وحده، والأقدمُ يُعلَّم «تُخطّي».
 // والقاعدتان القديمتان تكتبان عمودَي `reminded_*` كما كانا، ويُعدّ أيُّهما مُرسَلاً إن كُتب (نسخةٌ قديمة من الخادم أثناء النشر).
 
@@ -115,39 +117,30 @@ export function reminderResetAfterReschedule(scheduledAt: Date, now: Date): { da
   return { dayBeforeServed: served(db1), sameDayServed: served(sd) };
 }
 
-export interface ReminderCandidate {
-  id: number; scheduled_at: string | Date; created_at: string | Date; reminders_armed_at: string | Date | null;
-  reminder_rules: unknown; reminded_day_before_at: string | Date | null; reminded_same_day_at: string | Date | null;
-  s_enabled: boolean | null; s_rules: unknown; s_updated_at: string | Date | null; has_setting: boolean;
+export interface ReminderCandidate extends ReminderArmingState {
+  id: number; reminded_day_before_at: string | Date | null; reminded_same_day_at: string | Date | null;
 }
 
 /**
  * **ما يُطلَق الآن لموعد** — خالصٌ إلّا من `sent` (مفاتيحُ ما أُرسل لهذا الوقت). `fire` الأحدثُ لحظةً، و`skip` ما حان معه قبله.
+ * والتسليحُ لكلّ قاعدةٍ وحدها (`reminderArmedAt`): القاعدةُ الباقية بعد تغيير التذكيرات لا يُسقطها التغيير.
  */
 export function dueReminders(c: ReminderCandidate, sent: ReadonlySet<string>, now: Date): { fire: string | null; skip: string[] } {
   const scheduledAt = new Date(c.scheduled_at);
   if (scheduledAt.getTime() <= now.getTime()) return { fire: null, skip: [] };
-  const override = c.reminder_rules;
-  const setting = c.has_setting ? { enabled: c.s_enabled !== false, rules: c.s_rules } : null;
-  const resolved = resolveReminderRules(setting, override);
-  const armed = Math.max(
-    new Date(c.created_at).getTime(),
-    c.reminders_armed_at ? new Date(c.reminders_armed_at).getTime() : 0,
-    //  إعدادُ المريض يحكم ما يرثه وحده.
-    override == null && c.s_updated_at ? new Date(c.s_updated_at).getTime() : 0,
-  );
+  const rules = effectiveReminderRulesOf(c);
   const isSent = (key: string) => sent.has(key)
     || (key === LEGACY_DAY_BEFORE_KEY && c.reminded_day_before_at != null)
     || (key === LEGACY_SAME_DAY_KEY && c.reminded_same_day_at != null);
-  const due = reminderPlan(resolved.rules, scheduledAt).filter((p) =>
-    p.at.getTime() <= now.getTime() && p.at.getTime() > armed && now.getTime() < baghdadDayEnd(p.at).getTime() && !isSent(p.key));
+  const due = reminderPlan(rules, scheduledAt).filter((p) =>
+    p.at.getTime() <= now.getTime() && p.at.getTime() > reminderArmedAt(c, p.key) && now.getTime() < baghdadDayEnd(p.at).getTime() && !isSent(p.key));
   if (!due.length) return { fire: null, skip: [] };
   const last = due[due.length - 1];
   return { fire: last.key, skip: due.slice(0, -1).map((p) => p.key) };
 }
 
 const candidateSelect = sql`
-  SELECT a.id, a.scheduled_at, a.created_at, a.reminders_armed_at, a.reminder_rules, a.reminded_day_before_at, a.reminded_same_day_at,
+  SELECT a.id, a.scheduled_at, a.created_at, a.reminders_armed_at, a.reminder_rules, a.reminder_arms, a.reminded_day_before_at, a.reminded_same_day_at,
          s.enabled AS s_enabled, s.rules AS s_rules, s.updated_at AS s_updated_at, (s.patient_id IS NOT NULL) AS has_setting
     FROM patient_appointments a
     JOIN patients p ON p.id = a.patient_id

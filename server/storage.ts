@@ -4,6 +4,8 @@ import { db } from "./db";
 import { notePaymentAmount } from "./payments/big_payment_notice";
 import { currentPaymentActorId } from "./payments/payment_actor";
 import { noteSessionSeries } from "./patient_portal/series_notice";
+import { armingStatesTx, rearmAppointmentsTx } from "./patient_portal/reminder_arms";
+import { portalNow } from "./patient_portal/store";
 import { notePortalInvite } from "./patient_portal/invite_notice";
 import { notifyOrderAssigned, notifyPaymentReceived, notifyPaymentCorrectionDecided } from "./staff_telegram/notify";
 import { correctionChangeLines } from "@shared/payment_correction_access";
@@ -3853,6 +3855,10 @@ export class DatabaseStorage implements IStorage {
       await repoint("physioAiAccessRequests", physioAiAccessRequests, physioAiAccessRequests.patientId);
       //  بوابةُ المريض (ترحيل ٢٢٤): المواعيدُ والصندوقُ تتبع صاحبَها، **وأجهزةُ المصدر تخرج** (يدخل من جديد بكود الملفّ المدموج)
       //  وكودُه يُحذف — للهدف كودُه.
+      //  تذكيراتُ المواعيد (§4.iu — مراجعة): الدمجُ يبدّل القواعدَ التي يرثها موعدٌ قادم (موعدُ المصدر يرث إعدادَ الهدف، وموعدُ الهدف
+      //  قد يأخذ إعدادَ المصدر) فيُعاد تسليحُها بعده قاعدةً قاعدة — الجديدةُ «الآن» فلا يصل بعد الدمج تذكيرٌ فاتت لحظتُه قبله.
+      const reminderNow = portalNow();
+      const reminderArming = await armingStatesTx(tx as any, sql`a.patient_id IN (${sourceId}, ${targetId})`, reminderNow);
       await repoint("patientAppointments", patientAppointments, patientAppointments.patientId);
       await repoint("patientInbox", patientInbox, patientInbox.patientId);
       //  إعدادُ تذكير المواعيد (ترحيل ٢٣٧، §4.iu): للهدف إعدادُه إن كان، وإلّا يأخذ إعدادَ المصدر — ثمّ يُحذف صفُّ المصدر.
@@ -3862,6 +3868,7 @@ export class DatabaseStorage implements IStorage {
         ON CONFLICT (patient_id) DO NOTHING
       `);
       await tx.execute(sql`DELETE FROM patient_reminder_settings WHERE patient_id = ${sourceId}`);
+      await rearmAppointmentsTx(tx as any, reminderArming, reminderNow);
       await tx.execute(sql`
         DELETE FROM patient_push_subscriptions
          WHERE device_id IN (SELECT id FROM patient_portal_devices WHERE patient_id = ${sourceId})

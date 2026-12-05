@@ -4,6 +4,8 @@
 //    ويبقى الصفُّ بعد «الافتراضيّ» (لا يُحذف) — `updated_at` وقتُ آخر تغيير: لا يُطلَق بعده تذكيرٌ فاتت لحظتُه قبله (لا دفعةَ تذكيراتٍ ماضية).
 //  • `patient_appointments.reminder_rules` — تخصيصُ موعدٍ بعينه يغلب إعدادَ المريض (`NULL` يرث، و`[]` بلا تذكير).
 //  • `patient_appointments.reminders_armed_at` — آخرُ تغييرٍ لوقت الموعد أو لتذكيراته: ما فاتت لحظتُه قبله لا يُطلَق.
+//  • `patient_appointments.reminder_arms` — تسليحُ كلّ قاعدةٍ وحدها بعد تغيير التذكيرات أو الدمج (مفتاحُ القاعدة ⟵ وقتُه): الباقيةُ بوقتها
+//    القديم والجديدةُ بوقت التغيير، فلا يُسقط الحفظُ قاعدةً حانت ولم تُرسَل بعد. `NULL` ⟵ `reminders_armed_at` كما فوق (والتأجيلُ يمحوه).
 //  • `patient_appointment_reminder_sends` — «أُرسل» لكلّ (موعد، قاعدة، وقت الموعد) مرّةً واحدة؛ والتأجيلُ وقتٌ جديد فيُعاد التسليح.
 //    ويُبذر من عمودَي `reminded_*` (القاعدتان القديمتان) فلا يُذكَّر مَن ذُكّر قبل النشر.
 // كلُّها `IF NOT EXISTS` / `ON CONFLICT DO NOTHING` — تُعاد بلا أثر.
@@ -22,6 +24,7 @@ CREATE TABLE IF NOT EXISTS patient_reminder_settings (
 
 ALTER TABLE patient_appointments ADD COLUMN IF NOT EXISTS reminder_rules JSONB NULL;
 ALTER TABLE patient_appointments ADD COLUMN IF NOT EXISTS reminders_armed_at TIMESTAMPTZ NULL;
+ALTER TABLE patient_appointments ADD COLUMN IF NOT EXISTS reminder_arms JSONB NULL;
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_pappt_reminder_rules_array') THEN
     ALTER TABLE patient_appointments ADD CONSTRAINT ck_pappt_reminder_rules_array

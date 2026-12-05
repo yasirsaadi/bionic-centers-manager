@@ -33,6 +33,8 @@ export interface StaffAppointment {
 export interface AppointmentReminders {
   mode: "inherit" | "custom" | "none"; source: "default" | "patient" | "appointment"; off: boolean;
   rules: ReminderRule[] | null; effective: ReminderRule[]; times: { key: string; at: string; label: string }[];
+  /** ما يرثه الموعدُ «كإعداد المريض» أيّاً كان وضعُه الآن، وما أُرسل لوقته الحاليّ. */
+  patientEffective?: ReminderRule[]; sentKeys?: string[];
 }
 
 /** حارسُ الواجهة كحارس الخادم: المسؤولُ ومديرُ الفرع والاستقبالُ بـ«عرض المرضى» — لا المعالجُ ولا الطبيبُ ولا الخبير. */

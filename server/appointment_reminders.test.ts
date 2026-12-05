@@ -9,7 +9,8 @@ import { setPushSenderForTest } from "./web_push/push";
 import { setPortalClockForTest } from "./patient_portal/store";
 import { dueReminders, reminderResetAfterReschedule, runAppointmentRemindersOnce, type ReminderCandidate } from "./patient_portal/notify";
 import {
-  DEFAULT_REMINDER_RULES, parseReminderRules, reminderDaysOptionLabel, reminderPlan, reminderRuleDue, reminderRuleLabel, resolveReminderRules,
+  DEFAULT_REMINDER_RULES, appointmentReminderRuleIssue, carryReminderArms, parseReminderRules, reminderDaysOptionLabel, reminderOverrideKeys, reminderPlan,
+  reminderRuleDue, reminderRuleLabel, resolveReminderRules, sameReminderOverride,
 } from "@shared/appointment_reminders";
 
 const DBURL = process.env.DATABASE_URL || "";
@@ -94,6 +95,28 @@ async function main() {
     dueReminders(cand({ reminder_rules: [{ kind: "offset", daysBefore: 0, time: "07:00" }, { kind: "offset", daysBefore: 0, time: "08:30" }] }), new Set(), new Date("2030-03-10T05:40:00Z")),
     { fire: "d0@08:30", skip: ["d0@07:00"] });
   same("أ١٣. عمودُ «أُرسل» القديم يكفي (نسخةٌ قديمة أثناء النشر)", dueReminders(cand({ reminded_day_before_at: new Date("2030-03-09T16:01:00Z") }), new Set(), new Date("2030-03-09T16:05:00Z")).fire, null);
+  //  مراجعة §4.iu: التسليحُ لكلّ قاعدة — الباقيةُ بعد التغيير لا يُسقطها حفظٌ وقع بعد لحظتها.
+  {
+    const before = cand();
+    const after = cand({ has_setting: true, s_enabled: true, s_updated_at: new Date("2030-03-09T16:00:20Z"),
+      s_rules: [{ kind: "offset", daysBefore: 1, time: "19:00" }, { kind: "offset", daysBefore: 0, time: "08:00" }, { kind: "offset", daysBefore: 3, time: "10:00" }] });
+    const arms = carryReminderArms(before, after, new Date("2030-03-09T16:00:20Z"));
+    same("أ١٤. إضافةُ تذكيرٍ بعد السابعة بثوانٍ: «غداً» الباقي يُرسَل، والجديدُ مُسلَّحٌ «الآن»",
+      [dueReminders({ ...after, reminder_arms: arms }, new Set(), new Date("2030-03-09T16:00:40Z")).fire, arms?.["d3@10:00"], arms?.["d1@19:00"]],
+      ["d1@19:00", "2030-03-09T16:00:20.000Z", "2030-03-01T00:00:00.000Z"]);
+    same("أ١٥. وبلا تسليحٍ لكلّ قاعدة كان يسقط (الحارسُ يحرس شيئاً)", dueReminders(after, new Set(), new Date("2030-03-09T16:00:40Z")).fire, null);
+  }
+  same("أ١٦. التخصيصُ نفسُه بترتيب مفاتيح jsonb ⟵ «لم يتغيّر»، و`null` غيرُ `[]`",
+    [sameReminderOverride([{ kind: "offset", time: "19:00", daysBefore: 1 }, { at: "2030-03-09T10:00", kind: "at" }], [{ kind: "at", at: "2030-03-09T10:00" }, { kind: "offset", daysBefore: 1, time: "19:00" }]),
+     sameReminderOverride(null, []), sameReminderOverride([], []), sameReminderOverride([{ kind: "offset", daysBefore: 1, time: "19:00" }], [{ kind: "offset", daysBefore: 1, time: "18:00" }])],
+    [true, false, true, false]);
+  {
+    const past = { kind: "at" as const, at: "2030-03-08T10:00" };
+    same("أ١٧. التاريخُ الذي مضى يُمنع جديداً ويبقى محفوظاً، وما بعد الموعد يُمنع دائماً",
+      [appointmentReminderRuleIssue(past, appt, new Date("2030-03-09T09:00:00Z")), appointmentReminderRuleIssue(past, appt, new Date("2030-03-09T09:00:00Z"), reminderOverrideKeys([past])),
+       appointmentReminderRuleIssue({ kind: "offset", daysBefore: 0, time: "13:00" }, appt, new Date("2030-03-09T09:00:00Z"), reminderOverrideKeys([{ kind: "offset", daysBefore: 0, time: "13:00" }]))],
+      ["«يوم الجمعة 08/03/2030 الساعة 10:00 صباحاً» وقتٌ مضى", null, "«في يوم الموعد الساعة 1:00 مساءً» يقع بعد الموعد أو معه"]);
+  }
 
   //  ── الخادم ──
   await q(`INSERT INTO branches (id,name) VALUES (1,'بغداد'),(2,'كربلاء'),(3,'الموصل') ON CONFLICT DO NOTHING`);
@@ -251,6 +274,59 @@ async function main() {
     await storage.mergePatients(src2, tgt);
     same("ز٤. وللهدف إعدادُه ⟵ يبقى كما هو", [(await q(`SELECT enabled, rules FROM patient_reminder_settings WHERE patient_id=$1`, [tgt]))[0], (await q(`SELECT count(*)::int n FROM patient_reminder_settings WHERE patient_id=$1`, [src2]))[0].n],
       [{ enabled: false, rules: null }, 0]);
+
+    console.log("\n── ط. مراجعة: الحفظُ لا يُسقط تذكيراً حان، والدمجُ لا يُطلق تذكيراً فات ──");
+    const p4 = await patient("نور حيدر كريم", "07751239876", 1);
+    const url4 = `/api/patients/${p4}/reminder-settings`;
+    at("2030-04-01T09:00:00Z");
+    const k1 = await mk(p4, "2030-04-05", "12:00");
+    at("2030-04-04T16:00:20Z");
+    await http("PUT", url4, S.recv1, { mode: "custom", rules: [{ kind: "offset", daysBefore: 1, time: "19:00" }, { kind: "offset", daysBefore: 0, time: "08:00" }, { kind: "offset", daysBefore: 3, time: "10:00" }] });
+    same("ط١. أُضيف تذكيرٌ بعد السابعة بعشرين ثانية ⟵ «غداً» الباقي يُرسَل في الدورة التالية", ruleKeysOf(await runAppointmentRemindersOnce(new Date("2030-04-04T16:00:40Z")), k1), ["day_before"]);
+    at("2030-04-01T09:00:00Z");
+    const k2 = await mk(p4, "2030-04-07", "12:00");
+    await http("PUT", aurl(k2), S.recv1, { mode: "custom", rules: [{ kind: "offset", daysBefore: 1, time: "19:00" }] });
+    at("2030-04-06T16:00:20Z");
+    const same2 = await http("PUT", aurl(k2), S.recv1, { mode: "custom", rules: [{ kind: "offset", daysBefore: 1, time: "19:00" }] });
+    same("ط٢. حفظُ التخصيص نفسِه ثانيةً: لا تدقيقَ ثانٍ ولا تسليح، و«غداً» يُرسَل", [same2.status,
+      (await q(`SELECT count(*)::int n FROM audit_log WHERE entity_type='appointment' AND entity_id=$1 AND action='reminders'`, [k2]))[0].n,
+      (await q(`SELECT reminders_armed_at FROM patient_appointments WHERE id=$1`, [k2]))[0].reminders_armed_at?.toISOString(),
+      ruleKeysOf(await runAppointmentRemindersOnce(new Date("2030-04-06T16:00:40Z")), k2)], [200, 1, "2030-04-01T09:00:00.000Z", ["day_before"]]);
+    at("2030-04-01T09:00:00Z");
+    const k3 = await mk(p4, "2030-04-10", "12:00");
+    await http("PUT", aurl(k3), S.recv1, { mode: "custom", rules: [{ kind: "at", at: "2030-04-08T10:00" }, { kind: "offset", daysBefore: 0, time: "08:00" }] });
+    same("ط٣أ. التاريخُ المحدّد يصل", ruleKeysOf(await runAppointmentRemindersOnce(new Date("2030-04-08T07:05:00Z")), k3), ["at@2030-04-08T10:00"]);
+    at("2030-04-09T09:00:00Z");
+    same("ط٣. بعده يُعدَّل الآخرُ والمُرسَلُ باقٍ ⟵ ٢٠٠، وتاريخٌ جديدٌ مضى ⟵ ٤٠٠", [
+      (await http("PUT", aurl(k3), S.recv1, { mode: "custom", rules: [{ kind: "at", at: "2030-04-08T10:00" }, { kind: "offset", daysBefore: 0, time: "09:00" }] })).status,
+      (await http("PUT", aurl(k3), S.recv1, { mode: "custom", rules: [{ kind: "at", at: "2030-04-08T10:00" }, { kind: "at", at: "2030-04-09T10:00" }] })).status], [200, 400]);
+    const k3row = (await http("GET", `/api/patients/${p4}/appointments`, S.recv1)).body?.appointments?.find((x: any) => x.id === k3);
+    same("ط٤. الموعدُ يقول ما أُرسل لوقته، وما يرثه «كإعداد المريض» ولو كان مخصّصاً", [k3row?.reminders?.sentKeys, k3row?.reminders?.patientEffective?.length, k3row?.reminders?.mode],
+      [["at@2030-04-08T10:00"], 3, "custom"]);
+    //  الدمج: المصدرُ على الافتراضيّ وموعدُه اليوم 12:00 وصله «اليوم» 8:00؛ وللهدف «في يوم الموعد 9:00» من أسبوع ⟵ لا «اليوم» ثانٍ بعد الدمج في 10:00.
+    const mT = await patient("سلام عادل فهد", "07761239876", 1);
+    at("2030-04-08T09:00:00Z");
+    await http("PUT", `/api/patients/${mT}/reminder-settings`, S.recv1, { mode: "custom", rules: [{ kind: "offset", daysBefore: 0, time: "09:00" }] });
+    const mS = await patient("سلام عادل", "07771239876", 1, false);
+    const ins = async (pid: number, when: string, created: string) => (await q(`INSERT INTO patient_appointments (patient_id, branch_id, department, kind, scheduled_at, status, created_by, created_at)
+      VALUES ($1, 1, 'general', 'doctor_review', $2, 'scheduled', $3, $4) RETURNING id`, [pid, when, RECV1, created]))[0].id as number;
+    const m1 = await ins(mS, "2030-04-15T09:00:00Z", "2030-04-14T09:00:00Z");
+    //  المصدرُ بلا تطبيق (لا يُدمج ملفّان لكلٍّ منهما أمرُ عملٍ مفتوح) — «اليوم» 8:00 كما يكتبه المشغّل.
+    await q(`INSERT INTO patient_appointment_reminder_sends (appointment_id, rule_key, scheduled_at, sent_at) VALUES ($1, 'd0@08:00', '2030-04-15T09:00:00Z', '2030-04-15T05:00:30Z')`, [m1]);
+    await q(`UPDATE patient_appointments SET reminded_same_day_at = '2030-04-15T05:00:30Z' WHERE id = $1`, [m1]);
+    at("2030-04-15T07:00:00Z");
+    await storage.mergePatients(mS, mT);
+    same("ط٥. دُمج في 10:00 ⟵ «في يوم الموعد 9:00» الموروثة لا تُرسَل بعده", ruleKeysOf(await runAppointmentRemindersOnce(new Date("2030-04-15T07:01:00Z")), m1), []);
+    //  والعكس: إعدادُ المصدر القديم ينتقل إلى هدفٍ بلا إعداد، وموعدُ الهدف اليوم 10:00 وصله «اليوم» 8:00.
+    const nT = await patient("رنا فاضل", "07781239876", 1);
+    const nS = await patient("رنا فاضل عبد", "07791239876", 1, false);
+    at("2030-04-01T09:00:00Z");
+    await http("PUT", `/api/patients/${nS}/reminder-settings`, S.recv1, { mode: "custom", rules: [{ kind: "offset", daysBefore: 0, time: "07:00" }] });
+    const n1 = await ins(nT, "2030-04-20T07:00:00Z", "2030-04-18T09:00:00Z");
+    same("ط٦أ. «اليوم» 8:00 للهدف", ruleKeysOf(await runAppointmentRemindersOnce(new Date("2030-04-20T05:01:00Z")), n1), ["same_day"]);
+    at("2030-04-20T06:00:00Z");
+    await storage.mergePatients(nS, nT);
+    same("ط٦. دُمج في 9:00 ⟵ «في يوم الموعد 7:00» من المصدر لا تُرسَل لموعد الهدف", ruleKeysOf(await runAppointmentRemindersOnce(new Date("2030-04-20T06:01:00Z")), n1), []);
 
     console.log("\n── ح. ما تعرضه القائمة ──");
     const list = await http("GET", `/api/patients/${p2}/appointments`, S.recv1);
