@@ -17,6 +17,8 @@ import { applyPlanGates, EXAM_CONFIRM_CODES, type GateLogEntry, type GatedPlan }
 import { examAgentGate } from "../physio_exam_reviews/store";
 import { buildAgentContext, buildGateContext, examSafetyTexts, fingerprintOf, loadExam, loadSubject, newestAgentExamId, type AgentContext } from "./context";
 import { fastPathEligibility, type FastPathVerdict } from "@shared/physio_fast_path";
+import { shortlistForExam } from "./shortlist";
+import type { ShortlistEntry } from "@shared/protocol_search";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { runConversation, type RunCtx, type TerminalResult, type TraceEntry, type Usage } from "./conversation";
 import { AgentFatal, AgentStop, agentModelIsSimulated, runEnvNow, type AgentRole } from "./model";
@@ -65,6 +67,9 @@ export interface Runtime {
 /** نقطةُ اختبارٍ بعد كلّ نقطة استئناف — تُطلق `AgentStop` فتُحاكي إعادةَ النشر في منتصف التشغيل. */
 let hook: ((point: string) => void) | null = null;
 export function setPipelineHookForTests(fn: ((point: string) => void) | null): void { hook = fn; }
+/** §4.ix — حزمُ ما قبل «البروتوكول أوّلاً» تختبر وضعَ المكتبة نفسَه (البحثُ القليل وأدواتُه) فتطفئ المطابقةَ لها وحدها؛ والإنتاجُ دائماً يطابق. */
+let protocolFirstEnabled = true;
+export function setProtocolFirstForTests(on: boolean): void { protocolFirstEnabled = on; }
 
 const emptyUsage = (): Usage => ({ in: 0, out: 0, cacheRead: 0, cacheWrite: 0, turns: 0 });
 
@@ -181,7 +186,27 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
       : { eligible: false, pathway: null, protocolCode: null, entry: [], exits: [{ code: "not_eval", ar: "المسارُ السريع للتجربة وحدها" }] };
     if (!fast.eligible) return { kind: "failed", code: "fast_path_ineligible", detail: fast.exits.map((x) => x.code).join(","), result: { fastPath: fast, ...runMeta } };
   }
-  const ctxA: AgentContext = await tm.step("context", () => buildAgentContext(job, db, web.writer, rev, fast?.protocolCode ? { protocolCode: fast.protocolCode } : null));
+  //  §4.ix — **«البروتوكول أوّلاً»** (طلبُ المالك ٢٠٢٦-١٢-٠٥): لكتابةٍ جديدة (لا «تعديل» ولا المسارُ السريع) يطابق الخادمُ المعاينةَ ببروتوكولات المكتبة
+  //  قبل الكاتب؛ فإن وُجد ما يلائم بدأ الكاتبُ في وضع «matched» بلا بحثٍ وأوّلُها في سياقه، وإلّا وضعُ المكتبة كما كان.
+  //  واستئنافٌ من نقطة `submitted` في وضعٍ آخر (قبل هذه الميزة أو بعد «لا بروتوكولَ يناسب») يبقى على وضعه وسياقه.
+  let shortlist: ShortlistEntry[] = [];
+  //  §4.ix (المراجعة) — **بعد «لا بروتوكولَ يناسب» لا عودةَ إلى سياق «البروتوكول أوّلاً»**: الاستئنافُ (عند `submitted` أو المدقّق أو الحفظ) بعد الانتقال
+  //  إلى «خارج المكتبة» يبني السياقَ بلا القائمة، والقائمةُ الأولى ووضعُ البداية من نقطة الاستئناف (`pf`) لسجلّ الطريق.
+  const resumedOtherMode = (cp.stage === "submitted" && typeof cp.writerMode === "string" && cp.writerMode !== "matched") || cp.pf?.switchedToOol === true;
+  if (protocolFirstEnabled && !fast && !rev && !resumedOtherMode) {
+    shortlist = await tm.step("shortlist", async () => { const subj = await loadSubject(db, job); return subj ? shortlistForExam(db, subj) : []; });
+  }
+  const pfCandidates: ShortlistEntry[] = shortlist.length ? shortlist : Array.isArray(cp.pf?.candidates) ? cp.pf.candidates : [];
+  const pfStartMode: string | null = typeof cp.pf?.startMode === "string" ? cp.pf.startMode : null;
+  const ctxA: AgentContext = await tm.step("context", () => buildAgentContext(job, db, web.writer, rev, fast?.protocolCode ? { protocolCode: fast.protocolCode } : null,
+    shortlist.length ? { shortlist } : null));
+  //  §4.ix (المراجعة) — **سياقُ «خارج المكتبة» بعد الانتقال من «البروتوكول أوّلاً»**: بلا القائمة ولا البروتوكول المُدرَج ولا «لا بحثَ في هذه الجولة»
+  //  (`rules.protocolFirst` · `webResearchAvailable:false` · `library.protocolDetail`) — يُبنى مرّةً عند الانتقال، والكاتبُ والمراجعُ والمدقّقُ يقرؤونه.
+  let ctxText = ctxA.initialUser;
+  const leaveMatchedContext = async () => {
+    if (!shortlist.length) return;
+    ctxText = (await tm.step("context", () => buildAgentContext(job, db, web.writer, rev, null, null))).initialUser;
+  };
   const fastProtocolId = fast ? ctxA.library.find((l) => l.code === fast!.protocolCode)?.id ?? null : null;
   if (fast && !fastProtocolId) return { kind: "failed", code: "fast_path_protocol_missing", detail: fast.protocolCode, result: { fastPath: fast, ...runMeta } };
   let asksInRevision = 0;
@@ -201,6 +226,10 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
     onTiming: (e) => tm.rec(e), timingMark: () => tm.mark(),
   };
   const refusalsSeen: { role: AgentRole; category: string | null }[] = [];
+  //  §4.ix — وضعُ محادثة الكاتب الجارية (يحكم أدواتِ المراجع) وهل انتقل إلى «خارج المكتبة».
+  //  ويُحفظان في كلّ نقطة استئناف (`pf`) — فالاستئنافُ عند المدقّق أو الحفظ يكتب الطريقَ الصحيح.
+  let passMode: WebMode = fast ? "fast" : (cp.pf?.passMode === "matched" || cp.pf?.passMode === "out_of_library") ? cp.pf.passMode : "library";
+  let switchedToOol = cp.pf?.switchedToOol === true;
   //  تُنتظر قبل المرحلة التالية، وعلى مرحلتها بعينها (`noteStage` في العامل) — وإخفاقُها لا يوقف الوظيفة.
   const note = async (stage: string, noteAr: string) => { await rt.noteStage?.(stage, noteAr).catch(() => {}); };
   let stageNow = "reading";
@@ -218,12 +247,22 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
     ...(refusalsSeen.length ? { refusals: refusalsSeen } : {}),
     ...(st.privacySalvage ? { privacySalvage: st.privacySalvage } : {}),
     ...runMeta, ...(fast ? { fastPath: fast } : {}),
+    //  §4.ix — أيُّ طريقٍ كُتبت به الخطّة (للفرق في الزمن والكلفة): رموزٌ ودرجاتٌ وحدها، لا نصَّ من المعاينة.
+    ...(job.kind !== "revise" ? { protocolFirst: {
+      candidates: pfCandidates.map((m) => ({ code: m.code, score: m.score, approved: m.approved, origin: m.origin, hint: m.hint })),
+      startMode: fast ? "fast" : pfStartMode ?? (pfCandidates.length ? "matched" : "library"), switchedToOol: switchedToOol,
+      chosenCode: (() => { const g = st.acceptedGated as any; const id = g?.mode === "library" ? g.protocolId : null;
+        return id ? ctxA.library.find((l) => l.id === id)?.code ?? null : null; })(),
+      path: fast ? "fast" : passMode,
+    } } : {}),
   });
   //  §4.it — `extra`: ما تحتاجه نقطةُ `submitted` وحدها (التقديمُ المعلَّق ووضعُ الكاتب) — والنقاطُ بعدها لا تحمله.
   const checkpointNow = async (stage: string, extra: Record<string, unknown> = {}) => {
     await tm.step("checkpoint", () => rt.saveCheckpoint({ stage, accepted: st.accepted, acceptedGated: st.acceptedGated, drafts: st.drafts, reviews: st.reviews, audits: st.audits,
       gateLog: st.gateLog, unresolved: st.unresolved, fetchedUrls: Array.from(runCtx.fetched), searchedUrls: Array.from(runCtx.searched),
-      webCounts: web, usage: runCtx.usage, sound: st.sound, ...extra }));
+      webCounts: web, usage: runCtx.usage, sound: st.sound,
+      pf: { passMode, switchedToOol, startMode: fast ? "fast" : pfStartMode ?? (pfCandidates.length ? "matched" : "library"),
+        candidates: pfCandidates.map((m) => ({ id: m.id, code: m.code, score: m.score, approved: m.approved, origin: m.origin, hint: m.hint, matchedOn: [] })) }, ...extra }));
     hook?.(`after_checkpoint_${stage}`);
   };
   type GateResult = { plan: GatedPlan; log: GateLogEntry[]; blocking: GateLogEntry[]; diff?: unknown };
@@ -302,7 +341,7 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
   const reviseText = (payload: Record<string, unknown>) => JSON.stringify(redactDeep(payload, ctxA.ids));
   let lastDiff: unknown = null;
   //  (الكلفة) السياقُ كتلةٌ ثابتة قبل نصّ الجولة (`cachedContext`) — فجولةُ المراجع التالية تقرؤه من المخزّن؛ وما يتغيّر كلَّ جولةٍ بعده.
-  const contextBlock = `CONTEXT (JSON) — the examination context the writer had:\n${ctxA.initialUser}`;
+  const contextBlock = () => `CONTEXT (JSON) — the examination context the writer had:\n${ctxText}`;
   const reviewInput = (plan: GatedPlan, gateLog: GateLogEntry[], round: number) =>
     `REVIEW TASK — round ${round}. The examination context the writer had is CONTEXT (JSON, above). The plan after the deterministic gates is PLAN (JSON); GATE_LOG lists what the code removed or clamped.\nPLAN:\n${planText(plan)}\nGATE_LOG:\n${gateLogText(gateLog)}${revisionText(lastDiff)}`;
   const auditInput = (plan: GatedPlan, round: number) =>
@@ -310,21 +349,22 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
 
   type Sub = { kind: "review"; review: Review } | { kind: "audit"; audit: Audit } | { kind: "declined"; decline: Decline } | { kind: "new_finding"; finding: NewFinding };
   //  §4.he (C1) — أدواتُ المراجع وميزانيّتُه بنوع الخطّة التي يراجعها (يُعرف قبل أن تبدأ محادثتُه، فهي ثابتةٌ فيها).
-  const planMode = (plan: unknown): WebMode => (plan as any)?.mode === "out_of_library" ? "out_of_library" : "library";
+  //  §4.ix — خطّةُ مكتبةٍ كُتبت في «البروتوكول أوّلاً» يراجعها المراجعُ بلا بحثٍ كذلك («matched»).
+  const planMode = (plan: unknown): WebMode => (plan as any)?.mode === "out_of_library" ? "out_of_library" : passMode === "matched" ? "matched" : "library";
   const runReviewer = async (plan: GatedPlan, gateLog: GateLogEntry[], round: number): Promise<Sub> => {
     stageNow = "review"; await rt.setStage("review");
     return await runConversation("reviewer", reviewInput(plan, gateLog, round), runCtx, async (name, input): Promise<TerminalResult> => {
       if (name === "submit_review") { const r = parseReview(input); return r.ok ? { kind: "done", outcome: { kind: "review", review: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) }; }
       if (name === "decline_plan") { const r = parseDecline(input, "reviewer"); return r.ok ? { kind: "done", outcome: { kind: "declined", decline: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) }; }
       const r = parseNewFinding(input); return r.ok ? { kind: "done", outcome: { kind: "new_finding", finding: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) };
-    }, revisionBlocks, { mode: planMode(plan), attachments: ctxA.attachmentBlocks, cachedContext: contextBlock }) as Sub;
+    }, revisionBlocks, { mode: planMode(plan), attachments: ctxA.attachmentBlocks, cachedContext: contextBlock() }) as Sub;
   };
   const runAuditor = async (plan: GatedPlan, round: number): Promise<Sub> => {
     stageNow = "audit"; await rt.setStage("audit");
     return await runConversation("auditor", auditInput(plan, round), runCtx, async (name, input): Promise<TerminalResult> => {
       if (name === "submit_audit") { const r = parseAudit(input); return r.ok ? { kind: "done", outcome: { kind: "audit", audit: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) }; }
       const r = parseNewFinding(input); return r.ok ? { kind: "done", outcome: { kind: "new_finding", finding: r.value } } : { kind: "continue", isError: true, content: JSON.stringify({ errors: r.errors }) };
-    }, revisionBlocks, { attachments: ctxA.attachmentBlocks, cachedContext: contextBlock }) as Sub;
+    }, revisionBlocks, { attachments: ctxA.attachmentBlocks, cachedContext: contextBlock() }) as Sub;
   };
   const subOutcome = (s: Sub): Outcome | null => {
     if (s.kind === "declined") { st.decline = s.decline; return { kind: "declined", decline: s.decline, result: resultOf() }; }
@@ -384,7 +424,9 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
     if (!st.accepted) {
       stageNow = "writing"; await rt.setStage("writing");
       //  §4.he (C1) — الكاتبُ يبدأ في وضع المكتبة (وطلبُ «تعديل» بوضع خطّته)، و«لا بروتوكولَ يناسب» ⟵ محادثةٌ جديدة بميزانية «خارج المكتبة» (`tools.ts`).
-      let writerMode: WebMode = fast ? "fast" : rev ? (((rev.base?.snapshot as any)?.mode ?? (rev.previousSnapshot as any)?.mode) === "out_of_library" ? "out_of_library" : "library") : "library";
+      let writerMode: WebMode = fast ? "fast" : rev ? (((rev.base?.snapshot as any)?.mode ?? (rev.previousSnapshot as any)?.mode) === "out_of_library" ? "out_of_library" : "library")
+        : shortlist.length ? "matched" : "library";
+      passMode = writerMode;
       let oolReason: string | null = null;
       const writerHandler = async (name: string, input: unknown): Promise<TerminalResult> => {
         const err = (errors: string[]): TerminalResult => ({ kind: "continue", isError: true, content: JSON.stringify({ errors }) });
@@ -412,7 +454,7 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         const parsed = parseSubmittedPlan(input, amend?.base ? { mode: amend.base.snapshot.mode, protocolId: amend.base.snapshot.protocolId } : null);
         if (!parsed.ok) return err(parsed.errors);
         const plan = parsed.value;
-        if (writerMode === "library" && plan.mode === "out_of_library") return { kind: "continue", isError: true, content: OOL_NEEDS_PASS_ERROR };
+        if ((writerMode === "library" || writerMode === "matched") && plan.mode === "out_of_library") return { kind: "continue", isError: true, content: OOL_NEEDS_PASS_ERROR };
         //  §4.hz — المسارُ السريع على بروتوكوله وحده: غيرُه خطأٌ يُصحَّح ولا يُحسب تقديماً.
         if (writerMode === "fast" && (plan.mode !== "library" || plan.protocolId !== fastProtocolId)) {
           return { kind: "continue", isError: true, content: JSON.stringify({ errors: [`Fast path: submit a library plan on protocol_id ${fastProtocolId} only.`] }) };
@@ -505,7 +547,9 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
       //  وإن طلب ذلك إصلاحاً بدأ الكاتبُ محادثتَه بتقديمه السابق وردِّ الخادم عليه (`resumeRewriteNote`) لا من الصفر.
       let resumeNote: string | null = null;
       if (cp.stage === "submitted" && cp.pendingInput !== undefined && cp.pendingInput !== null) {
-        if (!fast && (cp.writerMode === "library" || cp.writerMode === "out_of_library")) writerMode = cp.writerMode;
+        if (!fast && (cp.writerMode === "library" || cp.writerMode === "out_of_library" || (cp.writerMode === "matched" && shortlist.length))) writerMode = cp.writerMode;
+        passMode = writerMode;
+        if (writerMode === "out_of_library" && !rev) switchedToOol = true;
         oolReason = typeof cp.oolReason === "string" ? cp.oolReason : null;
         st.submissions = Math.max(0, Number(cp.submissionsBefore) || 0);
         st.auditFixUsed = cp.auditFixUsed === true; st.auditPending = cp.auditPending === true;
@@ -514,12 +558,13 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         else resumeNote = resumeRewriteNote(redactDeep(cp.pendingInput, ctxA.ids), redactAuthoredText(r.content, ctxA.ids));
       }
       while (writerOut === null) {
-        const base = writerMode === "out_of_library" && oolReason !== null ? `${ctxA.initialUser}\n\n${oolPassNote(oolReason)}` : ctxA.initialUser;
+        const base = writerMode === "out_of_library" && oolReason !== null ? `${ctxText}\n\n${oolPassNote(oolReason)}` : ctxText;
         const first = resumeNote ? `${base}\n\n${resumeNote}` : base;
         resumeNote = null;
         writerOut = await runConversation("writer", first, runCtx, writerHandler, revisionBlocks, { mode: writerMode, attachments: ctxA.attachmentBlocks });
-        if (writerOut?.kind === "switch_ool" && writerMode === "library") {
-          writerMode = "out_of_library"; oolReason = String(writerOut.reason);
+        if (writerOut?.kind === "switch_ool" && (writerMode === "library" || writerMode === "matched")) {
+          writerMode = "out_of_library"; passMode = writerMode; switchedToOol = true; oolReason = String(writerOut.reason);
+          await leaveMatchedContext();
           await note("writing", "لا بروتوكولَ في المكتبة يناسب — يبحث في الإرشادات");
           writerOut = null;
           continue;

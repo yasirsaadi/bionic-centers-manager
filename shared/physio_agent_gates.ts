@@ -21,6 +21,22 @@ import { examCautionInputsMissing, examCautionSafetyMissing, examHrInputsUnknown
 import { textSafetyConflictsOf } from "./physio_exam_text_safety";
 
 // ══ السياق ══════════════════════════════════════════════════════════════════════════════════════════════
+/**
+ * §4.ix — **تنبيهُ البروتوكول غيرِ المعتمَد** أوّلَ الخطّة: مسوّدةُ المكتبة، أو بروتوكولٌ حفظه Bionic AI من خطّةٍ «خارج المكتبة» سابقة (`origin = 'opus'`).
+ */
+export const protocolUnapprovedAlert = (origin: string | null | undefined): string => origin === "opus"
+  ? "البروتوكولُ اقترحه Bionic AI من حالةٍ سابقة ولم يعتمده المشرفُ بعد — راجِعه قبل الاعتماد"
+  : "البروتوكولُ مسوّدةٌ لم يعتمدها المشرفُ بعد — راجِعه قبل الاعتماد";
+/**
+ * §4.ix (المراجعة) — **التنبيهُ يتبع حالَ البروتوكول الآن**: يُكتب في اللقطة وقتَ الكتابة (فلا تتغيّر بصمتُها)، ويسقط عند العرض والطباعة حين يكون
+ * البروتوكولُ قد اعتُمد بعدها — فلا تقول ورقةٌ مطبوعة «لم يعتمدها المشرف» عن بروتوكولٍ معتمَد. والتنبيهاتُ الأخرى كما هي.
+ */
+export function liveProtocolAlerts(alerts: readonly string[] | null | undefined, protocolStatus: string | null | undefined): string[] {
+  const list = Array.isArray(alerts) ? alerts.slice() : [];
+  if (protocolStatus !== "approved") return list;
+  const stale = new Set([protocolUnapprovedAlert("opus"), protocolUnapprovedAlert("library")]);
+  return list.filter((a) => !stale.has(a));
+}
 export interface GateProtocolDevice {
   deviceCode: string; centreUse: CentreUse; evidence: string; minutes: number | null; everyDays: number | null; times: number | null;
   params: Record<string, string>;
@@ -41,6 +57,8 @@ export interface GatePhase {
 }
 export interface GateProtocol {
   id: number; code: string; status: string; origin: string; isArchived: boolean;
+  /** §4.ix (المراجعة) — **مسوّدةُ Bionic AI لحالةٍ بعد عملية**: عملياتُ معاينة خطّتها المصدر (`postOpProcedures`). غائبٌ ⟵ لا شيء. */
+  sourcePostOp?: readonly string[];
   totalSessions: number | null; maxTotalSessions: number | null; sessionsPerWeek: number | null; sessionMinutes: number | null;
   devices: GateProtocolDevice[]; phases: GatePhase[];
 }
@@ -66,6 +84,8 @@ export interface GateContext {
   examPrecautions?: readonly { key: string; deviceCode: string | null; ar: string; en: string }[];
   /** مفاتيحُ قيود المعاينة الصريحة — لما يُعدّ جهازاً مسموحاً في «الأجهزةُ إلزامية» (`allowedPlanDevices`). */
   constraintKeys?: readonly string[];
+  /** §4.ix (المراجعة) — العملياتُ التي تسجّلها معاينةُ هذا المريض نفسُها (`postOpProcedures(…, null)`). */
+  examPostOp?: readonly string[];
 }
 
 /** §4.hd — **معاينةُ الإصدار الثالث للبوّابات**: المخزَّنةُ، ونصوصُها الحرّة وأجوبةُ أسئلة Bionic AI النصّية (لتنبيهات النصّ ضدّ ورقة السلامة). */
@@ -255,7 +275,9 @@ export const GATE_REASONS: Record<string, string> = {
   source_not_fetched: "مصدرٌ لم يفتحه Bionic AI",
   sources_missing: "خطّةٌ خارج المكتبة بلا مصادر",
   source_dropped: "مصدرٌ لم يظهر في البحث",
-  protocol_missing: "البروتوكولُ غيرُ موجود أو مؤرشف أو مسوّدةٌ غيرُ معتمَدة",
+  protocol_missing: "البروتوكولُ غيرُ موجود أو مؤرشف",
+  protocol_unapproved: "البروتوكولُ مسوّدةٌ لم يعتمدها المشرفُ بعد",
+  protocol_postop_unrecorded: "هذا البروتوكولُ اقترحه Bionic AI لحالةٍ بعد عملية، ومعاينةُ المريض لا تسجّل العمليةَ فلا تُطبَّق قيودُها الافتراضية — اختر بروتوكولَ المكتبة لما بعد العملية أو اكتب الخطّةَ خارجَ المكتبة",
   measure_dropped: "مقياسٌ غيرُ صالح",
   measures_from_protocol: "مقاييسُ البروتوكول تحكم",
   card_enum_invalid: "نوعُ البطاقة أو منطقتُها خارجَ القائمة",
@@ -678,11 +700,28 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
     for (const i of issues) add({ code: i.code, kind: EXAM_ALERT_ONLY_CODES.has(i.code) ? "warning" : "blocking", target: i.target, reasonAr: i.reasonAr });
     examAlerts = examConfirmAlerts(issues);
   }
+  //  G13c — §4.ix: **خطّةٌ على بروتوكولٍ لم يعتمده المشرف** (مسوّدةُ المكتبة، أو ما حفظه Bionic AI من حالةٍ سابقة) تُكتب وتُعتمد كما كانت
+  //  لمسوّدات المكتبة — **وتحمل تنبيهاً أوّلَها** (الخادمُ أوّلاً) وسطراً في سجلّ البوّابات، فلا تُقرأ كأنّها على بروتوكولٍ معتمَد.
+  const protoAlerts: string[] = [];
+  if (library && pr && pr.id === s.protocolId && !pr.isArchived && pr.status !== "approved") {
+    const text = protocolUnapprovedAlert(pr.origin);
+    //  قرارُ التبسيط (§4.iw): مسوّداتُ المكتبة الأصلية أكثرُ الأربعة والأربعين ما دام سليم لم يعتمدها — فتنبيهُها أوّلَ كلّ خطّةٍ ضجيج؛
+    //  يبقى سطراً في سجلّ البوّابات، والتنبيهُ الظاهر لما اقترحه Bionic AI وحده.
+    if (pr.origin === "opus") protoAlerts.push(text);
+    add({ code: "protocol_unapproved", kind: "warning", target: `protocol:${pr.id}`, reasonAr: text });
+  }
   //  §4.iw — **تنبيهاتُ الخطّة**: الخادمُ أوّلاً ثمّ الكاتب، بلا تكرار (والمفتاحُ غائبٌ بلا تنبيه — فبصمةُ ما قبلها كما هي).
-  { const al = mergePlanAlerts(examAlerts, s.alertsAr); if (al.length) plan.alerts = al; }
-  //  G13b — بروتوكولُ المكتبة موجودٌ حيٌّ معتمَدٌ إن كان من Opus.
-  if (library && (!pr || pr.id !== s.protocolId || pr.isArchived || (pr.origin === "opus" && pr.status !== "approved"))) {
+  { const al = mergePlanAlerts(protoAlerts, examAlerts, s.alertsAr); if (al.length) plan.alerts = al; }
+  //  G13b — بروتوكولُ المكتبة موجودٌ حيٌّ (والمسوّدةُ — ومنها مسوّداتُ Bionic AI منذ §4.ix — تمرّ بتنبيه G13c).
+  if (library && (!pr || pr.id !== s.protocolId || pr.isArchived)) {
     add({ code: "protocol_missing", kind: "blocking", target: `protocol:${s.protocolId}`, reasonAr: GATE_REASONS.protocol_missing });
+    return done();
+  }
+  //  G13g — §4.ix (المراجعة): **مسوّدةُ Bionic AI لحالةٍ بعد عملية** على مريضٍ لا تسجّل معاينتُه العمليةَ نفسَها: القيودُ الافتراضية بعد العملية تُعرف
+  //  برمز بروتوكول المكتبة (`PROTOCOL_PROCEDURE`) ورمزُ المسوّدة `opus-<id>` ليس منها — فلا تُكتب خطّةٌ عليها تسقط عنها تلك القيودُ بصمت.
+  if (library && pr && pr.origin === "opus" && pr.sourcePostOp?.length
+    && pr.sourcePostOp.some((p) => !(ctx.examPostOp ?? []).includes(p))) {
+    add({ code: "protocol_postop_unrecorded", kind: "blocking", target: `protocol:${pr.id}`, reasonAr: GATE_REASONS.protocol_postop_unrecorded });
     return done();
   }
 

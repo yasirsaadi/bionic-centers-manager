@@ -4,12 +4,14 @@
 //  • الاعتمادُ للمعتمِد من «الخطّة المقترحة» وحدها (`fromProposal`)، وبإقرارٍ بكلّ ملاحظةٍ كبيرة لم تُحلّ، ولا على خطّةٍ قدُمت أو لمريضٍ له خطّةٌ قائمة؛
 //    و«خارج المكتبة» يصير معها **بروتوكولاً مسوّدة** من نصوصه العامّة (لا من مبرّراته لهذا المريض) وبطاقاتٍ مسوّدة.
 import { structuredRow } from "@shared/physio_exercise_dose";
+import { shortlistProtocols } from "@shared/protocol_search";
+import { shortlistDocs } from "./shortlist";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { logAudit } from "../accounting/ledger";
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
 import { examAgentGate } from "../physio_exam_reviews/store";
-import { applyPlanGates, EXAM_CONFIRM_CODES, type GateLogEntry, type GatedPlan } from "@shared/physio_agent_gates";
+import { applyPlanGates, EXAM_CONFIRM_CODES, liveProtocolAlerts, type GateLogEntry, type GatedPlan } from "@shared/physio_agent_gates";
 import { examConfirmDetail, isOpusAwaiting, JOB_ERROR_TEXTS, type Issue, type SubmittedPlan } from "@shared/physio_agent";
 import { normalizeDose } from "@shared/physio_protocols";
 import { buildGateContext, fingerprintOf, loadExam, newestAgentExamId, forbiddenOf, approverConstraints, patientIds } from "./context";
@@ -258,6 +260,10 @@ export async function saveDraftProtocolTx(tx: any, planId: number, result: Recor
   const ids = await patientIds(tx, Number(plan.patient_id));
   const generic = [Object.values(lp).join("\n"), ...gated.proposedCards.map((c) => Object.values(c).join("\n"))].join("\n");
   if (findAuthoredLeaks(generic, ids).length) throw new OpusPlanError(409, "في نصّ البروتوكول العامّ ما يشبه هويّةَ المريض", "generic_text_identifier");
+  //  §4.ix — **لا دمجَ صامت**: بروتوكولٌ قائمٌ يشبهه باسمه (المكتبةُ أو مسوّدةٌ سابقة من Bionic AI) يُكتب في سطر التدقيق (`similarTo`)
+  //  فيرى المشرفُ التكرارَ ويؤرشف أحدهما — والخطّةُ تحفظ بروتوكولَها هي (لقطتُها عليه).
+  const similarTo = shortlistProtocols(await shortlistDocs(tx), [lp.titleAr, lp.titleEn]).filter((m) => m.matchedOn.includes("title"))
+    .slice(0, 3).map((m) => ({ id: m.id, code: m.code, approved: m.approved, origin: m.origin }));
   const cardIds = new Map<string, number>();
   for (const c of gated.proposedCards) {
     const r = rows(await tx.execute(sql`INSERT INTO physio_exercises (code, name_ar, name_en, kind, region, purpose_en, steps, steps_en, stop_if, stop_if_en,
@@ -315,7 +321,8 @@ export async function saveDraftProtocolTx(tx: any, planId: number, result: Recor
   }
   //  الخطّةُ نفسُها تأخذ بطاقاتِها المقترحة من النسخة ١ (`approveOpusPlanVersioned` تكتب الصفوفَ من اللقطة بأرقام هذه البطاقات).
   await logAudit({ entityType: "physio_protocol", entityId: protocolId, action: "create_by_agent", userId: actor.userId, userName: actor.name,
-    newValues: { planId, code: `opus-${planId}`, cards: Array.from(cardIds.values()) }, notes: "بروتوكولٌ مسوّدة من خطّة Bionic AI «خارج المكتبة» المعتمَدة", tx });
+    newValues: { planId, code: `opus-${planId}`, cards: Array.from(cardIds.values()), ...(similarTo.length ? { similarTo } : {}) },
+    notes: `بروتوكولٌ مسوّدة من خطّة Bionic AI «خارج المكتبة» المعتمَدة — يدخل مطابقةَ الحالات القادمة حتى يعتمده المشرف${similarTo.length ? ` (يشبه: ${similarTo.map((x) => x.code).join("، ")})` : ""}`, tx });
   return { protocolId, cardIds };
 }
 
@@ -344,7 +351,11 @@ export async function opusProposal(planId: number) {
   if (!plan || plan.origin !== "opus") return null;
   const job = plan.agent_job_id ? rows(await db.execute(sql`SELECT * FROM physio_agent_jobs WHERE id = ${plan.agent_job_id}`))[0] : null;
   const result = (job?.result ?? {}) as Record<string, any>;
-  const gated = result?.final?.gated as GatedPlan | undefined;
+  const gated0 = result?.final?.gated as GatedPlan | undefined;
+  //  §4.ix (المراجعة) — تنبيهُ «البروتوكول لم يعتمده المشرف» يسقط من العرض إن اعتُمد بعد الكتابة (`liveProtocolAlerts`).
+  const gatedProtoStatus = gated0?.mode === "library" && gated0.protocolId
+    ? rows(await db.execute(sql`SELECT status FROM physio_protocols WHERE id = ${gated0.protocolId}`))[0]?.status ?? null : null;
+  const gated = gated0 && gated0.alerts?.length ? { ...gated0, alerts: liveProtocolAlerts(gated0.alerts, gatedProtoStatus) } as GatedPlan : gated0;
   const ids = await patientIds(db, Number(plan.patient_id));
   const constraints = plan.source_exam_id ? await approverConstraints(db, Number(plan.patient_id), Number(plan.source_exam_id), ids) : [];
   const staleReason = isOpusAwaiting({ origin: plan.origin, status: plan.status }) ? await opusStaleness(db, plan) : null;

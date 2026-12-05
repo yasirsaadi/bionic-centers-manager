@@ -131,6 +131,8 @@ export function registerPhysioProtocolRoutes(app: Express, isAuthenticated: any)
         archived,
         //  §4.dy — «المفصَّلة» وحدها (لها مراحل).
         detailed: req.query.detailed === "1",
+        //  §4.ix — ما اقترحه Bionic AI وحده.
+        origin: req.query.origin === "opus" || req.query.origin === "library" ? req.query.origin : undefined,
         //  لغةُ المقتطف في «وُجدت في» (§4.dc) — لغةُ الصفحة؛ وبلا تحديد لغةُ السؤال.
         lang: req.query.lang === "en" || req.query.lang === "ar" ? req.query.lang : undefined,
       }));

@@ -11,7 +11,7 @@ import { btlModelById, btlModelsFor, unitAr } from "./btl_devices";
 import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, allowedPlanDeviceTiers, isAgainstEvidence, paramsAtPlanMinutes, planDeviceCount, individualSchedule, examConfirmIssues, EXAM_ALERT_ONLY_CODES, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, restampPhaseTimeframes, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_agent";
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
-import { btlLineText } from "./physio_agent_gates";
+import { btlLineText, protocolUnapprovedAlert } from "./physio_agent_gates";
 import { adjunctMetadataIssues, DEVICE_RANGE_TEXT_CODES, planSchedule } from "./physio_plan_schedule";
 import { EXERCISE_DOSE_UNITS_MISSING, exerciseDoseIssues } from "./physio_exercise_dose";
 import { EXERCISE_DEVICE_CODE } from "./physio_plans";
@@ -112,6 +112,8 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   // ── EG15 — البروتوكول ──
   if (library && candidate.protocolId && !pr) always("protocol_missing", `protocol:${candidate.protocolId}`);
   else if (library && pr?.isArchived) (policy === "direct_edit" ? warn : always)("protocol_archived", `protocol:${pr.id}`);
+  //  EG15b — §4.ix: **بروتوكولٌ لم يعتمده المشرف** — تنبيهٌ في سجلّ كلّ نسخة (لا يغيّر اللقطة: التنبيهُ في الخطّة من وقت كتابتها).
+  else if (library && pr && pr.status !== "approved") warn("protocol_unapproved", `protocol:${pr.id}`, protocolUnapprovedAlert(pr.origin));
 
   //  §4.is — بالسطر (`snapLineKey`): الرمزُ للسطر الوحيد، و`code#variant` لاستعمال الجهاز.
   const baseDev = (code: string) => base?.devices.find((d) => snapLineKey(d) === code) ?? null;

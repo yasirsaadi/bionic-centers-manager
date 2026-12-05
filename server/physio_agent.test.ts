@@ -37,7 +37,7 @@ import { setAgentModelForTests, type AgentModelCall, authoredTextOf } from "./ph
 import { isPromptTooLong, isTransient, retryDelayMs, setRetryDelaysForTests } from "./physio_agent/conversation";
 import { TOOLS } from "./physio_agent/tools";
 import { claimOne, recoverStale, releaseAllForTests, runAgentOnce, runClaimed, setAgentTimingForTests, workerStartedForTest } from "./physio_agent/worker";
-import { reviewNeedsRewrite, setPipelineHookForTests } from "./physio_agent/pipeline";
+import { reviewNeedsRewrite, setPipelineHookForTests, setProtocolFirstForTests } from "./physio_agent/pipeline";
 import { examConstraintsUnion } from "./physio_agent/versions";
 import { reconcilerScan } from "./physio_agent/reconcile";
 import { libraryIndex } from "./physio_agent/context";
@@ -107,6 +107,9 @@ const NICE = "https://www.nice.org.uk/guidance/ng59";
 const GUIDE = "https://example.org/guide";
 
 async function main() {
+  //  §4.ix — هذه الحزمةُ تختبر وضعَ المكتبة نفسَه (البحثُ القليل وأدواتُه وميزانيّتُه) بمعاينةٍ تطابق بروتوكولاً حقيقياً — فالمطابقةُ مطفأةٌ لها،
+  //  وقسمُ «البروتوكول أوّلاً» (ب١) يشعلها ويختبر الطريقين معاً (يطابق ⟵ بلا بحث، ولا يطابق ⟵ المكتبةُ كما هنا).
+  setProtocolFirstForTests(false);
   // ══ ق. القواعدُ الصرفة ══════════════════════════════════════════════════════════════════════════════
   console.log("\n── ق. البوّاباتُ الصرفة ──");
   const proto = (over: Partial<GateProtocol> = {}): GateProtocol => ({
@@ -636,8 +639,21 @@ async function main() {
     [["source_not_fetched"], ["source_not_fetched"], [], ["sources_missing"]]);
   same("G.13a بوضع المكتبة: المصدرُ الذي لم يظهر يسقط ولا يمنع", (() => { const r = gate(lib({ sources: [{ title: "n", url: NICE, org: null, year: null, used_for: null },
     { title: "x", url: "https://x.example", org: null, year: null, used_for: null }] })); return [r.plan.sources.map((s) => s.url), r.blocking.length]; })(), [[NICE], 0]);
-  same("G.13b بروتوكولٌ مؤرشف أو مسوّدةُ Bionic AI ⟵ مانع", [gate(lib(), { protocol: proto({ isArchived: true }) }).blocking.map((b) => b.code),
-    gate(lib(), { protocol: proto({ origin: "opus", status: "draft" }) }).blocking.map((b) => b.code)], [["protocol_missing"], ["protocol_missing"]]);
+  //  §4.ix — **مسوّدةُ Bionic AI لم تعد مانعة** (تدخل المكتبةَ ويُبنى عليها): تُكتب بتنبيهٍ أوّلَ الخطّة؛ والمؤرشفُ مانعٌ كما كان.
+  same("G.13b بروتوكولٌ مؤرشف ⟵ مانع، ومسوّدةُ Bionic AI ⟵ لا مانع وتنبيهٌ أوّلَ الخطّة وسطرٌ في السجلّ (§4.ix)", [gate(lib(), { protocol: proto({ isArchived: true }) }).blocking.map((b) => b.code),
+    (() => { const r = gate(lib(), { protocol: proto({ origin: "opus", status: "draft" }) });
+      return [r.blocking.map((b) => b.code), r.plan.alerts?.[0], r.log.filter((e) => e.code === "protocol_unapproved").map((e) => e.kind)]; })()],
+    [["protocol_missing"], [[], "البروتوكولُ اقترحه Bionic AI من حالةٍ سابقة ولم يعتمده المشرفُ بعد — راجِعه قبل الاعتماد", ["warning"]]]);
+  same("G.13c **مسوّدةُ المكتبة سطرٌ في السجلّ بلا تنبيهٍ ظاهر (التبسيط)، والمعتمَدُ بلا شيء** (§4.ix)", [gate(lib(), { protocol: proto({ status: "draft" }) }).plan.alerts?.[0] ?? null,
+    gate(lib(), { protocol: proto({ status: "draft" }) }).log.filter((e) => e.code === "protocol_unapproved").map((e) => e.kind),
+    (gate(lib(), { protocol: proto() }).plan.alerts ?? []).some((a) => /المشرف/.test(a))],
+    [null, ["warning"], false]);
+  //  §4.ix (المراجعة) — G13g: مسوّدةُ Bionic AI لحالةٍ بعد عملية على مريضٍ لا تسجّل معاينتُه العمليةَ ⟵ مانع؛ وتسجّلها ⟵ يمرّ؛ ومسوّدةُ المكتبة لا شأنَ لها.
+  same("G.13g **مسوّدةُ Bionic AI لحالةٍ بعد عملية بلا العملية في المعاينة ⟵ مانع** (القيودُ الافتراضية لا تتبع رمزَها)", [
+    gate(lib(), { protocol: proto({ origin: "opus", status: "draft", sourcePostOp: ["tka"] }), examPostOp: [] }).blocking.map((b) => b.code),
+    gate(lib(), { protocol: proto({ origin: "opus", status: "draft", sourcePostOp: ["tka"] }), examPostOp: ["tka"] }).blocking.map((b) => b.code),
+    gate(lib(), { protocol: proto({ origin: "opus", status: "draft" }), examPostOp: [] }).blocking.map((b) => b.code)],
+    [["protocol_postop_unrecorded"], [], []]);
   same("G.13d **نوعُ البطاقة ومنطقتُها وفئةُ البروتوكول من القوائم**", gate(oolPlan({ proposed_cards: [card({ kind: "yoga" })], library_protocol: lp({ category: "spa" }) }), { protocol: null })
     .blocking.map((b) => b.code).sort(), ["card_enum_invalid", "protocol_enum_invalid"]);
   same("G.13e البديلُ الذي ليس في المكتبة يسقط", codes(gate(lib({ alternatives: [{ protocol_id: 999, why_not_ar: "x" }] }))).includes("alternative_unknown"), true);
@@ -2014,7 +2030,9 @@ async function main() {
         (await q(`SELECT new_values FROM audit_log WHERE entity_type = 'physio_plan' AND entity_id = $1 AND action = 'approve'`, [plan23.id]))[0]?.new_values?.includes?.("a2") ??
           JSON.stringify((await q(`SELECT new_values FROM audit_log WHERE entity_type = 'physio_plan' AND entity_id = $1 AND action = 'approve'`, [plan23.id]))[0]?.new_values).includes("a2")],
       [200, "draft", "opus", `opus-${plan23.id}`, false, { energyMj: "0.12", frequencyHz: "4", impulses: "2000", mode: "focused" }, "draft", true]);
-    same("E.16ب **ومسوّدةُ Bionic AI لا تدخل فهرسَ المكتبة للوظيفة التالية**", (await libraryIndex(db)).some((l) => l.id === ap23.json?.draftProtocolId), false);
+    //  §4.ix — **ومسوّدةُ Bionic AI تدخل فهرسَ المكتبة للوظيفة التالية** («تخزن البروتوكول الجديد وتضيفه للـ٤٤») — بحالها، والمعتمَدُ مقدَّم.
+    same("E.16ب **ومسوّدةُ Bionic AI تدخل فهرسَ المكتبة للوظيفة التالية** بحالها (§4.ix)",
+      (await libraryIndex(db)).filter((l) => l.id === ap23.json?.draftProtocolId).map((l) => [l.approved, l.origin]), [[false, "opus"]]);
     same("E.16ج والخطّةُ أخذت بطاقتَها المقترحة", (await q(`SELECT count(*) FROM physio_plan_phase_exercises pe JOIN physio_plan_phases ph ON ph.id = pe.phase_id
       JOIN physio_exercises e ON e.id = pe.exercise_id WHERE ph.plan_id = $1 AND e.code = $2`, [plan23.id, `opus-${plan23.id}-new1`]))[0].count, "1");
 
@@ -2055,7 +2073,7 @@ async function main() {
     same("N.1 **بوّابةٌ تغلق عند الحفظ ⟵ تفشل الوظيفة ويُنبَّه المعتمِدون والفاحص**، والرموزُ في `error_detail` وأسبابُها العربية على اللوح",
       [jg1.status, jg1.error_code, jg1.error_detail, (await outbox("physio_opus_plan_ready", bg1)).length > 0,
         (await outbox("physio_opus_questions", bg1)).some((r) => r.target_user_ids.includes(SPEC)), og1.json?.job?.blockingGates],
-      ["failed", "gates_blocking", "protocol_missing", true, true, [{ code: "protocol_missing", reasonAr: "البروتوكولُ غيرُ موجود أو مؤرشف أو مسوّدةٌ غيرُ معتمَدة" }]]);
+      ["failed", "gates_blocking", "protocol_missing", true, true, [{ code: "protocol_missing", reasonAr: "البروتوكولُ غيرُ موجود أو مؤرشف" }]]);
     same("N.1ب **وأخذُ الوظيفة يُكتب في التدقيق** (`claim`)",
       Number((await q(`SELECT count(*) FROM audit_log WHERE entity_type = 'physio_agent_job' AND entity_id = $1 AND action = 'claim'`, [jg1.id]))[0].count) >= 1, true);
 
@@ -2376,6 +2394,254 @@ async function main() {
       await q(`UPDATE physio_agent_jobs SET status = 'cancelled', cancel_reason = 'cancelled_by_user', error_code = 'cancelled_by_user', error = 'ألغاه', finished_at = now()
         WHERE patient_id = $1 AND status = 'queued'`, [r11]);
     }
+    // ══ ب١. §4.ix «البروتوكول أوّلاً» — والبروتوكولُ الجديد يدخل المكتبةَ ويُطابَق في الحالة التالية ══
+    setProtocolFirstForTests(true);
+    try {
+      console.log("\n── ب١. §4.ix البروتوكول أوّلاً ──");
+      const ctxOfWriter = (c: AgentModelCall | undefined): any => {
+        const t = ((c?.body.messages[0] as any)?.content ?? []).find((b: any) => typeof b.text === "string" && b.text.startsWith("{"));
+        try { return JSON.parse(t?.text ?? "null"); } catch { return null; }
+      };
+      const webTools = (c: AgentModelCall | undefined) => ((c?.body as any)?.tools ?? []).filter((t: any) => /^web_/.test(t.type)).map((t: any) => [t.name, t.max_uses]);
+      const toolNames = (c: AgentModelCall | undefined) => ((c?.body as any)?.tools ?? []).map((t: any) => t.name);
+      //  العاملُ يأخذ أقدمَ وظيفةٍ في الطابور — فما بقي من أقسامٍ قبله يُركَن، وتُؤخذ وظيفةُ هذا المريض.
+      const onlyThis = async (pid: number) => q(`UPDATE physio_agent_jobs SET status = 'cancelled', error_code = 'cancelled_by_user', error = 'تنظيف', finished_at = now(),
+          locked_by = NULL, locked_at = NULL WHERE status IN ('queued','needs_answers','running') AND patient_id <> $1`, [pid]);
+      // (a) يطابق ⟵ «matched»: الكاتبُ والمراجعُ بلا بحث، وأوّلُ القائمة في السياق، والطريقُ في النتيجة، والزمنُ بخطوته.
+      const pf1 = await patient("بروتوكول اولا");
+      await sign(pf1); await waitJobs(pf1, 1); await onlyThis(pf1);
+      resetModel();
+      queues.writer.push(msg([tu("submit_plan", libFor())]));
+      queues.reviewer.push(pass());
+      await runAgentOnce({ skipReconcile: true });
+      const jf1 = (await jobsOf(pf1))[0];
+      const c1 = ctxOfWriter(writerCalls()[0]);
+      const r1 = calls.find((c) => c.role === "reviewer");
+      same("PF.1 **معاينةٌ تطابق بروتوكولاً ⟵ الكاتبُ بلا أدوات بحث** ومعه «لا بروتوكولَ يناسب»، والمراجعُ بلا بحث، والوظيفةُ نجحت",
+        [jf1.status, webTools(writerCalls()[0]), toolNames(writerCalls()[0]).includes("request_out_of_library_research"), webTools(r1)],
+        ["succeeded", [], true, []]);
+      {
+        const oolTool = ((writerCalls()[0]?.body as any)?.tools ?? []).find((t: any) => t.name === "request_out_of_library_research");
+        same("PF.1ب **وصفُ «لا بروتوكولَ يناسب» في «matched» لا يَعِد بميزانية بحث** ويقول طريقَ سؤال السلامة (تنبيهٌ · أوقف · لا خطّة)",
+          [/small web budget/.test(oolTool?.description ?? ""), /no web research/.test(oolTool?.description ?? ""), /alert/.test(oolTool?.description ?? "")], [false, true, true]);
+      }
+      same("PF.2 **القائمةُ القصيرة في السياق** وأوّلُها كاملاً (`protocolDetail`) ومهمّةُ «PROTOCOL FIRST» ولا ميزانيةَ بحث",
+        [c1?.library?.shortlist?.[0]?.code, c1?.library?.protocolDetail?.code, /PROTOCOL FIRST/.test(String(c1?.task)), c1?.rules?.webResearchAvailable, c1?.rules?.webBudget ?? null,
+          c1?.library?.shortlist?.every((x: any) => typeof x.approved === "boolean" && (x.origin === "library" || x.origin === "opus"))],
+        ["lbp-chronic-adult", "lbp-chronic-adult", true, false, null, true]);
+      same("PF.3 **الطريقُ في النتيجة** (رموزٌ ودرجاتٌ وحدها) وخطوةُ المطابقة في الزمن",
+        [jf1.result?.protocolFirst?.path, jf1.result?.protocolFirst?.startMode, jf1.result?.protocolFirst?.switchedToOol, jf1.result?.protocolFirst?.chosenCode,
+          jf1.result?.protocolFirst?.candidates?.[0]?.code, (Array.isArray(jf1.timing) ? jf1.timing : []).some((e: any) => e.step === "shortlist")],
+        ["matched", "matched", false, "TEST-OPUS-LIB", "lbp-chronic-adult", true]);
+      same("PF.3ب **بحثٌ في وضع «matched» يُنهي الوظيفة** (الحدُّ الصلب صفر)", (await (async () => {
+        const pfx = await patient("بحث بلا ميزانية");
+        await sign(pfx); await waitJobs(pfx, 1); await onlyThis(pfx);
+        resetModel();
+        queues.writer.push(msg([...searchBlocks("low back pain", NICE, "x"), tu("submit_plan", libFor())], "tool_use", { server_tool_use: { web_search_requests: 1, web_fetch_requests: 0 } }));
+        await runAgentOnce({ skipReconcile: true });
+        const j = (await jobsOf(pfx))[0];
+        return [j.status, j.error_code];
+      })()), ["failed", "research_budget"]);
+
+      // (b) لا يطابق ⟵ وضعُ المكتبة كما كان (بأدوات البحث القليلة) — المكتبةُ هنا بروتوكولُ الاختبار وحده (لا كلمةَ مشتركة ولا رمزَ للمجموعة).
+      const hidden = (await q(`UPDATE physio_protocols SET is_archived = true WHERE id <> $1 AND NOT is_archived RETURNING id`, [P])).map((r) => Number(r.id));
+      try {
+        const pf2 = await patient("لا يطابق");
+        await sign(pf2); await waitJobs(pf2, 1); await onlyThis(pf2);
+        resetModel();
+        queues.writer.push(msg([tu("submit_plan", libFor())]));
+        queues.reviewer.push(pass());
+        await runAgentOnce({ skipReconcile: true });
+        const jf2 = (await jobsOf(pf2))[0];
+        const c2 = ctxOfWriter(writerCalls()[0]);
+        same("PF.4 **لا بروتوكولَ يطابق ⟵ وضعُ المكتبة كما كان**: أدواتُ البحث القليلة ولا قائمة ولا «PROTOCOL FIRST»، والطريقُ «library»",
+          [jf2.status, webTools(writerCalls()[0]), c2?.library?.shortlist ?? null, /PROTOCOL FIRST/.test(String(c2?.task)), jf2.result?.protocolFirst?.path, jf2.result?.protocolFirst?.candidates],
+          ["succeeded", [["web_search", 3], ["web_fetch", 3]], null, false, "library", []]);
+      } finally {
+        await q(`UPDATE physio_protocols SET is_archived = false WHERE id = ANY($1::int[])`, [hidden]);
+      }
+
+      // (c) يطابق ثمّ «لا بروتوكولَ يناسب» ⟵ محادثةُ «خارج المكتبة» بميزانيّتها، ثمّ يُعتمد فيُحفظ بروتوكولاً مسوّدة (لا تكرار لما كان).
+      const pf3 = await patient("ابهام زنادي اول");
+      await sign(pf3, { diagnosis: "ألم أسفل الظهر المزمن" }); await waitJobs(pf3, 1); await onlyThis(pf3);
+      resetModel();
+      const oolX = (over: Record<string, unknown> = {}) => oolPlan({ devices: [dev("electro", { btl_model_id: "btl-4825s-electro" })],
+        phases: [phase([exRow(EX1)])], library_protocol: lp({ title_ar: "تيبّس الإبهام الزنادي", title_en: "Trigger thumb stiffness", summary_ar: "برنامجٌ عامّ للإبهام الزنادي" }),
+        sources: [{ title: "Guide", url: GUIDE, org: "Org", year: 2024, used_for: "dose" }], ...over });
+      queues.writer.push(toOol(), msg([...fetchBlocks(GUIDE), tu("submit_plan", oolX())], "tool_use", { server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 } }));
+      queues.reviewer.push(pass());
+      queues.auditor.push(auditMsg("pass"));
+      await runAgentOnce({ skipReconcile: true });
+      const jf3 = (await jobsOf(pf3))[0];
+      const w3 = writerCalls();
+      same("PF.5 **«لا بروتوكولَ يناسب» من «matched» ⟵ محادثةُ «خارج المكتبة» بميزانيّتها**، والطريقُ «out_of_library» والانتقالُ مكتوب",
+        [jf3.status, webTools(w3[0]), webTools(w3[1]), jf3.result?.protocolFirst?.startMode, jf3.result?.protocolFirst?.switchedToOol, jf3.result?.protocolFirst?.path],
+        ["succeeded", [], [["web_search", 20], ["web_fetch", 25]], "matched", true, "out_of_library"]);
+      {
+        const firstText = (c: AgentModelCall | undefined) => JSON.stringify((c?.body.messages[0] as any)?.content ?? null);
+        const wOol = firstText(w3[1]);
+        const rev3 = firstText(calls.find((c) => c.role === "reviewer"));
+        const aud3 = firstText(calls.find((c) => c.role === "auditor"));
+        const clean = (t: string) => !/protocolFirst|protocolDetail|shortlist|webResearchAvailable\\":false|PROTOCOL FIRST: the server/.test(t);
+        same("PF.5ب **بعد الانتقال إلى «خارج المكتبة» يُبنى السياقُ بلا «البروتوكول أوّلاً»**: لا قائمةَ ولا بروتوكولَ مُدرَجاً ولا «لا بحث» — للكاتب والمراجع والمدقّق",
+          [/OUT-OF-LIBRARY PASS/.test(wOol), clean(wOol), clean(rev3), clean(aud3), /protocolDetail/.test(firstText(w3[0]))], [true, true, true, true, true]);
+      }
+      const plf3 = await planOfJob(Number(jf3.id));
+      const ap3 = await call("POST", `/api/physio/plans/${plf3.id}/approve`, S.admin, await approveBody(plf3.id, [], S.admin));
+      const draftId = Number(ap3.json?.draftProtocolId);
+      same("PF.6 **اعتمادُ «خارج المكتبة» يحفظ بروتوكولاً مسوّدة** يدخل فهرسَ المكتبة بحاله (`approved = false` · `opus`)",
+        [ap3.status, (await libraryIndex(db)).filter((l) => l.id === draftId).map((l) => [l.approved, l.origin, l.titleAr])], [200, [[false, "opus", "تيبّس الإبهام الزنادي"]]]);
+
+      // (d) حالةٌ مشابهة ⟵ تطابق المسوّدةَ أوّلاً، و`get_protocol` يقرؤها، والخطّةُ عليها بتنبيهٍ ظاهر أوّلَها وفي الاقتراح والخطّة المعتمَدة.
+      const pf4 = await patient("ابهام زنادي ثان");
+      await sign(pf4, { diagnosis: "إبهام زنادي مع تيبّس" }); await waitJobs(pf4, 1); await onlyThis(pf4);
+      resetModel();
+      const onDraft = () => lib({ protocol_id: draftId, devices: [dev("electro", { btl_model_id: "btl-4825s-electro" })], dose: { total_sessions: 12, sessions_per_week: 3, session_minutes: 45, why_en: null }, sources: [] });
+      queues.writer.push(msg([tu("get_protocol", { protocol_id: draftId })]), msg([tu("submit_plan", onDraft())]));
+      queues.reviewer.push(pass());
+      await runAgentOnce({ skipReconcile: true });
+      const jf4 = (await jobsOf(pf4))[0];
+      const c4 = ctxOfWriter(writerCalls()[0]);
+      const toolRes = JSON.stringify(writerCalls()[1]?.body.messages.at(-1) ?? null);
+      const alert = "البروتوكولُ اقترحه Bionic AI من حالةٍ سابقة ولم يعتمده المشرفُ بعد — راجِعه قبل الاعتماد";
+      same("PF.7 **حالةٌ مشابهة تطابق مسوّدةَ Bionic AI أوّلاً** وأوّلُها في السياق، و`get_protocol` يقرؤها بحالها",
+        [c4?.library?.shortlist?.[0]?.id, c4?.library?.shortlist?.[0]?.approved, c4?.library?.shortlist?.[0]?.origin, c4?.library?.protocolDetail?.id,
+          /approved\\*":false/.test(toolRes) && /origin\\*":\\*"opus/.test(toolRes) && !/No library protocol/.test(toolRes)],
+        [draftId, false, "opus", draftId, true]);
+      const plf4 = await planOfJob(Number(jf4.id));
+      const prop4 = await call("GET", `/api/physio/plans/${plf4?.id}/opus-proposal`, S.admin);
+      same("PF.8 **الخطّةُ على المسوّدة تُكتب بتنبيهٍ أوّلَها** (الخادمُ أوّلاً) وسطرٍ في سجلّ البوّابات، وفي «الخطّة المقترحة»",
+        [jf4.status, plf4?.status, (jf4.result?.final?.gated?.alerts ?? [])[0], (jf4.result?.gateLog ?? []).some((e: any) => e.code === "protocol_unapproved" && e.kind === "warning"),
+          JSON.stringify(prop4.json ?? {}).includes(alert)], ["succeeded", "pending", alert, true, true]);
+      const ap4 = await call("POST", `/api/physio/plans/${plf4.id}/approve`, S.admin, await approveBody(plf4.id, [], S.admin));
+      const got4 = await call("GET", `/api/physio/plans/${plf4.id}`, S.admin);
+      same("PF.9 **وتُعتمد كما تُعتمد خطّةُ مسوّدة المكتبة** (لا ٤٠٩ «تغيّر الاقتراح») **والتنبيهُ أوّلَ الخطّة المعتمَدة**",
+        [ap4.status, ap4.json?.code ?? null, JSON.stringify(got4.json ?? {}).includes(alert)], [200, null, true]);
+
+      {
+        await q(`UPDATE physio_protocols SET status = 'approved' WHERE id = $1`, [draftId]);
+        const got4b = await call("GET", `/api/physio/plans/${plf4.id}`, S.admin);
+        const view4b = await call("GET", `/api/physio/plans/${plf4.id}/plan-view`, S.admin);
+        await q(`UPDATE physio_protocols SET status = 'draft' WHERE id = $1`, [draftId]);
+        same("PF.9ب **التنبيهُ يتبع حالَ البروتوكول الآن**: اعتُمد بعد الخطّة ⟵ يسقط من الخطّة المعروضة وورقتها (اللقطةُ كما هي)",
+          [got4b.status, JSON.stringify(got4b.json ?? {}).includes(alert), view4b.status === 200 ? JSON.stringify(view4b.json ?? {}).includes(alert) : "no-view"], [200, false, false]);
+      }
+      // (e) المعتمَدُ مقدَّم: المسوّدةُ نفسُها معتمَدةً تعلو درجتُها، وبروتوكولُ المكتبة المعتمَد بلا تنبيه (PF.1 — TEST-OPUS-LIB).
+      const before = (await (await import("./physio_agent/shortlist")).shortlistForExam(db, { diagnosis: "إبهام زنادي مع تيبّس", chiefComplaint: null, assessment: completeExamV2() }))
+        .find((m) => m.id === draftId)?.score ?? 0;
+      await q(`UPDATE physio_protocols SET status = 'approved' WHERE id = $1`, [draftId]);
+      const after = (await (await import("./physio_agent/shortlist")).shortlistForExam(db, { diagnosis: "إبهام زنادي مع تيبّس", chiefComplaint: null, assessment: completeExamV2() }))
+        .find((m) => m.id === draftId);
+      await q(`UPDATE physio_protocols SET status = 'draft' WHERE id = $1`, [draftId]);
+      same("PF.10 **المعتمَدُ يتقدّم على المسوّدة** — البروتوكولُ نفسُه معتمَداً درجتُه أعلى (`approved` في القائمة)", [after?.approved, (after?.score ?? 0) > before, before > 0], [true, true, true]);
+      same("PF.10ب **والخطّةُ على بروتوكولٍ معتمَد بلا تنبيه المسوّدة** (PF.1)", (jf1.result?.final?.gated?.alerts ?? []).some((a: string) => /المشرفُ بعد/.test(a)), false);
+
+      // (f) المؤرشفُ مانعٌ كما كان ولو طابق.
+      {
+        const pf5 = await patient("مؤرشف");
+        await sign(pf5, { diagnosis: "إبهام زنادي مع تيبّس" }); await waitJobs(pf5, 1); await onlyThis(pf5);
+        resetModel();
+        queues.writer.push(async () => { await q(`UPDATE physio_protocols SET is_archived = true WHERE id = $1`, [draftId]); return msg([tu("submit_plan", onDraft())]); },
+          msg([tu("submit_plan", onDraft())]), msg([tu("submit_plan", onDraft())]));
+        try { await runAgentOnce({ skipReconcile: true }); } finally { await q(`UPDATE physio_protocols SET is_archived = false WHERE id = $1`, [draftId]); }
+        const jf5 = (await jobsOf(pf5))[0];
+        same("PF.11 **بروتوكولٌ أُرشف ⟵ `protocol_missing` مانعٌ كما كان** (المسوّدةُ وحدها صارت تمرّ)", [jf5.status, jf5.error_detail], ["failed", "protocol_missing"]);
+      }
+
+      // (h) §4.ix (المراجعة) — مسوّدةٌ حُذفت خطّتُها المصدر لا تُستعمل، ومسوّدةٌ لحالةٍ بعد عملية لا تُطابَق لمن لا تسجّل معاينتُه العملية.
+      {
+        const sl = (await import("./physio_agent/shortlist"));
+        const { runReadTool } = await import("./physio_agent/tools");
+        const { loadGateProtocol } = await import("./physio_agent/context");
+        const dxDraft = { diagnosis: "إبهام زنادي مع تيبّس", chiefComplaint: null, assessment: completeExamV2() };
+        const src = (await q(`SELECT source_plan_id FROM physio_protocols WHERE id = $1`, [draftId]))[0].source_plan_id;
+        await q(`UPDATE physio_protocols SET source_plan_id = NULL WHERE id = $1`, [draftId]);
+        let orphan: unknown[] = [];
+        try {
+          orphan = [(await libraryIndex(db)).some((l) => l.id === draftId), (await sl.shortlistForExam(db, dxDraft)).some((m) => m.id === draftId),
+            (await runReadTool("get_protocol", { protocol_id: draftId })).isError, (await loadGateProtocol(db, draftId))?.isArchived];
+        } finally { await q(`UPDATE physio_protocols SET source_plan_id = $2 WHERE id = $1`, [draftId, src]); }
+        same("PF.13 **مسوّدةُ Bionic AI حُذفت خطّتُها المصدر ⟵ لا فهرسَ ولا قائمةَ ولا قراءةَ والبوّابةُ كالمؤرشف**", orphan, [false, false, true, true]);
+        //  المعاينةُ الموقَّعة مختومة — فالخطّةُ المصدر تُشير مؤقّتاً إلى معاينةٍ موقَّعة لمريضٍ آخر بعملية استبدال الركبة.
+        const withTka = completeExamV2() as any; Object.assign(withTka.core, { surgery: "yes", surgeryType: "tka", surgeryDate: "2026-11-20", surgeonInstructions: "no", metalInField: "no" });
+        const tkaExam = await sign(await patient("مصدر بعد عملية"), { assessment: withTka }, S.spec, false);
+        const oldExam = (await q(`SELECT source_exam_id FROM physio_plans WHERE id = $1`, [src]))[0].source_exam_id;
+        await q(`UPDATE physio_plans SET source_exam_id = $2 WHERE id = $1`, [src, tkaExam]);
+        let postop: unknown[] = [];
+        try {
+          postop = [(await loadGateProtocol(db, draftId))?.sourcePostOp ?? null, (await sl.shortlistForExam(db, dxDraft)).some((m) => m.id === draftId),
+            (await sl.shortlistForExam(db, { ...dxDraft, assessment: withTka })).some((m) => m.id === draftId)];
+        } finally { await q(`UPDATE physio_plans SET source_exam_id = $2 WHERE id = $1`, [src, oldExam]); }
+        same("PF.14 **مسوّدةٌ وُلدت من حالةٍ بعد عملية** تحمل عمليتَها للبوّابة (G13g) **ولا تُطابَق لمريضٍ لا تسجّل معاينتُه العمليةَ نفسَها**، وتُطابَق لمن تسجّلها",
+          postop, [["tka"], false, true]);
+      }
+
+      // (g) الاستئنافُ من نقطة `submitted` في وضع «matched» — بلا كاتب، والمراجعُ بلا بحث.
+      {
+        const pf6 = await patient("استئناف مطابق");
+        await sign(pf6); await waitJobs(pf6, 1); await onlyThis(pf6);
+        resetModel();
+        let stopE = true;
+        setPipelineHookForTests((point) => { if (point === "after_checkpoint_submitted" && stopE) { stopE = false; throw new AgentStop("shutdown"); } });
+        queues.writer.push(msg([tu("submit_plan", libFor())]));
+        try { await runAgentOnce({ skipReconcile: true }); } finally { setPipelineHookForTests(null); }
+        const cpMode = (await jobsOf(pf6))[0]?.checkpoint?.writerMode;
+        await q(`UPDATE physio_agent_jobs SET locked_by = NULL, locked_at = NULL WHERE patient_id = $1`, [pf6]);
+        resetModel();
+        queues.reviewer.push(pass());
+        await runAgentOnce({ skipReconcile: true });
+        const jf6 = (await jobsOf(pf6))[0];
+        same("PF.12 **الاستئنافُ من `submitted` في «matched»**: لا كاتبَ ثانيةً، والمراجعُ بلا بحث، والطريقُ «matched»",
+          [cpMode, jf6.status, writerCalls().length, webTools(calls.find((c) => c.role === "reviewer")), jf6.result?.protocolFirst?.path], ["matched", "succeeded", 0, [], "matched"]);
+      }
+      // (i) §4.ix (المراجعة) — الاستئنافُ بعد «لا بروتوكولَ يناسب»: الطريقُ الأوّل محفوظ (القائمةُ ووضعُ البداية)، والسياقُ بلا «البروتوكول أوّلاً».
+      {
+        const pf7 = await patient("استئناف بعد الانتقال");
+        await sign(pf7); await waitJobs(pf7, 1); await onlyThis(pf7);
+        resetModel();
+        let stopE = true;
+        setPipelineHookForTests((point) => { if (point === "after_checkpoint_submitted" && stopE) { stopE = false; throw new AgentStop("shutdown"); } });
+        queues.writer.push(toOol(), msg([...fetchBlocks(GUIDE), tu("submit_plan", oolX({ library_protocol: lp({ title_ar: "حالةٌ نادرة للاختبار", title_en: "Rare test condition" }) }))],
+          "tool_use", { server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 } }));
+        try { await runAgentOnce({ skipReconcile: true }); } finally { setPipelineHookForTests(null); }
+        await q(`UPDATE physio_agent_jobs SET locked_by = NULL, locked_at = NULL WHERE patient_id = $1`, [pf7]);
+        resetModel();
+        queues.reviewer.push(pass());
+        queues.auditor.push(auditMsg("pass"));
+        await runAgentOnce({ skipReconcile: true });
+        const jf7 = (await jobsOf(pf7))[0];
+        const revText = JSON.stringify((calls.find((c) => c.role === "reviewer")?.body.messages[0] as any)?.content ?? null);
+        same("PF.15 **الاستئنافُ بعد الانتقال إلى «خارج المكتبة»**: القائمةُ الأولى ووضعُ البداية «matched» في النتيجة، والمراجعُ بلا سياق «البروتوكول أوّلاً»",
+          [jf7.status, jf7.result?.protocolFirst?.startMode, (jf7.result?.protocolFirst?.candidates ?? []).length > 0, jf7.result?.protocolFirst?.switchedToOol,
+            jf7.result?.protocolFirst?.path, /protocolFirst|protocolDetail/.test(revText)],
+          ["succeeded", "matched", true, true, "out_of_library", false]);
+      }
+      // (j) والاستئنافُ عند المدقّق بعد الانتقال: سياقُ المدقّق بلا «البروتوكول أوّلاً» (لا تُعاد المطابقة).
+      {
+        const pf8 = await patient("استئناف عند المدقق");
+        await sign(pf8); await waitJobs(pf8, 1); await onlyThis(pf8);
+        resetModel();
+        let stopA = true;
+        setPipelineHookForTests((point) => { if (point === "after_checkpoint_audit" && stopA) { stopA = false; throw new AgentStop("shutdown"); } });
+        queues.writer.push(toOol(), msg([...fetchBlocks(GUIDE), tu("submit_plan", oolX({ library_protocol: lp({ title_ar: "حالةٌ نادرة ثانية", title_en: "Rare test condition two" }) }))],
+          "tool_use", { server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 } }));
+        queues.reviewer.push(pass());
+        try { await runAgentOnce({ skipReconcile: true }); } finally { setPipelineHookForTests(null); }
+        const cpStage = (await jobsOf(pf8))[0]?.checkpoint?.stage;
+        await q(`UPDATE physio_agent_jobs SET locked_by = NULL, locked_at = NULL WHERE patient_id = $1`, [pf8]);
+        resetModel();
+        queues.auditor.push(auditMsg("pass"));
+        await runAgentOnce({ skipReconcile: true });
+        const jf8 = (await jobsOf(pf8))[0];
+        const audText = JSON.stringify((calls.find((c) => c.role === "auditor")?.body.messages[0] as any)?.content ?? null);
+        same("PF.15ب **الاستئنافُ عند المدقّق بعد الانتقال**: لا مطابقةَ ثانيةً ولا سياقَ «البروتوكول أوّلاً» للمدقّق، والطريقُ الأوّل محفوظ",
+          [cpStage, jf8.status, /protocolFirst|protocolDetail/.test(audText), jf8.result?.protocolFirst?.startMode, jf8.result?.protocolFirst?.switchedToOol],
+          ["audit", "succeeded", false, "matched", true]);
+      }
+    } finally {
+      setProtocolFirstForTests(false);
+    }
+
     //  §4.ir — قسمٌ مستقلّ في آخر الملفّ.
     await sectionEvidenceProgramsGoals();
   } catch (e) {

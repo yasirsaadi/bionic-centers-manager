@@ -29,6 +29,7 @@ import { applyProductionChecks } from "./test_fixtures/production_checks";
 import { setAgentModelForTests, type AgentModelCall } from "./physio_agent/model";
 import { setRetryDelaysForTests } from "./physio_agent/conversation";
 import { runAgentOnce, setAgentTimingForTests } from "./physio_agent/worker";
+import { setProtocolFirstForTests } from "./physio_agent/pipeline";
 import { softDeletePatient } from "./patients/trash_store";
 import { sql as m220 } from "./migrations/220_physio_agent_fast_path";
 import { baghdadTodayYmd } from "@shared/visit_date";
@@ -80,6 +81,9 @@ const lbpExam = (over: { core?: Record<string, unknown>; module?: Record<string,
     module: { condition: "nonspecific", belowKnee: "no", startBack: "low", directionPref: "none", backPain: 6, legPain: 1, ...(over.module ?? {}) } });
 
 async function main() {
+  //  §4.ix — هذه الحزمةُ تقيس المسارَ الكامل في وضع المكتبة (ميزانيّتُه وأدواتُه) بمعاينةٍ تطابق بروتوكولاً — فالمطابقةُ مطفأةٌ لها،
+  //  و«البروتوكول أوّلاً» في `test:physio-agent` (ب١) و`test:protocol-shortlist`.
+  setProtocolFirstForTests(false);
   // ══ ق. الأهلية ════════════════════════════════════════════════════════════════════════════════════════
   console.log("\n── ق. الأهليةُ الحتمية ──");
   const E = (a: unknown, texts: string[] = []) => fastPathEligibility(a, { today, texts });
@@ -381,6 +385,15 @@ async function main() {
       [/قصّته/.test(vE?.dose?.sourceAr?.sessionsPerWeek ?? ""), /النموذج/.test(vE?.dose?.sourceAr?.sessionsPerWeek ?? ""), /قصّته/.test(vR?.dose?.sourceAr?.sessionsPerWeek ?? ""),
         /غيرُ معروفة/.test(byOf(vN) ?? ""), byOf(vT)],
       [false, true, true, true, "النموذج — لم يكتب سبباً"]);
+    //  §4.ix — **«من المكتبة مباشرةً» فئةٌ مستقلّة في القياس** (لا تُخلط بالكامل) والطريقُ في ورقة التجربة.
+    {
+      const matched = await clone(`result || '{"protocolFirst":{"path":"matched","startMode":"matched","switchedToOol":false,"candidates":[],"chosenCode":null},"runEnv":"local","simulated":true}'::jsonb`, []);
+      await q(`UPDATE physio_agent_jobs SET fast_path = false WHERE id = $1`, [matched]);
+      const latM = await call("GET", `/api/physio/fast-path/latency`, S.admin);
+      const evM = (await call("GET", `/api/physio/opus-jobs/${matched}/eval-plan-view`, S.admin)).json?.evalMeta;
+      same("هـ.٥ **«من المكتبة مباشرةً» فئةٌ في القياس** وطريقُ التجربة في ورقتها (§4.ix)",
+        [(latM.json?.groups ?? []).some((g: any) => g.mode === "matched" && g.recent.some((r: any) => r.jobId === matched)), evM?.path, vN?.path], [true, "matched", "fast"]);
+    }
   } finally {
     await q(`UPDATE physio_protocols SET code = 'TEST-FAST-LIB' WHERE code = $1 AND title_en = 'Fast path test protocol'`, [FAST_PATH_PROTOCOLS.knee_oa]).catch(() => undefined);
     for (const c of [FAST_PATH_PROTOCOLS.lbp_chronic, FAST_PATH_PROTOCOLS.lbp_acute]) {

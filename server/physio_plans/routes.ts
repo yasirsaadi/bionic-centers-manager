@@ -14,6 +14,7 @@
 //   POST /api/physio/plans/:id/change-protocol — تغييرُ نوع الخطّة (بروتوكولٌ آخر)، لهما حصراً
 //   GET  /api/physio/plans/:id/assignee-candidates · PUT /api/physio/plans/:id/assignees
 //   POST /api/physio/plans/:id/home-sheet/telegram — ورقةُ تمارين البيت (PDF الصفحة المطبوعة) إلى تلغرام المريض (§4.ds)
+import { liveProtocolAlerts } from "@shared/physio_agent_gates";
 import { deviceLineKey, variantKeyError, variantOf } from "@shared/physio_device_variant";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
@@ -655,7 +656,9 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       //  §4.iw الجزء ٣ — التعديلُ المباشر للمعتمِد ولأخصائيّ فرع الخطّة؛ و«اطلب من Bionic AI تعديلاً» للمعتمِد وحده كما كان.
       canOpusEdit: row.status === "approved" && canEditOpusPlan(s, row.branchId, opusEditScope(req)), canOpusAmend: approver && row.status === "approved", editLocked: awaiting ? null : "opus_versioned",
       //  §4.iw — تنبيهاتُ النسخة النافذة القصيرة (بدل أسئلة Bionic AI) — لكلّ مَن يرى الخطّة.
-      opusAlerts: Array.isArray(current?.snapshot?.alerts) ? current!.snapshot.alerts : [],
+      //  §4.ix (المراجعة) — وتنبيهُ «البروتوكول لم يعتمده المشرف» يسقط حين اعتُمد بعدها (`liveProtocolAlerts`).
+      opusAlerts: liveProtocolAlerts(Array.isArray(current?.snapshot?.alerts) ? current!.snapshot.alerts : [],
+        current?.snapshot?.protocolId ? ((await db.execute(sql`SELECT status FROM physio_protocols WHERE id = ${current.snapshot.protocolId}`)) as any).rows?.[0]?.status ?? null : null),
       opusRevision: active ? { jobId: Number(active.id), scope: active.revise_scope, status: active.status, stage: active.stage, stages: active.stages,
         ...(approver ? { note: active.revise_note } : {}) } : null,
       pendingProposal: approver && pending ? { jobId: Number(pending.id), baseVersion: pending.base_version } : null,

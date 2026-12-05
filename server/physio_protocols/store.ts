@@ -58,13 +58,16 @@ export interface Actor { userId: number | null; name: string | null }
  * **ومع سؤال** (§4.dc): البحثُ في كلّ ما داخل البروتوكول بتطبيعٍ عربيٍّ واحد (`searchProtocolIds`) — والنتائجُ بترتيب الأدقّ، ولكلٍّ
  * `match`: أين وُجدت الكلمات ومقتطفٌ حولها. والمرشّحاتُ (الفئة والعمر والحالة والأرشيف) تُطبَّق قبل البحث.
  */
-export async function listProtocols(p: { q?: string; category?: string; ageGroup?: string; status?: string; archived?: boolean; lang?: "ar" | "en"; detailed?: boolean }) {
+export async function listProtocols(p: { q?: string; category?: string; ageGroup?: string; status?: string; archived?: boolean; lang?: "ar" | "en"; detailed?: boolean;
+  /** §4.ix — ما حفظه Bionic AI من خطّةٍ «خارج المكتبة» (`opus`) أو المكتبةُ الأصلية (`library`). */ origin?: "library" | "opus" }) {
   const conds: any[] = [eq(physioProtocols.isArchived, Boolean(p.archived))];
   //  §4.dy — «المفصَّلة» وحدها: ما له مراحلُ بتمارينها (القالبُ الكامل).
-  if (p.detailed) conds.push(sql`EXISTS (SELECT 1 FROM physio_protocol_phases ph WHERE ph.protocol_id = "physio_protocols"."id")`);
+  //  §4.ix (المراجعة) — «المفصَّلة بالكامل» مكتبةُ المركز الأصلية وحدها (كعدّادها)؛ ما اقترحه Bionic AI مرشّحُه «اقترحها Bionic AI».
+  if (p.detailed) conds.push(sql`EXISTS (SELECT 1 FROM physio_protocol_phases ph WHERE ph.protocol_id = "physio_protocols"."id") AND "physio_protocols"."origin" <> 'opus'`);
   if (p.category) conds.push(eq(physioProtocols.category, p.category));
   if (p.ageGroup) conds.push(eq(physioProtocols.ageGroup, p.ageGroup));
   if (p.status) conds.push(eq(physioProtocols.status, p.status));
+  if (p.origin) conds.push(eq(physioProtocols.origin, p.origin));
   const rows = await listRows(conds);
   const q = (p.q ?? "").trim();
   if (!q) return rows;
@@ -78,6 +81,8 @@ async function listRows(conds: any[]) {
     id: physioProtocols.id, code: physioProtocols.code, titleAr: physioProtocols.titleAr, titleEn: physioProtocols.titleEn,
     category: physioProtocols.category, ageGroup: physioProtocols.ageGroup, status: physioProtocols.status,
     isArchived: physioProtocols.isArchived, updatedAt: physioProtocols.updatedAt,
+    //  §4.ix — «اقترحه Bionic AI» شارةٌ في المكتبة، ومن أيّ خطّة.
+    origin: physioProtocols.origin, sourcePlanId: physioProtocols.sourcePlanId,
     totalSessions: physioProtocols.totalSessions, sessionsPerWeek: physioProtocols.sessionsPerWeek,
     deviceCount: sql<number>`(SELECT count(*)::int FROM physio_protocol_devices d WHERE d.protocol_id = "physio_protocols"."id")`,
     recommendedCount: sql<number>`(SELECT count(*)::int FROM physio_protocol_devices d WHERE d.protocol_id = "physio_protocols"."id" AND d.evidence = 'recommended')`,
