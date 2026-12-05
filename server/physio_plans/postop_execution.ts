@@ -1,6 +1,7 @@
 // §4.iq (مراجعةٌ مستقلّة، البند ٠) — **قيودُ ما بعد العملية يومَ الجلسة**: الاعتمادُ يُعفي مرحلةً من قيدٍ ذي نهاية بتقدير «جلسةٍ في اليوم على الأكثر»،
 // والتنفيذُ لا يضمن التقدير (مرحلةٌ يختارها المعالج، أو جلستان في يوم). فما يُعلَّم «نُفّذ» يُفحص بتاريخ الجلسة نفسِها — في الخطّة اليدوية وفي
 // أجزاء خطّة Bionic AI — تحت قفل الخطّة، ومخالفتُه ٤٠٩ `postop_restriction_in_force` بالقيد ونهايته.
+// §4.iv — وقيودُ المعاينة الصريحة كذلك (لا قيدُ ما بعد العملية وحده)، والرمزُ نفسُه للتوافق مع الواجهة.
 import { sql } from "drizzle-orm";
 import { POSTOP_RESTRICTION_IN_FORCE, postOpSessionBlock, type ConstraintSnapshotView } from "@shared/physio_constraint_gate";
 import { constraintCards, planJobQa } from "../physio_agent/constraints";
@@ -21,7 +22,8 @@ export async function assertPostOpSessionTx(tx: any, planId: number, a: {
   const live = v2 ? await loadExam(tx, v2) : null;
   const { examConstraintsUnion } = await import("../physio_agent/versions");
   const constraints = await examConstraintsUnion(tx, Number(plan.patient_id), live && !live.cancelled ? live : null, await planJobQa(tx, plan), code, a.sessionDate);
-  if (!constraints.some((c) => c.source === "protocol_default")) return;
+  //  §4.iv — كلُّ قيدٍ صريح نافذ (المعاينةُ والافتراضيّ)، لا الافتراضيُّ وحده: كان يعود هنا بلا فحصٍ إن لم يبقَ قيدٌ افتراضيّ.
+  if (!constraints.length) return;
 
   const exIds = a.phasePosition == null ? [] : a.doneExerciseIds;
   const exRows = exIds.length ? rowsOf(await tx.execute(sql`SELECT ph.position, ph.name_ar AS phase_name, e.exercise_id, x.name_ar, x.name_en, e.dose_note, e.dose_note_en,
@@ -43,6 +45,7 @@ export async function assertPostOpSessionTx(tx: any, planId: number, a: {
   const block = postOpSessionBlock(s, constraints, await constraintCards(tx, exRows.map((r) => Number(r.exercise_id))), a.sessionDate);
   if (block) {
     throw new PlanError(409, block.textAr, POSTOP_RESTRICTION_IN_FORCE,
-      { items: block.findings.map((f) => ({ target: f.target, itemLabelAr: f.itemLabelAr, constraints: f.constraints })), sessionDate: a.sessionDate });
+      { items: block.findings.map((f) => ({ target: f.target, itemLabelAr: f.itemLabelAr, constraints: f.constraints,
+        sources: Array.from(new Set(constraints.filter((c) => f.constraints.includes(c.key)).map((c) => c.source))) })), sessionDate: a.sessionDate });
   }
 }

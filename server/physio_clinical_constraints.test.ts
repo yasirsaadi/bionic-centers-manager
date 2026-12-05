@@ -1195,12 +1195,31 @@ async function main() {
         svK([{ pos: 1, from: 1, ex: [exK(1, "ب1", "")] }, { pos: 2, from: 7, ex: [exK(1, "ب1", ""), exK(2, "ب2", "")] }]), tka, tCards, timing).map((x) => [x.position, x.notBefore]);
       const blockOn = (day: string, ex = [exK(2, "ب2", "")]) => postOpSessionBlock(svK([{ pos: 2, from: 7, ex }]), tka, tCards, day);
       const b0 = blockOn(today);
+      //  §4.iv (إعادةُ اختبار وكيل كروم) — **قيدُ المعاينة الصريح يحكم التنفيذ كلَّ يوم**: كان التنفيذُ يُصفّي القيودَ إلى الافتراضيّ وحده، فتمرينُ 130° يمرّ
+      //  يومَ نهاية القيد الافتراضيّ وما بعده تحت «أقصى ثنيٍ مسموح 120°» في المعاينة. صار يُردّ بقيد المعاينة باسمه (لا «ما بعد العملية»)، و110° تمرّ.
+      const bEnd = blockOn(addDaysYmd(D, 7));
       same("ل.١٥ **نطاقُ المراحل والتنفيذ**: المرحلةُ الثانية (130° بعد الجلسة ٧) أعفاها التقديرُ وحده فتُعلَّم بنهاية القيد، وبعد ثلاث جلساتٍ لا إعفاء (تُحكم بالقيد)؛ "
-        + "والجلسةُ اليومَ بتمرين 130° مرفوضةٌ بالقيد ونهايته، و110° يومَ نهايته وبعدها تمرّ، وقيدُ المعاينة (120°) لا يحكم التنفيذ هنا",
+        + "والجلسةُ اليومَ بتمرين 130° مرفوضةٌ بالقيدين (الافتراضيّ بنهايته وقيدِ المعاينة)، و110° يومَ نهايته وبعدها تمرّ، "
+        + "**و130° يومَ نهاية الافتراضيّ وبعده مرفوضةٌ بقيد المعاينة (120°) وحده** (§4.iv)",
         [exem({ asOf: today }), exem({ asOf: today, sessionsDone: 3 }), Boolean(b0), b0?.findings.map((f) => f.target),
-          (b0?.textAr ?? "").includes(`نافذٌ حتى ${addDaysYmd(D, 7)}`), blockOn(addDaysYmd(D, 7)), blockOn(today, [exK(1, "ب1", "")])?.findings.map((f) => f.target) ?? null,
-          blockOn(addDaysYmd(D, 7), [exK(1, "ب1", "")])],
-        [[[2, addDaysYmd(D, 7)]], [], true, ["exercise:2:2"], true, null, ["exercise:2:1"], null]);
+          (b0?.textAr ?? "").includes(`نافذٌ حتى ${addDaysYmd(D, 7)}`), (b0?.textAr ?? "").includes("قيدَ المعاينة «لا ثنيَ للركبة فوق 120°»"),
+          bEnd?.findings.map((f) => f.target) ?? null, (bEnd?.textAr ?? "").includes("قيدَ المعاينة «لا ثنيَ للركبة فوق 120°»"),
+          /ما بعد العملية|نافذٌ حتى/.test(bEnd?.textAr ?? ""), blockOn(addDaysYmd(D, 30))?.findings.map((f) => f.target) ?? null,
+          blockOn(today, [exK(1, "ب1", "")])?.findings.map((f) => f.target) ?? null, blockOn(addDaysYmd(D, 7), [exK(1, "ب1", "")])],
+        [[[2, addDaysYmd(D, 7)]], [], true, ["exercise:2:2"], true, true, ["exercise:2:2"], true, false, ["exercise:2:2"], ["exercise:2:1"], null]);
+      //  §4.iv — قيدٌ افتراضيّ نافذٌ بمفتاحٍ آخر لا يُخفي قيدَ المعاينة: كان التنفيذُ يفحص بالافتراضيّ وحده فيمرّ الركوعُ تحت «لا ركوع» في المعاينة.
+      const kneelCards = new Map([[1, cardK("knee", "اجثُ على ركبتيك على الحصيرة ٣٠ ثانية")], [2, cardK("knee", "استلقِ على ظهرك وشدّ عضلة الفخذ ١٠ ثوانٍ")]]);
+      const menKneel = [...examConstraints({ core: { surgery: "yes", surgeryType: "meniscus", surgeryDate: D, movementRestrictions: ["no_kneeling"] },
+        module: { condition: "meniscal", meniscalTrack: "post_repair" } }, [], { asOf: today })];
+      const kb = (cs: typeof menKneel, day: string, ids = [1, 2]) => postOpSessionBlock(svK([{ pos: 1, from: 1, ex: ids.map((i) => exK(i, `ك${i}`, "")) }]), cs, kneelCards, day);
+      const exOnly = examConstraints({ core: { movementRestrictions: ["no_kneeling"] } }, []);
+      same("ل.١٥ب **كلُّ قيدٍ صريح نافذ يحكم التنفيذ** (§4.iv): الجثوُ تحت «لا ركوع» في المعاينة يُردّ والقيدُ الافتراضيّ (لا ثنيَ مع التحميل) نافذٌ بمفتاحٍ آخر، "
+        + "وبعد نهاية الافتراضيّ، وبلا عمليةٍ أصلاً؛ والسببُ «قيدَ المعاينة» لا «ما بعد العملية»؛ وتمرينٌ مستلقٍ يمرّ، وبلا قيودٍ لا شيء",
+        [menKneel.map((c) => [c.key, c.source]), kb(menKneel, today)?.findings.map((f) => f.target) ?? null, kb(menKneel, addDaysYmd(D, 60))?.findings.map((f) => f.target) ?? null,
+          kb(exOnly, today)?.findings.map((f) => f.target) ?? null, (kb(exOnly, today)?.textAr ?? "").includes("قيدَ المعاينة «"),
+          /ما بعد العملية|تعليماتِ الجرّاح/.test(kb(exOnly, today)?.textAr ?? ""), (kb(exOnly, today)?.textAr ?? "").includes("عدّل القيدَ في معاينةٍ جديدة"),
+          kb(exOnly, today, [2]), kb([], today)],
+        [[["no_kneeling", "exam_field"], ["no_loaded_knee_flexion", "protocol_default"]], ["exercise:1:1"], ["exercise:1:1"], ["exercise:1:1"], true, false, true, null, null]);
 
       //  ل.١٦ (البند ٠) — **على النقاط الحقيقية**: تُصحَّح خطّةُ ل.١٣ وتُعتمد؛ فالمرحلةُ الثانية (بطاقةُ 120°) تُعلَّم في الخطّة والورقة بنهاية القيد،
       //  وجلسةُ اليوم بالمرحلة الثانية يختارها المعالج ⟵ ٤٠٩ `postop_restriction_in_force` ولا تُكتب جلسة، وبالبطاقة «لم يُنفَّذ» بسببها تمرّ.
@@ -1225,6 +1244,34 @@ async function main() {
           shK.status, (shK.json?.postOp?.constraints ?? []).length > 0, (shK.json?.postOp?.phaseNotBefore ?? []).map((x: any) => [x.position, x.notBefore]),
           ph2K.includes(CP2), xK1.status, xK1.json?.code, String(xK1.json?.error ?? "").includes(`نافذٌ حتى ${addDaysYmd(D, 7)}`), nSessK, xK2.status],
         [200, [[1, null], [2, addDaysYmd(D, 7)]], true, 200, true, [[2, addDaysYmd(D, 7)]], true, 409, "postop_restriction_in_force", true, 0, 200]);
+
+      //  ل.١٧ (§4.iv — إعادةُ اختبار وكيل كروم) — **على النقاط الحقيقية، خطّةٌ يدوية بلا عملية**: المعاينةُ «لا ركوعَ على الركبة» صريحاً، والخطّةُ اليدوية
+      //  على بروتوكولٍ فيه بطاقةُ جثو (لا بوّابةَ قيودٍ عند اعتماد اليدوية). كان التنفيذُ يعود بلا فحصٍ لأنْ لا قيدَ افتراضيّاً؛ فصار الجثوُ «نُفّذ» ⟵ ٤٠٩
+      //  بقيد المعاينة ولا جلسة، وبه «لم يُنفَّذ» بسببه ⟵ تُسجَّل.
+      const CKN = await card("MKN", "الجثوُ على الركبتين", "اجثُ على ركبتيك على الحصيرة وابقَ ٣٠ ثانية.", "knee");
+      const PM = Number((await q(`INSERT INTO physio_protocols (code, title_ar, title_en, category, age_group, status, total_sessions, max_total_sessions, sessions_per_week, session_minutes)
+        VALUES ('TEST-CONS-MAN', 'بروتوكول يدوي للقيود', 'Manual constraints protocol', 'spine', 'adult', 'approved', 12, 12, 6, 50) RETURNING id`))[0].id);
+      const phM = Number((await q(`INSERT INTO physio_protocol_phases (protocol_id, position, name_ar, name_en, session_from, session_to) VALUES ($1, 1, 'واحدة', 'One', 1, 12) RETURNING id`, [PM]))[0].id);
+      for (const [i, e] of [CKN, CTA].entries()) await q(`INSERT INTO physio_protocol_phase_exercises (phase_id, exercise_id, position, sets, reps) VALUES ($1, $2, $3, 2, 10)`, [phM, e, i]);
+      await q(`INSERT INTO physio_protocol_devices (protocol_id, device_id, evidence, minutes, params, centre_use) VALUES ($1, $2, 'recommended', 20, '{}'::jsonb, 'core')`, [PM, devId.exercise]);
+      const pM = await patient("منى يدوية");
+      const sgM = await call("POST", `/api/medical/patients/${pM}/exams`, S.spec, { idempotencyKey: randomUUID(), caseType: "physiotherapy", chiefComplaint: "", clinicalFindings: "",
+        plan: "", notes: "", diagnosis: "ألم الركبة", prescription: { treatments: [{ treatmentType: "تمارين تأهيلية", sessionCount: 12 }] },
+        assessment: minimalExamV3({ core: { group: "lumbar", side: "axial", diabetes: "no", fasting: "no", movementRestrictions: ["no_kneeling"] }, module: { condition: "nonspecific" } }) });
+      const mkM = await call("POST", `/api/patients/${pM}/physio-plans`, S.spec, { protocolId: PM });
+      const planM = Number(mkM.json?.id);
+      const actM = await call("POST", `/api/physio/plans/${planM}/activate`, S.spec);
+      const runM = (doneKneel: boolean) => call("POST", `/api/physio/plans/${planM}/sessions`, S.tech, { items: [{ deviceId: devId.exercise, done: true, minutes: 20, note: null }], confirmSameDay: true, date: today,
+        exercises: [{ exerciseId: CKN, done: doneKneel, note: doneKneel ? null : "لا ركوعَ في المعاينة" }, { exerciseId: CTA, done: true, note: null }] });
+      const xM1 = await runM(true);
+      const nM1 = Number((await q(`SELECT count(*)::int AS n FROM physio_plan_sessions WHERE plan_id = $1`, [planM]))[0].n);
+      const xM2 = await runM(false);
+      same("ل.١٧ **على النقاط الحقيقية — خطّةٌ يدوية وقيدُ المعاينة وحده** (§4.iv): الجثوُ «نُفّذ» تحت «لا ركوع» ⟵ ٤٠٩ بقيد المعاينة باسمه ولا جلسة، "
+        + "والمصدرُ في التفاصيل، وبه «لم يُنفَّذ» بسببه ⟵ تُسجَّل",
+        [sgM.status, mkM.status < 300, actM.status, xM1.status, xM1.json?.code, String(xM1.json?.error ?? "").includes("قيدَ المعاينة «لا ركوعَ على الركبة (لا جثوَ ولا وضعيةَ الحبو)»"),
+          /ما بعد العملية/.test(String(xM1.json?.error ?? "")),
+          JSON.stringify(xM1.json?.details ?? xM1.json ?? {}).includes("exam_field"), nM1, xM2.status],
+        [200, true, 200, 409, "postop_restriction_in_force", true, false, true, 0, 200]);
     }
 
     console.log(`\n⏱️  مدّةُ سيناريو «أ» (بنموذجٍ مزيّف): ${((Date.now() - t0) / 1000).toFixed(1)} ث — لا تقيس زمنَ النموذج الحقيقيّ`);
@@ -1253,7 +1300,7 @@ async function cleanup() {
   const pts = (await q(`SELECT id FROM patients WHERE referral_sub_source = $1`, [MARK])).map((r) => Number(r.id));
   await q(`DELETE FROM physio_agent_jobs WHERE patient_id = ANY($1::int[])`, [pts]);
   for (const id of pts) { try { await storage.deletePatient(id); } catch { /* */ } }
-  await q(`DELETE FROM physio_protocols WHERE code IN ('TEST-CONS-LIB')`);
+  await q(`DELETE FROM physio_protocols WHERE code IN ('TEST-CONS-LIB', 'TEST-CONS-MAN')`);
   await q(`DELETE FROM physio_exercises WHERE code LIKE 'TEST-CONS-%'`).catch(() => undefined);
   await q(`DELETE FROM physio_device_branches WHERE branch_id = $1`, [B1]);
   await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [IDS]);
