@@ -161,7 +161,7 @@ export default function PhysioPlanSheetPrint() {
             <thead><tr><th>الجهاز</th><th className="ps-nw">الاستعمال</th><th className="ps-nw">الدقائق</th><th className="ps-nw">الموعد</th>{!brief && <th>الإعدادات (BTL)</th>}</tr></thead>
             <tbody>
               {s.devices.filter((d) => d.deviceCode !== "exercise").map((d) => (
-                <tr key={d.deviceCode} data-testid={`ps-device-${d.deviceCode}`}>
+                <tr key={snapLineKey(d)} data-testid={`ps-device-${snapLineKey(d)}`}>
                   <td><b>{d.nameAr}</b>{!brief && d.note ? <div className="ps-small">{d.note}</div> : null}</td>
                   <td className="ps-nw">{USE_AR[d.use] ?? d.use}</td>
                   <td className="ps-nw">{d.minutes ? arText(d.minutes) : "—"}</td>

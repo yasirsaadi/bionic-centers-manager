@@ -3,6 +3,7 @@
 import { adjunctMetadataIssues, deviceCountAr, deviceFrequencyAr, planSchedule } from "@shared/physio_plan_schedule";
 import { defaultOffTurn, offTurnAtFinish, sessionAdjuncts } from "@shared/physio_plans";
 import { readFileSync } from "fs";
+import { addableDeviceLines, planLineName } from "@shared/physio_device_variant";
 import { individualSchedule } from "@shared/physio_agent_gates";
 import { buildExecSheet, DEVICE_INTERNAL_PROGRAM_AR, intensityOf, splitDose, therapistBrief } from "@shared/physio_plan_view";
 
@@ -212,6 +213,36 @@ same("ي.٣ النصُّ المختصر «كلّ جلسة عدا أيام الم
     [bare.text, bare.internalProgram, exec.devices[0].intensity, exec.devices[0].internalProgram, exec.devices[0].intensityNeeds, brief.devices[0].setting,
       full.internalProgram, /البرنامج الداخليّ/.test(full.text ?? ""), hot.text, hot.internalProgram],
     [DEVICE_INTERNAL_PROGRAM_AR, true, DEVICE_INTERNAL_PROGRAM_AR, true, [], DEVICE_INTERNAL_PROGRAM_AR, false, false, null, false]);
+}
+
+{
+  //  §4.is — **محرّرُ خطّة Bionic AI بالسطر**: استعمالا التحفيز في البروتوكول كلٌّ سطرٌ يُضاف وحده (بمفتاحه)، والمستبعَدُ السطرُ الذي في المسوّدة
+  //  لا الجهازُ كلُّه، و«لا يُستخدم» لا يُعرض، والجهازُ غيرُ المفصول سطرُه الوحيد؛ والاسمُ بالسطر لا اسمُ أوّل سطرٍ بالرمز.
+  const branch = [{ code: "electro", nameAr: "التحفيز الكهربائي" }, { code: "tecar", nameAr: "التيكار" }];
+  const proto = [{ code: "electro", nameAr: "التحفيز الكهربائي", variantKey: "fes", variantAr: "للقدم" }, { code: "electro", nameAr: "التحفيز الكهربائي", variantKey: "tens", variantAr: "للألم" },
+    { code: "electro", nameAr: "التحفيز الكهربائي", variantKey: "off", variantAr: "معطّل", centreUse: "not_used" }, { code: "tecar", nameAr: "التيكار", variantKey: "" }];
+  const add = addableDeviceLines(branch, proto, [{ deviceCode: "electro", variantKey: "fes" }]);
+  const base = [{ deviceCode: "electro", variantKey: "fes", nameAr: "التحفيز الكهربائي — للقدم" }, { deviceCode: "electro", nameAr: "التحفيز الكهربائي" }];
+  same("ش.١٠ **المحرّرُ يضيف استعمالاً ثانياً بمفتاحه ويسمّي كلَّ سطرٍ باستعماله**",
+    [add.map((x) => [x.key, x.nameAr]), planLineName({ deviceCode: "electro", variantKey: "tens" }, base, proto, "التحفيز الكهربائي"),
+      planLineName({ deviceCode: "electro", variantKey: "fes" }, base, proto, "x"), planLineName({ deviceCode: "electro" }, base, proto, "x")],
+    [[["electro#tens", "التحفيز الكهربائي — للألم"], ["tecar", "التيكار"]], "التحفيز الكهربائي — للألم", "التحفيز الكهربائي — للقدم", "التحفيز الكهربائي"]);
+  const edSrc = readFileSync(new URL("../client/src/components/physio/OpusPlanEditor.tsx", import.meta.url), "utf8");
+  same("ش.١١ **وشاشةُ المحرّر تأخذ القاعدةَ من المصدر المشترك** (الإضافةُ والاسمُ) وتفتح صفَّ الجهاز ومعرّفاتِه بمفتاح السطر، والإضافةُ تحمل `variantKey`",
+    [/addableDeviceLines\(/.test(edSrc), /planLineName\(/.test(edSrc), /key=\{lk\}/.test(edSrc), /opus-edit-device-\$\{lk\}/.test(edSrc), /variantKey: dv\.variantKey/.test(edSrc),
+      /key=\{d\.deviceCode\}/.test(edSrc)], [true, true, true, true, true, false]);
+}
+{
+  //  §4.is — **صفوفُ الأجهزة بالسطر** في الورقة والخطّة كاملة: استعمالا التحفيز هدفان مختلفان (`device:electro#a` · `device:electro#b`)، والسطرُ الوحيد برمزه؛
+  //  ومفاتيحُ React ومعرّفاتُ الاختبار في صفحات Bionic AI بمفتاح السطر لا برمز الجهاز.
+  const two: any = { totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, phases: [], texts: {},
+    devices: [{ ...dev("electro", {}), variantKey: "a", nameAr: "تحفيز أ" }, { ...dev("electro", {}), variantKey: "b", nameAr: "تحفيز ب" }, { ...dev("tecar", {}), nameAr: "تيكار" }] };
+  const exec = buildExecSheet({ snapshot: two, cards: new Map(), diagnosisLine: null, findings: [], imageUrl: () => null });
+  const src = (f: string) => readFileSync(new URL(`../client/src/${f}`, import.meta.url), "utf8");
+  const files = ["pages/PhysioPlanViewPrint.tsx", "pages/PhysioPlanSheetPrint.tsx", "components/physio/OpusProposalView.tsx", "components/physio/OpusVersions.tsx", "components/physio/OpusSchedulePanel.tsx"];
+  same("ش.١٢ **أهدافُ صفوف الأجهزة بالسطر، ولا مفتاحَ ولا معرّفَ برمز الجهاز وحده في صفحات Bionic AI الخمس**",
+    [exec.devices.map((d) => d.target), files.filter((f) => /key=\{d\.deviceCode\}|key: `dev-\$\{d\.deviceCode\}`|-\$\{d\.deviceCode\}`\}/.test(src(f)))],
+    [["device:electro#a", "device:electro#b", "device:tecar"], []]);
 }
 
 console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);

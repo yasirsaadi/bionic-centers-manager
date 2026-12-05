@@ -85,6 +85,7 @@ export function OpusConstraintPanel({ planId, check, agentJobId, proposalHash, o
         const x = exOf(f.target);
         const isHome = f.target === "texts:home_program";
         const phaseNo = /^phase_text:(\d+)$/.exec(f.target)?.[1];
+        //  §4.is — مفتاحُ سطر الجهاز (`code` أو `code#variant`) كما في هدف البند — يُرسَل كما هو.
         const devCode = /^device:(.+)$/.exec(f.target)?.[1];
         const ph = phaseNo ? check.items.find((p) => p.position === Number(phaseNo)) : null;
         return (

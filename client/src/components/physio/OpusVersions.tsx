@@ -18,6 +18,7 @@ import { EVIDENCE_LABELS } from "@shared/physio_protocols";
 import { FIELD_LABELS, forbiddenLine, type Change, type PlanDiff, type PlanSnapshot } from "@shared/physio_plan_versions";
 import { ar, arText, opusGet, versionKey, versionsKey, type VersionDetail, type VersionsResponse } from "@/lib/opus_agent";
 import { doseText, Fact } from "@/components/physio/OpusProposalView";
+import { snapLineKey } from "@shared/physio_device_variant";
 
 const Ltr = ({ children }: { children: React.ReactNode }) => <span dir="ltr" style={{ unicodeBidi: "isolate" }} className="break-words">{children}</span>;
 
@@ -281,7 +282,7 @@ export function VersionSnapshotView({ s }: { s: PlanSnapshot }) {
         {s.devices.length === 0 ? <p className="m-0 text-sm text-muted-foreground">لا جهاز.</p> : (
           <ul className="m-0 p-0 list-none space-y-1">
             {s.devices.map((d) => (
-              <li key={d.deviceCode} className="rounded border p-1.5 text-sm space-y-0.5">
+              <li key={snapLineKey(d)} className="rounded border p-1.5 text-sm space-y-0.5">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <b>{d.nameAr}</b>
                   <span className={cn("rounded-full px-2 text-[11px]", d.use === "core" ? "bg-emerald-100 text-emerald-800" : "bg-sky-100 text-sky-800")}>{USE_AR[d.use]}</span>

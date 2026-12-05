@@ -266,6 +266,26 @@ async function main() {
       const o = applyEditGates(cand, ectx({ protocol: prV }), "opus_amend", baseSnap());
       return [o.snapshot.devices.map((x) => `${x.deviceCode}#${x.variantKey ?? ""}`), o.snapshot.removed.filter((x) => x.code === "against_evidence_device").map((x) => x.deviceCode)]; })(),
       [["electro#fes"], ["electro"]]);
+    //  ترحيلا ٢٣٣/٢٣٥ — **لقطةٌ من قبل الفصل**: سطرُ التحفيز بلا استعمال، والبروتوكولُ الآن استعمالان فقط (لا سطرَ `''`).
+    same("P.7VKL **السطرُ القديم بلا استعمال لجهازٍ فُصل بعده يبقى كما هو** (علمُ «فُصل في البروتوكول») في التعديل المباشر وتعديل Bionic AI واعتماد الاقتراح المحفوظ، "
+      + "ويُستبدل باستعمالٍ مسمّى، والمضافُ الجديد بلا استعمال يُحذف", (() => {
+      const el = proto().devices.find((d) => d.deviceCode === "electro")!;
+      const prS = proto({ devices: [...proto().devices.filter((d) => d.deviceCode !== "electro"),
+        { ...el, variantKey: "fes", variantAr: "للقدم", variantEn: "foot" }, { ...el, variantKey: "tens", variantAr: "للألم", variantEn: "pain" }] });
+      const legacy = baseSnap();   // electro بلا variantKey — كما كُتب قبل ٢٣٣
+      const keepDirect = applyEditGates(edited((e) => { e.texts.precautionsAr = "x"; }), ectx({ protocol: prS }), "direct_edit", legacy);
+      const keepAmend = applyEditGates({ ...legacy, totalSessions: 10 }, ectx({ protocol: prS }), "opus_amend", legacy);
+      const keepApprove = applyEditGates(legacy, ectx({ protocol: prS }), "approval", null);
+      const replaced = applyEditGates(edited((e) => { e.devices[0].variantKey = "fes"; e.devices[0].fallback[0].source = "approver"; }), ectx({ protocol: prS }), "direct_edit", legacy);
+      const noElectro: PlanSnapshot = { ...legacy, devices: [{ ...legacy.devices[0], deviceCode: "tecar", nameAr: "التيكار", use: "adjunct", minutes: 10, btl: null, reasonAr: "سببٌ خاصٌّ بالمريض", reassessAr: "بعد ٦" }] };
+      const fresh = applyEditGates({ ...noElectro, devices: [...noElectro.devices, legacy.devices[0]] }, ectx({ protocol: prS }), "direct_edit", noElectro);
+      const lk = (s: PlanSnapshot) => s.devices.map((x) => `${x.deviceCode}#${x.variantKey ?? ""}`);
+      return [keepDirect.blocking.map((b) => b.code), keepDirect.log.some((x) => x.code === "device_split_legacy"),
+        keepAmend.blocking.map((b) => b.code), lk(keepAmend.snapshot), keepAmend.snapshot.removed.length,
+        keepApprove.blocking.map((b) => b.code), lk(keepApprove.snapshot),
+        replaced.blocking.map((b) => b.code), lk(replaced.snapshot),
+        fresh.blocking.some((b) => b.code === "not_in_protocol")]; })(),
+      [[], true, [], ["electro#"], 0, [], ["electro#"], [], ["electro#fes"], true]);
   }
   same("P.7e **EG9b**: قيمةٌ موروثة بمصدرها تبقى، والمعدَّلةُ برابطٍ موروث تُمنع، و«approver» تُقبل", (() => {
     const kept = dgate(edited((e) => { e.texts.precautionsAr = "x"; }));

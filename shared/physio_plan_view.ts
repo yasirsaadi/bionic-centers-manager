@@ -83,7 +83,7 @@ export function buildPlanView(i: PlanViewInput): PlanView {
   //  إعادةُ التقييم: كلَّ ٢٨ يوماً (`REASSESS_EVERY_DAYS`)، وفي آخر كلّ مرحلة بعدد أسابيعها حين يُعرف العدد في الأسبوع.
   const phaseEndDay = (to: number | null) => (to && perWeek ? addDays(i.startDay, Math.ceil((to / perWeek) * 7)) : null);
   const devices: PlanViewItem[] = s.devices.map((d, k) => ({
-    kind: "device", order: k + 1, target: `device:${d.deviceCode}`, nameAr: d.nameAr, nameEn: d.nameEn ?? null, position: null, equipment: null, assistance: null,
+    kind: "device", order: k + 1, target: `device:${snapLineKey(d)}`, nameAr: d.nameAr, nameEn: d.nameEn ?? null, position: null, equipment: null, assistance: null,
     steps: lines(d.parameters), adapted: false,
     dose: [d.minutes ? `${ar(d.minutes)} دقيقة` : null, d.everyDays ? `كلّ ${ar(d.everyDays)} ${d.everyDays === 1 ? "يوم" : "أيّام"}${d.times ? ` × ${ar(d.times)} مرّات` : ""}` : "كلّ جلسة",
       d.use === "adjunct" ? "مساعد" : "أساسيّ"].filter(Boolean).join(" · "),
@@ -352,7 +352,7 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
     const it = intensityOf(d);
     const stop = d.deviceCode === SHOCKWAVE_DEVICE_CODE ? "لا جهازَ حراريّ ولا أمواجَ فوق صوتية في يومها"
       : hasShock && isOffOnShockwaveDay(d.deviceCode) ? "لا يُعطى يومَ الموجات الصادمة" : null;
-    return { deviceCode: d.deviceCode, target: `device:${d.deviceCode}`, nameAr: d.nameAr, frequency: deviceFrequencyAr(snapLineKey(d), sch, { after: false }), count,
+    return { deviceCode: d.deviceCode, target: `device:${snapLineKey(d)}`, nameAr: d.nameAr, frequency: deviceFrequencyAr(snapLineKey(d), sch, { after: false }), count,
       minutes: d.minutes, intensityItems: it.items, intensity: it.text, intensityNeeds: it.needs, intensityMissing: it.missing, internalProgram: it.internalProgram, stop,
       alternates: deviceAlternates(snapLineKey(d), sch) };
   });

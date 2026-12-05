@@ -290,16 +290,16 @@ export { ar as scheduleNum };
  * عنده النظر. مانعٌ في جولات الكاتب **وعند اعتماد الاقتراح** (مراجعةُ Codex على #863 — كان يُكتب «يمنع الاعتماد» ولا يمنعه).
  */
 export const ADJUNCT_REASON_MIN = 12;
-export function adjunctMetadataIssues(devices: readonly { deviceCode: string; use: string; reasonAr?: string | null; reassessAr?: string | null; nameAr?: string | null }[]): ScheduleIssue[] {
+export function adjunctMetadataIssues(devices: readonly { deviceCode: string; variantKey?: string | null; use: string; reasonAr?: string | null; reassessAr?: string | null; nameAr?: string | null }[]): ScheduleIssue[] {
   const out: ScheduleIssue[] = [];
   for (const d of devices) {
     if (d.use !== "adjunct" || d.deviceCode === "exercise") continue;
     const name = d.nameAr || d.deviceCode;
     if ((d.reasonAr ?? "").trim().length < ADJUNCT_REASON_MIN) {
-      out.push({ code: "adjunct_reason_missing", kind: "blocking", target: `device:${d.deviceCode}`, reasonAr: `${name}: جهازٌ مساعد بلا سببٍ خاصٍّ بهذا المريض — اكتبه أو أزل الجهاز` });
+      out.push({ code: "adjunct_reason_missing", kind: "blocking", target: `device:${deviceLineKey(d.deviceCode, d.variantKey)}`, reasonAr: `${name}: جهازٌ مساعد بلا سببٍ خاصٍّ بهذا المريض — اكتبه أو أزل الجهاز` });
     }
     if (!(d.reassessAr ?? "").trim()) {
-      out.push({ code: "adjunct_reassess_missing", kind: "blocking", target: `device:${d.deviceCode}`, reasonAr: `${name}: متى يُعاد النظرُ فيه — اكتبه أو أزل الجهاز` });
+      out.push({ code: "adjunct_reassess_missing", kind: "blocking", target: `device:${deviceLineKey(d.deviceCode, d.variantKey)}`, reasonAr: `${name}: متى يُعاد النظرُ فيه — اكتبه أو أزل الجهاز` });
     }
   }
   return out;
@@ -346,7 +346,7 @@ export function rangeMentions(text: string, phases: readonly { position: number;
   return { mentions, everySession: every ? (/^[a-z]/i.test(every[0]) ? every[0] : "كلّ جلسة") : null };
 }
 
-export interface RangeCheckDevice { deviceCode: string; nameAr?: string | null; nameEn?: string | null; reasonAr?: string | null; reasonEn?: string | null;
+export interface RangeCheckDevice { deviceCode: string; variantKey?: string | null; nameAr?: string | null; nameEn?: string | null; reasonAr?: string | null; reasonEn?: string | null;
   visitsFrom?: number | null; visitsTo?: number | null; everyDays?: number | null }
 /**
  * **نصُّ الجهاز ونطاقُه متّسقان؟** — سببُ الجهاز (بالعربية والإنكليزية) ومعه جملُ نصوص الخطّة التي تسمّيه (`texts` — تعليلُ الجرعة):
@@ -369,7 +369,7 @@ export function deviceRangeIssues(devices: readonly RangeCheckDevice[], plan: { 
     const names = [d.nameAr, d.nameEn, d.deviceCode].map((x) => normRangeText(String(x ?? "").split(/[(（]/)[0]).trim().toLowerCase()).filter((x) => x.length >= 3);
     const own = [d.reasonAr, d.reasonEn].filter((x): x is string => Boolean(x && x.trim()));
     const named = sentences.filter((sn) => { const n = normRangeText(sn).toLowerCase(); return names.some((nm) => n.includes(nm)); });
-    const target = `device:${d.deviceCode}`;
+    const target = `device:${deviceLineKey(d.deviceCode, d.variantKey)}`;
     for (const src of [...own, ...named]) {
       const { mentions, everySession } = rangeMentions(src, plan.phases);
       const quote = src.trim().length > 140 ? `${src.trim().slice(0, 140)}…` : src.trim();

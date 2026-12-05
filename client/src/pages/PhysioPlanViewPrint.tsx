@@ -121,22 +121,23 @@ export default function PhysioPlanViewPrint() {
         )}
       </div>
     ) });
-    for (const d of e.devices) out.push({ key: `dev-${d.deviceCode}`, node: (
-      <div className="pv-trow pv-dev" data-testid={`pv-dev-${d.deviceCode}`}>
-        <span><b>{d.nameAr}</b>{d.alternates.length ? <span className="pv-alt" data-testid={`pv-alt-${d.deviceCode}`}> أحدهما فقط — يتناوب مع {d.alternates.join(" و")}</span> : null}{flagOf(d.target)}</span>
+    //  §4.is — **بالسطر**: استعمالان للجهاز نفسِه صفّان بمفتاحين (الهدفُ `device:<الرمز>#<الاستعمال>`).
+    for (const d of e.devices) { const lk = d.target.replace(/^device:/, ""); out.push({ key: `dev-${lk}`, node: (
+      <div className="pv-trow pv-dev" data-testid={`pv-dev-${lk}`}>
+        <span><b>{d.nameAr}</b>{d.alternates.length ? <span className="pv-alt" data-testid={`pv-alt-${lk}`}> أحدهما فقط — يتناوب مع {d.alternates.join(" و")}</span> : null}{flagOf(d.target)}</span>
         <span>{d.frequency}<span className="pv-muted"> · {d.count}</span></span>
         <span>{d.minutes ?? "—"}</span>
-        <span data-testid={`pv-int-${d.deviceCode}`}>
+        <span data-testid={`pv-int-${lk}`}>
           {(d.intensityItems ?? []).map((it) => (
-            <span key={it.key} className="pv-line" data-testid={`pv-int-${d.deviceCode}-${it.key}`}>{it.labelAr}: {it.ltr ? <bdi dir="ltr">{it.value}{it.unit ? ` ${it.unit}` : ""}</bdi> : <>{it.value}{it.unit ? ` ${it.unit}` : ""}</>}</span>
+            <span key={it.key} className="pv-line" data-testid={`pv-int-${lk}-${it.key}`}>{it.labelAr}: {it.ltr ? <bdi dir="ltr">{it.value}{it.unit ? ` ${it.unit}` : ""}</bdi> : <>{it.value}{it.unit ? ` ${it.unit}` : ""}</>}</span>
           ))}
           {/*  §4.ir (قرارُ سليم ٢): ما لم يُكتب يختاره البرنامجُ الداخليّ للجهاز — لا «تحتاج ضبطاً» بالأحمر. */}
-          {d.internalProgram ? <span className="pv-line pv-muted" data-testid={`pv-int-internal-${d.deviceCode}`}>{(d.intensityItems ?? []).length ? DEVICE_INTERNAL_PROGRAM_REST_AR : DEVICE_INTERNAL_PROGRAM_AR}</span> : null}
+          {d.internalProgram ? <span className="pv-line pv-muted" data-testid={`pv-int-internal-${lk}`}>{(d.intensityItems ?? []).length ? DEVICE_INTERNAL_PROGRAM_REST_AR : DEVICE_INTERNAL_PROGRAM_AR}</span> : null}
           {!(d.intensityItems ?? []).length && !d.internalProgram ? "—" : null}
         </span>
         <span className="pv-red">{d.stop ?? ""}</span>
       </div>
-    ) });
+    ) }); }
     out.push({ key: "ex-h", node: (
       <div className="pv-sec" data-testid="pv-exercises">
         <div className="pv-h">3. التمارين{e.missingImages > 0 ? <span className="pv-red pv-small" data-testid="pv-missing-images"> — {e.missingImages} بلا صورةٍ معتمدة</span> : null}</div>

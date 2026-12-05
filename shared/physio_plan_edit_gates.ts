@@ -5,7 +5,7 @@
 //   • `opus_amend` — ما يقترحه Opus يُحذف أو يُقصّ بسطرٍ في السجلّ (`by: "gate"`)، كما في كتابته الأولى.
 //   • `approval` / `accept` — الاقتراحُ يُعاد فحصُه عند الحفظ: أيُّ تغيير ⟵ `changed` (يحفظ الخادمُ الاقتراحَ المصحَّح ويقول «تغيّر منذ فتحتَه»).
 // وما يمنع في كلّ حال: البوّابةُ مغلقة أو لا معاينةَ حيّة، والعددُ دون ما نُفّذ، والجرعةُ غيرُ صالحة، والخطّةُ الفارغة، والمراحلُ خارجَ بنية البروتوكول.
-import { snapLineKey } from "./physio_device_variant"; // §4.is
+import { snapLineKey, variantOf } from "./physio_device_variant"; // §4.is
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr } from "./btl_devices";
 import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, allowedPlanDeviceTiers, isAgainstEvidence, paramsAtPlanMinutes, planDeviceCount, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, restampPhaseTimeframes, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
@@ -73,6 +73,8 @@ export const EDIT_GATE_REASONS: Record<string, string> = {
   unavailable_kept: "غيرُ متوفّرٍ في الفرع الآن — بقي كما في النسخة السابقة",
   source_new_unfetched: "مصدرٌ جديد لم يفتحه Bionic AI في هذه الوظيفة",
   exam_precaution_missing: "احتياطٌ إلزاميّ من المعاينة ليس في الاحتياطات — أضفه",
+  device_split_legacy: "فُصل في البروتوكول — سطرٌ من قبل الفصل يبقى كما هو؛ استبدله باستعمالٍ مسمّى إن شئت",
+  device_split_unnamed: "للجهاز في البروتوكول أكثرُ من استعمال — اختر استعمالَه",
   param_source_invalid: "مصدرُ القيمة: «protocol» بقيمة البروتوكول نفسِها، أو «approver»، أو رابطٌ موروث بالقيمة نفسِها",
 };
 export const reasonOf = (code: string): string => EDIT_GATE_REASONS[code] ?? GATE_REASONS[code] ?? code;
@@ -233,6 +235,13 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
     }
     const line = library && pr ? pr.devices.find((l) => snapLineKey(l) === lk) ?? null : null;
     if (library && pr) {
+      //  ترحيلا ٢٣٣ و٢٣٥ (§4.is) — **سطرٌ قديم بلا استعمال لجهازٍ فُصل في البروتوكول بعده**: خطّةٌ اعتُمدت أو اقتراحٌ حُفظ قبل الفصل. لم يمسّه
+      //  التعديلُ (أو هو الاقتراحُ المحفوظ نفسُه يُعتمد) ⟵ يبقى كما هو بسطر علم «فُصل في البروتوكول»، لا «ليس في البروتوكول»؛ ويُستبدل باستعمالٍ مسمّى
+      //  متى شاء المعتمِد. والجديدُ أو المعدَّل بلا استعمال يُحذف بسببه (يُختار استعمالُه).
+      if (!line && !variantOf(d.variantKey) && pr.devices.some((l) => l.deviceCode === d.deviceCode && variantOf(l.variantKey))) {
+        if (untouched || policy === "approval") { info("device_split_legacy", target); kept.push(d); continue; }
+        dropDev("not_in_protocol", d.deviceCode, `${GATE_REASONS.not_in_protocol} — ${reasonOf("device_split_unnamed")}`); continue;
+      }
       if (!line) { dropDev("not_in_protocol", d.deviceCode, GATE_REASONS.not_in_protocol); continue; }
       if (line.centreUse === "not_used") { dropDev("not_used", d.deviceCode, GATE_REASONS.not_used); continue; }
       if (line.centreUse === "adjunct" && d.use === "core") { fix("use_clamped", "clamped", target, GATE_REASONS.use_clamped, "core", "adjunct", untouched); d.use = "adjunct"; }
