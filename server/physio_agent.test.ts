@@ -429,6 +429,18 @@ async function main() {
         [pa(["تأكّد من السكر قبل الجلسة الأولى", "تأكّد من السكر قبل الجلسة الأولى", " "]), (() => { const r = parseSubmittedPlan(lib()); return r.ok ? r.value.alertsAr : null; })(),
           pa(["١", "٢", "٣", "٤", "٥", "٦"]).length, pa(["ط".repeat(121)]).length, pa("نصّ").length],
         [["تأكّد من السكر قبل الجلسة الأولى"], [], 1, 1, 1]); }
+    //  §4.iw الجزء ٢ — **نصوصُ الكاتب قصيرة**: فوق السقف يُردّ إليه بسببه (بالحدّ المطلوب لا السقف)، وتحته يمرّ، والتعديلُ لا يُحاسَب بنصوصٍ قديمة.
+    { const lenErr = (over: Record<string, unknown>, amend: any = null) => { const r = parseSubmittedPlan(lib(over), amend);
+        return r.ok ? "ok" : r.errors.filter((e) => /too long/.test(e)).map((e) => e.split(" is ")[0]); };
+      same("ت.٢ **النصُّ الطويل يُردّ إلى الكاتب** (السببُ والاحتياطاتُ وسببُ الجهاز وملاحظةُ المرحلة والافتراض)، وما تحت السقف يمرّ، والتعديلُ مستثنى",
+        [lenErr({ rationale_ar: "س".repeat(701) }), lenErr({ precautions_ar: "س".repeat(901) }), lenErr({ assumptions: ["س".repeat(351)] }),
+          lenErr({ phase_notes: [{ phase: 1, note_ar: "س".repeat(351), note_en: null }] }), lenErr({ rationale_ar: "س".repeat(700), precautions_ar: "س".repeat(900) }),
+          lenErr({ rationale_ar: "س".repeat(701) }, { mode: "library", protocolId: lib().protocol_id }),
+          (() => { const r = parseSubmittedPlan(lib({ rationale_ar: "س".repeat(701) })); return r.ok ? null : /about 300 characters/.test(r.errors.join(" ")); })()],
+        [["rationale_ar"], ["precautions_ar"], ["assumptions[0]"], ["phase_notes[0].note_ar"], "ok", "ok", true]);
+      const withDev = lenErr({ devices: [{ device_code: "tecar", use: "core", minutes: 10, every_days: null, times: null, btl_model_id: null, program: null, fallback: [], evidence: null,
+        reason_ar: "س".repeat(301), reason_en: "x", continues_after_block: null, reassess_ar: null, visits_from: null, visits_to: null, variant_key: null }] });
+      same("ت.٣ **سببُ الجهاز الطويل يُردّ باسم الجهاز**", withDev, ["devices tecar reason_ar"]); }
     //  مراجعةُ Codex على #818 — **كلُّ طلبٍ بصيغة الوجوب يخاطب الفاحص** لا أفعالُ الإدخال وحدها، والوصفُ المحايد يمرّ.
     same("ع.٩ب **«The examiner must review…» و«should reassess…» و«ask the examiner» تُردّ، و«سجّل الفاحص» و«المعالج يعيد التقييم» تمرّ**",
       [bad({ rationale_en: "The examiner must review the MRI before treatment." }), bad({ precautions_en: "The examiner should reassess pain before proceeding." }),

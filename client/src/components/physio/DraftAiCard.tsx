@@ -250,12 +250,13 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
             <div data-testid="draft-ai-proposal-dose"><span className="text-slate-600">الجرعة: </span>
               <b>{ar(state.proposal.totalSessions)} جلسة{state.proposal.sessionsPerWeek ? ` × ${ar(state.proposal.sessionsPerWeek)} في الأسبوع` : ""}</b></div>
           )}
-          {state.proposal.phases.length > 0 && (
+          {/*  §4.iw الجزء ٢ — المراحلُ والأجهزةُ في الخطّة المختصرة تحتها (عددُ جلسات كلّ جهازٍ ودقائقُه) — لا تُكرَّر. */}
+          {!state.draft?.id && state.proposal.phases.length > 0 && (
             <div className="text-xs text-slate-700">{state.proposal.phases.map((ph, i) => (
               <span key={i} className="inline-block me-2">{ph.nameAr ?? `المرحلة ${ar(i + 1)}`} ({ar(ph.sessionFrom)}–{ar(ph.sessionTo)})</span>
             ))}</div>
           )}
-          {state.proposal.devices.length > 0 && (
+          {!state.draft?.id && state.proposal.devices.length > 0 && (
             <div className="text-xs" data-testid="draft-ai-proposal-devices"><span className="text-slate-600">الأجهزة: </span>
               {state.proposal.devices.map((d) => `${proposalDeviceName(state.proposal!, d.deviceCode)}${d.use === "adjunct" ? " (مساعد)" : ""}`).join("، ")}</div>
           )}

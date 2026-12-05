@@ -483,6 +483,28 @@ function parseAlerts(v: unknown, errors: string[]): string[] {
   if (out.length > PLAN_ALERTS_MAX) errors.push(`alerts_ar has ${out.length} alerts — at most ${PLAN_ALERTS_MAX}; keep only what the therapist must check before or during the sessions.`);
   return out;
 }
+// ══ §4.iw الجزء ٢ — **نصوصُ الكاتب قصيرة** (قرارُ المالك ٢٠٢٦-١٢-٠٥: «الخطّةُ فيها كتابةٌ كثيرة جدّاً … اجعلها مختصرة جدّاً») ══
+/** الحدُّ الذي يُطلب في التعليمات (جملةٌ أو جملتان) — والسقفُ الذي يُردّ فوقه إلى الكاتب بسببه ضعفُه تقريباً، فلا تسقط وظيفةٌ بحرفٍ زائد
+ *  ولا يُقصّ نصٌّ صامتاً (درسُ §4.fp). للخطّة الجديدة وحدها: التعديلُ (`amend`) يعيد نصوصَ نسخةٍ قديمة قد تطول. */
+export const PLAN_TEXT_SOFT: Record<string, number> = {
+  rationale_ar: 300, goals_ar: 300, precautions_ar: 400, stop_rules_ar: 400, home_program_ar: 400,
+  "devices[].reason_ar": 120, "devices[].reassess_ar": 120, "phase_notes[].note_ar": 150, "assumptions[]": 150,
+};
+export const PLAN_TEXT_HARD: Record<string, number> = {
+  rationale_ar: 700, goals_ar: 700, precautions_ar: 900, stop_rules_ar: 900, home_program_ar: 900,
+  "devices[].reason_ar": 300, "devices[].reassess_ar": 300, "phase_notes[].note_ar": 350, "assumptions[]": 350,
+};
+/** نصٌّ فوق سقفه ⟵ سببٌ يُردّ إلى الكاتب (يقول الحدَّ المطلوب لا السقف). */
+export function planTextLengthErrors(fields: readonly { key: string; label: string; text: string | null | undefined }[]): string[] {
+  const out: string[] = [];
+  for (const f of fields) {
+    const hard = PLAN_TEXT_HARD[f.key], soft = PLAN_TEXT_SOFT[f.key];
+    const n = (f.text ?? "").trim().length;
+    if (hard && n > hard) out.push(`${f.label} is ${n} characters — too long. Keep it short: about ${soft} characters (one or two short sentences). The therapist reads a short practical plan.`);
+  }
+  return out;
+}
+
 /** **تنبيهاتُ الخطّة بالترتيب**: تنبيهاتُ الخادم أوّلاً ثمّ الكاتب، بلا تكرار. */
 export function mergePlanAlerts(...lists: readonly (readonly string[] | null | undefined)[]): string[] {
   const out: string[] = [];
@@ -614,6 +636,22 @@ export function parseSubmittedPlan(input: unknown, amend: AmendLock | null = nul
   }
   const sources: AgentSource[] = arr(o.sources).map((raw) => { const s = obj(raw); return { title: str(s.title, 1000), url: str(s.url, 1000),
     org: strOrNull(s.org, 300), year: intOrNull(s.year), usedFor: strOrNull(s.used_for, 1000) }; }).filter((s) => s.url || s.title);
+  //  §4.iw الجزء ٢ — النصوصُ قصيرة في الخطّة الجديدة (التعديلُ يعيد نصوصاً قديمة فلا يُحاسَب بها).
+  if (!amend) {
+    errors.push(...planTextLengthErrors([
+      { key: "rationale_ar", label: "rationale_ar", text: strOrNull(o.rationale_ar, T) },
+      { key: "goals_ar", label: "goals_ar", text: strOrNull(o.goals_ar, T) },
+      { key: "precautions_ar", label: "precautions_ar", text: strOrNull(o.precautions_ar, T) },
+      { key: "stop_rules_ar", label: "stop_rules_ar", text: strOrNull(o.stop_rules_ar, T) },
+      { key: "home_program_ar", label: "home_program_ar", text: strOrNull(o.home_program_ar, T) },
+      ...devices.flatMap((d) => [
+        { key: "devices[].reason_ar", label: `devices ${d.deviceCode} reason_ar`, text: d.reasonAr },
+        { key: "devices[].reassess_ar", label: `devices ${d.deviceCode} reassess_ar`, text: d.reassessAr },
+      ]),
+      ...arr(o.phase_notes).map((raw, i) => ({ key: "phase_notes[].note_ar", label: `phase_notes[${i}].note_ar`, text: str(obj(raw).note_ar, D) })),
+      ...arr(o.assumptions).map((a, i) => ({ key: "assumptions[]", label: `assumptions[${i}]`, text: str(a, D) })),
+    ]));
+  }
   const value: SubmittedPlan = {
     mode: (mode ?? "library") as SubmittedPlan["mode"], protocolId, track,
     startingPhase: intOrNull(o.starting_phase) ?? 1,

@@ -108,6 +108,10 @@ HARD RULES
    never over the eyes, thyroid, gonads, tattoos, or with photosensitising drugs — put these in stop rules. Implants, metal in the field,
    anticoagulants, diabetic neuropathy, cancer, skin/wound, recent steroid injection, osteoporosis, epilepsy, immunosuppression: reflect them in
    devices and precautions.
+SHORT TEXTS: the therapist reads a short practical sheet (device by device: sessions and minutes; then each exercise with its dose) — not essays.
+Every text is one or two short plain sentences: rationale_ar and goals_ar about 300 characters, precautions_ar, stop_rules_ar and
+home_program_ar about 400 (short lines), each device reason_ar and reassess_ar about 120, each phase_notes note_ar about 150, each assumption
+about 150. Write *_en fields as a very short English gloss (or null where allowed) — they are for the record. Longer texts are returned to you.
 NO QUESTIONS — ALERTS: never ask anyone anything and never wait for answers. Write the plan from what is recorded. Anything you would have
 asked (a fact not recorded, an unclear history, a preference) becomes ONE short alert line in alerts_ar for the therapist: Arabic, at most
 about 12 words, clear and practical ("تأكّد من السكر قبل الجلسة الأولى", "اسأل عن الحمل قبل الليزر"); at most 5 alerts; [] when none. The server adds

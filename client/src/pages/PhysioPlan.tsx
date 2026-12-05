@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { OpusProposalView } from "@/components/physio/OpusProposalView";
-import { PlanAlerts } from "@/components/physio/PlanViewPanel";
+import { DetailsToggle, PlanAlerts, PlanShortSheet, planPrintHref, usePlanView } from "@/components/physio/PlanViewPanel";
 import { OpusVersionBadge, OpusVersionHistory } from "@/components/physio/OpusVersions";
 import { OpusRevisionStrip, RequestOpusAmendDialog } from "@/components/physio/OpusAmend";
 import { OpusPlanEditor } from "@/components/physio/OpusPlanEditor";
@@ -213,6 +213,11 @@ export default function PhysioPlanPage() {
   const [amendOpen, setAmendOpen] = useState(false);
   //  «طباعة التقدّم» (§4.cp): تُخفى أقسامُ الخطّة في الطباعة ويظهر رأسُها وقسمُ التقدّم وحده، ثمّ تعود.
   const [printMode, setPrintMode] = useState<"plan" | "progress">("plan");
+  //  §4.iw الجزء ٢ — **خطّةُ Bionic AI المعتمَدة مختصرةً أوّلاً** (قرارُ المالك ٢٠٢٦-١٢-٠٥): جهازاً جهازاً ثمّ التمارين ثمّ التنبيهات؛
+  //  والتفصيلُ كلُّه (الجرعةُ والجدولُ والمراحلُ والنصوص) خلف «التفاصيل». ومَن لا تصله ورقةُ الخطّة يرى التفصيلَ كما كان.
+  const [showDetails, setShowDetails] = useState(false);
+  const opusShortQ = usePlanView({ planId: id, enabled: Boolean(q.data && q.data.origin === "opus" && q.data.editLocked === "opus_versioned"),
+    refreshKey: q.data ? `${q.data.opusVersion ?? ""}` : null });
   useEffect(() => {
     const back = () => setPrintMode("plan");
     window.addEventListener("afterprint", back);
@@ -270,6 +275,9 @@ export default function PhysioPlanPage() {
   const amendRunning = plan.opusRevision?.scope === "amend";
   //  §4.hi — يدويةٌ تقف بجانب خطّة Bionic AI نافذة: «بدء العلاج» و«اعتماد» معطّلان حتى يُسمح بها (والخادمُ يردّهما ٤٠٩).
   const parallelBlocked = Boolean(plan.parallelOpus?.blocked);
+  //  §4.iw الجزء ٢ — المختصرةُ حين تصل (والتفصيلُ خلف «التفاصيل»)، وإلّا التفصيلُ كما كان.
+  const opusShort = isOpus && opusLocked ? opusShortQ.data?.short ?? null : null;
+  const detailsHidden = Boolean(opusShort) && !showDetails;
   const homeSheetLocked = plan.homeSheet?.allowed && (plan.phases?.length ?? 0) > 0 && plan.homeSheet.canPrint === false;
 
   return (
@@ -302,7 +310,7 @@ export default function PhysioPlanPage() {
           <Home className="w-3.5 h-3.5 inline-block me-1 align-[-2px]" />{plan.homeSheet!.blockedReason}
         </p>
       )}
-      {isOpus && <PlanAlerts alerts={plan.opusAlerts} testId="plan-opus-alerts" />}
+      {isOpus && !opusShort && <PlanAlerts alerts={plan.opusAlerts} testId="plan-opus-alerts" />}
       <Card><CardContent className="p-4 space-y-2 print:p-0">
         <div className="flex items-center gap-2 flex-wrap">
           <ClipboardList className="w-5 h-5 text-green-700 print:hidden" />
@@ -480,6 +488,19 @@ export default function PhysioPlanPage() {
         <PlanEditor plan={plan} lang={lang} onDone={() => { setEditing(false); refresh(); }} onCancel={() => setEditing(false)} />
       ) : (
         <>
+          {opusShort && (
+            <Card className="print:shadow-none print:border-0"><CardContent className="p-4 print:p-0 space-y-2">
+              <PlanShortSheet short={opusShort} testId="plan-short" />
+              <div className="flex flex-wrap gap-2 items-center print:hidden">
+                <DetailsToggle open={showDetails} onToggle={() => setShowDetails((v) => !v)} testId="plan-details-toggle" />
+                <a href={planPrintHref({ planId: plan.id }, showDetails)} target="_blank" rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  data-testid="plan-short-print">
+                  <Printer className="w-3.5 h-3.5" /> {showDetails ? "طباعة الخطّة كاملةً" : "طباعة الخطّة المختصرة"}
+                </a>
+              </div>
+            </CardContent></Card>
+          )}
           {/*  §4.hc — **الإسناد** بأجزائه أوّلَ الخطّة: مَن ينفّذ ماذا، والبدلاء. */}
           {isOpus && plan.assignment && (
             <OpusAssignmentCard planId={plan.id} assignment={plan.assignment} viewerId={viewerId} closed={isPlanClosed(plan.status)}
@@ -492,7 +513,7 @@ export default function PhysioPlanPage() {
               modifyByApprover={opusLocked ? (opusCanEdit ? "me" : "other") : null}
               onModify={() => (opusLocked ? (opusCanEdit ? setOpusEditing(true) : undefined) : setEditing(true))} />
           </div>}
-          <div className={`space-y-3 ${printMode === "progress" ? "print:hidden" : ""}`}>
+          <div className={`space-y-3 ${printMode === "progress" ? "print:hidden" : ""} ${detailsHidden ? "hidden" : ""}`} data-testid="plan-details">
           <Section title={t.dose}>
             <div className="text-sm flex flex-wrap gap-4 items-center" data-testid="plan-dose">
               {plan.totalSessions ? <span><b>{plan.totalSessions}</b> {t.total}</span> : null}

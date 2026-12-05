@@ -9,7 +9,7 @@ import {
 import { constraintVerdict } from "@shared/physio_constraint_gate";
 import { protocolDefaultConstraintsForCode } from "@shared/physio_postop_defaults";
 import { baghdadTodayYmd } from "@shared/visit_date";
-import { buildExecSheet, buildPlanView, doctorSummary, doseChecks, shortWhole, therapistBrief, type TherapistBrief, type ExecSheet, type PlanView, type SummaryPoint, type DoseCheck } from "@shared/physio_plan_view";
+import { buildExecSheet, buildPlanView, doctorSummary, doseChecks, shortPlan, shortWhole, therapistBrief, type ShortPlan, type TherapistBrief, type ExecSheet, type PlanView, type SummaryPoint, type DoseCheck } from "@shared/physio_plan_view";
 import { EXERCISE_IMAGE_FILES, exerciseImageUrl } from "@shared/physio_exercise_media";
 import { snapshotWithoutStaleVisits } from "@shared/physio_stale_visits";
 import type { PlanSnapshot } from "@shared/physio_plan_versions";
@@ -33,6 +33,7 @@ export interface PlanViewPayload {
   view: PlanView; summary: SummaryPoint[] | null; doseChecks: DoseCheck[] | null;
   /** §4.iw — **تنبيهاتٌ قصيرة أوّلَ الخطّة** بدل أسئلة Bionic AI — للجميع وللطباعة. */ alerts: string[];
   /** **ملخّصُ المعالج المبتدئ** (ملاحظةُ سليم ٢٠٢٦-١٢-٠٣) — للجميع، من الخطّة نفسِها. */ brief: TherapistBrief;
+  /** §4.iw الجزء ٢ — **الخطّةُ المختصرة** (قرارُ المالك ٢٠٢٦-١٢-٠٥): ما يُعرض ويُطبع افتراضاً، والتفصيلُ خلف «التفاصيل». */ short: ShortPlan;
   /** §4.ia — **ورقةُ التنفيذ المختصرة** (الأقسامُ الأربعة) من الجدول الفعليّ — والطباعةُ تعرضها وحدها. */ exec: ExecSheet;
   findings: { target: string; kind: string; itemLabelAr: string }[];
   patient: { id: number; name: string | null; code: string | null }; branchName: string | null;
@@ -109,8 +110,9 @@ export async function planViewPayload(ex: any, a: {
       constraints, forbidden: view.forbidden, findings: verdict.findings, questionsPending: a.questionsPending ?? 0, doseChecks: checks, hasPlan: true,
     });
   }
+  const alerts = Array.isArray(s.alerts) ? s.alerts : [];
   return {
-    view, summary, doseChecks: checks, exec, brief: therapistBrief(view, exec), alerts: Array.isArray(s.alerts) ? s.alerts : [],
+    view, summary, doseChecks: checks, exec, brief: therapistBrief(view, exec), alerts, short: shortPlan(view, exec, alerts),
     findings: verdict.findings.map((f) => ({ target: f.target, kind: f.kind, itemLabelAr: f.itemLabelAr })),
     patient: { id: a.patientId, name: pt?.name ?? null, code: pt?.patient_code ?? null }, branchName: pt?.branch ?? null,
     exam: a.exam ? { diagnosis: a.exam.diagnosis, chiefComplaint: a.exam.chiefComplaint, signedAt: a.exam.signedAt, doctorName: a.exam.doctorName || null } : null,
