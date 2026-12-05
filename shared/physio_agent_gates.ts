@@ -705,7 +705,9 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
   const protoAlerts: string[] = [];
   if (library && pr && pr.id === s.protocolId && !pr.isArchived && pr.status !== "approved") {
     const text = protocolUnapprovedAlert(pr.origin);
-    protoAlerts.push(text);
+    //  قرارُ التبسيط (§4.iw): مسوّداتُ المكتبة الأصلية أكثرُ الأربعة والأربعين ما دام سليم لم يعتمدها — فتنبيهُها أوّلَ كلّ خطّةٍ ضجيج؛
+    //  يبقى سطراً في سجلّ البوّابات، والتنبيهُ الظاهر لما اقترحه Bionic AI وحده.
+    if (pr.origin === "opus") protoAlerts.push(text);
     add({ code: "protocol_unapproved", kind: "warning", target: `protocol:${pr.id}`, reasonAr: text });
   }
   //  §4.iw — **تنبيهاتُ الخطّة**: الخادمُ أوّلاً ثمّ الكاتب، بلا تكرار (والمفتاحُ غائبٌ بلا تنبيه — فبصمةُ ما قبلها كما هي).

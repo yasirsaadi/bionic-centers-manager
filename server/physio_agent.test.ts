@@ -644,9 +644,10 @@ async function main() {
     (() => { const r = gate(lib(), { protocol: proto({ origin: "opus", status: "draft" }) });
       return [r.blocking.map((b) => b.code), r.plan.alerts?.[0], r.log.filter((e) => e.code === "protocol_unapproved").map((e) => e.kind)]; })()],
     [["protocol_missing"], [[], "البروتوكولُ اقترحه Bionic AI من حالةٍ سابقة ولم يعتمده المشرفُ بعد — راجِعه قبل الاعتماد", ["warning"]]]);
-  same("G.13c **مسوّدةُ المكتبة تنبيهٌ بنصّها، والمعتمَدُ بلا تنبيه** (§4.ix)", [gate(lib(), { protocol: proto({ status: "draft" }) }).plan.alerts?.[0] ?? null,
+  same("G.13c **مسوّدةُ المكتبة سطرٌ في السجلّ بلا تنبيهٍ ظاهر (التبسيط)، والمعتمَدُ بلا شيء** (§4.ix)", [gate(lib(), { protocol: proto({ status: "draft" }) }).plan.alerts?.[0] ?? null,
+    gate(lib(), { protocol: proto({ status: "draft" }) }).log.filter((e) => e.code === "protocol_unapproved").map((e) => e.kind),
     (gate(lib(), { protocol: proto() }).plan.alerts ?? []).some((a) => /المشرف/.test(a))],
-    ["البروتوكولُ مسوّدةٌ لم يعتمدها المشرفُ بعد — راجِعه قبل الاعتماد", false]);
+    [null, ["warning"], false]);
   //  §4.ix (المراجعة) — G13g: مسوّدةُ Bionic AI لحالةٍ بعد عملية على مريضٍ لا تسجّل معاينتُه العمليةَ ⟵ مانع؛ وتسجّلها ⟵ يمرّ؛ ومسوّدةُ المكتبة لا شأنَ لها.
   same("G.13g **مسوّدةُ Bionic AI لحالةٍ بعد عملية بلا العملية في المعاينة ⟵ مانع** (القيودُ الافتراضية لا تتبع رمزَها)", [
     gate(lib(), { protocol: proto({ origin: "opus", status: "draft", sourcePostOp: ["tka"] }), examPostOp: [] }).blocking.map((b) => b.code),
