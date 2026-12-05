@@ -1187,7 +1187,7 @@ async function main() {
         a36b - a36, (await audits236()) - a36b, JSON.stringify(await shockText("lateral-elbow-adult")) === JSON.stringify(latBefore), left36],
       [false, true, false, true, true, 1, 0, true, ["lateral-elbow-adult"]]);
     same("س.٢ **ترحيلُ ٢٣٦ مسجَّلٌ في المشغّل بعد ٢٣٥**، وأهدافُه أسطرُ الموجات في البذور السبع (ومنها «لا يُستخدم» في ١٣١)",
-      [(() => { const src = readFileSync(new URL("./migrations/runner.ts", import.meta.url), "utf8"); return /migration235, migration236\]/.test(src) && /from "\.\/236_physio_device_settings_text"/.test(src); })(),
+      [(() => { const src = readFileSync(new URL("./migrations/runner.ts", import.meta.url), "utf8"); return /migration235, migration236[,\]]/.test(src) && /from "\.\/236_physio_device_settings_text"/.test(src); })(),
         m236.TARGETS.every((t) => t.device === "shockwaves"), m236.TARGETS.some((t) => t.column === "note"), m236.TARGETS.length >= 12], [true, true, true, true]);
     {
       const ui = readFileSync(new URL("../client/src/pages/PhysioProtocols.tsx", import.meta.url), "utf8");

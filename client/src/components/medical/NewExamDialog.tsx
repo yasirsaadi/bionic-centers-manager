@@ -51,7 +51,7 @@ import {
   emptyInitialAssessment, parseInitialAssessment, readStoredAssessment, type Lang, type PhysioInitialAssessment,
 } from "@shared/physio_initial_assessment";
 import {
-  agentGateFor, anyAssessmentGapsText, examUnknownSet, examV2AgeConflict, examV2Missing, examV2MissingLabel, isExamV2, parseExamV2, pickV1, redFlagsOf, upgradeV1ToV3, V1_CARRIED_CORE_KEYS, withCurrentSheetRev,
+  agentGateFor, anyAssessmentGapsText, emergencyGateReason, emergencyHits, examUnknownSet, examV2AgeConflict, examV2Missing, examV2MissingLabel, examV2MissingToSign, isExamV2, parseExamV2, pickV1, redFlagsOf, upgradeV1ToV3, V1_CARRIED_CORE_KEYS, withCurrentSheetRev,
   type AgentGate, type PhysioExamV2, type RedFlagReviewSummary,
 } from "@shared/physio_exam_v2";
 import { ExamV2Form } from "@/components/physio/ExamV2Form";
@@ -808,6 +808,12 @@ export function NewExamDialog({
   //  **بقاعدة بوّابة الخادم حرفاً** (`examV2Missing` على الاستمارة — `agentGateFor`)، لا أشدَّ منها: قيمةٌ غيرُ صالحة يحكم فيها الخادمُ والتوقيع.
   const aiPrecheck = (): boolean => {
     if (!isExamV2(assessment)) return true;
+    //  §4.iv (طلبُ المالك ٢٠٢٦-١٢-٠٥) — **العلامةُ الطارئة قبل الإلزام**: نصُّ الإحالة لا «ينقص ٢٤» — ولا خطّةَ علاجية لها (البوّابةُ في الخادم كذلك).
+    const emergency = emergencyHits(assessment);
+    if (emergency.length) {
+      toast({ title: "علامةٌ طارئة — لا خطّة علاجية", description: emergencyGateReason(emergency), variant: "destructive" });
+      return false;
+    }
     const missing = examV2Missing(assessment, form.diagnosis);
     if (!missing.length) return true;
     markMissing(missing);
@@ -1349,7 +1355,9 @@ export function NewExamDialog({
             <DialogHeader>
               <DialogTitle className="text-red-800 flex items-center gap-2 pr-10" data-testid="exam-rf-step-title">حُفظت المعاينة — فيها علامةٌ حمراء</DialogTitle>
               <p className="text-sm text-muted-foreground text-right">
-                نفّذ الإجراءَ العاجل الآن ولا تنتظر. ولا يكتب Bionic AI خطّةً قبل أن يعتمدها المسؤول أو المشرف العام بملاحظته.
+                {emergencyHits(rfStep.assessment).length > 0
+                  ? "علامةٌ طارئة: أحِل المريضَ الآن ووثّق الإحالةَ هنا — لا خطّةَ علاجية لهذه المعاينة."
+                  : "نفّذ الإجراءَ العاجل الآن ولا تنتظر. ولا يكتب Bionic AI خطّةً قبل أن يعتمدها المسؤول أو المشرف العام بملاحظته."}
               </p>
             </DialogHeader>
             <div data-testid="exam-rf-step">
@@ -1540,7 +1548,7 @@ export function NewExamDialog({
                 notes={form.notes}
                 onNotes={(v) => setForm((p) => ({ ...p, notes: v }))}
                 assessment={assessment}
-                onAssessment={(v) => { setAssessMissing((m) => keepMarksAfterEdit(m, assessment, v, isExamV2(v) ? examV2Missing(v, form.diagnosis) : null, isExamV2(v) ? examUnknownSet(v) : undefined)); setAssessment(v); }}
+                onAssessment={(v) => { setAssessMissing((m) => keepMarksAfterEdit(m, assessment, v, isExamV2(v) ? examV2MissingToSign(v, form.diagnosis) : null, isExamV2(v) ? examUnknownSet(v) : undefined)); setAssessment(v); }}
                 lang={assessLang}
                 onLang={setAssessLang}
                 missing={sheetMissing}
@@ -1603,7 +1611,7 @@ export function NewExamDialog({
               </p>
             )}
             <div className="rounded-lg border border-slate-300 bg-slate-50 p-2 md:p-3 min-w-0">
-              <ExamV2Form value={assessment as PhysioExamV2} onChange={(v) => { setAssessMissing((m) => keepMarksAfterEdit(m, assessment, v, examV2Missing(v, form.diagnosis), examUnknownSet(v))); setAssessment(v); }}
+              <ExamV2Form value={assessment as PhysioExamV2} onChange={(v) => { setAssessMissing((m) => keepMarksAfterEdit(m, assessment, v, examV2MissingToSign(v, form.diagnosis), examUnknownSet(v))); setAssessment(v); }}
                 diagnosis={form.diagnosis}
                 onDiagnosis={(v) => { setForm((p) => ({ ...p, diagnosis: v })); setRx((r) => ({ ...r, diseaseType: v })); setSheetMissing((m) => m.filter((k) => k !== "diagnosis")); if (v.trim()) setAssessMissing((m) => m.filter((k) => k !== "diagnosis")); }}
                 missing={[...assessMissing, ...(sheetMissing.includes("diagnosis") ? ["diagnosis"] : [])]} today={today} prefilled={v2Prefilled} testIdPrefix="pt-v2"
@@ -1638,7 +1646,7 @@ export function NewExamDialog({
                 }); }} />
             </div>
             <p className="m-0 rounded-md bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs text-slate-800" data-testid="exam-sign-outcome">
-              <b>«حفظ وتوقيع»:</b> {signOutcomeLine(draftState, redFlagsOf(assessment).length > 0)}
+              <b>«حفظ وتوقيع»:</b> {signOutcomeLine(draftState, redFlagsOf(assessment).length > 0, emergencyHits(assessment).length > 0)}
             </p>
           </section>
         )}

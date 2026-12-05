@@ -29,6 +29,7 @@ import {
   answerFollowUps, coreFieldsFor, examAskableFields, examCautionInputsMissing, examGateInputsMissing, examGroupConfirmed, examMustAskBeforePlan,
   examV2SummaryAr, GATE_INPUTS, HIGH_INTENSITY_PROTOCOLS, isNotRecordedReason, redFlagQuestionsOfExam, UNKNOWN_ONSET_REASON, V3_REQUIRED_CORE, type V2Value,
   onsetTextConflict, textStatesOnset, SHEET_UNKNOWN, SHEET_UNKNOWN_WORST, baseRulesCallsForTests, sheetUnknownKeys, exclusiveCodes, V2_ANTICOAG, V2_IMPLANTS, V2_BONE, V2_METAL_TYPES, type V2Values,
+  examV2MissingToSign, redFlagsUnknownOf, sheetUnknownFreeSet, V2_SKIN, redFlagUnknownBlocksPlan,
 } from "@shared/physio_exam_v2";
 import { fastPathEligibility } from "@shared/physio_fast_path";
 import { asSelect } from "../client/src/components/physio/ExamFields";
@@ -304,14 +305,15 @@ async function main() {
 
   console.log("\n── ك. البوّابةُ والنصّ والقراءة ──");
   const okA = completeExamV2();
-  const flagged = completeExamV2({ redFlags: { cauda_equina: "yes" } });
-  const appr: RedFlagReviewSummary = { id: 1, status: "approved", flags: [{ key: "cauda_equina", questionAr: "", actionAr: "", urgency: "emergency" }], examinerNote: "x", decisionNote: "بلا شدّ", requestedById: null, requestedByName: null, requestedAt: null, decidedByName: null, decidedAt: null };
+  //  §4.iv — العلامةُ الطارئة لا تفتح البوّابةَ باعتماد (إحالةٌ لا خطّة — ط.١ وما بعده)، فمسارُ الاعتماد هنا بعلامةٍ في اليوم نفسه (العدوى).
+  const flagged = completeExamV2({ redFlags: { infection: "yes" } });
+  const appr: RedFlagReviewSummary = { id: 1, status: "approved", flags: [{ key: "infection", questionAr: "", actionAr: "", urgency: "same_day" }], examinerNote: "x", decisionNote: "بلا شدّ", requestedById: null, requestedByName: null, requestedAt: null, decidedByName: null, decidedAt: null };
   same("ك.١ **بوّابةُ الوكيل**: كاملةٌ بلا علامة ⟵ مسموح · بعلامةٍ بلا طلب ⟵ لا · معتمَدةٌ تغطّيها ⟵ مسموح · مرفوضة ⟵ لا · تغيّرت ⟵ لا · الأولى ⟵ لا · ملغاة ⟵ لا",
     [agentGateFor({ assessment: okA, diagnosis: "د", cancelled: false, review: null }).code,
       agentGateFor({ assessment: flagged, diagnosis: "د", cancelled: false, review: null }).code,
       agentGateFor({ assessment: flagged, diagnosis: "د", cancelled: false, review: appr }).allowed,
       agentGateFor({ assessment: flagged, diagnosis: "د", cancelled: false, review: { ...appr, status: "rejected" } }).code,
-      agentGateFor({ assessment: completeExamV2({ redFlags: { cauda_equina: "yes", infection: "yes" } }), diagnosis: "د", cancelled: false, review: appr }).code,
+      agentGateFor({ assessment: completeExamV2({ redFlags: { infection: "yes", cancer_suspicion: "yes" } }), diagnosis: "د", cancelled: false, review: appr }).code,
       agentGateFor({ assessment: emptyInitialAssessment(), diagnosis: "د", cancelled: false, review: null }).code,
       agentGateFor({ assessment: okA, diagnosis: "د", cancelled: true, review: null }).code,
       agentGateFor({ assessment: okA, diagnosis: "", cancelled: false, review: null }).code],
@@ -503,9 +505,12 @@ async function main() {
     //  §4.iq — ومرحلةُ الالتهاب (الإصدار ٥) ثامنتُها: «غير معروف» حادّ.
     const KEYS = ["anticoagulant", "implants", "boneHealth", "canReportHeat", "metalInField", "pregnant", "epilepsy", "inflammationStage"];
     same("غم.١ **الخاناتُ السبع** فيها الخيار بنصّه، وكلُّها في ورقة السلامة ولا يُسأل عنها Bionic AI ولا تدخل `unknownFields`",
-      [Object.keys(SHEET_UNKNOWN_WORST).sort(), KEYS.map((k) => V2_CORE_FIELDS.find((f) => f.key === k)?.options?.find((o) => o.code === SHEET_UNKNOWN)?.ar ?? null),
+      [Object.keys(SHEET_UNKNOWN_WORST).filter((k) => KEYS.includes(k)).sort(), KEYS.map((k) => V2_CORE_FIELDS.find((f) => f.key === k)?.options?.find((o) => o.code === SHEET_UNKNOWN)?.ar ?? null),
         KEYS.filter((k) => !V3_REQUIRED_CORE.has(k) || !isNeverAskable(`core.${k}`) || canBeUnknown(`core.${k}`))],
       [[...KEYS].sort(), KEYS.map(() => "غير معروف — يُعامَل بالأسوأ"), []]);
+    //  §4.iv — وبقيّةُ خانات الاختيار في ورقة السلامة (ط.*): المجموعةُ كلُّها بلا زيادةٍ ولا نقص.
+    same("غم.١ب **خاناتُ «غير معروف» في ورقة السلامة**: الثماني ثمّ التسعُ التي أضافها §4.iv — ولا غيرها",
+      Object.keys(SHEET_UNKNOWN_WORST).sort(), [...KEYS, "irritability", "surgery", "cancer", "cancerInField", "skin", "skinLocation", "steroidInjection", "sensationInArea", "metalTypes"].sort());
     const fem = { sex: "female", ageYears: 30, breastfeeding: "no" };
     const allUnk = minimalExamV3({ core: { ...fem, anticoagulant: [SHEET_UNKNOWN], implants: [SHEET_UNKNOWN], boneHealth: [SHEET_UNKNOWN], canReportHeat: SHEET_UNKNOWN,
       metalInField: SHEET_UNKNOWN, pregnant: SHEET_UNKNOWN, epilepsy: SHEET_UNKNOWN, inflammationStage: SHEET_UNKNOWN } });
@@ -572,6 +577,172 @@ async function main() {
     const avgMs = (performance.now() - t0) / 20;
     same(`غم.٨ **السبعُ المجهولة بلا مجموعة**: قراءةُ القواعد ≤ ٩ لكلّ إكمال (${unkCalls} لـ${reads} إكمالاً، ومتوسّطُ الوقت ${avgMs.toFixed(2)} مللي ثانية — للعلم)`,
       [reads > 10, unkCalls <= reads * (1 + KEYS.length + 1)], [true, true]);
+  }
+  // ── §4.iv (طلبُ المالك ٢٠٢٦-١٢-٠٥ — إعادةُ اختبار وكيل كروم): «غير معروف» ليس «لا»، والعلامةُ الطارئة إحالةٌ لا خطّة
+  {
+    console.log("\n── ط. المجهولُ والطارئ (§4.iv) ──");
+    const DXQ = "low back pain";
+    //  حالةُ الاختبار الرابعة كما وصفها الوكيل: ذيلُ الفرس «نعم» والتشخيصُ، والورقةُ فارغة إلّا الجنسَ والعمرَ من الملفّ.
+    const case4: PhysioExamV2 = { ...emptyExamV3(), core: { ...emptyExamV3().core, sex: "male", ageYears: 46 }, redFlags: { cauda_equina: "yes" } };
+    const p4 = parseExamV2(case4, { today: TODAY, diagnosis: DXQ });
+    const appr4: RedFlagReviewSummary = { id: 9, status: "approved", flags: [{ key: "cauda_equina", questionAr: "", actionAr: "", urgency: "emergency" }], examinerNote: "أُحيل",
+      decisionNote: "أُحيل إلى الطوارئ", requestedById: null, requestedByName: null, requestedAt: null, decidedByName: null, decidedAt: null };
+    const g4 = agentGateFor({ assessment: case4, diagnosis: DXQ, cancelled: false, review: null });
+    same("ط.١ **حالةُ الاختبار الرابعة**: الإلزامُ الكامل ≥ ٢٢ جواباً، والتوقيعُ لا يطلب شيئاً (التشخيصُ والجنسُ والعمرُ مكتوبة) — والبوّابةُ «طارئة» لا «ناقصة»، ونصُّها الإحالة",
+      [examV2Missing(case4, DXQ).length >= 22, examV2MissingToSign(case4, DXQ), p4.ok && p4.missing, g4.allowed, g4.code, /إحالةٌ طارئة/.test(g4.reason), /لا خطّةَ علاجية/.test(g4.reason)],
+      [true, [], [], false, "red_flag_emergency", true, true]);
+    same("ط.٢ **والاعتمادُ لا يفتحها**، ولا المعلَّقُ ولا المرفوضُ يسبقانها (الطارئةُ أوّلاً)",
+      [agentGateFor({ assessment: case4, diagnosis: DXQ, cancelled: false, review: appr4 }).code,
+        agentGateFor({ assessment: case4, diagnosis: DXQ, cancelled: false, review: { ...appr4, status: "pending" } }).code,
+        agentGateFor({ assessment: completeExamV2({ redFlags: { dvt_pe: "yes" } }), diagnosis: "د", cancelled: false, review: { ...appr4, flags: [{ key: "dvt_pe", questionAr: "", actionAr: "", urgency: "emergency" }] } }).code],
+      ["red_flag_emergency", "red_flag_emergency", "red_flag_emergency"]);
+    const noDx = examV2MissingToSign(case4, "");
+    const noSex = examV2MissingToSign({ ...case4, core: { ...case4.core, sex: null, ageYears: null } }, DXQ);
+    same("ط.٣ **ويبقى للتوقيع التشخيصُ والجنسُ والعمر** — وبلا الطارئة يعود الإلزامُ كلُّه (العلامةُ في اليوم نفسه لا تختصره)",
+      [noDx, noSex, examV2MissingToSign({ ...case4, redFlags: { cauda_equina: "no" } }, DXQ).length >= 22,
+        JSON.stringify(examV2MissingToSign({ ...case4, redFlags: { infection: "yes" } }, DXQ)) === JSON.stringify(examV2Missing({ ...case4, redFlags: { infection: "yes" } }, DXQ))],
+      [["diagnosis"], ["core.sex", "core.ageYears"], true, true]);
+    same("ط.٤ **والثانيةُ لا تُختصر** (الإلزامُ كما كان) — وبوّابتُها تقول الطارئةَ كذلك",
+      [examV2MissingToSign({ ...emptyExamV2(), redFlags: { cauda_equina: "yes" } }, DXQ).length > 3,
+        agentGateFor({ assessment: { ...emptyExamV2(), redFlags: { cauda_equina: "yes" } }, diagnosis: DXQ, cancelled: false, review: null }).code],
+      [true, "red_flag_emergency"]);
+
+    //  «غير معروف — لم يُفحص» للعلامة الحمراء: جوابٌ لا فراغ، وليس «لا» ولا «نعم».
+    const unkDvt = minimalExamV3({ redFlags: { dvt_pe: "unknown" } });
+    const pU = parseExamV2(unkDvt, { today: TODAY, diagnosis: DXQ });
+    const pV2 = parseExamV2(completeExamV2({ redFlags: { infection: "unknown" } }), { today: TODAY, diagnosis: DXQ });
+    same("ط.٥ **العلامةُ «غير معروف — لم يُفحص»** تُقبل في الثالثة وتُحفظ كما هي ولا تنقص — والثانيةُ «نعم» أو «لا» وحدها — والفراغُ يبقى ناقصاً لا «لا»",
+      [pU.ok, pU.ok && pU.value.redFlags.dvt_pe, pU.ok && pU.missing, pV2.ok, !pV2.ok && pV2.error,
+        examV2Missing(minimalExamV3({ redFlags: { dvt_pe: undefined as any } }), DXQ), redFlagsOf(unkDvt).length, redFlagsUnknownOf(unkDvt).map((q) => q.key)],
+      [true, "unknown", [], false, "جوابُ العلامة الحمراء «نعم» أو «لا»", ["redFlags.dvt_pe"], 0, ["dvt_pe"]]);
+    const fdDvt = (a: "yes" | "no" | "unknown") => fd(minimalExamV3({ redFlags: { dvt_pe: a } }));
+    const whyDvt = forbiddenDevices(unkDvt, { today: TODAY }).find((d) => d.deviceCode === "compression")?.reasonAr ?? "";
+    same("ط.٦ **وأجهزتُها تُمنع كأنّها «نعم»** بسببٍ يسمّيها «لم تُفحص» — و«لا» لا تمنع",
+      [fdDvt("unknown"), JSON.stringify(fdDvt("unknown")) === JSON.stringify(fdDvt("yes")), JSON.stringify(fdDvt("no")) === JSON.stringify(fd(minimalExamV3())),
+        fdDvt("unknown").length > fdDvt("no").length, /لم تُفحص/.test(whyDvt), /اشتباهُ خثرة/.test(whyDvt)],
+      [fdDvt("yes"), true, true, true, true, true]);
+    const gU = agentGateFor({ assessment: unkDvt, diagnosis: DXQ, cancelled: false, review: null });
+    //  §4.iv التكملة (مراجعةُ التحقّق): الورمُ «لم يُفحص» كان يسمح بالخطّة وإجراؤه «إيقافُ البرنامج حتى يراه الطبيب» — صار يمنعها كالطارئة (`UNKNOWN_BLOCKS_PLAN_KEYS`)؛
+    //  والعاجلةُ التي تمنع تقنيةً وحدها (الضعفُ المتزايد: «لا تحميلَ للجذر») تبقى سطراً في الخطّة.
+    const unkCancer = minimalExamV3({ redFlags: { cancer_suspicion: "unknown" } });
+    const unkWeak = minimalExamV3({ redFlags: { progressive_weakness: "unknown" } });
+    const gWeak = agentGateFor({ assessment: unkWeak, diagnosis: DXQ, cancelled: false, review: null });
+    same("ط.٧ **الطارئةُ وفي اليوم نفسه «لم تُفحص» تمنع الخطّةَ وتسمّي الفحص**، والعاجلةُ التي يمنع إجراؤها كلَّ تمرين كذلك، والعاجلةُ الأخرى تسمح وتُكتب في كلّ خطّة سطراً "
+      + "(ولا تقول «بلا علاماتٍ حمراء») — ولا تصير طارئةً ولا تُرسَل للاعتماد",
+      [gU.code, gU.reason.includes(V2_RED_FLAGS.find((q) => q.key === "dvt_pe")!.questionAr),
+        agentGateFor({ assessment: minimalExamV3({ redFlags: { infection: "unknown" } }), diagnosis: DXQ, cancelled: false, review: null }).code,
+        agentGateFor({ assessment: unkCancer, diagnosis: DXQ, cancelled: false, review: null }).code,
+        gWeak.code, /بلا علاماتٍ حمراء/.test(gWeak.reason), /لم تُفحص/.test(gWeak.reason),
+        examPrecautions(unkWeak).filter((p) => p.key === "rf_unknown_progressive_weakness").map((p) => [p.deviceCode, /لم تُفحص/.test(p.ar)]),
+        examPrecautions(minimalExamV3()).some((p) => p.key.startsWith("rf_unknown_"))],
+      ["red_flag_unknown", true, "red_flag_unknown", "red_flag_unknown", "clear", false, true, [[null, true]], false]);
+    const urgentStops = V2_RED_FLAGS.filter((q) => q.urgency === "urgent" && redFlagUnknownBlocksPlan(q)).map((q) => q.key).sort();
+    same("ط.٧ب **العاجلةُ التي يمنع إجراؤها كلَّ تمرينٍ أو تحميل** («قبل أيّ تحميل أو تمرين» · «قبل أيّ فحصٍ للمدى أو تمرين» · «إيقافُ البرنامج» · «قبل البرنامج») "
+      + "تمنع الخطّةَ مجهولةً — كلٌّ منها في `agentGateFor`",
+      [urgentStops, urgentStops.map((k) => agentGateFor({ assessment: minimalExamV3({ redFlags: { [k]: "unknown" } as any }),
+        diagnosis: DXQ, cancelled: false, review: null }).code)],
+      [["cancer_suspicion", "cspine_rule", "fracture", "scoliosis_flags"], ["red_flag_unknown", "red_flag_unknown", "red_flag_unknown", "red_flag_unknown"]]);
+    same("ط.٨ **وتُقرأ في النصّ والملخّص بأنّها لم تُفحص** — لا «no»، ولا «بلا علاماتٍ حمراء» بجانبها (§4.iv التكملة)",
+      [/\[UNKNOWN — not examined \(never a negative\)\] dvt_pe/.test(examV2EnglishText(unkDvt, { today: TODAY })),
+        /علاماتٌ لم تُفحص: 1/.test(examV2SummaryAr(unkDvt)) && !/بلا علاماتٍ حمراء/.test(examV2SummaryAr(unkDvt)) && /بلا علاماتٍ حمراء/.test(examV2SummaryAr(minimalExamV3())),
+        answerFollowUps(minimalExamV3({ core: { group: undefined as any } }), minimalExamV3({ core: { group: "neck", side: "right" }, module: { condition: "mechanical" }, redFlags: { arterial: "unknown", cspine_rule: "unknown", myelopathy: "unknown", bppv: "unknown" } }), ["core.group"]).filter((k) => k.startsWith("redFlags."))],
+      [true, true, []]);
+
+    {
+      const src = (await import("node:fs")).readFileSync(new URL("../client/src/components/physio/ExamV3Form.tsx", import.meta.url), "utf8");
+      const rest = src.slice(src.indexOf('tid("rf-rest")'), src.indexOf('tid("rf-rest")') + 400);
+      same("ط.٨ب **عرضُ المعاينة لا يقول «كلُّها: لا» وفيها ما لم يُفحص** (§4.iv التكملة — كورقة الطباعة)",
+        [/hits\.length \|\| unknownFlags\.length \? `باقي العلامات/.test(rest)], [true]);
+    }
+    //  خاناتُ ورقة السلامة النصّيةُ والتواريخ: «غير معروف / لم يُقَس» في `sheetUnknown`.
+    const surgUnkDate = minimalExamV3({ core: { surgery: "yes", surgeryType: "other", surgeryTypeOther: "عملية", metalInField: "no" }, top: { sheetUnknown: ["surgeryDate"] } });
+    const pS = parseExamV2(surgUnkDate, { today: TODAY, diagnosis: DXQ });
+    const pS2 = parseExamV2({ ...surgUnkDate, core: { ...surgUnkDate.core, surgeryDate: "2026-10-01" } }, { today: TODAY, diagnosis: DXQ });
+    const pS3 = parseExamV2({ ...surgUnkDate, sheetUnknown: ["surgeryDate", "painNow", "core.x"] }, { today: TODAY, diagnosis: DXQ });
+    same("ط.٩ **تاريخُ العملية «غير معروف»** يملأ الإلزام ويُحفظ — ويسقط حين يُكتب التاريخ، ولا يُقبل لغير خانات القائمة، ولا في الثانية",
+      [pS.ok && pS.missing, pS.ok && pS.value.sheetUnknown, examV2Missing({ ...surgUnkDate, sheetUnknown: [] }, DXQ), pS2.ok && pS2.value.sheetUnknown,
+        pS3.ok && pS3.value.sheetUnknown, Array.from(sheetUnknownFreeSet({ ...completeExamV2({ core: { surgery: "yes" } }), sheetUnknown: ["surgeryDate"] }))],
+      [[], ["surgeryDate"], ["core.surgeryDate"], undefined, ["surgeryDate"], []]);
+    const sensUnk = minimalExamV3({ top: { sensation: null, sheetUnknown: ["sensation"] } });
+    same("ط.١٠ **والإحساسُ «غير معروف»** يملأ الإلزامَ ويُعامَل معدوماً داخلَ المنطقة (الحرارةُ والتحفيز) بسببٍ يسمّيه",
+      [examV2Missing(sensUnk, DXQ), fd(sensUnk).filter((d) => ["hot_pack", "electro", "tecar"].includes(d)),
+        /«الإحساس في منطقة العلاج» غير معروف/.test(forbiddenDevices(sensUnk, { today: TODAY }).find((d) => d.deviceCode === "electro")?.reasonAr ?? "")],
+      [[], ["electro", "tecar", "hot_pack"], true]);
+
+    //  **الخاصّية** للخانات الجديدة: ما تمنعه أيُّ قيمةٍ حقيقية يمنعه «غير معروف».
+    const days = (n: number) => new Date(Date.parse(TODAY) - n * 86400000).toISOString().slice(0, 10);
+    const subsetsOf = (codes: string[]): string[][] => codes.reduce<string[][]>((acc, c) => acc.concat(acc.map((x) => [...x, c])), [[]]).filter((x) => x.length);
+    const conc = (opts: readonly { code: string }[]) => opts.map((x) => x.code).filter((c) => c !== "none" && c !== SHEET_UNKNOWN);
+    type Patch = { core?: V2Values; top?: Partial<PhysioExamV2> };
+    const NEW: Record<string, { unknown: Patch; values: Patch[] }> = {
+      irritability: { unknown: { core: { irritability: SHEET_UNKNOWN } }, values: ["high", "moderate", "low"].map((v) => ({ core: { irritability: v } })) },
+      surgery: { unknown: { core: { surgery: SHEET_UNKNOWN } },
+        values: [{ core: { surgery: "no" } }, ...[0, 20, 50, 100, 400].map((n) => ({ core: { surgery: "yes", surgeryType: "other", surgeryTypeOther: "x", surgeryDate: days(n) } }))] },
+      surgeryDate: { unknown: { core: { surgery: "yes", surgeryType: "other", surgeryTypeOther: "x" }, top: { sheetUnknown: ["surgeryDate"] } },
+        values: [0, 20, 50, 100, 400].map((n) => ({ core: { surgery: "yes", surgeryType: "other", surgeryTypeOther: "x", surgeryDate: days(n) } })) },
+      cancer: { unknown: { core: { cancer: SHEET_UNKNOWN } },
+        values: [{ core: { cancer: "no" } }, ...["past", "current"].flatMap((c) => ["yes", "no"].map((f) => ({ core: { cancer: c, cancerInField: f } })))] },
+      cancerInField: { unknown: { core: { cancer: "past", cancerInField: SHEET_UNKNOWN } }, values: ["yes", "no"].map((f) => ({ core: { cancer: "past", cancerInField: f } })) },
+      skin: { unknown: { core: { skin: [SHEET_UNKNOWN] } },
+        values: [{ core: { skin: ["none"] } }, ...subsetsOf(conc(V2_SKIN)).flatMap((sk) => ["in_area", "outside"].map((l) => ({ core: { skin: sk, skinLocation: l, skinSite: "x" } })))] },
+      skinLocation: { unknown: { core: { skin: ["ulcer", "dermatitis"], skinLocation: SHEET_UNKNOWN, skinSite: "x" } },
+        values: ["in_area", "outside"].map((l) => ({ core: { skin: ["ulcer", "dermatitis"], skinLocation: l, skinSite: "x" } })) },
+      steroidInjection: { unknown: { core: { steroidInjection: SHEET_UNKNOWN } },
+        values: [{ core: { steroidInjection: "no" } }, ...[0, 10, 35, 60, 120, 400].map((n) => ({ core: { steroidInjection: "yes", steroidInjectionDate: days(n) } }))] },
+      steroidInjectionDate: { unknown: { core: { steroidInjection: "yes" }, top: { sheetUnknown: ["steroidInjectionDate"] } },
+        values: [0, 10, 35, 60, 120, 400].map((n) => ({ core: { steroidInjection: "yes", steroidInjectionDate: days(n) } })) },
+      sensationInArea: { unknown: { core: { sensationInArea: SHEET_UNKNOWN }, top: { sensation: "absent", sensationRegions: "x" } },
+        values: ["yes", "no"].map((v) => ({ core: { sensationInArea: v }, top: { sensation: "absent", sensationRegions: "x" } })) },
+      sensation: { unknown: { top: { sensation: null, sheetUnknown: ["sensation"] } },
+        values: [{ top: { sensation: "intact" } }, ...["impaired", "absent", "hypersensitive"].flatMap((s) => ["yes", "no"].map((v) => ({ core: { sensationInArea: v }, top: { sensation: s, sensationRegions: "x" } })))] },
+      metalTypes: { unknown: { core: { metalInField: "yes", metalTypes: [SHEET_UNKNOWN] } },
+        values: subsetsOf(conc(V2_METAL_TYPES)).map((t) => ({ core: { metalInField: "yes", metalTypes: t } })) },
+      implantsOther: { unknown: { core: { implants: ["other"] }, top: { sheetUnknown: ["implantsOther"] } },
+        values: [...subsetsOf(conc(V2_IMPLANTS)).filter((x) => x.length <= 2).map((im) => ({ core: { implants: im, implantsOther: "x" } }))] },
+    };
+    const ctxs2: [string, V2Values, V2Values][] = [
+      ["بلا مجموعة", {}, {}],
+      ["أسفل الظهر", { group: "lumbar", side: "axial" }, { condition: "nonspecific" }],
+      ["الكتف بعد إصلاح الكفّة", { group: "shoulder", side: "right" }, { condition: "cuff_repair", tearSize: "small", subscapRepair: "no" }],
+      ["مرفق التنس", { group: "elbow_hand", side: "right" }, { condition: "lateral_elbow" }],
+      ["ما بعد استبدال الورك", { group: "joint_replacement", side: "right" }, { condition: "tha" }],
+    ];
+    const build = (core: V2Values, module: V2Values, p: Patch) => minimalExamV3({ core: { ...core, ...(p.core ?? {}) }, module, top: p.top });
+    const bad2: string[] = [];
+    let compared2 = 0;
+    for (const [key, spec] of Object.entries(NEW)) for (const [name, core, module] of ctxs2) {
+      const unkSet = new Set(fd(build(core, module, spec.unknown)));
+      for (const v of spec.values) {
+        compared2++;
+        const miss = fd(build(core, module, v)).filter((d) => !unkSet.has(d));
+        if (miss.length) bad2.push(`${name} · ${key}=${JSON.stringify(v)} ⟵ ${miss.join(",")}`);
+      }
+    }
+    //  والعلاماتُ الحمراء: «لم تُفحص» ⊇ «نعم» و«لا» لكلّ علامة.
+    for (const q of V2_RED_FLAGS) for (const [name, core, module] of ctxs2) {
+      const unkSet = new Set(fd(minimalExamV3({ core, module, redFlags: { [q.key]: "unknown" } })));
+      for (const a of ["yes", "no"] as const) {
+        compared2++;
+        const miss = fd(minimalExamV3({ core, module, redFlags: { [q.key]: a } })).filter((d) => !unkSet.has(d));
+        if (miss.length) bad2.push(`${name} · redFlags.${q.key}=${a} ⟵ ${miss.join(",")}`);
+      }
+    }
+    same(`ط.١١ **الخاصّية: الموانعُ مع «غير معروف» ⊇ الموانعَ مع أيّ قيمةٍ حقيقية** — ثلاثَ عشرةَ خانةً جديدة والعلاماتُ الأربعون في خمسة سياقات (${compared2 > 1000 ? "أكثرُ من ١٠٠٠ مقارنة" : compared2})`,
+      [bad2.slice(0, 5), compared2 > 1000], [[], true]);
+    const why2 = (p: Patch, dev: string) => forbiddenDevices(minimalExamV3({ core: p.core, top: p.top }), { today: TODAY }).find((d) => d.deviceCode === dev)?.reasonAr ?? null;
+    same("ط.١٢ **سببُ المنع يسمّي الخانةَ المجهولة**",
+      [why2({ core: { irritability: SHEET_UNKNOWN } }, "traction"), why2({ core: { cancer: SHEET_UNKNOWN } }, "laser"), why2({ core: { skin: [SHEET_UNKNOWN] } }, "needle"),
+        why2({ core: { steroidInjection: SHEET_UNKNOWN } }, "shockwaves")],
+      ["«درجةُ التهيّج» غير معروف — يُعامَل بالأسوأ", "«ورمٌ أو سرطان» غير معروف — يُعامَل بالأسوأ", "«الجلدُ في منطقة العلاج» غير معروف — يُعامَل بالأسوأ",
+        "«حقنةُ كورتيزون في المنطقة» غير معروف — يُعامَل بالأسوأ"]);
+    const skU = parseExamV2(minimalExamV3({ core: { skin: [SHEET_UNKNOWN] } }), { today: TODAY, diagnosis: DXQ });
+    same("ط.١٣ **الجلدُ «غير معروف» لا يسأل أين الجرح** (ليس ضرراً مسجَّلاً)، ولا يكتب سطرَ «خارج المنطقة»، ويغلب «سليم» حين يجتمعان",
+      [skU.ok && skU.missing, examPrecautions(minimalExamV3({ core: { skin: [SHEET_UNKNOWN] } })).map((p) => p.key),
+        (() => { const r = parseExamV2(minimalExamV3({ core: { skin: ["none", SHEET_UNKNOWN] } }), { today: TODAY, diagnosis: DXQ }); return r.ok && r.value.core.skin; })()],
+      [[], [], [SHEET_UNKNOWN]]);
+    same("ط.١٤ **والمسارُ السريع يخرج** بالعلامة التي لم تُفحص وبالتاريخ المجهول",
+      [fastPathEligibility(minimalExamV3({ core: { group: "hip_knee", side: "right", ageYears: 60, diabetes: "no", fasting: "no" }, module: { condition: "knee_oa" }, redFlags: { cancer_suspicion: "unknown" } }),
+        { today: TODAY, texts: [] }).exits.some((x) => x.code === "sheet_unknown")], [true]);
   }
   same("ث.١٩ وكلُّ بروتوكولٍ في قائمة الشدّة العالية موجودٌ في المجموعات",
     HIGH_INTENSITY_PROTOCOLS.filter((c) => !V2_MODULES.some((m) => m.protocols.includes(c))), []);
@@ -854,7 +1025,8 @@ async function main() {
 
     console.log("\n── د. العلامةُ الحمراء: الطلبُ والقرار ──");
     const p3 = await physioPatient("ذيل الفرس");
-    const red = await call("POST", `/api/medical/patients/${p3}/exams`, S.spec, examBody({ assessment: completeExamV2({ redFlags: { cauda_equina: "yes" } }) }));
+    //  §4.iv — دورةُ الاعتماد بعلامةٍ في اليوم نفسه (العدوى): الطارئةُ إحالةٌ لا يفتحها اعتماد (ط.*).
+    const red = await call("POST", `/api/medical/patients/${p3}/exams`, S.spec, examBody({ assessment: completeExamV2({ redFlags: { infection: "yes" } }) }));
     const redId = Number(red.json?.id);
     same("د.١ **معاينةٌ بعلامةٍ حمراء تُحفظ** — والوكيلُ موقوف بلا طلب", [red.status, (await examsOf(p3))?.exams?.[0]?.agentGate?.code], [200, "red_flag_unreviewed"]);
     const byTher = await call("POST", `/api/physio/exams/${redId}/red-flag-review`, S.ther, { examinerNote: "قديم" });
@@ -871,7 +1043,7 @@ async function main() {
     same("د.٥ **«أرسل للاعتماد»** ⟵ طلبٌ معلَّق بلقطة العلامات، وسطرُ تدقيق، وتلغرامُ المعتمِدين عامّاً بلا الفاحص وإلى صفحة الاعتمادات",
       [req1.status, req1.json?.status, req1.json?.flags?.map((f: any) => f.key), await audits(req1.json?.id),
         pendingRows.length, pendingRows[0]?.exclude_user_id, pendingRows[0]?.link_path, /الخدر قديم/.test(pendingRows[0]?.text ?? ""), (await examsOf(p3))?.exams?.[0]?.agentGate?.code],
-      [201, "pending", ["cauda_equina"], [["request", SPEC]], 1, SPEC, "/physio/approvals", true, "red_flag_pending"]);
+      [201, "pending", ["infection"], [["request", SPEC]], 1, SPEC, "/physio/approvals", true, "red_flag_pending"]);
     const again = await call("POST", `/api/physio/exams/${redId}/red-flag-review`, S.spec, { examinerNote: "ثانية" });
     same("د.٦ **طلبٌ مفتوحٌ واحد لكلّ معاينة**", [again.status, again.json?.code], [409, "review_pending"]);
     const listTher = await call("GET", "/api/physio/red-flag-reviews", S.ther);
@@ -900,10 +1072,10 @@ async function main() {
 
     //  التنقيحُ يضيف علامةً ⟵ الاعتمادُ القديم لا يغطّيها.
     await call("PATCH", `/api/medical/exams/${redId}`, S.spec, { caseType: "physiotherapy", notes: "x", diagnosis: "د", prescription: {},
-      assessment: completeExamV2({ redFlags: { cauda_equina: "yes", infection: "yes" } }) });
+      assessment: completeExamV2({ redFlags: { infection: "yes", cancer_suspicion: "yes" } }) });
     same("د.١٤ **علامةٌ أُضيفت بتنقيحٍ بعد الاعتماد** ⟵ «تغيّرت» والوكيلُ موقوفٌ حتى اعتمادٍ جديد", (await examAgentGate(redId)).code, "red_flag_changed");
     const reReq = await call("POST", `/api/physio/exams/${redId}/red-flag-review`, S.spec, { examinerNote: "حمّى جديدة" });
-    same("د.١٤ب ويُطلب اعتمادُها", [reReq.status, reReq.json?.flags?.map((f: any) => f.key)], [201, ["cauda_equina", "infection"]]);
+    same("د.١٤ب ويُطلب اعتمادُها", [reReq.status, reReq.json?.flags?.map((f: any) => f.key)], [201, ["infection", "cancer_suspicion"]]);
     const cleared = await call("PATCH", `/api/medical/exams/${redId}`, S.spec, { caseType: "physiotherapy", notes: "x", diagnosis: "د", prescription: {}, assessment: completeExamV2() });
     same("د.١٥ **«لا» بتنقيحٍ والطلبُ معلَّق لا تفتح البوّابة** (مراجعةُ المرحلة الأولى) — يقرّر المعتمِدُ وحده",
       [cleared.status, (await examAgentGate(redId)).code], [200, "red_flag_pending"]);
@@ -975,6 +1147,42 @@ async function main() {
       [p7, case7, B2, SPEC, JSON.stringify(completeExamV2({ redFlags: { cardiac: "yes" } }))])).rows[0].id);
     const scoped = await call("POST", `/api/physio/exams/${ex7}/red-flag-review`, S.spec, { examinerNote: "خفقانٌ عند الجهد" });
     same("هـ.٨ **النطاقُ بفرع تسجيل المريض لا بفرع المعاينة** — فاحصُ فرع المريض يرسلها", [scoped.status, scoped.json?.status], [201, "pending"]);
+
+    console.log("\n── طخ. الطارئةُ والمجهولُ على الخادم (§4.iv) ──");
+    {
+      //  حالةُ الاختبار الرابعة على الخادم: ذيلُ الفرس «نعم» والورقةُ فارغة ⟵ تُوقَّع، وتُرسَل للاعتماد (توثيقُ الإحالة)، والوكيلُ موقوفٌ بالإحالة ولو اعتُمدت.
+      const pE = await physioPatient("طارئة");
+      const sparse: PhysioExamV2 = { ...emptyExamV3(), core: { ...emptyExamV3().core, sex: "male", ageYears: 46 }, redFlags: { cauda_equina: "yes" } };
+      const sE = await call("POST", `/api/medical/patients/${pE}/exams`, S.spec, examBody({ diagnosis: "ألم أسفل الظهر مع خدر العجان", assessment: sparse }));
+      const eId = Number(sE.json?.id);
+      const stored = (await q(`SELECT assessment FROM medical_exams WHERE id = $1`, [eId])).rows[0]?.assessment;
+      same("طخ.١ **معاينةٌ بعلامةٍ طارئة تُوقَّع بالتشخيص والجنس والعمر** — والعلامةُ محفوظة، والوكيلُ موقوفٌ بالإحالة لا بـ«ناقصة»",
+        [sE.status, stored?.redFlags?.cauda_equina, (await examAgentGate(eId)).code, (await examsOf(pE))?.exams?.[0]?.agentGate?.code], [200, "yes", "red_flag_emergency", "red_flag_emergency"]);
+      const rq = await call("POST", `/api/physio/exams/${eId}/red-flag-review`, S.spec, { examinerNote: "أُحيل إلى طوارئ مستشفى فيه رنين الساعة ١٠:٣٠" });
+      const ap = await call("POST", `/api/physio/red-flag-reviews/${rq.json?.id}/decide`, S.sup, { decision: "approve", note: "وُثّقت الإحالة" });
+      same("طخ.٢ **وتُرسَل للاعتماد بلا خانات علاج** (توثيقُ الإحالة) — **والاعتمادُ لا يفتح الخطّة**",
+        [rq.status, rq.json?.flags?.map((f: any) => f.key), ap.status, (await examAgentGate(eId)).code, (await examAgentGate(eId)).allowed],
+        [201, ["cauda_equina"], 200, "red_flag_emergency", false]);
+      const unflag = await call("PATCH", `/api/medical/exams/${eId}`, S.spec, { caseType: "physiotherapy", notes: "x", diagnosis: "د", prescription: {}, baseVersion: 1,
+        assessment: { ...sparse, redFlags: { cauda_equina: "no" } } });
+      const revDx = await call("PATCH", `/api/medical/exams/${eId}`, S.spec, { caseType: "physiotherapy", notes: "x", diagnosis: "ذيل الفرس — أُحيل", prescription: {}, baseVersion: 1 });
+      same("طخ.٣ **ورفعُ الطارئة بتنقيحٍ يعيد الإلزامَ كلَّه** (٤٠٠ بأسمائه) — وتنقيحُ التشخيص وحده بلا تقييمٍ يمرّ والطارئةُ باقية",
+        [unflag.status, unflag.json?.code, (unflag.json?.missing ?? []).length >= 20, revDx.status], [400, "assessment_incomplete", true, 200]);
+      const pS = await physioPatient("ناقصٌ بلا طارئة");
+      const sS = await call("POST", `/api/medical/patients/${pS}/exams`, S.spec, examBody({ assessment: { ...sparse, redFlags: { infection: "yes" } } }));
+      same("طخ.٤ **وعلامةٌ غيرُ طارئة لا تختصر الإلزام**", [sS.status, sS.json?.code], [400, "assessment_incomplete"]);
+      //  المجهول: العلامةُ «لم تُفحص» والتاريخُ «غير معروف» يُحفظان، والوكيلُ يسمّي الفحص.
+      const pU = await physioPatient("مجهول");
+      const aU = minimalExamV3({ core: { steroidInjection: "yes" }, redFlags: { dvt_pe: "unknown", cancer_suspicion: "unknown" }, top: { sheetUnknown: ["steroidInjectionDate"] } });
+      const sU = await call("POST", `/api/medical/patients/${pU}/exams`, S.spec, examBody({ assessment: aU }));
+      const stU = (await q(`SELECT assessment FROM medical_exams WHERE id = $1`, [sU.json?.id])).rows[0]?.assessment;
+      const gU = await examAgentGate(Number(sU.json?.id));
+      same("طخ.٥ **«غير معروف — لم يُفحص» و«غير معروف / لم يُقَس» تُحفظان كما هما** (لا تصيران «لا») — والبوّابةُ تسمّي فحصَ الخثرة",
+        [sU.status, stU?.redFlags?.dvt_pe, stU?.redFlags?.cancer_suspicion, stU?.sheetUnknown, stU?.core?.steroidInjectionDate ?? null, gU.code,
+          gU.reason.includes("اشتباهُ خثرة")], [200, "unknown", "unknown", ["steroidInjectionDate"], null, "red_flag_unknown", true]);
+      const noReview = await call("POST", `/api/physio/exams/${sU.json?.id}/red-flag-review`, S.spec, { examinerNote: "x" });
+      same("طخ.٦ **والعلامةُ التي لم تُفحص لا تُرسَل للاعتماد** (ليست «نعم») — تُفحص وتُجاب", [noReview.status, noReview.json?.code], [409, "no_red_flags"]);
+    }
 
     console.log("\n── و. الدمجُ والحذف ──");
     const src = await physioPatient("مصدر");

@@ -476,7 +476,8 @@ async function main() {
       const askV1 = await ask(dY.id, S.flag);
       same("V.5 **ومسوّدةٌ بالأولى (القسمُ لم يُفتح) لا يكتب عليها** ⟵ ٤٠٠ «افتح قسم Bionic AI»", [askV1.status, askV1.json?.code], [400, "not_v2"]);
       const pZ = await patient("علامة حمراء");
-      const dZ = await openDraft(pZ, form({ assessment: v3a({ redFlags: { cauda_equina: "yes" } }) }), S.flag);
+      //  §4.iv — بعلامةٍ في اليوم نفسه (العدوى): الطارئةُ لها رمزُها (`red_flag_emergency` — `test:physio-exam-draft` D.1ط).
+      const dZ = await openDraft(pZ, form({ assessment: v3a({ redFlags: { infection: "yes" } }) }), S.flag);
       const askRf = await ask(dZ.id, S.flag);
       same("V.6 **والعلامةُ الحمراء ما زالت توقف Bionic AI لحامل المفتاح** (`gate_closed` «وقّعها وأرسلها للاعتماد»)", [askRf.status, askRf.json?.code], [409, "gate_closed"]);
     }

@@ -32,6 +32,7 @@ import {
   V2_CORE_FIELDS, V2_DEVICE_NAMES, examV2Acuity, examV2Ctx, examV2ValueText, fieldApplies, fieldRequired, forbiddenDevices, isExamV2, moduleFieldsOf, moduleOf,
   redFlagQuestionsFor, redFlagsOf, RED_FLAG_URGENCY_AR, PT_FORM_CODE_V2, PT_FORM_VERSION_V2,
   V3_REQUIRED_CORE, coreFieldsFor, examGroupConfirmed, examRuleset, isNotRecordedReason, redFlagQuestionsOfExam, assessmentFormLabel, type PhysioExamV2, type V2Field, type V2Value,
+  redFlagsUnknownOf, redFlagUnknownBlocksPlan, sheetUnknownFreeSet,
 } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import bionicLogo from "@/assets/intake/bionic.jpg";
@@ -454,10 +455,16 @@ function ExamV3Print({ a, diagnosis, examiner, signedAt }: { a: PhysioExamV2; di
   const cell = (label: string, value: string, key?: string) => (
     <tr key={key ?? label}><td className="k">{label}</td><td>{value ? <>{value}{key && mark(key)}</> : <span className="pa-blank">—</span>}</td></tr>
   );
-  const val = (f: V2Field, part: "core" | "module") => examV2ValueText(f, (part === "core" ? a.core?.[f.key] : a.module?.[f.key]) ?? null, "ar");
+  //  §4.iv — «غير معروف / لم يُقَس» لخانةٍ نصّية أو تاريخ يُطبع بنصّه (لا «—» كأنّه لم يُجَب).
+  const freeUnk = sheetUnknownFreeSet(a);
+  const UNK = "غير معروف — لم يُقَس (يُعامَل بالأسوأ)";
+  const val = (f: V2Field, part: "core" | "module") => (part === "core" && freeUnk.has(f.key) ? UNK
+    : examV2ValueText(f, (part === "core" ? a.core?.[f.key] : a.module?.[f.key]) ?? null, "ar"));
   const safety = core.filter((f) => V3_REQUIRED_CORE.has(f.key) && fieldApplies(f, ctx))
     .map((f) => cell(coreLabel(f), val(f, "core") + (f.key === "onsetDate" && acuity ? ` — ${acuity.ar}` : ""), `core.${f.key}`));
-  safety.splice(Math.min(7, safety.length), 0, cell("الإحساس في منطقة العلاج", `${PT_SENSATION.find((o) => o.code === a.sensation)?.ar ?? ""}${a.sensationRegions ? ` — ${a.sensationRegions}` : ""}`));
+  safety.splice(Math.min(7, safety.length), 0, cell("الإحساس في منطقة العلاج", freeUnk.has("sensation") ? UNK
+    : `${PT_SENSATION.find((o) => o.code === a.sensation)?.ar ?? ""}${a.sensationRegions ? ` — ${a.sensationRegions}` : freeUnk.has("sensationRegions") ? " — المناطقُ غير معروفة" : ""}`));
+  const unknownFlags = redFlagsUnknownOf(a);
   const half = Math.ceil(safety.length / 2);
   const optionalCore = core.filter((f) => f.key !== "group" && !V3_REQUIRED_CORE.has(f.key) && fieldApplies(f, ctx) && val(f, "core"));
   const moduleRows = mod ? moduleFieldsOf(mod.group).filter((f) => fieldApplies(f, ctx) && val(f, "module")) : [];
@@ -480,7 +487,9 @@ function ExamV3Print({ a, diagnosis, examiner, signedAt }: { a: PhysioExamV2; di
       <table className="pa-t pa-rtl"><tbody>
         <tr><th colSpan={2}>العلاماتُ الحمراء — العامّةُ وعلاماتُ مجموعة المعاينة ({flags.length})</th></tr>
         {hits.map((h) => <tr key={h.key}><td className="k">{h.questionAr}{redFlagEnglish(h.key) ? <><br /><bdi dir="ltr">{redFlagEnglish(h.key)}</bdi></> : null}</td><td><b>نعم — {RED_FLAG_URGENCY_AR[h.urgency]}:</b> {h.actionAr}</td></tr>)}
-        <tr><td colSpan={2} data-testid="psp-v3-rf-rest">{hits.length ? `باقي العلامات (${noCount}): لا` : `العلاماتُ كلُّها (${noCount}): لا`}</td></tr>
+        {unknownFlags.map((q) => <tr key={q.key} data-testid={`psp-v3-rf-unknown-${q.key}`}><td className="k">{q.questionAr}</td>
+          <td><b>غير معروف — لم يُفحص{redFlagUnknownBlocksPlan(q) ? " (لا خطّةَ قبل فحصها)" : ""}:</b> افحصها قبل العلاج؛ وإن وُجدت: {q.actionAr}</td></tr>)}
+        <tr><td colSpan={2} data-testid="psp-v3-rf-rest">{hits.length || unknownFlags.length ? `باقي العلامات (${noCount}): لا` : `العلاماتُ كلُّها (${noCount}): لا`}</td></tr>
       </tbody></table>
       {forbidden.length > 0 && (
         <table className="pa-t pa-rtl"><tbody>

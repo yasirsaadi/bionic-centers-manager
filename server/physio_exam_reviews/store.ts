@@ -12,7 +12,7 @@ import { lockPatientAgent } from "../physio_agent/store";
 import { reconcilePatientJobs, nudgeWorkerNow } from "../physio_agent/reconcile";
 import { signalJob } from "../physio_agent/store";
 import {
-  agentGateFor, examV2Missing, isExamV2, newestOtherExamReview, redFlagsOf, RED_FLAG_URGENCY_AR, type AgentGate, type RedFlagReviewSummary,
+  agentGateFor, examV2MissingToSign, isExamV2, newestOtherExamReview, redFlagsOf, RED_FLAG_URGENCY_AR, type AgentGate, type RedFlagReviewSummary,
 } from "@shared/physio_exam_v2";
 
 export class ReviewError extends Error {
@@ -169,7 +169,8 @@ export async function requestReview(input: {
     //  قرارُ معتمِدٍ على معاينة غيره مباشرٌ: ملاحظةُ قراره وحدها، ولا «ملاحظةَ فاحص» تُنسب إليه.
     const direct = decision !== null && !isAuthor;
     if (await isExamCancelled(e.id, tx)) throw new ReviewError(409, "المعاينةُ ملغاة", "exam_cancelled");
-    if (!isExamV2(e.assessment) || examV2Missing(e.assessment, e.diagnosis ?? "").length) {
+    //  §4.iv — العلامةُ الطارئة تُرسَل للاعتماد (توثيقُ الإحالة) بالتشخيص والجنس والعمر وحدها — لا خاناتِ علاجٍ لا خطّةَ له.
+    if (!isExamV2(e.assessment) || examV2MissingToSign(e.assessment, e.diagnosis ?? "").length) {
       throw new ReviewError(409, "المعاينةُ ليست على الاستمارة الإلزامية كاملةً", "exam_incomplete");
     }
     const last = (await latestReviews([e.id], tx)).get(e.id) ?? null;

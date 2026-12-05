@@ -136,8 +136,10 @@ export function doseChecks(s: PlanSnapshot, exam: { irritability?: string | null
   const out: DoseCheck[] = [];
   const first = s.phases.slice().sort((a, b) => a.position - b.position)[0];
   const heavy = (first?.exercises ?? []).filter((x) => (x.sets ?? x.card?.dose?.sets ?? 0) >= 4 || (x.reps ?? x.card?.dose?.reps ?? 0) >= 20);
-  if (exam.irritability === "high" && heavy.length) {
-    out.push({ severity: "warning", textAr: `التهيّجُ «عالٍ» في المعاينة، وفي المرحلة الأولى جرعةٌ عالية (${heavy.map((x) => x.nameAr).join("، ")}) — خفّفها أو أكّد أنّها مقصودة` });
+  //  §4.iv — التهيّجُ «غير معروف» يُعامَل بالأسوأ (عالٍ) هنا كما في الأجهزة (`SHEET_UNKNOWN_WORST`) — لا يُعدّ منخفضاً بصمت.
+  const irrUnknown = exam.irritability === "unknown" || exam.irritability === "__unknown__";
+  if ((exam.irritability === "high" || irrUnknown) && heavy.length) {
+    out.push({ severity: "warning", textAr: `${irrUnknown ? "التهيّجُ «غير معروف» في المعاينة (يُعامَل كالعالي)" : "التهيّجُ «عالٍ» في المعاينة"}، وفي المرحلة الأولى جرعةٌ عالية (${heavy.map((x) => x.nameAr).join("، ")}) — خفّفها أو أكّد أنّها مقصودة` });
   }
   if ((exam.painWorstWeek ?? exam.painNow ?? 0) >= 8 && (s.sessionMinutes ?? 0) > 60) {
     out.push({ severity: "warning", textAr: "الألمُ 8 من 10 فأكثر والجلسةُ أطولُ من ستّين دقيقة — راجِع مدّتها" });

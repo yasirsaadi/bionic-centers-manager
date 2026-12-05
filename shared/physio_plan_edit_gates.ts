@@ -17,6 +17,7 @@ import { exerciseDoseIssues } from "./physio_exercise_dose";
 import { EXERCISE_DEVICE_CODE } from "./physio_plans";
 import { canonicalJson, clone, editFromSnapshot, type PlanEdit, type PlanSnapshot, type SnapForbidden } from "./physio_plan_versions";
 import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, type ConstraintCardTexts, type ConstraintTiming, type ExamConstraint } from "./physio_constraint_gate";
+import { staleChangeReasonAr, staleCleanupApplies, stripStaleVisitPhases } from "./physio_stale_visits"; // §4.iv
 
 export type EditGatePolicy = "approval" | "direct_edit" | "opus_amend" | "accept";
 
@@ -164,6 +165,17 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
       fix("phase_ranges_fixed", "clamped", "phases", GATE_REASONS.phase_ranges_fixed, before, fixed.phases.map((p) => [p.sessionFrom, p.sessionTo]),
         Boolean(base && canonicalJson(base.phases.map((p) => [p.sessionFrom, p.sessionTo])) === canonicalJson(before)));
     }
+  }
+  // ── EG11c — §4.iv: نصٌّ منسوخ يذكر زيارةً بعد آخر الخطّة (عددٌ أقلُّ من البروتوكول): يُحذف من المرحلة في كلّ نسخة — التعديلُ المباشر يقترحه
+  //  (مانعٌ حتى يُقبل الاقتراح، كتصحيح النطاقات)، والاعتمادُ يحفظه مصحَّحاً. فلا «تمديد في الزيارة ٢٤» في خطّةٍ من ١٦ زيارة ولو كتبه المعتمِد.
+  if (library && pr && staleCleanupApplies(fixed.totalSessions, pr.totalSessions)) {
+    const st = stripStaleVisitPhases(fixed.phases, fixed.totalSessions);
+    for (const c of st.changes) {
+      const b = base?.phases.find((p) => p.position === c.position);
+      fix("stale_visit_reference", "clamped", `phase:${c.position}`, `${GATE_REASONS.stale_visit_reference}: ${staleChangeReasonAr(c, fixed.totalSessions)}`, c.before, c.after,
+        Boolean(b && (b as any)[c.field] === c.before && base?.totalSessions === fixed.totalSessions));
+    }
+    fixed.phases = st.phases;
   }
   // ── EG11b — مرحلةُ البدء ──
   const nPh = Math.max(1, fixed.phases.length);

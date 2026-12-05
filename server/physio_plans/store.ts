@@ -1,5 +1,6 @@
 // **خطّةُ العلاج الطبيعي للمريض** (ترحيل ١٠٩، §4.cm) — طبقةُ البيانات. القواعدُ في `shared/physio_plans.ts`.
 // كلُّ انتقالٍ في معاملةٍ بقفل الصفّ، وتنبيهُه في المعاملة نفسِها (`enqueueStaffEvent`) — ارتدّت ⟵ لا تنبيه.
+import { staleCleanupApplies, stripStaleVisitPhases } from "@shared/physio_stale_visits"; // §4.iv
 import { deviceLineKey, variantOf } from "@shared/physio_device_variant";
 import { structuredFromRow } from "@shared/physio_exercise_dose";
 import { lockOpusPatientFirstTx, onOpusPlanClosingTx } from "../physio_agent/versions";
@@ -177,7 +178,8 @@ export async function getPlan(id: number) {
     .from(physioPlanAssignees).innerJoin(systemUsers, eq(systemUsers.id, physioPlanAssignees.userId))
     .where(eq(physioPlanAssignees.planId, id)).orderBy(asc(systemUsers.displayName));
   const [protocol] = plan.protocolId
-    ? await db.select({ id: physioProtocols.id, titleAr: physioProtocols.titleAr, titleEn: physioProtocols.titleEn, status: physioProtocols.status, code: physioProtocols.code })
+    ? await db.select({ id: physioProtocols.id, titleAr: physioProtocols.titleAr, titleEn: physioProtocols.titleEn, status: physioProtocols.status, code: physioProtocols.code,
+      totalSessions: physioProtocols.totalSessions })
       .from(physioProtocols).where(eq(physioProtocols.id, plan.protocolId))
     : [null];
   const [patient] = await db.select({ id: patients.id, name: patients.name, code: patients.patientCode, age: patients.age })
@@ -193,7 +195,9 @@ export async function getPlan(id: number) {
     shockwaveDays: await shockwaveDaysOf(plan.patientId),
     assignees,
     //  ترحيل ١٢٣ (§4.dd) — نسخةُ المريض من مراحل البروتوكول وتمارينها، والأجهزةُ المساعدة التي يقترحها بروتوكولُها (يختار منها الأخصائيّ).
-    phases: await getPlanPhases(id),
+    //  §4.iv (مراجعةُ التحقّق) — **صفحةُ الخطّة وشاشاتُ التنفيذ** بلا زيارةٍ بعد آخرها كالطباعة: خطّةٌ أقصرُ من بروتوكولها (Bionic AI اعتُمدت قبل الإصلاح،
+    //  أو يدويةٌ أُنقص عددُها) تُعرض مراحلُها نظيفةً — والصفوفُ كما هي، والتعديلُ يحفظ ما يراه.
+    phases: phasesWithoutStaleVisits(await getPlanPhases(id), plan.totalSessions, protocol?.totalSessions ?? null),
     protocolAdjuncts: plan.protocolId ? await protocolAdjuncts(plan.protocolId, avail) : [],
     //  §4.do — **مقاييسُ هذه الخطّة** (لها إن عُدّلت لمريضها، وإلّا مقاييسُ بروتوكولها)، **وما تختلف به عن البروتوكول كما هو الآن**.
     measures: await effectiveMeasures(plan),
@@ -316,6 +320,11 @@ async function protocolAdjuncts(protocolId: number, avail: Set<number>) {
 }
 
 /** مراحلُ الخطّة بترتيبها، ولكلٍّ تمارينُها بجرعتها **والبطاقةُ كاملةً بصورها** — بشكل مراحل البروتوكول نفسِه (`getPhases`). */
+/** §4.iv — مراحلُ الخطّة للعرض بلا جملةِ تمديدٍ أو زيارةٍ بعد آخرها (`stripStaleVisitPhases`) حين يقصُر عددُها عن البروتوكول وحده. */
+export function phasesWithoutStaleVisits<T extends { position: number }>(phases: T[], total: number | null | undefined, protocolTotal: number | null | undefined): T[] {
+  if (!staleCleanupApplies(total, protocolTotal)) return phases;
+  return stripStaleVisitPhases(phases as any[], total).phases as T[];
+}
 export async function getPlanPhases(planId: number, ex: any = db) {
   const phases = await ex.select().from(physioPlanPhases).where(eq(physioPlanPhases.planId, planId)).orderBy(asc(physioPlanPhases.position));
   if (!phases.length) return [];
@@ -425,6 +434,7 @@ export async function createPlan(p: {
   patientId: number; branchId: number; protocolId: number | null; titleAr: string | null; actor: Actor;
 }): Promise<PhysioPlan> {
   return db.transaction(async (tx) => {
+    await assertNoEmergencyRedFlagTx(tx, p.patientId); // §4.iv
     const { base, lines } = p.protocolId ? await protocolFill(tx, p.protocolId, p.branchId) : { base: {} as any, lines: [] as any[] };
     const titleAr = (p.titleAr ?? base.titleAr ?? "").trim();
     if (!titleAr) throw new PlanError(400, "اختر بروتوكولاً أو اكتب عنوانَ الخطّة");
@@ -452,6 +462,7 @@ export async function createPlanFromSuggestion(suggestionId: number, actor: Acto
     const [sg] = await tx.select().from(physioPlanSuggestions).where(eq(physioPlanSuggestions.id, suggestionId)).for("update");
     if (!sg) throw new PlanError(404, "الاقتراح غير موجود");
     if (sg.planId || sg.acceptedAt) throw new PlanError(409, "فُتحت خطّةٌ من هذا الاقتراح من قبل");
+    await assertNoEmergencyRedFlagTx(tx, Number(sg.patientId)); // §4.iv
     const { base, lines } = await protocolFill(tx, sg.protocolId, sg.branchId);
     const r = sg.result as any;
     const want = new Map<number, number | null>((Array.isArray(r?.devices) ? r.devices : []).map((d: any) => [Number(d.deviceId), d.minutes == null ? null : Number(d.minutes)]));
@@ -578,6 +589,27 @@ export async function parallelBlockOf(ex: any, plan: { id: number; patientId: nu
 async function lockPatientOfPlanTx(tx: any, id: number): Promise<void> {
   const p0 = ((await tx.execute(sql`SELECT patient_id FROM physio_plans WHERE id = ${id}`)) as any).rows?.[0];
   if (p0) await (await import("../physio_agent/store")).lockPatientAgent(tx, Number(p0.patient_id));
+}
+/** الرمزُ نفسُه الذي يردّ به Bionic AI (`agentGateFor`) — فالواجهةُ تقرأ سبباً واحداً للمسارين. */
+export const EMERGENCY_RED_FLAG_CODE = "red_flag_emergency";
+/**
+ * **علامةٌ حمراء طارئة «نعم» في آخر معاينة علاجٍ طبيعيّ حيّة** (§4.iv التكملة — مراجعةُ التحقّق): إحالةٌ لا علاج **في كلّ مسار** لا في Bionic AI وحده —
+ * لا تُفتح خطّةٌ يدوية ولا تُبدأ ولا تُعتمد، ولا تُسجَّل جلسةٌ في خطّةٍ قائمة. `asOfDay` (يومُ الجلسة): المعاينةُ النافذةُ يومَها — أحدثُ ما وُقّع فيه أو قبله،
+ * فجلسةٌ سُجّلت متأخّرةً بيومٍ قبل المعاينة الطارئة لا تُردّ. والطريقُ: معاينةٌ جديدة تُجاب فيها العلامة (أيّ استمارة).
+ */
+export async function assertNoEmergencyRedFlagTx(ex: any, patientId: number, asOfDay: string | null = null): Promise<void> {
+  const r = ((await ex.execute(sql`
+    SELECT me.assessment FROM medical_exams me
+     WHERE me.patient_id = ${patientId} AND me.case_type = 'physiotherapy' AND me.signed_at IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM medical_exam_cancellations c WHERE c.exam_id = me.id)
+       AND (${asOfDay}::text IS NULL OR to_char(me.signed_at AT TIME ZONE 'Asia/Baghdad', 'YYYY-MM-DD') <= ${asOfDay}::text)
+     ORDER BY me.signed_at DESC NULLS LAST, me.id DESC LIMIT 1`)) as any).rows?.[0];
+  if (!r) return;
+  const { emergencyHits } = await import("@shared/physio_exam_v2");
+  const hits = emergencyHits(r.assessment);
+  if (!hits.length) return;
+  throw new PlanError(409, `علامةٌ حمراء طارئة في آخر معاينة — ${hits.map((h) => h.actionAr).join("؛ ")}. إحالةٌ لا علاج: لا تُفتح خطّةٌ ولا تُبدأ ولا تُسجَّل جلسةٌ `
+    + "حتى يعود المريضُ بمعاينةٍ جديدة تُجاب فيها العلامة", EMERGENCY_RED_FLAG_CODE, { flags: hits.map((h) => h.key) });
 }
 /** يرفض «بدء العلاج» و«اعتماد» والتنفيذ بلا سماح — ٤٠٩ `parallel_opus_plan_active` برقم خطّة Bionic AI. */
 export async function assertNotParallelTx(ex: any, plan: Parameters<typeof parallelBlockOf>[1]): Promise<void> {
@@ -738,6 +770,7 @@ export async function activatePlan(id: number, actor: Actor) {
     if (!canSelfActivate(before.status)) throw new PlanError(409, ALREADY_STARTED);
     //  §4.hi — لا تبدأ يدويةٌ بجانب خطّة Bionic AI نافذة بلا سماحٍ مكتوب.
     await assertNotParallelTx(tx, before);
+    await assertNoEmergencyRedFlagTx(tx, before.patientId); // §4.iv
     const now = new Date();
     const [after] = await tx.update(physioPlans).set({
       status: "approved", submittedAt: now, decidedBy: actor.userId, decidedByName: actor.name, decidedAt: now, returnNote: null,
@@ -788,6 +821,7 @@ export async function decidePlan(id: number, decision: "approve" | "return", not
     }
     //  §4.hi — ولا تُعتمد بجانبها: المعتمِدُ يسمح أوّلاً بسببٍ مكتوب («اسمح بخطّةٍ موازية»)، فيبقى السببُ على الخطّة.
     if (decision === "approve") await assertNotParallelTx(tx, before);
+    if (decision === "approve") await assertNoEmergencyRedFlagTx(tx, before.patientId); // §4.iv
     const [after] = await tx.update(physioPlans).set({
       status: decision === "approve" ? "approved" : "returned",
       decidedBy: actor.userId, decidedByName: actor.name, decidedAt: new Date(),

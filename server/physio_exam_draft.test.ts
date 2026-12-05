@@ -18,6 +18,7 @@ import { db, pool } from "./db";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
+import { emptyExamV3 } from "@shared/physio_exam_v2";
 import { examV2Missing } from "@shared/physio_exam_v2";
 import { examUnknownSet } from "@shared/physio_exam_v2";
 import { applyProductionChecks } from "./test_fixtures/production_checks";
@@ -321,7 +322,8 @@ async function main() {
     const pD = await patient("وكيل المسوّدة");
     const dD = await openDraft(pD, form({ diagnosis: "" }));
     const noDx = await call("POST", `/api/physio/exam-drafts/${dD.id}/opus`, S.spec, { baseVersion: 1 });
-    await put(dD.id, 1, form({ assessment: completeExamV2({ redFlags: { cauda_equina: "yes" } }) }));
+    //  §4.iv — العلامةُ «نعم» غيرُ الطارئة (العدوى): «وقّعها وأرسلها للاعتماد». والطارئةُ لها رمزُها ونصُّ الإحالة (D.1ط).
+    await put(dD.id, 1, form({ assessment: completeExamV2({ redFlags: { infection: "yes" } }) }));
     const rf = await call("POST", `/api/physio/exam-drafts/${dD.id}/opus`, S.spec, { baseVersion: 2 });
     //  **برقمٍ هنديّ** (§4.hg): الواجهةُ تقرأ المسوّدةَ بأرقامٍ لاتينية وتوقّع بها — فالتوقيعُ في هـ بالنصّ نفسِه بأرقامٍ لاتينية.
     const DX_A = "ألم أسفل الظهر المزمن منذ ٣ أشهر — نصّ اللقطة";
@@ -335,6 +337,21 @@ async function main() {
       [noDx.json?.code, rf.json?.code, /وقّعها وأرسلها للاعتماد/.test(rf.json?.error ?? ""), stale.json?.code, ask.status, jD?.trigger, jD?.exam_id, Number(jD?.draft_id),
         jD?.subject_snapshot?.diagnosis, jD?.exam_fingerprint === contentFingerprint(jD?.subject_snapshot), ask.json?.job?.examId, ask.json?.job?.draftId],
       ["draft_needs_diagnosis", "gate_closed", true, "draft_version_changed", 202, "draft", null, dD.id, DX_A, true, null, dD.id]);
+    {
+      //  §4.iv (حالةُ الاختبار الرابعة — طلبُ المالك ٢٠٢٦-١٢-٠٥): **علامةٌ طارئة «نعم» والورقةُ فارغة** ⟵ ٤٠٩ `red_flag_emergency` بنصّ الإحالة، لا «أكمل ٢٤ جواباً»؛
+      //  والعلامةُ الطارئة «لم تُفحص» ⟵ ٤٠٩ `gate_closed` بالفحص المطلوب ومفتاحِها لتُعلَّم.
+      const pEm = await patient("طارئة في المسوّدة");
+      const sparse = { ...emptyExamV3(), core: { ...emptyExamV3().core, sex: "male", ageYears: 46 }, redFlags: { cauda_equina: "yes" as const } };
+      const dEm = await openDraft(pEm, form({ assessment: sparse }));
+      const em = await call("POST", `/api/physio/exam-drafts/${dEm.id}/opus`, S.spec, { baseVersion: 1 });
+      const pUk = await patient("لم تُفحص في المسوّدة");
+      const dUk = await openDraft(pUk, form({ assessment: minimalExamV3({ redFlags: { dvt_pe: "unknown" } }) }));
+      const uk = await call("POST", `/api/physio/exam-drafts/${dUk.id}/opus`, S.spec, { baseVersion: 1 });
+      same("D.1ط **الطارئةُ قبل الإلزام**: ٤٠٩ بنصّ الإحالة بلا مفاتيحِ ناقص، ولا وظيفة — و«لم تُفحص» تسمّي الفحصَ وتعلّم العلامة",
+        [em.status, em.json?.code, /إحالةٌ طارئة/.test(em.json?.error ?? ""), em.json?.missing ?? null, (await jobsOf(pEm)).length,
+          uk.status, uk.json?.code, /اشتباهُ خثرة/.test(uk.json?.error ?? ""), uk.json?.missing, (await jobsOf(pUk)).length],
+        [409, "red_flag_emergency", true, null, 0, 409, "gate_closed", true, ["redFlags.dvt_pe"], 0]);
+    }
     {
       //  طلبُ المالك ٢٠٢٦-١٢-٠٤ — **`draft_incomplete` يحمل مفاتيحَ الناقص** بقاعدة البوّابة (`examV2Missing`) وأسماءَها: الاستمارةُ تعلّمها بالأحمر وتنزل إليها.
       const pI = await patient("ناقصٌ قبل الوكيل");

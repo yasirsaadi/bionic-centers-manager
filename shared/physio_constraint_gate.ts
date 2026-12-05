@@ -790,24 +790,36 @@ export function timingExemptPhases(s: ConstraintSnapshotView, constraints: reado
 }
 
 /**
- * §4.iq (مراجعةٌ مستقلّة، البند ٠) — **التنفيذُ يومَ الجلسة**: ما يُعلَّم «نُفّذ» في جلسةٍ بتاريخها لا يخالف قيداً افتراضيّاً بعد العملية نافذاً
- * في ذلك اليوم — ولو أعفى تقديرُ الزمن مرحلتَه عند الاعتماد (مرحلةٌ اختارها المعالج، أو جلستان في يوم). المخالفةُ وحدها تمنع (لا «لم يُتحقَّق»).
- * و«تعليماتُ الجرّاح تسمح» ترفع القيدَ من أصله (`protocolDefaultConstraintsForCode`) فلا يصل هنا.
+ * §4.iq (مراجعةٌ مستقلّة، البند ٠) — **التنفيذُ يومَ الجلسة**: ما يُعلَّم «نُفّذ» في جلسةٍ بتاريخها لا يخالف قيداً صريحاً نافذاً في ذلك اليوم —
+ * ولو أعفى تقديرُ الزمن مرحلتَه عند الاعتماد (مرحلةٌ اختارها المعالج، أو جلستان في يوم). المخالفةُ وحدها تمنع (لا «لم يُتحقَّق»).
+ * و«تعليماتُ الجرّاح تسمح» ترفع القيدَ الافتراضيّ من أصله (`protocolDefaultConstraintsForCode`) فلا يصل هنا.
+ * §4.iv (إعادةُ اختبار وكيل كروم) — **وقيودُ المعاينة الصريحة أيضاً** (`exam_field` · `exam_text`): كانت تُصفّى فلا يحكم التنفيذَ إلّا الافتراضيّ،
+ * فتمرينُ ركوعٍ يُسجَّل «نُفّذ» تحت «لا ركوع» في المعاينة — في الخطّة اليدوية (لا بوّابةَ قيودٍ عند اعتمادها)، أو بعد معاينةٍ وُقّعت بعد الاعتماد،
+ * أو بمرحلةٍ يختارها المعالج، أو بعد انتهاء القيد الافتراضيّ. فقيدُ المعاينة بلا نهاية يحكم كلَّ يوم، والافتراضيُّ حتى نهايته.
  */
 export const POSTOP_RESTRICTION_IN_FORCE = "postop_restriction_in_force";
 export function postOpSessionBlock(s: ConstraintSnapshotView, constraints: readonly ExamConstraint[], cards: ReadonlyMap<number, ConstraintCardTexts>,
   sessionDate: string): { findings: ConstraintFinding[]; textAr: string } | null {
-  const inForce = constraintsAt(constraints.filter((c) => c.source === "protocol_default"), sessionDate);
+  const inForce = constraintsAt(constraints, sessionDate);
   if (!inForce.length) return null;
   const flat: ConstraintSnapshotView = { ...s, phases: s.phases.map((ph) => ({ ...ph, sessionFrom: null })), constraintReviews: [] };
   const findings = constraintVerdict(flat, inForce, cards, { asOf: sessionDate }).findings.filter((f) => f.kind === "violation");
   if (!findings.length) return null;
   const lines = findings.map((f) => {
     const cs = uniqueByIdentity(inForce.filter((c) => f.constraints.includes(c.key)));
-    const what = cs.map((c) => `«${c.labelAr}»${c.untilDate ? ` — نافذٌ حتى ${c.untilDate} (يُرفع فيه)` : " — بلا نهاية حتى تُسجَّل تعليماتُ الجرّاح"}`).join("؛ ");
-    return `«${f.itemLabelAr}» يخالف قيدَ ما بعد العملية ${what}`;
+    const defaults = cs.filter((c) => c.source === "protocol_default");
+    const exam = cs.filter((c) => c.source !== "protocol_default");
+    const parts: string[] = [];
+    if (defaults.length) parts.push(`قيدَ ما بعد العملية ${defaults.map((c) => `«${c.labelAr}»${c.untilDate ? ` — نافذٌ حتى ${c.untilDate} (يُرفع فيه)` : " — بلا نهاية حتى تُسجَّل تعليماتُ الجرّاح"}`).join("؛ ")}`);
+    if (exam.length) parts.push(`قيدَ المعاينة ${exam.map((c) => `«${c.labelAr}»${c.evidenceAr ? ` (${c.evidenceAr})` : ""}`).join("؛ ")}`);
+    return `«${f.itemLabelAr}» يخالف ${parts.join(" و")}`;
   });
-  return { findings, textAr: `لا تُسجَّل الجلسةُ بتاريخ ${sessionDate}: ${lines.join(" · ")}. علّمه «لم يُنفَّذ» بسببه، أو اختر مرحلةً لا تخالفه، أو سجّل تعليماتِ الجرّاح التي تسمح به في المعاينة` };
+  const hasDefault = findings.some((f) => inForce.some((c) => c.source === "protocol_default" && f.constraints.includes(c.key)));
+  const hasExam = findings.some((f) => inForce.some((c) => c.source !== "protocol_default" && f.constraints.includes(c.key)));
+  const remedies = ["علّمه «لم يُنفَّذ» بسببه", "أو اختر مرحلةً لا تخالفه"];
+  if (hasDefault) remedies.push("أو سجّل تعليماتِ الجرّاح التي تسمح به في المعاينة");
+  if (hasExam) remedies.push("أو عدّل القيدَ في معاينةٍ جديدة إن تغيّرت حالُ المريض");
+  return { findings, textAr: `لا تُسجَّل الجلسةُ بتاريخ ${sessionDate}: ${lines.join(" · ")}. ${remedies.join("، ")}` };
 }
 
 // ══ سطورُ القيود لسياق Bionic AI (`server/physio_agent/context.ts` — `explicitMovementRestrictions`) ══
