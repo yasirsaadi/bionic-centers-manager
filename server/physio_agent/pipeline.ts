@@ -20,6 +20,7 @@ import { fastPathEligibility, type FastPathVerdict } from "@shared/physio_fast_p
 import { shortlistForExam } from "./shortlist";
 import type { ShortlistEntry } from "@shared/protocol_search";
 import { baghdadTodayYmd } from "@shared/visit_date";
+import { HIGH_INTENSITY_PROTOCOLS } from "@shared/physio_exam_v2";
 import { runConversation, type RunCtx, type TerminalResult, type TraceEntry, type Usage } from "./conversation";
 import { AgentFatal, AgentStop, agentModelIsSimulated, runEnvNow, type AgentRole } from "./model";
 import { NO_QUESTIONS_ERROR, OOL_NEEDS_PASS_ERROR, oolPassNote, QUESTIONS_DISABLED_ERROR } from "./prompts";
@@ -294,7 +295,10 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
       fetched: runCtx.fetched, searched: runCtx.searched, final, at: `round_${round}`, qa: job.qa,
       //  §4.he — وظيفةُ المسوّدة: البوّابةُ على لقطتها، والسياقُ منها.
       agentGate: job.draftId ? await (await import("../physio_exam_drafts/store")).draftJobGate(db, job) : await examAgentGate(job.examId),
-      subject: job.draftId ? ctxA.exam : null });
+      subject: job.draftId ? ctxA.exam : null,
+      //  §4.iz — مسوّدةٌ بلا مجموعة تصحّ مع «غير ذلك» أو مجموعةٍ أخرى **إن طابقها التشخيص**: في القائمة القصيرة لهذه الوظيفة، أو بروتوكولُ الخطّة في «أعِده».
+      acceptedProtocolCodes: rev ? [ctxA.library.find((l) => l.id === Number(rev.plan?.protocol_id))?.code].filter((c): c is string => Boolean(c))
+        : pfCandidates.map((m) => m.code) });
     //  «أعِده إلى Opus»: الممنوعُ اتّحادُ كلّ ما منعه المعتمِدون (D10).
     //  مفاتيحُ قيود المعاينة لما يُعدّ جهازاً مسموحاً في «الأجهزةُ إلزامية» — جهازٌ يخالفها ليس بديلاً يُطلب.
     //  سليم Q7 — ومعها القيودُ الافتراضية بعد العملية برمز البروتوكول المكتوب.
@@ -495,7 +499,8 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         //  (لا أسئلةَ فيه) ⟵ تنتهي الوظيفةُ `exam_confirmation_needed` بالخانات — لا «بوّاباتٌ مانعة» مبهمة.
         //  D2 — وخطّةُ «خارج المكتبة» بلا مدخلات الشدّة: لا بروتوكولَ يُبدَّل إليه ولا خانةَ يكتبها الكاتب ⟵ للفاحص في الحال، لا «راجِع».
         const examinerFix = g.blocking.filter((b) => b.code === "exam_text_safety_conflict" || (rev && EXAM_CONFIRM_CODES.has(b.code) && b.code !== "library_protocol_outside_group")
-          || (b.code === "exam_caution_safety_missing" && plan.mode === "out_of_library"));
+          //  §4.iz — **وبروتوكولُ الشدّة العالية من المكتبة كذلك** (المراجعة): الكاتبُ لا يملك الخانة، و«راجِع» تدفعه إلى بروتوكولٍ لا يناسب التشخيص.
+          || b.code === "exam_caution_safety_missing");
         if (examinerFix.length || (final && g.blocking.length && g.blocking.every((b) => EXAM_CONFIRM_CODES.has(b.code)))) {
           const list = examinerFix.length ? examinerFix : g.blocking;
           return { kind: "done", outcome: { kind: "failed", code: "exam_confirmation_needed", detail: examConfirmDetail(list), result: resultOf() } };
@@ -582,6 +587,12 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         const r = await writerHandler("submit_plan", cp.pendingInput);
         if (r.kind === "done") writerOut = r.outcome;
         else resumeNote = resumeRewriteNote(redactDeep(cp.pendingInput, ctxA.ids), redactAuthoredText(r.content, ctxA.ids));
+      }
+      //  §4.iz — **قبل أوّل نداءٍ للكاتب في «البروتوكول أوّلاً»**: إن كانت القائمةُ القصيرة كلُّها بروتوكولاتِ شدّةٍ عالية (الجلطةُ المزمنة، باركنسون…)
+      //  فمدخلاتُ الشدّة لازمةٌ لكلّ خطّةٍ تلائم التشخيص — فتُطلب من الفاحص الآن بلا نداءٍ واحد للنموذج.
+      if (writerOut === null && writerMode === "matched" && !cp.pendingInput && shortlist.length && shortlist.every((m) => HIGH_INTENSITY_PROTOCOLS.includes(m.code))) {
+        const missing = await intensityPrecheck({ protocolCode: shortlist[0].code, outOfLibrary: false });
+        if (missing) return examinerOutcome([missing]);
       }
       while (writerOut === null) {
         const base = writerMode === "out_of_library" && oolReason !== null ? `${ctxText}\n\n${oolPassNote(oolReason)}` : ctxText;

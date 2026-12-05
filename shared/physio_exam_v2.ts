@@ -1244,9 +1244,13 @@ export const isGroupTiedProtocol = (code: string | null | undefined): boolean =>
  * **وتقريرُ وكيل كروم (D3)**: البروتوكولُ الذي لا تربطه المعاينةُ بمجموعة — مسوّدةُ Bionic AI المحفوظة من خطّةٍ «خارج المكتبة» — لا تسقط باستعماله
  * موانعُ مجموعةٍ أخرى (الموانعُ من المعاينة نفسِها كما كانت)، فتصحّ على أيّ مجموعةٍ ومع «غير ذلك»: **التشخيصُ الحَكَم** (§4.ix).
  * للإصدار الثالث وحده (الثانيةُ بلا «غير ذلك» ولا تأكيد).
+ * **§4.iz (المراجعة)** — والإعفاءُ لما طابقه التشخيص وحده (`accepted`): مسوّدةٌ في القائمة القصيرة لهذه الوظيفة، أو بروتوكولُ الخطّة نفسِها في تعديلها؛
+ * وبروتوكولٌ بلا مجموعة لم يُطابَق (مسوّدةُ حالةٍ أخرى اختارها الكاتبُ من الفهرس، أو ما أنشأه المشرف) يُمنع كما كان قبل D3.
  */
-export function libraryProtocolGroupIssue(a: unknown, code: string | null | undefined): "library_protocol_group_other" | "library_protocol_outside_group" | null {
-  if (!isExamV2(a) || examRuleset(a) !== "v3" || !isGroupTiedProtocol(code)) return null;
+export function libraryProtocolGroupIssue(a: unknown, code: string | null | undefined, accepted: (code: string) => boolean = () => false):
+  "library_protocol_group_other" | "library_protocol_outside_group" | null {
+  if (!isExamV2(a) || examRuleset(a) !== "v3" || typeof code !== "string") return null;
+  if (!isGroupTiedProtocol(code) && accepted(code)) return null;
   const g = a.core?.group;
   if (g === V3_OTHER_GROUP) return "library_protocol_group_other";
   const allowed = protocolsOfExam(a);

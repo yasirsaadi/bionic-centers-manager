@@ -399,10 +399,18 @@ async function main() {
   { const other = { ...v3Ready, core: { ...v3Ready.core, group: "other" }, module: {} };
     const opus = { protocol: proto({ code: "opus-901", origin: "opus", status: "draft" }) };
     const codes = (r: ReturnType<typeof gate>) => r.blocking.map((b) => b.code).filter((c) => /^(exam_|library_)/.test(c));
-    same("س.ب٦ب D3 **مسوّدةُ Bionic AI على معاينةٍ بمجموعة «غير ذلك» ⟵ لا مانعَ للمجموعة**، وعلى مجموعةٍ مؤكَّدةٍ أخرى كذلك؛ **وبروتوكولُ مجموعةٍ يبقى مانعاً** (س.ب٢ · س.ب٦)",
-      [codes(gate(lib(), { ...opus, examConfirm: { exam: other } })), codes(gate(lib(), { ...opus, examConfirm: { exam: v3Ready } })),
-        codes(gate(lib(), { ...lbp, examConfirm: { exam: other } }))],
-      [[], [], ["library_protocol_group_other"]]); }
+    const okd = ["opus-901"];
+    same("س.ب٦ب D3 **مسوّدةُ Bionic AI طابقها التشخيص على معاينةٍ بمجموعة «غير ذلك» ⟵ لا مانعَ للمجموعة**، وعلى مجموعةٍ مؤكَّدةٍ أخرى كذلك؛ **وبروتوكولُ مجموعةٍ يبقى مانعاً** (س.ب٢ · س.ب٦)",
+      [codes(gate(lib(), { ...opus, examConfirm: { exam: other, acceptedProtocolCodes: okd } })), codes(gate(lib(), { ...opus, examConfirm: { exam: v3Ready, acceptedProtocolCodes: okd } })),
+        codes(gate(lib(), { ...lbp, examConfirm: { exam: other, acceptedProtocolCodes: ["lbp-chronic"] } }))],
+      [[], [], ["library_protocol_group_other"]]);
+    //  §4.iz (المراجعة) — **والإعفاءُ لما طابقه التشخيص وحده**: مسوّدةُ حالةٍ أخرى اختارها الكاتبُ من الفهرس (ليست في القائمة القصيرة)، أو بروتوكولٌ
+    //  أنشأه المشرفُ بلا مجموعة ⟵ يُمنع على «غير ذلك» وعلى مجموعةٍ مؤكَّدة كما كان قبل D3؛ وعلى مجموعةٍ لم تُؤكَّد لا مانعَ (كما كان).
+    const sup = { protocol: proto({ code: "custom-supervisor-1", origin: "library", status: "approved" }) };
+    same("س.ب٦ج **مسوّدةٌ أو بروتوكولٌ بلا مجموعة لم يطابقه التشخيص ⟵ مانعٌ للمجموعة كما كان** («غير ذلك» والمؤكَّدة)",
+      [codes(gate(lib(), { ...opus, examConfirm: { exam: other } })), codes(gate(lib(), { ...opus, examConfirm: { exam: v3Ready, acceptedProtocolCodes: ["opus-777"] } })),
+        codes(gate(lib(), { ...sup, examConfirm: { exam: other } })), codes(gate(lib(), { ...sup, examConfirm: { exam: v3Ready } }))],
+      [["library_protocol_group_other"], ["library_protocol_outside_group"], ["library_protocol_group_other"], ["library_protocol_outside_group"]]); }
   const dxText = (t: string, ack?: string[]) => gate(lib(), { ...lbp, examConfirm: { exam: { ...v3Ready, ...(ack ? { textSafetyAck: ack } : {}) }, texts: [t] } })
     .blocking.filter((b) => b.code === "exam_text_safety_conflict").map((b) => b.target);
   same("س.ب٧ **النصُّ يخالف ورقةَ السلامة ⟵ مانع** (والإملاءُ العراقيّ «سيوله»، وجوابٌ نصّيّ)، **والنفيُ القريب لا**، **وتأكيدُ الفاحص يرفعه**",
@@ -2140,8 +2148,39 @@ async function main() {
       same("D2.4 **الاستئنافُ بخطّة «خارج المكتبة» ومدخلاتُها ناقصة ⟵ تقف بلا أيّ نداءٍ للنموذج** (لا «راجِع» للكاتب على خانةٍ لا يملكها)",
         [jD2c.status, jD2c.error_code, jD2c.error_detail, calls.length], ["failed", "exam_confirmation_needed", "core.betaBlocker,core.atrialFibrillation,core.weightKg", 0]);
       await park0();
+      //  §4.iz (المراجعة) — **بروتوكولُ الشدّة العالية من المكتبة كذلك**: خطّةٌ على «الجلطة المزمنة» ومدخلاتُ الشدّة ناقصة ⟵ للفاحص بعد جولة الكاتب الأولى،
+      //  لا «راجِع» حتى آخر الجولات (الكاتبُ لا يملك الخانة، و«راجِع» تدفعه إلى بروتوكولٍ لا يناسب التشخيص).
+      const strokeId = Number((await q(`SELECT id FROM physio_protocols WHERE code = 'stroke-chronic-adult'`))[0]?.id);
+      const pD2d = await patient("شدة عالية مكتبة");
+      await sign(pD2d, { diagnosis: "ألمٌ مزمن غيرُ مألوف في الساق منذ سنة", assessment: minimalExamV3() });
+      await waitJobs(pD2d, 1);
+      resetModel();
+      queues.writer.push(msg([tu("submit_plan", libFor({ protocol_id: strokeId }))]), msg([tu("submit_plan", libFor({ protocol_id: strokeId }))]),
+        msg([tu("submit_plan", libFor({ protocol_id: strokeId }))]), msg([tu("submit_plan", libFor({ protocol_id: strokeId }))]));
+      queues.reviewer.push(pass(), pass(), pass());
+      queues.auditor.push(auditMsg("pass"), auditMsg("pass"));
+      await runAgentOnce({ skipReconcile: true });
+      const jD2d = (await jobsOf(pD2d))[0];
+      same("D2.6 **خطّةُ مكتبةٍ على بروتوكول شدّةٍ عالية ومدخلاتُها ناقصة ⟵ للفاحص بعد جولة الكاتب الأولى** بأسماء الخانات (لا «راجِع» على خانةٍ لا يملكها)",
+        [jD2d.status, jD2d.error_code, jD2d.error_detail, writerCalls().length, calls.length, Number.isFinite(strokeId)],
+        ["failed", "exam_confirmation_needed", "core.betaBlocker,core.atrialFibrillation,core.weightKg", 1, 1, true]);
+      await park0();
+      //  §4.iz (المراجعة) — **والقائمةُ القصيرة كلُّها شدّةٌ عالية** (تشخيصُ جلطةٍ مزمنة يطابق بروتوكولَي الجلطة وحدهما) ⟵ قبل أيّ نداءٍ للنموذج.
+      const pD2e = await patient("جلطة بلا بيتا");
+      await sign(pD2e, { diagnosis: "جلطة دماغية مزمنة منذ سنتين مع ضعف الجانب الأيمن", assessment: minimalExamV3({ core: { group: "neuro_adult" }, module: { condition: "stroke" } }) });
+      await waitJobs(pD2e, 1);
+      resetModel();
+      queues.writer.push(msg([tu("submit_plan", libFor({ protocol_id: strokeId }))]));
+      setProtocolFirstForTests(true);
+      try { await runAgentOnce({ skipReconcile: true }); } finally { setProtocolFirstForTests(false); }
+      const jD2e = (await jobsOf(pD2e))[0];
+      const candD2e: string[] = (jD2e.result?.protocolFirst?.candidates ?? []).map((c: any) => c.code);
+      same("D2.7 **القائمةُ القصيرة كلُّها بروتوكولاتُ شدّةٍ عالية ومدخلاتُها ناقصة ⟵ تقف بلا أيّ نداءٍ للنموذج** `exam_confirmation_needed` بالخانات",
+        [jD2e.status, jD2e.error_code, jD2e.error_detail, calls.length, candD2e.length > 0 && candD2e.every((c) => c.startsWith("stroke-"))],
+        ["failed", "exam_confirmation_needed", "core.betaBlocker,core.atrialFibrillation,core.weightKg", 0, true]);
+      await park0();
       //  انتهى السيناريو — المرضى إلى السلّة فلا يصيرون مرشّحين للمصالِح في ما بعده (N.6 بحدٍّ واحد).
-      for (const pid of [pD2, pD2b, pD2c]) {
+      for (const pid of [pD2, pD2b, pD2c, pD2d, pD2e]) {
         await softDeletePatient({ patientId: pid, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
       }
     }
@@ -2721,6 +2760,11 @@ async function main() {
           [jfo.status, jfo.error_code ?? null, cO?.library?.shortlist?.[0]?.id, jfo.result?.protocolFirst?.path, writerCalls().length,
             (jfo.result?.gateLog ?? []).some((e: any) => /^library_protocol_/.test(e.code)), (jfo.result?.final?.gated?.alerts ?? [])[0]],
           ["succeeded", null, draftId, "matched", 1, false, alert]);
+        //  §4.iz — **والاعتمادُ يقبل بروتوكولَ الخطّة نفسِها** (بوّابةُ التعديل والاعتماد `applyEditGates` بـ`acceptedProtocolCodes`): لا يُردّ بمجموعة «غير ذلك».
+        const planO = await planOfJob(Number(jfo.id));
+        const apO = await call("POST", `/api/physio/plans/${planO.id}/approve`, S.admin, await approveBody(planO.id, [], S.admin));
+        same("PF.10هـ §4.iz **اعتمادُ الخطّة على المسوّدة مع «غير ذلك» ⟵ ينجح** (لا `library_protocol_*` في بوّابة الاعتماد)",
+          [apO.status, /library_protocol/.test(JSON.stringify(apO.json ?? {}))], [200, false]);
       }
 
       // (f) المؤرشفُ مانعٌ كما كان ولو طابق.

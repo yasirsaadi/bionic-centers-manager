@@ -89,7 +89,9 @@ export interface GateContext {
 }
 
 /** §4.hd — **معاينةُ الإصدار الثالث للبوّابات**: المخزَّنةُ، ونصوصُها الحرّة وأجوبةُ أسئلة Bionic AI النصّية (لتنبيهات النصّ ضدّ ورقة السلامة). */
-export interface ExamConfirmInput { exam: unknown; texts?: readonly (string | null | undefined)[] }
+export interface ExamConfirmInput { exam: unknown; texts?: readonly (string | null | undefined)[];
+  /** §4.iz — بروتوكولاتٌ بلا مجموعة طابقها التشخيص (القائمةُ القصيرة للوظيفة، أو بروتوكولُ الخطّة في تعديلها): تصحّ على أيّ مجموعةٍ ومع «غير ذلك». */
+  acceptedProtocolCodes?: readonly string[] }
 /** رموزُ ما يلزم الفاحصَ أن يكمله في المعاينة — بها يُعرف أنّ الوظيفةَ تنتهي `exam_confirmation_needed` لا «بوّاباتٌ مانعة». */
 export const EXAM_CONFIRM_CODES: ReadonlySet<string> = new Set([
   "exam_group_unconfirmed", "exam_gate_inputs_missing", "exam_caution_inputs_missing", "library_protocol_group_other", "library_protocol_outside_group",
@@ -161,7 +163,8 @@ export function examConfirmIssues(c: ExamConfirmInput, plan: { deviceCodes: read
     alertAr: `${names(hr)}: غير معروف — الشدّة بمقياس الجهد لا بالنبض` });
   //  §4.hd (المراجعة) — بروتوكولُ مكتبةٍ من غير مجموعة المعاينة وحالتِها (أو على «غير ذلك») يُسقط موانعَ الحالة (الروبوتُ للجلطة وحدها…) — مانعٌ لا ملاحظة.
   //  D3 — **لبروتوكول المجموعة وحده** (`libraryProtocolGroupIssue`): مسوّدةُ Bionic AI لا مجموعةَ لها فتصحّ على أيّ مجموعةٍ ومع «غير ذلك».
-  const groupIssue = plan.library ? libraryProtocolGroupIssue(a, plan.protocolCode) : null;
+  //  §4.iz — والإعفاءُ لما طابقه التشخيص وحده (`acceptedProtocolCodes`).
+  const groupIssue = plan.library ? libraryProtocolGroupIssue(a, plan.protocolCode, (code) => (c.acceptedProtocolCodes ?? []).includes(code)) : null;
   if (groupIssue === "library_protocol_group_other") out.push({ code: groupIssue, target: "core.group", reasonAr: GATE_REASONS.library_protocol_group_other, keys: ["core.group"] });
   if (groupIssue === "library_protocol_outside_group") {
     out.push({ code: groupIssue, target: `protocol:${plan.protocolCode}`,

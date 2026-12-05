@@ -83,6 +83,7 @@ export async function shortlistForExam(ex: any, exam: Pick<ExamRow, "diagnosis" 
   //  تقريرُ وكيل كروم (D3) — **ما تردّه البوّابةُ لمجموعة المعاينة لا يُقدَّم**: بروتوكولُ مجموعةٍ على معاينة «غير ذلك» أو من غير مجموعتها المؤكَّدة
   //  (`libraryProtocolGroupIssue` — القاعدةُ نفسُها في `examConfirmIssues`) كان يدخل القائمةَ فيكتب الكاتبُ عليه ثمّ يُردّ بعد دقائق. يُقرَّر هنا قبل أيّ
   //  نداءٍ للنموذج؛ ومسوّدةُ Bionic AI لا مجموعةَ لها فتبقى — والتشخيصُ الحَكَم.
-  docs = docs.filter((d) => !libraryProtocolGroupIssue(a, d.code));
+  //  §4.iz — والقائمةُ نفسُها هي ما طابقه التشخيص: ما لا مجموعةَ له مقبولٌ هنا، والبوّابةُ تقبله لأنّه فيها (`acceptedProtocolCodes`).
+  docs = docs.filter((d) => !libraryProtocolGroupIssue(a, d.code, () => true));
   return shortlistProtocols(docs, primary, { contextTexts: context, hintCodes, ageYears });
 }

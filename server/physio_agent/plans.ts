@@ -73,7 +73,9 @@ export async function createPlanFromAgentTx(job: JobRecord, me: string, submitte
     const ctx = await buildGateContext(tx, { patientId: job.patientId, examId: job.examId, branchId: job.branchId,
       protocolId: submitted.mode === "library" ? submitted.protocolId : null,
       exerciseIds: [...submitted.phases.flatMap((p) => p.exercises.map((x) => x.exerciseId ?? 0)), ...submitted.exerciseChanges.map((c) => c.toExerciseId ?? 0)],
-      fetched: web.fetched, searched: web.searched, final: true, at: "saving", agentGate: gate, qa: job.qa });
+      fetched: web.fetched, searched: web.searched, final: true, at: "saving", agentGate: gate, qa: job.qa,
+      //  §4.iz — ما طابقه التشخيصُ في هذه الوظيفة (القائمةُ القصيرة كما حُفظت في نتيجتها) — البوّابةُ نفسُها التي مرّت في الكتابة.
+      acceptedProtocolCodes: ((result.protocolFirst?.candidates ?? []) as { code?: unknown }[]).map((c) => c?.code).filter((c): c is string => typeof c === "string") });
     const g = applyPlanGates(submitted, ctx);
     const gateLog: GateLogEntry[] = [...(result.gateLog ?? []), ...g.log];
     if (g.blocking.length) {
@@ -166,7 +168,10 @@ export async function replaceAwaitingPlanFromAgentTx(job: JobRecord, me: string,
     const ctx = await buildGateContext(tx, { patientId: job.patientId, examId: job.examId, branchId: job.branchId,
       protocolId: submitted.mode === "library" ? submitted.protocolId : null,
       exerciseIds: [...submitted.phases.flatMap((p) => p.exercises.map((x) => x.exerciseId ?? 0)), ...submitted.exerciseChanges.map((c) => c.toExerciseId ?? 0)],
-      fetched: web.fetched, searched: web.searched, final: true, at: "saving", agentGate: gate, qa: job.qa });
+      fetched: web.fetched, searched: web.searched, final: true, at: "saving", agentGate: gate, qa: job.qa,
+      //  §4.iz — «أعِده»: بروتوكولُ الخطّة نفسِها (كتبه الكاتبُ على ما طابقه التشخيص).
+      acceptedProtocolCodes: plan?.protocol_id != null
+        ? rows(await tx.execute(sql`SELECT code FROM physio_protocols WHERE id = ${Number(plan.protocol_id)}`)).map((r) => String(r.code)) : [] });
     //  الممنوعُ: المعاينةُ ∪ ما منعه المعتمِدون في كلّ اعتمادٍ حيّ للمريض (D10).
     const { forbiddenForPatientTx } = await import("./versions");
     const fp = await forbiddenForPatientTx(tx, job.patientId, exam, null);
