@@ -265,17 +265,29 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
       const ex = sheet === "file" && examId ? ((await db.execute(sql`SELECT id, doctor_name, chief_complaint, diagnosis, signed_at FROM medical_exams
           WHERE id = ${examId} AND patient_id = ${l.row.patientId}`)) as any).rows?.[0] : null;
       //  سليم Q7 (§4.iq) — **قيودُ ما بعد العملية بنهايتها** على كلّ ورقة (الأجهزةُ والتمارينُ ونسخةُ الملفّ): من معاينة النسخة ورمز بروتوكولها، يومَ الطباعة.
+      const sessionsSoFar = Number(((await db.execute(sql`SELECT count(*)::int AS n FROM physio_plan_sessions WHERE plan_id = ${l.row.id} AND cancelled_at IS NULL`)) as any).rows?.[0]?.n ?? 0);
       const postOp = await (async () => {
-        if (!examId) return { constraints: [] as string[], cautions: [] as string[] };
-        const er = ((await db.execute(sql`SELECT assessment, cancelled FROM medical_exams WHERE id = ${examId} AND patient_id = ${l.row.patientId}`)) as any).rows?.[0];
-        if (!er || er.cancelled) return { constraints: [] as string[], cautions: [] as string[] };
+        if (!examId) return { constraints: [] as string[], cautions: [] as string[], phaseNotBefore: [] as { position: number; notBefore: string; labelsAr: string[] }[] };
+        //  (مراجعةٌ مستقلّة) لا عمودَ `cancelled` في `medical_exams` — الإلغاءُ صفٌّ في `medical_exam_cancellations` (كان يردّ ٥٠٠ للورقة كلِّها).
+        const er = ((await db.execute(sql`SELECT me.assessment, EXISTS (SELECT 1 FROM medical_exam_cancellations c WHERE c.exam_id = me.id) AS cancelled
+            FROM medical_exams me WHERE me.id = ${examId} AND me.patient_id = ${l.row.patientId}`)) as any).rows?.[0];
+        if (!er || er.cancelled) return { constraints: [] as string[], cautions: [] as string[], phaseNotBefore: [] as { position: number; notBefore: string; labelsAr: string[] }[] };
         const pid = (v.snapshot as any)?.protocolId ?? null;
         const code = pid ? ((await db.execute(sql`SELECT code FROM physio_protocols WHERE id = ${pid}`)) as any).rows?.[0]?.code ?? null : null;
         const { protocolDefaultConstraintsForCode } = await import("@shared/physio_postop_defaults");
         const { readStoredAssessment } = await import("@shared/physio_initial_assessment");
         const { baghdadTodayYmd } = await import("@shared/visit_date");
         const pd = protocolDefaultConstraintsForCode(code, readStoredAssessment(er.assessment), { asOf: baghdadTodayYmd() });
-        return { constraints: Array.from(new Set(pd.constraints.map((c) => c.labelAr))), cautions: pd.cautions.map((c) => c.ar) };
+        //  §4.iq (البند ٠ من المراجعة) — مرحلةٌ أعفاها تقديرُ الزمن وحده من قيدٍ ذي نهاية تُعلَّم بأبكر يومٍ يُسمح فيه بها (من اليوم بعد ما نُفّذ).
+        const { timingExemptPhases } = await import("@shared/physio_constraint_gate");
+        const { constraintCards, examConstraintsOfRow } = await import("../physio_agent/constraints");
+        const { loadExam } = await import("../physio_agent/context");
+        const snap = v.snapshot as any;
+        const exam = await loadExam(db, Number(examId));
+        const ids = (snap?.phases ?? []).flatMap((p: any) => (p.exercises ?? []).map((x: any) => Number(x.exerciseId)));
+        const phaseNotBefore = exam && Array.isArray(snap?.phases)
+          ? timingExemptPhases(snap, examConstraintsOfRow(exam, [], { protocolCode: code }), await constraintCards(db, ids), { sessionsDone: sessionsSoFar }) : [];
+        return { constraints: Array.from(new Set(pd.constraints.map((c) => c.labelAr))), cautions: pd.cautions.map((c) => c.ar), phaseNotBefore };
       })();
       res.json({
         postOp,
@@ -284,7 +296,7 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
         sheet, part, version: v.version, versionId: v.id, snapshotHash: v.snapshotHash, how: v.how, reason: v.reason, versionAt: v.createdAt, versionBy: v.createdByName,
         snapshot: withCardDoses(withSheetImages(v.snapshot), sheet === "file" ? new Map() : await cardDoses(v.snapshot)),
         //  مراجعةُ Codex على #817 — عددُ الجلسات المنفَّذة مع الورقة نفسِها: «المرحلةُ الحاليّة» تُحسب منه بقاعدة التنفيذ (`phaseForSession`) ولا تنتظر طلباً آخر.
-        sessionsSoFar: Number(((await db.execute(sql`SELECT count(*)::int AS n FROM physio_plan_sessions WHERE plan_id = ${l.row.id} AND cancelled_at IS NULL`)) as any).rows?.[0]?.n ?? 0),
+        sessionsSoFar,
         plan: { id: l.row.id, titleAr: l.row.titleAr, status: l.row.status, branchName: pt?.branch ?? null, patient: { id: l.row.patientId, name: pt?.name ?? null, code: pt?.patient_code ?? null } },
         parts: view.parts.map((p: any) => ({ part: p.part, assignee: p.assignee ? { id: p.assignee.id, name: p.assignee.name } : null, assignedByName: p.assignedByName,
           assignedAt: p.assignedAt, assignedVersion: p.assignedVersion })),

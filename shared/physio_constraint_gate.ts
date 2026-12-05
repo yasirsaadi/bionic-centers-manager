@@ -205,6 +205,9 @@ const BELOW_KNEE = w("قدم|قدمين|قدمه|اقدام|كاحل|ساق|سا
 const EN_BELOW_KNEE = /\b(foot|feet|toes?|ankles?|shins?|heels?|sock|socks|shoes?)\b/i;
 
 interface Pattern { re: RegExp; label: string }
+/** §4.iq (البند ١ من المراجعة) — «وضعيةُ الطفل» / «وضع الطفل» / child's pose / balasana (مطبَّعاً). */
+//  و«وضعُ الطفل على بطنه» / «وضعيةُ الطفل أثناء النوم» في بروتوكولات الأطفال وصفٌ لا تمرين — فلا يُحسب ما يتبعه حرفُ جرٍّ أو ظرف.
+const CHILD_POSE = /(?<![\u0621-\u064A])(?:وضعيه|وضع)\s+(?:ال)?طفل(?![\u0621-\u064A])(?!\s+(?:علي|على|في|بين|امام|فوق|تحت|داخل|عند|مع|حول|اثناء|خلال|اذا|حين|عندما|بعد|قبل|و?(?:ب|ل|ك)[\u0621-\u064A]+))|\b(?:child(?:['’]?s)?|childs|extended child(?:['’]?s)?) pose\b|\bbalasana\b/i;
 //  **أنماطٌ ضيّقة عمداً**: «ثني الركبة» و"bend the knee" و«رفع الساق» و"lift the leg" و«٩٠ درجة» و«وقف التمرين» ليست انحناءً ولا رفعَ حِملٍ ولا وقوفاً —
 //  فلا تُحسب. وما فات الأنماطَ لا يمرّ متوافقاً: يبقى «لم يُتحقَّق» حتى يراجعه المعتمِد.
 type ReqKind = "flexion" | "twist" | "lift" | "standing" | "impact" | "kneeling" | "deep_squat" | "floor_prayer"
@@ -250,6 +253,8 @@ const REQ_PATTERNS: Record<ReqKind, readonly Pattern[]> = {
     { re: new RegExp(`(?:ركوع|اركع|يركع|تركع|انزل|ينزل|تنزل|نزول|اجلس|يجلس|تجلس|جلوس|قف|يقف|تقف|وقوف|الوقوف)\\S*\\s+(?:\\S+\\s+){0,1}علي\\s+(?:\\S+\\s+){0,1}${w("ركبه|ركبتين|ركبتيك|ركبتيه|ركبتيها|ركبتك|ركبته|ركبتها|ركب")}`), label: "الركوعُ على الركبة" },
     { re: new RegExp(`علي\\s+(?:ال)?(?:يدين|يديك|يديه|كفين)\\s+(?:و\\s*)?(?:ال)?(?:ركبتين|ركبتيك|ركبتيه)|${w("حبو|زحف")}|علي\\s+اربع(?!${AR})`), label: "وضعيةُ الحبو (اليدان والركبتان)" },
     { re: /\b(kneel(s|ing)?|half[- ]kneel(s|ing)?|tall[- ]kneel(s|ing)?|(?<!hands? )on (your |the |both )?knees|quadruped|all[- ]fours|hands and knees|four[- ]point kneeling)\b/i, label: "kneeling / quadruped" },
+    //  §4.iq (البند ١ من المراجعة) — **وضعيةُ الطفل** (اليوغا): جثوٌ كاملٌ على الركبتين والجلوسُ على الكعبين.
+    { re: CHILD_POSE, label: "وضعيةُ الطفل (child's pose)" },
   ],
   //  **القرفصاء** — العميقةُ والمرحاضُ العربيّ والجلوسُ على الكعبين. و«نصف قرفصاء» و"mini squat" ليست منها (تبقى «لم يُتحقَّق» للمراجعة).
   deep_squat: [
@@ -257,6 +262,7 @@ const REQ_PATTERNS: Record<ReqKind, readonly Pattern[]> = {
     { re: new RegExp(`${w("مرحاض|حمام|تواليت|مرافق")}\\s+(?:ال)?(?:عربي|ارضي)`), label: "المرحاضُ العربيّ" },
     { re: new RegExp(`${w("جلوس|اجلس|يجلس|تجلس|قعود|اقعد")}\\s+(?:\\S+\\s+){0,1}علي\\s+(?:ال)?(?:كعبين|كعبيك|كعبيه)`), label: "الجلوسُ على الكعبين" },
     { re: /\b((deep|full|low|ass[- ]to[- ]grass|asian|third[- ]world) squats?|squat(s|ting)? (all the way )?(down )?to the (floor|ground)|squat(ting)? toilets?|sit(ting)? (back )?on (your |the )?heels)\b/i, label: "deep squat" },
+    { re: CHILD_POSE, label: "وضعيةُ الطفل (child's pose)" },
   ],
   //  **الصلاةُ على الأرض** — السجودُ والتشهّد، والجلوسُ على الأرض، والنزولُ إليها والقيامُ منها. («الصلاةُ على الكرسيّ بدل السجود» منفيّة — `NEG_BEFORE`.)
   floor_prayer: [
@@ -747,6 +753,61 @@ export function constraintVerdict(s: ConstraintSnapshotView, constraints: readon
   return { constraints: constraints.slice(), findings, reviewedTargets: reviewed };
 }
 
+/** مرحلةُ البند من هدفه (`exercise:<مرحلة>:<رقم>` · `phase_text:<مرحلة>`) — والأجهزةُ والبرنامجُ المنزليّ بلا مرحلة. */
+export function phaseOfTarget(target: string): number | null {
+  const m = /^(?:exercise|phase_text):(\d+)/.exec(target);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * §4.iq (مراجعةٌ مستقلّة، البند ٠) — **مرحلةٌ أعفاها تقديرُ الزمن وحده** من قيدٍ افتراضيّ ذي نهاية: لو بدأت يومَ بداية الخطّة لخالفته، وأعفاها
+ * أنّ «جلسةً في اليوم على الأكثر» تبلغها بعد نهايته. فتُعلَّم في الورقة والخطّة بأبكر يومٍ يُسمح فيه بها (`notBefore` = أبعدُ نهايةٍ بين قيودها)،
+ * والتنفيذُ يمنعها قبله (`postOpSessionBlock`).
+ */
+export interface PhaseNotBefore { position: number; notBefore: string; labelsAr: string[] }
+export function timingExemptPhases(s: ConstraintSnapshotView, constraints: readonly ExamConstraint[], cards: ReadonlyMap<number, ConstraintCardTexts>,
+  timing: ConstraintTiming = {}): PhaseNotBefore[] {
+  const base = itemEarliestDay(null, timing);
+  const timed = constraints.filter((c) => c.untilDate && base < c.untilDate);
+  if (!timed.length) return [];
+  const normal = new Set(constraintVerdict(s, constraints, cards, timing).findings.filter((f) => f.kind === "violation").map((f) => f.target));
+  //  كلُّ مرحلةٍ كأنّها تبدأ يومَ البداية — فما يخالف هنا ولا يخالف هناك أعفاه التقديرُ وحده.
+  const flat: ConstraintSnapshotView = { ...s, phases: s.phases.map((ph) => ({ ...ph, sessionFrom: null })) };
+  const out = new Map<number, { notBefore: string; labels: Set<string> }>();
+  for (const f of constraintVerdict(flat, constraints, cards, timing).findings) {
+    if (f.kind !== "violation" || normal.has(f.target)) continue;
+    const pos = phaseOfTarget(f.target);
+    if (pos == null) continue;
+    const by = timed.filter((c) => f.constraints.includes(c.key));
+    if (!by.length) continue;
+    const e = out.get(pos) ?? { notBefore: "", labels: new Set<string>() };
+    for (const c of by) { if (c.untilDate! > e.notBefore) e.notBefore = c.untilDate!; e.labels.add(c.labelAr); }
+    out.set(pos, e);
+  }
+  return Array.from(out.entries()).sort((a, b) => a[0] - b[0]).map(([position, e]) => ({ position, notBefore: e.notBefore, labelsAr: Array.from(e.labels) }));
+}
+
+/**
+ * §4.iq (مراجعةٌ مستقلّة، البند ٠) — **التنفيذُ يومَ الجلسة**: ما يُعلَّم «نُفّذ» في جلسةٍ بتاريخها لا يخالف قيداً افتراضيّاً بعد العملية نافذاً
+ * في ذلك اليوم — ولو أعفى تقديرُ الزمن مرحلتَه عند الاعتماد (مرحلةٌ اختارها المعالج، أو جلستان في يوم). المخالفةُ وحدها تمنع (لا «لم يُتحقَّق»).
+ * و«تعليماتُ الجرّاح تسمح» ترفع القيدَ من أصله (`protocolDefaultConstraintsForCode`) فلا يصل هنا.
+ */
+export const POSTOP_RESTRICTION_IN_FORCE = "postop_restriction_in_force";
+export function postOpSessionBlock(s: ConstraintSnapshotView, constraints: readonly ExamConstraint[], cards: ReadonlyMap<number, ConstraintCardTexts>,
+  sessionDate: string): { findings: ConstraintFinding[]; textAr: string } | null {
+  const inForce = constraintsAt(constraints.filter((c) => c.source === "protocol_default"), sessionDate);
+  if (!inForce.length) return null;
+  const flat: ConstraintSnapshotView = { ...s, phases: s.phases.map((ph) => ({ ...ph, sessionFrom: null })), constraintReviews: [] };
+  const findings = constraintVerdict(flat, inForce, cards, { asOf: sessionDate }).findings.filter((f) => f.kind === "violation");
+  if (!findings.length) return null;
+  const lines = findings.map((f) => {
+    const cs = uniqueByIdentity(inForce.filter((c) => f.constraints.includes(c.key)));
+    const what = cs.map((c) => `«${c.labelAr}»${c.untilDate ? ` — نافذٌ حتى ${c.untilDate} (يُرفع فيه)` : " — بلا نهاية حتى تُسجَّل تعليماتُ الجرّاح"}`).join("؛ ");
+    return `«${f.itemLabelAr}» يخالف قيدَ ما بعد العملية ${what}`;
+  });
+  return { findings, textAr: `لا تُسجَّل الجلسةُ بتاريخ ${sessionDate}: ${lines.join(" · ")}. علّمه «لم يُنفَّذ» بسببه، أو اختر مرحلةً لا تخالفه، أو سجّل تعليماتِ الجرّاح التي تسمح به في المعاينة` };
+}
+
 // ══ سطورُ القيود لسياق Bionic AI (`server/physio_agent/context.ts` — `explicitMovementRestrictions`) ══
 const GENERIC_RULE = "Every exercise text (start position, steps, cues, easier/harder variants, equipment, dose note), the home program and phase education must NOT require this. Replace or remove any card that does (e.g. hand assisting / reaching the foot under a no-bending restriction).";
 const KEY_RULE_EN: Partial<Record<ConstraintKey, string>> = {
@@ -798,12 +859,20 @@ export function uniqueByIdentity(constraints: readonly ExamConstraint[]): ExamCo
 const RELEVANT_REGIONS: ReadonlySet<string> = new Set(["knee", "hip", "ankle_foot", "lumbar", "thoracic", "whole_body"]);
 /** نصٌّ حرّ يذكر الركبةَ أو الوركَ أو الأرضَ أو الصلاةَ أو الركوعَ أو القرفصاء — مطبَّعاً. */
 const LOWER_LIMB_MENTION = /ركب|ورك|ارض|صلا|سجود|سجد|جثو|قرفص|حبو|مرحاض|\b(?:knees?|hips?|floor|ground|pray(?:er|ing)?|kneel\w*|squat\w*|prostrat\w*|quadruped)\b/i;
+/**
+ * §4.iq (البند ١ من المراجعة) — **نصٌّ حرّ يسمّي تمريناً أو وضعية** (البرنامجُ المنزليّ وتعليمُ المرحلة وملاحظاتُها): قد يصف حركةً للطرف السفليّ
+ * باسمٍ لا تعرفه الأنماط («وضعيةُ الطفل» كانت كذلك) — فـ«لم يُتحقَّق» للقيود الجديدة، فشلاً مغلقاً. ونصٌّ لا يسمّي تمريناً (شرحُ الألم والمواعيد)
+ * لا يُحسب، ولا نصوصُ الأجهزة (إعداداتٌ) إلّا إن ذكرت الطرفَ السفليّ كما كانت.
+ */
+const EXERCISE_MENTION = /تمرين|تمارين|تمرن|تمطيط|مط(?![\u0621-\u064A])|اطاله|وضعيه|تكرار|مرات|مجموع|ثبات|ثانيه|ثوان|\b(?:exercises?|stretch\w*|poses?|positions?|postures?|reps?|repetitions?|sets?|hold\w*|yoga|drills?|routine|seconds?|secs?)\b|(?:\d|[٠-٩])\s*(?:x|×)\s*(?:\d|[٠-٩])/i;
 function relevantToLowerLimb(it: CheckedItem): boolean {
   if (it.tags?.length) return true;
   if (it.deviceCode === "cpm") return true;
   //  بطاقةٌ منطقتُها معروفة ⟵ بمنطقتها؛ ومجهولةٌ (لا بطاقة) ⟵ تخصّه احتياطاً.
   if (!it.freeText) return it.region === undefined || it.region === null || RELEVANT_REGIONS.has(it.region) || it.parts.some((p) => LOWER_LIMB_MENTION.test(norm(p.text ?? "")));
-  return it.parts.some((p) => p.field !== "deviceName" && LOWER_LIMB_MENTION.test(norm(p.text ?? "")));
+  const texts = it.parts.filter((p) => p.field !== "deviceName").map((p) => norm(p.text ?? ""));
+  if (texts.some((t) => LOWER_LIMB_MENTION.test(t))) return true;
+  return !it.deviceCode && texts.some((t) => EXERCISE_MENTION.test(t));
 }
 
 /** سليم Q7 — بندُ الكتف: بطاقةُ الكتف أو المجهولة، أو نصٌّ يذكر الكتفَ أو الذراع. والأجهزةُ ليست حركةً فاعلة. */

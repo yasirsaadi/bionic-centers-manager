@@ -336,13 +336,14 @@ async function planConstraints(ex: any, patientId: number, live: ExamRow | null,
 /** §4.hx — اتّحادُ قيود المعاينة الحيّة (بأجوبتها) وأحدثِ معاينة علاجٍ طبيعيّ بأيّ استمارة — **مصدرٌ واحد** للاعتماد (`planConstraints`)
  *  ولقرار إعادة الكاتب في الوظيفة (`reviewNeedsRewrite`): ما يحجب الاعتمادَ هو ما يُعيد الكاتب. */
 export async function examConstraintsUnion(ex: any, patientId: number, live: (ExamRow & { plan?: string | null }) | null, qa: readonly QaRound[],
-  protocolCode: string | null = null) {
+  protocolCode: string | null = null, asOf?: string) {
   //  سليم Q7 — بالقيود الافتراضية بعد العملية (من المعاينة ورمز البروتوكول)، والاتّحادُ بالهويّة (`constraintIdentity`): قيدُ أسبوعٍ لا يُسقط قيدَ المعاينة بلا نهاية.
-  const out = examConstraintsOfRow(live, qa, { protocolCode });
+  //  و`asOf` يومُ الجلسة في التنفيذ (§4.iq — البند ٠ من المراجعة)، وإلّا اليوم.
+  const out = examConstraintsOfRow(live, qa, { protocolCode, ...(asOf ? { asOf } : {}) });
   const newestAny = await newestPhysioExamId(ex, patientId);
   if (newestAny && newestAny !== live?.id) {
     const other = await loadExam(ex, newestAny);
-    for (const c of examConstraintsOfRow(other, [], { protocolCode })) if (!out.some((x) => constraintIdentity(x) === constraintIdentity(c))) out.push(c);
+    for (const c of examConstraintsOfRow(other, [], { protocolCode, ...(asOf ? { asOf } : {}) })) if (!out.some((x) => constraintIdentity(x) === constraintIdentity(c))) out.push(c);
   }
   return out;
 }

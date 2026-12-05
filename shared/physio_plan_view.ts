@@ -7,7 +7,7 @@
 //   • `doseChecks` — اتّساقُ الجرعة مع الهدف وقدرة المريض الموثَّقة (التهيّجُ والألمُ ومستوى المشي): تنبيهاتٌ للطبيب، لا تُطبع للمعالج.
 import type { PlanSnapshot } from "./physio_plan_versions";
 import { snapLineKey } from "./physio_device_variant"; // §4.is
-import { CONSTRAINT_LABELS, type ConstraintCardTexts, type ConstraintFinding, type ExamConstraint } from "./physio_constraint_gate";
+import { CONSTRAINT_LABELS, timingExemptPhases, type ConstraintCardTexts, type ConstraintFinding, type ConstraintTiming, type ExamConstraint } from "./physio_constraint_gate";
 
 export const REASSESS_DAYS = 28;
 
@@ -22,6 +22,8 @@ export interface PlanViewPhase {
   items: PlanViewItem[]; reassessAt: string | null;
   /** §4.ir — أهدافٌ من البروتوكول أُسقطت لهذا المريض بسببها (للطبيب والمعتمِد — لا تدخل ملخّصَ المعالج). */
   droppedGoals: { goalAr: string; reasonAr: string }[];
+  /** §4.iq (البند ٠ من المراجعة) — أعفاها من قيدٍ بعد العملية تقديرُ الزمن وحده: لا تُنفَّذ قبل هذا اليوم (`timingExemptPhases`). */
+  notBefore?: { date: string; labelsAr: string[] } | null;
 }
 export interface PlanView {
   draft: boolean; version: number | null; versionAt: string | null; versionBy: string | null;
@@ -61,6 +63,7 @@ export interface PlanViewInput {
   /** يومُ بدء العدّ لإعادة التقييم: يومُ الاعتماد، أو اليومُ للمسوّدة. */ startDay: string;
   urgentReferral: readonly string[];
   /** سليم Q7 — تنبيهاتُ ما بعد العملية (`protocolDefaultConstraintsForCode(...).cautions`). */ cautions?: readonly string[];
+  /** §4.iq — توقيتُ القيود ذات النهاية (`ConstraintTiming`)؛ وإلّا من يوم البدء. */ constraintTiming?: ConstraintTiming;
 }
 
 /** قاعدةُ التوقّف للبند: ما في اللقطة إن حملت الحقلَ (ولو `null`)، وإلّا البطاقةُ الحيّة. */
@@ -86,6 +89,7 @@ export function buildPlanView(i: PlanViewInput): PlanView {
       d.use === "adjunct" ? "مساعد" : "أساسيّ"].filter(Boolean).join(" · "),
     progression: null, stopIf: null, note: d.note ?? null,
   }));
+  const notBefore = new Map(timingExemptPhases(s, i.constraints, i.cards, i.constraintTiming ?? { startDay: i.startDay }).map((x) => [x.position, x]));
   const phases: PlanViewPhase[] = s.phases.slice().sort((a, b) => a.position - b.position).map((ph) => {
     const ex: PlanViewItem[] = ph.exercises.map((x, k) => {
       const c = i.cards.get(x.exerciseId) ?? null;
@@ -108,6 +112,7 @@ export function buildPlanView(i: PlanViewInput): PlanView {
       goal: ph.goals, progressWhen: ph.progressCriteria, education: ph.education,
       items: [...devices, ...ex], reassessAt: phaseEndDay(ph.sessionTo),
       droppedGoals: (s.droppedGoals ?? []).filter((g) => g.phase === ph.position).map((g) => ({ goalAr: g.goalAr, reasonAr: g.reasonAr })),
+      notBefore: notBefore.has(ph.position) ? { date: notBefore.get(ph.position)!.notBefore, labelsAr: notBefore.get(ph.position)!.labelsAr } : null,
     };
   });
   const homeEx = s.phases.flatMap((ph) => ph.exercises).filter((x) => i.cards.get(x.exerciseId)?.homeSuitable)
@@ -466,7 +471,8 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
  * نموذجٍ ولا نصٍّ يُخترع: كلُّ سطرٍ فيه مكتوبٌ في الخطّة، مختصَراً، والتفصيلُ يبقى في الورقة الكاملة تحته.
  */
 export interface TherapistBriefExercise { nameAr: string; dose: string; harder: string | null; easier: string | null }
-export interface TherapistBriefPhase { position: number; title: string; goal: string | null; exercises: TherapistBriefExercise[]; nextWhen: string[] }
+export interface TherapistBriefPhase { position: number; title: string; goal: string | null; exercises: TherapistBriefExercise[]; nextWhen: string[];
+  /** §4.iq (البند ٠ من المراجعة) — «لا تبدأ هذه المرحلة قبل …» لمرحلةٍ أعفاها تقديرُ الزمن وحده من قيدٍ بعد العملية. */ notBefore?: string | null }
 export interface TherapistBrief {
   /** ما لا يُعمل أبداً: الأجهزةُ الممنوعة بسببها، وقيودُ المعاينة، ولا يبدأ قبل تصحيح كذا. */ forbidden: string[];
   /** متى يتوقّف ويطلب المساعدة. */ stopWhen: string[];
@@ -511,6 +517,7 @@ export function therapistBrief(view: PlanView, exec: ExecSheet): TherapistBrief 
       harder: briefText(it.progression, 110), easier: briefText(it.assistance, 110),
     })),
     nextWhen: lines(ph.progressWhen),
+    notBefore: ph.notBefore ? `لا تبدأ هذه المرحلة قبل ${ph.notBefore.date} — ${ph.notBefore.labelsAr.join("؛ ")}` : null,
   }));
   return { forbidden, stopWhen, devices, phases, home: briefText(view.home.text, 220) };
 }
