@@ -58,6 +58,7 @@ export interface OpusProposal {
   gateLog: GateLogEntry[];
   removed: GatedPlan["removed"];
   reviews: OpusReview[]; audits: OpusAudit[];
+  /** §4.iy — «matched»: قُبلت بالبوّابات الحتمية وحدها، بلا مراجعٍ ثانٍ. */ reviewSkipped?: "matched" | null;
   unresolved: { reviewer: Issue[]; auditor: Issue[] };
   majorsToAcknowledge: string[];
   sources: AgentSource[]; fetchedUrls: string[]; proposedCards: ProposedCard[]; libraryProtocol: LibraryProtocolDraft | null;

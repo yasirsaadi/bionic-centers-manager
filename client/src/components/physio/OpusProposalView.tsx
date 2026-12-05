@@ -312,6 +312,11 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </Section>
       )}
 
+      {p.reviewSkipped === "matched" && (
+        <p className="m-0 text-xs rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-emerald-900" data-testid="opus-proposal-review-skipped">
+          طابقت بروتوكولاً من المكتبة: البوّاباتُ الحتمية وحدها راجعتها — بلا مراجعٍ ثانٍ. راجِعها أنت قبل الاعتماد.
+        </p>
+      )}
       {details && (p.reviews.length > 0 || p.audits.length > 0) && (
         <Section title="ما وجده المراجع والمدقّق" testId="opus-proposal-reviews">
           {p.reviews.map((r, i) => (

@@ -391,8 +391,15 @@ async function main() {
       await q(`UPDATE physio_agent_jobs SET fast_path = false WHERE id = $1`, [matched]);
       const latM = await call("GET", `/api/physio/fast-path/latency`, S.admin);
       const evM = (await call("GET", `/api/physio/opus-jobs/${matched}/eval-plan-view`, S.admin)).json?.evalMeta;
-      same("هـ.٥ **«من المكتبة مباشرةً» فئةٌ في القياس** وطريقُ التجربة في ورقتها (§4.ix)",
-        [(latM.json?.groups ?? []).some((g: any) => g.mode === "matched" && g.recent.some((r: any) => r.jobId === matched)), evM?.path, vN?.path], [true, "matched", "fast"]);
+      //  §4.iy — مطابَقةٌ بلا `reviewSkipped` (قبل ٢٠٢٦-١٢-٠٥ أو على بروتوكولٍ من خارج القائمة) راجعها المراجعُ: فئةُ «مع المراجع» لا تُخلط بما قُبل بالبوّابات وحدها.
+      same("هـ.٥ **«من المكتبة مباشرةً» فئةٌ في القياس** وطريقُ التجربة في ورقتها (§4.ix) — **ومع المراجع فئتُها** (§4.iy)",
+        [(latM.json?.groups ?? []).some((g: any) => g.mode === "matched_reviewed" && g.recent.some((r: any) => r.jobId === matched)), evM?.path, vN?.path], [true, "matched", "fast"]);
+      const skipped = await clone(`result || '{"protocolFirst":{"path":"matched","startMode":"matched","switchedToOol":false,"candidates":[],"chosenCode":null},"reviewSkipped":"matched","runEnv":"local","simulated":true}'::jsonb`, []);
+      await q(`UPDATE physio_agent_jobs SET fast_path = false WHERE id = $1`, [skipped]);
+      const latS = await call("GET", `/api/physio/fast-path/latency`, S.admin);
+      const inMode = (m: string, id: number) => (latS.json?.groups ?? []).some((g: any) => g.mode === m && g.recent.some((r: any) => r.jobId === id));
+      same("هـ.٥ب §4.iy **«من المكتبة مباشرةً — بلا مراجعٍ ثانٍ» فئةٌ مستقلّة** (`reviewSkipped`) لا يدخل وسيطَها ما راجعه المراجع",
+        [inMode("matched", skipped), inMode("matched_reviewed", skipped), inMode("matched", matched)], [true, false, false]);
     }
   } finally {
     await q(`UPDATE physio_protocols SET code = 'TEST-FAST-LIB' WHERE code = $1 AND title_en = 'Fast path test protocol'`, [FAST_PATH_PROTOCOLS.knee_oa]).catch(() => undefined);

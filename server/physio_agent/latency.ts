@@ -7,7 +7,8 @@ import { summarizeTiming } from "@shared/physio_agent_timing";
 import { FAST_PATH_TARGET_MS, RUN_ENV_AR, latencyStats, latencyVerdictAr, type LatencyStats, type RunEnv } from "@shared/physio_fast_path";
 
 /** §4.ix — المسارُ في القياس: السريع، و«من المكتبة مباشرةً» (البروتوكول أوّلاً)، والكاملُ (المكتبةُ ببحثٍ أو خارجها، وما قبل §4.ix). */
-export type LatencyMode = "fast" | "matched" | "full";
+/** §4.iy — و«من المكتبة مع المراجع» فئةٌ مستقلّة: مطابَقةٌ راجعها المراجعُ الثاني (قبل ٢٠٢٦-١٢-٠٥، أو على بروتوكولٍ من خارج القائمة) لا تُخلط بما قُبل بالبوّابات وحدها. */
+export type LatencyMode = "fast" | "matched" | "matched_reviewed" | "full";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 
@@ -30,7 +31,7 @@ const WINDOW = 2000;
 export async function latencyReport(ex: any = db): Promise<LatencyReport> {
   const r = rows(await ex.execute(sql`
     SELECT j.id, j.fast_path, j.status, j.error_code, j.created_at, j.started_at, j.finished_at,
-           j.result->>'runEnv' AS env, j.result->>'simulated' AS simulated, j.result->'eval'->>'outcome' AS outcome, j.result->>'model' AS model, j.result->'protocolFirst'->>'path' AS path, j.timing,
+           j.result->>'runEnv' AS env, j.result->>'simulated' AS simulated, j.result->'eval'->>'outcome' AS outcome, j.result->>'model' AS model, j.result->'protocolFirst'->>'path' AS path, j.result->>'reviewSkipped' AS review_skipped, j.timing,
            p.name AS patient_name
       FROM physio_agent_jobs j LEFT JOIN patients p ON p.id = j.patient_id
      WHERE j.kind = 'eval' AND j.finished_at IS NOT NULL ORDER BY j.id DESC LIMIT ${WINDOW}`));
@@ -46,7 +47,7 @@ export async function latencyReport(ex: any = db): Promise<LatencyReport> {
   for (const x of r) {
     const env = x.env === "deployed" || x.env === "local" ? (x.env as RunEnv) : null;
     if (!env) { unlabeled++; continue; }
-    const mode: LatencyMode = x.fast_path === true ? "fast" : x.path === "matched" ? "matched" : "full";
+    const mode: LatencyMode = x.fast_path === true ? "fast" : x.path === "matched" ? (x.review_skipped === "matched" ? "matched" : "matched_reviewed") : "full";
     const simulated = x.simulated === "true";
     const model = String(x.model ?? "");
     const key = `${env}|${mode}|${simulated}|${model}`;
@@ -71,7 +72,7 @@ export async function latencyReport(ex: any = db): Promise<LatencyReport> {
       g.parts.gates.push(t.steps.gates.ms); g.parts.server.push(t.serverMs);
     }
   }
-  const order = (g: { env: RunEnv; mode: string; simulated: boolean }) => (g.env === "deployed" ? 0 : 2) + (g.simulated ? 4 : 0) + (g.mode === "fast" ? 0 : g.mode === "matched" ? 0.5 : 1);
+  const order = (g: { env: RunEnv; mode: string; simulated: boolean }) => (g.env === "deployed" ? 0 : 2) + (g.simulated ? 4 : 0) + (g.mode === "fast" ? 0 : g.mode === "matched" ? 0.5 : g.mode === "matched_reviewed" ? 0.75 : 1);
   const groups = Array.from(map.values()).sort((a, b) => order(a) - order(b)).map((g) => ({
     env: g.env, envAr: RUN_ENV_AR[g.env], mode: g.mode, simulated: g.simulated, modelLabel: g.modelLabel,
     total: latencyStats(g.total), processing: latencyStats(g.processing), outcomes: g.outcomes, exits: g.exits,

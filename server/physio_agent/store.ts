@@ -374,7 +374,15 @@ export function adoptionCheckpoint(from: JobRecord): Record<string, any> {
   const pr = r.proposal ?? {};
   return { stage: "saving", accepted: pr.accepted ?? null, acceptedGated: pr.acceptedGated ?? null, drafts: r.drafts ?? [], reviews: r.reviews ?? [],
     audits: r.audits ?? [], gateLog: r.gateLog ?? [], unresolved: r.unresolved ?? { reviewer: [], auditor: [] }, fetchedUrls: r.fetchedUrls ?? [],
-    searchedUrls: r.searchedUrls ?? [], ...(r.usage?.web ? { webCounts: r.usage.web } : {}), adoptedFromJobId: from.id };
+    searchedUrls: r.searchedUrls ?? [], ...(r.usage?.web ? { webCounts: r.usage.web } : {}), adoptedFromJobId: from.id,
+    //  §4.iy — طريقُ الكتابة وتخطّي المراجع يعبران التبنّي: فالوظيفةُ المتبنّية تكتب الطريقَ نفسَه في سجلّها (كان يُكتب «library»).
+    ...(r.reviewSkipped === "matched" ? { reviewSkipped: "matched" } : {}),
+    ...(r.protocolFirst && typeof r.protocolFirst === "object" ? { pf: {
+      passMode: r.protocolFirst.path === "matched" || r.protocolFirst.path === "out_of_library" ? r.protocolFirst.path : "library",
+      switchedToOol: r.protocolFirst.switchedToOol === true,
+      startMode: typeof r.protocolFirst.startMode === "string" ? r.protocolFirst.startMode : null,
+      candidates: Array.isArray(r.protocolFirst.candidates) ? r.protocolFirst.candidates : [],
+    } } : {}) };
 }
 
 /** **إلغاءُ الوظائف النشطة** — المنتظرةُ تُلغى في الحال، والعاملةُ يُطلب إيقافُها (`cancel_requested`) فيوقفها النبضُ التالي؛ و`hard` يلغيها في الحال (الدمج). */

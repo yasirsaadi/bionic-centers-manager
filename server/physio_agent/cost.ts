@@ -348,7 +348,9 @@ export async function costReport(month?: string, ex: any = db) {
       //  §4.hz — المسارُ السريع وزمنُ الوظيفة من طلبها إلى نهايتها (ما ينتظره الطبيب).
       fastPath: r.fast_path === true,
       //  §4.ix — الطريقُ: «من المكتبة مباشرةً» أم «بحثٌ أعمق» — ليُرى الفرقُ في الزمن والكلفة.
-      path: agentPathOf(r.result, r.fast_path === true), durationMs: r.finished_at ? new Date(r.finished_at).getTime() - new Date(r.created_at).getTime() : null,
+      path: agentPathOf(r.result, r.fast_path === true),
+      //  §4.iy — قُبلت بالبوّابات الحتمية وحدها بقصد (البروتوكول أوّلاً): المراجعُ الثاني صفرٌ لأنه لم يُستدعَ لا لعطل.
+      reviewSkipped: r.result?.reviewSkipped === "matched", durationMs: r.finished_at ? new Date(r.finished_at).getTime() - new Date(r.created_at).getTime() : null,
       //  أجزاءُ الزمن — «المدّة» الظاهرة المعالجةُ، والطابورُ وانتظارُ الأجوبة بخطٍّ أصغر (`durationMs` باقٍ: من الطلب إلى النهاية).
       ...(({ queueMs, waitingMs, processingMs }) => ({ queueMs, waitingMs, processingMs }))(jobDurationParts({ createdAt: r.created_at, startedAt: r.started_at,
         finishedAt: r.finished_at, asks: asksOf.get(Number(r.id)) ?? [], qa: Array.isArray(r.qa) ? r.qa : [], timing: r.timing })),

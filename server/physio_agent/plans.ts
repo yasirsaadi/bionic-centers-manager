@@ -323,7 +323,19 @@ export async function saveDraftProtocolTx(tx: any, planId: number, result: Recor
   await logAudit({ entityType: "physio_protocol", entityId: protocolId, action: "create_by_agent", userId: actor.userId, userName: actor.name,
     newValues: { planId, code: `opus-${planId}`, cards: Array.from(cardIds.values()), ...(similarTo.length ? { similarTo } : {}) },
     notes: `بروتوكولٌ مسوّدة من خطّة Bionic AI «خارج المكتبة» المعتمَدة — يدخل مطابقةَ الحالات القادمة حتى يعتمده المشرف${similarTo.length ? ` (يشبه: ${similarTo.map((x) => x.code).join("، ")})` : ""}`, tx });
+  //  §4.iy — **نبّه سليم** (قرارُ المالك ٢٠٢٦-١٢-٠٥): تنبيهٌ لمعتمِدي البروتوكولات في معاملة الاعتماد نفسِها (صفُّ الصادر بنقطة حفظ —
+  //  ارتدّ الاعتمادُ ⟵ لا صفّ، وفشلُ الصفّ لا يُسقط الاعتماد)، ويصل تلغرام وصندوقَ التطبيق والهاتف. **بلا هويّة مريض**: العنوانُ العامّ
+  //  (فحصه الحارسُ أعلاه) واسمُ معتمِد الخطّة ورموزُ ما يشبهه. ومعتمِدُ الخطّة يُنبَّه أيضاً: الحفظُ في المكتبة فعلُ Bionic AI لا فعلُه.
+  await enqueueStaffEvent(tx, { event: "physio_opus_protocol_saved", linkPath: `/physio/protocols/${protocolId}`, text: opusProtocolSavedText(lp.titleAr, actor.name, similarTo.map((x) => x.code)) });
   return { protocolId, cardIds };
+}
+
+/** §4.iy — نصُّ تنبيه «بروتوكولٌ جديد في المكتبة» — عامٌّ بلا هويّة مريض. */
+export function opusProtocolSavedText(titleAr: string, approverName: string | null, similarCodes: string[]): string {
+  return [`📚 بروتوكولٌ جديد في المكتبة اقترحه Bionic AI من حالةٍ سابقة: «${titleAr}»`,
+    `حُفظ مسوّدةً عند اعتماد خطّته${approverName ? ` — اعتمدها: ${approverName}` : ""}.`,
+    ...(similarCodes.length ? [`يشبه بروتوكولاتٍ قائمة: ${similarCodes.join("، ")} — قد يكون مكرّراً.`] : []),
+    "راجِعه ثمّ اعتمده أو أرشِفه."].join("\n");
 }
 
 /** **حذفُ خطّة Opus منتظرة** بيد معتمِد — قديمةً أو غيرَ مرغوبة؛ والصورةُ في سطر التدقيق. */
@@ -374,6 +386,8 @@ export async function opusProposal(planId: number) {
     job: job ? { id: Number(job.id), status: job.status, trigger: job.trigger, requestedByName: job.requested_by_name, finishedAt: job.finished_at, examId: Number(job.exam_id) } : null,
     final: gated ?? null, submitted: result?.final?.submitted ?? null,
     gateLog: result.gateLog ?? [], removed: gated?.removed ?? [], reviews: result.reviews ?? [], audits: result.audits ?? [],
+    //  §4.iy — قُبلت بالبوّابات وحدها («البروتوكول أوّلاً»): المعتمِدُ يرى أنّ لا مراجعَ ثانٍ رآها.
+    reviewSkipped: result.reviewSkipped === "matched" ? "matched" : null,
     unresolved: result.unresolved ?? { reviewer: [], auditor: [] }, majorsToAcknowledge: unresolvedMajors(result).map((i) => i.id),
     sources: gated?.sources ?? [], fetchedUrls: result.fetchedUrls ?? [], proposedCards: gated?.proposedCards ?? [], libraryProtocol: gated?.libraryProtocol ?? null,
     alternatives: gated?.alternatives ?? [], approverConstraints: constraints.map((c) => ({ examIsThis: c.examIsThis, decidedAt: c.decidedAt, note: c.note, flags: c.flags, forbiddenDevices: c.forbiddenDevices })),
