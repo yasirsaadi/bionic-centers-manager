@@ -16,13 +16,14 @@ import { apiRequest, invalidatePatientData } from "@/lib/queryClient";
 import { ADJUNCT_OFF_TURN_NOTE, DRY_NEEDLING_DEVICE_CODE } from "@shared/physio_protocols";
 import { checkVisitDate, baghdadTodayYmd, mayBackdateVisits } from "@shared/visit_date";
 import { isScheduled, scheduleOffNote, scheduleState, SHOCKWAVE_CENTRE_RULE_AR } from "@shared/physio_device_settings";
-import { AFTER_BLOCK_NOTE, afterBlockOffDevices, defaultOffTurn, offTurnAtFinish, isAfterBlock, shockwaveRemaining, EXERCISE_DEVICE_CODE, heatOffOnShockwaveDay, phaseForSession, sessionAdjuncts, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE } from "@shared/physio_plans";
+import { AFTER_BLOCK_NOTE, afterBlockOffKeys, lineKeyOf, defaultOffTurn, offTurnAtFinish, isAfterBlock, shockwaveRemaining, EXERCISE_DEVICE_CODE, heatOffOnShockwaveDay, phaseForSession, sessionAdjunctLines, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE } from "@shared/physio_plans";
 import { PART_LABELS, partOfDeviceCode, type PlanPart } from "@shared/physio_plan_assignment";
 import { dayAr, timeAr, useAssignmentRefresh, type AssignmentView } from "@/components/physio/OpusAssignment";
 import { PartVersionNotices, type PartNoticeView } from "@/components/physio/PartVersionNotice";
 import { arDigits, doseLine, mergeDose, sessionRangeLabel } from "@shared/physio_exercises";
 import { DEVICE_FORBIDDEN_FIX_TEXT, deviceForbiddenNote } from "@shared/physio_plan_guards";
 import { SAME_DAY_SAME_TYPE } from "@shared/same_day_session";
+import { deviceLineName } from "@shared/physio_device_variant";
 import { SameDayConfirmDialog, type SameDayPrompt } from "@/components/SameDayConfirmDialog";
 
 interface PlanDevice {
@@ -33,15 +34,17 @@ interface PlanDevice {
   everyDays?: number | null; times?: number | null;
   /** §4.ia التكملة ٤ — نطاقُ الاستعمال بالزيارات (التجربة ٣١). */
   visitsFrom?: number | null; visitsTo?: number | null;
+  /** §4.is — استعمالُ الجهاز: البندُ يُعرف بـ`lineKeyOf` (الرقمُ للسطر الوحيد). */
+  variantKey?: string; variantAr?: string | null;
 }
 interface PlanLite {
   id: number; patientId: number; titleAr: string; titleEn?: string | null; devices: PlanDevice[]; patient?: { name: string; code: string | null } | null;
   /** دورُ المساعد في هذه الجلسة (ترحيل ١٢٢) — يحسبه الخادمُ بالقاعدة نفسِها التي يحكم بها الحفظ. */
-  rotation?: { sessionsSoFar: number; turnDeviceId: number | null };
+  rotation?: { sessionsSoFar: number; turnDeviceId: number | null; turnKey?: string | null };
   /** §4.hr — عددُ جلسات الخطّة: بعد بلوغه وبقاءِ موجاتٍ صادمة لم يكتمل عددُها، غيرُ الدوريّ «ليس دورَه» (`afterBlockOffDevices`). */
   totalSessions?: number | null;
   /** §4.dn — أيّامُ تنفيذ كلّ بندٍ دوريّ؛ منها يُحسب هل حان موعدُه بتاريخ الجلسة — بالقاعدة نفسِها التي يحكم بها الحفظ. */
-  scheduleHistory?: Record<number, string[]>;
+  scheduleHistory?: Record<string, string[]>;
   /** §4.hr — أيّامُ الموجات الصادمة للمريض في أيّ خطّة: يومٌ منها لا تُعلَّم فيه الأجهزةُ الحرارية (والخادمُ يردّها ٤٠٠ `heat_on_shockwave_day`). */
   shockwaveDays?: string[];
   /** §4.dr — مراحلُ الخطّة بتمارينها: تمارينُ مرحلة هذه الجلسة تُعلَّم واحداً واحداً. */
@@ -58,7 +61,7 @@ interface PlanPhase {
   exercises: { exerciseId: number; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
     exercise: { nameAr: string; perSide?: boolean; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null } }[];
 }
-interface Line { deviceId: number; done: boolean; minutes: string; note: string }
+interface Line { deviceId: number; variantKey?: string; done: boolean; minutes: string; note: string }
 interface ExLine { exerciseId: number; done: boolean; note: string }
 
 const errText = (e: any): string => {
@@ -134,18 +137,19 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   };
   const openSessionDate = (_d: PlanLite): string | null => openSession?.date ?? null;
   //  دورُ المساعد: للجلسة القادمة من الخادم، وللجلسة المفتوحة بعدد ما قبلها — بالقاعدة نفسِها التي يحكم بها الحفظ.
-  const turnFor = (d: PlanLite): number | null => openSession
-    ? sessionAdjuncts(d.devices.map((x, i) => ({ ...x, displayOrder: i })), openSession.sessionsBefore).turnDeviceId
-    : d.rotation?.turnDeviceId ?? null;
+  //  §4.is — **بالسطر** (`lineKeyOf`): استعمالان للجهاز نفسِه بندان في التناوب والموعد والنطاق.
+  const turnFor = (d: PlanLite): string | null => openSession
+    ? sessionAdjunctLines(d.devices.map((x, i) => ({ ...x, displayOrder: i })), openSession.sessionsBefore).turnKey
+    : d.rotation?.turnKey ?? (d.rotation?.turnDeviceId != null ? String(d.rotation.turnDeviceId) : null);
   const sessionsBeforeThis = openSession ? openSession.sessionsBefore : (q.data?.rotation?.sessionsSoFar ?? 0);
   //  §4.hr — **بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها** (جوابُ سليم الأوّل «أ») — بالقاعدة نفسِها التي يحكم بها الحفظ.
   const remainingFor = (d: PlanLite, day: string): boolean =>
-    shockwaveRemaining(d.devices, (x) => scheduleState(x, (d.scheduleHistory?.[x.deviceId] ?? []).filter((y) => y <= day), day)).remaining;
+    shockwaveRemaining(d.devices, (x) => scheduleState(x, (d.scheduleHistory?.[lineKeyOf(x)] ?? []).filter((y) => y <= day), day)).remaining;
   //  §4.ia التكملة ٤ — **خارج نطاق الاستعمال** في هذه الزيارة — بالقاعدة نفسِها التي يحكم بها الحفظ (`sessionAdjuncts`).
-  const outOfRangeFor = (d: PlanLite): Map<number, string> =>
-    new Map(sessionAdjuncts(d.devices.map((x, i) => ({ ...x, displayOrder: i })), sessionsBeforeThis).outOfRange.map((o) => [o.deviceId, o.note]));
-  const afterBlockFor = (d: PlanLite, day: string): Set<number> =>
-    new Set(afterBlockOffDevices(d.devices, sessionsBeforeThis, d.totalSessions, remainingFor(d, day)));
+  const outOfRangeFor = (d: PlanLite): Map<string, string> =>
+    new Map(sessionAdjunctLines(d.devices.map((x, i) => ({ ...x, displayOrder: i })), sessionsBeforeThis).outOfRange.map((o) => [o.key, o.note]));
+  const afterBlockFor = (d: PlanLite, day: string): Set<string> =>
+    new Set(afterBlockOffKeys(d.devices, sessionsBeforeThis, d.totalSessions, remainingFor(d, day)));
   const phaseAt = (pos: number | null) => (q.data?.phases ?? []).find((p) => p.position === pos) ?? null;
   const showPhase = (pos: number | null) => {
     setPhasePos(pos);
@@ -162,11 +166,11 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
     setLines(q.data.devices.map((d) => {
       //  §4.dn — البندُ الدوريّ مُعلَّمٌ «نُفّذ» حين يحين موعدُه وحده.
       //  مراجعةُ Codex على #869: خارجَ النطاق «ليس دورَه» دائماً — ولو حان موعدُ الدوريّ (`defaultOffTurn`).
-      const offTurn = defaultOffTurn({ outOfRange: out.has(d.deviceId), scheduled: isScheduled(d),
-        due: isScheduled(d) && scheduleState(d, (q.data!.scheduleHistory?.[d.deviceId] ?? []).filter((x) => x <= today), today).due,
-        afterBlock: after.has(d.deviceId), adjunct: d.centreUse === "adjunct", isTurn: d.deviceId === turn });
+      const offTurn = defaultOffTurn({ outOfRange: out.has(lineKeyOf(d)), scheduled: isScheduled(d),
+        due: isScheduled(d) && scheduleState(d, (q.data!.scheduleHistory?.[lineKeyOf(d)] ?? []).filter((x) => x <= today), today).due,
+        afterBlock: after.has(lineKeyOf(d)), adjunct: d.centreUse === "adjunct", isTurn: lineKeyOf(d) === turn });
       const banned = forbiddenOf(d);
-      return { deviceId: d.deviceId, done: !banned && !offTurn && (d.code !== DRY_NEEDLING_DEVICE_CODE || canNeedle),
+      return { deviceId: d.deviceId, variantKey: d.variantKey ?? "", done: !banned && !offTurn && (d.code !== DRY_NEEDLING_DEVICE_CODE || canNeedle),
         minutes: d.minutes == null ? "" : String(d.minutes), note: banned ? deviceForbiddenNote(banned.reasonAr) : "" };
     }));
     setNote(""); setDate(openSessionDate(q.data) ?? baghdadTodayYmd()); setOtherDay(false);
@@ -188,8 +192,8 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   const setEx = (i: number, patch: Partial<ExLine>) => setExLines((p) => p.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   //  بندُ «تمارين» نفسُه لم يُنفَّذ (أو ليس دورَه) ⟵ لا تُسجَّل تمارينُه: سببُه في البند، ولا يُعدّ كلُّ تمرينٍ اختلافاً (ملاحظةُ المراجعة على #622).
   const exerciseDeviceIdx = (q.data?.devices ?? []).findIndex((d) => d.code === EXERCISE_DEVICE_CODE);
-  const afterBlock = q.data ? afterBlockFor(q.data, date) : new Set<number>();
-  const outOfRange = q.data ? outOfRangeFor(q.data) : new Map<number, string>();
+  const afterBlock = q.data ? afterBlockFor(q.data, date) : new Set<string>();
+  const outOfRange = q.data ? outOfRangeFor(q.data) : new Map<string, string>();
   const inAfterBlock = Boolean(q.data) && isAfterBlock(sessionsBeforeThis, q.data!.totalSessions, remainingFor(q.data!, date));
   //  §4.hr — بعد اكتمال جلسات الخطّة تمارينُ المرحلة «ليست دورَها» ولو لم يكن في الخطّة بندُ «تمارين» (مراجعةٌ مستقلّة) — فلا تُرسَل.
   const exerciseDeviceOff = (exerciseDeviceIdx >= 0 && Boolean(lines[exerciseDeviceIdx]) && !lines[exerciseDeviceIdx].done && recordsExercises)
@@ -205,7 +209,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
       ...(vars?.confirmSameDay ? { confirmSameDay: true } : {}),
       ...(openSession ? { sessionId: openSession.id } : { date }), noteToSpecialist: note.trim() || undefined,
       items: lines.filter((_l, i) => !q.data || lineActive(q.data.devices[i]))
-        .map((l) => ({ deviceId: l.deviceId, done: doneOf(l), minutes: l.minutes === "" ? null : Number(l.minutes), note: l.note.trim() || null })),
+        .map((l) => ({ deviceId: l.deviceId, ...(l.variantKey ? { variantKey: l.variantKey } : {}), done: doneOf(l), minutes: l.minutes === "" ? null : Number(l.minutes), note: l.note.trim() || null })),
       ...(exerciseDeviceOff || !recordsExercises ? {} : { exercises: exercisesBody(), phasePosition: phasePos, phaseManual }),
       ...(q.data?.origin === "opus" ? { planVersion: shownVersion } : {}),
       ...(asg ? { parts: chosen } : {}),
@@ -249,12 +253,12 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   });
   const dateVerdict = checkVisitDate(date, mayBackdate);
   const turnId = q.data ? turnFor(q.data) : null;
-  const stateOf = (d: PlanDevice) => scheduleState(d, (q.data?.scheduleHistory?.[d.deviceId] ?? []).filter((x) => x <= date), date);
-  const isOffTurn = (deviceId: number) => {
-    const d = q.data?.devices.find((x) => x.deviceId === deviceId);
+  const stateOf = (d: PlanDevice) => scheduleState(d, (q.data?.scheduleHistory?.[lineKeyOf(d)] ?? []).filter((x) => x <= date), date);
+  const isOffTurn = (key: string) => {
+    const d = q.data?.devices.find((x) => lineKeyOf(x) === key);
     if (!d) return false;
-    return offTurnAtFinish({ heatOff: heatOff.has(deviceId), outOfRange: outOfRange.has(deviceId), afterBlock: afterBlock.has(deviceId),
-      scheduled: isScheduled(d), due: isScheduled(d) && stateOf(d).due, adjunct: d.centreUse === "adjunct", isTurn: deviceId === turnId });
+    return offTurnAtFinish({ heatOff: heatOff.has(d.deviceId), outOfRange: outOfRange.has(key), afterBlock: afterBlock.has(key),
+      scheduled: isScheduled(d), due: isScheduled(d) && stateOf(d).due, adjunct: d.centreUse === "adjunct", isTurn: key === turnId });
   };
   const activeLines = lines.filter((_l, i) => !q.data || !q.data.devices[i] || lineActive(q.data.devices[i]));
   //  §4.hr — **قرارُ سليم**: الموجاتُ الصادمة مُعلَّمةٌ «نُفّذ» هنا أو نُفّذت للمريض في جلسةٍ أخرى بتاريخ هذه ⟵ الأجهزةُ الحرارية تُلغى علامتُها ولا تُعلَّم.
@@ -264,7 +268,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
   //  العلامةُ تُحسب عند العرض والإرسال ولا تُكتب فوق اختيار المعالج — فإعادةُ بناء البنود (نسخةٌ جديدة، جلسةٌ مفتوحة) لا تُبقي حراريّاً معلَّماً مقفلاً،
   //  وإلغاءُ علامة الموجات يعيد ما كان (مراجعةٌ مستقلّة).
   const doneOf = (l: Line) => l.done && !heatOff.has(l.deviceId);
-  const missingReason = activeLines.some((l) => !doneOf(l) && !isOffTurn(l.deviceId) && !l.note.trim())
+  const missingReason = activeLines.some((l) => !doneOf(l) && !isOffTurn(lineKeyOf(l)) && !l.note.trim())
     || (recordsExercises && !exerciseDeviceOff && exLines.some((x) => !x.done && !x.note.trim()));
   const phases = q.data?.phases ?? [];
   const phase = phaseAt(phasePos);
@@ -353,60 +357,60 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
               //  §4.hc — بندٌ من جزءٍ لا أسجّله: ظاهرٌ باهتٌ بمَن يسجّله، ولا يُرسَل.
               if (asg && !lineActive(d)) {
                 return (
-                  <div key={d.deviceId} className="rounded-md border border-dashed bg-slate-50 p-2 opacity-80" data-testid={`exec-line-locked-${d.deviceId}`}>
-                    <div className="text-sm text-slate-600">{d.nameAr} <span className="text-xs">({d.minutes ?? "—"} د في الخطّة)</span></div>
+                  <div key={lineKeyOf(d)} className="rounded-md border border-dashed bg-slate-50 p-2 opacity-80" data-testid={`exec-line-locked-${lineKeyOf(d)}`}>
+                    <div className="text-sm text-slate-600">{deviceLineName(d.nameAr ?? "", d.variantAr)} <span className="text-xs">({d.minutes ?? "—"} د في الخطّة)</span></div>
                     <div className="text-[11px] text-slate-700 mt-0.5">{lockedText(partOfLine(d))}</div>
                   </div>
                 );
               }
               return (
-                <div key={d.deviceId} className={`rounded-md border p-2 space-y-2 ${banned ? "bg-red-50/70 border-red-300" : doneOf(l) ? "bg-emerald-50/50 border-emerald-200" : "bg-white"}`} data-testid={`exec-line-${d.deviceId}`}>
+                <div key={lineKeyOf(d)} className={`rounded-md border p-2 space-y-2 ${banned ? "bg-red-50/70 border-red-300" : doneOf(l) ? "bg-emerald-50/50 border-emerald-200" : "bg-white"}`} data-testid={`exec-line-${lineKeyOf(d)}`}>
                   <label className="flex items-center gap-2 text-sm font-medium">
-                    <Checkbox checked={doneOf(l)} disabled={needleLocked || Boolean(banned) || heatOff.has(d.deviceId)} onCheckedChange={(v) => set(i, { done: v === true })} data-testid={`exec-done-${d.deviceId}`} />
-                    {d.nameAr} <span className="text-xs text-muted-foreground">({d.minutes ?? "—"} د في الخطّة)</span>
+                    <Checkbox checked={doneOf(l)} disabled={needleLocked || Boolean(banned) || heatOff.has(d.deviceId)} onCheckedChange={(v) => set(i, { done: v === true })} data-testid={`exec-done-${lineKeyOf(d)}`} />
+                    {deviceLineName(d.nameAr ?? "", d.variantAr)} <span className="text-xs text-muted-foreground">({d.minutes ?? "—"} د في الخطّة)</span>
                   </label>
                   {(d.parameters?.trim() || d.note?.trim()) && (
-                    <div className="text-[11px] text-slate-700 bg-slate-50 border rounded px-2 py-1 whitespace-pre-line" data-testid={`exec-plan-note-${d.deviceId}`}>
+                    <div className="text-[11px] text-slate-700 bg-slate-50 border rounded px-2 py-1 whitespace-pre-line" data-testid={`exec-plan-note-${lineKeyOf(d)}`}>
                       {d.parameters?.trim() && <div><span className="font-medium">الإعدادات: </span>{d.parameters.trim()}</div>}
                       {d.note?.trim() && <div><span className="font-medium">ملاحظةُ الخطّة: </span>{d.note.trim()}</div>}
                     </div>
                   )}
                   {d.code === SHOCKWAVE_DEVICE_CODE && (
-                    <p className="text-[11px] text-sky-900 m-0" data-testid={`exec-shockwave-rule-${d.deviceId}`}>قاعدةُ المركز: {SHOCKWAVE_CENTRE_RULE_AR}</p>
+                    <p className="text-[11px] text-sky-900 m-0" data-testid={`exec-shockwave-rule-${lineKeyOf(d)}`}>قاعدةُ المركز: {SHOCKWAVE_CENTRE_RULE_AR}</p>
                   )}
                   {banned && (
-                    <p className="text-[11px] text-red-800 m-0" data-testid={`exec-forbidden-${d.deviceId}`}>
+                    <p className="text-[11px] text-red-800 m-0" data-testid={`exec-forbidden-${lineKeyOf(d)}`}>
                       ممنوعٌ الآن — {banned.reasonAr}. لا يُعلَّم «نُفّذ»: {DEVICE_FORBIDDEN_FIX_TEXT}.
                     </p>
                   )}
-                  {outOfRange.has(d.deviceId) && (
-                    <p className="text-[11px] text-muted-foreground m-0" data-testid={`exec-out-of-range-${d.deviceId}`}>{outOfRange.get(d.deviceId)} — لا يُطلب سبب (يُنفَّذ إن أردت).</p>
+                  {outOfRange.has(lineKeyOf(d)) && (
+                    <p className="text-[11px] text-muted-foreground m-0" data-testid={`exec-out-of-range-${lineKeyOf(d)}`}>{outOfRange.get(lineKeyOf(d))} — لا يُطلب سبب (يُنفَّذ إن أردت).</p>
                   )}
-                  {isScheduled(d) && !outOfRange.has(d.deviceId) && (() => {
+                  {isScheduled(d) && !outOfRange.has(lineKeyOf(d)) && (() => {
                     const st = stateOf(d);
                     return (
-                      <p className={`text-[11px] ${st.due ? "text-sky-800 font-medium" : "text-muted-foreground"}`} data-testid={`exec-schedule-${d.deviceId}`}>
+                      <p className={`text-[11px] ${st.due ? "text-sky-800 font-medium" : "text-muted-foreground"}`} data-testid={`exec-schedule-${lineKeyOf(d)}`}>
                         {st.due ? `موعدٌ دوريّ — يحين هذه الجلسة (المرّة ${st.done + 1}${d.times ? ` من ${d.times}` : ""})` : `${scheduleOffNote(st)} (يُنفَّذ إن أردت)`}
                       </p>
                     );
                   })()}
-                  {afterBlock.has(d.deviceId) && !heatOff.has(d.deviceId) && (
-                    <p className="text-[11px] text-sky-900 font-medium m-0" data-testid={`exec-after-block-${d.deviceId}`}>{AFTER_BLOCK_NOTE} — لا يُطلب سبب (يُنفَّذ إن أردت).</p>
+                  {afterBlock.has(lineKeyOf(d)) && !heatOff.has(d.deviceId) && (
+                    <p className="text-[11px] text-sky-900 font-medium m-0" data-testid={`exec-after-block-${lineKeyOf(d)}`}>{AFTER_BLOCK_NOTE} — لا يُطلب سبب (يُنفَّذ إن أردت).</p>
                   )}
-                  {d.centreUse === "adjunct" && !isScheduled(d) && !afterBlock.has(d.deviceId) && !outOfRange.has(d.deviceId) && (
-                    <p className={`text-[11px] ${d.deviceId === turnId ? "text-violet-800 font-medium" : "text-muted-foreground"}`} data-testid={`exec-turn-${d.deviceId}`}>
-                      {d.deviceId === turnId ? "مساعد — دورُه هذه الجلسة" : `${ADJUNCT_OFF_TURN_NOTE} (يُنفَّذ إن أردت)`}
+                  {d.centreUse === "adjunct" && !isScheduled(d) && !afterBlock.has(lineKeyOf(d)) && !outOfRange.has(lineKeyOf(d)) && (
+                    <p className={`text-[11px] ${lineKeyOf(d) === turnId ? "text-violet-800 font-medium" : "text-muted-foreground"}`} data-testid={`exec-turn-${lineKeyOf(d)}`}>
+                      {lineKeyOf(d) === turnId ? "مساعد — دورُه هذه الجلسة" : `${ADJUNCT_OFF_TURN_NOTE} (يُنفَّذ إن أردت)`}
                     </p>
                   )}
                   {heatOff.has(d.deviceId) && (
-                    <p className="text-[11px] text-amber-800 font-medium m-0" data-testid={`exec-heat-off-${d.deviceId}`}>{SHOCKWAVE_DAY_HEAT_NOTE} — لا يُعلَّم «نُفّذ» ولا يُطلب سبب.</p>
+                    <p className="text-[11px] text-amber-800 font-medium m-0" data-testid={`exec-heat-off-${lineKeyOf(d)}`}>{SHOCKWAVE_DAY_HEAT_NOTE} — لا يُعلَّم «نُفّذ» ولا يُطلب سبب.</p>
                   )}
                   {needleLocked && <p className="text-[11px] text-amber-700">الإبرُ الجافة يعلّمها حاملُ «يطبّق الإبر الجافة» وحده.</p>}
                   <div className="grid grid-cols-3 gap-2">
                     <Input type="number" min={0} placeholder="الدقائق" value={l.minutes} disabled={!doneOf(l)}
-                      onChange={(e) => set(i, { minutes: e.target.value })} data-testid={`exec-minutes-${d.deviceId}`} />
-                    <Input className="col-span-2" placeholder={doneOf(l) || isOffTurn(d.deviceId) ? "ملاحظة (اختياري)" : "سببُ عدم التنفيذ *"} value={l.note}
-                      onChange={(e) => set(i, { note: e.target.value })} data-testid={`exec-note-${d.deviceId}`} />
+                      onChange={(e) => set(i, { minutes: e.target.value })} data-testid={`exec-minutes-${lineKeyOf(d)}`} />
+                    <Input className="col-span-2" placeholder={doneOf(l) || isOffTurn(lineKeyOf(d)) ? "ملاحظة (اختياري)" : "سببُ عدم التنفيذ *"} value={l.note}
+                      onChange={(e) => set(i, { note: e.target.value })} data-testid={`exec-note-${lineKeyOf(d)}`} />
                   </div>
                 </div>
               );
@@ -494,7 +498,7 @@ export function ExecuteSessionDialog({ planId, onClose }: { planId: number | nul
 }
 
 // ══ سجلُّ جلسات الخطّة — ما نُفّذ وما لم يُنفَّذ، والإلغاءُ للمسؤول والمشرف العام ═══════════════════════════════
-interface SessionItem { deviceId: number; plannedMinutes: number | null; done: boolean; minutes: number | null; note: string | null; nameAr: string; offTurn?: boolean }
+interface SessionItem { deviceId: number; variantKey?: string; variantAr?: string | null; plannedMinutes: number | null; done: boolean; minutes: number | null; note: string | null; nameAr: string; offTurn?: boolean }
 interface SessionExercise { exerciseId: number; done: boolean; note: string | null; nameAr: string }
 interface SessionRow {
   id: number; sessionDate: string; shift: string; executedByName: string | null; visitId: number | null; noteToSpecialist: string | null;
@@ -555,8 +559,8 @@ export function PlanSessionsHistory({ planId }: { planId: number }) {
           )}
           <ul className="mt-1 space-y-0.5">
             {s.items.map((i) => (
-              <li key={i.deviceId} className={i.done ? "" : i.offTurn ? "text-muted-foreground" : "text-red-700"} data-testid={`session-item-${s.id}-${i.deviceId}`}>
-                {i.done ? "✓" : i.offTurn ? "↻" : "✗"} {i.nameAr}
+              <li key={lineKeyOf(i)} className={i.done ? "" : i.offTurn ? "text-muted-foreground" : "text-red-700"} data-testid={`session-item-${s.id}-${lineKeyOf(i)}`}>
+                {i.done ? "✓" : i.offTurn ? "↻" : "✗"} {deviceLineName(i.nameAr, i.variantAr)}
                 {i.done && i.minutes != null ? ` — ${i.minutes} د` : ""}
                 {i.done && i.plannedMinutes != null && i.minutes != null && i.minutes !== i.plannedMinutes ? ` (الخطّة ${i.plannedMinutes})` : ""}
                 {i.note ? ` — ${i.note}` : ""}

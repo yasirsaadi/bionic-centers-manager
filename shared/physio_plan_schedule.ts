@@ -7,6 +7,7 @@
 //   • والدوريُّ الباقي بعد آخر زيارة يُكمَل زياراتٍ وحده (`afterBlockOffDevices` — جوابُ سليم «أ») — **وصار يُكتب صراحةً على الجهاز** (`afterBlock`).
 // ومنه: زمنُ كلّ زيارة من بنودها المنفَّذة فعلاً، ومدّةُ البرنامج كلِّه، وما يمنع الاعتماد. والشاشةُ والطباعةُ وملخّصُ التجربة يقرأن هذا وحده.
 import { SHOCKWAVE_DEVICE_CODE, isOffOnShockwaveDay } from "./physio_plans";
+import { deviceLineKey, deviceLineName } from "./physio_device_variant";
 
 export interface ScheduleDevice {
   deviceCode: string; nameAr?: string | null; use: "core" | "adjunct"; minutes: number | null; everyDays: number | null; times: number | null;
@@ -17,6 +18,8 @@ export interface ScheduleDevice {
   /** **نطاقُ استعمال الجهاز بالزيارات** (طلبُ المالك بعد التجربة ٣١): يُطبَّق في الزيارات من `visitsFrom` إلى `visitsTo` وحدها
    *  (غيابُ أحدهما = أوّلُ الخطّة أو آخرُها). صريحٌ على الجهاز — لا يُستنتج من النصّ. */
   visitsFrom?: number | null; visitsTo?: number | null;
+  /** §4.is — استعمالُ الجهاز (ترحيل ٢٣٣): الجدولُ **بالسطر** (`deviceLineKey`) — استعمالان للتحفيز يتناوبان كجهازين. والحجبُ يومَ الموجات بالرمز. */
+  variantKey?: string | null; variantAr?: string | null;
 }
 export interface SchedulePlan { totalSessions: number | null; sessionsPerWeek: number | null; sessionMinutes: number | null;
   devices: readonly (ScheduleDevice & { reasonAr?: string | null; reasonEn?: string | null; nameEn?: string | null })[];
@@ -25,10 +28,11 @@ export interface SchedulePlan { totalSessions: number | null; sessionsPerWeek: n
   /** تعليلُ الخطّة (الجرعةُ وسببُها) — جملُه التي تسمّي جهازاً تُقابَل بنطاقه. */
   texts?: { rationaleAr?: string | null; rationaleEn?: string | null } | null }
 
-export interface ScheduleItem { deviceCode: string; nameAr: string; minutes: number | null }
+/** `key` (§4.is): مفتاحُ السطر — الرمزُ نفسُه للسطر الوحيد؛ ودوالُّ البحث أدناه تأخذه أو الرمز. */
+export interface ScheduleItem { deviceCode: string; key?: string; nameAr: string; minutes: number | null }
 export interface SessionTemplate { sessions: number[]; items: ScheduleItem[]; minutes: number; unknown: boolean; over: boolean }
 export interface PeriodicSchedule {
-  deviceCode: string; nameAr: string; everyDays: number; times: number | null; protocolEveryDays: number | null; protocolTimes: number | null;
+  deviceCode: string; key?: string; nameAr: string; everyDays: number; times: number | null; protocolEveryDays: number | null; protocolTimes: number | null;
   /** زياراتُ الخطّة التي يُطبَّق فيها. */ inBlock: number[];
   /** ما يبقى بعد آخر زيارة (زياراتٌ له وحده بالتباعد نفسِه). */ afterBlock: number;
   afterBlockAllowed: boolean;
@@ -39,18 +43,21 @@ export interface PlanSchedule {
   /** يومُ آخر زيارةٍ في الخطّة + ١ (من الزيارة الأولى). */ blockDays: number | null;
   /** مدّةُ البرنامج كلِّه بالأيّام — ومعها زياراتُ الدوريّ بعد الخطّة إن كُتبت. */ programDays: number | null;
   templates: SessionTemplate[]; periodic: PeriodicSchedule[];
-  rotation: { deviceCode: string; nameAr: string; sessions: number[] }[];
+  rotation: { deviceCode: string; key?: string; nameAr: string; sessions: number[] }[];
   /** الأجهزةُ ذاتُ النطاق: زياراتُ نطاقها، وما طُبِّق فيه فعلاً (غيرُ الدوريّ). */
-  ranges: { deviceCode: string; nameAr: string; from: number; to: number; sessions: number[] }[];
+  ranges: { deviceCode: string; key?: string; nameAr: string; from: number; to: number; sessions: number[] }[];
   /** **ما طُبِّق فعلاً** لكلّ جهاز (بعد حجب يوم الموجات) — مصدرُ القوائم والأعداد المختصرة. */
-  applied: { deviceCode: string; nameAr: string; sessions: number[] }[];
+  applied: { deviceCode: string; key?: string; nameAr: string; sessions: number[] }[];
   /** زياراتٌ كان الجهازُ فيها (أساسيّاً أو دورَه أو حان موعدُه) فحُجب لأنّها يومُ الموجات الصادمة. */
-  offOnShockwave: { deviceCode: string; nameAr: string; sessions: number[] }[];
+  offOnShockwave: { deviceCode: string; key?: string; nameAr: string; sessions: number[] }[];
   maxMinutes: number | null; issues: ScheduleIssue[];
 }
 
 const ar = (n: number) => String(n);
-const nameOf = (d: ScheduleDevice) => (d.nameAr && d.nameAr.trim()) || d.deviceCode;
+const nameOf = (d: ScheduleDevice) => deviceLineName((d.nameAr && d.nameAr.trim()) || d.deviceCode, d.variantAr);
+/** §4.is — مفتاحُ السطر في الجدول، ومفتاحُ المُخرَج (القديمُ بلا `key` مفتاحُه رمزُه). */
+const K = (d: ScheduleDevice) => deviceLineKey(d.deviceCode, d.variantKey);
+const EK = (x: { deviceCode: string; key?: string }) => x.key ?? x.deviceCode;
 const periodicOf = (d: ScheduleDevice) => Number.isInteger(d.everyDays) && Number(d.everyDays) > 0;
 /** يومُ الزيارة رقم `s` (١…) من الأولى: الأسبوعُ بعدد زياراته ثمّ يومُها فيه. */
 export function sessionDay(s: number, perWeek: number): number {
@@ -80,11 +87,11 @@ export function planSchedule(p: SchedulePlan): PlanSchedule {
   for (const d of p.devices) {
     if (!periodicOf(d)) continue;
     if (d.protocolEveryDays && Number(d.everyDays) < d.protocolEveryDays) {
-      issues.push({ code: "periodic_interval_below_protocol", kind: "blocking", target: `device:${d.deviceCode}`,
+      issues.push({ code: "periodic_interval_below_protocol", kind: "blocking", target: `device:${K(d)}`,
         reasonAr: `${nameOf(d)}: التباعدُ كلَّ ${d.everyDays} أيّام أقصرُ من فترة التعافي في البروتوكول (كلَّ ${d.protocolEveryDays} أيّام)` });
     }
     if (d.protocolTimes && d.times != null && d.times > d.protocolTimes) {
-      issues.push({ code: "periodic_times_above_protocol", kind: "blocking", target: `device:${d.deviceCode}`,
+      issues.push({ code: "periodic_times_above_protocol", kind: "blocking", target: `device:${K(d)}`,
         reasonAr: `${nameOf(d)}: ${d.times} مرّات أكثرُ من البروتوكول (${d.protocolTimes})` });
     }
   }
@@ -95,13 +102,13 @@ export function planSchedule(p: SchedulePlan): PlanSchedule {
     if (d.visitsFrom == null && d.visitsTo == null) continue;
     const f = d.visitsFrom ?? 1, t = d.visitsTo ?? total;
     if (!Number.isInteger(f) || !Number.isInteger(t) || f < 1 || t > total || f > t) {
-      rangeBad.add(d.deviceCode);
-      issues.push({ code: "device_range_invalid", kind: "blocking", target: `device:${d.deviceCode}`,
+      rangeBad.add(K(d));
+      issues.push({ code: "device_range_invalid", kind: "blocking", target: `device:${K(d)}`,
         reasonAr: `${nameOf(d)}: نطاقُ الاستعمال (الزيارات ${visitSpan(d.visitsFrom ?? "؟", d.visitsTo ?? "؟")}) خارجَ زيارات الخطّة (${visitSpan(1, total)}) — حدّده داخلها` });
     }
   }
-  const fromOf = (d: ScheduleDevice) => (rangeBad.has(d.deviceCode) ? 1 : d.visitsFrom ?? 1);
-  const toOf = (d: ScheduleDevice) => (rangeBad.has(d.deviceCode) ? total : d.visitsTo ?? total);
+  const fromOf = (d: ScheduleDevice) => (rangeBad.has(K(d)) ? 1 : d.visitsFrom ?? 1);
+  const toOf = (d: ScheduleDevice) => (rangeBad.has(K(d)) ? total : d.visitsTo ?? total);
   const inRange = (d: ScheduleDevice, s: number) => s >= fromOf(d) && s <= toOf(d);
   const ranged = (d: ScheduleDevice) => fromOf(d) !== 1 || toOf(d) !== total;
   const lastDay = sessionDay(total, perWeek);
@@ -123,20 +130,20 @@ export function planSchedule(p: SchedulePlan): PlanSchedule {
       const day = sessionDay(s, perWeek);
       if (last === null || day >= last + every) { set.add(s); last = day; }
     }
-    dueAt.set(d.deviceCode, set);
+    dueAt.set(K(d), set);
     const remaining = d.times != null ? Math.max(0, d.times - set.size) : 0;
     //  معروفٌ ومتروكٌ عمداً: `inBlock` و`remaining` قبل حجب يوم الموجات — فالجهازُ الحراريّ الدوريّ الذي حُجب يومَها يُعدّ هنا كأنه أُعطي، فينقص عن `times` مرّةً بلا تعويض.
     //  مراجعةُ Codex على #863: «يُكمَل بعد الزيارات» ينفّذه التنفيذُ للموجات الصادمة وحدها (`shockwaveRemaining` · `afterBlockOffDevices`) —
     //  فلغيرها وعدٌ بزياراتٍ لا تقع: لا يرفع المانع، ويُقال ذلك.
     //  ونطاقٌ ينتهي قبل آخر زيارة لا يُكمَل بعدها — الإكمالُ بعد الخطّة كلِّها وحده.
     const allowed = d.afterBlock === true && d.deviceCode === SHOCKWAVE_DEVICE_CODE && toOf(d) === total;
-    out.periodic.push({ deviceCode: d.deviceCode, nameAr: nameOf(d), everyDays: every, times: d.times, protocolEveryDays: d.protocolEveryDays ?? null,
+    out.periodic.push({ deviceCode: d.deviceCode, key: K(d), nameAr: nameOf(d), everyDays: every, times: d.times, protocolEveryDays: d.protocolEveryDays ?? null,
       protocolTimes: d.protocolTimes ?? null, inBlock: Array.from(set).sort((a, b) => a - b), afterBlock: remaining, afterBlockAllowed: allowed });
     if (remaining > 0) {
       const end = (last ?? 0) + remaining * every;
       if (allowed) programEnd = Math.max(programEnd, end);
       else {
-        issues.push({ code: "periodic_exceeds_block", kind: "blocking", target: `device:${d.deviceCode}`,
+        issues.push({ code: "periodic_exceeds_block", kind: "blocking", target: `device:${K(d)}`,
           reasonAr: `${nameOf(d)} كلَّ ${every} أيّام × ${d.times}: ${ranged(d) ? `نطاقُه (الزيارات ${visitSpan(fromOf(d), toOf(d))}) من ` : ""}${total} زيارة × ${perWeek} في الأسبوع (نحو ${lastDay + 1} يوماً) تتّسع لـ${set.size} مرّات بالتباعد نفسِه ويبقى ${remaining}`
             + (d.deviceCode === SHOCKWAVE_DEVICE_CODE
               ? ` — حدّد: عدداً فرديّاً لا يتجاوز ${set.size}، أو «يُكمَل بعد الزيارات» (${remaining} زيارات له وحده، والبرنامجُ نحو ${end + 1} يوماً)، أو عدّل عددَ الزيارات`
@@ -147,31 +154,31 @@ export function planSchedule(p: SchedulePlan): PlanSchedule {
   out.programDays = programEnd + 1;
   //  زيارةً زيارة: الأساسيُّ ثمّ دورُ المساعد ثمّ الدوريُّ الذي حان — ويومَ الموجات لا حراريّ ولا أمواجَ فوق صوتية.
   const byKey = new Map<string, SessionTemplate>();
-  const rot = new Map<string, number[]>(adj.map((d) => [d.deviceCode, []]));
+  const rot = new Map<string, number[]>(adj.map((d) => [K(d), []]));
   let unknownAny = false;
   //  §٢٠٢٦-١٢-٠٤ (تقريرُ وكيل المتصفّح، الحالة ٥): القوائمُ والأعدادُ تُسجَّل **بعد** حجب يوم الموجات — كانت قبله فتقول القائمةُ المختصرة
   //  «كلّ جلسة» للحراريّ والقالبُ يحجبه. والدورُ نفسُه لا يتغيّر (التنفيذُ يستهلكه)؛ ما يتغيّر ما يُقال إنّه طُبِّق.
-  const used = new Map<string, number[]>(p.devices.map((d) => [d.deviceCode, []]));
-  const off = new Map<string, number[]>(p.devices.map((d) => [d.deviceCode, []]));
+  const used = new Map<string, number[]>(p.devices.map((d) => [K(d), []]));
+  const off = new Map<string, number[]>(p.devices.map((d) => [K(d), []]));
   for (let s = 1; s <= total; s++) {
     //  المساعدون في نطاقهم وحده يتناوبون — والدورُ بعدد الزيارات قبلها، كالتنفيذ (`sessionAdjuncts` بالنطاق نفسِه).
     const adjS = adj.filter((d) => inRange(d, s));
     const turn = adjS.length ? adjS[(s - 1) % adjS.length] : null;
     const coreS = core.filter((d) => inRange(d, s));
-    const due = periodic.filter((d) => dueAt.get(d.deviceCode)!.has(s));
+    const due = periodic.filter((d) => dueAt.get(K(d))!.has(s));
     const swDay = due.some((d) => d.deviceCode === SHOCKWAVE_DEVICE_CODE);
     const items: ScheduleDevice[] = [];
     for (const d of [...coreS, ...(turn ? [turn] : []), ...due]) {
-      if (swDay && isOffOnShockwaveDay(d.deviceCode)) { off.get(d.deviceCode)?.push(s); continue; }
+      if (swDay && isOffOnShockwaveDay(d.deviceCode)) { off.get(K(d))?.push(s); continue; }
       items.push(d);
-      used.get(d.deviceCode)?.push(s);
-      if (turn && d === turn) rot.get(turn.deviceCode)!.push(s);
+      used.get(K(d))?.push(s);
+      if (turn && d === turn) rot.get(K(turn))!.push(s);
     }
-    const key = items.map((d) => d.deviceCode).join("|");
+    const key = items.map((d) => K(d)).join("|");
     const t = byKey.get(key) ?? (() => {
       const minutes = items.reduce((a, d) => a + (d.minutes ?? 0), 0);
       const unknown = items.some((d) => d.minutes == null);
-      const nt: SessionTemplate = { sessions: [], items: items.map((d) => ({ deviceCode: d.deviceCode, nameAr: nameOf(d), minutes: d.minutes })), minutes, unknown,
+      const nt: SessionTemplate = { sessions: [], items: items.map((d) => ({ deviceCode: d.deviceCode, key: K(d), nameAr: nameOf(d), minutes: d.minutes })), minutes, unknown,
         over: p.sessionMinutes != null && minutes > p.sessionMinutes };
       byKey.set(key, nt);
       return nt;
@@ -180,12 +187,12 @@ export function planSchedule(p: SchedulePlan): PlanSchedule {
     if (t.unknown) unknownAny = true;
   }
   out.templates = Array.from(byKey.values());
-  out.rotation = adj.map((d) => ({ deviceCode: d.deviceCode, nameAr: nameOf(d), sessions: rot.get(d.deviceCode)! }));
-  out.ranges = p.devices.filter(ranged).map((d) => ({ deviceCode: d.deviceCode, nameAr: nameOf(d), from: fromOf(d), to: toOf(d),
-    sessions: used.get(d.deviceCode) ?? [] }));
-  out.applied = p.devices.map((d) => ({ deviceCode: d.deviceCode, nameAr: nameOf(d), sessions: used.get(d.deviceCode) ?? [] }));
-  out.offOnShockwave = p.devices.filter((d) => (off.get(d.deviceCode) ?? []).length)
-    .map((d) => ({ deviceCode: d.deviceCode, nameAr: nameOf(d), sessions: off.get(d.deviceCode)! }));
+  out.rotation = adj.map((d) => ({ deviceCode: d.deviceCode, key: K(d), nameAr: nameOf(d), sessions: rot.get(K(d))! }));
+  out.ranges = p.devices.filter(ranged).map((d) => ({ deviceCode: d.deviceCode, key: K(d), nameAr: nameOf(d), from: fromOf(d), to: toOf(d),
+    sessions: used.get(K(d)) ?? [] }));
+  out.applied = p.devices.map((d) => ({ deviceCode: d.deviceCode, key: K(d), nameAr: nameOf(d), sessions: used.get(K(d)) ?? [] }));
+  out.offOnShockwave = p.devices.filter((d) => (off.get(K(d)) ?? []).length)
+    .map((d) => ({ deviceCode: d.deviceCode, key: K(d), nameAr: nameOf(d), sessions: off.get(K(d))! }));
   if (p.phases) issues.push(...deviceRangeIssues(p.devices, { totalSessions: total, phases: p.phases },
     [p.texts?.rationaleAr, p.texts?.rationaleEn].filter((x): x is string => Boolean(x))));
   out.maxMinutes = out.templates.length ? Math.max(...out.templates.map((t) => t.minutes)) : null;
@@ -209,7 +216,7 @@ export const DEVICE_RANGE_TEXT_CODES = new Set(["device_range_conflict", "device
 export function deviceFrequencyAr(deviceCode: string, sch: PlanSchedule, opts: { after?: boolean } = {}): string {
   const offs = offOnShockwaveOf(deviceCode, sch);
   const offText = offs.length ? ` عدا أيام الموجات (الجلسات ${sessionsText(offs)})` : "";
-  const per = sch.periodic.find((x) => x.deviceCode === deviceCode);
+  const per = sch.periodic.find((x) => EK(x) === deviceCode);
   if (per) {
     const base = `كلَّ ${per.everyDays} أيّام${per.times != null ? ` × ${per.times}` : ""}`;
     const ref = per.protocolTimes != null && per.times != null && per.times !== per.protocolTimes ? ` (البروتوكول × ${per.protocolTimes})` : "";
@@ -218,8 +225,8 @@ export function deviceFrequencyAr(deviceCode: string, sch: PlanSchedule, opts: {
     const after = opts.after === false ? "" : per.afterBlock > 0 ? (per.afterBlockAllowed ? `، ثمّ ${per.afterBlock} زيارات له وحده بعد الخطّة` : ` — ويبقى ${per.afterBlock} لا تتّسع لها الخطّة`) : "";
     return `${base}${ref}${inBlock}${offText}${after}`;
   }
-  const rot = sch.rotation.find((x) => x.deviceCode === deviceCode);
-  const rg = sch.ranges.find((x) => x.deviceCode === deviceCode);
+  const rot = sch.rotation.find((x) => EK(x) === deviceCode);
+  const rg = sch.ranges.find((x) => EK(x) === deviceCode);
   const span = rg ? ` في الزيارات ${visitSpan(rg.from, rg.to)}` : "";
   if (rot) {
     const others = deviceAlternates(deviceCode, sch);
@@ -232,31 +239,31 @@ export function deviceFrequencyAr(deviceCode: string, sch: PlanSchedule, opts: {
 }
 /** زياراتُ الجهاز المطبَّقة فعلاً (بعد حجب يوم الموجات). */
 export function appliedOf(deviceCode: string, sch: PlanSchedule): number[] {
-  return sch.applied.find((x) => x.deviceCode === deviceCode)?.sessions ?? [];
+  return sch.applied.find((x) => EK(x) === deviceCode)?.sessions ?? [];
 }
 /** زياراتٌ حُجب فيها الجهازُ لأنّها يومُ الموجات الصادمة. */
 export function offOnShockwaveOf(deviceCode: string, sch: PlanSchedule): number[] {
-  return sch.offOnShockwave.find((x) => x.deviceCode === deviceCode)?.sessions ?? [];
+  return sch.offOnShockwave.find((x) => EK(x) === deviceCode)?.sessions ?? [];
 }
 
 /** **البديلُ في التناوب**: مساعدٌ يلتقي نطاقُه بنطاق الجهاز — لا مَن يُطبَّق في زياراتٍ أخرى. مصدرٌ واحد للورقة ونصّ التكرار. */
 export function deviceAlternates(deviceCode: string, sch: PlanSchedule): string[] {
-  if (!sch.rotation.some((x) => x.deviceCode === deviceCode)) return [];
+  if (!sch.rotation.some((x) => EK(x) === deviceCode)) return [];
   const a = spanOf(sch, deviceCode);
-  return sch.rotation.filter((x) => x.deviceCode !== deviceCode && (() => { const o = spanOf(sch, x.deviceCode); return o.from <= a.to && a.from <= o.to; })())
+  return sch.rotation.filter((x) => EK(x) !== deviceCode && (() => { const o = spanOf(sch, EK(x)); return o.from <= a.to && a.from <= o.to; })())
     .map((x) => x.nameAr);
 }
 /** نطاقُ الجهاز بالزيارات (بلا نطاقٍ = الخطّةُ كلُّها). */
 function spanOf(sch: PlanSchedule, code: string): { from: number; to: number } {
-  const r = sch.ranges.find((x) => x.deviceCode === code);
+  const r = sch.ranges.find((x) => EK(x) === code);
   return r ? { from: r.from, to: r.to } : { from: 1, to: sch.totalSessions ?? Number.MAX_SAFE_INTEGER };
 }
 
 /** **عددُ مرّات الجهاز في الخطّة كلِّها** (ومعه ما بعد الزيارات أو ما لا يتّسع) — عمودُ «العدد» في الورقة وملخّص التجربة من هنا وحده،
  *  ونصُّ التكرار بجانبه بلا ما بعد الزيارات (`after: false`) فلا يُقال مرّتين. */
 export function deviceCountAr(deviceCode: string, sch: PlanSchedule): string {
-  const per = sch.periodic.find((x) => x.deviceCode === deviceCode);
-  const rot = sch.rotation.find((x) => x.deviceCode === deviceCode);
+  const per = sch.periodic.find((x) => EK(x) === deviceCode);
+  const rot = sch.rotation.find((x) => EK(x) === deviceCode);
   const offs = offOnShockwaveOf(deviceCode, sch);
   if (per) {
     //  الدوريُّ المحجوبُ يومَ الموجات: عددُ ما طُبِّق فعلاً.
@@ -265,7 +272,7 @@ export function deviceCountAr(deviceCode: string, sch: PlanSchedule): string {
       ? (per.afterBlockAllowed ? `${n + per.afterBlock} مرّات (${n} في الخطّة + ${per.afterBlock} بعدها)` : `${n} في الخطّة — ويبقى ${per.afterBlock} لا تتّسع لها`)
       : `${n} مرّات`;
   }
-  const rg = sch.ranges.find((x) => x.deviceCode === deviceCode);
+  const rg = sch.ranges.find((x) => EK(x) === deviceCode);
   if (offs.length) return visitsAr(appliedOf(deviceCode, sch).length);
   return rot ? visitsAr(rot.sessions.length) : rg ? visitsAr(rg.sessions.length) : sch.totalSessions ? visitsAr(sch.totalSessions) : "—";
 }
