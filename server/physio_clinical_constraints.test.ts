@@ -36,7 +36,7 @@ import { softDeletePatient } from "./patients/trash_store";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import {
   constraintVerdict, examConstraints, isConstraintIssue, itemRequirementHits, stableFingerprint, type ConstraintSnapshotView,
-  agentConstraintRuleLines, MOVEMENT_TAGS, constraintIdentity,
+  agentConstraintRuleLines, MOVEMENT_TAGS, constraintIdentity, timingExemptPhases, postOpSessionBlock,
 } from "@shared/physio_constraint_gate";
 import { addDaysYmd, protocolDefaultConstraintsForCode } from "@shared/physio_postop_defaults";
 import { parseExamV2 } from "@shared/physio_exam_v2";
@@ -1143,6 +1143,57 @@ async function main() {
           (pvK.json?.view?.constraints ?? []).includes(`لا ثنيَ للركبة فوق 90° — حتى ${addDaysYmd(D, 7)} (أسبوعٌ من تاريخ العملية)`),
           String((pvK.json?.summary ?? []).find((p: any) => p.key === "safety")?.textAr ?? "").includes(`حتى ${addDaysYmd(D, 7)}`)],
         [202, "succeeded", [["knee_flexion_limit", 90, addDaysYmd(D, 7)]], true, [`exercise:1:${kAN}`, `exercise:1:${kKN}`, `exercise:1:${kTG}`].sort(), false, 409, true, true]);
+
+      //  ══ مراجعةٌ مستقلّة (§4.iq) ══
+      //  ل.١٤ (البند ١) — «وضعيةُ الطفل» جثوٌ وقرفصاءٌ عميقة، والنصُّ الحرّ الذي يسمّي تمريناً «لم يُتحقَّق» للقيود الجديدة (فشلاً مغلقاً).
+      const noKneel = examConstraints({ core: { movementRestrictions: ["no_kneeling"] } }, []);
+      const noPray = examConstraints({ core: { movementRestrictions: ["no_floor_prayer"] } }, []);
+      const homeK = (t: string, c: typeof noKneel) => kindsK(constraintVerdict(svK([], t), c, new Map()));
+      const tka90 = examConstraints({ core: { surgery: "yes", surgeryType: "tka", surgeryDate: D } }, [], { asOf: today });
+      same("ل.١٤ **«وضعيةُ الطفل» والنصُّ الحرّ**: وضعيةُ الطفل وchild's pose وbalasana مخالفةٌ للركوع والقرفصاء (وحدِّ الـ90° بعد استبدال الركبة)، "
+        + "و«وضعُ الطفل على بطنه» وصفٌ لا تمرين؛ والبرنامجُ المنزليّ الذي يسمّي تمريناً بلا ذكرٍ للطرف السفليّ «لم يُتحقَّق»، وبلا تمرين لا شيء",
+        [homeK("وضعية الطفل 30 ثانية × 3", noKneel), homeK("Child's pose stretch 30 s x3", noPray), homeK("Balasana hold", noKneel),
+          homeK("وضعية الطفل 30 ثانية", tka90),
+          homeK("وضع الطفل على بطنه للعب ١٠ دقائق", noKneel), homeK("تمطيط ٣٠ ثانية × ٣ مرات يومياً", noKneel), homeK("Cat-camel stretch, 10 reps", noPray),
+          homeK("راجع الطبيب بعد أسبوعين ومعك الأشعة", noKneel)],
+        [[["texts:home_program", "violation"]], [["texts:home_program", "violation"]], [["texts:home_program", "violation"]], [["texts:home_program", "violation"]],
+          [], [["texts:home_program", "unverified"]], [["texts:home_program", "unverified"]], []]);
+
+      //  ل.١٥ (البند ٠) — **المرحلةُ التي أعفاها تقديرُ الزمن وحده** تُعلَّم بأبكر يومٍ يُسمح فيه بها، و**التنفيذُ يومَ الجلسة** يمنع ما يخالف القيدَ النافذ.
+      const exem = (timing: Parameters<typeof constraintVerdict>[3]) => timingExemptPhases(
+        svK([{ pos: 1, from: 1, ex: [exK(1, "ب1", "")] }, { pos: 2, from: 7, ex: [exK(1, "ب1", ""), exK(2, "ب2", "")] }]), tka, tCards, timing).map((x) => [x.position, x.notBefore]);
+      const blockOn = (day: string, ex = [exK(2, "ب2", "")]) => postOpSessionBlock(svK([{ pos: 2, from: 7, ex }]), tka, tCards, day);
+      const b0 = blockOn(today);
+      same("ل.١٥ **نطاقُ المراحل والتنفيذ**: المرحلةُ الثانية (130° بعد الجلسة ٧) أعفاها التقديرُ وحده فتُعلَّم بنهاية القيد، وبعد ثلاث جلساتٍ لا إعفاء (تُحكم بالقيد)؛ "
+        + "والجلسةُ اليومَ بتمرين 130° مرفوضةٌ بالقيد ونهايته، و110° يومَ نهايته وبعدها تمرّ، وقيدُ المعاينة (120°) لا يحكم التنفيذ هنا",
+        [exem({ asOf: today }), exem({ asOf: today, sessionsDone: 3 }), Boolean(b0), b0?.findings.map((f) => f.target),
+          (b0?.textAr ?? "").includes(`نافذٌ حتى ${addDaysYmd(D, 7)}`), blockOn(addDaysYmd(D, 7)), blockOn(today, [exK(1, "ب1", "")])?.findings.map((f) => f.target) ?? null,
+          blockOn(addDaysYmd(D, 7), [exK(1, "ب1", "")])],
+        [[[2, addDaysYmd(D, 7)]], [], true, ["exercise:2:2"], true, null, ["exercise:2:1"], null]);
+
+      //  ل.١٦ (البند ٠) — **على النقاط الحقيقية**: تُصحَّح خطّةُ ل.١٣ وتُعتمد؛ فالمرحلةُ الثانية (بطاقةُ 120°) تُعلَّم في الخطّة والورقة بنهاية القيد،
+      //  وجلسةُ اليوم بالمرحلة الثانية يختارها المعالج ⟵ ٤٠٩ `postop_restriction_in_force` ولا تُكتب جلسة، وبالبطاقة «لم يُنفَّذ» بسببها تمرّ.
+      const rmK = await fix(Number(plK.id), { removeExercises: [{ phase: 1, exerciseId: kKN }, { phase: 1, exerciseId: kTG }, { phase: 1, exerciseId: kAN }] });
+      await fix(Number(plK.id), { reviewTargets: (rmK.json?.findings ?? []).map((f: any) => f.target) });
+      const aK2 = await approve(Number(plK.id));
+      const pvK2 = await call("GET", `/api/physio/plans/${plK.id}/plan-view`, S.sup);
+      const shK = await call("GET", `/api/physio/plans/${plK.id}/sheets/exercises`, S.sup);
+      await call("PUT", `/api/physio/plans/${plK.id}/part-assignments`, S.sup, { devices: TECH, exercises: TECH });
+      const verK = Number((await q(`SELECT opus_version FROM physio_plans WHERE id = $1`, [plK.id]))[0].opus_version);
+      const ph2K = (await q(`SELECT e.exercise_id FROM physio_plan_phase_exercises e JOIN physio_plan_phases ph ON ph.id = e.phase_id
+          WHERE ph.plan_id = $1 AND ph.position = 2 ORDER BY e.position, e.id`, [plK.id])).map((r) => Number(r.exercise_id));
+      const runK = (exs: { exerciseId: number; done: boolean; note: string | null }[]) => call("POST", `/api/physio/plans/${plK.id}/sessions`, S.tech,
+        { parts: ["exercises"], items: [], exercises: exs, phasePosition: 2, phaseManual: true, planVersion: verK, date: today, confirmSameDay: true });
+      const xK1 = await runK(ph2K.map((id) => ({ exerciseId: id, done: true, note: null })));
+      const nSessK = Number((await q(`SELECT count(*)::int AS n FROM physio_plan_sessions WHERE plan_id = $1`, [plK.id]))[0].n);
+      const xK2 = await runK(ph2K.map((id) => ({ exerciseId: id, done: id !== CP2, note: id === CP2 ? "قيدُ ما بعد العملية" : null })));
+      same("ل.١٦ **على النقاط الحقيقية**: الاعتماد بعد التصحيح، و«لا تُبدأ قبل» نهايةِ القيد على المرحلة الثانية في الخطّة وملخّص المعالج والورقة، "
+        + "وجلسةٌ اليومَ بالمرحلة الثانية وبطاقة 120° «نُفّذ» ⟵ ٤٠٩ بالقيد ونهايته ولا جلسة، وبها «لم يُنفَّذ» بسببها ⟵ تُسجَّل",
+        [aK2.status, (pvK2.json?.view?.phases ?? []).map((p: any) => [p.position, p.notBefore?.date ?? null]),
+          String((pvK2.json?.brief?.phases ?? []).find((p: any) => p.position === 2)?.notBefore ?? "").includes(addDaysYmd(D, 7)),
+          shK.status, (shK.json?.postOp?.constraints ?? []).length > 0, (shK.json?.postOp?.phaseNotBefore ?? []).map((x: any) => [x.position, x.notBefore]),
+          ph2K.includes(CP2), xK1.status, xK1.json?.code, String(xK1.json?.error ?? "").includes(`نافذٌ حتى ${addDaysYmd(D, 7)}`), nSessK, xK2.status],
+        [200, [[1, null], [2, addDaysYmd(D, 7)]], true, 200, true, [[2, addDaysYmd(D, 7)]], true, 409, "postop_restriction_in_force", true, 0, 200]);
     }
 
     console.log(`\n⏱️  مدّةُ سيناريو «أ» (بنموذجٍ مزيّف): ${((Date.now() - t0) / 1000).toFixed(1)} ث — لا تقيس زمنَ النموذج الحقيقيّ`);

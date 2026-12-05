@@ -29,6 +29,8 @@ export const SURGEON_ORDER_OPTIONS: readonly { value: SurgeonOrder; en: string; 
 const PROTOCOL_PROCEDURE: Record<string, PostOpProcedure> = {
   "tka-geriatric": "tka", "tha-geriatric": "tha", "acl-reconstruction-adult": "acl", "rotator-cuff-repair-adult": "rotator_cuff",
 };
+/** §4.iq (البند ٤ من المراجعة) — رموزُ البروتوكولات التي تضيف قيداً افتراضيّاً بنفسها (لسياق الكاتب قبل أن يختار بروتوكوله). */
+export const POSTOP_PROTOCOL_CODES: readonly string[] = Object.keys(PROTOCOL_PROCEDURE);
 export const POSTOP_DEFAULT_DAYS = { tka: 7, meniscal_repair: 42, tha: 42 } as const;
 /** الألمُ الشديد (من 10) والتورّمُ الشديد في اختبار المسح — شرطا قيد الرباط الصليبيّ. */
 export const ACL_SEVERE_PAIN = 7;

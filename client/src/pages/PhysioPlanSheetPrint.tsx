@@ -42,7 +42,8 @@ const VIA_HOW: Record<string, string> = { approval: "الاعتماد", direct_e
 interface SheetData {
   sheet: PlanSheet; part: PlanPart | null; version: number; versionId: number; snapshotHash: string; how: string; reason: string | null;
   versionAt: string | null; versionBy: string | null; snapshot: PlanSnapshot; sessionsSoFar?: number;
-  /** سليم Q7 (§4.iq) — قيودُ ما بعد العملية بنهايتها وتنبيهاتُها. */ postOp?: { constraints: string[]; cautions: string[] };
+  /** سليم Q7 (§4.iq) — قيودُ ما بعد العملية بنهايتها وتنبيهاتُها. */ postOp?: { constraints: string[]; cautions: string[];
+    /** §4.iq (البند ٠ من المراجعة) — مرحلةٌ أعفاها تقديرُ الزمن وحده: لا تُبدأ قبل يومها. */ phaseNotBefore?: { position: number; notBefore: string; labelsAr: string[] }[] };
   plan: { id: number; titleAr: string; status: string; branchName: string | null; patient: { id: number; name: string | null; code: string | null } };
   parts: { part: PlanPart; assignee: { id: number; name: string | null } | null; assignedByName: string | null; assignedAt: string | null; assignedVersion: number | null }[];
   substitutions: { id: number; substituteName: string | null; assigneeName: string | null; part: PlanPart | null; dateFrom: string; dateTo: string }[];
@@ -180,6 +181,8 @@ export default function PhysioPlanSheetPrint() {
       out.push({ key: `ph-${p.position}`, node: (
         <div className="ps-phead" data-testid={`ps-phase-${p.position}`}>
           <div className="ps-h">المرحلة {arText(p.position)}: {p.nameAr}{p.sessionFrom && p.sessionTo ? <span className="ps-muted"> — الجلسات {arText(p.sessionFrom)}–{arText(p.sessionTo)}</span> : null}</div>
+          {(() => { const nb = data.postOp?.phaseNotBefore?.find((x) => x.position === p.position);
+            return nb ? <div className="ps-small ps-red" data-testid={`ps-not-before-${p.position}`}><b>لا تُبدأ هذه المرحلة قبل {nb.notBefore}</b> — {nb.labelsAr.join("؛ ")}</div> : null; })()}
           {p.goals && <div className="ps-small"><b>الأهداف: </b>{p.goals}</div>}
           {p.exercises.length > 0 && (full
             ? <div className="ps-exrow ps-exhead"><span /><span>التمرين</span><span>الجرعة</span><span>توقّف إذا</span><span>✓</span></div>

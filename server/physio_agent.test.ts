@@ -1641,11 +1641,29 @@ async function main() {
     const planS1 = await planOfJob(Number(jS1.id));
     const actS1 = (await auditActions(Number(jS1.id))).map((r) => r.action);
     const propS1 = planS1 ? (await call("GET", `/api/physio/plans/${planS1.id}/opus-proposal`, S.sup)).json : null;
-    same("PS.1 **بحثُ المراجع باسم المريض بعد خطّةٍ سليمة ⟵ تُحفظ الخطّة** بملاحظةٍ كبيرة «لم تكتمل المراجعة» يُقرّ بها المعتمِد، والتدقيقُ يقول الاثنين",
-      [jS1.status, planS1?.status, jS1.result?.privacySalvage?.code, jS1.result?.privacySalvage?.stage,
-        (jS1.result?.unresolved?.reviewer ?? []).filter((i: any) => i.id === "privacy_stop").map((i: any) => [i.severity, i.area]),
-        actS1.includes("privacy_stop"), actS1.includes("privacy_salvage"), (propS1?.majorsToAcknowledge ?? []).includes("privacy_stop")],
-      ["succeeded", "pending", "identifier_in_query", "review", [["major", "privacy"]], true, true, true]);
+    //  §4.it (البند ٣ من المراجعة) — **تغييرٌ مقصود**: كان هذا يُنقذ الخطّةَ بملاحظةٍ كبيرة «لم تكتمل المراجعة»، أي بلا مراجعةٍ مستقلّة قطّ.
+    //  فالمراجعُ الذي توقّف قبل أن يُتمّ مراجعتَه لا يُنقذ خطّته — تفشل الوظيفةُ كما فشلت قبل §4.it، والتوقّفُ يُدقَّق.
+    same("PS.1 **بحثُ المراجع باسم المريض قبل أن يُتمّ مراجعتَه ⟵ لا إنقاذ** (لا خطّةَ تُحفظ بلا مراجعةٍ مستقلّة)، والتوقّفُ يُدقَّق",
+      [jS1.status, jS1.error_code, planS1?.status ?? null, jS1.result?.privacySalvage ?? null, actS1.includes("privacy_stop"), actS1.includes("privacy_salvage"), propS1],
+      ["failed", "identifier_in_query", null, null, true, false, null]);
+    //  PS.1ب — **والإنقاذُ باقٍ لما راجعه المراجعُ ودقّقه المدقّق**: «خارج المكتبة» بعد مراجعتها وتدقيقها، والكاتبُ في جولة إصلاح المدقّق يبحث باسم المريض.
+    const pS1b = await patient("hadi saad");
+    await sign(pS1b); await waitJobs(pS1b, 1);
+    resetModel();
+    {
+      const oolS = () => oolPlan({ phases: [phase([exRow(EX1)])], sources: [{ title: "Guide", url: GUIDE, org: "Org", year: 2024, used_for: "dose" }] });
+      queues.writer.push(toOol(), msg([...fetchBlocks(GUIDE), tu("submit_plan", oolS())], "tool_use", { server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 } }),
+        msg(searchBlocks(`hadi saad ${MARK} back pain`, NICE, "x"), "pause_turn"));
+      queues.reviewer.push(pass());
+      queues.auditor.push(auditMsg("concerns", "a5", "major"));
+    }
+    await runAgentOnce({ skipReconcile: true });
+    const jS1b = (await jobsOf(pS1b))[0];
+    same("PS.1ب **بعد مراجعةٍ وتدقيقٍ مكتملين ⟵ الإنقاذُ كما كان**: تُحفظ الخطّةُ بملاحظة «لم تكتمل المراجعة» وملاحظةِ المدقّق",
+      [jS1b.status, (await planOfJob(Number(jS1b.id)))?.status, jS1b.result?.privacySalvage?.code, (jS1b.result?.unresolved?.auditor ?? []).map((i: any) => i.id),
+        (jS1b.result?.unresolved?.reviewer ?? []).map((i: any) => i.id)],
+      ["succeeded", "pending", "identifier_in_query", ["a5", "privacy_stop"], []]);
+
 
     const pS2 = await patient("salim nadhim");
     await sign(pS2); await waitJobs(pS2, 1);
@@ -1689,8 +1707,59 @@ async function main() {
     const revS4 = JSON.stringify(calls.find((c) => c.role === "reviewer")?.body.messages ?? null);
     same("PS.4 **خطّةُ الكاتب منقّاةٌ في مدخل المراجع في كلّ وظيفة** ⟵ هاتفٌ في نصّها لا يوقف المراجعَ (`identifier_leak`)",
       [jS4.error_code ?? null, revS4.includes(phS4), revS4.includes("[REDACTED]"), calls.filter((c) => c.role === "reviewer").length], [null, false, true, 1]);
+    //  PS.5 (البند ٣ من المراجعة) — **سجلُّ البوّابات منقّى كذلك**: سببُ تبديل التمرين (نصٌّ كتبه الكاتب) فيه هاتفُ المريض لا يوقف المراجع.
+    const pS5 = await patient("سبب التبديل");
+    await sign(pS5); await waitJobs(pS5, 1);
+    const phS5 = String((await q(`SELECT phone FROM patients WHERE id = $1`, [pS5]))[0].phone);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor({ exercise_changes: [{ phase: 1, from_exercise_id: EX1, to_exercise_id: EX3, reason_ar: `أسهل — اتّصل على ${phS5}` }] }))]));
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const jS5 = (await jobsOf(pS5))[0];
+    const revS5 = JSON.stringify(calls.find((c) => c.role === "reviewer")?.body.messages ?? null);
+    same("PS.5 **سجلُّ البوّابات منقّى في مدخل المراجع**: هاتفٌ في سبب تبديل التمرين لا يوقفه (`identifier_leak`)، والخطّةُ تُكتب بمراجعتها",
+      [jS5.status, jS5.error_code ?? null, revS5.includes(phS5), /GATE_LOG:[^]*\[REDACTED\]/.test(revS5), calls.filter((c) => c.role === "reviewer").length],
+      ["succeeded", null, false, true, 1]);
+    //  PS.5ب — **وردُّ «راجِع» إلى الكاتب منقّى كذلك**: جولةٌ أولى بلا أجهزة (مانعٌ يُعيده) وسببُ تبديلٍ فيه الهاتف — لا يوقف جولةَ الإصلاح.
+    const pS5b = await patient("رد الاصلاح");
+    await sign(pS5b); await waitJobs(pS5b, 1);
+    const phS5b = String((await q(`SELECT phone FROM patients WHERE id = $1`, [pS5b]))[0].phone);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor({ devices: [], exercise_changes: [{ phase: 1, from_exercise_id: EX1, to_exercise_id: EX3, reason_ar: `أسهل — ${phS5b}` }] }))]),
+      msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const jS5b = (await jobsOf(pS5b))[0];
+    const w2S5b = JSON.stringify(writerCalls()[1]?.body.messages.at(-1) ?? null);
+    same("PS.5ب **ردُّ «راجِع» إلى الكاتب منقّى** (سجلُّ البوّابات فيه): هاتفٌ في سبب التبديل لا يوقف جولةَ الإصلاح، والخطّةُ تُكتب",
+      [jS5b.status, jS5b.error_code ?? null, writerCalls().length, w2S5b.includes("revise"), w2S5b.includes(phS5b)], ["succeeded", null, 2, true, false]);
+
+    //  PS.6 (البند ٤ من المراجعة) — **رمزُ البروتوكول يصل الكاتبَ وقرارَ إعادة الكتابة**: بروتوكولُ «ما بعد إصلاح الكفّة» يضيف «السلبيُّ وحده» بلا شيءٍ في المعاينة،
+    //  فالكاتبُ يقرؤه في `postOpDefaultsByProtocol` قبل أن يختار، وملاحظةُ المراجع عن القيد (كبيرةٌ لا حرجة) تُعيد الكاتب كما يحجب بها الاعتماد.
+    await q(`UPDATE physio_protocols SET code = 'rotator-cuff-repair-adult--opus' WHERE code = 'rotator-cuff-repair-adult'`);
+    await q(`UPDATE physio_protocols SET code = 'rotator-cuff-repair-adult' WHERE id = $1`, [P]);
+    try {
+      const pS6 = await patient("رمز البروتوكول");
+      await sign(pS6); await waitJobs(pS6, 1);
+      resetModel();
+      queues.writer.push(msg([tu("submit_plan", libFor())]), msg([tu("submit_plan", libFor())]));
+      queues.reviewer.push(msg([tu("submit_review", { verdict: "revise", summary_ar: "تخالف قيدَ الكتف", issues: [{ id: "cuff1", severity: "major", area: "contraindication",
+        problem_en: "active shoulder work despite the post-op passive-only restriction", problem_ar: "حركةٌ فاعلة للكتف والقيدُ سلبيٌّ وحده", fix_en: "passive only" }], checked: [] })]), pass());
+      await runAgentOnce({ skipReconcile: true });
+      const jS6 = (await jobsOf(pS6))[0];
+      const ctxS6 = JSON.parse((writerCalls()[0]?.body.messages[0] as any)?.content?.[0]?.text ?? "{}");
+      const byProto = (ctxS6?.constraints?.postOpDefaultsByProtocol ?? []) as any[];
+      same("PS.6 **القيدُ الافتراضيّ برمز البروتوكول**: في سياق الكاتب قبل اختياره، وملاحظةُ المراجع عنه تُعيد الكاتب (جولتان) ثمّ تُكتب الخطّة",
+        [byProto.find((x) => x.protocolCode === "rotator-cuff-repair-adult")?.restrictions?.map((r: any) => r.key) ?? null,
+          (ctxS6?.constraints?.explicitMovementRestrictions ?? []).length, writerCalls().length, calls.filter((c) => c.role === "reviewer").length, jS6.status],
+        [["shoulder_passive_only"], 0, 2, 2, "succeeded"]);
+      await trashD([pS6]);
+    } finally {
+      await q(`UPDATE physio_protocols SET code = 'TEST-OPUS-LIB' WHERE id = $1`, [P]);
+      await q(`UPDATE physio_protocols SET code = 'rotator-cuff-repair-adult' WHERE code = 'rotator-cuff-repair-adult--opus'`);
+    }
     await parkD();
-    await trashD([pE, pE2, pE3, pS1, pS2, pS3, pS3b, pS4]);
+    await trashD([pE, pE2, pE3, pS1, pS1b, pS2, pS3, pS3b, pS4, pS5, pS5b]);
     }
 
     console.log("\n── ط. الجولاتُ والإنهاء ──");

@@ -84,6 +84,7 @@ export default function PhysioPlanViewPrint() {
         out.push({ key: `brief-ph-${ph.position}`, node: (
           <div className="pv-brief-pt pv-brief-phead" data-testid={`pv-brief-phase-${ph.position}`}>المرحلة {ph.position}: {ph.title}{ph.goal ? <span className="pv-muted"> — الهدف: {ph.goal}</span> : null}</div>
         ) });
+        if (ph.notBefore) out.push({ key: `brief-ph-${ph.position}-nb`, node: <div className="pv-brief-ex" style={{ color: "#b91c1c", fontWeight: 700 }} data-testid={`pv-brief-not-before-${ph.position}`}>⚠ {ph.notBefore}</div> });
         ph.exercises.forEach((x, i) => out.push({ key: `brief-ph-${ph.position}-ex-${i}`, node: (
           <div className="pv-brief-ex">
             <div>• <b>{x.nameAr}</b> — {x.dose}</div>
@@ -276,6 +277,7 @@ export default function PhysioPlanViewPrint() {
               <div className="text-sm font-bold">المراحل</div>
               {v.phases.map((ph) => (
                 <div key={ph.position}><b>المرحلة {ph.position}: {ph.nameAr}</b> — {ph.sessions}
+                  {ph.notBefore && <div className="text-red-700 font-semibold" data-testid={`pv-not-before-${ph.position}`}>لا تُبدأ قبل {ph.notBefore.date} — {ph.notBefore.labelsAr.join("؛ ")}</div>}
                   {ph.goal && <div>الهدف: {ph.goal}</div>}
                   {(ph.droppedGoals ?? []).map((g, i) => <div key={`dg${i}`} data-testid={`pv-dropped-goal-${ph.position}-${i}`}>أُسقط: {g.goalAr} — {g.reasonAr}</div>)}
                   {ph.progressWhen && <div>ينتقل حين: {ph.progressWhen}</div>}{ph.education && <div>التعليم: {ph.education}</div>}</div>

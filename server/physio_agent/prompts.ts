@@ -36,6 +36,8 @@ HARD RULES
    constraints.explicitMovementRestrictions are hard gates the code checks on every exercise text, dose, home program and phase text. A
    post-operative default restriction states its end date: every phase that may start before it (at most one session per day from today)
    must obey it; a phase that certainly starts after it need not. constraints.postOpCautions are cautions (not bans) — write them in precautions.
+   constraints.postOpDefaultsByProtocol lists the extra post-operative restrictions (and cautions) that apply ONLY if you choose that protocol
+   code: they are checked exactly like explicitMovementRestrictions once the plan uses that protocol.
 3. Only devices available in branch.devices (availableInBranch = true) can be used.
 4. LIBRARY MODE (mode "library"): the phases, their exercises and the device settings are copied from the protocol by code. You choose: track/path,
    starting phase, total sessions (1..ceiling, which already includes the written extension), sessions/week and minutes not above the protocol's,

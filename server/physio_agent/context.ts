@@ -24,8 +24,8 @@ import { examFingerprint } from "./fingerprint";
 import { attachmentKindEn, type AttachmentRef } from "@shared/physio_exam_attachments";
 import { attachmentBlocks, bareRef, examAttachments } from "../physio_exam_attachments/store";
 import { textSafetyHitsOf } from "@shared/physio_exam_text_safety";
-import { agentConstraintRuleLines } from "@shared/physio_constraint_gate";
-import { protocolDefaultConstraintsForCode } from "@shared/physio_postop_defaults";
+import { agentConstraintRuleLines, constraintIdentity } from "@shared/physio_constraint_gate";
+import { POSTOP_PROTOCOL_CODES, protocolDefaultConstraintsForCode } from "@shared/physio_postop_defaults";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 const clip = (s: unknown, n: number): string | null => (typeof s === "string" && s.trim() ? s.trim().slice(0, n) : null);
@@ -363,6 +363,26 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
       if (!r.isError) { try { protocolDetail = JSON.parse(r.content); } catch { protocolDetail = null; } }
     }
   }
+  //  §4.iq (البند ٤ من المراجعة) — رمزُ البروتوكول المعروف قبل الكتابة، والقيودُ الافتراضية لكلّ بروتوكول عمليةٍ في المكتبة فوق ما بلا رمز.
+  const revisionCode = revision ? await (async () => {
+    const o = revision.obj as any;
+    const pid = o?.currentVersion?.protocolId ?? o?.previousPlan?.plan?.protocolId ?? o?.previousPlan?.gated?.protocolId ?? null;
+    return pid ? (rows(await ex.execute(sql`SELECT code FROM physio_protocols WHERE id = ${pid}`))[0]?.code ?? null) : null;
+  })() : null;
+  const knownProtocolCode: string | null = fast?.protocolCode ?? revisionCode;
+  const postOpByProtocol = (() => {
+    if (!exam || exam.cancelled) return [] as { protocolCode: string; restrictions: ReturnType<typeof agentConstraintRuleLines>; cautions: string[] }[];
+    const base = examConstraintsOfRow(exam, job.qa, { protocolCode: knownProtocolCode });
+    const baseCautions = new Set(protocolDefaultConstraintsForCode(knownProtocolCode, a, { asOf: today }).cautions.map((c) => c.key));
+    const out: { protocolCode: string; restrictions: ReturnType<typeof agentConstraintRuleLines>; cautions: string[] }[] = [];
+    for (const code of POSTOP_PROTOCOL_CODES) {
+      if (code === knownProtocolCode || !library.some((l) => l.code === code)) continue;
+      const extra = examConstraintsOfRow(exam, job.qa, { protocolCode: code }).filter((c) => !base.some((b) => constraintIdentity(b) === constraintIdentity(c)));
+      const cautions = protocolDefaultConstraintsForCode(code, a, { asOf: today }).cautions.filter((c) => !baseCautions.has(c.key)).map((c) => c.en);
+      if (extra.length || cautions.length) out.push({ protocolCode: code, restrictions: agentConstraintRuleLines(extra), cautions });
+    }
+    return out;
+  })();
   const payload: Record<string, unknown> = {
     task: revision ? REVISION_TASK_LINE : fast ? (protocolDetail ? FAST_TASK_LINE_INLINE(fast.protocolCode) : FAST_TASK_LINE(fast.protocolCode)) : onDraft
       ? "Write one physiotherapy treatment plan for this patient from the examination below. It is not signed yet: the examiner is filling it in now, answers your questions inside the form, and signs it after reading your plan."
@@ -395,12 +415,16 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
       approverConstraints: constraints,
       //  واقعةُ ٣٢٩٠ — **قيودُ الحركة والتحميل الصريحة**: بندٌ يخالفها (نصُّ البطاقة أو جرعتُها أو البرنامجُ المنزليّ) لا يُعتمد — بوّابةٌ حتمية لا يرفعها إقرار.
       //  §4.iq (سليم Q8) — بالزاوية ونصّ القاعدة، وسطرُ الصلاة على الأرض لمن اعتادها.
-      explicitMovementRestrictions: agentConstraintRuleLines(examConstraintsOfRow(exam, job.qa),
+      //  §4.iq (البند ٤ من المراجعة) — برمز البروتوكول حين يُعرف قبل الكتابة (المسارُ السريع، أو «التعديل» على نسخةٍ قائمة).
+      explicitMovementRestrictions: agentConstraintRuleLines(examConstraintsOfRow(exam, job.qa, { protocolCode: knownProtocolCode }),
         { floorPrayerHabit: (readStoredAssessment(exam?.assessment) as any)?.module?.floorPrayer === "yes" }),
       //  سليم Q7 (§4.iq) — **تنبيهاتٌ بعد العملية لا تمنع** (الدورانُ الخارجيّ الخفيف بعد المدخل الخلفيّ، والثنيُ بلا تحميل بحسب الجرّاح):
       //  تُكتب في احتياطات الخطّة؛ والقيودُ نفسُها في `explicitMovementRestrictions` بنهايتها.
       postOpCautions: exam && !exam.cancelled
-        ? protocolDefaultConstraintsForCode(null, readStoredAssessment(exam.assessment), { asOf: baghdadTodayYmd() }).cautions.map((c) => c.en) : [],
+        ? protocolDefaultConstraintsForCode(knownProtocolCode, readStoredAssessment(exam.assessment), { asOf: baghdadTodayYmd() }).cautions.map((c) => c.en) : [],
+      //  §4.iq (البند ٤ من المراجعة) — **ما يضيفه بروتوكولٌ بعينه** من القيود الافتراضية بعد العملية (الاستبدالان والرباطُ والكفّة يُعرفون برمزهم):
+      //  البوّاباتُ والاعتمادُ تقرؤها برمز البروتوكول المكتوب، فيعرفها الكاتبُ قبل أن يختار — لا من ردّ البوّابات بعد جولةٍ ضائعة.
+      ...(postOpByProtocol.length ? { postOpDefaultsByProtocol: postOpByProtocol } : {}),
     },
     history,
     //  الأجوبةُ نصٌّ كتبه موظّفٌ — تُنقّى كغيرها، **ولا اسمَ لمن أجاب**.

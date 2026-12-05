@@ -30,6 +30,7 @@ import { partOfDeviceCode, PART_LABELS, PLAN_PARTS, type PlanPart } from "@share
 import { partsOfPlanTx, verdictsFor } from "./assignment";
 import { deviceLineName, variantOf } from "@shared/physio_device_variant";
 import { DEVICE_FORBIDDEN_NOW_CODE, deviceForbiddenNowText, forbiddenDoneItems } from "@shared/physio_plan_guards";
+import { assertPostOpSessionTx } from "./postop_execution";
 
 /** **جلساتُ اليوم** — الخططُ المعتمَدة في الفروع المعطاة، المسنَدةُ إلى السائل أوّلاً، وهل سُجّلت جلستُها اليوم وآخرُ جلسة. */
 export async function todayList(p: { branchIds: number[] | null; userId: number | null; today: string; approver?: boolean }) {
@@ -302,6 +303,9 @@ export async function executeSession(p: {
       const devErr = exerciseDeviceError({ deviceDone: exItem ? exItem.done : null, items: p.exercises });
       if (devErr) throw new PlanError(400, devErr);
     }
+    //  §4.iq (البند ٠ من المراجعة) — **قيدُ ما بعد العملية النافذ يومَ الجلسة**: ما عُلّم «نُفّذ» من تمارين المرحلة المختارة وأجهزتها لا يخالفه.
+    await assertPostOpSessionTx(tx, plan.id, { sessionDate: p.sessionDate, phasePosition,
+      doneExerciseIds: (p.exercises ?? []).filter((x) => x.done).map((x) => x.exerciseId), doneDeviceIds: p.items.filter((i) => i.done).map((i) => i.deviceId) });
     const exerciseName = (id: number) => phaseLinks.find((x) => Number(x.exerciseId) === id)?.nameAr ?? `#${id}`;
     const skippedExercises = (p.exercises ?? []).filter((x) => !x.done).map((x) => `${exerciseName(x.exerciseId)} (${x.note})`).join("، ");
 
@@ -571,6 +575,9 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
       if (exErr) throw new PlanError(400, exErr);
     }
   }
+  //  §4.iq (البند ٠ من المراجعة) — قيدُ ما بعد العملية النافذ يومَ الجلسة، على ما يسجّله هذا الجزءُ وحده.
+  await assertPostOpSessionTx(tx, plan.id, { sessionDate, phasePosition: recordsExercises ? phasePosition : null,
+    doneExerciseIds: recordsExercises ? exercises.filter((x) => x.done).map((x) => x.exerciseId) : [], doneDeviceIds: p.items.filter((i) => i.done).map((i) => i.deviceId) });
   //  **بندٌ واحدٌ نُفّذ على الأقلّ عند الفتح** — من الأجهزة أو التمارين معاً؛ والإكمالُ يقبل «لم يُنفَّذ» كلَّه بأسبابه (المريضُ رفض التمارين).
   if (!session && !p.items.some((i) => i.done) && !exercises.some((x) => x.done)) throw new PlanError(400, "لم يُعلَّم أيُّ بندٍ «نُفّذ» — لا جلسةَ تُسجَّل");
 

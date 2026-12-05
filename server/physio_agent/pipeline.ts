@@ -124,6 +124,7 @@ export interface PrivacySalvage { code: "identifier_in_query" | "identifier_leak
 interface SoundDraft {
   plan: SubmittedPlan; gated: GatedPlan; round: number; reviewer: Issue[]; auditor: Issue[];
   /** خطّةُ «خارج المكتبة» لا تُنقذ قبل أن يدقّقها المدقّق. */ audited: boolean;
+  /** §4.it (البند ٣ من المراجعة) — أتمّ المراجعُ المستقلّ مراجعتَها: لا إنقاذَ لخطّةٍ لم يرها مراجع (نقطةٌ أقدم بلا الحقل ⟵ لم تُراجَع). */ reviewed?: boolean;
 }
 interface State {
   drafts: GatedPlan[]; reviews: (Review & { round: number })[]; audits: (Audit & { round: number })[]; gateLog: GateLogEntry[];
@@ -293,11 +294,18 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
   const revisionBlocks = ctxA.revisionBlock ? [ctxA.revisionBlock] : [];
   //  §4.it — منقّى **في كلّ وظيفة**: رقمٌ في نصّ الكاتب يشبه رمزَ المريض لا يوقف المراجعَ بـ`identifier_leak` بعد خطّةٍ سليمة.
   const planText = (plan: unknown) => JSON.stringify(redactDeep(plan, ctxA.ids));
+  //  §4.it (البند ٣ من المراجعة) — **وسجلُّ البوّابات منقّى كذلك** إلى المراجع والكاتب: فيه نصٌّ كتبه الكاتب (سببُ تبديل التمرين أو إسقاط الهدف)،
+  //  فرقمٌ فيه يشبه الهاتفَ أو الرمز لا يوقف المراجعَ ولا جولةَ الإصلاح. والمحفوظُ في `st.gateLog` كما هو.
+  //  §4.iq (البند ٤ من المراجعة) — رمزُ بروتوكول الخطّة (للقيود الافتراضية بعد العملية) كما تقرؤه البوّاباتُ والاعتماد.
+  const protocolCodeOf = async (protocolId: number | null | undefined): Promise<string | null> => protocolId
+    ? (((await db.execute(sql`SELECT code FROM physio_protocols WHERE id = ${protocolId}`)) as any).rows?.[0]?.code ?? null) : null;
+  const gateLogText = (log: unknown) => JSON.stringify(redactDeep(log, ctxA.ids));
+  const reviseText = (payload: Record<string, unknown>) => JSON.stringify(redactDeep(payload, ctxA.ids));
   let lastDiff: unknown = null;
   //  (الكلفة) السياقُ كتلةٌ ثابتة قبل نصّ الجولة (`cachedContext`) — فجولةُ المراجع التالية تقرؤه من المخزّن؛ وما يتغيّر كلَّ جولةٍ بعده.
   const contextBlock = `CONTEXT (JSON) — the examination context the writer had:\n${ctxA.initialUser}`;
   const reviewInput = (plan: GatedPlan, gateLog: GateLogEntry[], round: number) =>
-    `REVIEW TASK — round ${round}. The examination context the writer had is CONTEXT (JSON, above). The plan after the deterministic gates is PLAN (JSON); GATE_LOG lists what the code removed or clamped.\nPLAN:\n${planText(plan)}\nGATE_LOG:\n${JSON.stringify(gateLog)}${revisionText(lastDiff)}`;
+    `REVIEW TASK — round ${round}. The examination context the writer had is CONTEXT (JSON, above). The plan after the deterministic gates is PLAN (JSON); GATE_LOG lists what the code removed or clamped.\nPLAN:\n${planText(plan)}\nGATE_LOG:\n${gateLogText(gateLog)}${revisionText(lastDiff)}`;
   const auditInput = (plan: GatedPlan, round: number) =>
     `AUDIT TASK — out-of-library plan, round ${round}. CONTEXT (JSON, above) is the examination context; PLAN (JSON) is the plan after the gates; FETCHED lists the URLs the writer opened.\nPLAN:\n${planText(plan)}\nFETCHED:\n${JSON.stringify(Array.from(runCtx.fetched))}`;
 
@@ -348,6 +356,9 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
   async function salvageAfterPrivacyStop(e: AgentFatal): Promise<Outcome | null> {
     const cand = st.sound;
     if (job.kind === "revise" || !cand) return null;
+    //  §4.it (البند ٣ من المراجعة) — **لا إنقاذَ يتخطّى المراجعةَ المستقلّة**: خطّةٌ توقّف حارسُ الخصوصية قبل أن يُتمّ مراجعُها مراجعتَها تفشل
+    //  كما كانت (مدخلُ المراجع وسجلُّ البوّابات منقّيان، فالتوقّفُ هنا من نصٍّ لم يكتبه الكاتب). والإنقاذُ لما راجعه المراجع (ودقّقه المدقّق لـ«خارج المكتبة»).
+    if (cand.reviewed !== true) return null;
     if (cand.plan.mode === "out_of_library" && !cand.audited) return null;
     const plan = redactDeep(cand.plan, ctxA.ids), gated = redactDeep(cand.gated, ctxA.ids);
     if (findAuthoredLeaks(JSON.stringify(plan), ctxA.ids).length || findAuthoredLeaks(JSON.stringify(gated), ctxA.ids).length) return null;
@@ -461,7 +472,7 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
           return { kind: "done", outcome: { kind: "failed", code: "exam_confirmation_needed", detail: examConfirmDetail(list), result: resultOf() } };
         }
         if (g.blocking.length) {
-          if (!final) return { kind: "continue", isError: false, content: JSON.stringify({ status: "revise", round, blockingGateIssues: g.blocking, reviewerIssues: [], auditorIssues: [], gateLog: g.log }) };
+          if (!final) return { kind: "continue", isError: false, content: reviseText({ status: "revise", round, blockingGateIssues: g.blocking, reviewerIssues: [], auditorIssues: [], gateLog: g.log }) };
           const code = g.blocking.some((b) => b.code === "empty_plan") ? "empty_plan" : "gates_blocking";
           return { kind: "done", outcome: { kind: "failed", code, detail: g.blocking.map((b) => b.code).join(","), result: resultOf() } };
         }
@@ -475,7 +486,7 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         if (so) return { kind: "done", outcome: so };
         const review = (rv as { kind: "review"; review: Review }).review;
         st.reviews.push({ ...review, round });
-        if (st.sound) st.sound.reviewer = review.verdict === "revise" ? review.issues : [];
+        if (st.sound) { st.sound.reviewer = review.verdict === "revise" ? review.issues : []; st.sound.reviewed = true; }
         await note("review", reviewStageNote(review.verdict, review.issues.length, "reviewer"));
         if (auditRound) {
           //  جولةُ المدقّق: المراجعُ مرّةً على التعديل، ثمّ المدقّقُ مرّةً أخيرة — وما بقي «لم يُحلّ».
@@ -494,10 +505,11 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         //  (الكلفة) **الحرجةُ وحدها تُعيد الكاتب** (وما لا يرفعه إقرار: ملاحظةُ قيدٍ صريح في المعاينة) — والكبيرةُ والصغيرةُ للمعتمِد «لم تُحلّ».
         if (review.verdict === "revise" && round < 1 + MAX_WRITER_ROUNDS && reviewNeedsRewrite(review.issues,
           //  قيودُ المعاينة من المصدر الذي يحجب به الاعتمادُ (`examConstraintsUnion` — الحيّةُ وأحدثُ معاينةٍ بأيّ استمارة).
-          (await examConstraintsUnion(db, job.patientId, ctxA.exam, job.qa)).length > 0, !!rev)) {
+          //  §4.iq (البند ٤ من المراجعة) — برمز بروتوكول الخطّة: القيدُ الافتراضيّ بعد العملية الذي يحجب الاعتمادَ يُعيد الكاتبَ كذلك.
+          (await examConstraintsUnion(db, job.patientId, ctxA.exam, job.qa, await protocolCodeOf(g.plan.mode === "library" ? g.plan.protocolId : null))).length > 0, !!rev)) {
           //  §4.it — ملاحظةٌ تُعيد الكاتب: الخطّةُ ليست سليمة، فلا تُنقذ إن توقّفت جولةُ الإصلاح.
           st.sound = null;
-          return { kind: "continue", isError: false, content: JSON.stringify({ status: "revise", round, blockingGateIssues: [], reviewerIssues: review.issues, auditorIssues: [], gateLog: g.log }) };
+          return { kind: "continue", isError: false, content: reviseText({ status: "revise", round, blockingGateIssues: [], reviewerIssues: review.issues, auditorIssues: [], gateLog: g.log }) };
         }
         st.unresolved.reviewer = review.verdict === "revise" ? review.issues : [];
         st.accepted = plan; st.acceptedGated = g.plan;
@@ -512,7 +524,7 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
           if (st.sound) { st.sound.audited = true; st.sound.auditor = audit.verdict === "concerns" ? audit.issues : []; }
           if (audit.verdict === "concerns" && !st.auditFixUsed) {
             st.auditFixUsed = true; st.auditPending = true; st.accepted = null; st.acceptedGated = null;
-            return { kind: "continue", isError: false, content: JSON.stringify({ status: "revise", round, blockingGateIssues: [], reviewerIssues: [], auditorIssues: audit.issues, gateLog: g.log }) };
+            return { kind: "continue", isError: false, content: reviseText({ status: "revise", round, blockingGateIssues: [], reviewerIssues: [], auditorIssues: audit.issues, gateLog: g.log }) };
           }
           st.unresolved.auditor = audit.verdict === "concerns" ? audit.issues : [];
         }
