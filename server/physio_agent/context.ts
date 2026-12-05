@@ -19,7 +19,7 @@ import { MAX_QUESTION_ROUNDS, protocolSessionCeiling, WEB_FETCH_BUDGET, WEB_SEAR
 import { AGE_GROUPS, PROTOCOL_CATEGORIES, centreUseOf } from "@shared/physio_protocols";
 import { BODY_REGIONS, EXERCISE_KINDS } from "@shared/physio_exercises";
 import { planLineFromProtocol } from "@shared/physio_plan_diff";
-import { V2_DEVICE_NAMES, examPrecautions, examUnknownSet } from "@shared/physio_exam_v2";
+import { V2_DEVICE_NAMES, examPrecautions, examUnknownSet, type AskableField } from "@shared/physio_exam_v2";
 import { examFingerprint } from "./fingerprint";
 import { attachmentKindEn, type AttachmentRef } from "@shared/physio_exam_attachments";
 import { attachmentBlocks, bareRef, examAttachments } from "../physio_exam_attachments/store";
@@ -287,6 +287,8 @@ export interface AgentContext {
   exam: ExamRow; fingerprint: string; ids: IdentifierSet; today: string;
   /** §4.hd — الإصدارُ الثالث: ما يُسأل عنه ولماذا (يحكم به `ask_questions` و`submit_plan` في الكاتب). */
   v3: boolean; askable: Set<string>; mustAsk: string[];
+  /** §4.it — الخاناتُ نفسُها بأسمائها (`ar`) — يكتب منها الخادمُ أسئلتَه الحتمية (`questions.ts`). */
+  askableFields: AskableField[];
   forbidden: GateForbidden[]; constraints: ApproverConstraint[];
   library: Awaited<ReturnType<typeof libraryIndex>>; knownDevices: Set<string>; branchDevices: Set<string>;
   initialUser: string;
@@ -412,7 +414,7 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
   const revisionRedacted = revision ? redactDeep(revision.obj, ids) : null;
   if (revisionRedacted) payload.revision = revisionRedacted;
   const attachmentBlocksOut = await attachmentBlocks(ex, exam.patientId, exam.attachments);
-  return { exam, fingerprint: fingerprintOf(exam), ids, today, v3, askable: new Set(askableFields.map((f) => f.key)), mustAsk, forbidden, constraints, library, knownDevices, branchDevices, initialUser: JSON.stringify(payload),
+  return { exam, fingerprint: fingerprintOf(exam), ids, today, v3, askable: new Set(askableFields.map((f) => f.key)), askableFields, mustAsk, forbidden, constraints, library, knownDevices, branchDevices, initialUser: JSON.stringify(payload),
     revisionBlock: revision ? revisionBlockText(revision.scope, redactAuthoredText(revision.note, ids)) : null, revisionRedacted, attachmentBlocks: attachmentBlocksOut };
 }
 

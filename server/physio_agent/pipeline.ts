@@ -29,11 +29,13 @@ import { hasActivePlan, type JobRecord } from "./store";
 import { createPlanFromAgentTx, opusStaleness, replaceAwaitingPlanFromAgentTx } from "./plans";
 import { amendCandidate, amendGate, buildRevisionInput, createAmendProposalTx, examConstraintsUnion, snapshotFromGatedTx, type RevisionInput } from "./versions";
 import { diffSnapshots } from "@shared/physio_plan_versions";
-import { redactDeep } from "@shared/physio_agent_privacy";
+import { findAuthoredLeaks, redactAuthoredText, redactDeep } from "@shared/physio_agent_privacy";
+import { deterministicExamQuestions, resumeRewriteNote } from "./questions";
 import { examConfirmDetail, isOpusAwaiting } from "@shared/physio_agent";
 
 export type Outcome =
-  | { kind: "questions"; questions: AgentQuestion[]; result: Record<string, any> }
+  //  §4.it — `source: "server"`: أسئلةُ الخادم الحتمية بلا نموذج (`questions.ts`).
+  | { kind: "questions"; questions: AgentQuestion[]; result: Record<string, any>; source?: "server" }
   | { kind: "declined"; decline: Decline; result: Record<string, any> }
   | { kind: "new_finding"; finding: NewFinding; result: Record<string, any> }
   | { kind: "succeeded"; planId: number }
@@ -52,7 +54,9 @@ export interface Runtime {
   /** ملاحظةٌ قصيرة على المرحلة الجارية تُعرض تحتها («حذفت البوّاباتُ جهازاً»). بلا محتوى الخطّة. */
   noteStage?(stage: string, noteAr: string): Promise<void>;
   onRetry(role: AgentRole, attempt: number, e: unknown): void;
-  onPrivacyStop(kinds: string[]): Promise<void>;
+  onPrivacyStop(kinds: string[], code?: "identifier_in_query" | "identifier_leak"): Promise<void>;
+  /** §4.it — خطّةٌ سليمة أُنقذت بعد توقّف الخصوصية المتأخّر (تدقيقٌ؛ إخفاقُه لا يوقف الحفظ). */
+  onPrivacySalvage?(info: PrivacySalvage): Promise<void>;
   /** §4.he (C4) — ما استهلكته الجولةُ لدورها، يُحفظ في الحال (إخفاقُه لا يوقف الوظيفة). */
   recordUsage?(role: AgentRole, usage: TurnUsage, sentAt: Date): Promise<void>;
   /** §4.ib — زمنُ المراحل (منقّىً بـ`sanitizeTimingEntry`) يُلحق بعمود `timing`؛ إخفاقُه لا يوقف الوظيفة. */
@@ -114,10 +118,18 @@ export function reviewNeedsRewrite(issues: Issue[], examHasConstraints: boolean,
   return issues.some((i) => i.severity === "critical" || (revision && i.severity === "major") || (examHasConstraints && isConstraintIssue(i)));
 }
 
+/** §4.it — ما يُكتب على الوظيفة حين أُنقذت خطّتُها بعد توقّف الخصوصية. */
+export interface PrivacySalvage { code: "identifier_in_query" | "identifier_leak"; kinds: string[]; stage: string; round: number }
+/** آخرُ خطّةٍ مرّت البوّاباتِ بلا مانع ولم تطلب مراجعتُها إعادةَ كتابة — المرشّحةُ للإنقاذ. */
+interface SoundDraft {
+  plan: SubmittedPlan; gated: GatedPlan; round: number; reviewer: Issue[]; auditor: Issue[];
+  /** خطّةُ «خارج المكتبة» لا تُنقذ قبل أن يدقّقها المدقّق. */ audited: boolean;
+}
 interface State {
   drafts: GatedPlan[]; reviews: (Review & { round: number })[]; audits: (Audit & { round: number })[]; gateLog: GateLogEntry[];
   unresolved: { reviewer: Issue[]; auditor: Issue[] }; submissions: number; auditFixUsed: boolean; auditPending: boolean;
   accepted: SubmittedPlan | null; acceptedGated: GatedPlan | null; decline?: Decline; newFinding?: NewFinding;
+  sound: SoundDraft | null; privacySalvage?: PrivacySalvage;
 }
 
 export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
@@ -195,7 +207,7 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
   const st: State = {
     drafts: cp.drafts ?? [], reviews: cp.reviews ?? [], audits: cp.audits ?? [], gateLog: cp.gateLog ?? [],
     unresolved: cp.unresolved ?? { reviewer: [], auditor: [] }, submissions: 0, auditFixUsed: false, auditPending: false,
-    accepted: cp.accepted ?? null, acceptedGated: cp.acceptedGated ?? null,
+    accepted: cp.accepted ?? null, acceptedGated: cp.acceptedGated ?? null, sound: cp.sound ?? null,
   };
   const resultOf = (): Record<string, any> => ({
     drafts: st.drafts, reviews: st.reviews, audits: st.audits, gateLog: st.gateLog, unresolved: st.unresolved,
@@ -204,12 +216,14 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
     usage: { ...runCtx.usage, web, webSearches: web.writer.searches + web.reviewer.searches + web.auditor.searches,
       webFetches: web.writer.fetches + web.reviewer.fetches + web.auditor.fetches }, trace: runCtx.trace.slice(0, 400),
     ...(refusalsSeen.length ? { refusals: refusalsSeen } : {}),
+    ...(st.privacySalvage ? { privacySalvage: st.privacySalvage } : {}),
     ...runMeta, ...(fast ? { fastPath: fast } : {}),
   });
-  const checkpointNow = async (stage: string) => {
+  //  §4.it — `extra`: ما تحتاجه نقطةُ `submitted` وحدها (التقديمُ المعلَّق ووضعُ الكاتب) — والنقاطُ بعدها لا تحمله.
+  const checkpointNow = async (stage: string, extra: Record<string, unknown> = {}) => {
     await tm.step("checkpoint", () => rt.saveCheckpoint({ stage, accepted: st.accepted, acceptedGated: st.acceptedGated, drafts: st.drafts, reviews: st.reviews, audits: st.audits,
       gateLog: st.gateLog, unresolved: st.unresolved, fetchedUrls: Array.from(runCtx.fetched), searchedUrls: Array.from(runCtx.searched),
-      webCounts: web, usage: runCtx.usage }));
+      webCounts: web, usage: runCtx.usage, sound: st.sound, ...extra }));
     hook?.(`after_checkpoint_${stage}`);
   };
   type GateResult = { plan: GatedPlan; log: GateLogEntry[]; blocking: GateLogEntry[]; diff?: unknown };
@@ -275,7 +289,8 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
   //  وكلُّ نصٍّ في الخطّة منقّى (المعتمِدُ قد كتب اسمَ المريض في احتياط).
   const revisionText = (diff: unknown) => rev ? `\nDIFF:\n${JSON.stringify(diff ?? null)}` : "";
   const revisionBlocks = ctxA.revisionBlock ? [ctxA.revisionBlock] : [];
-  const planText = (plan: unknown) => JSON.stringify(rev ? redactDeep(plan, ctxA.ids) : plan);
+  //  §4.it — منقّى **في كلّ وظيفة**: رقمٌ في نصّ الكاتب يشبه رمزَ المريض لا يوقف المراجعَ بـ`identifier_leak` بعد خطّةٍ سليمة.
+  const planText = (plan: unknown) => JSON.stringify(redactDeep(plan, ctxA.ids));
   let lastDiff: unknown = null;
   //  (الكلفة) السياقُ كتلةٌ ثابتة قبل نصّ الجولة (`cachedContext`) — فجولةُ المراجع التالية تقرؤه من المخزّن؛ وما يتغيّر كلَّ جولةٍ بعده.
   const contextBlock = `CONTEXT (JSON) — the examination context the writer had:\n${ctxA.initialUser}`;
@@ -309,7 +324,17 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
   };
 
   try {
-    return await runStages();
+    try {
+      return await runStages();
+    } catch (e) {
+      //  §4.it — **توقّفُ الخصوصية بعد خطّةٍ سليمة لا يُسقطها**: تُحفظ منقّاةً وملاحظةٌ كبيرة يُقرّ بها المعتمِد (لم تكتمل المراجعة).
+      if (e instanceof AgentFatal && (e.code === "identifier_in_query" || e.code === "identifier_leak")) {
+        if (e.code === "identifier_leak") await rt.onPrivacyStop((e.detail ?? "").split(",").filter(Boolean), "identifier_leak").catch(() => {});
+        const saved = await salvageAfterPrivacyStop(e);
+        if (saved) return saved;
+      }
+      throw e;
+    }
   } catch (e) {
     //  الإخفاقُ النهائيّ يحمل ما جرى حتى لحظته (المسوّدات والمراجعات والاستهلاك والأثر) — فلا يمحو السجلَّ.
     if (e instanceof AgentFatal) e.result = resultOf();
@@ -317,8 +342,41 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
     throw e;
   }
 
+  /** §4.it — الإنقاذ: لا لوظيفة «تعديل»، ولا بلا خطّةٍ سليمة، ولا «خارج المكتبة» قبل المدقّق، ولا إن بقي في الخطّة المنقّاة ما يكشف هويّة. */
+  async function salvageAfterPrivacyStop(e: AgentFatal): Promise<Outcome | null> {
+    const cand = st.sound;
+    if (job.kind === "revise" || !cand) return null;
+    if (cand.plan.mode === "out_of_library" && !cand.audited) return null;
+    const plan = redactDeep(cand.plan, ctxA.ids), gated = redactDeep(cand.gated, ctxA.ids);
+    if (findAuthoredLeaks(JSON.stringify(plan), ctxA.ids).length || findAuthoredLeaks(JSON.stringify(gated), ctxA.ids).length) return null;
+    const inAudit = stageNow === "audit";
+    const stop: Issue = { id: "privacy_stop", severity: "major", area: "privacy",
+      problemEn: "Independent review did not complete: the privacy guard stopped the job",
+      problemAr: "لم تكتمل المراجعةُ المستقلّة: أوقف حارسُ الخصوصية الوظيفة — راجع الخطّة كاملةً قبل الاعتماد", fixEn: "" };
+    const unresolved = { reviewer: [...cand.reviewer, ...(inAudit ? [] : [stop])], auditor: [...cand.auditor, ...(inAudit ? [stop] : [])] };
+    if ([...unresolved.reviewer, ...unresolved.auditor].some((i) => i.severity === "critical")) return null;
+    st.unresolved = unresolved;
+    st.accepted = plan; st.acceptedGated = gated;
+    st.privacySalvage = { code: e.code as PrivacySalvage["code"], kinds: (e.detail ?? "").split(",").filter(Boolean).slice(0, 10), stage: stageNow, round: cand.round };
+    await rt.onPrivacySalvage?.(st.privacySalvage).catch(() => {});
+    stageNow = "saving"; await rt.setStage("saving");
+    runCtx.checkpoint();
+    return tm.step("save", saveNow);
+  }
+
   async function runStages(): Promise<Outcome> {
     let outcome: Outcome | null = null;
+    // ══ §4.it — أسئلةُ الخادم الحتمية: ما يلزم قبل الخطّة والمجموعةُ مؤكَّدة ⟵ يُسأل بلا نداءٍ للنموذج ══
+    if (!rev && !st.accepted && ctxA.v3 && ctxA.mustAsk.length) {
+      const d = await tm.step("questions", async () => deterministicExamQuestions(ctxA.mustAsk, ctxA.askableFields, ctxA.askable));
+      if (d) {
+        //  لا جولةَ باقية، أو المسارُ السريع (لا يسأل)، أو لا شيءَ منه يُسأل ⟵ يكمله الفاحصُ في المعاينة.
+        if (d.kind === "not_askable" || job.questionRounds >= MAX_QUESTION_ROUNDS || fast) {
+          return { kind: "failed", code: "exam_confirmation_needed", detail: (d.kind === "not_askable" ? d.keys : ctxA.mustAsk).join(","), result: resultOf() };
+        }
+        return { kind: "questions", questions: d.questions, result: resultOf(), source: "server" };
+      }
+    }
     // ══ الكاتب (ما لم يتجاوزه الاستئناف) ══
     if (!st.accepted) {
       stageNow = "writing"; await rt.setStage("writing");
@@ -376,6 +434,10 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
             { deviceCodes: plan.devices.map((d) => d.deviceCode), protocolCode, outOfLibrary: plan.mode !== "library" });
           if (caution.length) return askFirst(caution);
         }
+        //  §4.it — **نقطةُ `submitted`**: التقديمُ محفوظٌ قبل البوّابات والمراجع — فإعادةُ النشر في أثنائهما تستأنف منه لا من أوّل الكتابة.
+        //  والمسوّداتُ وسجلُّ البوّابات فيها ما قبل هذا التقديم، فالإعادةُ لا تكرّرهما.
+        await checkpointNow("submitted", { pendingInput: input, submissionsBefore: st.submissions, writerMode, oolReason,
+          auditFixUsed: st.auditFixUsed, auditPending: st.auditPending });
         st.submissions += 1;
         const round = st.submissions;
         const auditRound = st.auditPending;
@@ -401,6 +463,9 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
           const code = g.blocking.some((b) => b.code === "empty_plan") ? "empty_plan" : "gates_blocking";
           return { kind: "done", outcome: { kind: "failed", code, detail: g.blocking.map((b) => b.code).join(","), result: resultOf() } };
         }
+        //  §4.it — خطّةٌ مرّت البوّاباتِ بلا مانع: المرشّحةُ للإنقاذ إن أوقف حارسُ الخصوصية مراجعتَها.
+        //  وفي جولة المدقّق تبقى ملاحظاتُ مدقّقه الأوّل معها (لم يُرَ التعديلُ بعد).
+        st.sound = { plan, gated: g.plan, round, reviewer: [], auditor: auditRound ? (st.audits.at(-1)?.issues ?? []) : [], audited: false };
         //  §4.hz — المسارُ السريع: البوّاباتُ الحتمية هي المراجع — لا مراجعَ مستقلّ ولا مدقّق.
         if (writerMode === "fast") { st.accepted = plan; st.acceptedGated = g.plan; return { kind: "done", outcome: { kind: "done" } }; }
         const rv = await runReviewer(g.plan, g.log, round);
@@ -408,6 +473,7 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         if (so) return { kind: "done", outcome: so };
         const review = (rv as { kind: "review"; review: Review }).review;
         st.reviews.push({ ...review, round });
+        if (st.sound) st.sound.reviewer = review.verdict === "revise" ? review.issues : [];
         await note("review", reviewStageNote(review.verdict, review.issues.length, "reviewer"));
         if (auditRound) {
           //  جولةُ المدقّق: المراجعُ مرّةً على التعديل، ثمّ المدقّقُ مرّةً أخيرة — وما بقي «لم يُحلّ».
@@ -427,6 +493,8 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         if (review.verdict === "revise" && round < 1 + MAX_WRITER_ROUNDS && reviewNeedsRewrite(review.issues,
           //  قيودُ المعاينة من المصدر الذي يحجب به الاعتمادُ (`examConstraintsUnion` — الحيّةُ وأحدثُ معاينةٍ بأيّ استمارة).
           (await examConstraintsUnion(db, job.patientId, ctxA.exam, job.qa)).length > 0, !!rev)) {
+          //  §4.it — ملاحظةٌ تُعيد الكاتب: الخطّةُ ليست سليمة، فلا تُنقذ إن توقّفت جولةُ الإصلاح.
+          st.sound = null;
           return { kind: "continue", isError: false, content: JSON.stringify({ status: "revise", round, blockingGateIssues: [], reviewerIssues: review.issues, auditorIssues: [], gateLog: g.log }) };
         }
         st.unresolved.reviewer = review.verdict === "revise" ? review.issues : [];
@@ -439,6 +507,7 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
           const audit = (au as { kind: "audit"; audit: Audit }).audit;
           st.audits.push({ ...audit, round });
           await note("audit", reviewStageNote(audit.verdict, audit.issues.length, "auditor"));
+          if (st.sound) { st.sound.audited = true; st.sound.auditor = audit.verdict === "concerns" ? audit.issues : []; }
           if (audit.verdict === "concerns" && !st.auditFixUsed) {
             st.auditFixUsed = true; st.auditPending = true; st.accepted = null; st.acceptedGated = null;
             return { kind: "continue", isError: false, content: JSON.stringify({ status: "revise", round, blockingGateIssues: [], reviewerIssues: [], auditorIssues: audit.issues, gateLog: g.log }) };
@@ -447,13 +516,28 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         }
         return { kind: "done", outcome: { kind: "done" } };
       };
-      let writerOut: any;
-      for (;;) {
-        const first = writerMode === "out_of_library" && oolReason !== null ? `${ctxA.initialUser}\n\n${oolPassNote(oolReason)}` : ctxA.initialUser;
+      let writerOut: any = null;
+      //  §4.it — **الاستئنافُ من نقطة `submitted`**: التقديمُ المحفوظ يُعاد على البوّابات (طازجةً — قد تغيّر سياقُها) والمراجع بلا كاتب؛
+      //  وإن طلب ذلك إصلاحاً بدأ الكاتبُ محادثتَه بتقديمه السابق وردِّ الخادم عليه (`resumeRewriteNote`) لا من الصفر.
+      let resumeNote: string | null = null;
+      if (cp.stage === "submitted" && cp.pendingInput !== undefined && cp.pendingInput !== null) {
+        if (!fast && (cp.writerMode === "library" || cp.writerMode === "out_of_library")) writerMode = cp.writerMode;
+        oolReason = typeof cp.oolReason === "string" ? cp.oolReason : null;
+        st.submissions = Math.max(0, Number(cp.submissionsBefore) || 0);
+        st.auditFixUsed = cp.auditFixUsed === true; st.auditPending = cp.auditPending === true;
+        const r = await writerHandler("submit_plan", cp.pendingInput);
+        if (r.kind === "done") writerOut = r.outcome;
+        else resumeNote = resumeRewriteNote(redactDeep(cp.pendingInput, ctxA.ids), redactAuthoredText(r.content, ctxA.ids));
+      }
+      while (writerOut === null) {
+        const base = writerMode === "out_of_library" && oolReason !== null ? `${ctxA.initialUser}\n\n${oolPassNote(oolReason)}` : ctxA.initialUser;
+        const first = resumeNote ? `${base}\n\n${resumeNote}` : base;
+        resumeNote = null;
         writerOut = await runConversation("writer", first, runCtx, writerHandler, revisionBlocks, { mode: writerMode, attachments: ctxA.attachmentBlocks });
         if (writerOut?.kind === "switch_ool" && writerMode === "library") {
           writerMode = "out_of_library"; oolReason = String(writerOut.reason);
           await note("writing", "لا بروتوكولَ في المكتبة يناسب — يبحث في الإرشادات");
+          writerOut = null;
           continue;
         }
         break;

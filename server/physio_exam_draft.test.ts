@@ -660,13 +660,13 @@ async function main() {
     //  تقريرُ وكيل المتصفّح (قرارُ المالك ٢٠٢٦-١١-٣٠) — **«غير معروف / لم يُقَس» في الاستمارة جوابٌ تامّ**: لا رقمَ يُخترع، والجولةُ تسجّله، والخانةُ تبقى فارغة.
     {
       const pU = await patient("غير معروف");
-      const aU = { ...v3, core: { ...v3.core, group: "foot_ankle" }, module: { condition: "achilles", priorRupture: "no" } };
+      //  §4.it — المجموعةُ مؤكَّدة فالسؤالُ عن نوع الوتر سؤالُ الخادم (بلا نموذج) بكلّ ما يلزم: السكّريُّ والصيامُ مسجَّلان فيبقى نوعُ الوتر وحده.
+      const aU = { ...v3, core: { ...v3.core, group: "foot_ankle", diabetes: "no", fasting: "no" }, module: { condition: "achilles", priorRupture: "no" } };
       const dU = await openDraft(pU, form({ diagnosis: DX, assessment: aU }));
       await call("POST", `/api/physio/exam-drafts/${dU.id}/opus`, S.spec, { baseVersion: 1 });
       resetModel();
-      queues.writer.push(msg([tu("ask_questions", { questions: [
-        { id: "t", text_ar: "ما نوعُ اعتلال الوتر؟", why_en: "gate", affects: "exam_field", exam_fields: ["module.tendonType"] }] })]));
       await runAgentOnce({ skipReconcile: true });
+      same("F.4 (تمهيد) **سؤالُ الخادم عن نوع الوتر بلا نداءٍ للنموذج**", [calls.length, (await jobsOf(pU))[0].questions?.map((x: any) => x.examFields)], [0, [["module.tendonType"]]]);
       const blank = await call("POST", `/api/physio/exam-drafts/${dU.id}/opus/continue`, S.spec, { baseVersion: 1, answers: [] });
       await put(dU.id, 1, form({ diagnosis: DX, assessment: { ...aU, unknownFields: ["module.tendonType", "core.group"] } }));
       const contU = await call("POST", `/api/physio/exam-drafts/${dU.id}/opus/continue`, S.spec, { baseVersion: 2, answers: [] });
