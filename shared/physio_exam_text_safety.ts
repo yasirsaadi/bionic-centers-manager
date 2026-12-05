@@ -102,15 +102,22 @@ export const SKIN_BURN_SOURCES = ["حار", "ساخن", "نار", "ماء", "م�
   "صعقه", "كيمياوي", "كيماوي", "حامض", "تيزاب", "اسيد", "طبخ", "سيكار", "جكاره", "شمس", "درجه", "ندبه", "ملتئم", "جلدي", "متقرح", "تقرح", "قديم", "كبيره"] as const;
 /** «أثر» و«آثار» كلمةً كاملة: و/ف ثمّ ب/ل/لل ثمّ ال، وبعدها ا/ه/ها/هم/هما — ولا حرفَ عربيّاً ملاصقاً قبلها ولا بعدها. */
 export const BURN_TRACE = `(?<!${AR})(و|ف)?(ب|ل|لل)?(ال)?(اثر|اثار)(ا|ه|ها|هم|هما)?(?!${AR})`;
+//  ══ **«حرق» كلمةٌ لا جزءُ كلمة** (تقريرُ وكيل كروم ٢٠٢٦-١٢-٠٥ — «متلازمة الشريط الحرقفي الظنبوبي» أوقفت Bionic AI بتناقض «حرقٍ جلديّ») ══
+//  «الحرقفي» و«الحرقفة» و«حرقفية» عظمُ الحوض (ilium) لا حرق، و«محروقات» وقودٌ لا حروق. فالجذرُ لا يُلتقط داخل كلمةٍ أطول:
+//  **بعده لاحقةٌ من قائمةٍ مسمّاة وحدها ثمّ حدُّ الكلمة** — «حرقت» «حرقها» «حرقين» «حرقهم» «حرقوا» تبقى، و«حرقه» وحدها لقواعد «حرقة» أدناه،
+//  و«حرقان» ألمٌ كما كان. **وقبله ما شاء** («انحرقت» «يحرق» «وبالحرق»): الخطرُ في ما يلي الجذر هنا لا في ما يسبقه.
+//  و«حروق» و«محروق» بسوابق الكلمة العربية وحدها (و/ف ثمّ ب/ل/لل ثمّ ال) — فـ«محروقات» لا تُقرأ «حروقاً».
+const BURN_VERB_SUFFIX = "(ت|تين|تها|ته|تهم|تي|ها|هم|هما|ين|وا|وه|ات|نا|ي|و)?";
+const AR_CLITICS = `(?<!${AR})(و|ف)?(ب|ل|لل)?(ال)?`;
 const ORGAN_AFTER = "(?! (في |ب)?(ال)?(معد|بول|صدر|فم|عين|مري|بلعوم|حلق|لسان))";
 const NEURAL_BEFORE_UNNEGATED = `(?<!(?<!${AR})(${SKIN_NEURAL_NEGATORS.join("|")})\\s+([^\\s.\\n؛]+\\s+)?)(?<!${AR})(و|ف|ب|ل|ال|بال|وال)?(${SKIN_NEURAL_BEFORE.join("|")})`;
 const SKIN_TERMS = new RegExp([
   "wound", "(?<!\\b(peptic|gastric|duodenal|stomach) )ulcer(?!ative)", "\\bburn(s|ed|t)?\\b", "\\bburn[- ]?(scar|wound|injur|contracture)", "sunburn",
-  "جرح", "جروح", `قر(ح|وح)(?!${AR}* (في |ب)?(ال)?(معد|اثني|اثنا|هضمي))`, `حرق(?!ان|ه(?!${AR}))`,
+  "جرح", "جروح", `قر(ح|وح)(?!${AR}* (في |ب)?(ال)?(معد|اثني|اثنا|هضمي))`, `حرق${BURN_VERB_SUFFIX}(?!${AR})`,
   `(?<=(?<!${AR})(و|ف)?(ب|ل|لل)?(ال)?(ندبه|اثر|اثار|موضع|مكان) )حرقه`,
   `حرقه(?!${AR})${ORGAN_AFTER}(?=[^.\\n،؛]*(${[...SKIN_BURN_SOURCES].join("|")}|${BURN_TRACE}))`,
   `(?<!${NEURAL_BEFORE_UNNEGATED}[^.\\n؛]*)حرقه(?!${AR})${ORGAN_AFTER}(?![^.\\n؛]*(${SKIN_NEURAL_AFTER.join("|")}))`,
-  "حروق", "محروق",
+  `${AR_CLITICS}حروق(ه|ها|هم|ات)?(?!${AR})`, `${AR_CLITICS}محروق(ه|ين|ا)?(?!${AR})`,
 ].join("|"));
 
 /** المفتاحُ في ورقة السلامة، واسمُه، ومتى يخالفه النصّ (الورقةُ تقول «لا»)، والكلماتُ. */
@@ -134,10 +141,10 @@ export const TEXT_SAFETY_TERMS: readonly { key: string; labelAr: string; when: (
   { key: "core.metalInField", labelAr: "معدنٌ في منطقة العلاج", when: (a) => a.core?.metalInField === "no",
     terms: /(?<!growth )plate(?!let)|screw|\bnail\b|\brod\b|arthroplasty|(?<!\b(hormone|fluid|vitamin d|vitamin|electrolyte|iron|enzyme|nicotine|calcium|estrogen|oestrogen|testosterone) )replacement|prosthe|fixat|صفيحه|براغي|مسامير|مسمار(?! (ال)?لحم)|بلاتين|مفصل صناعي|(استبدال|تبديل) (ال)?مفصل|تثبيت داخلي|مثبت خارجي|شظيه|شظايا/ },
   { key: "redFlags.cauda_equina", labelAr: "أعراضُ ذيل الفرس", when: (a) => a.redFlags?.cauda_equina === "no",
-    terms: /saddle(?! (height|position|seat))|cauda|incontinen|urinary retention|خدر العجان|العجان|سلس(?!ل)|احتباس(?! (ال)?(سوائل|ماء))/ },
+    terms: /saddle(?! (height|position|seat))|cauda|incontinen|urinary retention|خدر العجان|العجان|سلس(?!ل|(ه|ا)(?![ء-ي])(?! (ال)?(بول|براز)))|احتباس(?! (ال)?(سوائل|ماء))/ },
   { key: "redFlags.cardiac", labelAr: "ألمُ الصدر أو الإغماء", when: (a) => a.redFlags?.cardiac === "no",
     terms: /chest pain|syncope|(الم|وجع) (في |ب)?(ال)?صدر|ضيق نفس|اغماء/ },
-  { key: "redFlags.fracture", labelAr: "كسر", when: (a) => a.redFlags?.fracture === "no", terms: /fracture|كسر|كسور/ },
+  { key: "redFlags.fracture", labelAr: "كسر", when: (a) => a.redFlags?.fracture === "no", terms: /fracture|(?<!م)كسر|مكسر(?!ات)|كسور/ },
   { key: "redFlags.dvt_pe", labelAr: "خثرة", when: (a) => a.redFlags?.dvt_pe === "no",
     terms: /\bdvt\b|thrombo(?!cyt|lys|lyt)|(?<!cardio)embol(?!ic (stroke|infarct|cva))|خثره|جلطه في الساق|جلطه رئويه|جلطه بالساق/ },
 ];
@@ -169,7 +176,7 @@ export const textSafetyConflictsOf = (a: unknown, texts: readonly (string | null
 /** **حالاتُ المكتبة التي يذكرها النصّ** — ما له موانعُ أو مدخلاتُ بوّابةٍ خاصّة به. «غير ذلك» لا تصحّ معها. */
 const LIBRARY_CONDITION_TERMS: readonly { labelAr: string; terms: RegExp }[] = [
   { labelAr: "أسفل الظهر والجذر القطنيّ", terms: /low back|lumbar|sciatica|(?<!\b(tmj|jaw|temporomandibular|articular) )\bdisc\b|ديسك|(?<!(بعد|قبل) )الظهر|الم ظهر|قطني|انزلاق غضروفي|عرق النسا|(^|[\s،.])النسا([\s،.]|$)/ },
-  { labelAr: "الرقبة", terms: /(?<!femoral )\bneck\b(?! of (the )?(femur|humerus|bladder|womb))|cervical(?! (cancer|smear|cerclage))|(ال)?رقبه(?! (ال)?(فخذ|عظم))|(ال)?عنق(?! (ال)?(رحم|فخذ|عظم|مثانه))/ },
+  { labelAr: "الرقبة", terms: /(?<!femoral )\bneck\b(?! of (the )?(femur|humerus|bladder|womb))|cervical(?! (cancer|smear|cerclage))|(ال)?رقبه(?! (ال)?(فخذ|عظم))|(ال)?عنق(?!ود| (ال)?(رحم|فخذ|عظم|مثانه))/ },
   { labelAr: "الجلطة الدماغية", terms: /(?<!(heat|sun) )stroke|\bcva\b|hemipleg|جلطه دماغيه|جلطه بالدماغ|سكته دماغيه|شلل نصفي/ },
   { labelAr: "التصلّب اللويحيّ", terms: /multiple sclerosis|(?<![\d.] ?)\bms\b|تصلب لويحي|التصلب اللويحي|التصلب المتعدد/ },
   { labelAr: "شلل العصب الوجهيّ", terms: /bell'?s|facial (nerve )?palsy|شلل الوجه|شلل وجهي|العصب الوجهي|شلل بل(?![ء-ي])|لقوه/ },
