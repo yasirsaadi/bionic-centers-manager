@@ -12,7 +12,7 @@ import {
 import type { MeasureDef } from "@shared/physio_assessments";
 import { deviceParamsLine, doseLine, mergeDose, normalizeDeviceParams } from "@shared/physio_exercises";
 import {
-  missingDeviceSettings, protocolSettingsBlockers, scheduleLabel, settingsBlockedMessage, type SettingsBlocker,
+  INTERNAL_PROGRAM_AR, INTERNAL_PROGRAM_EN, runsOnInternalProgram, scheduleLabel,
 } from "@shared/physio_device_settings";
 import { getPhases } from "./exercises_store";
 import { searchProtocolIds } from "./search";
@@ -65,7 +65,7 @@ export async function listProtocols(p: { q?: string; category?: string; ageGroup
   if (p.category) conds.push(eq(physioProtocols.category, p.category));
   if (p.ageGroup) conds.push(eq(physioProtocols.ageGroup, p.ageGroup));
   if (p.status) conds.push(eq(physioProtocols.status, p.status));
-  const rows = await withSettingsMissing(await listRows(conds));
+  const rows = await listRows(conds);
   const q = (p.q ?? "").trim();
   if (!q) return rows;
   const matches = await searchProtocolIds(rows.map((r) => r.id), q, p.lang);
@@ -88,17 +88,7 @@ async function listRows(conds: any[]) {
     .orderBy(asc(physioProtocols.category), asc(physioProtocols.titleAr));
 }
 
-/**
- * **إعداداتُ جهازٍ ناقصة** (§4.dn) لكلّ بروتوكولٍ في القائمة — شارةٌ في المكتبة تقول للمشرف أين ينتظر جهازُه إعداداتِه قبل الاعتماد.
- */
-async function withSettingsMissing<T extends { id: number }>(rows: T[]): Promise<(T & { settingsMissing: number })[]> {
-  if (!rows.length) return [];
-  const lines = await db.select({ protocolId: physioProtocolDevices.protocolId, params: physioProtocolDevices.params,
-    centreUse: physioProtocolDevices.centreUse, evidence: physioProtocolDevices.evidence, code: devices.code })
-    .from(physioProtocolDevices).innerJoin(devices, eq(devices.id, physioProtocolDevices.deviceId))
-    .where(inArray(physioProtocolDevices.protocolId, rows.map((r) => r.id)));
-  return rows.map((r) => ({ ...r, settingsMissing: protocolSettingsBlockers(lines.filter((l) => l.protocolId === r.id)).length }));
-}
+//  جوابُ سليم Q5 (٢٠٢٦-١٢-٠٥) — شارةُ «إعداداتُ جهازٍ قبل الاعتماد» في المكتبة (`settingsMissing`) تقاعدت: الأجهزةُ ببرامجها الداخلية.
 
 /** البروتوكولُ كاملاً: أجهزتُه بأسمائها وتوفّرِ كلٍّ منها في كلّ فرع، وصورُه بلا محتواها. */
 export async function getProtocol(id: number) {
@@ -130,8 +120,7 @@ export async function getProtocol(id: number) {
     //  «استعمالُ المركز» فعّالاً — المكتوبُ أو المشتقُّ من درجة الدليل (`centreUse`)، ومعه هل كُتب (`centreUseSet`).
     devices: lines.map((l) => ({ ...l, centreUse: centreUseOf(l), centreUseSet: l.centreUse !== null && l.centreUse !== undefined,
       availableBranchIds: avail.filter((a) => a.deviceId === l.deviceId && a.available).map((a) => a.branchId) })),
-    //  §4.dn — **موانعُ الاعتماد**: كلُّ جهازٍ مستعمَلٍ ناقصِ الإعدادات بخاناته؛ والمشرفُ يراها لافتةً قبل أن يعتمد.
-    settingsBlockers: protocolSettingsBlockers(lines),
+    //  جوابُ سليم Q5 (٢٠٢٦-١٢-٠٥) — «موانعُ الاعتماد» بإعدادات الجهاز (`settingsBlockers`، §4.dn) تقاعدت: لا مانعَ، والفارغُ برنامجُ الجهاز الداخليّ.
     images,
     measures,
     //  §4.cx — مراحلُ البرنامج بتمارينها وبطاقاتها كاملة.
@@ -216,14 +205,6 @@ export async function assertDevices(lines: DeviceLineInput[]): Promise<{ id: num
   return found.map((f) => ({ id: Number(f.id), code: f.code, nameAr: f.nameAr, nameEn: f.nameEn ?? f.nameAr }));
 }
 
-/** موانعُ الاعتماد لسطور طلبٍ قبل أن تُكتب — بأسماء الأجهزة من `assertDevices`. */
-function blockersOf(lines: DeviceLineInput[], found: { id: number; code: string; nameAr: string; nameEn: string }[]): SettingsBlocker[] {
-  return protocolSettingsBlockers(lines.map((l) => {
-    const d = found.find((f) => f.id === l.deviceId);
-    return { code: d?.code, nameAr: d?.nameAr, nameEn: d?.nameEn, params: l.params, centreUse: l.centreUse, evidence: l.evidence };
-  }));
-}
-
 export async function createProtocol(input: ProtocolInput, actor: Actor) {
   await assertDevices(input.devices);
   try {
@@ -243,15 +224,14 @@ export async function createProtocol(input: ProtocolInput, actor: Actor) {
 
 /**
  * تعديلٌ كامل — والحالةُ بعده يقرّرها المُنادي (`statusAfterEdit`). يُرجع ما قبلُ وما بعدُ لسطر التدقيق.
- * **ولا يبقى معتمَداً وفيه جهازٌ مستعمَلٌ ناقصُ الإعدادات** (§4.dn): يعود مسوّدةً ويقول لماذا (`settingsBlockers`).
+ * (كان المعتمَدُ يعود مسوّدةً إن نقصت فيه إعداداتُ جهازٍ مستعمَل — §4.dn؛ ورُفع ذلك بجواب سليم Q5 ٢٠٢٦-١٢-٠٥: الأجهزةُ ببرامجها الداخلية.)
  */
 export const MAX_TOTAL_RANGE_ERROR = "أقصى عدد الجلسات بين عدد الجلسات و300";
 export const TOTAL_ABOVE_MAX_ERROR = "عددُ الجلسات فوق الأقصى المكتوب — يرفعه المسؤولُ أو المشرفُ العام";
 export async function updateProtocol(id: number, input: ProtocolInput, requestedStatus: ProtocolStatus, actor: Actor,
   opts: { maxTotalSessions?: number | null } = {}) {
-  const found = await assertDevices(input.devices);
-  const settingsBlockers = blockersOf(input.devices, found);
-  const nextStatus: ProtocolStatus = requestedStatus === "approved" && settingsBlockers.length ? "draft" : requestedStatus;
+  await assertDevices(input.devices);
+  const nextStatus: ProtocolStatus = requestedStatus;
   try {
     return await db.transaction(async (tx) => {
       const [before] = await tx.select().from(physioProtocols).where(eq(physioProtocols.id, id)).for("update");
@@ -284,7 +264,7 @@ export async function updateProtocol(id: number, input: ProtocolInput, requested
           oldValues: { maxTotalSessions: before.maxTotalSessions }, newValues: { maxTotalSessions: opts.maxTotalSessions, overPlans: warnings.length },
           notes: "أقصى عدد الجلسات مع التمديد المكتوب", tx });
       }
-      return { before: { ...before, devices: beforeDevices }, after, demoted: demote, settingsBlockers, warnings };
+      return { before: { ...before, devices: beforeDevices }, after, demoted: demote, warnings };
     });
   } catch (e: any) {
     if (e?.code === "23505") throw new ProtocolError(409, "هذا الرمزُ مستعملٌ لبروتوكولٍ آخر");
@@ -293,19 +273,13 @@ export async function updateProtocol(id: number, input: ProtocolInput, requested
 }
 
 /**
- * **الاعتماد** — ومنذ §4.dn لا يُعتمد بروتوكولٌ فيه جهازٌ مستعمَلٌ ناقصُ الإعدادات (الموجاتُ الصادمة: النوعُ والشدّةُ والتردّدُ والنبضات
- * من جهاز المركز): الرفضُ يسمّي الجهازَ وخاناتِه. والفحصُ تحت قفل البروتوكول، فتعديلٌ متزامن لا يمرّ بين الفحص والاعتماد.
+ * **الاعتماد** — مسوّدةٌ قائمة غيرُ مؤرشفة، تحت قفل البروتوكول. (منذ §4.dn كان يُردّ بروتوكولٌ فيه جهازٌ مستعمَلٌ ناقصُ الإعدادات؛
+ * **ورُفع ذلك بجواب سليم Q5 — ٢٠٢٦-١٢-٠٥: أجهزةُ المركز تعمل ببرامجها الداخلية**، فالخاناتُ الفارغة لا تمنع الاعتماد.)
  */
 export async function approveProtocol(id: number, actor: Actor) {
   return db.transaction(async (tx) => {
     const [cur] = await tx.select({ id: physioProtocols.id }).from(physioProtocols).where(eq(physioProtocols.id, id)).for("update");
     if (!cur) throw new ProtocolError(404, "البروتوكول غير موجود");
-    const lines = await tx.select({ params: physioProtocolDevices.params, centreUse: physioProtocolDevices.centreUse,
-      evidence: physioProtocolDevices.evidence, code: devices.code, nameAr: devices.nameAr, nameEn: devices.nameEn })
-      .from(physioProtocolDevices).innerJoin(devices, eq(devices.id, physioProtocolDevices.deviceId))
-      .where(eq(physioProtocolDevices.protocolId, id));
-    const blockers = protocolSettingsBlockers(lines);
-    if (blockers.length) throw new ProtocolError(409, settingsBlockedMessage(blockers));
     const [row] = await tx.update(physioProtocols).set({
       status: "approved", approvedBy: actor.userId, approvedByName: actor.name, approvedAt: new Date(),
     }).where(and(eq(physioProtocols.id, id), eq(physioProtocols.status, "draft"), eq(physioProtocols.isArchived, false))).returning();
@@ -452,9 +426,9 @@ export async function protocolBrief(id: number, lang: ProtocolLang, activeBranch
         minutes: d.minutes,
         parameters: pick(d, "parameters", `${d.code}.parameters`),
         settings: deviceParamsLine(d.code, d.params as Record<string, string>, lang) || null,
-        //  §4.dn — الموعدُ الدوريّ، وإعداداتُ الجهاز الناقصة التي لا يُعتمد البروتوكولُ قبلها (يقولها المساعدُ كما هي).
+        //  §4.dn — الموعدُ الدوريّ. وجوابُ سليم Q5: الخاناتُ الأساسية الفارغة ⟵ «يعمل ببرنامج الجهاز الداخليّ» (كان `settingsMissingBeforeApproval`).
         schedule: scheduleLabel(d, lang) || null,
-        settingsMissingBeforeApproval: missingDeviceSettings(d).map((m) => (en ? m.en : m.ar)).join(en ? ", " : "، ") || null,
+        ...(runsOnInternalProgram(d) ? { internalProgram: en ? INTERNAL_PROGRAM_EN : INTERNAL_PROGRAM_AR } : {}),
         note: pick(d, "note", `${d.code}.note`),
         availableInBranches: d.availableBranchIds.map((b) => nameOf.get(b) ?? `#${b}`),
         ...(activeBranchId ? { availableInAskersBranch: d.availableBranchIds.includes(activeBranchId) } : {}),

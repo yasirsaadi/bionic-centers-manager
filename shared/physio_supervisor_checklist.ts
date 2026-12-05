@@ -37,7 +37,6 @@ interface LiveInput {
   status: "draft" | "approved" | string;
   approvedByName?: string | null;
   isArchived?: boolean;
-  settingsBlockers?: readonly { code: string; nameAr: string; nameEn?: string; missing: readonly { ar: string; en: string }[] }[];
   measuresStatus?: "draft" | "approved" | string | null;
   phases?: readonly { exercises?: readonly { exerciseId?: number; exercise?: { status?: string | null; nameAr?: string; images?: readonly { url?: string | null }[] | null } | null }[] }[];
 }
@@ -45,24 +44,13 @@ interface LiveInput {
 const nAr = (n: number) => n.toLocaleString("ar-IQ-u-nu-latn");
 
 /**
- * **المحسوبُ الآن** — بالترتيب الذي يمرّ به سليم: إعداداتُ الأجهزة (تمنع الاعتماد)، ثمّ البطاقات، ثمّ المقاييس، ثمّ الاعتماد نفسُه؛ والصورُ للمالك لا له.
+ * **المحسوبُ الآن** — بالترتيب الذي يمرّ به سليم: البطاقات، ثمّ المقاييس، ثمّ الاعتماد نفسُه؛ والصورُ للمالك لا له.
  * كلُّ سطرٍ «ينتظرك» أو «تمّ» أو «للعلم».
  */
 export function liveChecks(p: LiveInput): LiveCheck[] {
   const out: LiveCheck[] = [];
-  const blockers = p.settingsBlockers ?? [];
-  if (blockers.length) {
-    for (const b of blockers) {
-      out.push({ key: `settings-${b.code}`, state: "todo",
-        ar: `إعداداتُ «${b.nameAr}» من جهاز المركز قبل الاعتماد: ${b.missing.map((m) => m.ar).join("، ")} — من «تعديل» في خانات الجهاز.`,
-        en: `${b.nameEn ?? b.nameAr} settings from the centre's device before approval: ${b.missing.map((m) => m.en).join(", ")} — under 'Edit' in the device fields.` });
-    }
-  } else {
-    //  تقريرُ وكيل المتصفّح (٢٠٢٦-١١-٣٠): الفحصُ لخانات الموجات الصادمة المطلوبة وحدها (`DEVICE_REQUIRED_SETTINGS`) ولوجودها لا لأرقامها —
-    //  فالسطرُ يقول ذلك صراحةً ولا يوحي بأنّ كلَّ جهازٍ فُحص.
-    out.push({ key: "settings", state: "done", ar: "خاناتُ الموجات الصادمة المطلوبة قبل الاعتماد مكتوبة (ولا يُفحص غيرُها هنا).",
-      en: "The shockwave fields required before approval are filled in (no other device is checked here)." });
-  }
+  //  جوابُ سليم Q5 (٢٠٢٦-١٢-٠٥): **إعداداتُ الأجهزة لم تعد سطراً هنا** — الأجهزةُ ببرامجها الداخلية، فلا تنتظر سليم ولا تمنع الاعتماد
+  //  (كان «إعداداتُ … قبل الاعتماد» ينتظرك، أو «خاناتُ الموجات الصادمة مكتوبة» تمّ — §4.dn التكملة).
   //  البطاقةُ مرّةً واحدة ولو تكرّرت في أكثر من مرحلة — مفتاحُ الخريطة رقمُها.
   const cards = new Map<string, { status: string; missing: number }>();
   for (const ph of p.phases ?? []) for (const x of ph.exercises ?? []) {
@@ -84,8 +72,8 @@ export function liveChecks(p: LiveInput): LiveCheck[] {
   out.push(p.status === "approved"
     ? { key: "approve", state: "done", ar: `البروتوكولُ معتمَد${p.approvedByName ? ` — اعتمده ${p.approvedByName}` : ""}.`, en: `The protocol is approved${p.approvedByName ? ` by ${p.approvedByName}` : ""}.` }
     : { key: "approve", state: "todo",
-        ar: blockers.length ? "لم تعتمده بعد — يُعتمد بعد إعدادات الأجهزة أعلاه، بزرّ «اعتماد» في رأس الصفحة." : "لم تعتمده بعد — بعد المراجعة اعتمده بزرّ «اعتماد» في رأس الصفحة.",
-        en: blockers.length ? "Not approved yet — approve it after the device settings above, with 'Approve' at the top." : "Not approved yet — after review, approve it with 'Approve' at the top." });
+        ar: "لم تعتمده بعد — بعد المراجعة اعتمده بزرّ «اعتماد» في رأس الصفحة.",
+        en: "Not approved yet — after review, approve it with 'Approve' at the top." });
   const missingImages = Array.from(cards.values()).reduce((n, c) => n + c.missing, 0);
   if (missingImages) {
     out.push({ key: "images", state: "info", ar: `صورٌ لبطاقاته تنتظر المالك: ${nAr(missingImages)} — لا عملَ لك فيها، والبطاقةُ تُقرأ بلا صورة.`,

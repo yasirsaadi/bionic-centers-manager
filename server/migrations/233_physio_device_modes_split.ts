@@ -45,10 +45,10 @@ const s184 = seedOf(P184, 1);
 
 const NOTE129_TAIL: Bi = ["ممنوعٌ مع منظّم ضربات القلب، وعلى جلدٍ لا يحسّ أو متضرّر، وعلى مقدّمة الرقبة.",
   "Contraindicated with a pacemaker, on insensate or damaged skin, and over the front of the neck."];
-const NOTE157_TAIL: Bi = ["لا يُعطى بدلَ التمرين. ممنوعٌ مع منظّم ضربات القلب وعلى الجلد ضعيف الإحساس، وحذرٌ مع الصرع.",
+export const NOTE157_TAIL: Bi = ["لا يُعطى بدلَ التمرين. ممنوعٌ مع منظّم ضربات القلب وعلى الجلد ضعيف الإحساس، وحذرٌ مع الصرع.",
   "Never instead of exercise. Contraindicated with a pacemaker and over skin with poor sensation, with caution in epilepsy."];
 const NOTE184_TAIL: Bi = ["ولا مع منظّم القلب، ولا فوق جلدٍ متشقّق أو فاقد الإحساس.", "Never with a pacemaker or over broken or numb skin."];
-const tail = (head: Bi, t: Bi): Bi => [`${head[0]} ${t[0]}`, `${head[1]} ${t[1]}`];
+export const tail = (head: Bi, t: Bi): Bi => [`${head[0]} ${t[0]}`, `${head[1]} ${t[1]}`];
 
 export const SPLITS: Split[] = [
   { ...s129, lines: [
@@ -202,7 +202,12 @@ export function seedEqualSql(alias: string, s: DeviceSeed): string {
   ].join("\n     AND ");
 }
 
-function splitSql(sp: Split): string {
+/** مَن يفصل ولماذا — ترحيلُ ٢٣٣ افتراضاً، وترحيلُ ٢٣٥ يعيد استعمالَه للأسطر الحدّية (جوابُ سليم Q4). */
+export interface SplitBy { auditUser: string; label: string; why: string }
+const BY_233: SplitBy = { auditUser: AUDIT_USER, label: "٢٣٣", why: "جوابُ سليم ٣" };
+
+/** **فصلُ سطرٍ ما دام كما زرعه ترحيلُه** (`seedEqualSql`) — وما عدّله المشرفُ بندٌ لسليم بدل الفصل. مُصدَّرٌ لترحيل ٢٣٥. */
+export function splitSql(sp: Split, by: SplitBy = BY_233): string {
   const n = sp.lines.length;
   const rows = sp.lines.map((l, i) => `(${[
     lit(l.variantKey), lit(l.variant[0]), lit(l.variant[1]), lit(l.evidence), txt(l.parameters?.[0]), txt(l.parameters?.[1]),
@@ -234,16 +239,16 @@ WITH target AS MATERIALIZED (
   UPDATE physio_protocols SET updated_at = now() WHERE id IN (SELECT pid FROM target) RETURNING id
 )
 INSERT INTO audit_log (entity_type, entity_id, action, user_name, old_values, new_values, notes)
-SELECT 'physio_protocol', t.pid, 'update', ${lit(AUDIT_USER)}, t.line::text,
+SELECT 'physio_protocol', t.pid, 'update', ${lit(by.auditUser)}, t.line::text,
        (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.display_order) FROM ins i)::text,
-       ${lit(`سطرُ الجهاز فُصل إلى ${n} استعمالات بإعداداتها (جوابُ سليم ٣): ${sp.lines.map((l) => l.variantKey).join(" · ")}`)}
+       ${lit(`سطرُ الجهاز فُصل إلى ${n} استعمالات بإعداداتها (${by.why}): ${sp.lines.map((l) => l.variantKey).join(" · ")}`)}
   FROM target t;
 
 -- وما عدّله المشرف: بندٌ لسليم بدل الفصل.
 INSERT INTO physio_protocol_checklist (protocol_id, item_key, topic, text_ar, text_en, position)
 SELECT pd.protocol_id, 'devices-modes-${sp.seed.code}', 'devices',
-       ${lit(`سطرُ «${sp.seed.code}» يجمع ${n} استعمالات (${sp.lines.map((l) => l.variant[0]).join(" · ")}) وقد عُدّل بيد المشرف فلم يفصله ترحيلُ ٢٣٣ — يُفصل من المحرّر: سطرٌ لكلّ استعمال بإعداداته.`)},
-       ${lit(`The "${sp.seed.code}" line combines ${n} uses (${sp.lines.map((l) => l.variant[1]).join(" · ")}) and was edited by the supervisor, so migration 233 did not split it — split it in the editor: one line per use with its settings.`)},
+       ${lit(`سطرُ «${sp.seed.code}» يجمع ${n} استعمالات (${sp.lines.map((l) => l.variant[0]).join(" · ")}) وقد عُدّل بيد المشرف فلم يفصله ترحيلُ ${by.label} — يُفصل من المحرّر: سطرٌ لكلّ استعمال بإعداداته.`)},
+       ${lit(`The "${sp.seed.code}" line combines ${n} uses (${sp.lines.map((l) => l.variant[1]).join(" · ")}) and was edited by the supervisor, so migration ${by.label === "٢٣٣" ? "233" : "235"} did not split it — split it in the editor: one line per use with its settings.`)},
        1000
   FROM physio_protocol_devices pd JOIN devices d ON d.id = pd.device_id JOIN physio_protocols p ON p.id = pd.protocol_id
  WHERE p.code = ${lit(sp.protocol)} AND d.code = ${lit(sp.seed.code)} AND pd.variant_key = ''
@@ -274,7 +279,7 @@ DO $$ BEGIN
 END $$;`).join("\n")}
 `;
 
-export const DATA_SQL = `${SPLITS.map(splitSql).join("\n\n")}
+export const DATA_SQL = `${SPLITS.map((sp) => splitSql(sp)).join("\n\n")}
 
 -- (٣) الأسطرُ الحدّية: بنودٌ لسليم، لا فصل.
 ${pendingSql()}

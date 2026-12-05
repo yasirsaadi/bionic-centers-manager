@@ -394,59 +394,35 @@ async function main() {
     same("ت.٣ **ولا تُمنع الخطّةُ من البدء** — والمنفّذُ يرى الخطّةَ ولا يرى اللافتة",
       [started.status, (await getPlan(p5)).status, Boolean((await getPlan(p5)).settingsGaps), techView?.status, techView?.settingsGaps ?? null],
       [200, "approved", false, "approved", null]);
-    const denied = await call("POST", `/api/physio/plans/${p5}/remind-settings`, S.tech);
-    const sent = await call("POST", `/api/physio/plans/${p5}/remind-settings`, S.spec);
+    //  ══ §4.dq · §4.dn التكملة — **تغييرٌ مقصود بجواب سليم Q5 (٢٠٢٦-١٢-٠٥)، لا تخفيفُ اختبار** ══
+    //  كانت ت.٤–ت.١١ تقول: «ذكّر سليم الآن» يصل المشرفَ بسطر تدقيق، والضغطةُ الثانية خلال عشر دقائق لا تُرسل، والتذكيرُ يُرى في صفحة البروتوكول،
+    //  والمشرفُ لا يذكّر نفسَه، والتسابقُ يرسل واحداً، وفشلُ الصندوق ٥٠٣. **ورفع سليم شرطَ الإعدادات** (الأجهزةُ ببرامجها الداخلية) فتقاعد التذكير:
+    //  النقطةُ تردّ ٤١٠ لكلّ أحد ولا ترسل ولا تكتب، وصفحةُ البروتوكول بلا «ذُكِّر المشرف» ولا موانع، والبروتوكولُ يُعتمد بخاناتٍ فارغة.
+    const tries = await Promise.all([S.tech, S.spec, S.sup, S.admin].map((who) => call("POST", `/api/physio/plans/${p5}/remind-settings`, who)));
     const ob = await outboxOf();
-    const auditRows = (await q(`SELECT entity_id, user_id FROM audit_log WHERE entity_type = 'physio_protocol' AND action = 'remind_settings' AND user_id = $1`, [SPEC])).rows;
-    same("ت.٤ **«ذكّر سليم الآن»** يصله وحده في تلغرامه بالجهاز وخاناته والبروتوكول ومَن ذكّر، وبسطر تدقيقٍ على البروتوكول — والمنفّذُ لا يذكّر",
-      [denied.status, sent.status, sent.json?.sent, sent.json?.to, ob.length, ob[0]?.event_type, ob[0]?.target_user_ids?.map(Number), ob[0]?.link_path,
-        /إعداداتُ الجهاز ناقصةٌ/.test(ob[0]?.text ?? ""), /ذكّرك مصطفى/.test(ob[0]?.text ?? ""), /التردّد/.test(ob[0]?.text ?? ""),
-        auditRows.length, Number(auditRows[0]?.entity_id), sent.json?.viaTelegram],
-      [403, 200, true, ["سليم"], 1, "physio_plan_pending", [SUP], `/physio/protocols/${kneeId}`, true, true, true, 1, kneeId, false]);
-    const again = await call("POST", `/api/physio/plans/${p5}/remind-settings`, S.spec);
-    same("ت.٥ **وضغطةٌ ثانية خلال عشر دقائق لا تُرسل ثانيةً**", [again.status, again.json?.sent, (await outboxOf()).length], [200, false, 1]);
-    const seenPlan = (await getPlan(p5)).settingsGaps?.reminder;
-    const seenProto = (await call("GET", `/api/physio/protocols/${kneeId}`, S.sup)).json?.settingsReminder;
-    same("ت.٦ **ويُرى التذكيرُ في صفحة البروتوكول عند المشرف** — ولو لم يربط تلغرام (ولا لافتةَ في الخطّة — §4.ir)",
-      [seenPlan ?? null, seenProto?.count, seenProto?.lastByName], [null, 1, "مصطفى"]);
-    same("ت.٧ **والمشرفُ لا يذكّر نفسَه**", (await call("POST", `/api/physio/plans/${p5}/remind-settings`, S.sup)).status, 409);
+    const auditRows = (await q(`SELECT 1 FROM audit_log WHERE entity_type = 'physio_protocol' AND action = 'remind_settings' AND entity_id = $1`, [kneeId])).rows;
+    same("ت.٤ **«ذكّر سليم» تقاعد** (Q5): ٤١٠ لكلّ أحد برمزه، ولا تذكيرَ في الصندوق ولا سطرَ تدقيق",
+      [tries.map((x) => x.status), tries.map((x) => x.json?.code), ob.length, auditRows.length],
+      [[410, 410, 410, 410], Array(4).fill("settings_reminder_retired"), 0, 0]);
+    const proto = (await call("GET", `/api/physio/protocols/${kneeId}`, S.sup)).json;
+    same("ت.٥ **وصفحةُ البروتوكول بلا «ذُكِّر المشرفُ بها» ولا موانع اعتماد** — والموجاتُ الصادمة فارغةُ الخانات باقية",
+      [proto?.settingsReminder ?? null, proto?.settingsBlockers ?? null, (proto?.devices ?? []).some((d: any) => d.code === "shockwaves")], [null, null, true]);
     const p6 = (await call("POST", `/api/patients/${pt3}/physio-plans`, S.spec, { protocolId: kneeId })).json.id as number;
     const g10 = await getPlan(p6);
     await call("PUT", `/api/physio/plans/${p6}`, S.spec, planBody(g10, { devices: planBody(g10).devices.filter((d: any) => d.deviceId !== dev.shockwaves) }));
-    same("ت.٨ **وخطّةٌ أُزيل منها الجهاز** لا تذكيرَ فيها", [(await getPlan(p6)).settingsGaps ?? null, (await call("POST", `/api/physio/plans/${p6}/remind-settings`, S.spec)).status],
-      [null, 409]);
-    //  مراجعةُ Codex: ضغطتان متزامنتان ⟵ تذكيرٌ واحد (قفلُ البروتوكول)، وتلغرامٌ لمن ربطه؛ وفشلُ صفّ الإرسال لا يُقال «أُرسل» ولا يُسجَّل.
-    const ageReminders = () => q(`UPDATE audit_log SET created_at = created_at - interval '11 minutes' WHERE entity_type = 'physio_protocol' AND action = 'remind_settings'`);
-    await ageReminders();
-    await q(`INSERT INTO staff_telegram_links (user_id, chat_id) VALUES ($1, '555') ON CONFLICT DO NOTHING`, [SUP]);
-    await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1, 'physio_plan_pending') ON CONFLICT DO NOTHING`, [SUP]);
-    //  تسابقٌ حتميّ: معاملةٌ مفتوحة تحبس الكتابةَ في صندوق الإرسال، فتصل الضغطتان معاً إلى لحظة الإرسال — ثمّ تُفتح.
-    const holder = await pool.connect();
-    await holder.query("BEGIN");
-    await holder.query("LOCK TABLE staff_notification_outbox IN EXCLUSIVE MODE");
-    const racing = Promise.all([1, 2].map(() => call("POST", `/api/physio/plans/${p5}/remind-settings`, S.spec)));
-    await new Promise((r) => setTimeout(r, 700));
-    await holder.query("COMMIT");
-    holder.release();
-    const both = await racing;
-    same("ت.٩ **ضغطتان متزامنتان ترسلان تذكيراً واحداً** — والثانيةُ تنتظر الأولى فتجدها؛ ومَن ربط تلغرامَه يُقال إنّه يصله فيه",
-      [both.map((x) => x.status), both.map((x) => x.json?.sent).sort(), (await outboxOf()).length, both.find((x) => x.json?.sent)?.json?.viaTelegram],
-      [[200, 200], [false, true], 2, true]);
-    await ageReminders();
-    const auditBefore = Number((await q(`SELECT count(*) FROM audit_log WHERE entity_type = 'physio_protocol' AND action = 'remind_settings'`)).rows[0].count);
-    await q(`ALTER TABLE staff_notification_outbox RENAME TO staff_notification_outbox_x`);
-    const broken = await call("POST", `/api/physio/plans/${p5}/remind-settings`, S.spec);
-    await q(`ALTER TABLE staff_notification_outbox_x RENAME TO staff_notification_outbox`);
-    const auditAfter = Number((await q(`SELECT count(*) FROM audit_log WHERE entity_type = 'physio_protocol' AND action = 'remind_settings'`)).rows[0].count);
-    const retry = await call("POST", `/api/physio/plans/${p5}/remind-settings`, S.spec);
-    same("ت.١٠ **وصفُّ إرسالٍ لم يُكتب لا يُقال «أُرسل»** ولا يُسجَّل ولا يحجب المحاولةَ التالية",
-      [broken.status, auditAfter - auditBefore, retry.status, retry.json?.sent, (await outboxOf()).length], [503, 0, 200, true, 3]);
+    same("ت.٦ **وخطّةٌ أُزيل منها الجهاز** بلا لافتةٍ كذلك، والنقطةُ ٤١٠", [(await getPlan(p6)).settingsGaps ?? null, (await call("POST", `/api/physio/plans/${p6}/remind-settings`, S.spec)).status],
+      [null, 410]);
+    const wasStatus = proto?.status;
+    if (wasStatus !== "draft") await q(`UPDATE physio_protocols SET status = 'draft', approved_by = NULL, approved_by_name = NULL, approved_at = NULL WHERE id = $1`, [kneeId]);
+    const appr = await call("POST", `/api/physio/protocols/${kneeId}/approve`, S.sup);
+    same("ت.٧ **والبروتوكولُ يُعتمد بخاناتٍ فارغة** (كان ٤٠٩ — §4.dn)", [appr.status, appr.json?.status], [200, "approved"]);
+    if (wasStatus === "draft") await q(`UPDATE physio_protocols SET status = 'draft', approved_by = NULL, approved_by_name = NULL, approved_at = NULL WHERE id = $1`, [kneeId]);
     const full3 = (await call("GET", `/api/physio/protocols/${kneeId}`, S.sup)).json;
     const filledBody = protoBody(full3);
     filledBody.devices = filledBody.devices.map((d: any) => (d.deviceId === dev.shockwaves
       ? { ...d, params: { ...(d.params ?? {}), mode: "radial", pressureBar: "2.5", frequencyHz: "8", impulses: "2000" } } : d));
     const fill = await call("PUT", `/api/physio/protocols/${kneeId}`, S.sup, filledBody);
-    same("ت.١١ **وحين يملؤها سليم في البروتوكول تختفي اللافتة** من الخطّة ومن صفحته",
+    same("ت.٨ **وملءُ سليم للخانات يُحفظ كما كان** — بلا لافتةٍ قبله ولا بعده",
       [fill.status, (await getPlan(p5)).settingsGaps ?? null, (await call("GET", `/api/physio/protocols/${kneeId}`, S.sup)).json?.settingsReminder ?? null], [200, null, null]);
   } finally {
     await cleanup();

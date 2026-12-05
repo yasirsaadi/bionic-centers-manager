@@ -18,6 +18,7 @@ import { createServer } from "http";
 import { pool } from "./db";
 import { registerRoutes } from "./routes";
 import * as m233 from "./migrations/233_physio_device_modes_split";
+import * as m235 from "./migrations/235_physio_device_modes_borderline";
 import * as m139 from "./migrations/139_physio_supervisor_checklist";
 import * as m140 from "./migrations/140_physio_tha_detail";
 import * as m143 from "./migrations/143_physio_plantar_heel_detail";
@@ -97,24 +98,27 @@ async function main() {
   same("ق.١ **كلُّ بندٍ برمزٍ فريد يقبله الباب، وموضوعٍ معروف، ونصٍّ باللغتين بلا «**»** — والبروتوكولاتُ الأربعة والأربعون المفصَّلة كلُّها لها بنود",
     [issues, all.length], [[], 44]);
 
+  //  §4.dn التكملة — **تغييرٌ مقصود بجواب سليم Q5 (٢٠٢٦-١٢-٠٥)، لا تخفيفُ اختبار**: إعداداتُ الأجهزة لم تعد سطراً في المحسوب (كان
+  //  «settings-shockwaves» ينتظرك أو «settings» تمّ) — الأجهزةُ ببرامجها الداخلية. وحقلُ `settingsBlockers` القديم يُتجاهَل إن وصل.
   const blockers = [{ code: "shockwaves", nameAr: "موجات صادمة", nameEn: "Shockwaves", missing: [{ ar: "التردّد", en: "Frequency" }] }];
   const card = (status: string, urls: (string | null)[]) => ({ status, nameAr: "x", images: urls.map((url) => ({ url })) });
   const phases = [
     { exercises: [{ exerciseId: 1, exercise: card("draft", [null, "/a.webp"]) }, { exerciseId: 2, exercise: card("approved", ["/b.webp"]) }] },
     { exercises: [{ exerciseId: 1, exercise: card("draft", [null, "/a.webp"]) }] },
   ];
-  const live = liveChecks({ status: "draft", settingsBlockers: blockers, measuresStatus: "draft", phases });
-  same("ق.٢ **المحسوبُ بالترتيب**: إعداداتُ الجهاز تنتظره، والبطاقةُ المكرّرة في مرحلتين تُعدّ مرّة (١ من ٢ مسوّدة)، والمقاييسُ والاعتمادُ ينتظرانه، والصورةُ للعلم",
-    live.map((c) => [c.key, c.state]), [["settings-shockwaves", "todo"], ["cards", "todo"], ["measures", "todo"], ["approve", "todo"], ["images", "info"]]);
+  const live = liveChecks({ status: "draft", settingsBlockers: blockers, measuresStatus: "draft", phases } as any);
+  same("ق.٢ **المحسوبُ بالترتيب**: لا سطرَ لإعدادات الجهاز (Q5)، والبطاقةُ المكرّرة في مرحلتين تُعدّ مرّة (١ من ٢ مسوّدة)، والمقاييسُ والاعتمادُ ينتظرانه، والصورةُ للعلم",
+    live.map((c) => [c.key, c.state]), [["cards", "todo"], ["measures", "todo"], ["approve", "todo"], ["images", "info"]]);
   check(/مسوّدة في مراحله: 1 من 2/.test(live.find((c) => c.key === "cards")?.ar ?? ""), "ق.3 **ونصُّ البطاقات يقول العددين** («1 من 2»)", live.find((c) => c.key === "cards")?.ar ?? "");
-  const ready = liveChecks({ status: "approved", approvedByName: "سليم", settingsBlockers: [], measuresStatus: "approved",
+  const ready = liveChecks({ status: "approved", approvedByName: "سليم", measuresStatus: "approved",
     phases: [{ exercises: [{ exerciseId: 2, exercise: card("approved", ["/b.webp"]) }] }] });
-  same("ق.٤ **والمكتملُ كلُّه «تمّ»** (لا جهازَ ناقص، والبطاقاتُ والمقاييسُ والاعتماد) — ولا سطرَ صورٍ حين لا ينقص شيء",
-    ready.map((c) => [c.key, c.state]), [["settings", "done"], ["cards", "done"], ["measures", "done"], ["approve", "done"]]);
+  same("ق.٤ **والمكتملُ كلُّه «تمّ»** (البطاقاتُ والمقاييسُ والاعتماد — ولا سطرَ إعداداتٍ بعد Q5) — ولا سطرَ صورٍ حين لا ينقص شيء",
+    ready.map((c) => [c.key, c.state]), [["cards", "done"], ["measures", "done"], ["approve", "done"]]);
   same("ق.٥ **وما ينتظر سليمَ** = البنودُ المفتوحة + المحسوبُ «ينتظرك»، والمفصَّلُ ما له مراحل",
-    [supervisorTodoCount({ status: "draft", settingsBlockers: blockers, measuresStatus: "draft", phases, checklist: [{ doneAt: null }, { doneAt: "2026-10-13" }] }),
+    [supervisorTodoCount({ status: "draft", settingsBlockers: blockers, measuresStatus: "draft", phases, checklist: [{ doneAt: null }, { doneAt: "2026-10-13" }] } as any),
       openItemsCount([{ doneAt: null }, { doneAt: new Date() }]), isDetailedProtocol(3), isDetailedProtocol(0), isDetailedProtocol(null)],
-    [5, 1, true, false, false]);
+    //  Q5 — كان ٥ (والإعداداتُ أحدُها): بندٌ مفتوح + البطاقاتُ والمقاييسُ والاعتماد.
+    [4, 1, true, false, false]);
 
   // ══ أ. الترحيل على القاعدة ══
   console.log("\n── أ. ترحيل ١٣٩ على القاعدة ──");
@@ -124,8 +128,9 @@ async function main() {
   await q(m139.sql);
   const c0 = await counts();
   same("أ.١ **بنودُ كلّ بروتوكولٍ مفصَّل كما كُتبت** في الترحيل، ولا بندَ لغيره",
-    //  §4.is — ومعها بنودُ ترحيل ٢٣٣ للأسطر الحدّية (`PENDING`) — تنتظر سليم.
-    c0, Object.fromEntries(all.map(([code, items]): [string, number] => [code, items.length + m233.PENDING.filter((x) => x.protocol === code).length]).sort((a, b) => (a[0] < b[0] ? -1 : 1))));
+    //  §4.is — ومعها بنودُ ترحيل ٢٣٣ للأسطر الحدّية (`PENDING`) — **وفصلها ترحيلُ ٢٣٥ (جوابُ سليم Q4) فهي «تمّ» لا تُحذف** — وما أضافه ٢٣٥ (سؤالُ العمر — Q5).
+    c0, Object.fromEntries(all.map(([code, items]): [string, number] => [code, items.length + m233.PENDING.filter((x) => x.protocol === code).length
+      + m235.ADDED_ITEMS.filter((x) => x.protocol === code).length]).sort((a, b) => (a[0] < b[0] ? -1 : 1))));
   const withPhases = (await q(`SELECT p.code FROM physio_protocols p WHERE EXISTS (SELECT 1 FROM physio_protocol_phases ph WHERE ph.protocol_id = p.id)
       AND NOT EXISTS (SELECT 1 FROM physio_protocol_checklist c WHERE c.protocol_id = p.id) ORDER BY 1`)).rows.map((r) => r.code);
   same("أ.٢ **وكلُّ بروتوكولٍ له مراحل له بنود** — فالبروتوكولُ المفصَّل القادم لا يدخل بلا «اضغطه يا سليم» (يزرعها ترحيلُه بـ`checklistSql`)", withPhases, []);
