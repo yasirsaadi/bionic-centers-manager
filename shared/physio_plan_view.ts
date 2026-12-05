@@ -235,7 +235,7 @@ import { DEVICE_REQUIRED_SETTINGS } from "./physio_device_settings";
 import { DEVICE_PARAM_FIELDS, DEVICE_PARAM_LABELS } from "./physio_exercises";
 import { EXERCISE_DEVICE_CODE, SHOCKWAVE_DEVICE_CODE, isOffOnShockwaveDay } from "./physio_plans";
 import { btlModelById, unitAr } from "./btl_devices";
-import { exerciseDoseIssues, homeDoseAr, splitDoseNote } from "./physio_exercise_dose";
+import { exerciseDoseIssues, exerciseDosePresence, homeDoseAr, splitDoseNote } from "./physio_exercise_dose";
 
 export interface ExecDeviceRow {
   deviceCode: string; target: string; nameAr: string;
@@ -383,11 +383,12 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
         //  §4.ib — القرارُ المنظّم: أرقامُ الزيارة وملاحظتُها وحدهما — لا نصَّ يُقسم ولا تكرارَ بطاقةٍ يُنقل.
         const units = splitDose({ ...x, doseNote: null }, x.card?.dose ? { ...x.card.dose, doseNote: null } : null).units;
         visitDose = [units, x.visitNote?.trim() || null].filter(Boolean).join(" · ");
-        if (!units) needs.push("جرعةُ الزيارة تحتاج تحديداً قبل التنفيذ");
+        //  §4.ib التكملة ٢ — ملاحظةُ الزيارة («٢٠–٣٠ دقيقة» للمشي) جرعةٌ بقاعدة البوّابة نفسِها (`exerciseDosePresence`).
+        if (!exerciseDosePresence(x).center) needs.push("جرعةُ الزيارة تحتاج تحديداً قبل التنفيذ");
       } else {
         const d = splitDose(x, x.card?.dose ?? null);
         visitDose = [d.units, ...d.center].filter(Boolean).join(" · ");
-        if (!d.units) needs.push("جرعةُ الزيارة تحتاج تحديداً قبل التنفيذ");
+        if (!exerciseDosePresence(x).center) needs.push("جرعةُ الزيارة تحتاج تحديداً قبل التنفيذ");
         const outside = [...d.frequency, ...(c?.homeSuitable ? [] : d.home)];
         if (outside.length && !c?.homeSuitable) needs.push(`«${outside.join("، ")}» تكرارٌ خارج الزيارة وليس جرعتَها — يحتاج تحديداً قبل التنفيذ`);
       }
@@ -430,8 +431,8 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
         const units = splitDose({ ...x, doseNote: null }, x.card?.dose ? { ...x.card.dose, doseNote: null } : null).units;
         const target = `exercise:${ph.position}:${x.exerciseId}`;
         exRows.push({ target, targets: [target], group: "home", phase: null, phases: [], nameAr: x.nameAr, image, imageMissing: !image,
-          dose: units || "—", when: `في البيت — ${homeDoseAr(x.home)}`, adapted, steps: adapted ? lines(x.adaptedAr) : [], stopIf: null,
-          needs: units ? [] : ["جرعةُ المرّة تحتاج تحديداً قبل التنفيذ"] });
+          dose: units || x.visitNote?.trim() || "—", when: `في البيت — ${homeDoseAr(x.home)}`, adapted, steps: adapted ? lines(x.adaptedAr) : [], stopIf: null,
+          needs: exerciseDosePresence(x).home === false ? ["جرعةُ المرّة تحتاج تحديداً قبل التنفيذ"] : [] });
         continue;
       }
       if (!i.cards.get(x.exerciseId)?.homeSuitable) continue;
@@ -443,10 +444,10 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
       const homeFreq = [...d.home, ...d.frequency];
       const when = homeFreq.length ? `في البيت — ${homeFreq.join("، ")}` : homeProgram ? "في البيت — بحسب البرنامج المنزليّ أعلاه" : "في البيت";
       if (!homeFreq.length && !homeProgram) needs.push("تكرارُ البيت يحتاج تحديداً قبل التنفيذ");
-      if (!d.units) needs.push("جرعةُ المرّة تحتاج تحديداً قبل التنفيذ");
+      if (exerciseDosePresence(x, { homeSuitable: true }).home === false) needs.push("جرعةُ المرّة تحتاج تحديداً قبل التنفيذ");
       const target = `exercise:${ph.position}:${x.exerciseId}`;
       exRows.push({ target, targets: [target], group: "home", phase: null, phases: [], nameAr: x.nameAr, image, imageMissing: !image,
-        dose: d.units || "—", when, adapted, steps: adapted ? lines(x.adaptedAr) : [], stopIf: null, needs });
+        dose: [d.units, ...d.center].filter(Boolean).join(" · ") || "—", when, adapted, steps: adapted ? lines(x.adaptedAr) : [], stopIf: null, needs });
     }
   }
   //  ما يمنع البدء: الجدولُ وقيودُ المعاينة وما يمرّره الخادم (علامةُ خطرٍ تنتظر قراراً، سؤالٌ ينتظر جواباً).

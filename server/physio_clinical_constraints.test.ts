@@ -45,6 +45,7 @@ import { parsePlanEdit } from "@shared/physio_plan_versions";
 import { sanitizeTimingEntry, summarizeTiming } from "@shared/physio_agent_timing";
 import { evalTiming } from "./physio_agent/eval_view";
 import { briefText, buildPlanView, doctorSummary } from "@shared/physio_plan_view";
+import { exerciseDoseIssues, exerciseDosePresence, type DoseCheckExercise, type DoseIssue } from "@shared/physio_exercise_dose";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -236,6 +237,8 @@ async function main() {
   const planOfJob = async (jobId: number) => (await q(`SELECT * FROM physio_plans WHERE agent_job_id = $1`, [jobId]))[0] ?? null;
   //  في المكتبة تُنسخ المراحلُ من البروتوكول (المرحلةُ الأولى فيها البطاقاتُ الثلاث كما في المقترح ١٣).
   const nums = { sets: null, reps: null, hold_seconds: null, rest_seconds: null };
+  //  §4.ib التكملة ٢ — بطاقاتُ الاختبار بلا أرقام: الكاتبُ يكتب جرعةَ الزيارة وإلّا يُحجب الاعتماد (`exercise_dose_units_missing`).
+  const VISIT_NUMS = { sets: 2, reps: 10, hold_seconds: null, rest_seconds: null };
   const STRUCTURED_DOSES = [
     { phase: 1, exercise_id: C65, ...nums, visit_note_ar: "يوماً بعد يوم في المركز", home: null },
     { phase: 1, exercise_id: CTA, ...nums, visit_note_ar: null, home: { times_per_day: 2, days_per_week: 7, note_ar: null } },
@@ -874,6 +877,141 @@ async function main() {
     same("ص.٥ **صفُّ خطّةٍ بلا قرار يُقرأ كالقديم**: لا قرارَ ولا بيتَ منظّماً في `getPlan`، ونصُّ البطاقة باقٍ مصدراً للعرض القديم",
       [ptLive?.doseStructured ?? false, ptLive?.home ?? null, ptLive?.visitNote ?? null], [false, null, null]);
 
+    //  ══ ص.٩–ص.١٣ — §4.ib التكملة ٢: **لا جرعةَ تُنفَّذ ⟵ لا اعتماد** (تقريرُ وكيل كروم ٢٠٢٦-١٢-٠٥، الحالة ٢: «جرعةُ المرّة تحتاج تحديداً قبل التنفيذ»
+    //  في ورقة ألم الظهر المزمن — «المشي المتدرّج» بلا أرقامٍ أصلاً). الجرعةُ قولٌ صريح: الأرقامُ أو ملاحظةُ الزيارة أو ملاحظةُ البيت — لا تخمينَ من النصّ.
+    const cardRow = async (id: number) => (await q(`SELECT name_ar, sets, reps, hold_seconds, rest_seconds, dose_note FROM physio_exercises WHERE id = $1`, [id]))[0];
+    const realCard = async (code: string) => Number((await q(`SELECT id FROM physio_exercises WHERE code = $1`, [code]))[0]?.id ?? 0);
+    const WALK = await realCard("graded-walking"), ADL = await realCard("one-handed-adl"), PRAY = await realCard("prayer-progression-hip");
+    const dx = async (id: number, over: Partial<DoseCheckExercise>): Promise<DoseCheckExercise> => {
+      const c = await cardRow(id);
+      return { exerciseId: id, nameAr: c.name_ar, sets: null, reps: null, holdSeconds: null, restSeconds: null, doseNote: null,
+        card: { dose: { doseNote: c.dose_note, sets: c.sets, reps: c.reps, holdSeconds: c.hold_seconds, restSeconds: c.rest_seconds } }, ...over };
+    };
+    const codesOf = async (x: DoseCheckExercise) => exerciseDoseIssues([{ position: 1, exercises: [x] }]).map((i) => i.code);
+    const walkBare = await dx(WALK, { doseStructured: true, visitNote: null, home: { timesPerDay: 1, daysPerWeek: 7, noteAr: null } });
+    const walkIssue = exerciseDoseIssues([{ position: 1, exercises: [walkBare] }])[0];
+    same("ص.٩ **القاعدةُ الواحدة** (`exerciseDosePresence`): «المشي المتدرّج» منظّماً بلا أرقامٍ ولا ملاحظة ⟵ `exercise_dose_units_missing` يسمّي التمرينَ والمرحلةَ والمركزَ والبيت؛ "
+      + "وبملاحظة الزيارة «٢٠–٣٠ دقيقة» لا شيء، وبملاحظة البيت وحدها المركزُ ناقص؛ و«لا بيت» لا يُطلب له بيت؛ و«١٥–٢٠ دقيقةً في الجلسة» (البطاقة ١١٠) نصّاً قديماً جرعة؛ "
+      + "والصلاةُ بملاحظةٍ صريحة جرعة؛ والقديمُ بلا نصٍّ ولا رقم ⟵ المركزُ ناقص؛ والمختلطُ رسالتُه وحدها",
+      [[walkIssue?.code, walkIssue?.target, /المشي المتدرّج/.test(walkIssue?.reasonAr ?? ""), /المرحلة 1/.test(walkIssue?.reasonAr ?? ""),
+        /جرعةُ الزيارة/.test(walkIssue?.reasonAr ?? ""), /في البيت/.test(walkIssue?.reasonAr ?? "")],
+        await codesOf({ ...walkBare, visitNote: "٢٠–٣٠ دقيقة بسرعةٍ يستطيع فيها الكلام" }),
+        exerciseDosePresence({ ...walkBare, home: { timesPerDay: 1, daysPerWeek: 7, noteAr: "٣٠ دقيقة" } }),
+        exerciseDosePresence({ ...walkBare, home: null }),
+        exerciseDosePresence(await dx(ADL, { doseNote: "١٥–٢٠ دقيقةً في الجلسة" })),
+        await codesOf(await dx(PRAY, { doseStructured: true, visitNote: "تعليمُ الصلاة على الكرسيّ وتطبيقُها في الجلسة", home: null })),
+        await codesOf(await dx(PRAY, { doseNote: null, card: { dose: { doseNote: null } } })),
+        await codesOf(await dx(WALK, {})),
+        exerciseDosePresence(await dx(WALK, { sets: 1 }))],
+      [["exercise_dose_units_missing", `exercise:1:${WALK}`, true, true, true, true], [], { center: false, home: true }, { center: false, home: null },
+        { center: true, home: null }, [], ["exercise_dose_units_missing"], ["exercise_dose_unstructured"], { center: true, home: null }]);
+    //  ص.٩ب — **الرسالةُ تسمّي ما يرفع المنع وحده** (مراجعةُ التكملة ٢): البيتُ يتبع الزيارة، فلا «اكتب ملاحظةَ البيت» والزيارةُ ناقصة —
+    //  كتابتُها وحدها لا ترفع المنع والرسالةُ هي هي، وملاحظةُ الزيارة وحدها ترفعه كلَّه.
+    const walkHomeOnly = exerciseDoseIssues([{ position: 1, exercises: [{ ...walkBare, home: { timesPerDay: 1, daysPerWeek: 7, noteAr: "١٠ دقائق" } }] }]);
+    const msgOf = (i?: DoseIssue) => [/ملاحظةَ الزيارة/.test(i?.reasonAr ?? ""), /اكتب ملاحظةَ البيت/.test(i?.reasonAr ?? ""), /«لا بيت»/.test(i?.reasonAr ?? ""),
+      /تتبعها/.test(i?.reasonAr ?? "")];
+    same("ص.٩ب الرسالةُ للزيارة وحدها: بلا أرقامٍ ولا ملاحظة ⟵ «ملاحظةَ الزيارة» و«تتبعها» بلا «اكتب ملاحظةَ البيت» ولا «لا بيت»؛ وبملاحظة البيت وحدها ما زال محجوباً بالرسالة نفسِها؛ "
+      + "وبملاحظة الزيارة وحدها لا شيء؛ وبلا بيت الرسالةُ بلا «تتبعها»",
+      [msgOf(walkIssue), walkHomeOnly.map((i) => i.code), msgOf(walkHomeOnly[0]),
+        await codesOf({ ...walkBare, visitNote: "٢٠ دقيقة", home: { timesPerDay: 1, daysPerWeek: 7, noteAr: null } }),
+        msgOf(exerciseDoseIssues([{ position: 1, exercises: [{ ...walkBare, home: null }] }])[0])],
+      [[true, false, false, true], ["exercise_dose_units_missing"], [true, false, false, true], [], [true, false, false, false]]);
+    //  ص.٩ج — **كلفةُ المانع على المكتبة كما هي** (مراجعةُ التكملة ٢): كلُّ مرحلةٍ في كلّ بروتوكول، منسوخةً كما هي، لا يقع فيها `exercise_dose_units_missing` —
+    //  البطاقاتُ بلا أرقامٍ كلُّها بنصّ جرعة، والمختلطُ منها كان يُعاد إلى الكاتب قبل المانع (`exercise_dose_unstructured`). فالجولةُ الزائدة لا تقع إلّا
+    //  حين يكتب الكاتبُ قراراً منظّماً بلا أرقامٍ ولا ملاحظة زيارة — وفي المسار السريع (الركبةُ وألمُ الظهر بنوعيه) كذلك.
+    const libRows = await q(`SELECT p.code, ph.position, pe.exercise_id, pe.sets, pe.reps, pe.hold_seconds, pe.rest_seconds, pe.dose_note,
+        e.sets AS cs, e.reps AS cr, e.hold_seconds AS ch, e.rest_seconds AS crs, e.dose_note AS cdn
+      FROM physio_protocols p JOIN physio_protocol_phases ph ON ph.protocol_id = p.id
+      JOIN physio_protocol_phase_exercises pe ON pe.phase_id = ph.id JOIN physio_exercises e ON e.id = pe.exercise_id
+      WHERE p.id <> $1 AND e.code NOT LIKE 'TEST-%'`, [P]);
+    const libPhases = new Map<string, DoseCheckExercise[]>();
+    for (const r of libRows) {
+      const k = `${r.code}|${r.position}`; const a = libPhases.get(k) ?? []; libPhases.set(k, a);
+      a.push({ exerciseId: r.exercise_id, nameAr: r.code, sets: r.sets, reps: r.reps, holdSeconds: r.hold_seconds, restSeconds: r.rest_seconds, doseNote: r.dose_note,
+        card: { dose: { doseNote: r.cdn, sets: r.cs, reps: r.cr, holdSeconds: r.ch, restSeconds: r.crs } } });
+    }
+    const libIssues = [...libPhases].flatMap(([k, ex]) => exerciseDoseIssues([{ position: 1, exercises: ex }]).map((i) => [k.split("|")[0], i.code]));
+    const fastCodes = ["knee-oa-geriatric", "lbp-acute-adult", "lbp-chronic-adult--cons"]; //  الأخيرُ رمزُ البروتوكول الحقيقيّ مؤقّتاً في هذه الحزمة.
+    same("ص.٩ج **المكتبةُ كما هي لا يقع فيها المانع**: صفُّ مرحلةٍ في كلّ بروتوكول بلا `exercise_dose_units_missing`، وبروتوكولاتُ المسار السريع الثلاثة فيها المختلطُ وحده (القديم)",
+      [libRows.length > 500, libIssues.filter(([, c]) => c === "exercise_dose_units_missing"),
+        fastCodes.map((c) => libIssues.some(([p, k]) => p === c && k === "exercise_dose_unstructured"))],
+      [true, [], [true, true, true]]);
+
+    //  ص.١٠ — **على النقاط الحقيقية**: «المشي المتدرّج» في البروتوكول بلا أرقام (كما في ألم الظهر المزمن)؛ الكاتبُ يكتب قرارَه بلا جرعة ⟵ يُعاد إليه في كلّ جولة،
+    //  والأخيرةُ تُحفظ مقترحاً «يمنع الاعتماد»، والاعتمادُ ٤٠٩ برسالةٍ تسمّي التمرينَ ومرحلتَه، والورقةُ «لا يبدأ التنفيذ».
+    const protoPhS = Number((await q(`SELECT id FROM physio_protocol_phases WHERE protocol_id = $1 AND position = 1`, [P]))[0].id);
+    await q(`INSERT INTO physio_protocol_phase_exercises (phase_id, exercise_id, position) VALUES ($1, $2, 10)`, [protoPhS, WALK]);
+    const PT_DOSE = { phase: 1, exercise_id: PT, sets: 2, reps: 10, hold_seconds: 3, rest_seconds: null, visit_note_ar: null, home: { times_per_day: 2, days_per_week: 7, note_ar: null } };
+    const walkDose = (visit: string | null) => ({ phase: 1, exercise_id: WALK, ...nums, visit_note_ar: visit, home: { times_per_day: 1, days_per_week: 7, note_ar: null } });
+    const pU = await patient("مشي بلا جرعة");
+    await sign(pU, "ألم أسفل الظهر المزمن غير النوعي", plain());
+    resetModel(); for (let i = 0; i < 3; i++) queues.writer.push(msg([tu("submit_plan", planS([...STRUCTURED_DOSES, PT_DOSE, walkDose(null)]))])); queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const jU = (await jobsOf(pU))[0];
+    const plU = await planOfJob(Number(jU.id));
+    const roundsU = calls.filter((c) => c.role === "writer").slice(1).map((c) => JSON.stringify(c.body).includes("exercise_dose_units_missing"));
+    const pvU = (await call("GET", `/api/physio/plans/${plU.id}/plan-view`, S.sup)).json;
+    const schU = (await proposal(Number(plU.id)))?.constraintCheck?.schedule?.issues ?? [];
+    const apU = await approve(Number(plU.id));
+    const walkRow = (pv: any, g: string) => (pv?.exec?.exercises ?? []).find((r: any) => r.group === g && (r.targets ?? [r.target]).includes(`exercise:1:${WALK}`));
+    const blU = (apU.json?.blocking ?? []).find((b: any) => b.code === "exercise_dose_units_missing");
+    same("ص.١٠ **بلا جرعةٍ تُنفَّذ ⟵ يُعاد إلى الكاتب في كلّ جولة**، والأخيرةُ تُحفظ مقترحاً، و«جدول الأجهزة وجرعة التمارين» يسمّيه للتصحيح، والورقةُ «لا يبدأ التنفيذ» و«يحتاج تحديداً»، "
+      + "**والاعتمادُ ٤٠٩** برسالةٍ عربية تسمّي «المشي المتدرّج» والمرحلة 1",
+      [roundsU, Boolean(plU), schU.some((x: any) => x.code === "exercise_dose_units_missing" && x.target === `exercise:1:${WALK}`),
+        (pvU.exec?.diagnosis?.blockers ?? []).some((b: string) => /المشي المتدرّج/.test(b) && /غيرُ محدّدة/.test(b)),
+        walkRow(pvU, "center")?.needs ?? null, walkRow(pvU, "home")?.needs ?? null,
+        apU.status, blU?.target, /«المشي المتدرّج» في المرحلة 1: جرعةُ الزيارة غيرُ محدّدة/.test(blU?.reasonAr ?? "")],
+      [[true, true], true, true, true, ["جرعةُ الزيارة تحتاج تحديداً قبل التنفيذ"], ["جرعةُ المرّة تحتاج تحديداً قبل التنفيذ"], 409, `exercise:1:${WALK}`, true]);
+
+    //  ص.١١ — المعتمِدُ يصحّح بالمحرّر القائم (ملاحظةُ الزيارة) ⟵ يُعتمد، والورقةُ تطبع المدّةَ جرعةً في المركز والبيت ولا «يحتاج تحديداً».
+    const WALK_NOTE = "٢٠–٣٠ دقيقة بسرعةٍ يستطيع فيها الكلام";
+    const fxU = await fix(Number(plU.id), { exerciseDose: [{ phase: 1, exerciseId: WALK, sets: null, reps: null, holdSeconds: null, restSeconds: null, visitNote: WALK_NOTE,
+      home: { timesPerDay: 1, daysPerWeek: 7, noteAr: null } }] });
+    let apU2 = await approve(Number(plU.id));
+    if (apU2.json?.code === "proposal_changed") apU2 = await approve(Number(plU.id));
+    const pvU2 = (await call("GET", `/api/physio/plans/${plU.id}/plan-view`, S.sup)).json;
+    same("ص.١١ **التصحيحُ بملاحظة الزيارة يرفع المانع ويُعتمد**، وصفُّ المركز والبيت للمشي بالمدّة بلا «يحتاج تحديداً»، ولا مانعَ في الورقة",
+      [fxU.status, (fxU.json?.blocking ?? []).map((b: any) => b.code).filter((c: string) => c.startsWith("exercise_")), apU2.status,
+        walkRow(pvU2, "center")?.dose, walkRow(pvU2, "center")?.needs, walkRow(pvU2, "home")?.dose, walkRow(pvU2, "home")?.needs,
+        (pvU2.exec?.diagnosis?.blockers ?? []).length],
+      [200, [], 200, WALK_NOTE, [], WALK_NOTE, [], 0]);
+
+    //  ص.١٢ — **التعديلُ المباشر بعد الاعتماد**: محوُ أرقام «ضخّ الكاحل» (بطاقتُه بلا أرقامٍ ولا نصّ) ⟵ ٤٠٩ بالرمز نفسِه؛ وتغييرُ عددٍ لا يمسّ الجرعة يُحفظ
+    //  (و«إمالة الحوض» بلا أرقامٍ في الخطّة تأخذ أرقامَ بطاقتها — جرعةٌ موجودة).
+    const { editFromSnapshot: efs } = await import("@shared/physio_plan_versions");
+    const verU = async () => Number((await q(`SELECT opus_version FROM physio_plans WHERE id = $1`, [plU.id]))[0].opus_version);
+    const snapU = async () => (await q(`SELECT snapshot FROM physio_plan_versions WHERE plan_id = $1 ORDER BY version DESC LIMIT 1`, [plU.id]))[0].snapshot;
+    const editU = async (mut: (e: any) => void, reason: string) => {
+      const e = JSON.parse(JSON.stringify(efs(await snapU()))); mut(e);
+      const bv = await verU();
+      const pv = await call("POST", `/api/physio/plans/${plU.id}/opus-edit/preview`, S.sup, { baseVersion: bv, edit: e });
+      const sv = await call("POST", `/api/physio/plans/${plU.id}/opus-edit`, S.sup, { baseVersion: bv, edit: e, reason, gateHash: pv.json?.preview?.gateHash ?? pv.json?.gateHash });
+      return { pv, sv };
+    };
+    const blank = await editU((e) => { const x = e.phases[0].exercises.find((y: any) => y.exerciseId === C123); x.sets = null; x.reps = null; x.holdSeconds = null; x.restSeconds = null; }, "محو الجرعة");
+    const okEdit = await editU((e) => { e.phases[0].exercises.find((y: any) => y.exerciseId === PT).reps = 12; }, "تكرارٌ أكثر");
+    same("ص.١٢ **التعديلُ المباشر الذي يمحو الجرعة يُحجب** (المعاينةُ والحفظُ ٤٠٩ برسالةٍ تسمّي «ضخّ الكاحل») — وتعديلُ التكرار وحده يُحفظ",
+      [(blank.pv.json?.preview?.blocking ?? blank.pv.json?.blocking ?? []).filter((b: any) => b.code === "exercise_dose_units_missing").map((b: any) => [b.target, /ضخّ الكاحل/.test(b.reasonAr)]),
+        blank.sv.status, okEdit.sv.status],
+      [[[`exercise:1:${C123}`, true]], 409, 200]);
+
+    //  ص.١٣ — **نسخةٌ معتمَدة قديمة بلا جرعة** (قبل هذا الفحص — تُصنع بتعطيل حارس اللقطة في قاعدة الاختبار وحدها): تُقرأ وتُطبع كما هي («يحتاج تحديداً» عرضاً بلا مانع)،
+    //  وتعديلٌ مباشرٌ لا يمسّها يُحفظ — الموروثُ لا يُحجب.
+    const lastV = await verU();
+    await q(`ALTER TABLE physio_plan_versions DISABLE TRIGGER USER`);
+    await q(`UPDATE physio_plan_versions SET snapshot = jsonb_set(snapshot, '{phases}', (SELECT jsonb_agg(CASE WHEN ph->>'position' = '1' THEN jsonb_set(ph, '{exercises}',
+        (SELECT jsonb_agg(CASE WHEN (x->>'exerciseId')::int = $3 THEN x || '{"visitNote": null}'::jsonb ELSE x END) FROM jsonb_array_elements(ph->'exercises') x)) ELSE ph END)
+      FROM jsonb_array_elements(snapshot->'phases') ph)) WHERE plan_id = $1 AND version = $2`, [plU.id, lastV, WALK]);
+    await q(`ALTER TABLE physio_plan_versions ENABLE TRIGGER USER`);
+    const pvOld = await call("GET", `/api/physio/plans/${plU.id}/plan-view`, S.sup);
+    const shOld = await call("GET", `/api/physio/plans/${plU.id}/sheets/exercises`, S.sup);
+    const oldEdit = await editU((e) => { e.phases[0].exercises.find((y: any) => y.exerciseId === PT).reps = 15; }, "تكرارٌ أكثر");
+    same("ص.١٣ **القديمةُ بلا جرعة لا تنكسر**: العرضُ والورقةُ ٢٠٠، و«يحتاج تحديداً» على صفّ المشي بلا مانعٍ في التشخيص، وتعديلٌ مباشرٌ لا يمسّ المشي يُحفظ",
+      [pvOld.status, shOld.status, walkRow(pvOld.json, "center")?.needs ?? null, (pvOld.json?.exec?.diagnosis?.blockers ?? []).length, oldEdit.sv.status],
+      [200, 200, ["جرعةُ الزيارة تحتاج تحديداً قبل التنفيذ"], 0, 200]);
+    //  المشي يخرج من البروتوكول كي لا يمسّ ما بعده.
+    await q(`DELETE FROM physio_protocol_phase_exercises WHERE phase_id = $1 AND exercise_id = $2`, [protoPhS, WALK]);
+
     //  ص.٦ — زمنُ المراحل بنموذجٍ مزيّفٍ بطيء: أوّلُ رمزٍ بعد 40 مللي ثانية والردُّ بعد 120 — والعمودُ أرقامٌ وأسماءٌ ثابتة وحدها.
     const pT = await patient("زمن المراحل");
     await sign(pT, "ألم أسفل الظهر المزمن غير النوعي", plain());
@@ -1005,7 +1143,7 @@ async function main() {
       //  وجرعةُ كلّ بطاقةٍ في المرحلة الأولى منظّمة (ومنها ما أضافه «ص.» إلى البروتوكول) — فلا يحجب الاعتمادَ إلّا القيود.
       const ph1Cards = (await q(`SELECT ppe.exercise_id FROM physio_protocol_phase_exercises ppe WHERE ppe.phase_id = $1`, [protoPh1])).map((r) => Number(r.exercise_id));
       const planY = { ...plan(HOME_OK), exercise_doses: [...STRUCTURED_DOSES, ...ph1Cards.filter((id) => !STRUCTURED_DOSES.some((d) => d.phase === 1 && d.exercise_id === id))
-        .map((id) => ({ phase: 1, exercise_id: id, ...nums, visit_note_ar: null, home: { times_per_day: 2, days_per_week: 7, note_ar: null } }))] };
+        .map((id) => ({ phase: 1, exercise_id: id, ...VISIT_NUMS, visit_note_ar: null, home: { times_per_day: 2, days_per_week: 7, note_ar: null } }))] };
       for (let i = 0; i < 3; i++) { queues.writer.push(msg([tu("submit_plan", planY)])); queues.reviewer.push(pass()); }
       await runAgentOnce({ skipReconcile: true });
       const jY = (await jobsOf(pY))[0];
@@ -1156,7 +1294,7 @@ async function main() {
       resetModel();
       const ph1CardsK = (await q(`SELECT exercise_id FROM physio_protocol_phase_exercises WHERE phase_id = $1`, [await phaseIdK(1)])).map((r) => Number(r.exercise_id));
       const planK = { ...plan(HOME_OK), exercise_doses: [...STRUCTURED_DOSES, ...ph1CardsK.filter((id) => !STRUCTURED_DOSES.some((d) => d.phase === 1 && d.exercise_id === id))
-        .map((id) => ({ phase: 1, exercise_id: id, ...nums, visit_note_ar: null, home: { times_per_day: 2, days_per_week: 7, note_ar: null } }))] };
+        .map((id) => ({ phase: 1, exercise_id: id, ...VISIT_NUMS, visit_note_ar: null, home: { times_per_day: 2, days_per_week: 7, note_ar: null } }))] };
       for (let i = 0; i < 3; i++) { queues.writer.push(msg([tu("submit_plan", planK)])); queues.reviewer.push(pass()); }
       await runAgentOnce({ skipReconcile: true });
       const jK = (await jobsOf(pK))[0];
