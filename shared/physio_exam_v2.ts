@@ -37,7 +37,10 @@ const o = (code: string, en: string, ar: string): Opt => ({ code, en, ar });
 
 export type V2Value = string | number | string[] | null;
 export type V2Values = Record<string, V2Value>;
-export type RedFlagAnswer = "yes" | "no";
+/** «نعم» · «لا» · **«غير معروف — لم يُفحص»** (الثالثةُ وحدها — طلبُ المالك ٢٠٢٦-١٢-٠٥، §4.iv): المجهولُ ليس «لا» أبداً ولا يصير «نعم» —
+ *  لا طوارئَ ولا اعتمادَ منه، والأجهزةُ التي تمنعها العلامةُ تُمنع بسببه (`rulesOf`)، والطارئةُ وفي اليوم نفسه تمنع الخطّةَ حتى تُفحص (`agentGateFor`). */
+export type RedFlagAnswer = "yes" | "no" | "unknown";
+export const RED_FLAG_UNKNOWN = "unknown" as const;
 
 /** **ما يُخزَّن مع المعاينة** — خاناتُ الأولى كلُّها (المُعادُ منها يُقرأ كما هو) وفوقها الثلاث. */
 export interface PhysioExamV2 extends PhysioInitialAssessment {
@@ -55,6 +58,9 @@ export interface PhysioExamV2 extends PhysioInitialAssessment {
   /** **ما قال فيه الفاحصُ «غير معروف / لم يُقَس»** جواباً لسؤال Bionic AI (تقريرُ وكيل المتصفّح — قرارُ المالك ٢٠٢٦-١١-٣٠): الخانةُ تبقى فارغة فتُعامَل بأسوأ قيمها
    *  في الموانع، ولا تُطلب ثانيةً قبل الخطّة، ويذكرها Bionic AI نقصاً في خطّته. للثالثة وحدها، وتسقط حين تُملأ الخانة (`canBeUnknown`). */
   unknownFields?: string[];
+  /** **«غير معروف / لم يُقَس» لخانةٍ نصّية أو تاريخ في ورقة السلامة** (طلبُ المالك ٢٠٢٦-١٢-٠٥ — §4.iv): تاريخُ العملية وتاريخُ الحقنة وموضعُ الجرح
+   *  والجهازُ المزروع بالتحديد والإحساسُ ومناطقُه. تبقى الخانةُ فارغةً وتُعدّ مُجابةً، وتُعامَل بأسوأ قيمها (`SHEET_UNKNOWN_FREE_KEYS`). للثالثة وحدها. */
+  sheetUnknown?: string[];
   /** **إصدارُ ورقة السلامة** (مراجعةُ الفرع ٢٠٢٦-١١-٣٠): `2` — فيها «أين الجرح» و«موضعُه» و«جلطةٌ وريدية سابقة» إلزاميةً؛ و`3` (قرارُ المالك ٢٠٢٦-١٢-٠١
    *  بجواب سليم) — وفيها «إذنُ الطبيب المشرف بالعلاج بالضغط» بعد الجلطة. يختمه الخادمُ عند التوقيع والتنقيح من الاستمارة؛
    *  والغيابُ (معاينةٌ ثالثةٌ وُقّعت قبلها) لا يجعلها ناقصةً — وموانعُ المجهول تبقى (الضغطُ ممنوعٌ «لم يُسجَّل بعد» حتى تُكتب الجلطة). للثالثة وحدها. */
@@ -623,7 +629,8 @@ export const V2_VTE_CLEARANCE: readonly Opt[] = [
   o("yes", "Yes — written clearance", "نعم، الإذنُ مكتوب"), o("no", "No", "لا"), o("pending", "Not requested yet", "لم يُطلب بعد"),
 ];
 const hadVte = (core: V2Values) => core.vteHistory === "dvt" || core.vteHistory === "pe";
-const hasSkinDamage = (core: V2Values) => Array.isArray(core.skin) && (core.skin as string[]).some((x) => x !== "none");
+//  §4.iv — «غير معروف» ليس ضرراً مسجَّلاً: لا يُسأل أين هو (أسوأُ قيمه داخلَ المنطقة — `SHEET_UNKNOWN_WORST`).
+const hasSkinDamage = (core: V2Values) => Array.isArray(core.skin) && (core.skin as string[]).some((x) => x !== "none" && x !== SHEET_UNKNOWN);
 
 export const V2_BONE: readonly Opt[] = [
   o("none", "None", "لا شيء"), o("osteoporosis", "Confirmed osteoporosis", "هشاشةٌ مؤكّدة"),
@@ -680,7 +687,7 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   ch("dominantHand", "اليدُ الغالبة", "Dominant hand", [o("right", "Right", "اليمنى"), o("left", "Left", "اليسرى")], REQ),
   ch("onsetKind", "بدايةُ الأعراض", "Onset", [o("date", "Date known", "بتاريخ"), o("congenital", "Since birth", "منذ الولادة"), o("unknown", "Unknown", "غير معروف")], REQ),
   dt("onsetDate", "تاريخُ بداية الأعراض أو الإصابة", "Date of onset / injury", { ...REQ, when: (c) => c.core.onsetKind === "date" }),
-  yn("surgery", "عمليةٌ جراحية لهذه الحالة", "Surgery for this condition", REQ),
+  yn("surgery", "عمليةٌ جراحية لهذه الحالة", "Surgery for this condition", { ...REQ, options: [...V2_YES_NO, SHEET_UNKNOWN_OPT] }),
   ch("surgeryType", "نوعُ العملية", "Surgery type", V2_SURGERY_TYPES, { ...REQ, when: (c) => c.core.surgery === "yes" }),
   tx("surgeryTypeOther", "العمليةُ بالتحديد", "Surgery (specify)", { ...REQ, when: (c) => c.core.surgery === "yes" && c.core.surgeryType === "other" }),
   dt("surgeryDate", "تاريخُ العملية", "Surgery date", { ...REQ, when: (c) => c.core.surgery === "yes" }),
@@ -701,7 +708,7 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   int("hipFlexionLimitDeg", "أقصى ثنيٍ مسموح للورك (من الجرّاح أو الطبيب)", "Max permitted hip flexion (surgeon / doctor)", 0, 130, { unit: "°", unitEn: "°" }),
   int("painNow", "الألمُ الآن", "Pain now", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
   int("painWorstWeek", "الأسوأُ في الأسبوع الماضي", "Worst pain in the past week", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
-  ch("irritability", "درجةُ التهيّج", "Irritability", [o("high", "High", "عالٍ"), o("moderate", "Moderate", "متوسّط"), o("low", "Low", "منخفض")], REQ),
+  ch("irritability", "درجةُ التهيّج", "Irritability", [o("high", "High", "عالٍ"), o("moderate", "Moderate", "متوسّط"), o("low", "Low", "منخفض"), SHEET_UNKNOWN_OPT], REQ),
   //  جوابُ سليم Q4 (§4.iq): **الموجاتُ الصادمة بمرحلة الالتهاب كما يقدّرها المعالج** لا بعدد الأسابيع — «حادّ» يمنعها و«مزمن» يسمح بها،
   //  و«غير معروف» حادّ (أسوأُ قيمه). في ورقة السلامة بإصدارها ٥ وحده — فالمعاينةُ القديمة على قاعدة الأسابيع كما كانت.
   ch("inflammationStage", "مرحلةُ الالتهاب — يحدّدها المعالج", "Inflammation stage (therapist's judgement)",
@@ -710,7 +717,7 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   //  تقريرُ وكيل المتصفّح الأخير (قرارُ المالك ٢٠٢٦-١٢-٠١): «الإحساس» خانةٌ واحدة للمعاينة كلّها، فنقصُه في الساق كان يمنع الحرارةَ على الظهر —
   //  فيُسأل أين هو: داخلَ منطقة العلاج يمنع كما كان، وخارجَها سطرُ احتياطٍ بموضعه (`examPrecautions`) كالجرح خارج المنطقة. للثالثة بإصدارها ٤.
   ch("sensationInArea", "هل نقصُ الإحساس داخل منطقة العلاج؟", "Is the sensory loss inside the treatment area?",
-    [o("yes", "Yes — inside the treatment area", "نعم، داخل منطقة العلاج"), o("no", "No — outside the treatment area", "لا، خارجها")],
+    [o("yes", "Yes — inside the treatment area", "نعم، داخل منطقة العلاج"), o("no", "No — outside the treatment area", "لا، خارجها"), SHEET_UNKNOWN_OPT],
     { ...REQ, when: (c) => c.ruleset === "v3" && (c.sensation === "impaired" || c.sensation === "absent") }),
   yn("canReportHeat", "يستطيع أن يقول «حارّ» أو «يؤلم» في وقته", "Can report heat or pain in time", { ...REQ, options: [...V2_YES_NO, SHEET_UNKNOWN_OPT] }),
   ch("fac", "مستوى المشي (FAC)", "Functional Ambulation Category", V2_FAC, REQ),
@@ -720,7 +727,7 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   tx("implantsOther", "الجهازُ المزروع بالتحديد", "Implanted device (specify)", { ...REQ, when: (c) => Array.isArray(c.core.implants) && c.core.implants.includes("other") }),
   //  §4.hd — في الإصدار الثالث يُسأل المعدنُ دائماً (المجموعةُ قد لا تُعرف).
   yn("metalInField", "معدنٌ في منطقة العلاج", "Metal in the treatment area", { ...REQ, options: [...V2_YES_NO, SHEET_UNKNOWN_OPT], when: (c) => c.ruleset === "v3" || metalApplies(c) }),
-  { key: "metalTypes", ar: "نوعُ المعدن", en: "Metal type", kind: "multi", options: V2_METAL_TYPES, required: true,
+  { key: "metalTypes", ar: "نوعُ المعدن", en: "Metal type", kind: "multi", options: [...V2_METAL_TYPES, SHEET_UNKNOWN_OPT], exclusive: SHEET_UNKNOWN, required: true,
     when: (c) => (c.ruleset === "v3" || metalApplies(c)) && c.core.metalInField === "yes" },
   yn("pregnant", "حامل", "Pregnant", { ...REQ, options: [...V2_YES_NO, SHEET_UNKNOWN_OPT], when: pregnancyApplies }),
   int("pregnancyMonth", "شهرُ الحمل", "Month of pregnancy", 1, 9, { ...REQ, when: (c) => pregnancyApplies(c) && c.core.pregnant === "yes" }),
@@ -730,12 +737,13 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   yn("neuropathy", "اعتلالُ أعصاب القدم", "Diabetic foot neuropathy", { ...REQ, when: (c) => c.core.diabetes === "oral" || c.core.diabetes === "insulin" }),
   //  سكّرُ الأساس لمريض الإنسولين وحده (§ج.١٨) — وفحصُ ما قبل الجهد في كلّ جلسة يبقى على شاشة الجلسة لا المعاينة (§ج.١٧).
   int("glucoseMgdl", "السكّرُ الآن", "Blood glucose now", 20, 600, { ...REQ, unit: "ملغ/دل", unitEn: "mg/dL", when: (c) => c.core.diabetes === "insulin" }),
-  ch("cancer", "ورمٌ أو سرطان", "Tumour / cancer", [o("no", "No", "لا"), o("past", "Past", "سابق"), o("current", "Current", "حاليّ")], REQ),
-  yn("cancerInField", "الورمُ في منطقة العلاج", "Tumour in the treatment area", { ...REQ, when: (c) => c.core.cancer === "past" || c.core.cancer === "current" }),
+  ch("cancer", "ورمٌ أو سرطان", "Tumour / cancer", [o("no", "No", "لا"), o("past", "Past", "سابق"), o("current", "Current", "حاليّ"), SHEET_UNKNOWN_OPT], REQ),
+  yn("cancerInField", "الورمُ في منطقة العلاج", "Tumour in the treatment area",
+    { ...REQ, options: [...V2_YES_NO, SHEET_UNKNOWN_OPT], when: (c) => c.core.cancer === "past" || c.core.cancer === "current" }),
   tx("cancerSite", "موضعُ الورم", "Tumour site", { when: (c) => c.core.cancer === "past" || c.core.cancer === "current" }),
-  { key: "skin", ar: "الجلدُ في منطقة العلاج", en: "Skin in the treatment area", kind: "multi", options: V2_SKIN, exclusive: "none", required: true },
+  { key: "skin", ar: "الجلدُ في منطقة العلاج", en: "Skin in the treatment area", kind: "multi", options: [...V2_SKIN, SHEET_UNKNOWN_OPT], exclusive: [SHEET_UNKNOWN, "none"], required: true },
   //  تقريرُ وكيل المتصفّح (٢٠٢٦-١١-٣٠) — للثالثة وحدها (الثانيةُ القديمة كما كانت: الجرحُ يمنع على الجسم كلّه).
-  ch("skinLocation", "أين الجرحُ أو الجلدُ المتضرّر", "Where the wound / damaged skin is", V2_SKIN_LOCATION,
+  ch("skinLocation", "أين الجرحُ أو الجلدُ المتضرّر", "Where the wound / damaged skin is", [...V2_SKIN_LOCATION, SHEET_UNKNOWN_OPT],
     { ...REQ, when: (c) => c.ruleset === "v3" && hasSkinDamage(c.core) }),
   tx("skinSite", "موضعُه بالتحديد", "Exact site", { ...REQ, when: (c) => c.ruleset === "v3" && hasSkinDamage(c.core) }),
   ch("vteHistory", "جلطةٌ وريدية سابقة (خثارٌ عميق أو انصمامٌ رئويّ)", "Previous venous thromboembolism (DVT / PE)", V2_VTE,
@@ -745,7 +753,7 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
     { ...REQ, when: (c) => c.ruleset === "v3" && hadVte(c.core) }),
   dt("vteClearanceDate", "تاريخُ الإذن", "Clearance date", { when: (c) => c.ruleset === "v3" && hadVte(c.core) && c.core.vteClearance === "yes" }),
   yn("steroidInjection", "حقنةُ كورتيزون في المنطقة", "Corticosteroid injection in the area",
-    { ...REQ, when: (c) => c.ruleset === "v3" || (c.group !== null && (STEROID_GROUPS.includes(c.group) || c.condition === "jia")) }),
+    { ...REQ, options: [...V2_YES_NO, SHEET_UNKNOWN_OPT], when: (c) => c.ruleset === "v3" || (c.group !== null && (STEROID_GROUPS.includes(c.group) || c.condition === "jia")) }),
   dt("steroidInjectionDate", "تاريخُ آخر حقنة", "Last injection date", { ...REQ, when: (c) => c.core.steroidInjection === "yes" }),
   int("steroidInjectionsPerYear", "عددُ الحقن في السنة", "Injections per year", 1, 20, { when: (c) => c.core.steroidInjection === "yes" }),
   { key: "boneHealth", ar: "هشاشةُ العظام أو الكورتيزون الفمويّ", en: "Bone health / oral corticosteroid", kind: "multi", options: V2_BONE, exclusive: [SHEET_UNKNOWN, "none"], required: true },
@@ -955,12 +963,27 @@ export function redFlagQuestionsOfExam(a: unknown): RedFlagDef[] {
   const x = (a ?? {}) as Partial<PhysioExamV2>;
   return redFlagQuestionsFor(x.core?.group, x.module?.condition);
 }
+/** **أُجيبت العلامة؟** — «نعم» أو «لا»، و«غير معروف — لم يُفحص» في الثالثة وحدها (§4.iv): جوابٌ تامّ يقول إنّها لم تُفحص، لا فراغ. */
+export function redFlagAnswered(a: unknown, key: string): boolean {
+  const v = (a as Partial<PhysioExamV2> | null | undefined)?.redFlags?.[key];
+  return v === "yes" || v === "no" || (v === RED_FLAG_UNKNOWN && examRuleset(a) === "v3");
+}
 /** **العلاماتُ المجابة في هذه المعاينة** — الإلزاميةُ، وفي الثالثة كلُّ ما أجاب عنه الفاحصُ من غيرها (اختياراً): «نعم» فيها تُحسب أينما كانت. */
 function redFlagsAnsweredOfExam(a: PhysioExamV2): RedFlagDef[] {
   if (examRuleset(a) !== "v3") return redFlagQuestionsOfExam(a);
   const req = new Set(redFlagQuestionsOfExam(a).map((q) => q.key));
-  return V2_RED_FLAGS.filter((q) => req.has(q.key) || a.redFlags?.[q.key] === "yes" || a.redFlags?.[q.key] === "no");
+  return V2_RED_FLAGS.filter((q) => req.has(q.key) || redFlagAnswered(a, q.key));
 }
+/** **العلاماتُ «غير معروف — لم يُفحص»** (الثالثةُ وحدها) — بالأشدّ أوّلاً. ليست «نعم» ولا «لا». */
+export function redFlagsUnknownOf(a: unknown): RedFlagDef[] {
+  if (!isExamV2(a) || examRuleset(a) !== "v3") return [];
+  return V2_RED_FLAGS.filter((q) => a.redFlags?.[q.key] === RED_FLAG_UNKNOWN)
+    .sort((x, y) => URGENCY_RANK[x.urgency] - URGENCY_RANK[y.urgency]);
+}
+/** **ما تمنعه العلامةُ المجهولة كلَّ الخطّة**: الطارئةُ وفي اليوم نفسه — إجراؤها «لا تمرينَ» أو «إحالةٌ فوراً»، فلا قرارَ آمنٌ قبل فحصها. */
+export const redFlagUnknownBlocksPlan = (q: Pick<RedFlagDef, "urgency">): boolean => q.urgency === "emergency" || q.urgency === "same_day";
+/** اسمُ العلامة القصير — أوّلُ جملةٍ من سؤالها. */
+export const redFlagShortAr = (q: Pick<RedFlagDef, "questionAr">): string => q.questionAr.split(/[:؟]/)[0].split("،")[0].trim();
 
 // ══ الإصدارُ الثالث: ورقةُ السلامة ومدخلاتُ البوّابات والحذر (§4.hd) ═══════════════════════════════════════════
 /** **ورقةُ السلامة** — إلزاميةٌ عند التوقيع (حين تنطبق): كلُّ خانةٍ تغيّر الموانعَ أو البوّابةَ لكلّ مريض، وأبناؤها المشروطون. */
@@ -1169,8 +1192,7 @@ export function answerFollowUps(stored: unknown, merged: unknown, patchedKeys: r
   if (isExamV2(merged)) {
     const wasRequired = new Set(isExamV2(stored) ? redFlagQuestionsOfExam(stored).map((q) => q.key) : []);
     for (const q of redFlagQuestionsOfExam(merged)) {
-      const ans = merged.redFlags?.[q.key];
-      if (!wasRequired.has(q.key) && ans !== "yes" && ans !== "no") out.push(`redFlags.${q.key}`);
+      if (!wasRequired.has(q.key) && !redFlagAnswered(merged, q.key)) out.push(`redFlags.${q.key}`);
     }
   }
   return out;
@@ -1463,7 +1485,10 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
   for (const q of ruleset === "v3" ? V2_RED_FLAGS : redFlagQuestionsFor(c.group, c.condition)) {
     const a = rawFlags[q.key];
     if (a === undefined || a === null || a === "") continue;
-    if (a !== "yes" && a !== "no") return bad(`redFlags.${q.key}`, "جوابُ العلامة الحمراء «نعم» أو «لا»");
+    //  §4.iv — «غير معروف — لم يُفحص» للثالثة وحدها؛ والثانيةُ «نعم» أو «لا» كما كانت.
+    if (a !== "yes" && a !== "no" && !(a === RED_FLAG_UNKNOWN && ruleset === "v3")) {
+      return bad(`redFlags.${q.key}`, ruleset === "v3" ? "جوابُ العلامة الحمراء «نعم» أو «لا» أو «غير معروف — لم يُفحص»" : "جوابُ العلامة الحمراء «نعم» أو «لا»");
+    }
     redFlags[q.key] = a;
   }
 
@@ -1482,7 +1507,13 @@ export function parseExamV2(raw: unknown, opts: { today?: string; diagnosis?: un
       && isEmptyValue(valueAt(value, k)) && Boolean(fieldAt(k, core.group))))).slice(0, 60);
     if (unk.length) value.unknownFields = unk;
   }
-  return { ok: true, value, missing: examV2Missing(value, opts.diagnosis) };
+  //  §4.iv — «غير معروف / لم يُقَس» للخانات النصّية والتواريخ في ورقة السلامة: ما ينطبق ويبقى فارغاً وحده.
+  if (ruleset === "v3" && Array.isArray(r.sheetUnknown)) {
+    const raw = Array.from(new Set((r.sheetUnknown as unknown[]).filter((k): k is string => typeof k === "string")));
+    const keep = Array.from(sheetUnknownFreeSet({ ...value, sheetUnknown: raw }));
+    if (keep.length) value.sheetUnknown = keep;
+  }
+  return { ok: true, value, missing: examV2MissingToSign(value, opts.diagnosis) };
 }
 
 /**
@@ -1493,21 +1524,42 @@ export function examV2Missing(a: PhysioExamV2, diagnosis?: unknown): string[] {
   const missing: string[] = [];
   if (diagnosis !== undefined && !(typeof diagnosis === "string" && diagnosis.trim())) missing.push("diagnosis");
   const c = examV2Ctx(a);
+  //  §4.iv — ما قال فيه الفاحصُ «غير معروف / لم يُقَس» (نصٌّ أو تاريخ) مُجابٌ: يبقى فارغاً ويُعامَل بالأسوأ.
+  const free = sheetUnknownFreeSet(a);
   for (const f of V2_CORE_FIELDS) {
-    if (applies(f, c) && isRequired(f, c) && isEmptyValue(c.core[f.key])) missing.push(`core.${f.key}`);
+    if (applies(f, c) && isRequired(f, c) && isEmptyValue(c.core[f.key]) && !free.has(f.key)) missing.push(`core.${f.key}`);
     //  الإحساسُ (من الأولى) بعد «يستطيع أن يقول حارّ» — مكانُه في الشاشة.
     if (f.key === "irritability") {
-      if (!a.sensation) missing.push("sensation");
-      else if (sensationNeedsRegions(a.sensation) && !a.sensationRegions) missing.push("sensationRegions");
+      if (!a.sensation) { if (!free.has("sensation")) missing.push("sensation"); }
+      else if (sensationNeedsRegions(a.sensation) && !a.sensationRegions && !free.has("sensationRegions")) missing.push("sensationRegions");
     }
   }
   for (const f of moduleFieldsOf(c.group)) {
     if (applies(f, c) && isRequired(f, c) && isEmptyValue(c.module[f.key])) missing.push(`module.${f.key}`);
   }
   for (const q of redFlagQuestionsOfExam(a)) {
-    if (a.redFlags?.[q.key] !== "yes" && a.redFlags?.[q.key] !== "no") missing.push(`redFlags.${q.key}`);
+    if (!redFlagAnswered(a, q.key)) missing.push(`redFlags.${q.key}`);
   }
   return missing;
+}
+
+/**
+ * **علامةٌ حمراء طارئة مجابة «نعم»** (طلبُ المالك ٢٠٢٦-١٢-٠٥ — §4.iv): الإحالةُ فوراً ولا خطّةَ علاجية لهذه المعاينة.
+ * (حالةُ الاختبار الرابعة: ظهر تنبيهُ الإحالة ثمّ طلب زرُّ التوليد ٢٤ جواباً.)
+ */
+export function emergencyHits(a: unknown): RedFlagHit[] {
+  return redFlagsOf(a).filter((h) => h.urgency === "emergency");
+}
+/** ما يلزم لتوقيع معاينةٍ فيها علامةٌ طارئة «نعم» وتوثيقِ إحالتها — التشخيصُ والجنسُ والعمر وحدها (الباقي خاناتُ علاجٍ لا خطّةَ له). */
+export const EMERGENCY_SIGN_KEYS: readonly string[] = ["diagnosis", "core.sex", "core.ageYears"];
+/**
+ * **ما ينقص للتوقيع** — `examV2Missing` كما هو، **إلّا** معاينةً ثالثة فيها علامةٌ طارئة «نعم»: التشخيصُ والجنسُ والعمرُ وحدها، فيُوقَّع وتُرسَل الإحالةُ للاعتماد
+ * بلا خاناتِ علاجٍ لا تلزم. **والبوّابةُ لا تقرؤه** — `agentGateFor` يردّ الطارئةَ قبل الإلزام (`red_flag_emergency`) فلا خطّةَ لها أبداً.
+ */
+export function examV2MissingToSign(a: PhysioExamV2, diagnosis?: unknown): string[] {
+  const all = examV2Missing(a, diagnosis);
+  if (examRuleset(a) !== "v3" || !emergencyHits(a).length) return all;
+  return all.filter((k) => EMERGENCY_SIGN_KEYS.includes(k));
 }
 
 /** اسمُ الناقص بالعربية — للشاشة ولردّ الخادم (`missingLabels`). */
@@ -1674,27 +1726,81 @@ export const SHEET_UNKNOWN_WORST: Readonly<Record<string, V2Values>> = {
   pregnant: { pregnant: "yes" },
   epilepsy: { epilepsy: "uncontrolled" },
   inflammationStage: { inflammationStage: "acute" },
+  //  §4.iv (طلبُ المالك ٢٠٢٦-١٢-٠٥) — بقيّةُ ورقة السلامة: التهيّجُ عالٍ، والعمليةُ «نعم» (وتاريخُها اليوم — `SHEET_UNKNOWN_TODAY`)، والورمُ حاليٌّ في المنطقة
+  //  (كلُّ أجهزة الطاقة)، والجلدُ بأنواع ضرره كلّها داخلَ المنطقة، والحقنةُ «نعم» اليوم، والإحساسُ الناقص داخلَ المنطقة، والمعدنُ بأنواعه كلّها.
+  irritability: { irritability: "high" },
+  surgery: { surgery: "yes" },
+  cancer: { cancer: "current", cancerInField: "yes" },
+  cancerInField: { cancerInField: "yes" },
+  skin: { skin: concreteCodes(V2_SKIN), skinLocation: "in_area" },
+  skinLocation: { skinLocation: "in_area" },
+  steroidInjection: { steroidInjection: "yes" },
+  sensationInArea: { sensationInArea: "yes" },
+  metalTypes: { metalTypes: concreteCodes(V2_METAL_TYPES) },
 };
-/** خاناتُ ورقة السلامة المجابة «غير معروف — يُعامَل بالأسوأ» في هذه المعاينة. */
+/** تاريخٌ يُكتب «اليوم» مع أسوأ القيم — العمليةُ والحقنةُ المجهولتان حديثتان (نوافذُ الورك والكفّة ومهلةُ الحقنة سارية). */
+const SHEET_UNKNOWN_TODAY: Readonly<Record<string, string>> = { surgery: "surgeryDate", steroidInjection: "steroidInjectionDate" };
+/**
+ * **«غير معروف / لم يُقَس» لخانةٍ نصّية أو تاريخ** (§4.iv) — لا خيارَ فيها فتُكتب في `sheetUnknown`. وأسوأُ قيمها: التاريخان «اليوم»، والجهازُ المزروعُ
+ * بالتحديد كلُّ الأجهزة، والإحساسُ معدومٌ داخلَ المنطقة. وموضعُ الجرح ومناطقُ الإحساس لا يغيّران جهازاً (الموضعُ «داخلَ المنطقة» يحكمه سؤالُه).
+ */
+export const SHEET_UNKNOWN_FREE_KEYS: readonly string[] = ["surgeryDate", "steroidInjectionDate", "skinSite", "implantsOther", "sensation", "sensationRegions"];
+/** **خاناتُ «غير معروف» النصّيةُ والتواريخ النافذة** — ما ينطبق منها الآن ويبقى فارغاً (الثالثةُ وحدها). */
+export function sheetUnknownFreeSet(a: unknown): Set<string> {
+  if (!isExamV2(a) || examRuleset(a) !== "v3" || !Array.isArray(a.sheetUnknown)) return new Set();
+  const c = examV2Ctx(a);
+  const x = a as PhysioExamV2;
+  const ok = (k: string): boolean => {
+    if (!SHEET_UNKNOWN_FREE_KEYS.includes(k)) return false;
+    if (k === "sensation") return !x.sensation;
+    if (k === "sensationRegions") return sensationNeedsRegions(x.sensation) && !x.sensationRegions;
+    const f = V2_CORE_FIELDS.find((ff) => ff.key === k);
+    return Boolean(f) && applies(f!, c) && isEmptyValue(c.core[k]);
+  };
+  return new Set(a.sheetUnknown.filter((k) => typeof k === "string" && ok(k)));
+}
+/** خاناتُ ورقة السلامة المجابة «غير معروف — يُعامَل بالأسوأ» في هذه المعاينة (الخياراتُ — والنصّيةُ في `sheetUnknownFreeSet`). */
 export function sheetUnknownKeys(core: V2Values | null | undefined): string[] {
   const c = core ?? {};
   return Object.keys(SHEET_UNKNOWN_WORST).filter((k) => (Array.isArray(c[k]) ? (c[k] as string[]).includes(SHEET_UNKNOWN) : c[k] === SHEET_UNKNOWN));
 }
-const withSheetWorst = (a: PhysioExamV2, keys: readonly string[]): PhysioExamV2 =>
-  ({ ...a, core: Object.assign({ ...(a.core ?? {}) }, ...keys.map((k) => SHEET_UNKNOWN_WORST[k])) });
+/** مجهولٌ واحد في المعاينة: اسمُه في سبب المنع، وأسوأُ قيمه. */
+interface UnknownWorst { label: string; apply: (a: PhysioExamV2, today: string) => PhysioExamV2 }
+const coreLabel = (k: string) => (k === "sensation" ? "الإحساس في منطقة العلاج" : V2_CORE_FIELDS.find((f) => f.key === k)?.ar ?? k);
+function unknownWorstItems(a: PhysioExamV2): UnknownWorst[] {
+  const out: UnknownWorst[] = [];
+  for (const k of sheetUnknownKeys(a.core)) {
+    out.push({ label: `«${coreLabel(k)}» غير معروف`, apply: (x, today) => {
+      const core = { ...(x.core ?? {}), ...SHEET_UNKNOWN_WORST[k] };
+      if (SHEET_UNKNOWN_TODAY[k]) core[SHEET_UNKNOWN_TODAY[k]] = today;
+      return { ...x, core };
+    } });
+  }
+  for (const k of Array.from(sheetUnknownFreeSet(a))) {
+    const label = `«${coreLabel(k)}» غير معروف`;
+    if (k === "surgeryDate" || k === "steroidInjectionDate") out.push({ label, apply: (x, today) => ({ ...x, core: { ...(x.core ?? {}), [k]: today } }) });
+    else if (k === "implantsOther") out.push({ label, apply: (x) => ({ ...x, core: { ...(x.core ?? {}), ...SHEET_UNKNOWN_WORST.implants } }) });
+    else if (k === "sensation") out.push({ label, apply: (x) => ({ ...x, sensation: "absent", core: { ...(x.core ?? {}), sensationInArea: "yes" } }) });
+  }
+  //  العلامةُ الحمراء «لم تُفحص» — أجهزتُها تُمنع كأنّها «نعم» (ولا طوارئ ولا اعتماد منها: `redFlagsOf` يقرأ «نعم» وحدها).
+  for (const q of redFlagsUnknownOf(a)) {
+    out.push({ label: `العلامةُ الحمراء «${redFlagShortAr(q)}» لم تُفحص`, apply: (x) => ({ ...x, redFlags: { ...(x.redFlags ?? {}), [q.key]: "yes" } }) });
+  }
+  return out;
+}
+const applyWorst = (a: PhysioExamV2, items: readonly UnknownWorst[], today: string): PhysioExamV2 => items.reduce((x, it) => it.apply(x, today), a);
 /** **القواعدُ مع المجهول**: ما تمنعه أسوأُ القيم ولا تمنعه المعاينةُ كما هي ⟵ يُمنع بسببٍ يسمّي الخانةَ المجهولة. */
 function rulesOf(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] {
   const base = baseRules(a, opts);
-  const unk = sheetUnknownKeys(a.core);
+  const unk = unknownWorstItems(a);
   if (!unk.length) return base;
   const reasons = new Map(base.map((d) => [d.deviceCode, d.reasonAr]));
-  const label = (k: string) => V2_CORE_FIELDS.find((f) => f.key === k)?.ar ?? k;
   //  **مرّةً لكلّ خانةٍ مجهولة** (مراجعةُ الفرع): كان يُعاد لكلّ جهازٍ إضافيّ — ٩٫٥ مللي ثانية للسبع بلا مجموعة.
-  const perKey = unk.map((k) => [k, new Set(baseRules(withSheetWorst(a, [k]), opts).map((x) => x.deviceCode))] as const);
-  for (const d of baseRules(withSheetWorst(a, unk), opts)) {
+  const perKey = unk.map((it) => [it, new Set(baseRules(applyWorst(a, [it], opts.today), opts).map((x) => x.deviceCode))] as const);
+  for (const d of baseRules(applyWorst(a, unk, opts.today), opts)) {
     if (reasons.has(d.deviceCode)) continue;
-    const who = perKey.filter(([, devs]) => devs.has(d.deviceCode)).map(([k]) => k);
-    reasons.set(d.deviceCode, `${(who.length ? who : unk).map((k) => `«${label(k)}»`).join(" و")} غير معروف — يُعامَل بالأسوأ`);
+    const who = perKey.filter(([, devs]) => devs.has(d.deviceCode)).map(([it]) => it);
+    reasons.set(d.deviceCode, `${(who.length ? who : unk).map((it) => it.label).join(" و")} — يُعامَل بالأسوأ`);
   }
   return DEVICE_ORDER.filter((d) => reasons.has(d)).map((d) => ({ deviceCode: d, reasonAr: reasons.get(d)! }));
 }
@@ -1864,7 +1970,7 @@ export function examPrecautions(a: unknown): ExamPrecaution[] {
   const mod = a.module ?? {};
   const out: ExamPrecaution[] = [];
   const site = typeof core.skinSite === "string" && core.skinSite.trim() ? core.skinSite.trim() : null;
-  const skin = Array.isArray(core.skin) ? (core.skin as string[]).filter((x) => x !== "none") : [];
+  const skin = Array.isArray(core.skin) ? (core.skin as string[]).filter((x) => x !== "none" && x !== SHEET_UNKNOWN) : [];
   if (skin.length && core.skinLocation === "outside") {
     out.push({ key: "skin_outside", deviceCode: null,
       ar: `جرحٌ أو جلدٌ متضرّر خارج المنطقة المعالَجة${site ? ` (${site})` : ""}: لا أقطابَ ولا حرارةَ ولا ضغطَ ولا موجاتٍ ولا إبرَ فوقه أو حوله — الأجهزةُ على المنطقة المعالَجة وحدها.`,
@@ -1886,6 +1992,12 @@ export function examPrecautions(a: unknown): ExamPrecaution[] {
     out.push({ key: "vte_clearance", deviceCode: "compression",
       ar: `العلاجُ بالضغط بعد ${what} سابق بإذنٍ مكتوب من الطبيب المشرف${when ? ` (${when})` : ""}: احفظ الإذنَ في الملفّ، وأوقف الضغطَ وأحِل المريضَ إلى الطبيب في اليوم نفسِه إن ظهر تورّمٌ جديد أو ألمٌ في الساق أو احمرارٌ أو ضيقُ نفس.`,
       en: `Compression after previous ${whatEn} under the supervising doctor's written clearance${when ? ` (${when})` : ""}: keep the clearance on file; stop compression and refer the same day if new swelling, calf pain, redness or breathlessness appears.` });
+  }
+  //  §4.iv — **علامةٌ حمراء «لم تُفحص»** (عاجلةٌ أو تُبلَّغ — الطارئةُ وفي اليوم نفسه تمنع الخطّةَ كلَّها): سطرٌ في كلّ خطّة يقول الفحصَ المطلوب وما يُفعل إن وُجدت.
+  for (const q of redFlagsUnknownOf(a)) {
+    out.push({ key: `rf_unknown_${q.key}`, deviceCode: null,
+      ar: `علامةٌ حمراء لم تُفحص بعد — «${redFlagShortAr(q)}»: افحصها قبل الجلسة الأولى؛ وإن وُجدت: ${q.actionAr}.`,
+      en: `Red flag NOT EXAMINED yet (${q.key}): examine it before the first session; if present: refer as the red-flag rule says (urgency ${q.urgency}).` });
   }
   const stage = typeof mod.pressureUlcer === "string" && mod.pressureUlcer !== "none" ? mod.pressureUlcer : null;
   const woundForRobot = stage !== null || skin.includes("ulcer") || skin.includes("unhealed_wound");
@@ -1941,6 +2053,9 @@ export function examV2SummaryAr(a: PhysioExamV2, opts: { today?: string; diagnos
   if (a.sensation) parts.push(`الإحساس ${optLabel(PT_SENSATION, a.sensation, "ar")}`);
   const hits = redFlagsOf(a).length;
   parts.push(hits ? `علاماتٌ حمراء: ${arDigits(hits)}` : "بلا علاماتٍ حمراء");
+  //  §4.iv — «لم تُفحص» ليست «لا»: تُذكر وحدها.
+  const unk = redFlagsUnknownOf(a).length;
+  if (unk) parts.push(`علاماتٌ لم تُفحص: ${arDigits(unk)}`);
   return parts.join(" · ");
 }
 
@@ -1960,12 +2075,13 @@ export function examV2EnglishText(a: PhysioExamV2, opts: { today: string }): str
     const s = a.fieldSources?.[key];
     return s ? ` (added by an answer to Bionic AI, exam version ${s["version"]})` : "";
   };
+  const freeUnkAt = sheetUnknownFreeSet(a);
   if (v3 && !examGroupConfirmed(a)) lines.push("Diagnosis group: NOT CONFIRMED");
   for (const f of coreFieldsFor(examRuleset(a))) {
     if (!applies(f, c)) continue;
     const t = valueText(f, c.core[f.key] ?? null, "en");
     if (v3 && !t && ((!askKeys.has(`core.${f.key}`) && !isRequired(f, c)) || f.key === "group")) continue;
-    lines.push(`${f.en}: ${t || (v3 ? "NOT RECORDED" : "—")}${src(`core.${f.key}`)}`);
+    lines.push(`${f.en}: ${t || (v3 ? (freeUnkAt.has(f.key) ? "UNKNOWN — not measured (treated as worst case)" : "NOT RECORDED") : "—")}${src(`core.${f.key}`)}`);
     if (f.key === "onsetDate") {
       const acuity = examV2Acuity(c.core, opts.today);
       if (acuity) lines.push(`Derived acuity: ${acuity.en}`);
@@ -1986,8 +2102,11 @@ export function examV2EnglishText(a: PhysioExamV2, opts: { today: string }): str
   lines.push(v3 ? "Red flags (general ones and the diagnosis group's ones are mandatory; other groups' flags only if the examiner ticked them):" : "Red flags (every question answered):");
   for (const q of redFlagsAnsweredOfExam(a)) {
     const ans = a.redFlags?.[q.key];
-    lines.push(`  [${ans === "yes" ? "YES" : ans === "no" ? "no" : "unanswered"}] ${q.key}${ans === "yes" ? ` — urgency ${q.urgency}` : ""}`);
+    lines.push(`  [${ans === "yes" ? "YES" : ans === "no" ? "no" : ans === RED_FLAG_UNKNOWN ? "UNKNOWN — not examined (never a negative)" : "unanswered"}] ${q.key}${ans === "yes" || ans === RED_FLAG_UNKNOWN ? ` — urgency ${q.urgency}` : ""}`);
   }
+  //  §4.iv — «غير معروف / لم يُقَس» في خانات ورقة السلامة النصّية والتواريخ: فارغةٌ بلا «NOT RECORDED» — مجهولةٌ تُعامَل بالأسوأ.
+  const freeUnk = Array.from(sheetUnknownFreeSet(a));
+  if (freeUnk.length) lines.push(`Safety-sheet facts the examiner marked UNKNOWN / not measured (treated as worst case): ${freeUnk.join(", ")}`);
   const fd = forbiddenDevices(a, opts);
   lines.push(fd.length
     ? `Deterministic contraindications (devices that must not be used): ${fd.map((x) => `${x.deviceCode} (${x.reasonAr})`).join("; ")}`
@@ -2012,7 +2131,7 @@ export function anyAssessmentSummaryAr(a: PhysioInitialAssessment | null, opts: 
 /** **ما ينقص أيَّ استمارة** — الثانيةُ إلزامُها، والأولى تنبيهُها (لا إلزامَ فيها). */
 export function anyAssessmentGapsText(a: PhysioInitialAssessment | null, diagnosis?: unknown): string | null {
   if (!a) return null;
-  if (isExamV2(a)) return examV2MissingText(examV2Missing(a, diagnosis), a.core?.group);
+  if (isExamV2(a)) return examV2MissingText(examV2MissingToSign(a, diagnosis), a.core?.group);
   return assessmentGapsText(assessmentGaps(a, diagnosis));
 }
 /** **أسوأُ الألم** — «الأسوأُ في الأسبوع» في الثانية، و«في أسوأ حالاته» في الأولى. */
@@ -2043,7 +2162,16 @@ export interface RedFlagReviewSummary {
 }
 export type AgentGateCode =
   | "exam_cancelled" | "not_v2" | "incomplete" | "clear" | "red_flag_unreviewed" | "red_flag_pending" | "red_flag_rejected" | "red_flag_changed"
-  | "red_flag_other_exam" | "red_flag_approved";
+  | "red_flag_other_exam" | "red_flag_approved" | "red_flag_emergency" | "red_flag_unknown";
+/** **نصُّ منع الخطّة لعلامةٍ طارئة** — الإحالةُ بإجرائها، ولا خطّةَ علاجية (ولا يرفعه الاعتماد). */
+export function emergencyGateReason(hits: readonly Pick<RedFlagHit, "actionAr">[]): string {
+  return `علامةٌ حمراء طارئة — ${hits.map((h) => h.actionAr).join("؛ ")}. لا خطّةَ علاجية لهذه المعاينة: وقّعها ووثّق الإحالةَ في «أرسل للاعتماد»، `
+    + "والعلاجُ بعد عودة المريض بمعاينةٍ جديدة تُجاب فيها العلامةُ";
+}
+/** **نصُّ منع الخطّة لعلامةٍ طارئة أو في اليوم نفسه «لم تُفحص»** — يسمّي الفحصَ المطلوب. */
+export function unknownFlagGateReason(qs: readonly Pick<RedFlagDef, "questionAr">[]): string {
+  return `علامةٌ حمراء لم تُفحص — لا خطّةَ قبل فحصها. يلزم: ${qs.map((q) => `«${q.questionAr}»`).join("؛ ")} — أجب عنها «نعم» أو «لا» في المعاينة`;
+}
 export interface AgentGate { allowed: boolean; code: AgentGateCode; reason: string }
 /** آخرُ طلبٍ على **معاينةٍ أخرى** للمريض نفسِه — حين يكون هو الأحدثَ في ملفّه (`newestOtherExamReview`). */
 export interface OtherExamReview { examId: number; status: RedFlagReviewStatus }
@@ -2073,8 +2201,14 @@ export function agentGateFor(input: {
   const g = (allowed: boolean, code: AgentGateCode, reason: string): AgentGate => ({ allowed, code, reason });
   if (input.cancelled) return g(false, "exam_cancelled", "المعاينةُ ملغاة");
   if (!isExamV2(input.assessment)) return g(false, "not_v2", `المعاينةُ ليست على الاستمارة الإلزامية ${PT_FORM_CODE_V2}`);
+  //  §4.iv (طلبُ المالك ٢٠٢٦-١٢-٠٥) — **العلامةُ الطارئة قبل الإلزام**: إحالةٌ لا خطّة — لا «أكمل ٢٤ جواباً»، ولا يفتحها اعتماد.
+  const emergency = emergencyHits(input.assessment);
+  if (emergency.length) return g(false, "red_flag_emergency", emergencyGateReason(emergency));
   const missing = examV2Missing(input.assessment, input.diagnosis);
   if (missing.length) return g(false, "incomplete", examV2MissingText(missing, input.assessment.core?.group) ?? "المعاينةُ ناقصة");
+  //  §4.iv — **علامةٌ طارئة أو في اليوم نفسه «لم تُفحص»** تمنع القرارَ الآمن: يُسمّى فحصُها. والعاجلةُ والتي تُبلَّغ سطرٌ في الخطّة (`examPrecautions`).
+  const unknownBlocking = redFlagsUnknownOf(input.assessment).filter(redFlagUnknownBlocksPlan);
+  if (unknownBlocking.length) return g(false, "red_flag_unknown", unknownFlagGateReason(unknownBlocking));
   const r = input.review;
   if (r?.status === "pending") return g(false, "red_flag_pending", "علامةٌ حمراء تنتظر اعتمادَ المسؤول أو المشرف العام");
   if (r?.status === "rejected") return g(false, "red_flag_rejected", "رُفضت العلامةُ الحمراء — تتوقّف المعاينةُ والإحالةُ قائمة، ولا تعود إلّا بمعتمِد");

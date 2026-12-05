@@ -9,12 +9,13 @@
 // والقواعدُ كلُّها من `shared/physio_exam_v2.ts` — والخادمُ يحكم.
 import { MedicalTerm } from "@/components/MedicalTerm";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, Siren, ChevronDown, Sparkles, Check, X } from "lucide-react";
+import { AlertTriangle, Siren, ChevronDown, Sparkles, Check, X, HelpCircle } from "lucide-react";
 import {
   GATE_INPUTS, V2_MODULES, V2_DEVICE_NAMES, V2_RED_FLAGS, RED_FLAG_URGENCY_AR, V3_GROUPS, V3_OTHER_GROUP, V3_REQUIRED_CORE, NOT_RECORDED_PREFIX,
   coreFieldsFor, examCautionInputsMissing, examGroupConfirmed, examV2Acuity, examV2Ctx, examV2ValueText, fieldApplies, fieldRequired,
   forbiddenDevices, isNotRecordedReason, moduleFieldsOf, moduleOf, redFlagQuestionsOfExam, redFlagsOf,
-  type PhysioExamV2, type RedFlagDef, type V2Ctx, type V2Field, type V2Value,
+  RED_FLAG_UNKNOWN, SHEET_UNKNOWN_FREE_KEYS, emergencyHits, redFlagAnswered, redFlagUnknownBlocksPlan, sheetUnknownFreeSet,
+  type PhysioExamV2, type RedFlagAnswer, type RedFlagDef, type V2Ctx, type V2Field, type V2Value,
 } from "@shared/physio_exam_v2";
 import { PT_SENSATION, sensationNeedsRegions } from "@shared/physio_initial_assessment";
 import { otherGroupTextConflicts, textSafetyHitsOf } from "@shared/physio_exam_text_safety";
@@ -151,8 +152,28 @@ export function ExamV3Form({
   const hits = redFlagsOf(value);
   //  «لا شيء ممّا يلي» ضُغطت في هذه النافذة — بعدها إزالةُ «نعم» تعيدها «لا» (أقرّ بها)، وقبلها تعيدها بلا جواب.
   const [bulkUsed, setBulkUsed] = useState(false);
-  const unanswered = flags.filter((q) => value.redFlags?.[q.key] !== "yes" && value.redFlags?.[q.key] !== "no").length;
+  const unanswered = flags.filter((q) => !redFlagAnswered(value, q.key)).length;
   const noCount = flags.filter((q) => value.redFlags?.[q.key] === "no").length;
+  //  §4.iv — «غير معروف — لم يُفحص» ليست «لا»: تُعدّ وحدها وتُعرض بالكهرمانيّ.
+  const unknownFlags = V2_RED_FLAGS.filter((q) => value.redFlags?.[q.key] === RED_FLAG_UNKNOWN);
+  const emergency = emergencyHits(value);
+  //  §4.iv — «غير معروف / لم يُقَس» للخانات النصّية والتواريخ في ورقة السلامة.
+  const freeUnknown = sheetUnknownFreeSet(value);
+  const toggleFreeUnknown = (k: string) => {
+    const cur = new Set(Array.isArray(value.sheetUnknown) ? value.sheetUnknown : []);
+    if (freeUnknown.has(k)) { cur.delete(k); onChange?.({ ...value, sheetUnknown: Array.from(cur) }); return; }
+    cur.add(k);
+    const next: PhysioExamV2 = { ...value, sheetUnknown: Array.from(cur) };
+    if (k === "sensation") { next.sensation = null; next.sensationRegions = null; }
+    else if (k === "sensationRegions") next.sensationRegions = null;
+    else next.core = { ...value.core, [k]: null };
+    onChange?.(next);
+  };
+  const freeUnknownButton = (k: string) => edit ? (
+    <button type="button" aria-pressed={freeUnknown.has(k)} onClick={() => toggleFreeUnknown(k)}
+      className={cn(segBtn(freeUnknown.has(k)), "text-xs px-2 py-0.5", freeUnknown.has(k) && "border-amber-600 bg-amber-50 text-amber-900")}
+      data-testid={tid(`unk-${k}`)}>غير معروف — لم يُقَس</button>
+  ) : null;
   const groupConfirmed = examGroupConfirmed(value);
   const cautionMissing = new Set(examCautionInputsMissing(value));
 
@@ -160,14 +181,20 @@ export function ExamV3Form({
   const fieldRow = (key: string, f: V2Field, opts: { hint?: ReactNode; required?: boolean; inline?: boolean } = {}) => {
     if (!fieldApplies(f, ctx)) return null;
     const v = valueOf(key);
-    if (!edit && isEmpty(v) && !fieldRequired(f, ctx)) return null;
+    const k0 = key.startsWith("core.") ? key.slice(5) : null;
+    const freeKey = k0 !== null && SHEET_UNKNOWN_FREE_KEYS.includes(k0);
+    const isFreeUnknown = k0 !== null && freeUnknown.has(k0);
+    if (!edit && isEmpty(v) && !fieldRequired(f, ctx) && !isFreeUnknown) return null;
     const id = key.replace(".", "-");
     const src = <SourceMark a={value} k={key} tid={tid(`src-${id}`)} />;
     return (
       <FieldBox key={key} label={fieldLabel(f)} required={edit && (opts.required ?? fieldRequired(f, ctx))} missing={miss(key)} asked={isAsked(key)} testId={tid(id)} inline={opts.inline ?? true}
         missingNote={isEmpty(v) ? "مطلوب — لم يُجَب بعد" : "قيمةٌ تحتاج مراجعة"}
         hint={opts.hint || value.fieldSources?.[key] ? <>{opts.hint}{opts.hint && value.fieldSources?.[key] ? " · " : ""}{src}</> : undefined}>
-        <FieldInput f={f} value={v} onChange={edit ? (x) => setKey(key, x) : undefined} testId={tid(`${id}-in`)} />
+        {isFreeUnknown
+          ? <span className="inline-flex flex-wrap items-center gap-1.5"><span className="text-sm font-bold text-amber-800" data-testid={tid(`${id}-unknown`)}>غير معروف — لم يُقَس (يُعامَل بالأسوأ)</span>{freeUnknownButton(k0!)}</span>
+          : freeKey && edit ? <span className="flex flex-wrap items-center gap-1.5 min-w-0"><span className="min-w-0 flex-1"><FieldInput f={f} value={v} onChange={(x) => setKey(key, x)} testId={tid(`${id}-in`)} /></span>{freeUnknownButton(k0!)}</span>
+            : <FieldInput f={f} value={v} onChange={edit ? (x) => setKey(key, x) : undefined} testId={tid(`${id}-in`)} />}
       </FieldBox>
     );
   };
@@ -185,18 +212,25 @@ export function ExamV3Form({
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="الإحساس">
             {PT_SENSATION.map((o) => (
               <button key={o.code} type="button" aria-pressed={value.sensation === o.code} className={segBtn(value.sensation === o.code)}
-                onClick={() => onChange?.({ ...value, sensation: value.sensation === o.code ? null : o.code, sensationRegions: sensationNeedsRegions(o.code) ? value.sensationRegions : null })}
+                onClick={() => onChange?.({ ...value, sensation: value.sensation === o.code ? null : o.code, sensationRegions: sensationNeedsRegions(o.code) ? value.sensationRegions : null,
+                  sheetUnknown: (value.sheetUnknown ?? []).filter((k) => k !== "sensation") })}
                 data-testid={tid(`sensation-${o.code}`)}>{o.ar}</button>
             ))}
+            {freeUnknownButton("sensation")}
           </div>
-        ) : <span className="text-sm font-bold">{PT_SENSATION.find((o) => o.code === value.sensation)?.ar ?? "—"}</span>}
+        ) : <span className={cn("text-sm font-bold", freeUnknown.has("sensation") && "text-amber-800")}>
+          {freeUnknown.has("sensation") ? "غير معروف — لم يُقَس (يُعامَل بالأسوأ)" : PT_SENSATION.find((o) => o.code === value.sensation)?.ar ?? "—"}</span>}
       </FieldBox>
       {sensationNeedsRegions(value.sensation) && (
         <FieldBox label="المناطقُ المصابة بالإحساس" required={edit} missing={miss("sensationRegions")} testId={tid("sensation-regions")}>
           {edit
-            ? <input className="h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm min-w-0" dir="auto" value={value.sensationRegions ?? ""}
-                onChange={(e) => onChange?.({ ...value, sensationRegions: e.target.value || null })} data-testid={tid("sensation-regions-in")} />
-            : <span className="text-sm font-bold">{value.sensationRegions ?? "—"}</span>}
+            ? (freeUnknown.has("sensationRegions")
+              ? <span className="inline-flex flex-wrap items-center gap-1.5"><span className="text-sm font-bold text-amber-800">غير معروف — لم يُقَس</span>{freeUnknownButton("sensationRegions")}</span>
+              : <span className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <input className="h-9 min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 text-sm" dir="auto" value={value.sensationRegions ?? ""}
+                  onChange={(e) => onChange?.({ ...value, sensationRegions: e.target.value || null })} data-testid={tid("sensation-regions-in")} />
+                {freeUnknownButton("sensationRegions")}</span>)
+            : <span className="text-sm font-bold">{freeUnknown.has("sensationRegions") ? "غير معروف — لم يُقَس" : value.sensationRegions ?? "—"}</span>}
         </FieldBox>
       )}
     </div>
@@ -231,16 +265,17 @@ export function ExamV3Form({
     const others = V2_MODULES.map((m) => m.group).filter((g) => byGroup.has(g)).map((g) => ({ group: g, ar: moduleOf(g)?.ar ?? g, list: byGroup.get(g)! }));
     return { general, own, others };
   }, [flags.length, ctx.group, ctx.condition]);
-  const setFlag = (k: string, a: "yes" | "no" | null) => {
-    const next = { ...value.redFlags } as Record<string, "yes" | "no">;
+  const setFlag = (k: string, a: RedFlagAnswer | null) => {
+    const next = { ...value.redFlags } as Record<string, RedFlagAnswer>;
     if (a === null) delete next[k]; else next[k] = a;
     onChange?.({ ...value, redFlags: next });
     if (a === "yes") { setLastYes(k); if (bulkUsed) onRedFlagsBulkNo?.(false); }
   };
   //  **«لا شيء ممّا يلي» للإلزامية وحدها** (المراجعة: كانت تكتب «لا» لاثنتين وثلاثين علامةً مطويّةً لم يرها الفاحص) — وما عُلّم «نعم» يبقى.
+  //  §4.iv — و«غير معروف — لم يُفحص» تبقى كما هي: الفراغُ وحده يصير «لا»، ولا يُكتب «لا» فوق علامةٍ لم تُفحص.
   const bulkNo = () => {
-    const next = { ...value.redFlags } as Record<string, "yes" | "no">;
-    for (const q of flags) if (next[q.key] !== "yes") next[q.key] = "no";
+    const next = { ...value.redFlags } as Record<string, RedFlagAnswer>;
+    for (const q of flags) if (next[q.key] !== "yes" && next[q.key] !== RED_FLAG_UNKNOWN) next[q.key] = "no";
     onChange?.({ ...value, redFlags: next });
     setBulkUsed(true);
     onRedFlagsBulkNo?.(hits.length === 0);
@@ -248,24 +283,45 @@ export function ExamV3Form({
   const flagRow = (q: RedFlagDef) => {
     const a = value.redFlags?.[q.key];
     const h = a === "yes" ? hits.find((x) => x.key === q.key) : null;
+    const isUnk = a === RED_FLAG_UNKNOWN;
     if (!edit) {
-      if (a !== "yes") return null;
+      if (a !== "yes" && !isUnk) return null;
     }
     return (
       <div key={q.key}>
         {edit ? (
-          <label className={cn("flex items-start gap-2.5 border-b border-slate-100 py-2 cursor-pointer min-w-0", miss(`redFlags.${q.key}`) && "bg-red-50 ring-2 ring-red-500 rounded-md px-1",
-            a === "yes" && "bg-red-50/60", !a && isAsked(`redFlags.${q.key}`) && "bg-violet-50 ring-2 ring-violet-400 rounded-md px-1")} data-testid={tid(`rf-${q.key}`)} data-missing={miss(`redFlags.${q.key}`) ? "1" : undefined} data-answer={a ?? ""}>
-            <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-red-600" checked={a === "yes"}
-              onChange={(e) => setFlag(q.key, e.target.checked ? "yes" : bulkUsed && requiredKeys.has(q.key) ? "no" : null)} data-testid={tid(`rf-${q.key}-yes`)} />
-            <RedFlagQuestion flagKey={q.key} questionAr={q.questionAr} className="text-sm text-slate-800 flex-1" />
-            {a === "no" && <span className="shrink-0 text-xs font-semibold text-emerald-700 inline-flex items-center gap-0.5" data-testid={tid(`rf-${q.key}-isno`)}><Check className="w-3.5 h-3.5" />لا</span>}
-            {miss(`redFlags.${q.key}`) && !a && <span className="shrink-0 text-xs font-semibold text-red-700" data-testid={tid(`rf-${q.key}-missing-note`)}>بلا جواب — علّمها إن وُجدت، وإلّا «لا شيء ممّا فوق» أسفلها</span>}
-          </label>
+          <div className={cn("flex items-start gap-2 border-b border-slate-100 py-2 min-w-0", miss(`redFlags.${q.key}`) && "bg-red-50 ring-2 ring-red-500 rounded-md px-1",
+            a === "yes" && "bg-red-50/60", isUnk && "bg-amber-50/70", !a && isAsked(`redFlags.${q.key}`) && "bg-violet-50 ring-2 ring-violet-400 rounded-md px-1")}
+            data-testid={tid(`rf-${q.key}`)} data-missing={miss(`redFlags.${q.key}`) ? "1" : undefined} data-answer={a ?? ""}>
+            <label className="flex flex-1 items-start gap-2.5 cursor-pointer min-w-0">
+              <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-red-600" checked={a === "yes"}
+                onChange={(e) => setFlag(q.key, e.target.checked ? "yes" : bulkUsed && requiredKeys.has(q.key) ? "no" : null)} data-testid={tid(`rf-${q.key}-yes`)} />
+              <RedFlagQuestion flagKey={q.key} questionAr={q.questionAr} className="text-sm text-slate-800 flex-1" />
+            </label>
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              {a === "no" && <span className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-0.5" data-testid={tid(`rf-${q.key}-isno`)}><Check className="w-3.5 h-3.5" />لا</span>}
+              {/*  §4.iv — «غير معروف — لم يُفحص»: جوابٌ تامّ ليس «لا»؛ الضغطُ ثانيةً يعيدها بلا جواب. */}
+              <button type="button" aria-pressed={isUnk} onClick={() => setFlag(q.key, isUnk ? null : RED_FLAG_UNKNOWN)}
+                className={cn("rounded-md border px-1.5 py-0.5 text-[11px] leading-5 inline-flex items-center gap-0.5",
+                  isUnk ? "border-amber-600 bg-amber-100 text-amber-900 font-semibold" : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50")}
+                data-testid={tid(`rf-${q.key}-unknown`)}><HelpCircle className="w-3 h-3" />غير معروف — لم يُفحص</button>
+              {miss(`redFlags.${q.key}`) && !a && <span className="text-xs font-semibold text-red-700" data-testid={tid(`rf-${q.key}-missing-note`)}>بلا جواب — علّمها إن وُجدت، وإلّا «لا شيء ممّا فوق» أسفلها</span>}
+            </div>
+          </div>
         ) : (
           <div className="flex items-start justify-between gap-2 border-b border-slate-100 py-1.5" data-testid={tid(`rf-${q.key}`)}>
-            <RedFlagQuestion flagKey={q.key} questionAr={q.questionAr} className="text-sm text-slate-800" /><span className="text-sm font-bold text-red-700 shrink-0">نعم</span>
+            <RedFlagQuestion flagKey={q.key} questionAr={q.questionAr} className="text-sm text-slate-800" />
+            {isUnk ? <span className="text-xs font-bold text-amber-800 shrink-0" data-testid={tid(`rf-${q.key}-isunknown`)}>لم تُفحص</span>
+              : <span className="text-sm font-bold text-red-700 shrink-0">نعم</span>}
           </div>
+        )}
+        {isUnk && (
+          <p className={cn("m-0 my-1 rounded-md border px-2 py-1 text-xs", redFlagUnknownBlocksPlan(q) ? "border-amber-400 bg-amber-50 text-amber-950" : "border-slate-200 bg-slate-50 text-slate-700")}
+            data-testid={tid(`rf-unknown-note-${q.key}`)}>
+            {redFlagUnknownBlocksPlan(q)
+              ? "لم تُفحص — لا خطّةَ علاجية قبل فحصها (يمنعها Bionic AI)، والأجهزةُ التي تمنعها ممنوعة."
+              : "لم تُفحص — تُكتب في الخطّة: «افحصها قبل الجلسة الأولى»، والأجهزةُ التي تمنعها ممنوعة."}
+          </p>
         )}
         {h && (
           <div role="alert" className={cn("my-1.5 rounded-lg border px-3 py-2 text-sm",
@@ -458,6 +514,7 @@ export function ExamV3Form({
         ) : (
           <div className="flex flex-col" data-testid={tid("rf-read")}>
             {hits.length > 0 && V2_RED_FLAGS.filter((q) => value.redFlags?.[q.key] === "yes").map(flagRow)}
+            {unknownFlags.map(flagRow)}
             <p className="m-0 pt-1.5 text-sm text-emerald-800" data-testid={tid("rf-rest")}>
               {hits.length ? `باقي العلامات (${arDigits(noCount)}): لا` : `العلاماتُ الحمراء كلُّها (${arDigits(noCount)}): لا`}
               {unanswered > 0 && <span className="text-slate-500"> — بلا جواب: {arDigits(unanswered)}</span>}
@@ -466,7 +523,13 @@ export function ExamV3Form({
         )}
       </Card>
 
-      {hits.length > 0 && edit && (
+      {emergency.length > 0 && (
+        <p role="alert" className="rounded-lg border-2 border-red-700 bg-red-50 px-3 py-2 text-sm text-red-950" data-testid={tid("rf-emergency-path")}>
+          <b>علامةٌ طارئة: إحالةٌ لا خطّةَ علاجية.</b> {edit ? "يكفي التشخيصُ والجنسُ والعمرُ للتوقيع وتوثيقِ الإحالة — ولا تُطلب بقيّةُ ورقة السلامة. " : ""}
+          ولا يكتب Bionic AI خطّةً لهذه المعاينة ولو اعتُمدت العلامة؛ والعلاجُ بعد عودة المريض بمعاينةٍ جديدة.
+        </p>
+      )}
+      {hits.length > 0 && edit && emergency.length === 0 && (
         <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900" data-testid={tid("rf-next")}>
           علاماتٌ حمراء: {arDigits(hits.length)} — الإجراءُ العاجل تحت كلّ علامة. بعد الحفظ تكتب ملاحظتك وتضغط «أرسل للاعتماد» في الخطوة التالية،
           ولا يُرسَل شيءٌ إلى Bionic AI قبل اعتماد المسؤول أو المشرف العام.

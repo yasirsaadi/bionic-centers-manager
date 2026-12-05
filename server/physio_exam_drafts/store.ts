@@ -27,7 +27,7 @@ import { draftSubjectOf } from "../medical/physio_assessment_input";
 import { bareRef, countPdfPages, sniffAttachment, draftAttachments, insertDraftAttachmentTx, relinkDraftAttachmentsTx, removeDraftAttachmentTx } from "../physio_exam_attachments/store";
 import { checkNewAttachment, isAttachmentKind } from "@shared/physio_exam_attachments";
 import { physioOfferingBranchIds } from "../physio_plans/store";
-import { EXAM_UNKNOWN_VALUE, examUnknownSet, examV2Missing, examV2MissingLabel, isExamV2 } from "@shared/physio_exam_v2";
+import { EXAM_UNKNOWN_VALUE, examUnknownSet, examV2Missing, examV2MissingLabel, isExamV2, redFlagUnknownBlocksPlan, redFlagsUnknownOf } from "@shared/physio_exam_v2";
 import { lapsePendingAiAccessTx, type AiResume, type AiTarget, type AiUseResult } from "../physio_ai_access/store";
 import { stampAuthTx, type AiAuth } from "../physio_ai_access/auth";
 
@@ -60,6 +60,12 @@ function incompleteExtra(subject: { assessment: unknown; diagnosis: unknown }): 
   const missing = examV2Missing(subject.assessment, subject.diagnosis);
   const group = subject.assessment.core?.group;
   return { missing, missingLabels: missing.map((k) => examV2MissingLabel(k, group)) };
+}
+
+/** §4.iv — العلاماتُ «لم تُفحص» التي تمنع الخطّة — مفاتيحُها لتُعلَّم في الاستمارة. */
+function unknownFlagsExtra(subject: { assessment: unknown }): Record<string, unknown> {
+  const missing = redFlagsUnknownOf(subject.assessment).filter(redFlagUnknownBlocksPlan).map((q) => `redFlags.${q.key}`);
+  return missing.length ? { missing } : {};
 }
 
 export interface DraftRecord {
@@ -294,7 +300,9 @@ export async function enqueueDraftJob(draftId: number, baseVersion: unknown, act
     const gate = await draftAgentGate(tx, d.patientId, subject);
     if (!gate.allowed) {
       if (gate.code === "incomplete") throw new DraftError(400, `أكمل قبل Bionic AI: ${gate.reason}`, "draft_incomplete", incompleteExtra(subject));
-      throw new DraftError(409, gate.code === "red_flag_unreviewed" ? DRAFT_GATE_RED_FLAG_TEXT : gate.reason, "gate_closed");
+      //  §4.iv — الطارئةُ ⟵ نصُّ الإحالة (لا «أكمل ٢٤ جواباً»)، والعلامةُ التي لم تُفحص ⟵ تُعلَّم في الاستمارة لتُفحص.
+      throw new DraftError(409, gate.code === "red_flag_unreviewed" ? DRAFT_GATE_RED_FLAG_TEXT : gate.reason, gate.code === "red_flag_emergency" ? "red_flag_emergency" : "gate_closed",
+        gate.code === "red_flag_unknown" ? unknownFlagsExtra(subject) : {});
     }
     const active = await activeJobOfPatient(tx, d.patientId);
     if (active) throw new DraftError(409, "Bionic AI يعمل على خطّةٍ لهذا المريض الآن", "job_active", { jobId: active.id });
