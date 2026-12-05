@@ -6,6 +6,7 @@
 //  • **يُلتزم ثمّ ٤٠٩** (D14): ما يجب حفظُه مع الردّ ٤٠٩ (اقتراحٌ صُحّح · قدُم) يُكتب ويُعاد نتيجةً `{ ok: false, code }` — لا كتابةَ ثمّ رميٌ في معاملةٍ واحدة.
 //  • الممنوعُ لكلّ ما بعد الاعتماد (D10): مصفوفةُ أحدث معاينةٍ حيّة ∪ ما منعه المعتمِدون في **كلّ** اعتمادٍ حيّ للمريض ∪ ما منعه المعتمِدُ في النسخة النافذة.
 import { applyExerciseDose, EXERCISE_DOSE_CODES, parseExerciseDose, structuredFromRow, structuredRow } from "@shared/physio_exercise_dose";
+import { deviceLineName, snapLineKey } from "@shared/physio_device_variant"; // §4.is
 import { structuredOf } from "@shared/physio_plan_versions";
 import { createHash } from "crypto";
 import { sql } from "drizzle-orm";
@@ -120,12 +121,13 @@ export async function snapshotFromGatedTx(ex: any, gated: GatedPlan, p: { patien
       stopRulesEn: gated.stopRulesEn, homeProgramAr: gated.homeProgramAr, homeProgramEn: gated.homeProgramEn, rationaleAr: gated.rationaleAr, rationaleEn: gated.rationaleEn },
     protocolTexts: protocolTextsOf(pr),
     forbidden: p.forbidden,
-    devices: gated.devices.map((d) => ({ deviceCode: d.deviceCode, nameAr: labels.get(d.deviceCode)?.nameAr ?? d.deviceCode, nameEn: labels.get(d.deviceCode)?.nameEn ?? d.deviceCode,
+    devices: gated.devices.map((d) => ({ deviceCode: d.deviceCode, nameAr: deviceLineName(labels.get(d.deviceCode)?.nameAr ?? d.deviceCode, d.variantAr), nameEn: deviceLineName(labels.get(d.deviceCode)?.nameEn ?? d.deviceCode, d.variantEn ?? d.variantAr),
       use: d.use, minutes: d.minutes, everyDays: d.everyDays, times: d.times, parameters: d.parameters, parametersEn: d.parametersEn, note: d.note, noteEn: d.noteEn,
       evidence: d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: d.btl, protocolParams: d.protocolParams,
       //  §4.ia — المرجعيُّ والفرديُّ و«يُكمَل بعد الزيارات» وشرطُ إعادة النظر.
       ...(d.protocolEveryDays != null ? { protocolEveryDays: d.protocolEveryDays, protocolTimes: d.protocolTimes ?? null } : {}),
       ...(d.afterBlock != null ? { afterBlock: d.afterBlock } : {}), ...(d.reassessAr ? { reassessAr: d.reassessAr } : {}),
+      ...(d.variantKey ? { variantKey: d.variantKey, variantAr: d.variantAr ?? null, variantEn: d.variantEn ?? null } : {}),
       ...(d.visitsFrom != null ? { visitsFrom: d.visitsFrom } : {}), ...(d.visitsTo != null ? { visitsTo: d.visitsTo } : {}) })),
     phases: gated.phases.map((ph) => ({ position: ph.position, nameAr: ph.nameAr, nameEn: ph.nameEn, sessionFrom: ph.sessionFrom, sessionTo: ph.sessionTo,
       timeframe: ph.timeframe, timeframeEn: ph.timeframeEn, goals: ph.goals, goalsEn: ph.goalsEn, education: ph.education, educationEn: ph.educationEn,
@@ -165,7 +167,8 @@ export async function snapshotFromLiveRowsTx(ex: any, plan: Record<string, any>,
       stopRulesAr: null, stopRulesEn: null, homeProgramAr: null, homeProgramEn: null, rationaleAr: plan.notes ?? null, rationaleEn: plan.notes_en ?? null },
     protocolTexts: { ...EMPTY_PROTOCOL_TEXTS, exercises: plan.exercises ?? null, exercisesEn: plan.exercises_en ?? null },
     forbidden,
-    devices: devs.map((l) => ({ deviceCode: String(l.code), nameAr: String(l.name_ar || l.code), nameEn: String(l.name_en || l.code), use: l.centre_use === "adjunct" ? "adjunct" : "core",
+    devices: devs.map((l) => ({ deviceCode: String(l.code), ...(l.variant_key ? { variantKey: String(l.variant_key), variantAr: l.variant_ar ?? null, variantEn: l.variant_en ?? null } : {}),
+      nameAr: deviceLineName(String(l.name_ar || l.code), l.variant_ar), nameEn: deviceLineName(String(l.name_en || l.code), l.variant_en ?? l.variant_ar), use: l.centre_use === "adjunct" ? "adjunct" : "core",
       minutes: l.minutes ?? null, everyDays: l.every_days ?? null, times: l.times ?? null, parameters: l.parameters ?? null, parametersEn: l.parameters_en ?? null,
       note: l.note ?? null, noteEn: l.note_en ?? null, evidence: gated?.devices.find((d) => d.deviceCode === String(l.code))?.evidence ?? null,
       reasonAr: gated?.devices.find((d) => d.deviceCode === String(l.code))?.reasonAr ?? "", reasonEn: gated?.devices.find((d) => d.deviceCode === String(l.code))?.reasonEn ?? "",
@@ -195,7 +198,7 @@ export async function snapshotFromLiveRowsTx(ex: any, plan: Record<string, any>,
 function materialView(s: PlanSnapshot) {
   const c = composePlanColumns(s);
   return { c: { goals: c.goals, exercises: c.exercises, precautions: c.precautions, notes: c.notes, total: c.totalSessions, spw: c.sessionsPerWeek, min: c.sessionMinutes },
-    d: s.devices.map((d) => [d.deviceCode, d.use, d.minutes, d.everyDays, d.times, d.visitsFrom ?? null, d.visitsTo ?? null, d.btl ? { m: d.btl.modelId, p: d.btl.program, f: d.btl.fallback.map((f) => [f.key, f.value]) } : null]),
+    d: s.devices.map((d) => [snapLineKey(d), d.use, d.minutes, d.everyDays, d.times, d.visitsFrom ?? null, d.visitsTo ?? null, d.btl ? { m: d.btl.modelId, p: d.btl.program, f: d.btl.fallback.map((f) => [f.key, f.value]) } : null]),
     p: s.phases.map((p) => [p.position, p.sessionFrom, p.sessionTo, p.exercises.filter((x) => x.exerciseId > 0).map((x) => [x.exerciseId, x.sets, x.reps, x.holdSeconds, x.restSeconds,
       ...(x.doseStructured ? [x.visitNote ?? null, x.home ? [x.home.timesPerDay, x.home.daysPerWeek, x.home.noteAr] : null] : [])])]),
     m: s.measuresOwn ? s.measures.map((m) => [m.code, m.min, m.max]) : [] };
@@ -210,9 +213,9 @@ export async function writeChildRowsTx(tx: any, planId: number, s: PlanSnapshot)
     const id = labels.get(d.deviceCode)?.id;
     if (!id) continue;
     await tx.execute(sql`INSERT INTO physio_plan_devices (plan_id, device_id, minutes, parameters, parameters_en, note, note_en, centre_use, every_days, times, btl, display_order,
-        visits_from, visits_to)
+        visits_from, visits_to, variant_key, variant_ar, variant_en)
       VALUES (${planId}, ${id}, ${d.minutes}, ${d.parameters}, ${d.parametersEn}, ${d.note}, ${d.noteEn}, ${d.use}, ${d.everyDays}, ${d.times},
-        ${d.btl ? JSON.stringify(d.btl) : null}::jsonb, ${i}, ${d.visitsFrom ?? null}, ${d.visitsTo ?? null})`);
+        ${d.btl ? JSON.stringify(d.btl) : null}::jsonb, ${i}, ${d.visitsFrom ?? null}, ${d.visitsTo ?? null}, ${d.variantKey ?? ""}, ${d.variantAr ?? null}, ${d.variantEn ?? null})`);
   }
   await tx.execute(sql`DELETE FROM physio_plan_phases WHERE plan_id = ${planId}`);
   for (const ph of s.phases) {
@@ -351,7 +354,7 @@ async function protocolRowOf(ex: any, s: PlanSnapshot) {
   return s.mode === "library" && s.protocolId ? rows(await ex.execute(sql`SELECT * FROM physio_protocols WHERE id = ${s.protocolId}`))[0] ?? null : null;
 }
 async function lookupsFor(ex: any, protocol: GateProtocol | null, ids: number[]): Promise<SnapLookups> {
-  return { cards: await cardsFor(ex, ids), deviceLabels: await deviceLabels(ex), protocolLines: protocol ? new Map(protocol.devices.map((d) => [d.deviceCode, d])) : null };
+  return { cards: await cardsFor(ex, ids), deviceLabels: await deviceLabels(ex), protocolLines: protocol ? new Map(protocol.devices.map((d) => [snapLineKey(d), d])) : null };
 }
 
 // ══ النسخُ: القراءة ════════════════════════════════════════════════════════════════════════════════════

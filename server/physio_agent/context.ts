@@ -179,7 +179,9 @@ export async function loadGateProtocol(ex: any, protocolId: number | null): Prom
       const pl = planLineFromProtocol(line, String(l.code));
       return { deviceCode: String(l.code), centreUse: centreUseOf(line), evidence: String(l.evidence), minutes: l.minutes ?? null,
         everyDays: l.every_days ?? null, times: l.times ?? null, params: (l.params ?? {}) as Record<string, string>,
-        parameters: pl.parameters, parametersEn: pl.parametersEn, note: l.note ?? null, noteEn: l.note_en ?? null };
+        parameters: pl.parameters, parametersEn: pl.parametersEn, note: l.note ?? null, noteEn: l.note_en ?? null,
+        //  §4.is — استعمالُ الجهاز (سطرٌ لكلّ استعمال).
+        ...(l.variant_key ? { variantKey: String(l.variant_key), variantAr: l.variant_ar ?? null, variantEn: l.variant_en ?? null } : {}) };
     }),
     phases: phases.map((ph) => ({
       position: Number(ph.position), nameAr: ph.name_ar, nameEn: ph.name_en, sessionFrom: ph.session_from ?? null, sessionTo: ph.session_to ?? null,

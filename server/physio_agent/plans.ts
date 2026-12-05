@@ -291,8 +291,8 @@ export async function saveDraftProtocolTx(tx: any, planId: number, result: Recor
         if (k) params[k] = String(f.value);
       }
     }
-    await tx.execute(sql`INSERT INTO physio_protocol_devices (protocol_id, device_id, evidence, parameters, parameters_en, minutes, note, note_en, params, centre_use, every_days, times, display_order)
-      VALUES (${protocolId}, ${ids2.get(d.deviceCode)!}, ${d.evidence === "recommended" || d.evidence === "optional" || d.evidence === "not_recommended" ? d.evidence : d.use === "core" ? "recommended" : "optional"},
+    await tx.execute(sql`INSERT INTO physio_protocol_devices (protocol_id, device_id, variant_key, evidence, parameters, parameters_en, minutes, note, note_en, params, centre_use, every_days, times, display_order)
+      VALUES (${protocolId}, ${ids2.get(d.deviceCode)!}, ${d.variantKey ?? ""}, ${d.evidence === "recommended" || d.evidence === "optional" || d.evidence === "not_recommended" ? d.evidence : d.use === "core" ? "recommended" : "optional"},
         ${d.parameters}, ${d.parametersEn}, ${d.minutes}, ${d.reasonAr || null}, ${d.reasonEn || null}, ${JSON.stringify(params)}::jsonb, ${d.use}, ${d.everyDays}, ${d.times}, ${i})`);
   }
   for (const ph of gated.phases) {

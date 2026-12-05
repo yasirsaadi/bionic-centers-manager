@@ -5,6 +5,7 @@
 // (العددُ حتى سقفه بالتمديد المكتوب، والدقائقُ والتواترُ لا فوقه، وأجهزتُه وحدها، والتمارينُ بطاقاتٌ معتمَدة بأرقامها). والبرنامجُ ليس في
 // الكتالوج ⟵ يُحذف، والقيمةُ الاحتياطية خارجَ نطاق الشركة أو بلا مصدرٍ فُتح ⟵ **تُحذف ولا تُقصّ**. وكلُّ حذفٍ أو قصٍّ سطرٌ في السجلّ يراه المعتمِد.
 import { applyExerciseDose, type StructuredDoseFields } from "./physio_exercise_dose";
+import { snapLineKey, variantOf } from "./physio_device_variant"; // §4.is
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr, type BtlModel } from "./btl_devices";
 import { AGE_GROUPS, PROTOCOL_CATEGORIES, TOTAL_SESSIONS_MAX, doseError, normalizeDose, type CentreUse } from "./physio_protocols";
@@ -24,6 +25,8 @@ export interface GateProtocolDevice {
   params: Record<string, string>;
   /** نصُّ المعاملات كما تنسخه الخطّةُ من البروتوكول (`planLineFromProtocol`) — سطرُ الإعدادات ثمّ الوصف. */
   parameters: string | null; parametersEn: string | null; note: string | null; noteEn: string | null;
+  /** §4.is — استعمالُ الجهاز (ترحيل ٢٣٣): سطرٌ لكلّ استعمال؛ غائبٌ = السطرُ الوحيد. */
+  variantKey?: string; variantAr?: string | null; variantEn?: string | null;
 }
 export interface GatePhaseExercise {
   exerciseId: number; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
@@ -239,6 +242,8 @@ export interface BuiltDevice {
   afterBlock?: boolean | null; reassessAr?: string | null;
   /** نطاقُ الاستعمال بالزيارات (التجربة ٣١) — كما كتبه الكاتب، والجدولُ يفحصه ولا يصحّحه. */
   visitsFrom?: number | null; visitsTo?: number | null;
+  /** §4.is — استعمالُ الجهاز من سطر البروتوكول. */
+  variantKey?: string; variantAr?: string | null; variantEn?: string | null;
 }
 export interface BuiltPhaseExercise extends StructuredDoseFields {
   exerciseId: number | null; proposedKey: string | null; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
@@ -691,9 +696,11 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
     plan.removed.push({ deviceCode, reasonAr, by: "gate", code });
   };
   for (const d of s.devices) {
+    //  §4.is — المكرّرُ **السطرُ** نفسُه (الجهازُ باستعماله): استعمالان للتحفيز ليسا تكراراً.
+    const lk = snapLineKey(d);
     if (!ctx.knownDeviceCodes.has(d.deviceCode)) { drop("unknown_device", d.deviceCode, GATE_REASONS.unknown_device); continue; }
-    if (seen.has(d.deviceCode)) { drop("duplicate_device", d.deviceCode, GATE_REASONS.duplicate_device); continue; }
-    seen.add(d.deviceCode);
+    if (seen.has(lk)) { drop("duplicate_device", d.deviceCode, GATE_REASONS.duplicate_device); continue; }
+    seen.add(lk);
     const fb = forbidden.get(d.deviceCode);
     if (fb) {
       const byApprover = fb.some((f) => f.source === "approver");
@@ -704,7 +711,11 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
     let line: GateProtocolDevice | null = null;
     let use = d.use;
     if (library && pr) {
-      line = pr.devices.find((l) => l.deviceCode === d.deviceCode) ?? null;
+      line = pr.devices.find((l) => snapLineKey(l) === lk) ?? null;
+      //  §4.is — جهازٌ فُصل في البروتوكول إلى استعمالات ولم يُسمَّ استعمالُه.
+      if (!line && !variantOf(d.variantKey) && pr.devices.some((l) => l.deviceCode === d.deviceCode)) {
+        drop("not_in_protocol", d.deviceCode, `${GATE_REASONS.not_in_protocol} — للجهاز في البروتوكول أكثرُ من استعمال، فيُسمّى استعمالُه (variant_key)`); continue;
+      }
       if (!line) { drop("not_in_protocol", d.deviceCode, GATE_REASONS.not_in_protocol); continue; }
       if (line.centreUse === "not_used") { drop("not_used", d.deviceCode, GATE_REASONS.not_used); continue; }
       if (line.centreUse === "adjunct" && use === "core") {
@@ -751,6 +762,7 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
       evidence: line ? line.evidence : d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: b.btl, protocolParams: pm.params,
       protocolEveryDays: line?.everyDays ?? null, protocolTimes: line?.times ?? null, afterBlock: d.afterBlock ?? null, reassessAr: d.reassessAr ?? null,
       visitsFrom: d.visitsFrom ?? null, visitsTo: d.visitsTo ?? null,
+      ...(variantOf(d.variantKey) ? { variantKey: variantOf(d.variantKey), variantAr: line?.variantAr ?? null, variantEn: line?.variantEn ?? null } : {}),
     });
     //  G9c — **جهازٌ بلا ما يُضبط**: للموديل قيمٌ رقمية ولا برنامجَ ولا قيمةً احتياطيةً بقيت ولا إعداداتٍ كتبها البروتوكول — المعالجُ لا يجد ما يضعه
     //  في الجهاز. تنبيهٌ للمعتمِد لا منع (أجهزةُ الحرارة والشمع بلا قيمٍ رقمية أصلاً فلا تُنبَّه).
@@ -762,8 +774,8 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
   }
   if (library && pr) {
     for (const l of pr.devices) {
-      if (l.centreUse !== "not_used" && !seen.has(l.deviceCode) && !s.removedDevices.some((r) => r.deviceCode === l.deviceCode)) {
-        add({ code: "protocol_device_omitted", kind: "info", target: `device:${l.deviceCode}`, reasonAr: GATE_REASONS.protocol_device_omitted });
+      if (l.centreUse !== "not_used" && !seen.has(snapLineKey(l)) && !s.removedDevices.some((r) => r.deviceCode === l.deviceCode)) {
+        add({ code: "protocol_device_omitted", kind: "info", target: `device:${snapLineKey(l)}`, reasonAr: GATE_REASONS.protocol_device_omitted });
       }
     }
     //  G4e — بلا جهازٍ أساسيّ: تنبيهٌ لا منع.

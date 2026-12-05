@@ -7,6 +7,7 @@
 // **والطباعةُ تُسجَّل** بنسختها (`…/printed`) — وطباعةُ حامل الجزء ورقتَه إقرارٌ بالنسخة يُطفئ لافتتَه. والتقطيعُ بالقياس (`packRowsIntoPages`).
 import { patientPrintFileBase } from "@shared/print_file_name";
 import { homeDoseAr } from "@shared/physio_exercise_dose";
+import { snapLineKey } from "@shared/physio_device_variant";
 import { deviceFrequencyAr, planSchedule } from "@shared/physio_plan_schedule";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -75,7 +76,7 @@ const doseOf = (raw: SheetExercise): string => {
   return bits.filter(Boolean).join(" · ") || "—";
 };
 //  §4.ia — الموعدُ من الجدول الفعليّ (التناوبُ والدوريُّ وما بعد الزيارات) — النصُّ نفسُه في «الخطّة كاملة» وملخّص التجربة.
-const schedOf = (d: SnapDevice, s: PlanSnapshot) => deviceFrequencyAr(d.deviceCode, planSchedule(s));
+const schedOf = (d: SnapDevice, s: PlanSnapshot) => deviceFrequencyAr(snapLineKey(d), planSchedule(s)); // §4.is — بالسطر
 const btlOf = (d: SnapDevice): string | null => {
   if (!d.btl) return null;
   const model = d.btl.modelNameAr ?? btlModelById(d.btl.modelId)?.nameAr ?? d.btl.modelNameEn ?? "";

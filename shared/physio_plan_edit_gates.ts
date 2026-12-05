@@ -5,6 +5,7 @@
 //   • `opus_amend` — ما يقترحه Opus يُحذف أو يُقصّ بسطرٍ في السجلّ (`by: "gate"`)، كما في كتابته الأولى.
 //   • `approval` / `accept` — الاقتراحُ يُعاد فحصُه عند الحفظ: أيُّ تغيير ⟵ `changed` (يحفظ الخادمُ الاقتراحَ المصحَّح ويقول «تغيّر منذ فتحتَه»).
 // وما يمنع في كلّ حال: البوّابةُ مغلقة أو لا معاينةَ حيّة، والعددُ دون ما نُفّذ، والجرعةُ غيرُ صالحة، والخطّةُ الفارغة، والمراحلُ خارجَ بنية البروتوكول.
+import { snapLineKey } from "./physio_device_variant"; // §4.is
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr } from "./btl_devices";
 import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, paramsAtPlanMinutes, planDeviceCount, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, restampPhaseTimeframes, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
@@ -104,10 +105,11 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   if (library && candidate.protocolId && !pr) always("protocol_missing", `protocol:${candidate.protocolId}`);
   else if (library && pr?.isArchived) (policy === "direct_edit" ? warn : always)("protocol_archived", `protocol:${pr.id}`);
 
-  const baseDev = (code: string) => base?.devices.find((d) => d.deviceCode === code) ?? null;
+  //  §4.is — بالسطر (`snapLineKey`): الرمزُ للسطر الوحيد، و`code#variant` لاستعمال الجهاز.
+  const baseDev = (code: string) => base?.devices.find((d) => snapLineKey(d) === code) ?? null;
   //  §4.hg — بمعنى الأرقام: سطرٌ عاد من الواجهة بـ«3» ومخزَّنُه «٣» لم يمسّه المعتمِد (فلا يصير تنبيهُ «غيرُ متوفّر» مانعاً).
   const sameJson = (a: unknown, b: unknown) => toEnglishDigits(canonicalJson(a)) === toEnglishDigits(canonicalJson(b));
-  const untouchedDev = (code: string) => { const b = baseDev(code); const c = candidate.devices.find((d) => d.deviceCode === code); return Boolean(b && c && sameJson(b, c)); };
+  const untouchedDev = (code: string) => { const b = baseDev(code); const c = candidate.devices.find((d) => snapLineKey(d) === code); return Boolean(b && c && sameJson(b, c)); };
   const untouchedField = (k: "totalSessions" | "sessionsPerWeek" | "sessionMinutes" | "startingPhase") => Boolean(base && base[k] === candidate[k]);
 
   // ── EG10 — الجرعة ──
@@ -203,16 +205,18 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   fixed.forbidden = ctx.forbidden.slice();
   const seen = new Set<string>();
   const kept: typeof fixed.devices = [];
+  let curKey: string | null = null; // §4.is — سطرُ الحلقة الحاليّ
   const dropDev = (code: string, deviceCode: string, reasonAr: string) => {
-    fix(code, "removed", `device:${deviceCode}`, reasonAr, undefined, undefined, untouchedDev(deviceCode));
+    fix(code, "removed", `device:${deviceCode}`, reasonAr, undefined, undefined, untouchedDev(curKey ?? deviceCode));
     fixed.removed.push({ deviceCode, reasonAr, by: "gate", code });
   };
   for (const d of fixed.devices) {
     const target = `device:${d.deviceCode}`;
-    const untouched = untouchedDev(d.deviceCode);
+    const lk = curKey = snapLineKey(d);
+    const untouched = untouchedDev(lk);
     if (!ctx.knownDeviceCodes.has(d.deviceCode)) { dropDev("unknown_device", d.deviceCode, GATE_REASONS.unknown_device); continue; }
-    if (seen.has(d.deviceCode)) { dropDev("duplicate_device", d.deviceCode, GATE_REASONS.duplicate_device); continue; }
-    seen.add(d.deviceCode);
+    if (seen.has(lk)) { dropDev("duplicate_device", d.deviceCode, GATE_REASONS.duplicate_device); continue; }
+    seen.add(lk);
     const fb = forbidden.get(d.deviceCode);
     if (fb) {
       const byApprover = fb.some((f) => f.source === "approver") && !fb.some((f) => f.source === "exam");
@@ -224,7 +228,7 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
       if (untouched) warn("unavailable_kept", target);
       else { dropDev("unavailable_in_branch", d.deviceCode, GATE_REASONS.unavailable_in_branch); continue; }
     }
-    const line = library && pr ? pr.devices.find((l) => l.deviceCode === d.deviceCode) ?? null : null;
+    const line = library && pr ? pr.devices.find((l) => snapLineKey(l) === lk) ?? null : null;
     if (library && pr) {
       if (!line) { dropDev("not_in_protocol", d.deviceCode, GATE_REASONS.not_in_protocol); continue; }
       if (line.centreUse === "not_used") { dropDev("not_used", d.deviceCode, GATE_REASONS.not_used); continue; }
@@ -276,7 +280,7 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
     const btl = d.btl!;
     btl.modelNameEn = model.nameEn; btl.modelNameAr = model.nameAr;
     if (btl.program && !model.programs.includes(btl.program)) { fix("program_stripped", "removed", target, GATE_REASONS.program_stripped, btl.program, null, untouched); btl.program = null; }
-    const baseLine = baseDev(d.deviceCode);
+    const baseLine = baseDev(lk);
     const flags: string[] = [];
     btl.fallback = btl.fallback.filter((f) => {
       const p = model!.params.find((x) => x.key === f.key);
