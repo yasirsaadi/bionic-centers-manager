@@ -4,7 +4,7 @@
 import { sql } from "drizzle-orm";
 import { FIELD_WEIGHTS as W, shortlistProtocols, type SearchField, type ShortlistDoc, type ShortlistEntry } from "@shared/protocol_search";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
-import { conditionOf, isExamV2, moduleOf } from "@shared/physio_exam_v2";
+import { conditionOf, isExamV2, libraryProtocolGroupIssue, moduleOf } from "@shared/physio_exam_v2";
 import { postOpProcedures } from "@shared/physio_postop_defaults";
 import type { ExamRow } from "./context";
 
@@ -80,5 +80,9 @@ export async function shortlistForExam(ex: any, exam: Pick<ExamRow, "diagnosis" 
     const own = postOpProcedures(a, null).procedures as string[];
     docs = docs.filter((d) => !(postOp.get(d.id) ?? []).some((p) => !own.includes(p)));
   }
+  //  تقريرُ وكيل كروم (D3) — **ما تردّه البوّابةُ لمجموعة المعاينة لا يُقدَّم**: بروتوكولُ مجموعةٍ على معاينة «غير ذلك» أو من غير مجموعتها المؤكَّدة
+  //  (`libraryProtocolGroupIssue` — القاعدةُ نفسُها في `examConfirmIssues`) كان يدخل القائمةَ فيكتب الكاتبُ عليه ثمّ يُردّ بعد دقائق. يُقرَّر هنا قبل أيّ
+  //  نداءٍ للنموذج؛ ومسوّدةُ Bionic AI لا مجموعةَ لها فتبقى — والتشخيصُ الحَكَم.
+  docs = docs.filter((d) => !libraryProtocolGroupIssue(a, d.code));
   return shortlistProtocols(docs, primary, { contextTexts: context, hintCodes, ageYears });
 }

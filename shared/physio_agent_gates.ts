@@ -17,7 +17,7 @@ import { WEIGHT_BEARING_DEVICES } from "./physio_constraint_gate";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling, type AgentSource, type LibraryProtocolDraft, type PlanMeasure, type ProposedCard,
   type SubmittedPlan, mergePlanAlerts } from "./physio_agent";
 import { findAuthoredLeaks, type IdentifierSet } from "./physio_agent_privacy";
-import { examCautionInputsMissing, examCautionSafetyMissing, examHrInputsUnknown, examGateInputsMissing, examGroupConfirmed, examRuleset, examV2MissingLabel, isExamV2, onsetTextConflict, protocolsOfExam, V3_OTHER_GROUP } from "./physio_exam_v2";
+import { examCautionInputsMissing, examCautionSafetyMissing, examHrInputsUnknown, examGateInputsMissing, examGroupConfirmed, examRuleset, examV2MissingLabel, isExamV2, libraryProtocolGroupIssue, onsetTextConflict, protocolsOfExam } from "./physio_exam_v2";
 import { textSafetyConflictsOf } from "./physio_exam_text_safety";
 
 // ══ السياق ══════════════════════════════════════════════════════════════════════════════════════════════
@@ -100,7 +100,8 @@ export interface ExamConfirmIssue { code: string; target: string | null; reasonA
  * §4.iw — **ما كان يُسأل صار تنبيهاً** (قرارُ المالك ٢٠٢٦-١٢-٠٥: «بسّط لا تصعّب»): المجموعةُ غيرُ المؤكَّدة، ومدخلاتُ الموانع، ومدخلاتُ الحذر،
  * وبدايةُ الأعراض المتناقضة — لا تمنع الخطّةَ ولا اعتمادَها ولا تعديلَها، وتُكتب سطراً قصيراً أوّلَ الخطّة. والأمانُ لا ينقص: الموانعُ تحسب
  * المجهولَ بأسوأ قيمه (`forbiddenDevices` · `worstCaseExtra`) والمجموعةُ غيرُ المؤكَّدة باتّحاد موانع المجموعات، والبدايةُ المجهولة حادّة.
- * **وما يبقى مانعاً**: تناقضُ النصّ وورقةِ السلامة، وبروتوكولُ مكتبةٍ لمجموعة «غير ذلك» أو من غير مجموعةٍ مؤكَّدة (خطأُ كاتبٍ يُصلحه، لا سؤال)،
+ * **وما يبقى مانعاً**: تناقضُ النصّ وورقةِ السلامة، وبروتوكولُ مجموعةٍ لمعاينة «غير ذلك» أو من غير مجموعتها المؤكَّدة (خطأُ كاتبٍ يُصلحه، لا سؤال —
+ * ومسوّدةُ Bionic AI لا مجموعةَ لها فلا تُمنع بها، D3)،
  * والعلاماتُ الحمراء الطارئة والمجهولة الخطيرة والمعلَّقة (`agentGateFor` — بوّابةٌ لا سؤال).
  */
 export const EXAM_ALERT_ONLY_CODES: ReadonlySet<string> = new Set([
@@ -158,12 +159,13 @@ export function examConfirmIssues(c: ExamConfirmInput, plan: { deviceCodes: read
   const hr = examHrInputsUnknown(a, planIn);
   if (hr.length) out.push({ code: "exam_hr_inputs_unknown", target: hr.join(","), reasonAr: `${GATE_REASONS.exam_hr_inputs_unknown}: ${names(hr)}`, keys: hr,
     alertAr: `${names(hr)}: غير معروف — الشدّة بمقياس الجهد لا بالنبض` });
-  if (plan.library && g === V3_OTHER_GROUP) out.push({ code: "library_protocol_group_other", target: "core.group", reasonAr: GATE_REASONS.library_protocol_group_other, keys: ["core.group"] });
-  //  §4.hd (المراجعة) — بروتوكولُ مكتبةٍ من غير مجموعة المعاينة وحالتِها يُسقط موانعَ الحالة (الروبوتُ للجلطة وحدها…) — مانعٌ لا ملاحظة.
-  const allowed = protocolsOfExam(a);
-  if (plan.library && plan.protocolCode && g !== V3_OTHER_GROUP && examGroupConfirmed(a) && allowed.length && !allowed.includes(plan.protocolCode)) {
-    out.push({ code: "library_protocol_outside_group", target: `protocol:${plan.protocolCode}`,
-      reasonAr: `${GATE_REASONS.library_protocol_outside_group} (${allowed.join("، ")})`, keys: ["core.group", "module.condition"] });
+  //  §4.hd (المراجعة) — بروتوكولُ مكتبةٍ من غير مجموعة المعاينة وحالتِها (أو على «غير ذلك») يُسقط موانعَ الحالة (الروبوتُ للجلطة وحدها…) — مانعٌ لا ملاحظة.
+  //  D3 — **لبروتوكول المجموعة وحده** (`libraryProtocolGroupIssue`): مسوّدةُ Bionic AI لا مجموعةَ لها فتصحّ على أيّ مجموعةٍ ومع «غير ذلك».
+  const groupIssue = plan.library ? libraryProtocolGroupIssue(a, plan.protocolCode) : null;
+  if (groupIssue === "library_protocol_group_other") out.push({ code: groupIssue, target: "core.group", reasonAr: GATE_REASONS.library_protocol_group_other, keys: ["core.group"] });
+  if (groupIssue === "library_protocol_outside_group") {
+    out.push({ code: groupIssue, target: `protocol:${plan.protocolCode}`,
+      reasonAr: `${GATE_REASONS.library_protocol_outside_group} (${protocolsOfExam(a).join("، ")})`, keys: ["core.group", "module.condition"] });
   }
   const hits = textSafetyConflictsOf(a, c.texts ?? []);
   if (hits.length) {

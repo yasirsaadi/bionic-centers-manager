@@ -10,7 +10,7 @@ if (!/test|localhost|127\.0\.0\.1/.test(DBURL)) {
 
 import { db, pool } from "./db";
 import { shortlistDocs, shortlistForExam } from "./physio_agent/shortlist";
-import { completeExamV2 } from "./test_fixtures/physio_exam_v2";
+import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
 import { SHORTLIST_LIMIT, shortlistProtocols, shortlistTier, shortlistTokens, type ShortlistDoc } from "@shared/protocol_search";
 
 let failures = 0;
@@ -136,6 +136,14 @@ async function main() {
     same("ب.١٠ **البالغُ لا يُقدَّم له بروتوكولُ الأطفال**: «شلل الضفيرة العضدية» لبالغٍ ⟵ لا «الولادي»",
       (await codesOf("شلل الضفيرة العضدية", adult)).includes("brachial-plexus-birth-pediatric"), false);
   }
+  //  تقريرُ وكيل كروم (D3) — **ما تردّه البوّابةُ لمجموعة المعاينة لا يدخل القائمة** (قبل أيّ نداءٍ للنموذج): بروتوكولُ مجموعةٍ على معاينة «غير ذلك»
+  //  أو من غير مجموعتها المؤكَّدة — والثانيةُ (بلا «غير ذلك» ولا تأكيد) كما كانت.
+  same("ب.١١ D3 **معاينةٌ «غير ذلك» ⟵ لا بروتوكولَ مجموعة**، ومجموعةُ الظهر المؤكَّدة ⟵ لا بروتوكولَ جلطة، والثانيةُ كما كانت",
+    [await codesOf("ألم أسفل الظهر المزمن", minimalExamV3({ core: { group: "other" } })),
+      (await codesOf("جلطة دماغية مزمنة مع شلل نصفي", minimalExamV3({ core: { group: "lumbar" }, module: { condition: "nonspecific" } }))).includes("stroke-chronic-adult"),
+      (await codesOf("جلطة دماغية مزمنة مع شلل نصفي", minimalExamV3({ core: { group: "neuro_adult" }, module: { condition: "stroke" } }))).includes("stroke-chronic-adult"),
+      await first("ألم أسفل الظهر المزمن", completeExamV2())],
+    [[], false, true, "lbp-chronic-adult"]);
   same("ب.٢ **ومجموعةُ المعاينة وحدها تكفي** بلا تشخيص: أسفلُ الظهر غيرُ النوعيّ ⟵ بروتوكولا الظهر (رمزا الحالة) أوّلاً",
     (await shortlistForExam(db, { diagnosis: null, chiefComplaint: null, assessment: completeExamV2() })).slice(0, 2).map((m) => [m.code, m.hint]).sort(),
     [["lbp-acute-adult", true], ["lbp-chronic-adult", true]]);

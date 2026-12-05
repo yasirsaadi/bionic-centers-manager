@@ -394,6 +394,15 @@ async function main() {
   same("س.ب٦ **بروتوكولُ مكتبةٍ من غير مجموعة المعاينة وحالتِها ⟵ مانع** (الروبوتُ للجلطة وحدها لا يُفتح بظهر)",
     [gate(lib(), { protocol: proto({ code: "stroke-chronic-adult" }), examConfirm: { exam: v3Ready } }).blocking.map((b) => b.code),
       gate(lib(), { ...lbp, examConfirm: { exam: v3Ready } }).blocking.map((b) => b.code)], [["library_protocol_outside_group"], []]);
+  //  D3 (تقريرُ وكيل كروم ٢٠٢٦-١٢-٠٥) — **مسوّدةُ Bionic AI (وكلُّ بروتوكولٍ لا تربطه المعاينةُ بمجموعة) لا تمنعها المجموعة**: رمزُها `opus-<id>`
+  //  ليس في مجموعات المعاينة، فلا موانعَ مجموعةٍ أخرى تسقط باستعمالها — والموانعُ من المعاينة نفسِها كما كانت. والتشخيصُ الحَكَم (§4.ix).
+  { const other = { ...v3Ready, core: { ...v3Ready.core, group: "other" }, module: {} };
+    const opus = { protocol: proto({ code: "opus-901", origin: "opus", status: "draft" }) };
+    const codes = (r: ReturnType<typeof gate>) => r.blocking.map((b) => b.code).filter((c) => /^(exam_|library_)/.test(c));
+    same("س.ب٦ب D3 **مسوّدةُ Bionic AI على معاينةٍ بمجموعة «غير ذلك» ⟵ لا مانعَ للمجموعة**، وعلى مجموعةٍ مؤكَّدةٍ أخرى كذلك؛ **وبروتوكولُ مجموعةٍ يبقى مانعاً** (س.ب٢ · س.ب٦)",
+      [codes(gate(lib(), { ...opus, examConfirm: { exam: other } })), codes(gate(lib(), { ...opus, examConfirm: { exam: v3Ready } })),
+        codes(gate(lib(), { ...lbp, examConfirm: { exam: other } }))],
+      [[], [], ["library_protocol_group_other"]]); }
   const dxText = (t: string, ack?: string[]) => gate(lib(), { ...lbp, examConfirm: { exam: { ...v3Ready, ...(ack ? { textSafetyAck: ack } : {}) }, texts: [t] } })
     .blocking.filter((b) => b.code === "exam_text_safety_conflict").map((b) => b.target);
   same("س.ب٧ **النصُّ يخالف ورقةَ السلامة ⟵ مانع** (والإملاءُ العراقيّ «سيوله»، وجوابٌ نصّيّ)، **والنفيُ القريب لا**، **وتأكيدُ الفاحص يرفعه**",
@@ -2697,6 +2706,21 @@ async function main() {
           [jfa.status, (jfa.result?.protocolFirst?.candidates ?? []).some((c: any) => c.code === (jf4.result?.protocolFirst?.chosenCode ?? "")), jfa.result?.protocolFirst?.path,
             calls.filter((c) => c.role === "reviewer").length, rvHasImage, jfa.result?.reviewSkipped ?? null, (jfa.result?.reviews ?? []).length],
           ["succeeded", true, "matched", 1, true, null, 1]);
+      }
+      // (e٣) D3 (تقريرُ وكيل كروم ٢٠٢٦-١٢-٠٥) — **التشخيصُ نفسُه على مريضٍ آخر بمجموعة «غير ذلك»**: كانت المسوّدةُ تُطابَق ثمّ يُردّ ما كُتب عليها
+      //  (`library_protocol_group_other`) بعد دقيقتين — والمسوّدةُ لا تربطها المعاينةُ بمجموعة، فلا موانعَ مجموعةٍ تسقط باستعمالها.
+      {
+        const pfo = await patient("ابهام زنادي غير ذلك");
+        await sign(pfo, { diagnosis: "إبهام زنادي مع تيبّس", assessment: minimalExamV3({ core: { group: "other", side: "right" } }) }); await waitJobs(pfo, 1); await onlyThis(pfo);
+        resetModel();
+        queues.writer.push(msg([tu("submit_plan", onDraft())]));
+        await runAgentOnce({ skipReconcile: true });
+        const jfo = (await jobsOf(pfo))[0];
+        const cO = ctxOfWriter(writerCalls()[0]);
+        same("PF.10د D3 **مسوّدةُ Bionic AI تُستعمل مع مجموعة «غير ذلك»**: تُطابَق أوّلاً وتُكتب الخطّةُ عليها بلا مانعٍ للمجموعة، بالتنبيه نفسِه، وفي «matched» بجولة كاتبٍ واحدة",
+          [jfo.status, jfo.error_code ?? null, cO?.library?.shortlist?.[0]?.id, jfo.result?.protocolFirst?.path, writerCalls().length,
+            (jfo.result?.gateLog ?? []).some((e: any) => /^library_protocol_/.test(e.code)), (jfo.result?.final?.gated?.alerts ?? [])[0]],
+          ["succeeded", null, draftId, "matched", 1, false, alert]);
       }
 
       // (f) المؤرشفُ مانعٌ كما كان ولو طابق.
