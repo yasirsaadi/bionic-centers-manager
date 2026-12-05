@@ -25,6 +25,7 @@ import { attachmentKindEn, type AttachmentRef } from "@shared/physio_exam_attach
 import { attachmentBlocks, bareRef, examAttachments } from "../physio_exam_attachments/store";
 import { textSafetyHitsOf } from "@shared/physio_exam_text_safety";
 import { agentConstraintRuleLines } from "@shared/physio_constraint_gate";
+import { protocolDefaultConstraintsForCode } from "@shared/physio_postop_defaults";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 const clip = (s: unknown, n: number): string | null => (typeof s === "string" && s.trim() ? s.trim().slice(0, n) : null);
@@ -396,6 +397,10 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
       //  §4.iq (سليم Q8) — بالزاوية ونصّ القاعدة، وسطرُ الصلاة على الأرض لمن اعتادها.
       explicitMovementRestrictions: agentConstraintRuleLines(examConstraintsOfRow(exam, job.qa),
         { floorPrayerHabit: (readStoredAssessment(exam?.assessment) as any)?.module?.floorPrayer === "yes" }),
+      //  سليم Q7 (§4.iq) — **تنبيهاتٌ بعد العملية لا تمنع** (الدورانُ الخارجيّ الخفيف بعد المدخل الخلفيّ، والثنيُ بلا تحميل بحسب الجرّاح):
+      //  تُكتب في احتياطات الخطّة؛ والقيودُ نفسُها في `explicitMovementRestrictions` بنهايتها.
+      postOpCautions: exam && !exam.cancelled
+        ? protocolDefaultConstraintsForCode(null, readStoredAssessment(exam.assessment), { asOf: baghdadTodayYmd() }).cautions.map((c) => c.en) : [],
     },
     history,
     //  الأجوبةُ نصٌّ كتبه موظّفٌ — تُنقّى كغيرها، **ولا اسمَ لمن أجاب**.

@@ -13,10 +13,14 @@
 //     بنصّها وبوسومها المنظّمة (`movement_tags` — ترحيل ٢٣٤) وبكلّ زاويةٍ مكتوبة فيها لذلك المفصل فوق الحدّ (`angleHits`).
 import { normalizeArabicForSearch } from "./physio_exam_text_safety";
 import { toEnglishDigits } from "./digits";
+import { baghdadTodayYmd } from "./visit_date";
+import { addDaysYmd, protocolDefaultConstraintsForCode } from "./physio_postop_defaults";
 
 // ══ القيود ══════════════════════════════════════════════════════════════════════════════════════════════
 export const CONSTRAINT_KEYS = ["no_trunk_flexion", "no_trunk_twist", "no_lifting", "non_weight_bearing", "touch_weight_bearing", "partial_weight_bearing",
-  "no_kneeling", "no_deep_squat", "no_floor_prayer", "knee_flexion_limit", "hip_flexion_limit"] as const;
+  "no_kneeling", "no_deep_squat", "no_floor_prayer", "knee_flexion_limit", "hip_flexion_limit",
+  //  سليم Q7 (§4.iq) — القيودُ الافتراضية بعد العمليات (`shared/physio_postop_defaults.ts`): لا تُختار في خانة المعاينة، يكتبها التطبيق.
+  "no_loaded_knee_flexion", "no_hip_internal_rotation", "no_hip_external_rotation", "shoulder_passive_only"] as const;
 export type ConstraintKey = (typeof CONSTRAINT_KEYS)[number];
 export const CONSTRAINT_LABELS: Record<ConstraintKey, string> = {
   no_trunk_flexion: "لا انحناء (لا ثنيَ للجذع ولا مدَّ لليد إلى القدم أو الأرض)",
@@ -30,9 +34,18 @@ export const CONSTRAINT_LABELS: Record<ConstraintKey, string> = {
   no_floor_prayer: "لا صلاةَ على الأرض (لا سجودَ ولا جلوسَ على الأرض ولا نزولَ إليها — الصلاةُ على الكرسيّ)",
   knee_flexion_limit: "حدٌّ لثني الركبة",
   hip_flexion_limit: "حدٌّ لثني الورك",
+  no_loaded_knee_flexion: "لا ثنيَ للركبة مع التحميل (لا قرفصاءَ ولا طعنَ ولا درجَ ولا جلوسَ وقيامٍ ولا ركوع)",
+  no_hip_internal_rotation: "لا تدويرَ داخليّاً للورك (ولا ساقاً على ساق)",
+  no_hip_external_rotation: "لا تدويرَ خارجيّاً للورك",
+  shoulder_passive_only: "الكتف: تمارينُ سلبية وبندولية وحدها — لا حركةَ فاعلة ولا مقاومة",
 };
 /** القيودُ الجديدة (Q8 — §4.iq): «لم يُتحقَّق» لها في البنود التي تخصّ الطرفَ السفليّ وحدها (`RELEVANT_REGIONS`) — والستّةُ القديمة لكلّ بند كما كانت. */
-const LOWER_LIMB_KEYS: ReadonlySet<ConstraintKey> = new Set<ConstraintKey>(["no_kneeling", "no_deep_squat", "no_floor_prayer", "knee_flexion_limit", "hip_flexion_limit"]);
+const LOWER_LIMB_KEYS: ReadonlySet<ConstraintKey> = new Set<ConstraintKey>(["no_kneeling", "no_deep_squat", "no_floor_prayer", "knee_flexion_limit", "hip_flexion_limit",
+  "no_loaded_knee_flexion", "no_hip_internal_rotation", "no_hip_external_rotation"]);
+/** سليم Q7 — قيدُ الكتف يخصّ بنودَ الكتف وحدها (`relevantToShoulder`)، والسلبيُّ والبندوليّ فيها متوافق. */
+const SHOULDER_KEYS: ReadonlySet<ConstraintKey> = new Set<ConstraintKey>(["shoulder_passive_only"]);
+/** سليم Q7 — دورانُ الورك: نصٌّ في بطاقةٍ لغير الطرف السفليّ («دوران خارجي» للكتف) ليس دورانَ الورك. */
+const HIP_ROTATION_KEYS: ReadonlySet<ConstraintKey> = new Set<ConstraintKey>(["no_hip_internal_rotation", "no_hip_external_rotation"]);
 export type FlexionJoint = "knee" | "hip";
 export const FLEXION_LIMIT_KEY: Record<FlexionJoint, ConstraintKey> = { knee: "knee_flexion_limit", hip: "hip_flexion_limit" };
 /** نصُّ القيد الرقميّ بحدّه — «لا ثنيَ للركبة فوق 90°». */
@@ -52,10 +65,17 @@ export const MOVEMENT_RESTRICTION_OPTIONS: readonly { value: string; en: string;
 ];
 
 export interface ExamConstraint {
-  key: ConstraintKey; labelAr: string; source: "exam_field" | "exam_text"; evidenceAr: string;
+  key: ConstraintKey; labelAr: string; source: "exam_field" | "exam_text" | "protocol_default"; evidenceAr: string;
   /** للقيد الرقميّ (`knee_flexion_limit` · `hip_flexion_limit`): الحدُّ بالدرجات والمفصل. */
   limitDeg?: number; joint?: FlexionJoint;
+  /** سليم Q7 (§4.iq) — **القيدُ الافتراضيّ بعد العملية** (`source: "protocol_default"`): قاعدتُه، وأوّلُ يومٍ يُرفع فيه (`null` ⟵ بلا نهاية)،
+   *  ووصفُ مدّته بالإنكليزية للكاتب. وقيدُ المعاينة بلا `untilDate` يحكم كلَّ بندٍ كما كان. */
+  rule?: string; untilDate?: string | null; windowEn?: string;
 }
+/** هويّةُ القيد — للاتّحاد بين معاينتين: المفتاحُ والحدُّ والنهاية (قيدٌ افتراضيّ لأسبوعٍ لا يُسقط قيدَ المعاينة نفسَه بلا نهاية). */
+//  قيودُ المعاينة بمفتاحها كما كانت (الاتّحادُ بين معاينتين يُبقي الأولى)، والافتراضيُّ بقاعدته وحدّه ونهايته.
+export const constraintIdentity = (c: ExamConstraint) =>
+  c.source === "protocol_default" ? `pd:${c.key}:${c.rule ?? ""}:${c.limitDeg ?? ""}:${c.untilDate ?? "open"}` : c.key;
 
 const norm = (t: string) => normalizeArabicForSearch(t).replace(/\s+/g, " ");
 /** نصُّ القيد في المعاينة — منعٌ صريح قبل الحركة («لا انحناء» · «يُمنع من الانحناء» · «ممنوع عليه رفع» · "no bending" · "must not bend" · "no heavy lifting"):
@@ -133,7 +153,8 @@ export function coordinatedRestrictions(tail: string): ConstraintKey[] {
 }
 
 /** **قيودُ المعاينة** — الخانةُ أوّلاً، ثمّ التحمّلُ في وحدة المفاصل، ثمّ ما يقوله النصُّ صراحةً. */
-export function examConstraints(assessment: unknown, texts: readonly (string | null | undefined)[]): ExamConstraint[] {
+export function examConstraints(assessment: unknown, texts: readonly (string | null | undefined)[],
+  opts: { protocolCode?: string | null; asOf?: string } = {}): ExamConstraint[] {
   const out = new Map<ConstraintKey, ExamConstraint>();
   const add = (key: ConstraintKey, source: ExamConstraint["source"], evidenceAr: string) => { if (!out.has(key)) out.set(key, { key, labelAr: CONSTRAINT_LABELS[key], source, evidenceAr }); };
   const a = (assessment && typeof assessment === "object" ? assessment : {}) as Record<string, any>;
@@ -170,7 +191,9 @@ export function examConstraints(assessment: unknown, texts: readonly (string | n
     for (const r of WB_TEXT) if (r.re.test(t)) add(r.key, "exam_text", `نصُّ المعاينة: «${quote}»`);
     if (BLT.test(t)) for (const k of ["no_trunk_flexion", "no_lifting", "no_trunk_twist"] as const) add(k, "exam_text", `نصُّ المعاينة: «${quote}»`);
   }
-  return Array.from(out.values());
+  //  سليم Q7 (§4.iq) — **القيودُ الافتراضية بعد العمليات** بمصدرها ونهايتها، بعد قيود المعاينة (ولا تحلّ محلَّها: الحدُّ الأضيق يحكم ما دامت مدّتُه).
+  const defaults = protocolDefaultConstraintsForCode(opts.protocolCode ?? null, a, { asOf: opts.asOf ?? baghdadTodayYmd() }).constraints;
+  return [...Array.from(out.values()), ...defaults];
 }
 
 // ══ متطلّباتُ البند ═════════════════════════════════════════════════════════════════════════════════════
@@ -184,7 +207,8 @@ const EN_BELOW_KNEE = /\b(foot|feet|toes?|ankles?|shins?|heels?|sock|socks|shoes
 interface Pattern { re: RegExp; label: string }
 //  **أنماطٌ ضيّقة عمداً**: «ثني الركبة» و"bend the knee" و«رفع الساق» و"lift the leg" و«٩٠ درجة» و«وقف التمرين» ليست انحناءً ولا رفعَ حِملٍ ولا وقوفاً —
 //  فلا تُحسب. وما فات الأنماطَ لا يمرّ متوافقاً: يبقى «لم يُتحقَّق» حتى يراجعه المعتمِد.
-type ReqKind = "flexion" | "twist" | "lift" | "standing" | "impact" | "kneeling" | "deep_squat" | "floor_prayer";
+type ReqKind = "flexion" | "twist" | "lift" | "standing" | "impact" | "kneeling" | "deep_squat" | "floor_prayer"
+  | "loaded_knee_flexion" | "hip_ir" | "hip_er" | "shoulder_active";
 const REQ_PATTERNS: Record<ReqKind, readonly Pattern[]> = {
   flexion: [
     { re: new RegExp(w("انحن\\S*|ينحني|تنحني|انحناء|اتحني|اتحنى|تحنى|يتحنى|حني")), label: "انحناء" },
@@ -242,7 +266,41 @@ const REQ_PATTERNS: Record<ReqKind, readonly Pattern[]> = {
     { re: new RegExp(`${w("قيام|نهوض|قم|انهض|يقوم|ينهض|تقوم|تنهض")}\\s+(?:\\S+\\s+){0,1}من\\s+(?:ال)?ارض(?!${AR})`), label: "القيامُ من الأرض" },
     { re: /\b(prostrat(e|es|ion|ing)|sujood|sujud|sajdah?|tashahhud|(sit|sits|sitting) (cross[- ]legged )?on the (floor|ground)|floor[- ]sitting|(get|gets|getting) (down )?(on|to|onto) the (floor|ground)|(get|gets|getting|rise|rising|stand|standing) up from the (floor|ground)|floor (to stand|transfers?|rise)|pray(ing)? on the floor|floor prayer)\b/i, label: "floor prayer / floor sitting" },
   ],
+  //  سليم Q7 (§4.iq) — **ثنيُ الركبة مع التحميل** (خياطةُ الغضروف): القرفصاءُ بأيّ عمق، والطعن، والدرجُ والخطوة، والجلوسُ والقيام، والانزلاقُ على الحائط،
+  //  وضغطُ الساقين. («ثني الركبة جالساً» أو «مستلقياً» بلا تحميل ليس منها — يبقى «لم يُتحقَّق» للمراجعة.)
+  loaded_knee_flexion: [
+    { re: new RegExp(w("قرفصاء|قرفصه|قرفص|يقرفص|تقرفص|اقرفص|سكوات|سكوت")), label: "القرفصاء" },
+    { re: new RegExp(w("طعن|طعنه|طعنات|لانج|لانجز|اندفاع")), label: "الطعن" },
+    { re: new RegExp(`${w("صعود|نزول|اصعد|انزل|يصعد|ينزل|تصعد|تنزل")}\\s+(?:\\S+\\s+){0,1}(?:ال)?(?:درج|درجه|سلم|سلالم|عتبه|صندوق|مسطبه)`), label: "صعودُ الدرج أو نزولُه" },
+    { re: new RegExp(`(?:${w("جلوس|اجلس|يجلس|تجلس")}\\s+(?:\\S+\\s+){0,1}(?:و|ثم)\\s*(?:ال)?(?:قيام|وقوف|نهوض))|(?:${w("قيام|قم|انهض|ينهض|تنهض|نهوض|وقوف|قف")}\\s+(?:\\S+\\s+){0,1}من\\s+(?:ال)?(?:كرسي|جلوس|مقعد|سرير))`), label: "الجلوسُ والقيام" },
+    { re: new RegExp(`${w("انزلاق|انزلق|ازلق|تزلق|ينزلق")}\\s+(?:\\S+\\s+){0,2}(?:علي|على)\\s+(?:ال)?حائط|${w("ضغط")}\\s+(?:ال)?(?:ساقين|رجلين)|${w("ثني|اثن|يثني|تثني")}\\s+(?:ال)?ركب\\S*\\s+(?:\\S+\\s+){0,1}(?:واقف|واقفا|وقوفا|وانت واقف|علي ساق)`), label: "ثنيُ الركبة واقفاً" },
+    { re: /\b((mini|partial|half|wall|goblet|split|box|chair|single[- ]leg|bodyweight)[- ]?squats?|squat(s|ting)?|lunges?|lunging|step[- ]?(ups?|downs?)|stepping (up|down)|stair(s| climbing| training)?|sit[- ]to[- ]stand|chair (rise|stand)s?|wall (slides?|sits?)|leg press(es)?|(standing|weight[- ]bearing) knee (bend|flexion)s?|knee bends?)\b/i, label: "loaded knee flexion (squat / lunge / step / sit-to-stand)" },
+  ],
+  //  **دورانُ الورك الداخليّ** (المدخلُ الخلفيّ): التدويرُ للداخل، ووضعُ ساقٍ على ساق.
+  hip_ir: [
+    { re: /(?:تدوير|دوران|ادر|يدير|تدير|لف)\S*\s+(?:ال)?(?:ورك|فخذ|ساق|ركبه|قدم|رجل)\S*\s+(?:\S+\s+){0,1}(?:لل|الي ال|نحو ال|ل)?داخل|(?:دوران|تدوير)\s+(?:ال)?داخلي/, label: "تدويرُ الورك للداخل" },
+    { re: /(?:ساق|رجل)\s+(?:علي|على)\s+(?:ال)?(?:ساق|رجل)|(?:تقاطع|تشبيك|وضع)\s+(?:ال)?(?:ساقين|رجلين|ساق\S*\s+(?:علي|على)\s+(?:ال)?اخري)/, label: "ساقٌ على ساق" },
+    { re: /\b(internal(ly)? rotat(e|ion|ing)|hip ir\b|cross(ing|ed)? (your |the )?(legs|ankles)|legs crossed|turn(ing)? (your )?(knees?|toes|foot|feet) in(ward|wards)?)\b/i, label: "hip internal rotation / crossing legs" },
+  ],
+  //  **دورانُ الورك الخارجيّ** (المدخلُ الأماميّ): التدويرُ للخارج، والصدفة، والفراشة، ووضعيةُ الأربعة.
+  hip_er: [
+    { re: /(?:تدوير|دوران|ادر|يدير|تدير|لف)\S*\s+(?:ال)?(?:ورك|فخذ|ساق|ركبه|قدم|رجل)\S*\s+(?:\S+\s+){0,1}(?:لل|الي ال|نحو ال|ل)?خارج|(?:دوران|تدوير)\s+(?:ال)?خارجي/, label: "تدويرُ الورك للخارج" },
+    { re: new RegExp(w("صدفه|محاره|فراشه")), label: "الصدفة أو الفراشة" },
+    { re: /(?:وضعيه|وضع)\s+(?:ال)?(?:رقم|اربعه)\s*(?:4|٤|اربعه)?|فتح\s+(?:ال)?ركبتين/, label: "وضعيةُ الأربعة أو فتحُ الركبتين" },
+    { re: /\b(external(ly)? rotat(e|ion|ing)|hip er\b|clam ?shells?|butterfl(y|ies)|figure[- ](4|four)|fire hydrants?|turn(ing)? (your )?(knees?|toes|foot|feet) out(ward|wards)?)\b/i, label: "hip external rotation / clamshell" },
+  ],
+  //  **حركةُ الكتف الفاعلة أو المقاومة** (بعد إصلاح الكفّة بلا تعليماتٍ واضحة): المطّاطُ والأثقالُ والمقاومة، ورفعُ الذراع، والعصا والبكرة
+  //  (فاعلٌ بمساعدة)، والمشيُ بالأصابع على الحائط، والدفعُ والسحب والانقباضُ الثابت. **تُحسب في بنود الكتف وحدها** (`relevantToShoulder`).
+  shoulder_active: [
+    { re: new RegExp(w("مطاط|مطاطي|مقاومه|دمبل|دامبل|ثقل|اثقال|ايزومتري|ايزومتريك|بكره")), label: "مقاومةٌ أو ثقل" },
+    { re: new RegExp(`${w("ارفع|رفع|يرفع|ترفع")}\\s+(?:ال)?(?:ذراع|يد)\\S*`), label: "رفعُ الذراع" },
+    { re: new RegExp(`${w("فاعل|فاعله|نشط|نشطه|فعال|فعاله")}|${w("انقباض")}\\s+(?:ال)?ثابت|${w("عصا")}`), label: "حركةٌ فاعلة" },
+    { re: new RegExp(`${w("امش|امشي|مشي|تسلق|اصعد")}\\s+(?:ب)?(?:ال)?اصابع|${w("ادفع|يدفع|تدفع|دفع|اسحب|يسحب|تسحب|سحب")}`), label: "دفعٌ أو سحبٌ أو تسلّقٌ بالأصابع" },
+    { re: /\b(theraband|(resistance |elastic )?bands?|tubing|resist(ed|ance)?|dumbbells?|weights?|isometrics?|active(ly)?|aarom|arom|wand|stick|cane|pulleys?|wall (walks?|climbs?|slides?)|finger (walks?|ladder)|(raise|lift|raising|lifting) (your |the )?arms?|push(es|ing)?|pull(s|ing)?|rows?|rowing|press(es|ing)?|planks?|push[- ]?ups?|press[- ]?ups?)\b/i, label: "active / resisted shoulder movement" },
+  ],
 };
+//  سليم Q7 — **السلبيُّ والبندوليّ** في بند الكتف: متوافقٌ مع قيد الكتف ما لم يطلب حركةً فاعلة أو مقاومة.
+const SHOULDER_PASSIVE = /سلبي|بندول|كودمان|(?:يحرك|تحرك)\S*\s+(?:\S+\s+){0,1}(?:ال)?معالج|(?:ال)?معالج\S*\s+(?:\S+\s+){0,1}(?:يحرك|تحرك)|\b(passive(ly)?|prom|pendulum|pendular|codman|therapist (moves|lifts|takes))\b/i;
 //  ══ الزاويةُ اللازمة لكلّ حركة (Q8 — §4.iq) ══
 //  تقديرٌ محافظ لما تحتاجه الحركةُ من ثني المفصل: الركوعُ على الركبة ≈ 100° للركبة، والقرفصاءُ والسجودُ والتشهّد ≈ 130° للركبة و110° للورك.
 //  فالحدُّ الرقميّ يمنعها حين تزيد على الحدّ — والخياراتُ الثلاثة («لا ركوع» …) تمنعها أيّاً كان الحدّ.
@@ -258,10 +316,10 @@ const TAG_LABELS: Record<MovementTag, string> = {
 };
 /** ما يمنعه كلُّ وسم: المفاتيحُ الصريحة، والزاويةُ اللازمة لكلّ مفصل. */
 const TAG_RULES: Record<MovementTag, { keys: readonly ConstraintKey[]; deg: Partial<Record<FlexionJoint, number>> }> = {
-  kneeling: { keys: ["no_kneeling", "no_floor_prayer"], deg: { knee: 100 } },
-  deep_squat: { keys: ["no_deep_squat", "no_floor_prayer"], deg: { knee: 130, hip: 110 } },
-  floor_prayer: { keys: ["no_floor_prayer"], deg: { knee: 130, hip: 110 } },
-  floor_transfer: { keys: ["no_floor_prayer"], deg: { knee: 110, hip: 100 } },
+  kneeling: { keys: ["no_kneeling", "no_floor_prayer", "no_loaded_knee_flexion"], deg: { knee: 100 } },
+  deep_squat: { keys: ["no_deep_squat", "no_floor_prayer", "no_loaded_knee_flexion"], deg: { knee: 130, hip: 110 } },
+  floor_prayer: { keys: ["no_floor_prayer", "no_loaded_knee_flexion"], deg: { knee: 130, hip: 110 } },
+  floor_transfer: { keys: ["no_floor_prayer", "no_loaded_knee_flexion"], deg: { knee: 110, hip: 100 } },
   knee_flex_gt90: { keys: [], deg: { knee: 91 } },
   hip_flex_gt90: { keys: [], deg: { hip: 91 } },
 };
@@ -356,6 +414,10 @@ const BLOCKS: Record<ConstraintKey, readonly ReqKind[]> = {
   no_floor_prayer: ["floor_prayer", "kneeling", "deep_squat"],
   knee_flexion_limit: [],
   hip_flexion_limit: [],
+  no_loaded_knee_flexion: ["loaded_knee_flexion", "kneeling", "deep_squat", "floor_prayer"],
+  no_hip_internal_rotation: ["hip_ir"],
+  no_hip_external_rotation: ["hip_er"],
+  shoulder_passive_only: ["shoulder_active"],
 };
 /** المتطلّباتُ التي يمنعها قيدٌ — والحدُّ الرقميّ يمنع ما تزيد زاويتُه اللازمة عليه. */
 function reqsBlockedBy(c: ExamConstraint): ReqKind[] {
@@ -505,6 +567,8 @@ export interface ConstraintCardTexts {
 export interface ConstraintSnapshotView {
   devices: readonly { deviceCode: string; nameAr: string; parameters?: string | null; parametersEn?: string | null; note?: string | null; noteEn?: string | null; reasonAr?: string | null }[];
   phases: readonly { position: number; nameAr: string; education: string | null; educationEn: string | null; notes: string | null; notesEn: string | null;
+    /** سليم Q7 — أوّلُ جلسةٍ في المرحلة: بدايتُها الممكنة للقيد ذي النهاية (`ConstraintTiming`). */
+    sessionFrom?: number | null;
     exercises: readonly { exerciseId: number; nameAr: string; nameEn: string; doseNote: string | null; doseNoteEn: string | null; note: string | null; noteEn: string | null;
       adaptedAr?: string | null; card: { steps: string | null; stepsEn: string | null; stopIf?: string | null; stopIfEn?: string | null } | null }[] }[];
   texts: { homeProgramAr: string | null; homeProgramEn: string | null };
@@ -535,6 +599,8 @@ interface CheckedItem {
   target: string; labelAr: string; parts: ItemPart[]; freeText: boolean;
   /** Q8 (§4.iq): منطقةُ البطاقة (مجهولةٌ ⟵ تخصّ الطرفَ السفليّ احتياطاً) ووسومُها، وهل نصُّها معدَّل، ومفصلُ الزاوية بلا ذكر مفصل، والجهاز. */
   region?: string | null; tags?: readonly string[]; adapted?: boolean; fallbackJoint?: FlexionJoint | null; deviceCode?: string;
+  /** سليم Q7 — أوّلُ جلسةٍ في مرحلة البند (`undefined` ⟵ ليس في مرحلة: البرنامجُ المنزليّ والأجهزة — من بداية الخطّة). */
+  sessionFrom?: number | null;
 }
 function itemsOf(s: ConstraintSnapshotView, cards: ReadonlyMap<number, ConstraintCardTexts>): CheckedItem[] {
   const out: CheckedItem[] = [];
@@ -558,6 +624,7 @@ function itemsOf(s: ConstraintSnapshotView, cards: ReadonlyMap<number, Constrain
       const region = c ? (c.region ?? null) : null;
       out.push({
         target: exerciseTarget(ph.position, x.exerciseId), labelAr: `${ph.nameAr} — ${x.nameAr}`, freeText: false,
+        sessionFrom: ph.sessionFrom ?? null,
         region: c ? region : undefined, tags: c?.movementTags ?? [], adapted: Boolean(adapted),
         fallbackJoint: region === "knee" ? "knee" : region === "hip" ? "hip" : null,
         parts: [
@@ -575,7 +642,7 @@ function itemsOf(s: ConstraintSnapshotView, cards: ReadonlyMap<number, Constrain
       { field: "education", labelAr: "تعليمُ المرحلة", text: ph.education }, { field: "educationEn", labelAr: "تعليمُ المرحلة (إنكليزية)", text: ph.educationEn },
       { field: "notes", labelAr: "ملاحظاتُ المرحلة", text: ph.notes }, { field: "notesEn", labelAr: "ملاحظاتُ المرحلة (إنكليزية)", text: ph.notesEn },
     ];
-    if (phaseParts.some((p) => p.text && p.text.trim())) out.push({ target: phaseTextTarget(ph.position), labelAr: `${ph.nameAr} — التعليمُ والملاحظات`, parts: phaseParts, freeText: true });
+    if (phaseParts.some((p) => p.text && p.text.trim())) out.push({ target: phaseTextTarget(ph.position), labelAr: `${ph.nameAr} — التعليمُ والملاحظات`, parts: phaseParts, freeText: true, sessionFrom: ph.sessionFrom ?? null });
   }
   //  الأجهزةُ بنصوصها (الإعداداتُ والملاحظةُ والسبب) — وضعيةُ الجلسة قد تُكتب فيها («واقفاً منحنياً على الطاولة»).
   for (const d of s.devices) {
@@ -593,22 +660,50 @@ function itemsOf(s: ConstraintSnapshotView, cards: ReadonlyMap<number, Constrain
 }
 
 /**
+ * سليم Q7 (§4.iq) — **متى قد يقع البند**: القيدُ الافتراضيّ ذو النهاية (`untilDate`) يحكم البندَ إن أمكن أن يُنفَّذ قبلها. ولا تعرف الخطّةُ تاريخَ
+ * كلّ جلسة، فالبدايةُ الممكنة للمرحلة أبكرُ ما يمكن: من يوم الخطّة (`asOf`، أو بدايتها إن كانت بعده) **بجلسةٍ في اليوم على الأكثر** بعد ما نُفّذ
+ * (`sessionsDone`). والبرنامجُ المنزليّ والأجهزةُ من بداية الخطّة. فالمرحلةُ التي تبدأ بعد النهاية يقيناً حرّةٌ منه، وما قد يقع داخلها مقيَّد.
+ */
+export interface ConstraintTiming { asOf?: string; startDay?: string | null; sessionsDone?: number }
+export function itemEarliestDay(sessionFrom: number | null | undefined, t: ConstraintTiming = {}): string {
+  const asOf = t.asOf ?? baghdadTodayYmd();
+  const base = t.startDay && t.startDay > asOf ? t.startDay : asOf;
+  const gap = typeof sessionFrom === "number" && sessionFrom > 1 ? Math.max(0, sessionFrom - 1 - Math.max(0, t.sessionsDone ?? 0)) : 0;
+  return addDaysYmd(base, gap);
+}
+/** القيودُ التي تحكم بنداً يبدأ في `day` — قيدُ المعاينة دائماً، والافتراضيُّ ما لم تنتهِ مدّتُه قبل ذلك اليوم. */
+export const constraintsAt = (constraints: readonly ExamConstraint[], day: string) => constraints.filter((c) => !c.untilDate || day < c.untilDate);
+
+/**
  * **الحكم** — لكلّ بند: مخالفةٌ (مانعةٌ لا تُراجَع) أو «لم يُتحقَّق من توافقه» (مانعةٌ حتى يراجعها المعتمِد ببصمتها) أو متوافق.
  * والتمارينُ التي لا قيدَ يخصّها (لا قيود) لا تُحكم. والأجهزةُ: روبوتُ المشي ضدّ قيود التحمّل مخالفةٌ دائماً.
+ * سليم Q7 — القيدُ الافتراضيّ ذو النهاية يحكم البنودَ التي قد تقع قبلها وحدها (`timing` — `itemEarliestDay`)، ويُقال ذلك في السبب.
  */
-export function constraintVerdict(s: ConstraintSnapshotView, constraints: readonly ExamConstraint[], cards: ReadonlyMap<number, ConstraintCardTexts>): ConstraintVerdict {
+export function constraintVerdict(s: ConstraintSnapshotView, constraints: readonly ExamConstraint[], cards: ReadonlyMap<number, ConstraintCardTexts>,
+  timing: ConstraintTiming = {}): ConstraintVerdict {
   const findings: ConstraintFinding[] = [];
   const reviewed: string[] = [];
   if (!constraints.length) return { constraints: [], findings, reviewedTargets: reviewed };
-  const uniq = uniqueConstraints(constraints);
-  const keyList = uniq.map((c) => c.key).sort();
-  //  البصمةُ بالحدّ (Q8 — §4.iq): تغييرُ «أقصى ثنيٍ مسموح» يُسقط المراجعة — وبصمةُ القيود القديمة (بلا حدّ) كما كانت.
-  const keys = uniq.map((c) => (c.limitDeg != null ? `${c.key}:${c.limitDeg}` : c.key)).sort();
-  const labelOf = new Map(uniq.map((c) => [c.key, c.labelAr]));
-  const labels = (ks: readonly ConstraintKey[]) => ks.map((k) => labelOf.get(k) ?? CONSTRAINT_LABELS[k]).join("؛ ");
   const reviews = new Map((s.constraintReviews ?? []).map((r) => [r.target, r]));
   for (const it of itemsOf(s, cards)) {
-    const textHits = itemRequirementHits(it.parts, uniq, { fallbackJoint: it.fallbackJoint ?? null });
+    const day = itemEarliestDay(it.sessionFrom, timing);
+    const uniq = uniqueConstraints(constraintsAt(constraints, day));
+    if (!uniq.length) continue;
+    const keyList = uniq.map((c) => c.key).sort();
+    //  البصمةُ بالحدّ (Q8 — §4.iq): تغييرُ «أقصى ثنيٍ مسموح» يُسقط المراجعة — وبصمةُ القيود القديمة (بلا حدّ) كما كانت.
+    const keys = uniq.map((c) => (c.limitDeg != null ? `${c.key}:${c.limitDeg}` : c.key)).sort();
+    const labelOf = new Map(uniq.map((c) => [c.key, c.labelAr]));
+    const labels = (ks: readonly ConstraintKey[]) => ks.map((k) => labelOf.get(k) ?? CONSTRAINT_LABELS[k]).join("؛ ");
+    //  سليم Q7 — القيدُ ذو النهاية يُقال إنّ البندَ قد يقع قبلها (بافتراض جلسةٍ في اليوم على الأكثر).
+    const timed = (ks: readonly ConstraintKey[]) => {
+      const t = uniq.filter((c) => ks.includes(c.key) && c.untilDate);
+      return t.length ? ` — ${it.sessionFrom != null ? "هذه المرحلة" : "هذا البند"} قد ${it.sessionFrom != null ? "تبدأ" : "يُنفَّذ"} في ${day} قبل نهاية القيد (${t.map((c) => c.untilDate).join("، ")}) بجلسةٍ في اليوم على الأكثر` : "";
+    };
+    const shoulderRelevant = relevantToShoulder(it);
+    const lowerRegion = it.region === undefined || it.region === null || RELEVANT_REGIONS.has(it.region);
+    const textHits = itemRequirementHits(it.parts, uniq, { fallbackJoint: it.fallbackJoint ?? null })
+      //  حركةُ الكتف الفاعلة تُحسب في بند الكتف وحده، ودورانُ الورك في بطاقةٍ للطرف السفليّ أو الجسم (لا «دوران خارجي» للكتف).
+      .filter((h) => (!SHOULDER_KEYS.has(h.constraint) || shoulderRelevant) && (!HIP_ROTATION_KEYS.has(h.constraint) || lowerRegion));
     //  وسومُ البطاقة مخالفةٌ — إلّا مع تعليماتٍ معدَّلة: البطاقةُ تتطلّب الحركة، والنصُّ المعدَّل يُراجَع (لا يمرّ متوافقاً).
     const tagHits = tagRequirementHits(it.tags, uniq);
     const hits = it.adapted ? textHits : [...textHits, ...tagHits];
@@ -616,7 +711,7 @@ export function constraintVerdict(s: ConstraintSnapshotView, constraints: readon
     if (hits.length) {
       const ks = Array.from(new Set(hits.map((h) => h.constraint)));
       findings.push({ target: it.target, itemLabelAr: it.labelAr, kind: "violation", constraints: ks, hits, fingerprint,
-        reasonAr: `«${it.labelAr}» يخالف قيداً صريحاً في المعاينة (${labels(ks)}): ${hits.map((h) => `${h.fieldLabelAr} — ${h.term}: «${h.excerpt}»`).join("؛ ")}`,
+        reasonAr: `«${it.labelAr}» يخالف قيداً صريحاً في المعاينة (${labels(ks)})${timed(ks)}: ${hits.map((h) => `${h.fieldLabelAr} — ${h.term}: «${h.excerpt}»`).join("؛ ")}`,
         fixAr: it.target.startsWith("device:")
           ? "أزل الجهازَ من الخطّة — ثمّ يُعاد الفحص"
           : it.freeText
@@ -625,22 +720,28 @@ export function constraintVerdict(s: ConstraintSnapshotView, constraints: readon
       continue;
     }
     //  Q8 (§4.iq) — القيودُ الجديدة تخصّ الطرفَ السفليّ: «لم يُتحقَّق» لها في بندٍ يخصّه وحده (`relevantToLowerLimb`)؛ والقديمةُ لكلّ بند كما كانت.
-    const relevant = keyList.filter((k) => !LOWER_LIMB_KEYS.has(k) || (it.adapted && tagHits.length > 0) || relevantToLowerLimb(it));
+    //  سليم Q7 — وقيدُ الكتف في بند الكتف وحده، والسلبيُّ والبندوليّ فيه متوافق (`SHOULDER_PASSIVE`).
+    const passive = shoulderRelevant && it.parts.some((p) => SHOULDER_PASSIVE.test(norm(p.text ?? "")));
+    const relevant = keyList.filter((k) => SHOULDER_KEYS.has(k) ? shoulderRelevant && !passive
+      : !LOWER_LIMB_KEYS.has(k) || (it.adapted && tagHits.length > 0) || relevantToLowerLimb(it));
     if (!relevant.length) continue;
     const r = reviews.get(it.target);
     if (r && r.fingerprint === fingerprint) { reviewed.push(it.target); continue; }
     findings.push({ target: it.target, itemLabelAr: it.labelAr, kind: "unverified", constraints: relevant, hits: [], fingerprint,
-      reasonAr: `«${it.labelAr}»: لم يُتحقَّق من توافقه مع قيود المعاينة (${labels(relevant)})${r ? " — تغيّر بعد مراجعته فسقطت المراجعة" : ""}`,
+      reasonAr: `«${it.labelAr}»: لم يُتحقَّق من توافقه مع قيود المعاينة (${labels(relevant)})${timed(relevant)}${r ? " — تغيّر بعد مراجعته فسقطت المراجعة" : ""}`,
       fixAr: "راجِع نصَّه كاملاً: إن كان متوافقاً فعلِّمه «راجعتُه: متوافق»، وإلّا فأزله أو عدّله" });
   }
-  const wbKeys = keyList.filter((k) => k === "non_weight_bearing" || k === "touch_weight_bearing");
+  const atStart = uniqueConstraints(constraintsAt(constraints, itemEarliestDay(null, timing)));
+  const startKeys = atStart.map((c) => (c.limitDeg != null ? `${c.key}:${c.limitDeg}` : c.key)).sort();
+  const startLabel = new Map(atStart.map((c) => [c.key, c.labelAr]));
+  const wbKeys = atStart.map((c) => c.key).sort().filter((k) => k === "non_weight_bearing" || k === "touch_weight_bearing");
   if (wbKeys.length) {
     for (const d of s.devices) {
       if (!WEIGHT_BEARING_DEVICES.has(d.deviceCode)) continue;
       //  الروبوتُ مخالفةٌ دائماً — تحلّ محلَّ «لم يُتحقَّق» لبنده.
       for (let i = findings.length - 1; i >= 0; i--) if (findings[i].target === deviceTarget(d.deviceCode)) findings.splice(i, 1);
-      findings.push({ target: deviceTarget(d.deviceCode), itemLabelAr: d.nameAr, kind: "violation", constraints: wbKeys, hits: [], fingerprint: stableFingerprint({ keys, d: d.deviceCode }),
-        reasonAr: `«${d.nameAr}» يحمّل الساقَ وقيدُ المعاينة: ${labels(wbKeys)}`, fixAr: "أزل الجهازَ من الخطّة" });
+      findings.push({ target: deviceTarget(d.deviceCode), itemLabelAr: d.nameAr, kind: "violation", constraints: wbKeys, hits: [], fingerprint: stableFingerprint({ keys: startKeys, d: d.deviceCode }),
+        reasonAr: `«${d.nameAr}» يحمّل الساقَ وقيدُ المعاينة: ${wbKeys.map((k) => startLabel.get(k) ?? CONSTRAINT_LABELS[k]).join("؛ ")}`, fixAr: "أزل الجهازَ من الخطّة" });
     }
   }
   return { constraints: constraints.slice(), findings, reviewedTargets: reviewed };
@@ -652,15 +753,29 @@ const KEY_RULE_EN: Partial<Record<ConstraintKey, string>> = {
   no_kneeling: "No kneeling of any kind (kneeling, half-kneeling, tall kneeling, quadruped / hands-and-knees, getting down onto the knees).",
   no_deep_squat: "No deep squat, sitting on the heels, or squat toilet; a partial squat must state its depth.",
   no_floor_prayer: "No floor prayer: no prostration (sujood), no tashahhud sitting, no floor sitting, no getting down to or up from the floor. Prayer is on a chair.",
+  //  سليم Q7 (§4.iq).
+  no_loaded_knee_flexion: "No knee flexion under load: no squats of any depth, lunges, step-ups/downs, stair training, sit-to-stand, wall slides, leg press, kneeling or floor prayer. Non-weight-bearing knee flexion (sitting or lying) only within the surgeon's range.",
+  no_hip_internal_rotation: "No hip internal rotation on the operated side and no crossing the legs (posterior hip precaution). Mild external rotation is not forbidden but needs caution.",
+  no_hip_external_rotation: "No hip external rotation on the operated side: no clamshells, butterfly / figure-4, turning the knee or foot outward, or pivoting outward (anterior hip precaution).",
+  shoulder_passive_only: "Operated shoulder: ONLY passive range of motion (moved by the therapist) and pendulum (Codman) exercises. No active, active-assisted (wand, pulley, wall walk), isometric or resisted shoulder movement. Elbow, wrist and hand exercises are allowed.",
 };
 /**
  * **سطرٌ لكلّ قيد** يُرسَل إلى كاتب الخطّة — المفتاحُ والمصدرُ والحدُّ وقاعدةٌ بالإنكليزية (والحدُّ الرقميّ بدرجاته). `floorPrayerHabit`
  * («يصلّي على الأرض أو يستعمل المرحاضَ العربيّ» في المعاينة) مع «لا صلاةَ على الأرض» يجعل الصلاةَ على الكرسيّ إلزاميةً في الخطّة.
  */
 export function agentConstraintRuleLines(constraints: readonly ExamConstraint[], opts: { floorPrayerHabit?: boolean } = {}):
-  { key: ConstraintKey; source: ExamConstraint["source"]; limitDeg?: number; rule: string }[] {
-  return uniqueConstraints(constraints).map((c) => {
+  { key: ConstraintKey; source: ExamConstraint["source"]; limitDeg?: number; untilDate?: string | null; rule: string }[] {
+  //  سليم Q7 — القيدُ الافتراضيّ بعد العملية سطرٌ مستقلّ بنهايته (لا يُطوى مع قيد المعاينة بالمفتاح نفسِه: مدّتاهما مختلفتان).
+  const fromExam = uniqueConstraints(constraints.filter((c) => c.source !== "protocol_default"));
+  const defaults = uniqueByIdentity(constraints.filter((c) => c.source === "protocol_default"));
+  return [...fromExam, ...defaults].map((c) => {
     const parts: string[] = [];
+    if (c.source === "protocol_default") {
+      parts.push(`Post-operative default restriction set by the clinic (${c.rule ?? c.key}; ${c.windowEn ?? "no end date"}).`
+        + (c.untilDate
+          ? ` It ends on ${c.untilDate}: it applies to every phase that may start before that date (count at most one session per day from today) — a phase that certainly starts on or after it is free of it.`
+          : " It has no end date in this plan: it applies to every phase."));
+    }
     if (c.limitDeg != null && c.joint) {
       const over = reqsBlockedBy(c).map((r) => ({ kneeling: "kneeling", deep_squat: "deep squat", floor_prayer: "floor prayer (prostration / floor sitting)" } as Record<string, string>)[r]).filter(Boolean);
       parts.push(`No exercise, position or device may take the ${c.joint} beyond ${c.limitDeg}° of flexion; write the allowed range on every ${c.joint} flexion exercise.`
@@ -670,8 +785,13 @@ export function agentConstraintRuleLines(constraints: readonly ExamConstraint[],
     if (k) parts.push(k);
     if (c.key === "no_floor_prayer" && opts.floorPrayerHabit) parts.push("The patient usually prays on the floor / uses a squat toilet: chair prayer and a raised toilet seat are mandatory and must be taught.");
     parts.push(GENERIC_RULE);
-    return { key: c.key, source: c.source, ...(c.limitDeg != null ? { limitDeg: c.limitDeg } : {}), rule: parts.join(" ") };
+    return { key: c.key, source: c.source, ...(c.limitDeg != null ? { limitDeg: c.limitDeg } : {}), ...(c.source === "protocol_default" ? { untilDate: c.untilDate ?? null } : {}), rule: parts.join(" ") };
   });
+}
+/** قيدٌ واحد لكلّ هويّة (`constraintIdentity`). */
+export function uniqueByIdentity(constraints: readonly ExamConstraint[]): ExamConstraint[] {
+  const seen = new Set<string>();
+  return constraints.filter((c) => { const k = constraintIdentity(c); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
 /** المناطقُ التي تخصّ القيودَ الجديدة: الطرفُ السفليّ والجذعُ والجسمُ كلُّه (الحبو والسجود والقرفصاء تمرّ بها). */
@@ -686,6 +806,15 @@ function relevantToLowerLimb(it: CheckedItem): boolean {
   return it.parts.some((p) => p.field !== "deviceName" && LOWER_LIMB_MENTION.test(norm(p.text ?? "")));
 }
 
+/** سليم Q7 — بندُ الكتف: بطاقةُ الكتف أو المجهولة، أو نصٌّ يذكر الكتفَ أو الذراع. والأجهزةُ ليست حركةً فاعلة. */
+const SHOULDER_MENTION = /كتف|ذراع|\b(?:shoulders?|arms?|rotator cuff)\b/i;
+function relevantToShoulder(it: CheckedItem): boolean {
+  if (it.deviceCode) return false;
+  if (!it.freeText && (it.region === undefined || it.region === null || it.region === "shoulder")) return true;
+  if (!it.freeText && !["whole_body", "thoracic", "cervical"].includes(it.region as string)) return false;
+  return it.parts.some((p) => SHOULDER_MENTION.test(norm(p.text ?? "")));
+}
+
 /** رمزا البوّابة — في سجلّ البوّابات وفي ٤٠٩ الاعتماد. */
 export const CONSTRAINT_VIOLATION_CODE = "exam_constraint_violation";
 export const CONSTRAINT_UNVERIFIED_CODE = "exam_constraint_unverified";
@@ -695,7 +824,7 @@ export const CONSTRAINT_REASONS: Record<string, string> = {
 };
 
 /** هل تخصّ ملاحظةُ المراجِع أو المدقّق قيداً طبّياً؟ — فلا يرفعها إقرار، وتُحلّ بزوال المخالفة عن الخطّة نفسِها. */
-const ISSUE_CONSTRAINT_TERMS = /(انحن|انثن|ثني الجذع|التواء|رفع (?:ال)?(?:احمال|اثقال)|تحمل|تحميل|قيد|قيود|الجراح|ممنوع|جثو|ركوع علي|سجود|قرفص|ثني الركبه|ثني الورك|bend|flexion|twist|lift|weight[- ]bearing|restriction|surgeon|precaution|contraindicat|kneel|squat|prostrat)/i;
+const ISSUE_CONSTRAINT_TERMS = /(انحن|انثن|ثني الجذع|التواء|رفع (?:ال)?(?:احمال|اثقال)|تحمل|تحميل|قيد|قيود|الجراح|ممنوع|جثو|ركوع علي|سجود|قرفص|ثني الركبه|ثني الورك|تدوير الورك|دوران الورك|سلبي فقط|bend|flexion|twist|lift|weight[- ]bearing|restriction|surgeon|precaution|contraindicat|kneel|squat|prostrat|hip rotation|internal rotation|external rotation|passive only)/i;
 export function isConstraintIssue(i: { severity?: string; area?: string; problemAr?: string; problemEn?: string }): boolean {
   if (i.severity !== "major" && i.severity !== "critical") return false;
   if (i.area === "contraindication" || i.area === "approver_constraint") return true;

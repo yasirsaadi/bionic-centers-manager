@@ -42,6 +42,7 @@ const VIA_HOW: Record<string, string> = { approval: "الاعتماد", direct_e
 interface SheetData {
   sheet: PlanSheet; part: PlanPart | null; version: number; versionId: number; snapshotHash: string; how: string; reason: string | null;
   versionAt: string | null; versionBy: string | null; snapshot: PlanSnapshot; sessionsSoFar?: number;
+  /** سليم Q7 (§4.iq) — قيودُ ما بعد العملية بنهايتها وتنبيهاتُها. */ postOp?: { constraints: string[]; cautions: string[] };
   plan: { id: number; titleAr: string; status: string; branchName: string | null; patient: { id: number; name: string | null; code: string | null } };
   parts: { part: PlanPart; assignee: { id: number; name: string | null } | null; assignedByName: string | null; assignedAt: string | null; assignedVersion: number | null }[];
   substitutions: { id: number; substituteName: string | null; assigneeName: string | null; part: PlanPart | null; dateFrom: string; dateTo: string }[];
@@ -128,6 +129,14 @@ export default function PhysioPlanSheetPrint() {
         {s.forbidden.length > 0 && <div className="ps-forbid">{forbiddenLine(s.forbidden)}</div>}
       </div>
     );
+    //  سليم Q7 (§4.iq) — قيودُ ما بعد العملية بنهايتها، بعد «توقّف فوراً» في كلّ ورقة.
+    const postOpBox = data.postOp && (data.postOp.constraints.length > 0 || data.postOp.cautions.length > 0) ? (
+      <div className="ps-stop" data-testid="ps-postop">
+        <div className="ps-stop-t">قيودُ ما بعد العملية:</div>
+        {data.postOp.constraints.map((l, i) => <div key={`c${i}`}>• {l}</div>)}
+        {data.postOp.cautions.map((l, i) => <div key={`w${i}`}>• تنبيه: {l}</div>)}
+      </div>
+    ) : null;
     const ticks = (n: number | null, label: string) => n && n > 0 ? (
       <div className="ps-block" data-testid="ps-ticks">
         <div className="ps-h">{label}</div>
@@ -206,6 +215,7 @@ export default function PhysioPlanSheetPrint() {
     };
     if (sheet === "devices") {
       if (stopBox) out.push({ key: "stop", node: stopBox });
+      if (postOpBox) out.push({ key: "postop", node: postOpBox });
       out.push({ key: "dose", node: dose });
       out.push({ key: "devices", node: deviceTable(false) });
       if (s.texts.precautionsAr) out.push({ key: "prec", node: <div className="ps-block"><div className="ps-h">الاحتياطات</div><div className="ps-pre">{s.texts.precautionsAr}</div></div> });
@@ -213,12 +223,14 @@ export default function PhysioPlanSheetPrint() {
       if (t) out.push({ key: "ticks", node: t });
     } else if (sheet === "exercises") {
       if (stopBox) out.push({ key: "stop", node: stopBox });
+      if (postOpBox) out.push({ key: "postop", node: postOpBox });
       out.push({ key: "dose", node: dose });
       //  المرحلةُ المختارة وحدها (الحاليّةُ افتراضاً)، وصورةُ كلّ تمرينٍ في صفّه — لا صفحاتِ صورٍ منفصلة ولا البرنامجَ المنزليّ (له ورقتُه).
       for (const p of shownPhases) pushPhaseRows(p, true);
       const t = ticks(s.totalSessions, "الجلسات — علّم مربّع كلّ جلسة نُفّذت فيها التمارين");
       if (t) out.push({ key: "ticks", node: t });
     } else {
+      if (postOpBox) out.push({ key: "postop", node: postOpBox });
       if (data.exam) out.push({ key: "exam", node: (
         <div className="ps-block" data-testid="ps-exam">
           <div className="ps-h">المعاينة التي بُنيت عليها النسخة</div>

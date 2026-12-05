@@ -16,7 +16,7 @@ import { adjunctMetadataIssues, DEVICE_RANGE_TEXT_CODES, planSchedule } from "./
 import { exerciseDoseIssues } from "./physio_exercise_dose";
 import { EXERCISE_DEVICE_CODE } from "./physio_plans";
 import { canonicalJson, clone, editFromSnapshot, type PlanEdit, type PlanSnapshot, type SnapForbidden } from "./physio_plan_versions";
-import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, type ConstraintCardTexts, type ExamConstraint } from "./physio_constraint_gate";
+import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, type ConstraintCardTexts, type ConstraintTiming, type ExamConstraint } from "./physio_constraint_gate";
 
 export type EditGatePolicy = "approval" | "direct_edit" | "opus_amend" | "accept";
 
@@ -44,6 +44,8 @@ export interface EditGateContext {
   constraints?: readonly ExamConstraint[];
   /** نصوصُ البطاقات كاملةً من المكتبة لفحص القيود. */
   constraintCards?: ReadonlyMap<number, ConstraintCardTexts>;
+  /** سليم Q7 (§4.iq) — **متى قد تقع المرحلة** للقيد الافتراضيّ ذي النهاية: يومُ الخطّة وما نُفّذ (`itemEarliestDay`). */
+  constraintTiming?: ConstraintTiming;
 }
 
 export interface EditGateResult {
@@ -431,10 +433,10 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   //  ══ **قيودُ المعاينة الصريحة** (واقعةُ ٣٢٩٠) — آخرَ البوّابات، على الخطّة بعد تصحيحاتها: المخالفةُ مانعةٌ في كلّ سياسة ولا يرفعها إقرار،
   //  و«لم يُتحقَّق» مانعةٌ حتى يراجعها المعتمِد — إلّا في جولات Bionic AI (`opus_amend`): ليست ممّا يصلحه النموذج، فتبقى للمعتمِد عند القبول.
   if (ctx.constraints?.length) {
-    const v = constraintVerdict(fixed, ctx.constraints, ctx.constraintCards ?? new Map());
+    const v = constraintVerdict(fixed, ctx.constraints, ctx.constraintCards ?? new Map(), ctx.constraintTiming);
     //  بندٌ «لم يُتحقَّق» لم يتغيّر عن النسخة النافذة (البصمةُ نفسُها) لا يمنع تعديلاً لا يمسّه — تنبيهٌ يبقى؛ والمخالفةُ تمنع دائماً.
     const baseFp = base && (policy === "direct_edit" || policy === "accept")
-      ? new Map(constraintVerdict(base, ctx.constraints, ctx.constraintCards ?? new Map()).findings.map((f) => [f.target, f.fingerprint])) : null;
+      ? new Map(constraintVerdict(base, ctx.constraints, ctx.constraintCards ?? new Map(), ctx.constraintTiming).findings.map((f) => [f.target, f.fingerprint])) : null;
     for (const f of v.findings) {
       if (f.kind === "unverified" && policy === "opus_amend") continue;
       if (f.kind === "unverified" && baseFp?.get(f.target) === f.fingerprint) { warn(CONSTRAINT_UNVERIFIED_CODE, f.target, `${f.reasonAr} — لم يتغيّر في هذا التعديل`); continue; }

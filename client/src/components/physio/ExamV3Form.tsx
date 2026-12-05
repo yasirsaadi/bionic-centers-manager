@@ -33,7 +33,7 @@ const SAFETY_CARDS: { id: string; title: string; keys: string[] }[] = [
   { id: "body", title: "الجلد والعظم والأمراض", keys: ["skin", "skinLocation", "skinSite", "cancer", "cancerInField", "boneHealth", "epilepsy", "vteHistory", "vteDate", "vteClearance", "vteClearanceDate"] },
 ];
 /** **ما يحتاجه Bionic AI قبل الخطّة** (مدخلاتُ الحذر — `examCautionInputsMissing`) — أوّلُ «التفاصيل الاختيارية»؛ وما تركه الفاحصُ يسأل عنه. */
-const CAUTION_KEYS = ["diabetes", "neuropathy", "glucoseMgdl", "fasting", "surgeonInstructions", "correctedAgeMonths", "botox", "botoxDate", "fallsLastYear",
+const CAUTION_KEYS = ["diabetes", "neuropathy", "glucoseMgdl", "fasting", "surgeonInstructions", "surgeonDefaultOrder", "surgeonOrderUntil", "surgeonOrderText", "correctedAgeMonths", "botox", "botoxDate", "fallsLastYear",
   "immunosuppressed", "betaBlocker", "atrialFibrillation", "weightKg"];
 
 /** مدخلاتُ البوّابات لنطاق المعاينة الآن (المجموعةُ أو حالتُها) — تُعرض تحت الاختيار مباشرةً. */

@@ -19,9 +19,11 @@ export const examConstraintTexts = (exam: Pick<ExamRow, "diagnosis" | "chiefComp
   qa: readonly QaRound[] = []): (string | null)[] =>
   [exam.diagnosis, exam.chiefComplaint, exam.clinicalFindings, exam.plan ?? null, exam.notes, ...qa.flatMap((r) => (r.answers ?? []).map((x) => x.answer ?? null))];
 
-export function examConstraintsOfRow(exam: (ExamRow & { plan?: string | null }) | null, qa: readonly QaRound[] = []): ExamConstraint[] {
+/** سليم Q7 (§4.iq) — ومعها القيودُ الافتراضية بعد العملية (`protocolDefaultConstraintsForCode`) يومَ `asOf` (اليوم افتراضاً) ورمزِ البروتوكول إن عُرف. */
+export function examConstraintsOfRow(exam: (ExamRow & { plan?: string | null }) | null, qa: readonly QaRound[] = [],
+  opts: { protocolCode?: string | null; asOf?: string } = {}): ExamConstraint[] {
   if (!exam || exam.cancelled) return [];
-  return examConstraints(readStoredAssessment(exam.assessment), examConstraintTexts(exam, qa));
+  return examConstraints(readStoredAssessment(exam.assessment), examConstraintTexts(exam, qa), opts);
 }
 
 export async function constraintCards(ex: any, ids: readonly number[]): Promise<Map<number, ConstraintCardTexts>> {

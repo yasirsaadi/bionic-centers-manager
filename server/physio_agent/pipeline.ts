@@ -243,12 +243,14 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
       subject: job.draftId ? ctxA.exam : null });
     //  «أعِده إلى Opus»: الممنوعُ اتّحادُ كلّ ما منعه المعتمِدون (D10).
     //  مفاتيحُ قيود المعاينة لما يُعدّ جهازاً مسموحاً في «الأجهزةُ إلزامية» — جهازٌ يخالفها ليس بديلاً يُطلب.
-    const constraintKeys = examConstraintsOfRow(ctxA.exam, job.qa).map((c) => c.key);
+    //  سليم Q7 — ومعها القيودُ الافتراضية بعد العملية برمز البروتوكول المكتوب.
+    const pdCode = g.protocol?.code ?? null;
+    const constraintKeys = examConstraintsOfRow(ctxA.exam, job.qa, { protocolCode: pdCode }).map((c) => c.key);
     const res = applyPlanGates(plan, { ...(rev ? { ...g, forbidden: rev.forbidden.map((f) => ({ deviceCode: f.deviceCode, reasonAr: f.reasonAr, source: f.source })) } : g), constraintKeys });
     //  واقعةُ ٣٢٩٠ — **بندٌ يخالف قيداً صريحاً في المعاينة** (الانحناءُ والالتواءُ والرفعُ والتحمّل): في الجولات يُعاد إلى الكاتب ليستبدله، وفي الأخيرة
     //  يبقى الاقتراحُ للمراجعة والتصحيح ويُكتب في سجلّه — والاعتمادُ يُحجب حتى يُصحَّح (`applyEditGates`)، لا بإقرار.
     {
-      const constraints = examConstraintsOfRow(ctxA.exam, job.qa);
+      const constraints = examConstraintsOfRow(ctxA.exam, job.qa, { protocolCode: pdCode });
       if (constraints.length) {
         const snap = await snapshotFromGatedTx(db, res.plan, { patientId: job.patientId, branchId: job.branchId, exam: ctxA.exam, forbidden: [] });
         const ids = snap.phases.flatMap((p) => p.exercises.map((x) => x.exerciseId));

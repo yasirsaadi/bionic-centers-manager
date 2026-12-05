@@ -70,7 +70,7 @@ export function OpusConstraintPanel({ planId, check, agentJobId, proposalHash, o
     <section className="rounded-md border-2 border-red-400 bg-red-50/60 p-2.5 space-y-2.5 min-w-0" data-testid="opus-constraints">
       <h3 className="m-0 text-sm font-bold text-red-950 flex items-center gap-1.5"><ShieldAlert className="w-4 h-4" /> قيود المعاينة — تمنع الاعتمادَ حتى تُحلّ، ولا يرفعها إقرار</h3>
       <ul className="m-0 ps-4 text-sm text-red-950 space-y-0.5" data-testid="opus-constraints-list">
-        {check.constraints.map((c) => <li key={c.key}><b>{c.labelAr}</b> <span className="text-xs text-red-900/80">— {c.evidenceAr}</span></li>)}
+        {check.constraints.map((c, ci) => <li key={`${c.key}-${ci}`}><b>{c.labelAr}</b> <span className="text-xs text-red-900/80">— {c.evidenceAr}</span></li>)}
       </ul>
       {check.constraintIssueIds.length > 0 && !check.corrected && (
         <div className="text-xs text-red-900" data-testid="opus-constraints-issue">

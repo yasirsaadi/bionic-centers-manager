@@ -309,7 +309,7 @@ export function OpusAmendReview({ planId, patientId, p, onEdit }: { planId: numb
         <section className="rounded-md border-2 border-red-400 bg-red-50/60 p-2.5 space-y-2 min-w-0" data-testid="opus-amend-constraints">
           <h4 className="m-0 text-sm font-bold text-red-950">قيود المعاينة — لا يرفعها إقرار</h4>
           <ul className="m-0 ps-4 text-sm text-red-950 space-y-0.5">
-            {cc.constraints.map((c) => <li key={c.key}><b>{c.labelAr}</b> <span className="text-xs text-red-900/80">— {c.evidenceAr}</span></li>)}
+            {cc.constraints.map((c, ci) => <li key={`${c.key}-${ci}`}><b>{c.labelAr}</b> <span className="text-xs text-red-900/80">— {c.evidenceAr}</span></li>)}
           </ul>
           {cc.violations.length > 0 && (
             <div className="space-y-1" data-testid="opus-amend-constraint-violations">

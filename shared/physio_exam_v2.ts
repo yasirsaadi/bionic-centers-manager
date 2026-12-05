@@ -16,6 +16,7 @@
 //
 // هذا الملفُّ **المصدرُ الواحد**: الخادمُ يفحص به قبل أيّ كتابة، والشاشةُ تعرض به وتفحص قبل الإرسال، و«اقترح خطّة» يقرأ نصَّه الإنجليزي.
 import { MOVEMENT_RESTRICTION_OPTIONS } from "./physio_constraint_gate";
+import { SURGEON_ORDER_OPTIONS } from "./physio_postop_defaults";
 import { toEnglishDigits } from "./digits";
 import { otherGroupTextConflicts, TEXT_SAFETY_KEYS } from "./physio_exam_text_safety";
 import {
@@ -684,6 +685,12 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   tx("surgeryTypeOther", "العمليةُ بالتحديد", "Surgery (specify)", { ...REQ, when: (c) => c.core.surgery === "yes" && c.core.surgeryType === "other" }),
   dt("surgeryDate", "تاريخُ العملية", "Surgery date", { ...REQ, when: (c) => c.core.surgery === "yes" }),
   yn("surgeonInstructions", "تعليماتُ الجرّاح مكتوبة", "Written surgeon instructions", { ...REQ, when: (c) => c.core.surgery === "yes" }),
+  //  جوابُ سليم Q7 (§4.iq) — **تعليماتُ الجرّاح بشأن القيد الافتراضيّ بعد العملية** (`shared/physio_postop_defaults.ts`): «تسمح» ترفعه، و«تمنع» تُبقيه
+  //  حتى التاريخ إن كان بعد مدّته (وبلا تاريخٍ بلا نهاية)، و«لا تذكره» أو فارغةٌ ⟵ المدّةُ الافتراضية. اختياريّةٌ وخارجَ ورقة السلامة، والتاريخُ قد يكون في المستقبل.
+  ch("surgeonDefaultOrder", "تعليماتُ الجرّاح بشأن القيد الافتراضيّ بعد العملية", "Surgeon's orders on the default post-op restriction",
+    SURGEON_ORDER_OPTIONS.map((x) => o(x.value, x.en, x.ar)), { when: (c) => c.core.surgery === "yes" }),
+  dt("surgeonOrderUntil", "تمنعه حتى (إن ذُكر تاريخ)", "Forbidden until (if a date is given)", { noFuture: false, when: (c) => c.core.surgery === "yes" && c.core.surgeonDefaultOrder === "forbids" }),
+  tx("surgeonOrderText", "نصُّ تعليمات الجرّاح", "Surgeon's orders (text)", { when: (c) => c.core.surgery === "yes" }),
   //  واقعةُ ٣٢٩٠ — **قيودُ الحركة والتحميل** بضغطة (والنصُّ الحرّ يضيف قيداً ولا يرفعه — `shared/physio_constraint_gate.ts`): بندٌ في الخطّة يخالفها لا يُعتمد.
   //  اختياريّةٌ في كلّ استمارة — فلا يتغيّر ما يلزم الفاحصَ ولا بصمةُ ورقة السلامة.
   { key: "movementRestrictions", ar: "قيودُ الحركة والتحميل (من الجرّاح أو الطبيب)", en: "Movement / loading restrictions", kind: "multi",

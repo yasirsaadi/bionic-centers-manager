@@ -264,7 +264,21 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
       const examId = (v.snapshot as any)?.basis?.examId ?? null;
       const ex = sheet === "file" && examId ? ((await db.execute(sql`SELECT id, doctor_name, chief_complaint, diagnosis, signed_at FROM medical_exams
           WHERE id = ${examId} AND patient_id = ${l.row.patientId}`)) as any).rows?.[0] : null;
+      //  سليم Q7 (§4.iq) — **قيودُ ما بعد العملية بنهايتها** على كلّ ورقة (الأجهزةُ والتمارينُ ونسخةُ الملفّ): من معاينة النسخة ورمز بروتوكولها، يومَ الطباعة.
+      const postOp = await (async () => {
+        if (!examId) return { constraints: [] as string[], cautions: [] as string[] };
+        const er = ((await db.execute(sql`SELECT assessment, cancelled FROM medical_exams WHERE id = ${examId} AND patient_id = ${l.row.patientId}`)) as any).rows?.[0];
+        if (!er || er.cancelled) return { constraints: [] as string[], cautions: [] as string[] };
+        const pid = (v.snapshot as any)?.protocolId ?? null;
+        const code = pid ? ((await db.execute(sql`SELECT code FROM physio_protocols WHERE id = ${pid}`)) as any).rows?.[0]?.code ?? null : null;
+        const { protocolDefaultConstraintsForCode } = await import("@shared/physio_postop_defaults");
+        const { readStoredAssessment } = await import("@shared/physio_initial_assessment");
+        const { baghdadTodayYmd } = await import("@shared/visit_date");
+        const pd = protocolDefaultConstraintsForCode(code, readStoredAssessment(er.assessment), { asOf: baghdadTodayYmd() });
+        return { constraints: Array.from(new Set(pd.constraints.map((c) => c.labelAr))), cautions: pd.cautions.map((c) => c.ar) };
+      })();
       res.json({
+        postOp,
         exam: ex ? { id: Number(ex.id), doctorName: ex.doctor_name ?? null, chiefComplaint: ex.chief_complaint ?? null, diagnosis: ex.diagnosis ?? null,
           signedAt: ex.signed_at ? new Date(ex.signed_at).toISOString() : null } : null,
         sheet, part, version: v.version, versionId: v.id, snapshotHash: v.snapshotHash, how: v.how, reason: v.reason, versionAt: v.createdAt, versionBy: v.createdByName,
