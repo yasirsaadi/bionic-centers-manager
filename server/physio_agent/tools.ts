@@ -99,7 +99,9 @@ export async function runReadTool(name: string, input: unknown, ex: any = db): P
       summaryEn: p.summary_en, goalsEn: p.goals_en, assessmentEn: p.assessment_en, exercisesEn: p.exercises_en,
       contraindicationsEn: p.contraindications_en, precautionsEn: p.precautions_en,
       devices: devs.map((l) => ({ deviceCode: l.code, nameEn: l.name_en, evidence: l.evidence, centreUse: l.centre_use, minutes: l.minutes,
-        everyDays: l.every_days, times: l.times, settings: l.params ?? {}, parametersEn: l.parameters_en, noteEn: l.note_en })),
+        everyDays: l.every_days, times: l.times, settings: l.params ?? {}, parametersEn: l.parameters_en, noteEn: l.note_en,
+        //  §4.is — استعمالٌ من استعمالات الجهاز: سطرٌ مستقلّ، يُرسَل `variant_key` معه في الخطّة.
+        ...(l.variant_key ? { variantKey: l.variant_key, use: l.variant_en ?? l.variant_ar, note: "One use of this device — send its variant_key with the device in submit_plan." } : {}) })),
       phases: phases.map((ph) => ({ phase: ph.position, nameEn: ph.name_en, sessionFrom: ph.session_from, sessionTo: ph.session_to,
         goalsEn: ph.goals_en, progressCriteriaEn: ph.progress_criteria_en, educationEn: ph.education_en,
         exercises: links.filter((l) => Number(l.phase_id) === Number(ph.id)).map((l) => ({ exerciseId: l.exercise_id, code: l.ex_code, nameEn: l.name_en,

@@ -15,6 +15,7 @@ import { toEnglishDigits } from "./digits";
 import { centreUseOf, CENTRE_USE_LABELS, CENTRE_USE_LABELS_EN, type ProtocolLang } from "./physio_protocols";
 import { deviceParamsLine, PHASE_TEXT_FIELDS } from "./physio_exercises";
 import { scheduleLabel } from "./physio_device_settings";
+import { deviceLineKey, deviceLineName, variantOf } from "./physio_device_variant";
 import type { MeasureDef } from "./physio_assessments";
 
 // ── بندُ الخطّة كما يُنسخ من البروتوكول — قاعدةٌ واحدة للنسخ وللمقارنة ─────────────────────────────────────────────
@@ -22,6 +23,8 @@ export interface PlanLineFromProtocol {
   deviceId: number; minutes: number | null;
   parameters: string | null; parametersEn: string | null; note: string | null; noteEn: string | null;
   centreUse: "core" | "adjunct"; everyDays: number | null; times: number | null;
+  /** ترحيل ٢٣٣ (§4.is) — استعمالُ الجهاز منسوخاً من البروتوكول؛ `''` السطرُ الوحيد. */
+  variantKey: string; variantAr: string | null; variantEn: string | null;
 }
 
 /** بندُ خطّةٍ من جهاز بروتوكول: استعمالُه، ودقائقُه، ونصوصُه باللغتين وأوّلُها سطرُ إعداداته (§4.cx). */
@@ -29,6 +32,7 @@ export function planLineFromProtocol(l: {
   deviceId: number | string; minutes?: number | null; params?: Record<string, string> | null;
   parameters?: string | null; parametersEn?: string | null; note?: string | null; noteEn?: string | null;
   centreUse?: unknown; evidence?: unknown; everyDays?: number | null; times?: number | null;
+  variantKey?: string | null; variantAr?: string | null; variantEn?: string | null;
 }, code: string): PlanLineFromProtocol {
   const withSettings = (settings: string, text: string | null | undefined) => [settings, text].filter((x) => x && x.trim()).join("\n") || null;
   return {
@@ -37,6 +41,7 @@ export function planLineFromProtocol(l: {
     parametersEn: withSettings(deviceParamsLine(code, l.params, "en"), l.parametersEn),
     note: l.note ?? null, noteEn: l.noteEn ?? null, centreUse: centreUseOf(l) === "adjunct" ? "adjunct" : "core",
     everyDays: l.everyDays ?? null, times: l.times ?? null,
+    variantKey: variantOf(l.variantKey), variantAr: l.variantAr ?? null, variantEn: l.variantEn ?? null,
   };
 }
 
@@ -83,6 +88,8 @@ export interface DiffDevice {
   deviceId: number; code?: string | null; nameAr?: string | null; nameEn?: string | null;
   minutes: number | null; parameters: string | null; parametersEn: string | null; note: string | null; noteEn: string | null;
   centreUse?: unknown; everyDays?: number | null; times?: number | null;
+  /** §4.is — استعمالُ الجهاز (`''` السطرُ الوحيد). */
+  variantKey?: string | null; variantAr?: string | null; variantEn?: string | null;
 }
 export interface DiffProtocolDevice extends Omit<DiffDevice, "parameters" | "parametersEn" | "note" | "noteEn"> {
   parameters?: string | null; parametersEn?: string | null; note?: string | null; noteEn?: string | null;
@@ -166,13 +173,17 @@ export function planProtocolDiff(plan: DiffPlanSide, protocol: DiffProtocolSide,
   if (doseFields.length) items.push({ area: "dose", kind: "changed", key: "dose", nameAr: "الجرعة", nameEn: "Dose", fields: doseFields });
 
   //  ٢. الأجهزة.
-  const planById = new Map(plan.devices.map((d) => [Number(d.deviceId), d]));
-  const protoIds = new Set(protocol.devices.map((d) => Number(d.deviceId)));
+  //  §4.is — بالسطر (الجهازُ واستعمالُه): استعمالان للجهاز نفسِه سطران، والسطرُ الوحيد مفتاحُه رقمُ جهازه كما كان.
+  const lk = (d: { deviceId: unknown; variantKey?: string | null }) => deviceLineKey(Number(d.deviceId), d.variantKey);
+  const vName = (d: { nameAr?: string | null; nameEn?: string | null; code?: unknown; deviceId: unknown; variantAr?: string | null; variantEn?: string | null }) => ({
+    nameAr: deviceLineName(d.nameAr ?? String(d.code ?? d.deviceId), d.variantAr), nameEn: deviceLineName(d.nameEn ?? String(d.code ?? d.deviceId), d.variantEn ?? d.variantAr) });
+  const planById = new Map(plan.devices.map((d) => [lk(d), d]));
+  const protoIds = new Set(protocol.devices.map(lk));
   for (const p of protocol.devices) {
     const id = Number(p.deviceId);
     const use = centreUseOf(p);
-    const mine = planById.get(id);
-    const base = { area: "device" as const, key: `device:${id}`, nameAr: p.nameAr ?? String(p.code ?? id), nameEn: p.nameEn ?? String(p.code ?? id) };
+    const mine = planById.get(lk(p));
+    const base = { area: "device" as const, key: `device:${lk(p)}`, ...vName(p) };
     if (!mine) {
       //  المساعدُ اختيارٌ للأخصائيّ، و«لا يُستخدم» غيابُه هو البروتوكول — الأساسيُّ وحده غيابُه فرق.
       if (use !== "core") continue;
@@ -199,9 +210,12 @@ export function planProtocolDiff(plan: DiffPlanSide, protocol: DiffProtocolSide,
     if (fields.length) items.push({ ...base, kind: "changed", fields });
   }
   for (const d of plan.devices) {
-    if (protoIds.has(Number(d.deviceId))) continue;
-    items.push({ area: "device", kind: "added", key: `device:${d.deviceId}`, nameAr: d.nameAr ?? String(d.code ?? d.deviceId),
-      nameEn: d.nameEn ?? String(d.code ?? d.deviceId), noteAr: "ليس في البروتوكول", noteEn: "Not in the protocol" });
+    if (protoIds.has(lk(d))) continue;
+    //  §4.is — سطرٌ نُسخ قبل أن يُفصل جهازُه في البروتوكول إلى استعمالات.
+    const split = protocol.devices.some((p) => Number(p.deviceId) === Number(d.deviceId));
+    items.push({ area: "device", kind: "added", key: `device:${lk(d)}`, ...vName(d),
+      noteAr: split ? "فُصل في البروتوكول إلى استعمالات — هذا السطرُ قبلها" : "ليس في البروتوكول",
+      noteEn: split ? "Split into uses in the protocol — this line predates the split" : "Not in the protocol" });
   }
 
   //  ٣. المقاييس — حين عُدّلت لهذا المريض وحدها.

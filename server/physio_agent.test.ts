@@ -28,7 +28,7 @@ import {
   ASK_QUESTIONS_SCHEMA, OPUS_AWAITING_LABEL, opusPlanStub, parseDecline, parseNewFinding, parseQuestions, parseReview, parseSubmittedPlan, planAccessFor,
   protocolSessionCeiling, STRICT_TOOLS, SUBMIT_PLAN_SCHEMA, SUBMIT_REVIEW_SCHEMA, normalizeSourceUrl, validateAnswers,
 } from "@shared/physio_agent";
-import { EXAM_UNKNOWN_VALUE, examAskableFields, forbiddenDevices, isNotRecordedReason, onsetTextConflict, UNKNOWN_ONSET_REASON } from "@shared/physio_exam_v2";
+import { EXAM_UNKNOWN_VALUE, examAskableFields, examMustAskBeforePlan, forbiddenDevices, isNotRecordedReason, onsetTextConflict, UNKNOWN_ONSET_REASON } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { findAuthoredLeaks, findQueryLeaks, patientIdentifierSet, redactAuthoredText } from "@shared/physio_agent_privacy";
 import { BTL_MODELS, NO_MODEL_DEVICE_CODES } from "@shared/btl_devices";
@@ -37,6 +37,7 @@ import { isPromptTooLong, isTransient, retryDelayMs, setRetryDelaysForTests } fr
 import { TOOLS } from "./physio_agent/tools";
 import { claimOne, recoverStale, releaseAllForTests, runAgentOnce, runClaimed, setAgentTimingForTests, workerStartedForTest } from "./physio_agent/worker";
 import { reviewNeedsRewrite, setPipelineHookForTests } from "./physio_agent/pipeline";
+import { deterministicExamQuestions } from "./physio_agent/questions";
 import { examConstraintsUnion } from "./physio_agent/versions";
 import { reconcilerScan } from "./physio_agent/reconcile";
 import { libraryIndex } from "./physio_agent/context";
@@ -257,15 +258,19 @@ async function main() {
     const r = gate(oolPlan({ dose: { total_sessions: null, sessions_per_week: 3, session_minutes: 45, why_en: null },
       phases: [{ ...phase([exRow(1)]), session_from: null, session_to: null }] }), { protocol: null });
     return r.blocking.map((b) => b.code).includes("dose_missing"); })(), true);
-  same("G.9c **جهازٌ بلا برنامجٍ ولا قيمٍ ولا إعداداتٍ في البروتوكول ⟵ تنبيه**، وبقيمةٍ أو بإعدادات البروتوكول لا", (() => {
+  //  §4.ir — **تغييرٌ مقصود بقرار سليم ٢** (لا تخفيفُ اختبار): الجهازُ بلا إعداداتٍ يعمل ببرنامجه الداخليّ — سطرُ علمٍ `internal_program` لا تنبيه،
+  //  ولا `no_settings` بعد اليوم، ولا منع ولا حذف.
+  same("G.9c **جهازٌ بلا برنامجٍ ولا قيمٍ ولا إعداداتٍ في البروتوكول ⟵ «البرنامج الداخليّ» سطرُ علم** (لا تنبيه)، وبقيمةٍ أو بإعدادات البروتوكول لا", (() => {
     const bare = gate(oolPlan({ devices: [{ ...dev("megnatik"), evidence: "optional" }] }), { protocol: null });
     const valued = gate(oolPlan({ devices: [{ ...dev("megnatik"), evidence: "optional", fallback: [{ key: "frequency_hz", value: 20, unit: "Hz", source: GUIDE }] }] }), { protocol: null });
     const written = gate(lib({ devices: [dev("electro"), dev("shockwaves", { btl_model_id: "rswt-elite" })] }));
     const bareLine = { deviceCode: "electro", centreUse: "core" as const, evidence: "recommended", minutes: 20, everyDays: null, times: null, params: {}, parameters: null, parametersEn: null, note: null, noteEn: null };
     const unwritten = gate(lib({ devices: [dev("electro")] }), { protocol: proto({ devices: [bareLine] }) });
-    return [codes(bare).includes("no_settings"), bare.blocking.length, codes(valued).includes("no_settings"),
-      written.log.filter((e) => e.code === "no_settings").length, unwritten.log.filter((e) => e.code === "no_settings").map((e) => e.target)]; })(),
-    [true, 0, false, 0, ["device:electro"]]);
+    const all = [bare, valued, written, unwritten].flatMap((r) => r.log);
+    return [bare.log.find((e) => e.code === "internal_program")?.kind, bare.blocking.length, dcodes(bare), codes(valued).includes("internal_program"),
+      written.log.filter((e) => e.code === "internal_program").length, unwritten.log.filter((e) => e.code === "internal_program").map((e) => e.target),
+      all.some((e) => e.code === "no_settings"), all.some((e) => e.kind === "warning" && /يضبط/.test(e.reasonAr))]; })(),
+    ["info", 0, ["megnatik"], false, 0, ["device:electro"], false, false]);
   same("G.ar **نصوصُ البوّابة بالعربية**: النطاقُ بوحدته العربية وأرقامٍ هنديّة، والقيدُ المتبادل بالعربية، وسطرُ المعالج بأسماء القيم العربية", (() => {
     const r = gate(lib({ devices: [dev("electro", { fallback: [{ key: "intensity_ma", value: 500, unit: "mA", source: GUIDE }, { key: "pulse_us", value: 200, unit: "us", source: GUIDE }] }),
       dev("shockwaves", { btl_model_id: "rswt-elite", fallback: [{ key: "pressure_bar", value: 5.5, unit: "bar", source: GUIDE }, { key: "frequency_hz", value: 15, unit: "Hz", source: GUIDE }] })],
@@ -321,6 +326,24 @@ async function main() {
 
 
   // ══ س. §4.hd — بوّاباتُ معاينة التشخيص الحرّ والأسئلةُ عن خاناتها (صرفة) ══
+  // ── §4.is (ترحيل ٢٣٣) — استعمالان للجهاز نفسِه: سطران في البروتوكول والخطّة (كتلةٌ مستقلّة) ──
+  {
+    const vline = (key: string, ar: string, minutes: number) => ({ deviceCode: "electro", variantKey: key, variantAr: ar, variantEn: key, centreUse: "adjunct" as const,
+      evidence: "optional", minutes, everyDays: null, times: null, params: {}, parameters: `P-${key}`, parametersEn: `E-${key}`, note: null, noteEn: null });
+    const pv = proto({ devices: [...proto().devices.filter((d) => d.deviceCode !== "electro"), vline("fes", "القدم", 20), vline("tens", "التشنّج", 15)] });
+    const r = gate(lib({ devices: [dev("laser"), dev("electro", { variant_key: "fes", use: "adjunct" }), dev("electro", { variant_key: "tens", use: "adjunct", minutes: 10 })] }), { protocol: pv });
+    same("VK.1 **استعمالان للتحفيز يمرّان بوّابةَ التكرار** وكلٌّ يطابق سطرَه في البروتوكول (نصُّه واستعمالُه)",
+      [codes(r).includes("duplicate_device"), r.plan.devices.filter((d) => d.deviceCode === "electro").map((d) => [d.variantKey, String(d.parameters).split("\n")[0], d.minutes])],
+      [false, [["fes", "P-fes", 15], ["tens", "P-tens", 10]]]);
+    const r3 = gate(lib({ devices: [dev("laser"), dev("electro", { use: "adjunct" })] }), { protocol: pv });
+    same("VK.3 **وجهازٌ فُصل في البروتوكول بلا استعمالٍ مسمّى يُحذف بسببه**",
+      [r3.plan.devices.some((d) => d.deviceCode === "electro"), r3.log.some((e) => e.code === "not_in_protocol" && /variant_key/.test(e.reasonAr))], [false, true]);
+    const p4 = parseSubmittedPlan(lib({ devices: [dev("electro", { variant_key: "fes" }), dev("electro", { variant_key: "fes" })] }));
+    same("VK.4 **والقراءةُ تردّ السطرَ نفسَه مرّتين** ولا تردّ استعمالين",
+      [p4.ok ? [] : p4.errors.filter((e) => /listed twice/.test(e)).length, parseSubmittedPlan(lib({ devices: [dev("electro", { variant_key: "fes" }), dev("electro", { variant_key: "tens" })] })).ok],
+      [1, true]);
+  }
+
   console.log("\n── س. التشخيصُ الحرّ: البوّاباتُ والأسئلة ──");
   const v3Ready = minimalExamV3({ core: { group: "lumbar", side: "right", diabetes: "no", fasting: "no", betaBlocker: "no", atrialFibrillation: "no", weightKg: 70 },
     module: { condition: "nonspecific" } });
@@ -1242,7 +1265,8 @@ async function main() {
     same("ع.١٣ **الجوابُ يفتح ما منعته «بدايةٌ غير معروفة» وحدها** (الشدُّ والموجاتُ والإبر) بلا حارس الثابت",
       [forbiddenDevices(achU, { today: baghdadTodayYmd() }).filter((d) => d.reasonAr === UNKNOWN_ONSET_REASON).map((d) => d.deviceCode),
         typeof opened === "object" ? opened.keys : opened, forbiddenDevices(exO4, { today: baghdadTodayYmd() }).map((d) => d.deviceCode)],
-      [["traction", "shockwaves", "needle"], ["core.onsetKind", "core.onsetDate"], []]);
+      //  §4.iq (جوابُ سليم Q4): من إصدار الورقة ٥ الموجاتُ الصادمة بمرحلة الالتهاب («مزمن» في المعاينة) — لا بالبداية المجهولة.
+      [["traction", "needle"], ["core.onsetKind", "core.onsetDate"], []]);
     for (const pid of [pO2, pO3, pO4]) await softDeletePatient({ patientId: pid, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
     // ── §4.hd (المراجعة) — **علاماتُ المجموعة التي يؤكّدها الجوابُ تُجاب معه**، و«نعم» فيها تغلق البوّابة.
     await park();
@@ -1474,6 +1498,269 @@ async function main() {
     await runAgentOnce({ skipReconcile: true });
     same("E.19b **إلغاءُ العاملة يصل خلال نبضة** ولا خطّة", [(await jobsOf(p15))[0].status, (await jobsOf(p15))[0].error_code, await planOfJob(Number((await jobsOf(p15))[0].id))],
       ["cancelled", "cancelled_by_user", null]);
+
+    {
+    console.log("\n── سد. أسئلةُ الخادم الحتمية ونقطةُ «submitted» وإنقاذُ الخصوصية (§4.it) ──");
+    const parkD = async () => q(`UPDATE physio_agent_jobs SET status = 'cancelled', error_code = 'cancelled_by_user', error = 'تنظيف', finished_at = now()
+      WHERE status IN ('queued','needs_answers') AND patient_id IN (SELECT id FROM patients WHERE referral_sub_source = $1)`, [MARK]);
+    const trashD = async (pids: number[]) => { for (const pid of pids) await softDeletePatient({ patientId: pid, reason: "انتهى سيناريو الاختبار",
+      actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any }); };
+    const lumbarNoCaution = (core: Record<string, any> = {}) => minimalExamV3({ core: { group: "lumbar", side: "right", ...core }, module: { condition: "nonspecific" } });
+    const auditActions = async (jobId: number) => (await q(`SELECT action, new_values FROM audit_log WHERE entity_type = 'physio_agent_job' AND entity_id = $1 ORDER BY id`, [String(jobId)]));
+    {
+      //  القاعدةُ الصرفة: المجموعةُ أو حالتُها ناقصة ⟵ للكاتب (يقترحهما)، وما لا يُسأل وحده ⟵ `not_askable`.
+      const f = (key: string, ar: string) => ({ key, en: key, ar, kind: "choice" as const, options: null });
+      same("DQ.0 **المجموعةُ ناقصة ⟵ لا أسئلةَ خادم** (الكاتبُ يقترح المجموعةَ وحالتَها)، **وما لا يُسأل وحده ⟵ `not_askable`**",
+        [deterministicExamQuestions(["core.group", "core.diabetes"], [f("core.group", "م"), f("core.diabetes", "سكّري")], new Set(["core.group", "core.diabetes"])),
+          deterministicExamQuestions(["core.weightKg"], [], new Set()), deterministicExamQuestions([], [], new Set())],
+        [null, { kind: "not_askable", keys: ["core.weightKg"] }, null]);
+    }
+    await parkD();
+    const pD1 = await patient("أسئلة الخادم");
+    const exD1 = lumbarNoCaution();
+    const eD1 = await sign(pD1, { diagnosis: "ألم أسفل الظهر", assessment: exD1 });
+    await waitJobs(pD1, 1);
+    const mustD1 = examMustAskBeforePlan(exD1);
+    resetModel();
+    await runAgentOnce({ skipReconcile: true });
+    const jD1 = (await jobsOf(pD1))[0];
+    const askAudit = (await auditActions(Number(jD1.id))).find((r) => r.action === "ask_questions");
+    same("DQ.1 **ما يلزم والمجموعةُ مؤكَّدة ⟵ يسأل الخادمُ بلا نداءٍ للنموذج**: سؤالٌ واحد بخاناته كلِّها، والتدقيقُ `source: server`، وخطوةُ «الأسئلة» في الزمن",
+      [jD1.status, calls.length, jD1.questions.map((x: any) => [x.id, x.affects, x.examFields]), mustD1.includes("core.diabetes"),
+        (typeof askAudit?.new_values === "string" ? JSON.parse(askAudit.new_values) : askAudit?.new_values)?.source,
+        (jD1.timing ?? []).some((e: any) => e.k === "step" && e.step === "questions"), /قبل أن يكتب Bionic AI الخطّة أكمل: /.test(jD1.questions[0]?.textAr ?? "")],
+      ["needs_answers", 0, [["server_fields", "exam_field", mustD1]], true, "server", true, true]);
+    const fieldsD1 = Object.fromEntries(mustD1.map((k) => [k, "no"]));
+    const ansD1 = await call("POST", `/api/physio/opus-jobs/${jD1.id}/answers`, S.spec, { answers: [{ id: "server_fields", answer: "", fields: fieldsD1 }] });
+    resetModel();
+    queues.writer.push(msg([tu("decline_plan", { reason_ar: "ينتظر التصوير", reason_en: "x", recommended_action_ar: "صورة" })]));
+    await runAgentOnce({ skipReconcile: true });
+    const ctxD1 = writerCalls()[0] ? JSON.parse((writerCalls()[0].body.messages[0] as any).content[0].text) : null;
+    same("DQ.1ب **والجوابُ يُكتب في المعاينة فيكمل الكاتبُ** (لا شيءَ يلزم بعده)", [ansD1.status, writerCalls().length, ctxD1?.rules?.mustAskBeforeSubmit,
+      (await jobsOf(pD1))[0].error_code], [202, 1, [], "agent_declined"]);
+
+    await parkD();
+    const pD2 = await patient("بداية غير معروفة");
+    await sign(pD2, { diagnosis: "ألم أسفل الظهر منذ ٦ أشهر", assessment: lumbarNoCaution({ onsetKind: "unknown", onsetDate: null, diabetes: "no", fasting: "no" }) });
+    await waitJobs(pD2, 1);
+    resetModel();
+    await runAgentOnce({ skipReconcile: true });
+    const jD2 = (await jobsOf(pD2))[0];
+    same("DQ.2 **تناقضُ «بداية الأعراض» ⟵ سؤالُ الخادم عنها وحدها** (تاريخُها يفرضه «بتاريخ») بلا نموذج",
+      [jD2.status, calls.length, jD2.questions.map((x: any) => [x.id, x.examFields])], ["needs_answers", 0, [["server_onset", ["core.onsetKind"]]]]);
+    const ansD2 = await call("POST", `/api/physio/opus-jobs/${jD2.id}/answers`, S.spec, { answers: [{ id: "server_onset", fields: { "core.onsetKind": "date", "core.onsetDate": "2026-06-01" } }] });
+    resetModel();
+    queues.writer.push(msg([tu("decline_plan", { reason_ar: "ينتظر التصوير", reason_en: "x", recommended_action_ar: "صورة" })]));
+    await runAgentOnce({ skipReconcile: true });
+    same("DQ.2ب **والجوابُ «بتاريخ» يُكمل الكاتب**", [ansD2.status, writerCalls().length, (await jobsOf(pD2))[0].error_code], [202, 1, "agent_declined"]);
+
+    await parkD();
+    const pD3 = await patient("جولات الخادم");
+    await sign(pD3, { diagnosis: "ألم أسفل الظهر", assessment: lumbarNoCaution() });
+    const jD3 = (await waitJobs(pD3, 1))[0];
+    await q(`UPDATE physio_agent_jobs SET question_rounds = 3 WHERE id = $1`, [jD3.id]);
+    resetModel();
+    await runAgentOnce({ skipReconcile: true });
+    const jD3b = (await jobsOf(pD3))[0];
+    same("DQ.3 **عند سقف الجولات وما زال ما يلزم ⟵ `exam_confirmation_needed` بخاناته** بلا نداءٍ للنموذج",
+      [jD3b.status, jD3b.error_code, jD3b.error_detail, calls.length, await planOfJob(Number(jD3.id))],
+      ["failed", "exam_confirmation_needed", examMustAskBeforePlan(lumbarNoCaution()).join(","), 0, null]);
+
+    await parkD();
+    const pD4 = await patient("بلا مجموعة");
+    await sign(pD4, { diagnosis: "ألم", assessment: minimalExamV3() });
+    await waitJobs(pD4, 1);
+    resetModel();
+    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "g", text_ar: "ما مجموعةُ التشخيص وحالتُها؟", why_en: "", affects: "exam_field",
+      exam_fields: ["core.group", "module.condition"], suggestions: [{ field: "core.group", value: "lumbar" }] }] })]));
+    await runAgentOnce({ skipReconcile: true });
+    same("DQ.4 **بلا مجموعة ⟵ الكاتبُ يسأل كما كان** (واقتراحُه للمجموعة باقٍ)", [writerCalls().length, (await jobsOf(pD4))[0].questions[0]?.suggestions],
+      [1, [{ field: "core.group", value: "lumbar" }]]);
+    await parkD();
+    await trashD([pD1, pD2, pD3, pD4]);
+
+    // ── نقطةُ «submitted»: إعادةُ النشر بعد التقديم تستأنف منه.
+    const pE = await patient("استئناف بعد التقديم");
+    await sign(pE); await waitJobs(pE, 1);
+    resetModel();
+    let stopE = true;
+    setPipelineHookForTests((point) => { if (point === "after_checkpoint_submitted" && stopE) { stopE = false; throw new AgentStop("shutdown"); } });
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    await runAgentOnce({ skipReconcile: true });
+    const jE1 = (await jobsOf(pE))[0];
+    resetModel();
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    setPipelineHookForTests(null);
+    const jE2 = (await jobsOf(pE))[0];
+    same("E.11h **إطفاءٌ بعد التقديم ⟵ الاستئنافُ من نقطة «submitted»**: البوّاباتُ والمراجعُ بلا كاتب، ومسوّدةٌ واحدة لا اثنتان",
+      [jE1.status, jE1.failures, jE1.checkpoint?.stage, Boolean(jE1.checkpoint?.pendingInput), writerCalls().length, calls.filter((c) => c.role === "reviewer").length,
+        jE2.status, (jE2.result?.drafts ?? []).length, Boolean(await planOfJob(Number(jE2.id)))],
+      ["queued", 0, "submitted", true, 0, 1, "succeeded", 1, true]);
+
+    const pE2 = await patient("استئناف ثم إصلاح");
+    await sign(pE2); await waitJobs(pE2, 1);
+    resetModel();
+    stopE = true;
+    setPipelineHookForTests((point) => { if (point === "after_checkpoint_submitted" && stopE) { stopE = false; throw new AgentStop("shutdown"); } });
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    await runAgentOnce({ skipReconcile: true });
+    resetModel();
+    queues.reviewer.push(revise("critical", "crit_resume_x"), pass());
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    await runAgentOnce({ skipReconcile: true });
+    setPipelineHookForTests(null);
+    const jE3 = (await jobsOf(pE2))[0];
+    const firstE = JSON.stringify(writerCalls()[0]?.body.messages[0] ?? null);
+    same("E.11i **والمراجعُ المستأنَف يطلب إصلاحاً ⟵ الكاتبُ يبدأ بتقديمه السابق وردِّ الخادم** لا من الصفر، ثمّ تُكتب الخطّة",
+      [writerCalls().length, firstE.includes("RESUMED JOB"), firstE.includes("\\\"protocol_id\\\""), firstE.includes("crit_resume_x"), jE3.status, (jE3.result?.drafts ?? []).length],
+      [1, true, true, true, "succeeded", 2]);
+
+    const pE3 = await patient("إطفاء أثناء المراجعة");
+    await sign(pE3); await waitJobs(pE3, 1);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(async () => { releaseAllForTests(); await wait(5); throw new Anthropic.APIUserAbortError(); });
+    await runAgentOnce({ skipReconcile: true });
+    const jE4 = (await jobsOf(pE3))[0];
+    resetModel();
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    same("E.11j **إطفاءٌ في منتصف المراجع ⟵ يُعاد المراجعُ وحده** بلا كاتب", [jE4.status, jE4.failures, jE4.checkpoint?.stage, writerCalls().length,
+      calls.filter((c) => c.role === "reviewer").length, (await jobsOf(pE3))[0].status], ["queued", 0, "submitted", 0, 1, "succeeded"]);
+
+    // ── إنقاذُ خطّةٍ سليمة بعد توقّف الخصوصية.
+    await parkD();
+    const pS1 = await patient("kadhim jasim");
+    await sign(pS1); await waitJobs(pS1, 1);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(msg(searchBlocks(`kadhim jasim ${MARK} back pain`, NICE, "x"), "pause_turn"));
+    await runAgentOnce({ skipReconcile: true });
+    const jS1 = (await jobsOf(pS1))[0];
+    const planS1 = await planOfJob(Number(jS1.id));
+    const actS1 = (await auditActions(Number(jS1.id))).map((r) => r.action);
+    const propS1 = planS1 ? (await call("GET", `/api/physio/plans/${planS1.id}/opus-proposal`, S.sup)).json : null;
+    //  §4.it (البند ٣ من المراجعة) — **تغييرٌ مقصود**: كان هذا يُنقذ الخطّةَ بملاحظةٍ كبيرة «لم تكتمل المراجعة»، أي بلا مراجعةٍ مستقلّة قطّ.
+    //  فالمراجعُ الذي توقّف قبل أن يُتمّ مراجعتَه لا يُنقذ خطّته — تفشل الوظيفةُ كما فشلت قبل §4.it، والتوقّفُ يُدقَّق.
+    same("PS.1 **بحثُ المراجع باسم المريض قبل أن يُتمّ مراجعتَه ⟵ لا إنقاذ** (لا خطّةَ تُحفظ بلا مراجعةٍ مستقلّة)، والتوقّفُ يُدقَّق",
+      [jS1.status, jS1.error_code, planS1?.status ?? null, jS1.result?.privacySalvage ?? null, actS1.includes("privacy_stop"), actS1.includes("privacy_salvage"), propS1],
+      ["failed", "identifier_in_query", null, null, true, false, null]);
+    //  PS.1ب — **والإنقاذُ باقٍ لما راجعه المراجعُ ودقّقه المدقّق**: «خارج المكتبة» بعد مراجعتها وتدقيقها، والكاتبُ في جولة إصلاح المدقّق يبحث باسم المريض.
+    const pS1b = await patient("hadi saad");
+    await sign(pS1b); await waitJobs(pS1b, 1);
+    resetModel();
+    {
+      const oolS = () => oolPlan({ phases: [phase([exRow(EX1)])], sources: [{ title: "Guide", url: GUIDE, org: "Org", year: 2024, used_for: "dose" }] });
+      queues.writer.push(toOol(), msg([...fetchBlocks(GUIDE), tu("submit_plan", oolS())], "tool_use", { server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 } }),
+        msg(searchBlocks(`hadi saad ${MARK} back pain`, NICE, "x"), "pause_turn"));
+      queues.reviewer.push(pass());
+      queues.auditor.push(auditMsg("concerns", "a5", "major"));
+    }
+    await runAgentOnce({ skipReconcile: true });
+    const jS1b = (await jobsOf(pS1b))[0];
+    same("PS.1ب **بعد مراجعةٍ وتدقيقٍ مكتملين ⟵ الإنقاذُ كما كان**: تُحفظ الخطّةُ بملاحظة «لم تكتمل المراجعة» وملاحظةِ المدقّق",
+      [jS1b.status, (await planOfJob(Number(jS1b.id)))?.status, jS1b.result?.privacySalvage?.code, (jS1b.result?.unresolved?.auditor ?? []).map((i: any) => i.id),
+        (jS1b.result?.unresolved?.reviewer ?? []).map((i: any) => i.id)],
+      ["succeeded", "pending", "identifier_in_query", ["a5", "privacy_stop"], []]);
+
+
+    const pS2 = await patient("salim nadhim");
+    await sign(pS2); await waitJobs(pS2, 1);
+    resetModel();
+    queues.writer.push(msg(searchBlocks(`salim nadhim ${MARK} back pain`, NICE, "x"), "pause_turn"));
+    await runAgentOnce({ skipReconcile: true });
+    const jS2 = (await jobsOf(pS2))[0];
+    same("PS.2 **التوقّفُ قبل أيّ خطّةٍ سليمة ⟵ فشلٌ كما كان** ولا إنقاذ", [jS2.status, jS2.error_code, await planOfJob(Number(jS2.id)), jS2.result?.privacySalvage ?? null,
+      (await auditActions(Number(jS2.id))).some((r) => r.action === "privacy_salvage")], ["failed", "identifier_in_query", null, null, false]);
+
+    const pS3 = await patient("nabil karim");
+    await sign(pS3); await waitJobs(pS3, 1);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor())]), msg(searchBlocks(`nabil karim ${MARK} back pain`, NICE, "x"), "pause_turn"));
+    queues.reviewer.push(revise("critical", "rc3"));
+    await runAgentOnce({ skipReconcile: true });
+    const jS3 = (await jobsOf(pS3))[0];
+    same("PS.3 **ملاحظةٌ حرجة تُسقط الخطّةَ من «السليمة»** ⟵ التوقّفُ في جولة الإصلاح فشلٌ لا إنقاذ",
+      [jS3.status, jS3.error_code, await planOfJob(Number(jS3.id)), jS3.result?.privacySalvage ?? null], ["failed", "identifier_in_query", null, null]);
+
+    //  وملاحظةُ قيدٍ صريح (كبيرةٌ لا حرجة) تُعيد الكاتبَ كذلك — فلا يُنقذ ما قبلها، وإلّا حُفظت خطّةٌ لم يُصلَح قيدُها بإقرارٍ واحد.
+    const pS3b = await patient("omar faris");
+    await sign(pS3b, { notes: "يجب تجنب الانحناء بعد العملية" }); await waitJobs(pS3b, 1);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor())]), msg(searchBlocks(`omar faris ${MARK} back pain`, NICE, "x"), "pause_turn"));
+    queues.reviewer.push(msg([tu("submit_review", { verdict: "revise", summary_ar: "تخالف قيداً", issues: [{ id: "cons1", severity: "major", area: "contraindication",
+      problem_en: "an exercise requires trunk flexion", problem_ar: "تمرينٌ فيه انحناء", fix_en: "replace" }], checked: [] })]));
+    await runAgentOnce({ skipReconcile: true });
+    const jS3b = (await jobsOf(pS3b))[0];
+    same("PS.3ب **ملاحظةُ قيدٍ صريح تُعيد الكاتب ⟵ لا تُنقذ ما قبلها** إن توقّفت جولةُ الإصلاح",
+      [jS3b.status, jS3b.error_code, writerCalls().length, await planOfJob(Number(jS3b.id)), jS3b.result?.privacySalvage ?? null], ["failed", "identifier_in_query", 2, null, null]);
+
+    const pS4 = await patient("رقم في الخطة");
+    await sign(pS4); await waitJobs(pS4, 1);
+    const phS4 = String((await q(`SELECT phone FROM patients WHERE id = $1`, [pS4]))[0].phone);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor({ phase_notes: [{ phase: 1, note_ar: `اتّصل على ${phS4} قبل الجلسة`, note_en: null }] }))]));
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const jS4 = (await jobsOf(pS4))[0];
+    const revS4 = JSON.stringify(calls.find((c) => c.role === "reviewer")?.body.messages ?? null);
+    same("PS.4 **خطّةُ الكاتب منقّاةٌ في مدخل المراجع في كلّ وظيفة** ⟵ هاتفٌ في نصّها لا يوقف المراجعَ (`identifier_leak`)",
+      [jS4.error_code ?? null, revS4.includes(phS4), revS4.includes("[REDACTED]"), calls.filter((c) => c.role === "reviewer").length], [null, false, true, 1]);
+    //  PS.5 (البند ٣ من المراجعة) — **سجلُّ البوّابات منقّى كذلك**: سببُ تبديل التمرين (نصٌّ كتبه الكاتب) فيه هاتفُ المريض لا يوقف المراجع.
+    const pS5 = await patient("سبب التبديل");
+    await sign(pS5); await waitJobs(pS5, 1);
+    const phS5 = String((await q(`SELECT phone FROM patients WHERE id = $1`, [pS5]))[0].phone);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor({ exercise_changes: [{ phase: 1, from_exercise_id: EX1, to_exercise_id: EX3, reason_ar: `أسهل — اتّصل على ${phS5}` }] }))]));
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const jS5 = (await jobsOf(pS5))[0];
+    const revS5 = JSON.stringify(calls.find((c) => c.role === "reviewer")?.body.messages ?? null);
+    same("PS.5 **سجلُّ البوّابات منقّى في مدخل المراجع**: هاتفٌ في سبب تبديل التمرين لا يوقفه (`identifier_leak`)، والخطّةُ تُكتب بمراجعتها",
+      [jS5.status, jS5.error_code ?? null, revS5.includes(phS5), /GATE_LOG:[^]*\[REDACTED\]/.test(revS5), calls.filter((c) => c.role === "reviewer").length],
+      ["succeeded", null, false, true, 1]);
+    //  PS.5ب — **وردُّ «راجِع» إلى الكاتب منقّى كذلك**: جولةٌ أولى بلا أجهزة (مانعٌ يُعيده) وسببُ تبديلٍ فيه الهاتف — لا يوقف جولةَ الإصلاح.
+    const pS5b = await patient("رد الاصلاح");
+    await sign(pS5b); await waitJobs(pS5b, 1);
+    const phS5b = String((await q(`SELECT phone FROM patients WHERE id = $1`, [pS5b]))[0].phone);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor({ devices: [], exercise_changes: [{ phase: 1, from_exercise_id: EX1, to_exercise_id: EX3, reason_ar: `أسهل — ${phS5b}` }] }))]),
+      msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const jS5b = (await jobsOf(pS5b))[0];
+    const w2S5b = JSON.stringify(writerCalls()[1]?.body.messages.at(-1) ?? null);
+    same("PS.5ب **ردُّ «راجِع» إلى الكاتب منقّى** (سجلُّ البوّابات فيه): هاتفٌ في سبب التبديل لا يوقف جولةَ الإصلاح، والخطّةُ تُكتب",
+      [jS5b.status, jS5b.error_code ?? null, writerCalls().length, w2S5b.includes("revise"), w2S5b.includes(phS5b)], ["succeeded", null, 2, true, false]);
+
+    //  PS.6 (البند ٤ من المراجعة) — **رمزُ البروتوكول يصل الكاتبَ وقرارَ إعادة الكتابة**: بروتوكولُ «ما بعد إصلاح الكفّة» يضيف «السلبيُّ وحده» بلا شيءٍ في المعاينة،
+    //  فالكاتبُ يقرؤه في `postOpDefaultsByProtocol` قبل أن يختار، وملاحظةُ المراجع عن القيد (كبيرةٌ لا حرجة) تُعيد الكاتب كما يحجب بها الاعتماد.
+    await q(`UPDATE physio_protocols SET code = 'rotator-cuff-repair-adult--opus' WHERE code = 'rotator-cuff-repair-adult'`);
+    await q(`UPDATE physio_protocols SET code = 'rotator-cuff-repair-adult' WHERE id = $1`, [P]);
+    try {
+      const pS6 = await patient("رمز البروتوكول");
+      await sign(pS6); await waitJobs(pS6, 1);
+      resetModel();
+      queues.writer.push(msg([tu("submit_plan", libFor())]), msg([tu("submit_plan", libFor())]));
+      queues.reviewer.push(msg([tu("submit_review", { verdict: "revise", summary_ar: "تخالف قيدَ الكتف", issues: [{ id: "cuff1", severity: "major", area: "contraindication",
+        problem_en: "active shoulder work despite the post-op passive-only restriction", problem_ar: "حركةٌ فاعلة للكتف والقيدُ سلبيٌّ وحده", fix_en: "passive only" }], checked: [] })]), pass());
+      await runAgentOnce({ skipReconcile: true });
+      const jS6 = (await jobsOf(pS6))[0];
+      const ctxS6 = JSON.parse((writerCalls()[0]?.body.messages[0] as any)?.content?.[0]?.text ?? "{}");
+      const byProto = (ctxS6?.constraints?.postOpDefaultsByProtocol ?? []) as any[];
+      same("PS.6 **القيدُ الافتراضيّ برمز البروتوكول**: في سياق الكاتب قبل اختياره، وملاحظةُ المراجع عنه تُعيد الكاتب (جولتان) ثمّ تُكتب الخطّة",
+        [byProto.find((x) => x.protocolCode === "rotator-cuff-repair-adult")?.restrictions?.map((r: any) => r.key) ?? null,
+          (ctxS6?.constraints?.explicitMovementRestrictions ?? []).length, writerCalls().length, calls.filter((c) => c.role === "reviewer").length, jS6.status],
+        [["shoulder_passive_only"], 0, 2, 2, "succeeded"]);
+      await trashD([pS6]);
+    } finally {
+      await q(`UPDATE physio_protocols SET code = 'TEST-OPUS-LIB' WHERE id = $1`, [P]);
+      await q(`UPDATE physio_protocols SET code = 'rotator-cuff-repair-adult' WHERE code = 'rotator-cuff-repair-adult--opus'`);
+    }
+    await parkD();
+    await trashD([pE, pE2, pE3, pS1, pS1b, pS2, pS3, pS3b, pS4, pS5, pS5b]);
+    }
 
     console.log("\n── ط. الجولاتُ والإنهاء ──");
     const p16 = await patient("سقف");
@@ -2019,6 +2306,8 @@ async function main() {
       await q(`UPDATE physio_agent_jobs SET status = 'cancelled', cancel_reason = 'cancelled_by_user', error_code = 'cancelled_by_user', error = 'ألغاه', finished_at = now()
         WHERE patient_id = $1 AND status = 'queued'`, [r11]);
     }
+    //  §4.ir — قسمٌ مستقلّ في آخر الملفّ.
+    await sectionEvidenceProgramsGoals();
   } catch (e) {
     failures++;
     console.error("❌ FAIL  استثناءٌ في الاختبار:", e);
@@ -2071,6 +2360,161 @@ async function cleanup() {
   await q(`DELETE FROM audit_log WHERE user_id = ANY($1::int[]) OR branch_id = ANY($2::int[])`, [IDS, [B1, B3]]);
   await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [IDS]);
   await q(`DELETE FROM branches WHERE id = ANY($1::int[])`, [[B1, B3]]);
+}
+
+// ══ §4.ir — قراراتُ سليم ١ و٢ و٦: الأجهزةُ بترتيب الدليل · البرنامجُ الداخليّ · إسقاطُ أهداف المرحلة (صرفةٌ بلا قاعدة) ══════════════════
+async function sectionEvidenceProgramsGoals() {
+  console.log("\n── ب. §4.ir الأجهزةُ بالدليل والبرنامجُ الداخليّ وإسقاطُ الأهداف ──");
+  const { allowedPlanDevices, allowedPlanDeviceTiers, applyGoalDrops, goalClauses } = await import("@shared/physio_agent_gates");
+  const { snapshotFromAmendDelta } = await import("@shared/physio_plan_versions");
+  const { buildPlanView, buildExecSheet, therapistBrief } = await import("@shared/physio_plan_view");
+  const { WRITER_SYSTEM, REVIEWER_SYSTEM } = await import("./physio_agent/prompts");
+  const line = (deviceCode: string, centreUse: "core" | "adjunct" | "not_used", evidence: string) => ({ deviceCode, centreUse, evidence, minutes: 10, everyDays: null, times: null,
+    params: {}, parameters: null, parametersEn: null, note: null, noteEn: null });
+  const G1 = "تخفيف الألم؛ تحسين المدى الحركي؛ العودة إلى الرياضة";
+  const G1E = "Reduce pain; improve range of motion; return to sport";
+  const phaseB = (position: number, goals: string | null, goalsEn: string | null = null) => ({ position, nameAr: `م${position}`, nameEn: `P${position}`,
+    sessionFrom: (position - 1) * 4 + 1, sessionTo: position * 4, timeframe: null, timeframeEn: null, goals, goalsEn, education: `تثقيف ${position}`, educationEn: null,
+    progressCriteria: `ينتقل حين ${position}`, progressCriteriaEn: null, notes: `ملاحظة ${position}`, notesEn: null,
+    exercises: [{ exerciseId: 1, sets: 2, reps: 10, holdSeconds: null, restSeconds: null, doseNote: null, doseNoteEn: null, note: null, noteEn: null }] });
+  const protoB = (devices = [line("electro", "core", "recommended"), line("tecar", "adjunct", "optional"), line("megnatik", "adjunct", "not_recommended"),
+    line("ultrasound", "not_used", "not_recommended")]): GateProtocol => ({
+    id: 88, code: "tb", status: "approved", origin: "library", isArchived: false, totalSessions: 12, maxTotalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, devices,
+    phases: [phaseB(1, G1, G1E), phaseB(2, "تقوية الفخذ؛ أوقف التمرين إذا زاد الألم"), phaseB(3, "هدفٌ وحيد")] });
+  const ctxB = (over: Partial<GateContext> = {}): GateContext => ({
+    agentGate: { allowed: true, code: "clear", reason: "" }, forbidden: [], knownDeviceCodes: new Set(["electro", "tecar", "megnatik", "ultrasound", "exercise"]),
+    branchAvailable: new Set(["electro", "tecar", "megnatik", "ultrasound", "exercise"]), protocol: protoB(),
+    exercises: new Map([[1, { archived: false, status: "approved", kind: "strength", region: "knee" }]]), fetchedUrls: new Set(), searchedUrls: new Set(), libraryIds: new Set([88]),
+    ids: patientIdentifierSet({ name: "سالم كريم" }), final: false, ...over });
+  const devB = (code: string, use = "adjunct") => ({ device_code: code, use, minutes: 10, every_days: null, times: null, btl_model_id: null, program: null, fallback: [], evidence: null,
+    reason_ar: `سبب ${code}`, reason_en: "why", continues_after_block: null, reassess_ar: "بعد 6 جلسات", visits_from: null, visits_to: null });
+  const libB = (over: Record<string, unknown> = {}) => ({
+    mode: "library", protocol_id: 88, track: null, starting_phase: 1, dose: { total_sessions: 12, sessions_per_week: 3, session_minutes: 60, why_en: null }, phase_notes: [], dropped_goals: [],
+    phases: [], devices: [devB("electro", "core")], removed_devices: [], exercise_doses: [], exercise_changes: [], proposed_cards: [], library_protocol: null,
+    precautions_ar: "احتياط", precautions_en: null, stop_rules_ar: "توقّف إذا زاد الألم", stop_rules_en: null, home_program_ar: null, home_program_en: null, measures: [],
+    goals_ar: null, goals_en: null, rationale_ar: "لأنّ", rationale_en: null, alternatives: [], assumptions: [], sources: [], ...over });
+  const gateB = (input: unknown, over: Partial<GateContext> = {}) => {
+    const p = parseSubmittedPlan(input);
+    if (!p.ok) throw new Error(`parse: ${p.errors.join("; ")}`);
+    return applyPlanGates(p.value, ctxB(over));
+  };
+  const cs = (r: ReturnType<typeof gateB>) => r.log.map((e) => e.code);
+  const ds = (r: ReturnType<typeof gateB>) => r.plan.devices.map((d) => d.deviceCode);
+
+  // ── Q1 — الأجهزةُ بترتيب الدليل (G14c) ──
+  same("B.4j **غيرُ الموصى به بجانب جهازٍ يسنده الدليل يُحذف** (`against_evidence_device`) بلا منع، ويبقى الموصى به",
+    (() => { const r = gateB(libB({ devices: [devB("electro", "core"), devB("megnatik")] }));
+      return [ds(r), r.plan.removed.map((x) => [x.deviceCode, x.code]), r.blocking.length]; })(),
+    [["electro"], [["megnatik", "against_evidence_device"]], 0]);
+  same("B.4k **وحده بينما جهازٌ يسنده الدليل مسموحٌ لم يُترك بسبب ⟵ مانع** `against_device_preferred_exists` بالمسموح (أساسيٌّ واختياريّ)",
+    (() => { const r = gateB(libB({ devices: [devB("megnatik")] }));
+      const b = r.blocking.find((x) => x.code === "against_device_preferred_exists"); return [Boolean(b), b?.after, ds(r)]; })(),
+    [true, ["electro", "tecar"], ["megnatik"]]);
+  same("B.4l **وكلُّ ما يسنده الدليل تُرك بسببٍ مكتوب ⟵ تنبيهٌ** `against_device_only` لا منع",
+    (() => { const r = gateB(libB({ devices: [devB("megnatik")], removed_devices: [{ device_code: "electro", reason_ar: "منظّم قلب", reason_en: null },
+      { device_code: "tecar", reason_ar: "معدنٌ في المنطقة", reason_en: null }] }));
+      return [r.blocking.map((x) => x.code), cs(r).includes("against_device_only"), ds(r)]; })(),
+    [[], true, ["megnatik"]]);
+  same("B.4l٢ **وسببٌ أقصرُ من ثلاثة أحرف لا يُعدّ سبباً**",
+    gateB(libB({ devices: [devB("megnatik")], removed_devices: [{ device_code: "electro", reason_ar: "x", reason_en: null },
+      { device_code: "tecar", reason_ar: "معدنٌ في المنطقة", reason_en: null }] })).blocking.find((x) => x.code === "against_device_preferred_exists")?.after, ["electro"]);
+  same("B.4m **ما يسنده الدليلُ ممنوعٌ بالمعاينة ⟵ غيرُ الموصى به وحده يمرّ، ويبقى إلزامياً**: `allowedPlanDevices` = [megnatik]، وخطّةٌ بالتمرين وحده ⟵ `no_device` بالمغناطيس",
+    (() => {
+      const forbidden = [{ deviceCode: "electro", reasonAr: "منظّم", source: "exam" as const }, { deviceCode: "tecar", reasonAr: "معدن", source: "exam" as const }];
+      const alone = gateB(libB({ devices: [devB("megnatik")] }), { forbidden });
+      const none = gateB(libB({ devices: [devB("exercise", "core")] }), { forbidden });
+      return [alone.blocking.length, cs(alone).some((c) => c.startsWith("against_")), allowedPlanDevices(ctxB({ forbidden }), true),
+        none.blocking.find((x) => x.code === "no_device")?.after]; })(),
+    [0, false, ["megnatik"], ["megnatik"]]);
+  same("B.4m٢ **والمسموحُ بالترتيب**: `allowedPlanDeviceTiers` يقسم، و`allowedPlanDevices` يقدّم ما يسنده الدليل، وخارجَ المكتبة كلُّه مفضَّل",
+    [allowedPlanDeviceTiers(ctxB(), true), allowedPlanDevices(ctxB(), true), allowedPlanDeviceTiers(ctxB(), false).against],
+    [{ preferred: ["electro", "tecar"], against: ["megnatik"] }, ["electro", "tecar"], []]);
+  same("B.4n **خارجَ المكتبة كما كان**: غيرُ الموصى به يُحذف بـ`not_recommended` ولا قاعدةَ ترتيب",
+    (() => { const r = gateB(oolPlan({ devices: [{ ...devB("electro", "core"), evidence: "optional" }, { ...devB("megnatik"), evidence: "not_recommended" }] }), { protocol: null });
+      return [ds(r), cs(r).includes("not_recommended"), cs(r).some((c) => c.startsWith("against_"))]; })(),
+    [["electro"], true, false]);
+  //  §4.ir × §4.is (الدمج): الدليلُ على **السطر** — استعمالٌ للتحفيز ضدّه الدليلُ يُحذف وحده ولا يأخذ معه استعمالَه الآخر الذي يسنده الدليل.
+  {
+    const vl = (key: string, evidence: string) => ({ ...line("electro", "adjunct", evidence), variantKey: key, variantAr: key, variantEn: key });
+    const pv = protoB([vl("fes", "recommended"), vl("tens", "not_recommended"), line("tecar", "adjunct", "optional"), line("megnatik", "adjunct", "not_recommended")]);
+    const r = gateB(libB({ devices: [{ ...devB("electro", "core"), variant_key: "fes" }, { ...devB("electro"), variant_key: "tens" }] }), { protocol: pv });
+    same("B.VK **G14c بالسطر**: استعمالُ التحفيز الذي ضدّه الدليلُ يُحذف ويبقى استعمالُه الموصى به، والطبقتان برمز الجهاز بلا تكرار",
+      [r.plan.devices.map((d) => `${d.deviceCode}#${d.variantKey ?? ""}`), r.plan.removed.map((x) => [x.deviceCode, x.code]), r.blocking.length,
+        allowedPlanDeviceTiers(ctxB({ protocol: pv }), true)],
+      [["electro#fes"], [["electro", "against_evidence_device"]], 0, { preferred: ["electro", "tecar"], against: ["megnatik"] }]);
+  }
+
+  // ── Q6 — إسقاطُ أهداف المرحلة (G12g) ──
+  const drop = (phase: number, goal_ar: string, reason_ar = "لا يمارس رياضة", goal_en: string | null = null) => ({ phase, goal_ar, goal_en, reason_ar, reason_en: null });
+  const keepFields = (r: ReturnType<typeof gateB>) => r.plan.phases.map((p) => [p.progressCriteria, p.education, p.notes, p.exercises.length]);
+  const plain = gateB(libB());
+  same("Q6.1 **عبارةٌ كاملة بسببها تُسقط** من الأهداف (والإنكليزيةُ بعبارتها)، والمعاييرُ والتثقيفُ والملاحظاتُ والتمارينُ والاحتياطاتُ وقواعدُ التوقّف كما هي بحرفها",
+    (() => { const r = gateB(libB({ dropped_goals: [drop(1, "العودة إلى الرياضة", "لا يمارس رياضة", "return to sport")] }));
+      return [r.plan.phases[0].goals, r.plan.phases[0].goalsEn, JSON.stringify(keepFields(r)) === JSON.stringify(keepFields(plain)),
+        [r.plan.precautionsAr, r.plan.stopRulesAr], r.plan.droppedGoals, cs(r).includes("goal_dropped"), r.blocking.length]; })(),
+    ["تخفيف الألم؛ تحسين المدى الحركي", "Reduce pain; improve range of motion", true, ["احتياط", "توقّف إذا زاد الألم"],
+      [{ phase: 1, goalAr: "العودة إلى الرياضة", goalEn: "return to sport", reasonAr: "لا يمارس رياضة", reasonEn: null, by: "opus" }], true, 0]);
+  same("Q6.2 **جزءُ عبارةٍ أو ما ليس في المرحلة لا يُسقط شيئاً** (`goal_not_in_protocol`)",
+    (() => { const r = gateB(libB({ dropped_goals: [drop(1, "العودة"), drop(2, "تخفيف الألم"), drop(9, "تخفيف الألم")] }));
+      return [r.plan.phases.map((p) => p.goals), cs(r).filter((c) => c === "goal_not_in_protocol").length, r.plan.droppedGoals ?? null]; })(),
+    [[G1, "تقوية الفخذ؛ أوقف التمرين إذا زاد الألم", "هدفٌ وحيد"], 3, null]);
+  same("Q6.3 **بلا سببٍ لا يُسقط** (`goal_reason_missing`)",
+    (() => { const r = gateB(libB({ dropped_goals: [drop(1, "العودة إلى الرياضة", "  ")] })); return [r.plan.phases[0].goals, cs(r).includes("goal_reason_missing")]; })(), [G1, true]);
+  same("Q6.4 **لا تُسقط أهدافُ المرحلة كلُّها** — آخرُ هدفٍ يبقى (`goal_drop_all`)",
+    (() => { const r = gateB(libB({ dropped_goals: [drop(3, "هدفٌ وحيد")] })); return [r.plan.phases[2].goals, cs(r).includes("goal_drop_all")]; })(), ["هدفٌ وحيد", true]);
+  same("Q6.5 **عبارةُ التوقّف في الأهداف لا تُسقط** (`goal_safety_clause_kept`)، وغيرُها في المرحلة نفسِها يُسقط",
+    (() => { const r = gateB(libB({ dropped_goals: [drop(2, "أوقف التمرين إذا زاد الألم")] }));
+      const r2 = gateB(libB({ dropped_goals: [drop(1, "تخفيف الألم", "ألمٌ صفر عند الفحص")] }));
+      return [r.plan.phases[1].goals, cs(r).includes("goal_safety_clause_kept"), r2.plan.phases[0].goals]; })(),
+    ["تقوية الفخذ؛ أوقف التمرين إذا زاد الألم", true, "تحسين المدى الحركي؛ العودة إلى الرياضة"]);
+  same("Q6.6 **نصُّ المعايير أو التوقّف عبر `dropped_goals` لا يُمسّ** — ليس في الأهداف",
+    (() => { const r = gateB(libB({ dropped_goals: [drop(1, "ينتقل حين 1"), drop(1, "توقّف إذا زاد الألم")] }));
+      return [r.plan.phases[0].progressCriteria, r.plan.stopRulesAr, r.plan.phases[0].goals]; })(), ["ينتقل حين 1", "توقّف إذا زاد الألم", G1]);
+  same("Q6.7 **خارجَ المكتبة `dropped_goals` خطأٌ في المحلّل**، وفي المكتبة يُقرأ، وبلا عبارةٍ خطأ",
+    [(() => { const p = parseSubmittedPlan(oolPlan({ dropped_goals: [drop(1, "أهداف")] })); return p.ok ? null : p.errors.some((e) => /dropped_goals must be empty/.test(e)); })(),
+      (() => { const p = parseSubmittedPlan(libB({ dropped_goals: [drop(1, "العودة إلى الرياضة")] })); return p.ok ? p.value.droppedGoals : null; })(),
+      (() => { const p = parseSubmittedPlan(libB({ dropped_goals: [{ phase: 1, goal_ar: "", goal_en: null, reason_ar: "x", reason_en: null }] })); return p.ok; })()],
+    [true, [{ phase: 1, goalAr: "العودة إلى الرياضة", goalEn: null, reasonAr: "لا يمارس رياضة", reasonEn: null }], false]);
+  {
+    //  Q6.8 — تعديلُ Bionic AI بعد الاعتماد: الإسقاطُ على النسخة النافذة، وما أُسقط قبلها باقٍ.
+    const snap: any = { schema: 1, mode: "library", protocolId: 88, draftProtocolId: null, protocolCode: "tb", titleAr: "خ", titleEn: "P", track: null, startingPhase: 1,
+      totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, texts: { goalsAr: null, goalsEn: null, precautionsAr: null, precautionsEn: null, stopRulesAr: null, stopRulesEn: null,
+        homeProgramAr: null, homeProgramEn: null, rationaleAr: null, rationaleEn: null },
+      protocolTexts: { goals: null, goalsEn: null, exercises: null, exercisesEn: null, contraindications: null, contraindicationsEn: null, precautions: null, precautionsEn: null },
+      forbidden: [], devices: [], phases: [{ ...phaseB(1, "تحسين المدى الحركي؛ العودة إلى الرياضة"), exercises: [] }, { ...phaseB(2, "تقوية؛ مشي"), exercises: [] }],
+      exerciseChanges: [], phaseNotes: [], measuresOwn: false, measures: [], sources: [], removed: [],
+      droppedGoals: [{ phase: 1, goalAr: "تخفيف الألم", goalEn: null, reasonAr: "ألمٌ صفر", reasonEn: null, by: "opus" }],
+      basis: { examId: 1, examFingerprint: "f", gateCode: "clear", redFlagReviewIds: [], approverConstraintReviewIds: [], branchId: 1, protocolUpdatedAt: null } };
+    const p = parseSubmittedPlan(libB({ devices: [], dropped_goals: [drop(1, "العودة إلى الرياضة"), drop(2, "مشي", "يمشي بلا صعوبة")] }), { mode: "library", protocolId: 88 });
+    if (!p.ok) throw new Error(p.errors.join("; "));
+    const c = snapshotFromAmendDelta(snap, p.value, { cards: new Map(), deviceLabels: new Map(), protocolLines: null });
+    same("Q6.8 **التعديلُ يُسقط على النسخة النافذة ويُبقي ما أُسقط قبلها**، والمعاييرُ كما هي",
+      [c.phases.map((x: any) => x.goals), c.droppedGoals?.map((g) => g.goalAr), c.phases.map((x: any) => x.progressCriteria)],
+      [["تحسين المدى الحركي", "تقوية"], ["تخفيف الألم", "العودة إلى الرياضة", "مشي"], ["ينتقل حين 1", "ينتقل حين 2"]]);
+  }
+  same("Q6.9 **العباراتُ بفواصلها** («؛» و«;» والسطرُ و«•»)، والإسقاطُ لا يترك فاصلاً معلّقاً",
+    (() => { const ph = [{ position: 1, goals: "• أوّل\n• ثانٍ\n• ثالث", goalsEn: null }];
+      const out = applyGoalDrops(ph, [{ phase: 1, goalAr: "أوّل", goalEn: null, reasonAr: "سبب", reasonEn: null }]);
+      return [goalClauses("أ؛ ب; ج\nد • هـ"), ph[0].goals, out.length]; })(),
+    [["أ", "ب", "ج", "د", "هـ"], "ثانٍ\n• ثالث", 1]);
+  {
+    //  Q6.10 — العرض: الخطّةُ تذكر ما أُسقط بسببه للطبيب، وملخّصُ المعالج بالأهداف الباقية وحدها.
+    const snap: any = { totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, mode: "library", titleAr: "خ", texts: { stopRulesAr: null, precautionsAr: null, homeProgramAr: null },
+      forbidden: [], measures: [], devices: [], phases: [{ ...phaseB(1, "تحسين المدى الحركي"), exercises: [] }],
+      droppedGoals: [{ phase: 1, goalAr: "العودة إلى الرياضة", goalEn: null, reasonAr: "لا يمارس رياضة", reasonEn: null, by: "opus" }] };
+    const view = buildPlanView({ snapshot: snap, draft: true, version: null, versionAt: null, versionBy: null, protocolTitle: null, cards: new Map(), constraints: [],
+      startDay: "2026-12-05", urgentReferral: [] });
+    const brief = therapistBrief(view, buildExecSheet({ snapshot: snap, cards: new Map(), diagnosisLine: null, findings: [], imageUrl: () => null }));
+    same("Q6.10 **الخطّةُ تذكر المُسقطَ بسببه، وملخّصُ المعالج بالباقي وحده**",
+      [view.phases[0].goal, view.phases[0].droppedGoals, brief.phases[0].goal, JSON.stringify(brief).includes("العودة إلى الرياضة")],
+      ["تحسين المدى الحركي", [{ goalAr: "العودة إلى الرياضة", reasonAr: "لا يمارس رياضة" }], "تحسين المدى الحركي", false]);
+  }
+  // ── حرّاسُ التعليمات ──
+  same("B.P **التعليمات**: الكاتبُ بترتيب الدليل والبرنامجِ الداخليّ و`dropped_goals`، والمراجعُ بلا «nothing to set» وبالترتيب والإسقاط",
+    [/DEVICE CHOICE BY EVIDENCE/.test(WRITER_SYSTEM), /"not_recommended"[^.]*ONLY when no other allowed device/.test(WRITER_SYSTEM), /INTERNAL PROGRAMS/.test(WRITER_SYSTEM),
+      /Never omit or drop a device because settings are missing/.test(WRITER_SYSTEM), /something to set/.test(WRITER_SYSTEM), /DROPPED GOALS/.test(WRITER_SYSTEM),
+      /nothing to set/.test(REVIEWER_SYSTEM), /device choice by evidence/.test(REVIEWER_SYSTEM), /dropped_goals/.test(REVIEWER_SYSTEM)],
+    [true, true, true, true, false, true, false, true, true]);
 }
 
 main().catch(async (e) => {

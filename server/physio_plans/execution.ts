@@ -12,7 +12,7 @@ import {
   physioPlanSessionExercises, physioPlanSessionItems, physioPlanSessions, physioPlans, sessionCounts, visits,
 } from "@shared/schema";
 import {
-  afterBlockOffDevices, AFTER_BLOCK_NOTE, isAfterBlock, shockwaveRemaining, countsFromExecution, EXERCISE_DEVICE_CODE, exerciseDeviceError, exerciseItemsError, executionItemsError, phaseForSession, PHASE_MOVED, sessionAdjuncts, sessionTreatmentType,
+  afterBlockOffKeys, lineKeyOf, AFTER_BLOCK_NOTE, isAfterBlock, shockwaveRemaining, countsFromExecution, EXERCISE_DEVICE_CODE, exerciseDeviceError, exerciseItemsError, executionItemsError, phaseForSession, PHASE_MOVED, sessionAdjuncts, sessionAdjunctLines, sessionTreatmentType,
   HEAT_ON_SHOCKWAVE_DAY, HEAT_ON_SHOCKWAVE_DAY_ERROR, heatOffOnShockwaveDay, SHOCKWAVE_DAY_HEAT_NOTE, SHOCKWAVE_DEVICE_CODE,
   type ExecutionItemInput, type ExerciseItemInput,
 } from "@shared/physio_plans";
@@ -28,7 +28,9 @@ import { SAME_DAY_SAME_TYPE, sameDaySameTypeText } from "@shared/same_day_sessio
 import { findSameDaySession, lockSameDayTx } from "../visits/same_day";
 import { partOfDeviceCode, PART_LABELS, PLAN_PARTS, type PlanPart } from "@shared/physio_plan_assignment";
 import { partsOfPlanTx, verdictsFor } from "./assignment";
+import { deviceLineName, variantOf } from "@shared/physio_device_variant";
 import { DEVICE_FORBIDDEN_NOW_CODE, deviceForbiddenNowText, forbiddenDoneItems } from "@shared/physio_plan_guards";
+import { assertPostOpSessionTx } from "./postop_execution";
 
 /** **جلساتُ اليوم** — الخططُ المعتمَدة في الفروع المعطاة، المسنَدةُ إلى السائل أوّلاً، وهل سُجّلت جلستُها اليوم وآخرُ جلسة. */
 export async function todayList(p: { branchIds: number[] | null; userId: number | null; today: string; approver?: boolean }) {
@@ -126,6 +128,7 @@ export async function planSessions(planId: number) {
     sessionId: physioPlanSessionItems.sessionId, deviceId: physioPlanSessionItems.deviceId, plannedMinutes: physioPlanSessionItems.plannedMinutes,
     done: physioPlanSessionItems.done, minutes: physioPlanSessionItems.minutes, note: physioPlanSessionItems.note,
     offTurn: physioPlanSessionItems.offTurn, nameAr: devices.nameAr, nameEn: devices.nameEn,
+    variantKey: physioPlanSessionItems.variantKey, variantAr: physioPlanSessionItems.variantAr, variantEn: physioPlanSessionItems.variantEn,
   }).from(physioPlanSessionItems).innerJoin(devices, eq(devices.id, physioPlanSessionItems.deviceId))
     .where(inArray(physioPlanSessionItems.sessionId, ss.map((s) => s.id))).orderBy(asc(devices.displayOrder));
   const exercises = await sessionExercisesOf(db, ss.map((s) => s.id));
@@ -168,8 +171,8 @@ const arDigitsOf = (n: number) => digitText(n);
  * §4.hr — قرارُ سليم (الخيار أ): **يومَ الموجات الصادمة لا يُعطى أيُّ جهازٍ حراريّ ولا أمواجٌ فوق صوتية** (جوابُه الثاني «ب»). الموجاتُ معلَّمةٌ «نُفّذ» في هذه البنود، أو نُفّذت للمريض في جلسةٍ
  * أخرى غير ملغاة بتاريخ هذه الجلسة ⟵ الحراريُّ المعلَّم يُردّ (٤٠٠ `heat_on_shockwave_day`)، وغيرُ المعلَّم يُحفظ «ليس دورَه» بملاحظته بلا سببٍ يُطلب.
  */
-async function heatOffTx(tx: any, lines: readonly { deviceId: number | string; code: string | null }[], items: readonly ExecutionItemInput[],
-  patientId: number, day: string, excludeSessionId: number | null, offNotes: Map<number, string>): Promise<void> {
+async function heatOffTx(tx: any, lines: readonly { deviceId: number | string; variantKey?: string | null; code: string | null }[], items: readonly ExecutionItemInput[],
+  patientId: number, day: string, excludeSessionId: number | null, offNotes: Map<string, string>): Promise<void> {
   //  لا بندَ يُحجب يومَ الموجات أصلاً (لا حراريّ ولا أمواجَ فوق صوتية في الخطّة) ⟵ لا استعلام. القاعدةُ نفسُها التي تحجب (`heatOffOnShockwaveDay`).
   if (heatOffOnShockwaveDay(lines, [], true).length === 0) return;
   const earlier = rowsOf(await tx.execute(sql`SELECT 1 FROM physio_plan_session_items i
@@ -178,7 +181,8 @@ async function heatOffTx(tx: any, lines: readonly { deviceId: number | string; c
        AND d.code = ${SHOCKWAVE_DEVICE_CODE} AND s.id <> ${excludeSessionId ?? 0} LIMIT 1`)).length > 0;
   const heatOff = heatOffOnShockwaveDay(lines, items, earlier);
   if (items.some((i) => i.done && heatOff.includes(i.deviceId))) throw new PlanError(400, HEAT_ON_SHOCKWAVE_DAY_ERROR, HEAT_ON_SHOCKWAVE_DAY);
-  for (const id of heatOff) if (!offNotes.has(id)) offNotes.set(id, SHOCKWAVE_DAY_HEAT_NOTE);
+  //  §4.is — يومُ الموجات يحجب الجهازَ باستعمالاته كلِّها (القاعدةُ بالرمز)، والملاحظةُ لكلّ سطر.
+  for (const l of lines) if (heatOff.includes(Number(l.deviceId)) && !offNotes.has(lineKeyOf(l))) offNotes.set(lineKeyOf(l), SHOCKWAVE_DAY_HEAT_NOTE);
 }
 
 /** §4.hr — جلسةٌ من النوع نفسِه للمريض في يومها ولم يؤكّد المعالج ⟵ ٤٠٩ بالجلسة الموجودة، ولا يُكتب شيء (داخل المعاملة). */
@@ -235,6 +239,7 @@ export async function executeSession(p: {
     await assertNotParallelTx(tx, plan);
     const planLines = await tx.select({ deviceId: physioPlanDevices.deviceId, minutes: physioPlanDevices.minutes, code: devices.code,
       centreUse: physioPlanDevices.centreUse, displayOrder: physioPlanDevices.displayOrder,
+      variantKey: physioPlanDevices.variantKey, variantAr: physioPlanDevices.variantAr, variantEn: physioPlanDevices.variantEn,
       everyDays: physioPlanDevices.everyDays, times: physioPlanDevices.times, visitsFrom: physioPlanDevices.visitsFrom, visitsTo: physioPlanDevices.visitsTo })
       .from(physioPlanDevices).innerJoin(devices, eq(devices.id, physioPlanDevices.deviceId))
       .where(eq(physioPlanDevices.planId, plan.id));
@@ -242,31 +247,33 @@ export async function executeSession(p: {
     //  **المساعدُ يتناوب** (ترحيل ١٢٢، §4.cx): دورُه بعدد جلسات الخطّة قبل هذه — تحت قفل الخطّة، فجلستان متزامنتان لا تأخذان الدورَ نفسَه.
     const [{ n: sessionsSoFar }] = await tx.select({ n: sql<number>`count(*)::int` }).from(physioPlanSessions)
       .where(and(eq(physioPlanSessions.planId, plan.id), isNull(physioPlanSessions.cancelledAt)));
-    const { offTurnDeviceIds: adjunctOff, outOfRange } = sessionAdjuncts(planLines.map((l) => ({ ...l, deviceId: Number(l.deviceId) })), Number(sessionsSoFar));
+    //  §4.is — كلُّ ما يلي **بالسطر** (`lineKeyOf`: الجهازُ واستعمالُه) — استعمالان للتحفيز بندان.
+    const { offTurnKeys: adjunctOff, outOfRange } = sessionAdjunctLines(planLines.map((l) => ({ ...l, deviceId: Number(l.deviceId) })), Number(sessionsSoFar));
     //  §4.dn — **البندُ الدوريّ** (الموجاتُ الصادمة أسبوعياً): يُطلب حين يحين موعدُه بتاريخ هذه الجلسة، وإلّا فتركُه بلا سبب — كالمساعد الذي ليس دورَه.
     const scheduled = planLines.filter((l) => isScheduled(l));
-    const history = await scheduledDoneDates(tx, plan.id, scheduled.map((l) => Number(l.deviceId)), p.sessionDate);
-    const offNotes = new Map<number, string>();
+    const history = await scheduledDoneDates(tx, plan.id, scheduled, p.sessionDate);
+    const offNotes = new Map<string, string>();
     for (const l of scheduled) {
-      const st = scheduleState(l, history[Number(l.deviceId)] ?? [], p.sessionDate);
-      if (!st.due) offNotes.set(Number(l.deviceId), scheduleOffNote(st));
+      const st = scheduleState(l, history[lineKeyOf(l)] ?? [], p.sessionDate);
+      if (!st.due) offNotes.set(lineKeyOf(l), scheduleOffNote(st));
     }
     //  §4.ia التكملة ٤ — خارج نطاق الاستعمال: ملاحظتُه تسبق ملاحظةَ الموعد.
-    for (const o of outOfRange) offNotes.set(o.deviceId, o.note);
+    for (const o of outOfRange) offNotes.set(o.key, o.note);
     //  §4.hr — **يومُ الموجات الصادمة بلا جهازٍ حراريّ** (قرارُ سليم): يُردّ ما عُلّم منها، وتُحفظ «ليس دورَها» بلا سبب.
     await heatOffTx(tx, planLines, p.items, plan.patientId, p.sessionDate, null, offNotes);
     //  §4.hr — **بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها** (جوابُ سليم الأوّل «أ»): بندٌ دوريٌّ لم يكتمل عددُه ⟵ غيرُه «ليس دورَه».
-    const { remaining } = shockwaveRemaining(scheduled, (l) => scheduleState(l, history[Number(l.deviceId)] ?? [], p.sessionDate));
-    const afterBlock = afterBlockOffDevices(planLines, Number(sessionsSoFar), plan.totalSessions, remaining);
+    const { remaining } = shockwaveRemaining(scheduled, (l) => scheduleState(l, history[lineKeyOf(l)] ?? [], p.sessionDate));
+    const afterBlock = afterBlockOffKeys(planLines, Number(sessionsSoFar), plan.totalSessions, remaining);
     for (const id of afterBlock) if (!offNotes.has(id)) offNotes.set(id, AFTER_BLOCK_NOTE);
     const offTurnDeviceIds = [...adjunctOff, ...Array.from(offNotes.keys())];
     const offTurn = new Set(offTurnDeviceIds);
     const err = executionItemsError({
-      planDeviceIds: planLines.map((l) => Number(l.deviceId)), items: p.items,
+      planDeviceIds: planLines.map((l) => Number(l.deviceId)), planLineKeys: planLines.map(lineKeyOf), items: p.items,
       needleDeviceId: needle ? Number(needle.deviceId) : null, canDryNeedle: p.canDryNeedle, offTurnDeviceIds,
     });
     if (err) throw new PlanError(400, err);
-    const isOffTurn = (i: ExecutionItemInput) => !i.done && offTurn.has(i.deviceId);
+    const isOffTurn = (i: ExecutionItemInput) => !i.done && offTurn.has(lineKeyOf(i));
+    const lineOfItem = (i: ExecutionItemInput) => planLines.find((l) => lineKeyOf(l) === lineKeyOf(i));
 
     //  §4.dr — **تمارينُ المرحلة**: مرحلةُ رقم هذه الجلسة بنطاقات الخطّة، أو ما اختاره المعالج منها؛ والتمارينُ تمارينُها بأعيانها.
     let phasePosition: number | null = null;
@@ -296,14 +303,17 @@ export async function executeSession(p: {
       const devErr = exerciseDeviceError({ deviceDone: exItem ? exItem.done : null, items: p.exercises });
       if (devErr) throw new PlanError(400, devErr);
     }
+    //  §4.iq (البند ٠ من المراجعة) — **قيدُ ما بعد العملية النافذ يومَ الجلسة**: ما عُلّم «نُفّذ» من تمارين المرحلة المختارة وأجهزتها لا يخالفه.
+    await assertPostOpSessionTx(tx, plan.id, { sessionDate: p.sessionDate, phasePosition,
+      doneExerciseIds: (p.exercises ?? []).filter((x) => x.done).map((x) => x.exerciseId), doneDeviceIds: p.items.filter((i) => i.done).map((i) => i.deviceId) });
     const exerciseName = (id: number) => phaseLinks.find((x) => Number(x.exerciseId) === id)?.nameAr ?? `#${id}`;
     const skippedExercises = (p.exercises ?? []).filter((x) => !x.done).map((x) => `${exerciseName(x.exerciseId)} (${x.note})`).join("، ");
 
-    const doneCodes = p.items.filter((i) => i.done).map((i) => planLines.find((l) => Number(l.deviceId) === i.deviceId)!.code);
+    const doneCodes = p.items.filter((i) => i.done).map((i) => lineOfItem(i)!.code);
     const devNames = await tx.select({ id: devices.id, nameAr: devices.nameAr }).from(devices);
-    const nameOf = (id: number) => devNames.find((d) => d.id === id)?.nameAr ?? `#${id}`;
-    const doneText = p.items.filter((i) => i.done).map((i) => `${nameOf(i.deviceId)}${i.minutes ? ` ${i.minutes} د` : ""}`).join("، ");
-    const skipped = p.items.filter((i) => !i.done && !isOffTurn(i)).map((i) => `${nameOf(i.deviceId)} (${i.note})`).join("، ");
+    const nameOf = (i: ExecutionItemInput) => deviceLineName(devNames.find((d) => d.id === i.deviceId)?.nameAr ?? `#${i.deviceId}`, lineOfItem(i)?.variantAr);
+    const doneText = p.items.filter((i) => i.done).map((i) => `${nameOf(i)}${i.minutes ? ` ${i.minutes} د` : ""}`).join("، ");
+    const skipped = p.items.filter((i) => !i.done && !isOffTurn(i)).map((i) => `${nameOf(i)} (${i.note})`).join("، ");
 
     //  **زيارةُ جلسة العلاج الطبيعي** — كما يكتبها «تسجيل زيارة جلسة علاج طبيعي»: على قسم العلاج الطبيعي، وبنوع علاجٍ من قائمته.
     const [physioCase] = await tx.select({ id: patientCases.id, cost: patientCases.cost }).from(patientCases)
@@ -350,8 +360,9 @@ export async function executeSession(p: {
     }
     await tx.insert(physioPlanSessionItems).values(p.items.map((i) => ({
       sessionId: session.id, deviceId: i.deviceId, done: i.done, minutes: i.minutes,
-      note: isOffTurn(i) ? ((i.note ?? "").trim() || offNotes.get(i.deviceId) || ADJUNCT_OFF_TURN_NOTE) : i.note, offTurn: isOffTurn(i),
-      plannedMinutes: planLines.find((l) => Number(l.deviceId) === i.deviceId)?.minutes ?? null,
+      note: isOffTurn(i) ? ((i.note ?? "").trim() || offNotes.get(lineKeyOf(i)) || ADJUNCT_OFF_TURN_NOTE) : i.note, offTurn: isOffTurn(i),
+      plannedMinutes: lineOfItem(i)?.minutes ?? null,
+      variantKey: variantOf(i.variantKey), variantAr: lineOfItem(i)?.variantAr ?? null, variantEn: lineOfItem(i)?.variantEn ?? null,
     })));
 
     //  **العدّاداتُ من التنفيذ** — من يوم القفل فصاعداً وحده: صفُّ الفرع واليوم والوردية، وكلُّ بندٍ نُفّذ يزيد جهازَه واحداً.
@@ -415,7 +426,7 @@ function visitFieldsOf(items: VisitItem[], exercises: VisitExercise[], bought: R
 async function visitFieldsFromDbTx(tx: any, plan: { id: number; patientId: number }, sessionId: number) {
   const its = rowsOf(await tx.execute(sql`SELECT i.done, i.minutes, i.note, i.off_turn, d.code, d.name_ar, l.display_order
       FROM physio_plan_session_items i JOIN devices d ON d.id = i.device_id
-      LEFT JOIN physio_plan_devices l ON l.plan_id = ${plan.id} AND l.device_id = i.device_id WHERE i.session_id = ${sessionId}`));
+      LEFT JOIN physio_plan_devices l ON l.plan_id = ${plan.id} AND l.device_id = i.device_id AND l.variant_key = i.variant_key WHERE i.session_id = ${sessionId}`));
   const exs = rowsOf(await tx.execute(sql`SELECT e.done, e.note, e.display_order, x.name_ar FROM physio_plan_session_exercises e JOIN physio_exercises x ON x.id = e.exercise_id
       WHERE e.session_id = ${sessionId}`));
   const { bought } = await boughtByTypeTx(tx, plan);
@@ -484,6 +495,7 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
     }
   }
   const planLines = await tx.select({ deviceId: physioPlanDevices.deviceId, minutes: physioPlanDevices.minutes, code: devices.code, nameAr: devices.nameAr,
+    variantKey: physioPlanDevices.variantKey, variantAr: physioPlanDevices.variantAr, variantEn: physioPlanDevices.variantEn,
     centreUse: physioPlanDevices.centreUse, displayOrder: physioPlanDevices.displayOrder, everyDays: physioPlanDevices.everyDays, times: physioPlanDevices.times,
     visitsFrom: physioPlanDevices.visitsFrom, visitsTo: physioPlanDevices.visitsTo })
     .from(physioPlanDevices).innerJoin(devices, eq(devices.id, physioPlanDevices.deviceId)).where(eq(physioPlanDevices.planId, plan.id));
@@ -493,29 +505,30 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
     ? rowsOf(await tx.execute(sql`SELECT count(*)::int AS n FROM physio_plan_sessions WHERE plan_id = ${plan.id} AND cancelled_at IS NULL AND id < ${session.id}`))
     : await tx.select({ n: sql<number>`count(*)::int` }).from(physioPlanSessions).where(and(eq(physioPlanSessions.planId, plan.id), isNull(physioPlanSessions.cancelledAt)));
   const sessionsBefore = Number(before);
-  const { offTurnDeviceIds: adjunctOff, outOfRange } = sessionAdjuncts(planLines.map((l: any) => ({ ...l, deviceId: Number(l.deviceId) })), sessionsBefore);
+  //  §4.is — بالسطر (`lineKeyOf`) كالخطّة اليدوية.
+  const { offTurnKeys: adjunctOff, outOfRange } = sessionAdjunctLines(planLines.map((l: any) => ({ ...l, deviceId: Number(l.deviceId) })), sessionsBefore);
   const scheduled = myLines.filter((l: any) => isScheduled(l));
-  const history = await scheduledDoneDates(tx, plan.id, scheduled.map((l: any) => Number(l.deviceId)), sessionDate);
-  const offNotes = new Map<number, string>();
+  const history = await scheduledDoneDates(tx, plan.id, scheduled, sessionDate);
+  const offNotes = new Map<string, string>();
   for (const l of scheduled) {
-    const st = scheduleState(l, history[Number(l.deviceId)] ?? [], sessionDate);
-    if (!st.due) offNotes.set(Number(l.deviceId), scheduleOffNote(st));
+    const st = scheduleState(l, history[lineKeyOf(l)] ?? [], sessionDate);
+    if (!st.due) offNotes.set(lineKeyOf(l), scheduleOffNote(st));
   }
-  for (const o of outOfRange) if (myLines.some((l: any) => Number(l.deviceId) === o.deviceId)) offNotes.set(o.deviceId, o.note);
+  for (const o of outOfRange) if (myLines.some((l: any) => lineKeyOf(l) === o.key)) offNotes.set(o.key, o.note);
   //  §4.hr — **يومُ الموجات الصادمة بلا جهازٍ حراريّ**: الموجاتُ والأجهزةُ الحرارية كلُّها في جزء «الأجهزة»، فيُفحص بنودُ هذا التسجيل.
   await heatOffTx(tx, myLines, p.items, plan.patientId, sessionDate, session ? Number(session.id) : null, offNotes);
   //  §4.hr — **بعد اكتمال جلسات الخطّة: زيارةُ الموجات الصادمة وحدها** (جوابُ سليم الأوّل «أ»). الباقي يُحسب على بنود الخطّة الدورية كلِّها
   //  (لا بنود هذا الجزء وحده) — فحاملُ «التمارين» يرى تمارينَه «ليس دورَها» ما دامت الموجاتُ باقية.
   const allScheduled = planLines.filter((l: any) => isScheduled(l));
-  const allHistory = await scheduledDoneDates(tx, plan.id, allScheduled.map((l: any) => Number(l.deviceId)), sessionDate);
-  const sw = shockwaveRemaining(allScheduled, (l: any) => scheduleState(l, allHistory[Number(l.deviceId)] ?? [], sessionDate));
-  const afterBlock = afterBlockOffDevices(planLines, sessionsBefore, plan.totalSessions, sw.remaining);
+  const allHistory = await scheduledDoneDates(tx, plan.id, allScheduled, sessionDate);
+  const sw = shockwaveRemaining(allScheduled, (l: any) => scheduleState(l, allHistory[lineKeyOf(l)] ?? [], sessionDate));
+  const afterBlock = afterBlockOffKeys(planLines, sessionsBefore, plan.totalSessions, sw.remaining);
   const inAfterBlock = isAfterBlock(sessionsBefore, plan.totalSessions, sw.remaining);
-  for (const id of afterBlock) if (myLines.some((l: any) => Number(l.deviceId) === id) && !offNotes.has(id)) offNotes.set(id, AFTER_BLOCK_NOTE);
+  for (const id of afterBlock) if (myLines.some((l: any) => lineKeyOf(l) === id) && !offNotes.has(id)) offNotes.set(id, AFTER_BLOCK_NOTE);
   const offTurnDeviceIds = [...adjunctOff, ...Array.from(offNotes.keys())];
   const offTurn = new Set(offTurnDeviceIds);
   //  **بنودُ الأجزاء المسجَّلة بأعيانها** — لا جهازَ من جزء زميله ولا ناقص.
-  const err = executionItemsError({ planDeviceIds: myLines.map((l: any) => Number(l.deviceId)), items: p.items, needleDeviceId: needle ? Number(needle.deviceId) : null,
+  const err = executionItemsError({ planDeviceIds: myLines.map((l: any) => Number(l.deviceId)), planLineKeys: myLines.map(lineKeyOf), items: p.items, needleDeviceId: needle ? Number(needle.deviceId) : null,
     canDryNeedle: p.canDryNeedle, offTurnDeviceIds, requireOneDone: false });
   if (err) throw new PlanError(400, err);
   //  §4.hi (OQ-1 — قرارُ المالك «اعمل بتوصيتك»): **جهازٌ تمنعه معاينةٌ أحدث لا يُعلَّم «نُفّذ»** حتى يعدّل المعتمِدُ الخطّة — بالقاعدة نفسِها التي
@@ -526,7 +539,7 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
     const list = banned.filter((f) => bad.some((i) => myLines.find((l: any) => Number(l.deviceId) === i.deviceId)?.code === f.deviceCode));
     throw new PlanError(409, deviceForbiddenNowText(list), DEVICE_FORBIDDEN_NOW_CODE, { devices: list.map((f) => ({ deviceCode: f.deviceCode, nameAr: f.nameAr, reasonAr: f.reasonAr })) });
   }
-  const isOffTurn = (i: ExecutionItemInput) => !i.done && offTurn.has(i.deviceId);
+  const isOffTurn = (i: ExecutionItemInput) => !i.done && offTurn.has(lineKeyOf(i));
 
   const recordsExercises = requested.includes("exercises");
   if (!recordsExercises && ((p.exercises?.length ?? 0) > 0 || p.phasePosition != null || p.phaseManual)) {
@@ -562,12 +575,15 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
       if (exErr) throw new PlanError(400, exErr);
     }
   }
+  //  §4.iq (البند ٠ من المراجعة) — قيدُ ما بعد العملية النافذ يومَ الجلسة، على ما يسجّله هذا الجزءُ وحده.
+  await assertPostOpSessionTx(tx, plan.id, { sessionDate, phasePosition: recordsExercises ? phasePosition : null,
+    doneExerciseIds: recordsExercises ? exercises.filter((x) => x.done).map((x) => x.exerciseId) : [], doneDeviceIds: p.items.filter((i) => i.done).map((i) => i.deviceId) });
   //  **بندٌ واحدٌ نُفّذ على الأقلّ عند الفتح** — من الأجهزة أو التمارين معاً؛ والإكمالُ يقبل «لم يُنفَّذ» كلَّه بأسبابه (المريضُ رفض التمارين).
   if (!session && !p.items.some((i) => i.done) && !exercises.some((x) => x.done)) throw new PlanError(400, "لم يُعلَّم أيُّ بندٍ «نُفّذ» — لا جلسةَ تُسجَّل");
 
-  const nameOfLine = (id: number) => planLines.find((l: any) => Number(l.deviceId) === id);
-  const visitItems: VisitItem[] = p.items.map((i) => { const l = nameOfLine(i.deviceId)!;
-    return { code: String(l.code), nameAr: l.nameAr, done: i.done, minutes: i.minutes, note: isOffTurn(i) ? null : i.note, offTurn: isOffTurn(i), order: l.displayOrder ?? 1000 }; });
+  const nameOfLine = (i: ExecutionItemInput) => planLines.find((l: any) => lineKeyOf(l) === lineKeyOf(i));
+  const visitItems: VisitItem[] = p.items.map((i) => { const l = nameOfLine(i)!;
+    return { code: String(l.code), nameAr: deviceLineName(l.nameAr, l.variantAr), done: i.done, minutes: i.minutes, note: isOffTurn(i) ? null : i.note, offTurn: isOffTurn(i), order: l.displayOrder ?? 1000 }; });
   let visit: any; let visitBefore: any = null; let writeCounts: boolean;
   if (!session) {
     const { caseId, bought } = await boughtByTypeTx(tx, plan);
@@ -614,8 +630,9 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
   if (p.items.length) {
     await tx.insert(physioPlanSessionItems).values(p.items.map((i) => ({
       sessionId: session.id, deviceId: i.deviceId, done: i.done, minutes: i.minutes,
-      note: isOffTurn(i) ? ((i.note ?? "").trim() || offNotes.get(i.deviceId) || ADJUNCT_OFF_TURN_NOTE) : i.note, offTurn: isOffTurn(i),
-      plannedMinutes: planLines.find((l: any) => Number(l.deviceId) === i.deviceId)?.minutes ?? null,
+      note: isOffTurn(i) ? ((i.note ?? "").trim() || offNotes.get(lineKeyOf(i)) || ADJUNCT_OFF_TURN_NOTE) : i.note, offTurn: isOffTurn(i),
+      plannedMinutes: nameOfLine(i)?.minutes ?? null,
+      variantKey: variantOf(i.variantKey), variantAr: nameOfLine(i)?.variantAr ?? null, variantEn: nameOfLine(i)?.variantEn ?? null,
     })));
   }
   for (const part of requested) {
@@ -651,7 +668,9 @@ async function executeOpusPartsTx(tx: any, plan: any, p: Parameters<typeof execu
  * **بقفلٍ استشاريٍّ على (الفرع، اليوم، الوردية)** طوالَ المعاملة: جلستان لخطّتين مختلفتين في اللحظة نفسِها لا تُنشئان صفّين
  * ولا تضيع زيادةُ إحداهما — ولا اعتمادَ على قيدٍ فريد قد يغيب عن قاعدةٍ بُنيت بـ`db:push`.
  */
-async function bumpCounts(tx: any, branchId: number, date: string, shift: string, deviceIds: number[], delta: 1 | -1, userId: number | null) {
+async function bumpCounts(tx: any, branchId: number, date: string, shift: string, deviceIdsIn: number[], delta: 1 | -1, userId: number | null) {
+  //  §4.is — استعمالان للجهاز في جلسةٍ واحدة جلسةُ جهازٍ واحدة في العدّاد.
+  const deviceIds = Array.from(new Set(deviceIdsIn));
   if (!deviceIds.length) return;
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`physio_counts:${branchId}:${date}:${shift}`}))`);
   let [ds] = await tx.select({ id: dailySessions.id }).from(dailySessions)
@@ -719,7 +738,8 @@ export async function deviations(p: { branchIds: number[] | null; sinceDate: str
   const items = await db.select({
     sessionId: physioPlanSessionItems.sessionId, done: physioPlanSessionItems.done, minutes: physioPlanSessionItems.minutes,
     plannedMinutes: physioPlanSessionItems.plannedMinutes, note: physioPlanSessionItems.note, offTurn: physioPlanSessionItems.offTurn,
-    nameAr: devices.nameAr,
+    //  §4.is — الاسمُ باستعماله.
+    nameAr: sql<string>`CASE WHEN ${physioPlanSessionItems.variantAr} IS NOT NULL THEN ${devices.nameAr} || ' — ' || ${physioPlanSessionItems.variantAr} ELSE ${devices.nameAr} END`,
   }).from(physioPlanSessionItems).innerJoin(devices, eq(devices.id, physioPlanSessionItems.deviceId))
     .where(inArray(physioPlanSessionItems.sessionId, ss.map((s) => s.id)));
   //  §4.dr — والتمرينُ الذي لم يُنفَّذ اختلافٌ كالجهاز.
@@ -744,7 +764,8 @@ export async function deviations(p: { branchIds: number[] | null; sinceDate: str
 
 /** عدّاتُ التنفيذ لفرعٍ ويومٍ ووردية — بجانب اليدويّ في «إدخال الجلسات» أيّامَ العمل معاً. */
 export async function executionCounts(branchId: number, date: string, shift: string): Promise<Map<number, number>> {
-  const rows = await db.select({ deviceId: physioPlanSessionItems.deviceId, n: sql<number>`count(*)::int` })
+  //  §4.is — جلساتٌ لا بنود: استعمالان للجهاز في جلسةٍ واحدة يُعدّان مرّةً (كما يكتبها `bumpCounts`).
+  const rows = await db.select({ deviceId: physioPlanSessionItems.deviceId, n: sql<number>`count(DISTINCT ${physioPlanSessionItems.sessionId})::int` })
     .from(physioPlanSessionItems)
     .innerJoin(physioPlanSessions, eq(physioPlanSessions.id, physioPlanSessionItems.sessionId))
     .where(and(eq(physioPlanSessions.branchId, branchId), eq(physioPlanSessions.sessionDate, date), eq(physioPlanSessions.shift, shift),

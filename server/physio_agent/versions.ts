@@ -6,6 +6,7 @@
 //  • **يُلتزم ثمّ ٤٠٩** (D14): ما يجب حفظُه مع الردّ ٤٠٩ (اقتراحٌ صُحّح · قدُم) يُكتب ويُعاد نتيجةً `{ ok: false, code }` — لا كتابةَ ثمّ رميٌ في معاملةٍ واحدة.
 //  • الممنوعُ لكلّ ما بعد الاعتماد (D10): مصفوفةُ أحدث معاينةٍ حيّة ∪ ما منعه المعتمِدون في **كلّ** اعتمادٍ حيّ للمريض ∪ ما منعه المعتمِدُ في النسخة النافذة.
 import { applyExerciseDose, EXERCISE_DOSE_CODES, parseExerciseDose, structuredFromRow, structuredRow } from "@shared/physio_exercise_dose";
+import { deviceLineKey, deviceLineName, snapLineKey } from "@shared/physio_device_variant"; // §4.is
 import { structuredOf } from "@shared/physio_plan_versions";
 import { createHash } from "crypto";
 import { sql } from "drizzle-orm";
@@ -30,7 +31,7 @@ import { AgentJobError, cancelActiveJobsTx, enqueueReviseTx, jobOf, lockPatientA
 import { AgentStop } from "./model";
 import { constraintCards, examConstraintsOfRow, planJobQa } from "./constraints";
 import type { QaRound } from "@shared/physio_agent";
-import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, isConstraintIssue } from "@shared/physio_constraint_gate";
+import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintIdentity, constraintVerdict, isConstraintIssue } from "@shared/physio_constraint_gate";
 import { DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "@shared/physio_protocols";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
@@ -120,12 +121,13 @@ export async function snapshotFromGatedTx(ex: any, gated: GatedPlan, p: { patien
       stopRulesEn: gated.stopRulesEn, homeProgramAr: gated.homeProgramAr, homeProgramEn: gated.homeProgramEn, rationaleAr: gated.rationaleAr, rationaleEn: gated.rationaleEn },
     protocolTexts: protocolTextsOf(pr),
     forbidden: p.forbidden,
-    devices: gated.devices.map((d) => ({ deviceCode: d.deviceCode, nameAr: labels.get(d.deviceCode)?.nameAr ?? d.deviceCode, nameEn: labels.get(d.deviceCode)?.nameEn ?? d.deviceCode,
+    devices: gated.devices.map((d) => ({ deviceCode: d.deviceCode, nameAr: deviceLineName(labels.get(d.deviceCode)?.nameAr ?? d.deviceCode, d.variantAr), nameEn: deviceLineName(labels.get(d.deviceCode)?.nameEn ?? d.deviceCode, d.variantEn ?? d.variantAr),
       use: d.use, minutes: d.minutes, everyDays: d.everyDays, times: d.times, parameters: d.parameters, parametersEn: d.parametersEn, note: d.note, noteEn: d.noteEn,
       evidence: d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: d.btl, protocolParams: d.protocolParams,
       //  §4.ia — المرجعيُّ والفرديُّ و«يُكمَل بعد الزيارات» وشرطُ إعادة النظر.
       ...(d.protocolEveryDays != null ? { protocolEveryDays: d.protocolEveryDays, protocolTimes: d.protocolTimes ?? null } : {}),
       ...(d.afterBlock != null ? { afterBlock: d.afterBlock } : {}), ...(d.reassessAr ? { reassessAr: d.reassessAr } : {}),
+      ...(d.variantKey ? { variantKey: d.variantKey, variantAr: d.variantAr ?? null, variantEn: d.variantEn ?? null } : {}),
       ...(d.visitsFrom != null ? { visitsFrom: d.visitsFrom } : {}), ...(d.visitsTo != null ? { visitsTo: d.visitsTo } : {}) })),
     phases: gated.phases.map((ph) => ({ position: ph.position, nameAr: ph.nameAr, nameEn: ph.nameEn, sessionFrom: ph.sessionFrom, sessionTo: ph.sessionTo,
       timeframe: ph.timeframe, timeframeEn: ph.timeframeEn, goals: ph.goals, goalsEn: ph.goalsEn, education: ph.education, educationEn: ph.educationEn,
@@ -144,6 +146,8 @@ export async function snapshotFromGatedTx(ex: any, gated: GatedPlan, p: { patien
     sources: gated.sources.map((s): SnapSource => ({ ...s, addedBy: "opus", fetchedInJob: p.sources?.fetchedInJob ?? null })),
     removed: gated.removed,
     basis: await basisOf(ex, p.patientId, p.exam, p.gateCode ?? null, p.branchId, gated.mode === "library" ? gated.protocolId : null),
+    //  §4.ir — أهدافُ المراحل التي أسقطها Bionic AI بسببها (لا مفتاحَ بلا إسقاط — فبصمةُ ما قبلها كما هي).
+    ...(gated.droppedGoals?.length ? { droppedGoals: gated.droppedGoals } : {}),
   };
 }
 
@@ -165,7 +169,8 @@ export async function snapshotFromLiveRowsTx(ex: any, plan: Record<string, any>,
       stopRulesAr: null, stopRulesEn: null, homeProgramAr: null, homeProgramEn: null, rationaleAr: plan.notes ?? null, rationaleEn: plan.notes_en ?? null },
     protocolTexts: { ...EMPTY_PROTOCOL_TEXTS, exercises: plan.exercises ?? null, exercisesEn: plan.exercises_en ?? null },
     forbidden,
-    devices: devs.map((l) => ({ deviceCode: String(l.code), nameAr: String(l.name_ar || l.code), nameEn: String(l.name_en || l.code), use: l.centre_use === "adjunct" ? "adjunct" : "core",
+    devices: devs.map((l) => ({ deviceCode: String(l.code), ...(l.variant_key ? { variantKey: String(l.variant_key), variantAr: l.variant_ar ?? null, variantEn: l.variant_en ?? null } : {}),
+      nameAr: deviceLineName(String(l.name_ar || l.code), l.variant_ar), nameEn: deviceLineName(String(l.name_en || l.code), l.variant_en ?? l.variant_ar), use: l.centre_use === "adjunct" ? "adjunct" : "core",
       minutes: l.minutes ?? null, everyDays: l.every_days ?? null, times: l.times ?? null, parameters: l.parameters ?? null, parametersEn: l.parameters_en ?? null,
       note: l.note ?? null, noteEn: l.note_en ?? null, evidence: gated?.devices.find((d) => d.deviceCode === String(l.code))?.evidence ?? null,
       reasonAr: gated?.devices.find((d) => d.deviceCode === String(l.code))?.reasonAr ?? "", reasonEn: gated?.devices.find((d) => d.deviceCode === String(l.code))?.reasonEn ?? "",
@@ -195,7 +200,7 @@ export async function snapshotFromLiveRowsTx(ex: any, plan: Record<string, any>,
 function materialView(s: PlanSnapshot) {
   const c = composePlanColumns(s);
   return { c: { goals: c.goals, exercises: c.exercises, precautions: c.precautions, notes: c.notes, total: c.totalSessions, spw: c.sessionsPerWeek, min: c.sessionMinutes },
-    d: s.devices.map((d) => [d.deviceCode, d.use, d.minutes, d.everyDays, d.times, d.visitsFrom ?? null, d.visitsTo ?? null, d.btl ? { m: d.btl.modelId, p: d.btl.program, f: d.btl.fallback.map((f) => [f.key, f.value]) } : null]),
+    d: s.devices.map((d) => [snapLineKey(d), d.use, d.minutes, d.everyDays, d.times, d.visitsFrom ?? null, d.visitsTo ?? null, d.btl ? { m: d.btl.modelId, p: d.btl.program, f: d.btl.fallback.map((f) => [f.key, f.value]) } : null]),
     p: s.phases.map((p) => [p.position, p.sessionFrom, p.sessionTo, p.exercises.filter((x) => x.exerciseId > 0).map((x) => [x.exerciseId, x.sets, x.reps, x.holdSeconds, x.restSeconds,
       ...(x.doseStructured ? [x.visitNote ?? null, x.home ? [x.home.timesPerDay, x.home.daysPerWeek, x.home.noteAr] : null] : [])])]),
     m: s.measuresOwn ? s.measures.map((m) => [m.code, m.min, m.max]) : [] };
@@ -210,9 +215,9 @@ export async function writeChildRowsTx(tx: any, planId: number, s: PlanSnapshot)
     const id = labels.get(d.deviceCode)?.id;
     if (!id) continue;
     await tx.execute(sql`INSERT INTO physio_plan_devices (plan_id, device_id, minutes, parameters, parameters_en, note, note_en, centre_use, every_days, times, btl, display_order,
-        visits_from, visits_to)
+        visits_from, visits_to, variant_key, variant_ar, variant_en)
       VALUES (${planId}, ${id}, ${d.minutes}, ${d.parameters}, ${d.parametersEn}, ${d.note}, ${d.noteEn}, ${d.use}, ${d.everyDays}, ${d.times},
-        ${d.btl ? JSON.stringify(d.btl) : null}::jsonb, ${i}, ${d.visitsFrom ?? null}, ${d.visitsTo ?? null})`);
+        ${d.btl ? JSON.stringify(d.btl) : null}::jsonb, ${i}, ${d.visitsFrom ?? null}, ${d.visitsTo ?? null}, ${d.variantKey ?? ""}, ${d.variantAr ?? null}, ${d.variantEn ?? null})`);
   }
   await tx.execute(sql`DELETE FROM physio_plan_phases WHERE plan_id = ${planId}`);
   for (const ph of s.phases) {
@@ -317,23 +322,28 @@ export async function buildEditGateContext(ex: any, plan: Record<string, any>, b
       baseVersion: plan.opus_version ?? null, examConfirm: examConfirmOf(live),
       examPrecautions: live ? examPrecautions(readStoredAssessment(live.assessment)) : [],
       //  واقعةُ ٣٢٩٠ — قيودُ المعاينة الصريحة ونصوصُ البطاقات كاملةً: كلُّ نسخةٍ تُفحص بها (الاعتمادُ والتصحيحُ والتعديلُ وقبولُ اقتراح Bionic AI).
-      constraints: await planConstraints(ex, patientId, live, plan), constraintCards: await constraintCards(ex, exIds) },
+      constraints: await planConstraints(ex, patientId, live, plan, protocol?.code ?? null), constraintCards: await constraintCards(ex, exIds),
+      //  سليم Q7 — القيدُ الافتراضيّ ذو النهاية يحكم المراحلَ التي قد تبدأ قبلها: من اليوم بعد ما نُفّذ، بجلسةٍ في اليوم على الأكثر.
+      constraintTiming: { sessionsDone: done } },
     exam: live, protocol,
     basis: await basisOf(ex, patientId, live, gate?.code ?? null, Number(plan.branch_id), candidate.mode === "library" ? candidate.protocolId : null),
   };
 }
 /** §4.hx — **قيودُ الخطّة**: معاينةُ الإصدار الثاني أو الثالث للبوّابة واتّحادُها بأحدث معاينة علاجٍ طبيعيّ بأيّ استمارة (قد تكون الأولى بنصٍّ يمنع الانحناء). */
-async function planConstraints(ex: any, patientId: number, live: ExamRow | null, plan: Record<string, any>) {
-  return examConstraintsUnion(ex, patientId, live, await planJobQa(ex, plan));
+async function planConstraints(ex: any, patientId: number, live: ExamRow | null, plan: Record<string, any>, protocolCode: string | null) {
+  return examConstraintsUnion(ex, patientId, live, await planJobQa(ex, plan), protocolCode);
 }
 /** §4.hx — اتّحادُ قيود المعاينة الحيّة (بأجوبتها) وأحدثِ معاينة علاجٍ طبيعيّ بأيّ استمارة — **مصدرٌ واحد** للاعتماد (`planConstraints`)
  *  ولقرار إعادة الكاتب في الوظيفة (`reviewNeedsRewrite`): ما يحجب الاعتمادَ هو ما يُعيد الكاتب. */
-export async function examConstraintsUnion(ex: any, patientId: number, live: (ExamRow & { plan?: string | null }) | null, qa: readonly QaRound[]) {
-  const out = examConstraintsOfRow(live, qa);
+export async function examConstraintsUnion(ex: any, patientId: number, live: (ExamRow & { plan?: string | null }) | null, qa: readonly QaRound[],
+  protocolCode: string | null = null, asOf?: string) {
+  //  سليم Q7 — بالقيود الافتراضية بعد العملية (من المعاينة ورمز البروتوكول)، والاتّحادُ بالهويّة (`constraintIdentity`): قيدُ أسبوعٍ لا يُسقط قيدَ المعاينة بلا نهاية.
+  //  و`asOf` يومُ الجلسة في التنفيذ (§4.iq — البند ٠ من المراجعة)، وإلّا اليوم.
+  const out = examConstraintsOfRow(live, qa, { protocolCode, ...(asOf ? { asOf } : {}) });
   const newestAny = await newestPhysioExamId(ex, patientId);
   if (newestAny && newestAny !== live?.id) {
     const other = await loadExam(ex, newestAny);
-    for (const c of examConstraintsOfRow(other, [])) if (!out.some((x) => x.key === c.key)) out.push(c);
+    for (const c of examConstraintsOfRow(other, [], { protocolCode, ...(asOf ? { asOf } : {}) })) if (!out.some((x) => constraintIdentity(x) === constraintIdentity(c))) out.push(c);
   }
   return out;
 }
@@ -351,7 +361,7 @@ async function protocolRowOf(ex: any, s: PlanSnapshot) {
   return s.mode === "library" && s.protocolId ? rows(await ex.execute(sql`SELECT * FROM physio_protocols WHERE id = ${s.protocolId}`))[0] ?? null : null;
 }
 async function lookupsFor(ex: any, protocol: GateProtocol | null, ids: number[]): Promise<SnapLookups> {
-  return { cards: await cardsFor(ex, ids), deviceLabels: await deviceLabels(ex), protocolLines: protocol ? new Map(protocol.devices.map((d) => [d.deviceCode, d])) : null };
+  return { cards: await cardsFor(ex, ids), deviceLabels: await deviceLabels(ex), protocolLines: protocol ? new Map(protocol.devices.map((d) => [snapLineKey(d), d])) : null };
 }
 
 // ══ النسخُ: القراءة ════════════════════════════════════════════════════════════════════════════════════
@@ -497,7 +507,7 @@ export async function onOpusPlanClosingTx(tx: any, planId: number, reason: "plan
 /** **مراجعةُ المعتمِد لبنودٍ «لم يُتحقَّق من توافقها»** — ببصمتها الآن. والمخالفةُ لا تُراجَع (تُزال أو تُعدَّل أو تُستبدل)، والهدفُ المجهول خطأ. */
 function withConstraintReviews(c: PlanSnapshot, ctx: EditGateContext, targets: readonly string[] | undefined, byName: string | null): { ok: true; snapshot: PlanSnapshot } | Refused {
   if (!targets?.length) return { ok: true, snapshot: c };
-  const v = constraintVerdict(c, ctx.constraints ?? [], ctx.constraintCards ?? new Map());
+  const v = constraintVerdict(c, ctx.constraints ?? [], ctx.constraintCards ?? new Map(), ctx.constraintTiming);
   const out = clone(c);
   const reviews = (out.constraintReviews ?? []).slice();
   for (const t of targets) {
@@ -534,7 +544,7 @@ export async function proposalConstraintCheck(planId: number) {
   if (!pc) return null;
   const { plan, result, exam, candidate } = pc;
   const g = await buildEditGateContext(db, plan, null, candidate, { examId: exam?.id ?? null });
-  const v = constraintVerdict(candidate, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map());
+  const v = constraintVerdict(candidate, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map(), g.ctx.constraintTiming);
   return {
     constraints: v.constraints, findings: v.findings, reviewedTargets: v.reviewedTargets,
     constraintIssueIds: (g.ctx.constraints?.length ?? 0) > 0 ? unresolvedMajorsOf(result).filter(isConstraintIssue).map((i) => i.id) : [],
@@ -556,7 +566,7 @@ function proposalScheduleCheck(res: EditGateResult) {
   const issues = res.blocking.filter((b) => SCHEDULE_FIX_CODES.has(b.code)).map((b) => ({ code: b.code, target: b.target, reasonAr: b.reasonAr }));
   return {
     issues,
-    devices: res.snapshot.devices.filter((d) => d.deviceCode !== "exercise").map((d) => ({ deviceCode: d.deviceCode, nameAr: d.nameAr, use: d.use,
+    devices: res.snapshot.devices.filter((d) => d.deviceCode !== "exercise").map((d) => ({ deviceCode: d.deviceCode, ...(d.variantKey ? { variantKey: d.variantKey } : {}), nameAr: d.nameAr, use: d.use,
       minutes: d.minutes ?? null, everyDays: d.everyDays ?? null, times: d.times ?? null, afterBlock: d.afterBlock === true,
       reasonAr: d.reasonAr || null, reassessAr: d.reassessAr ?? null, visitsFrom: d.visitsFrom ?? null, visitsTo: d.visitsTo ?? null })),
     totalSessions: res.snapshot.totalSessions ?? null,
@@ -631,18 +641,21 @@ export async function correctProposalConstraints(planId: number, body: any, acto
       //  العربيُّ ما كتبه المعتمِد، والإنكليزيُّ القديم يُمحى دائماً (قد يحمل المخالفةَ وحده).
       c.texts.homeProgramAr = t; c.texts.homeProgramEn = null;
     }
-    for (const code of removeDevices) {
-      const d = c.devices.find((x) => x.deviceCode === code);
+    //  §4.is — **بالسطر** (`snapLineKey`): مفتاحُ الإزالة هدفُ البند نفسُه (`device:<الرمز>` للسطر الوحيد و`device:<الرمز>#<الاستعمال>`)، فإزالةُ استعمالٍ
+    //  لا تزيل استعمالَ الجهاز الآخر، وتصحيحُ الجدول على السطر المسمّى لا على أوّل سطرٍ بالرمز.
+    for (const lineKey of removeDevices) {
+      const d = c.devices.find((x) => snapLineKey(x) === lineKey);
       if (!d) return refused(400, "correction_invalid", "جهازٌ ليس في الخطّة — أعد تحميلها");
-      c.devices = c.devices.filter((x) => x.deviceCode !== code);
-      c.removed.push({ deviceCode: code, reasonAr: "أزاله المعتمِدُ لقيدٍ في المعاينة", by: "approver", code: "constraint_fix" });
+      c.devices = c.devices.filter((x) => snapLineKey(x) !== lineKey);
+      c.removed.push({ deviceCode: d.deviceCode, reasonAr: "أزاله المعتمِدُ لقيدٍ في المعاينة", by: "approver", code: "constraint_fix" });
     }
     for (const sd of schedIn) {
-      const d = c.devices.find((x) => x.deviceCode === String(sd?.deviceCode ?? ""));
+      const lineKey = deviceLineKey(String(sd?.deviceCode ?? ""), typeof sd?.variantKey === "string" ? sd.variantKey : null);
+      const d = c.devices.find((x) => snapLineKey(x) === lineKey);
       if (!d) return refused(400, "correction_invalid", "جهازٌ ليس في الخطّة — أعد تحميلها");
       //  إزالةُ الجهاز من «جدول الأجهزة» (مراجعةُ Codex على #867): بديلُ كتابة السبب والشرط أو جدولٍ يتّسع.
       if (sd.remove === true) {
-        c.devices = c.devices.filter((x) => x.deviceCode !== d.deviceCode);
+        c.devices = c.devices.filter((x) => snapLineKey(x) !== lineKey);
         c.removed.push({ deviceCode: d.deviceCode, reasonAr: "أزاله المعتمِدُ لتصحيح جدول الأجهزة", by: "approver", code: "schedule_fix" });
         continue;
       }
@@ -707,7 +720,7 @@ export async function correctProposalConstraints(planId: number, body: any, acto
     const next = { ...result, final: { ...result.final, regated: { snapshot: res.snapshot, gateLog: res.log, at, gated },
       ...(touchedConstraints ? { constraintFix: stamp } : {}), ...(schedIn.length || doseIn.length ? { scheduleFix: stamp } : {}) } };
     await tx.execute(sql`UPDATE physio_agent_jobs SET result = ${JSON.stringify(next)}::jsonb, updated_at = now() WHERE id = ${job.id}`);
-    const v = constraintVerdict(res.snapshot, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map());
+    const v = constraintVerdict(res.snapshot, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map(), g.ctx.constraintTiming);
     await logAudit({ entityType: "physio_plan", entityId: planId, action: "proposal_constraint_fix", userId: actor.userId, userName: actor.name, branchId: plan.branch_id,
       newValues: { jobId: Number(job.id), removed: removes.map(key), removedDevices: removeDevices, adapted: adapts.map(key), reviewed: reviewTargets, remaining: v.findings.map((f) => `${f.kind}:${f.target}`),
         ...(schedIn.length ? { deviceSchedule: schedIn } : {}), ...(doseIn.length ? { exerciseDose: doseIn } : {}) },

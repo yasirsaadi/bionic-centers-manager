@@ -25,9 +25,12 @@ import { ar, opusGet, opusPost, versionKey, type EditPreviewResponse, type Versi
 import { GateLogList } from "@/components/physio/OpusProposalView";
 import { PlanDiffView } from "@/components/physio/OpusVersions";
 import { invalidateOpusPlan } from "@/components/physio/OpusAmend";
+import { addableDeviceLines, planLineName, snapLineKey, type ProtocolLineView } from "@shared/physio_device_variant";
 
 interface Matrix { devices: { id: number; code: string; nameAr: string; nameEn: string }[]; available: string[] }
 type Lib = { id: number; nameAr: string; nameEn: string; status: string; isArchived?: boolean }[];
+/** §4.is — أسطرُ البروتوكول باستعمالاتها (للاسم وللإضافة). */
+type ProtoLines = { devices: ProtocolLineView[] };
 
 const REASON_MIN = 3;
 const toNum = (v: string): number | null => {
@@ -76,6 +79,9 @@ export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessi
   const [preview, setPreview] = useState<{ edit: string; r: EditPreviewResponse } | null>(null);
   const [confirmSave, setConfirmSave] = useState(false);
   const base: PlanSnapshot | null = vq.data?.snapshot ?? null;
+  //  §4.is — بروتوكولُ الخطّة: استعمالاتُ كلّ جهاز تُضاف سطراً سطراً، وتسمّي السطرَ المضاف.
+  const protoId = base?.mode === "library" ? base.protocolId : null;
+  const proto = useQuery<ProtoLines>({ queryKey: ["/api/physio/protocols", protoId], queryFn: () => opusGet(`/api/physio/protocols/${protoId}`), enabled: Boolean(protoId) });
   useEffect(() => { if (base && !draft) setDraft(editFromSnapshot(base)); }, [base]);
   const changedUnderneath = opusVersion !== baseVersion;
 
@@ -109,9 +115,14 @@ export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessi
   const set = (patch: Partial<PlanEdit>) => setDraft((d) => (d ? { ...d, ...patch } : d));
   const setDev = (i: number, patch: Partial<PlanEditDevice>) => set({ devices: draft.devices.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   const forbiddenCodes = new Map(base.forbidden.map((f) => [f.deviceCode, f.reasonAr]));
-  const deviceName = (code: string) => base.devices.find((d) => d.deviceCode === code)?.nameAr ?? matrix.data?.devices.find((d) => d.code === code)?.nameAr ?? code;
+  //  §4.is — **بالسطر**: اسمُ كلّ استعمالٍ من سطره في النسخة أو من البروتوكول — لا اسمُ أوّل سطرٍ بالرمز.
+  const deviceName = (d: { deviceCode: string; variantKey?: string | null }) =>
+    planLineName(d, base.devices, proto.data?.devices ?? [], matrix.data?.devices.find((x) => x.code === d.deviceCode)?.nameAr ?? d.deviceCode);
   const exName = (id: number) => base.phases.flatMap((p) => p.exercises).find((x) => x.exerciseId === id)?.nameAr ?? lib.data?.find((x) => x.id === id)?.nameAr ?? `تمرين رقم ${ar(id)}`;
-  const addable = (matrix.data?.devices ?? []).filter((d) => (matrix.data?.available ?? []).includes(`${d.id}:${branchId}`) && !draft.devices.some((x) => x.deviceCode === d.code));
+  //  هدفُ سجلّ البوّابات `device:<الرمز>` أو `device:<الرمز>#<الاستعمال>` — الاسمُ بالسطر.
+  const nameOfTarget = (key: string) => { const [code, v] = key.split("#"); return deviceName({ deviceCode: code, variantKey: v ?? null }); };
+  //  ما يُضاف **سطراً سطراً** (`addableDeviceLines`): استعمالاتُ الجهاز المفصول كلٌّ وحده، والمستبعَدُ السطرُ الذي في المسوّدة.
+  const addable = addableDeviceLines((matrix.data?.devices ?? []).filter((d) => (matrix.data?.available ?? []).includes(`${d.id}:${branchId}`)), proto.data?.devices ?? [], draft.devices);
   const inBasePhase = (pos: number, id: number) => Boolean(base.phases.find((p) => p.position === pos)?.exercises.some((x) => x.exerciseId === id));
   const reasonOf = (pos: number, id: number) => draft.exerciseReasons.find((r) => r.phase === pos && r.exerciseId === id)?.reasonAr ?? "";
   const setReasonOf = (pos: number, id: number, v: string) => set({ exerciseReasons: [...draft.exerciseReasons.filter((r) => !(r.phase === pos && r.exerciseId === id)),
@@ -167,33 +178,34 @@ export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessi
         {draft.devices.map((d, i) => {
           const models = btlModelsFor(d.deviceCode);
           const model = btlModelById(d.btlModelId);
+          const lk = snapLineKey(d);
           return (
-            <div key={d.deviceCode} className="rounded-md border p-2 space-y-2 bg-slate-50/50" data-testid={`opus-edit-device-${d.deviceCode}`}>
+            <div key={lk} className="rounded-md border p-2 space-y-2 bg-slate-50/50" data-testid={`opus-edit-device-${lk}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <b className="text-sm">{deviceName(d.deviceCode)}</b>
+                <b className="text-sm">{deviceName(d)}</b>
                 <div className="flex items-center gap-1">
-                  <select className="rounded-md border px-2 py-1 text-xs bg-white" value={d.use} onChange={(e) => setDev(i, { use: e.target.value as "core" | "adjunct" })} data-testid={`select-opus-edit-use-${d.deviceCode}`}>
+                  <select className="rounded-md border px-2 py-1 text-xs bg-white" value={d.use} onChange={(e) => setDev(i, { use: e.target.value as "core" | "adjunct" })} data-testid={`select-opus-edit-use-${lk}`}>
                     <option value="core">أساسيّ — كلَّ جلسة</option>
                     <option value="adjunct">مساعد — بالتناوب</option>
                   </select>
                   <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="احذف الجهاز" onClick={() => set({ devices: draft.devices.filter((_, j) => j !== i) })}
-                    data-testid={`button-opus-edit-remove-${d.deviceCode}`}><Trash2 className="w-4 h-4 text-destructive" /></Button>
+                    data-testid={`button-opus-edit-remove-${lk}`}><Trash2 className="w-4 h-4 text-destructive" /></Button>
                 </div>
               </div>
               <div className="grid grid-cols-3 gap-2">
-                <NumField label="الدقائق" value={d.minutes} onChange={(n) => setDev(i, { minutes: n === null ? null : Math.trunc(n) })} testId={`input-opus-edit-dmin-${d.deviceCode}`} />
+                <NumField label="الدقائق" value={d.minutes} onChange={(n) => setDev(i, { minutes: n === null ? null : Math.trunc(n) })} testId={`input-opus-edit-dmin-${lk}`} />
                 <NumField label="كلّ كم يوماً (اختياري)" value={d.everyDays} onChange={(n) => setDev(i, { everyDays: n === null ? null : Math.trunc(n) })} />
                 <NumField label="كم مرّة" value={d.times} onChange={(n) => setDev(i, { times: n === null ? null : Math.trunc(n) })} />
               </div>
               {models.length > 0 && (
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="grid gap-1 text-xs min-w-0">جهاز BTL
-                    <select className="rounded-md border px-2 h-9 bg-white text-sm w-full min-w-0" value={d.btlModelId ?? ""} data-testid={`select-opus-edit-model-${d.deviceCode}`}
+                    <select className="rounded-md border px-2 h-9 bg-white text-sm w-full min-w-0" value={d.btlModelId ?? ""} data-testid={`select-opus-edit-model-${lk}`}
                       onChange={(e) => setDev(i, { btlModelId: e.target.value || null, program: null, fallback: [] })}>
                       <option value="">— بلا موديل</option>
                       {models.map((m) => <option key={m.id} value={m.id} title={m.nameAr}>{m.nameAr}</option>)}
                     </select>
-                    {model && <span className="text-[11px] text-slate-600 break-words" data-testid={`opus-edit-model-name-${d.deviceCode}`}>{model.nameAr}</span>}
+                    {model && <span className="text-[11px] text-slate-600 break-words" data-testid={`opus-edit-model-name-${lk}`}>{model.nameAr}</span>}
                   </label>
                   <label className="grid gap-1 text-xs min-w-0">البرنامج الجاهز
                     <select className="rounded-md border px-2 h-9 bg-white text-sm w-full min-w-0" disabled={!model?.programs.length} value={d.program ?? ""} onChange={(e) => setDev(i, { program: e.target.value || null })}>
@@ -216,9 +228,9 @@ export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessi
                       setDev(i, { fallback: value === null ? rest : [...rest, { key: p.key, value, source }] });
                     };
                     return (
-                      <div key={p.key} className="grid grid-cols-[1fr_6rem] sm:grid-cols-[12rem_6rem_1fr] gap-2 items-end text-xs" data-testid={`opus-edit-param-${d.deviceCode}-${p.key}`}>
+                      <div key={p.key} className="grid grid-cols-[1fr_6rem] sm:grid-cols-[12rem_6rem_1fr] gap-2 items-end text-xs" data-testid={`opus-edit-param-${lk}-${p.key}`}>
                         <span className="min-w-0 pb-2">{p.labelAr} <span className="text-muted-foreground">({ar(p.min)}–{ar(p.max)} {unitAr(p.unit)})</span></span>
-                        <NumField label="" value={f?.value ?? null} onChange={(n) => upd({ value: n })} testId={`input-opus-edit-param-${d.deviceCode}-${p.key}`} />
+                        <NumField label="" value={f?.value ?? null} onChange={(n) => upd({ value: n })} testId={`input-opus-edit-param-${lk}-${p.key}`} />
                         <select className="rounded-md border px-2 h-9 bg-white text-xs col-span-2 sm:col-span-1 w-full min-w-0" value={f?.source ?? "approver"} disabled={!f}
                           onChange={(e) => upd({ source: e.target.value })}>
                           <option value="approver">المصدر: المعتمِد</option>
@@ -238,12 +250,12 @@ export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessi
         })}
         <select className="w-full min-w-0 rounded-md border px-2 py-2 text-sm bg-white" value="" data-testid="select-opus-edit-add-device"
           onChange={(e) => {
-            const dv = addable.find((x) => x.code === e.target.value);
+            const dv = addable.find((x) => x.key === e.target.value);
             if (dv && !forbiddenCodes.has(dv.code)) set({ devices: [...draft.devices, { deviceCode: dv.code, use: "adjunct", minutes: null, everyDays: null, times: null, noteAr: null,
-              btlModelId: btlModelsFor(dv.code)[0]?.id ?? null, program: null, fallback: [] }] });
+              btlModelId: btlModelsFor(dv.code)[0]?.id ?? null, program: null, fallback: [], ...(dv.variantKey ? { variantKey: dv.variantKey } : {}) }] });
           }}>
           <option value="">+ إضافة جهاز من أجهزة الفرع…</option>
-          {addable.map((dv) => <option key={dv.code} value={dv.code} disabled={forbiddenCodes.has(dv.code)}>
+          {addable.map((dv) => <option key={dv.key} value={dv.key} disabled={forbiddenCodes.has(dv.code)}>
             {dv.nameAr}{forbiddenCodes.has(dv.code) ? ` — ممنوع: ${forbiddenCodes.get(dv.code)}` : ""}</option>)}
         </select>
       </Box>
@@ -289,7 +301,7 @@ export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessi
           {r.blocking.length > 0 ? (
             <div className="rounded-md border border-red-300 bg-red-50 p-2 space-y-1.5" data-testid="opus-edit-blocking">
               <div className="text-sm font-bold text-red-900">ما يمنع الحفظ ({ar(r.blocking.length)})</div>
-              <GateLogList entries={r.blocking as GateLogEntry[]} devName={deviceName} exName={(id) => (id === null ? "—" : exName(id))} />
+              <GateLogList entries={r.blocking as GateLogEntry[]} devName={nameOfTarget} exName={(id) => (id === null ? "—" : exName(id))} />
               {/* §4.hx — بندٌ «لم يُتحقَّق من توافقه» مع قيود المعاينة: يراجعه المعتمِد هنا (والمخالفةُ تُزال أو تُعدَّل، لا تُراجَع). */}
               {(r.blocking as GateLogEntry[]).filter((b) => b.code === "exam_constraint_unverified" && b.target).map((b) => {
                 const t = b.target!;
@@ -318,7 +330,7 @@ export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessi
           {r.warnings.length > 0 && (
             <div className="rounded-md border border-amber-300 bg-amber-50 p-2" data-testid="opus-edit-warnings">
               <div className="text-xs font-bold text-amber-950 mb-1">تنبيهات — لا تمنع</div>
-              <GateLogList entries={r.warnings as GateLogEntry[]} devName={deviceName} exName={(id) => (id === null ? "—" : exName(id))} />
+              <GateLogList entries={r.warnings as GateLogEntry[]} devName={nameOfTarget} exName={(id) => (id === null ? "—" : exName(id))} />
             </div>
           )}
           {r.noChange ? <p className="m-0 text-sm text-muted-foreground" data-testid="opus-edit-nochange">لا تغيير عن النسخة {ar(baseVersion)}.</p> : (

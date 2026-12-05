@@ -14,6 +14,7 @@
 //   POST /api/physio/plans/:id/change-protocol — تغييرُ نوع الخطّة (بروتوكولٌ آخر)، لهما حصراً
 //   GET  /api/physio/plans/:id/assignee-candidates · PUT /api/physio/plans/:id/assignees
 //   POST /api/physio/plans/:id/home-sheet/telegram — ورقةُ تمارين البيت (PDF الصفحة المطبوعة) إلى تلغرام المريض (§4.ds)
+import { deviceLineKey, variantKeyError, variantOf } from "@shared/physio_device_variant";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import multer from "multer";
@@ -94,12 +95,14 @@ export function parsePlanBody(b: any): store.PlanInput | string {
   const tooLong = doseError(dose);
   if (tooLong) return tooLong;
   if (!Array.isArray(b?.devices) || b.devices.length > 40) return "قائمةُ الأجهزة غير صالحة";
-  const seen = new Set<number>();
+  const seen = new Set<string>();
   const devices: store.PlanDeviceInput[] = [];
   for (const d of b.devices) {
     const deviceId = Number(d?.deviceId);
-    if (!Number.isInteger(deviceId) || deviceId <= 0 || seen.has(deviceId)) return "جهازٌ غير صالح أو مكرّر";
-    seen.add(deviceId);
+    //  §4.is — المكرّرُ الجهازُ نفسُه بالاستعمال نفسِه؛ واستعمالان للجهاز سطران.
+    const variantKey = variantOf(d?.variantKey);
+    if (!Number.isInteger(deviceId) || deviceId <= 0 || variantKeyError(variantKey) || seen.has(deviceLineKey(deviceId, variantKey))) return "جهازٌ غير صالح أو مكرّر";
+    seen.add(deviceLineKey(deviceId, variantKey));
     const minutes = intIn(d?.minutes, 1, 120);
     if (minutes === "bad") return "دقائقُ الجهاز 1–120";
     //  ترحيل ١٢٢ — أساسيٌّ أو مساعدٌ بالتناوب؛ والغائبُ (شاشةٌ أقدم) أساسيٌّ كما كانت الخطّةُ تُنفَّذ.
@@ -108,7 +111,8 @@ export function parsePlanBody(b: any): store.PlanInput | string {
     const schedule = normalizeSchedule(d?.everyDays, d?.times);
     if (typeof schedule === "string") return schedule;
     devices.push({ deviceId, minutes, parameters: text(d?.parameters, DEVICE_TEXT_MAX), parametersEn: text(d?.parametersEn, DEVICE_TEXT_MAX),
-      note: text(d?.note, DEVICE_TEXT_MAX), noteEn: text(d?.noteEn, DEVICE_TEXT_MAX), centreUse: d?.centreUse === "adjunct" ? "adjunct" : "core", ...schedule });
+      note: text(d?.note, DEVICE_TEXT_MAX), noteEn: text(d?.noteEn, DEVICE_TEXT_MAX), centreUse: d?.centreUse === "adjunct" ? "adjunct" : "core", ...schedule,
+      variantKey, variantAr: variantKey ? text(d?.variantAr, 120) : null, variantEn: variantKey ? text(d?.variantEn, 120) : null });
   }
   return {
     titleAr, titleEn: text(b?.titleEn, 300),
@@ -334,9 +338,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       if (!l) return;
       const plan = await store.getPlan(l.row.id);
       const scope = scopeOf(req, l.s);
-      //  §4.dq — **إعداداتُ جهازٍ ناقصة في البروتوكول** لمن يبدأ الخطّةَ أو يعتمدها: يُطلب منه أن يذكّر المشرفَ العام (والمشرفُ نفسُه يُدَلّ على البروتوكول).
-      const writesOrApproves = canWritePlans(l.s) || canApprovePlans(l.s);
-      const gaps = writesOrApproves && !isPlanClosed(l.row.status) ? await store.planSettingsGapsFor(l.row) : null;
+      //  §4.ir (قرارُ سليم ٢) — لافتةُ «إعداداتُ الجهاز ناقصة — ذكّر سليم» (§4.dq) تقاعدت للخطط: الجهازُ يعمل ببرنامجه الداخليّ ويختار إعداداتِه،
+      //  فلا يُطلب من الأخصائيّ تذكير. **وجوابُ سليم Q5 (٢٠٢٦-١٢-٠٥) رفع شرطَ اعتماد البروتوكول نفسَه** (§4.dn التكملة) — `settingsGaps: null` لقارئٍ قديم.
       const isOpusLive = l.row.origin === "opus" && !isOpusAwaiting(l.row);
       //  §4.hi — يدويةٌ بجانب خطّة Bionic AI معتمَدة: لا تبدأ ولا تُنفَّذ بلا سماحٍ مكتوب.
       const parallel = await parallelView(l.row, l.s);
@@ -353,21 +356,15 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
         //  §4.hi (الثغرةُ ٣) — ولخطّة Bionic AI: لحامل جزء «التمارين» والمعتمِد وحدهم (`canPrint` · `blockedReason`).
         homeSheet: await homeSheetFor(l.row, l.s, scope),
         parallelOpus: parallel,
-        settingsGaps: gaps ? { ...gaps, supervisors: gaps.supervisors.map((u) => u.name), youFill: l.s.permissions?.canSupervisePhysio === true } : null,
+        settingsGaps: null,
         ...(await opusPlanFields(l.row, l.s)) });
     } catch (e) { fail(res, e); }
   });
 
-  //  §4.dq — **«ذكّر المشرف»** بإعدادات الجهاز الناقصة في البروتوكول: لمن يكتب الخططَ أو يعتمدها، وبسطر تدقيقٍ على البروتوكول يراه المشرف.
-  app.post("/api/physio/plans/:id/remind-settings", isAuthenticated, async (req: any, res) => {
-    try {
-      const l = await loadPlan(req, res, idOf(req.params.id));
-      if (!l) return;
-      if (!canWritePlans(l.s) && !canApprovePlans(l.s)) return res.status(403).json({ error: "لكاتبي الخطط والمشرف والمسؤول" });
-      if (isPlanClosed(l.row.status)) return res.status(409).json({ error: "الخطّةُ منتهية" });
-      //  الإرسالُ وسطرُ التدقيق في معاملةٍ واحدة تحت قفل البروتوكول (`remindPlanSettings`).
-      res.json(await store.remindPlanSettings(l.row, actor(l.s), { ip: req.ip ?? null, userAgent: req.get("user-agent") ?? null }));
-    } catch (e) { fail(res, e); }
+  //  §4.dq — «ذكّر المشرف» بإعدادات الجهاز الناقصة **تقاعد بجواب سليم Q5 (٢٠٢٦-١٢-٠٥)**: أجهزةُ المركز تعمل ببرامجها الداخلية، فلا إعداداتٍ
+  //  تُطلب قبل الاعتماد ولا تذكير. والنقطةُ باقيةٌ بردٍّ صريح (٤١٠) لصفحةٍ قديمةٍ مفتوحة — لا ترسل شيئاً ولا تكتب شيئاً.
+  app.post("/api/physio/plans/:id/remind-settings", isAuthenticated, (_req: any, res) => {
+    res.status(410).json({ error: "لم يعد التذكيرُ بإعدادات الجهاز مطلوباً — أجهزةُ المركز تعمل ببرامجها الداخلية", code: "settings_reminder_retired" });
   });
 
   //  §4.ds — **ورقةُ تمارين البيت إلى تلغرام المريض**: الملفُّ من صفحة الطباعة، والمرحلةُ وتمارينُها تُفحص على الخطّة، ونصُّ الرسالة من الخادم.
@@ -770,7 +767,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       }
       if (!Array.isArray(req.body?.items) || req.body.items.length > 40) return res.status(400).json({ error: "البنودُ غير صالحة" });
       const items = req.body.items.map((i: any) => ({
-        deviceId: Number(i?.deviceId), done: i?.done === true,
+        deviceId: Number(i?.deviceId), done: i?.done === true, variantKey: variantOf(i?.variantKey),
         minutes: i?.minutes === "" || i?.minutes == null ? null : Number(i.minutes),
         note: typeof i?.note === "string" && i.note.trim() ? i.note.trim().slice(0, 500) : null,
       }));

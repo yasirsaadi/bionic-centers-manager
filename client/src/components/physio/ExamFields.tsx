@@ -44,7 +44,7 @@ export function FieldBox({ label, required, missing, hint, children, testId, inl
   missingNote?: string;
 }) {
   return (
-    <div className={cn("min-w-0 rounded-md p-1.5", inline ? "flex flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 last:border-b-0" : "flex flex-col gap-1",
+    <div className={cn("min-w-0 rounded-md p-1.5", inline ? "flex flex-row flex-wrap items-center content-start justify-between gap-x-3 gap-y-1 border-b border-slate-100 last:border-b-0" : "flex flex-col gap-1",
       missing ? "bg-red-50 ring-2 ring-red-500" : asked && "bg-violet-50 ring-2 ring-violet-400")} data-testid={testId} data-missing={missing ? "1" : undefined}
       data-asked={asked ? "1" : undefined}>
       <label className={cn("text-sm font-semibold", missing ? "text-red-700" : "text-slate-800")}>

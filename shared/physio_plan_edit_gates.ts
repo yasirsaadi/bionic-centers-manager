@@ -5,16 +5,18 @@
 //   • `opus_amend` — ما يقترحه Opus يُحذف أو يُقصّ بسطرٍ في السجلّ (`by: "gate"`)، كما في كتابته الأولى.
 //   • `approval` / `accept` — الاقتراحُ يُعاد فحصُه عند الحفظ: أيُّ تغيير ⟵ `changed` (يحفظ الخادمُ الاقتراحَ المصحَّح ويقول «تغيّر منذ فتحتَه»).
 // وما يمنع في كلّ حال: البوّابةُ مغلقة أو لا معاينةَ حيّة، والعددُ دون ما نُفّذ، والجرعةُ غيرُ صالحة، والخطّةُ الفارغة، والمراحلُ خارجَ بنية البروتوكول.
+import { snapLineKey, variantOf } from "./physio_device_variant"; // §4.is
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr } from "./btl_devices";
-import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, paramsAtPlanMinutes, planDeviceCount, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, restampPhaseTimeframes, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
+import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, allowedPlanDeviceTiers, isAgainstEvidence, paramsAtPlanMinutes, planDeviceCount, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, restampPhaseTimeframes, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_agent";
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText } from "./physio_agent_gates";
 import { adjunctMetadataIssues, DEVICE_RANGE_TEXT_CODES, planSchedule } from "./physio_plan_schedule";
 import { exerciseDoseIssues } from "./physio_exercise_dose";
+import { EXERCISE_DEVICE_CODE } from "./physio_plans";
 import { canonicalJson, clone, editFromSnapshot, type PlanEdit, type PlanSnapshot, type SnapForbidden } from "./physio_plan_versions";
-import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, type ConstraintCardTexts, type ExamConstraint } from "./physio_constraint_gate";
+import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, type ConstraintCardTexts, type ConstraintTiming, type ExamConstraint } from "./physio_constraint_gate";
 
 export type EditGatePolicy = "approval" | "direct_edit" | "opus_amend" | "accept";
 
@@ -42,6 +44,8 @@ export interface EditGateContext {
   constraints?: readonly ExamConstraint[];
   /** نصوصُ البطاقات كاملةً من المكتبة لفحص القيود. */
   constraintCards?: ReadonlyMap<number, ConstraintCardTexts>;
+  /** سليم Q7 (§4.iq) — **متى قد تقع المرحلة** للقيد الافتراضيّ ذي النهاية: يومُ الخطّة وما نُفّذ (`itemEarliestDay`). */
+  constraintTiming?: ConstraintTiming;
 }
 
 export interface EditGateResult {
@@ -69,6 +73,8 @@ export const EDIT_GATE_REASONS: Record<string, string> = {
   unavailable_kept: "غيرُ متوفّرٍ في الفرع الآن — بقي كما في النسخة السابقة",
   source_new_unfetched: "مصدرٌ جديد لم يفتحه Bionic AI في هذه الوظيفة",
   exam_precaution_missing: "احتياطٌ إلزاميّ من المعاينة ليس في الاحتياطات — أضفه",
+  device_split_legacy: "فُصل في البروتوكول — سطرٌ من قبل الفصل يبقى كما هو؛ استبدله باستعمالٍ مسمّى إن شئت",
+  device_split_unnamed: "للجهاز في البروتوكول أكثرُ من استعمال — اختر استعمالَه",
   param_source_invalid: "مصدرُ القيمة: «protocol» بقيمة البروتوكول نفسِها، أو «approver»، أو رابطٌ موروث بالقيمة نفسِها",
 };
 export const reasonOf = (code: string): string => EDIT_GATE_REASONS[code] ?? GATE_REASONS[code] ?? code;
@@ -104,10 +110,11 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   if (library && candidate.protocolId && !pr) always("protocol_missing", `protocol:${candidate.protocolId}`);
   else if (library && pr?.isArchived) (policy === "direct_edit" ? warn : always)("protocol_archived", `protocol:${pr.id}`);
 
-  const baseDev = (code: string) => base?.devices.find((d) => d.deviceCode === code) ?? null;
+  //  §4.is — بالسطر (`snapLineKey`): الرمزُ للسطر الوحيد، و`code#variant` لاستعمال الجهاز.
+  const baseDev = (code: string) => base?.devices.find((d) => snapLineKey(d) === code) ?? null;
   //  §4.hg — بمعنى الأرقام: سطرٌ عاد من الواجهة بـ«3» ومخزَّنُه «٣» لم يمسّه المعتمِد (فلا يصير تنبيهُ «غيرُ متوفّر» مانعاً).
   const sameJson = (a: unknown, b: unknown) => toEnglishDigits(canonicalJson(a)) === toEnglishDigits(canonicalJson(b));
-  const untouchedDev = (code: string) => { const b = baseDev(code); const c = candidate.devices.find((d) => d.deviceCode === code); return Boolean(b && c && sameJson(b, c)); };
+  const untouchedDev = (code: string) => { const b = baseDev(code); const c = candidate.devices.find((d) => snapLineKey(d) === code); return Boolean(b && c && sameJson(b, c)); };
   const untouchedField = (k: "totalSessions" | "sessionsPerWeek" | "sessionMinutes" | "startingPhase") => Boolean(base && base[k] === candidate[k]);
 
   // ── EG10 — الجرعة ──
@@ -203,16 +210,18 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   fixed.forbidden = ctx.forbidden.slice();
   const seen = new Set<string>();
   const kept: typeof fixed.devices = [];
+  let curKey: string | null = null; // §4.is — سطرُ الحلقة الحاليّ
   const dropDev = (code: string, deviceCode: string, reasonAr: string) => {
-    fix(code, "removed", `device:${deviceCode}`, reasonAr, undefined, undefined, untouchedDev(deviceCode));
+    fix(code, "removed", `device:${deviceCode}`, reasonAr, undefined, undefined, untouchedDev(curKey ?? deviceCode));
     fixed.removed.push({ deviceCode, reasonAr, by: "gate", code });
   };
   for (const d of fixed.devices) {
     const target = `device:${d.deviceCode}`;
-    const untouched = untouchedDev(d.deviceCode);
+    const lk = curKey = snapLineKey(d);
+    const untouched = untouchedDev(lk);
     if (!ctx.knownDeviceCodes.has(d.deviceCode)) { dropDev("unknown_device", d.deviceCode, GATE_REASONS.unknown_device); continue; }
-    if (seen.has(d.deviceCode)) { dropDev("duplicate_device", d.deviceCode, GATE_REASONS.duplicate_device); continue; }
-    seen.add(d.deviceCode);
+    if (seen.has(lk)) { dropDev("duplicate_device", d.deviceCode, GATE_REASONS.duplicate_device); continue; }
+    seen.add(lk);
     const fb = forbidden.get(d.deviceCode);
     if (fb) {
       const byApprover = fb.some((f) => f.source === "approver") && !fb.some((f) => f.source === "exam");
@@ -224,8 +233,15 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
       if (untouched) warn("unavailable_kept", target);
       else { dropDev("unavailable_in_branch", d.deviceCode, GATE_REASONS.unavailable_in_branch); continue; }
     }
-    const line = library && pr ? pr.devices.find((l) => l.deviceCode === d.deviceCode) ?? null : null;
+    const line = library && pr ? pr.devices.find((l) => snapLineKey(l) === lk) ?? null : null;
     if (library && pr) {
+      //  ترحيلا ٢٣٣ و٢٣٥ (§4.is) — **سطرٌ قديم بلا استعمال لجهازٍ فُصل في البروتوكول بعده**: خطّةٌ اعتُمدت أو اقتراحٌ حُفظ قبل الفصل. لم يمسّه
+      //  التعديلُ (أو هو الاقتراحُ المحفوظ نفسُه يُعتمد) ⟵ يبقى كما هو بسطر علم «فُصل في البروتوكول»، لا «ليس في البروتوكول»؛ ويُستبدل باستعمالٍ مسمّى
+      //  متى شاء المعتمِد. والجديدُ أو المعدَّل بلا استعمال يُحذف بسببه (يُختار استعمالُه).
+      if (!line && !variantOf(d.variantKey) && pr.devices.some((l) => l.deviceCode === d.deviceCode && variantOf(l.variantKey))) {
+        if (untouched || policy === "approval") { info("device_split_legacy", target); kept.push(d); continue; }
+        dropDev("not_in_protocol", d.deviceCode, `${GATE_REASONS.not_in_protocol} — ${reasonOf("device_split_unnamed")}`); continue;
+      }
       if (!line) { dropDev("not_in_protocol", d.deviceCode, GATE_REASONS.not_in_protocol); continue; }
       if (line.centreUse === "not_used") { dropDev("not_used", d.deviceCode, GATE_REASONS.not_used); continue; }
       if (line.centreUse === "adjunct" && d.use === "core") { fix("use_clamped", "clamped", target, GATE_REASONS.use_clamped, "core", "adjunct", untouched); d.use = "adjunct"; }
@@ -276,7 +292,7 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
     const btl = d.btl!;
     btl.modelNameEn = model.nameEn; btl.modelNameAr = model.nameAr;
     if (btl.program && !model.programs.includes(btl.program)) { fix("program_stripped", "removed", target, GATE_REASONS.program_stripped, btl.program, null, untouched); btl.program = null; }
-    const baseLine = baseDev(d.deviceCode);
+    const baseLine = baseDev(lk);
     const flags: string[] = [];
     btl.fallback = btl.fallback.filter((f) => {
       const p = model!.params.find((x) => x.key === f.key);
@@ -327,6 +343,32 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
     kept.push(d);
   }
   fixed.devices = kept;
+  // ── EG14c — §4.ir (قرارُ سليم ١): **الأجهزةُ بترتيب الدليل** في كلّ نسخة — قاعدةُ G14c نفسُها: ما الإرشاداتُ ضدّه بجانب جهازٍ يسنده الدليل يُحذف
+  //    (تصحيحٌ: مانعٌ بتصحيحٍ مقترح في التعديل المباشر)، ووحده مانعٌ ما دام جهازٌ يسنده الدليل لم يُترك بسببٍ مكتوب. وسطرٌ لم يمسّه التعديلُ منذ
+  //    النسخة النافذة يبقى بتنبيه (كـEG3) — فالخطّةُ المعتمَدة قبل القاعدة لا تتجمّد. والتعديلُ المباشر لا يكتب سببَ ترك ⟵ قرارُ المعتمِد تنبيه.
+  if (library && pr) {
+    //  §4.is — الدليلُ والمقارنةُ بالنسخة والحذفُ **بالسطر** (الجهازُ باستعماله)، لا برمز الجهاز وحده.
+    const lineEv = (d: { deviceCode: string; variantKey?: string | null }) => pr.devices.find((l) => snapLineKey(l) === snapLineKey(d))?.evidence ?? null;
+    const againstIn = fixed.devices.filter((d) => d.deviceCode !== EXERCISE_DEVICE_CODE && isAgainstEvidence(lineEv(d)));
+    if (againstIn.length) {
+      const fresh = againstIn.filter((d) => !untouchedDev(snapLineKey(d)));
+      for (const d of againstIn) if (untouchedDev(snapLineKey(d))) warn("against_evidence_kept", `device:${d.deviceCode}`);
+      if (fixed.devices.some((d) => d.deviceCode !== EXERCISE_DEVICE_CODE && !isAgainstEvidence(lineEv(d)))) {
+        const gone = new Set(fresh.map(snapLineKey));
+        fixed.devices = fixed.devices.filter((d) => !gone.has(snapLineKey(d)));
+        for (const d of fresh) { curKey = snapLineKey(d); dropDev("against_evidence_device", d.deviceCode, GATE_REASONS.against_evidence_device); }
+        curKey = null;
+      } else if (fresh.length) {
+        const tiers = allowedPlanDeviceTiers({ ...ctx, constraintKeys: (ctx.constraints ?? []).map((c) => c.key) }, true);
+        const explained = (code: string) => [...fixed.removed, ...(base?.removed ?? [])].some((r) => r.deviceCode === code && r.reasonAr.trim().length >= 3);
+        const unexplained = tiers.preferred.filter((c) => !explained(c));
+        if (unexplained.length) {
+          (policy === "direct_edit" ? warn : always)("against_device_preferred_exists", "devices");
+          log[log.length - 1].after = unexplained;
+        } else if (tiers.preferred.length) warn("against_device_only", "devices");
+      }
+    }
+  }
   // ── EG17 — §4.ia: **الجدولُ الفعليّ** (التناوبُ والدوريُّ ويومُ الموجات): زمنُ الزيارة لا يتجاوز مدّةَ الجلسة، والدوريُّ يتّسع للزيارات أو يُكتب
   //    «يُكمَل بعدها»، والجرعةُ الفردية لا تتجاوز المرجعية — مانعٌ في كلّ سياسة، كقيود المعاينة.
   //  ونصُّ الجهاز ونطاقُه (التجربة ٣١): مانعٌ لاعتماد الاقتراح، وتنبيهٌ في تعديل نسخةٍ قديمة لم يكن فيها نطاقٌ يُكتب.
@@ -400,10 +442,10 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   //  ══ **قيودُ المعاينة الصريحة** (واقعةُ ٣٢٩٠) — آخرَ البوّابات، على الخطّة بعد تصحيحاتها: المخالفةُ مانعةٌ في كلّ سياسة ولا يرفعها إقرار،
   //  و«لم يُتحقَّق» مانعةٌ حتى يراجعها المعتمِد — إلّا في جولات Bionic AI (`opus_amend`): ليست ممّا يصلحه النموذج، فتبقى للمعتمِد عند القبول.
   if (ctx.constraints?.length) {
-    const v = constraintVerdict(fixed, ctx.constraints, ctx.constraintCards ?? new Map());
+    const v = constraintVerdict(fixed, ctx.constraints, ctx.constraintCards ?? new Map(), ctx.constraintTiming);
     //  بندٌ «لم يُتحقَّق» لم يتغيّر عن النسخة النافذة (البصمةُ نفسُها) لا يمنع تعديلاً لا يمسّه — تنبيهٌ يبقى؛ والمخالفةُ تمنع دائماً.
     const baseFp = base && (policy === "direct_edit" || policy === "accept")
-      ? new Map(constraintVerdict(base, ctx.constraints, ctx.constraintCards ?? new Map()).findings.map((f) => [f.target, f.fingerprint])) : null;
+      ? new Map(constraintVerdict(base, ctx.constraints, ctx.constraintCards ?? new Map(), ctx.constraintTiming).findings.map((f) => [f.target, f.fingerprint])) : null;
     for (const f of v.findings) {
       if (f.kind === "unverified" && policy === "opus_amend") continue;
       if (f.kind === "unverified" && baseFp?.get(f.target) === f.fingerprint) { warn(CONSTRAINT_UNVERIFIED_CODE, f.target, `${f.reasonAr} — لم يتغيّر في هذا التعديل`); continue; }

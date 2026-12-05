@@ -1,20 +1,21 @@
-// **إعداداتُ الجهاز التي يملؤها المشرفُ قبل الاعتماد، والموعدُ الدوريّ للجهاز** (ترحيل ١٣١، §4.dn — ٢٠٢٦-١٠-١١).
+// **خاناتُ الجهاز الأساسية والموعدُ الدوريّ للجهاز** (ترحيل ١٣١، §4.dn — ٢٠٢٦-١٠-١١؛ وجوابُ سليم Q5 — ٢٠٢٦-١٢-٠٥).
 //
 // قرارُ المالك بعد ملاحظة سليم («لم تُدخَل الموجاتُ الصادمة في خشونة الركبة، وهي أهمُّ جهاز — ولدينا أحدثُ جهازٍ من BTL»):
 //   • **تدخل الموجاتُ الصادمة البروتوكولاتِ المفصَّلةَ السبعة**، وما ثبت بالدليل يُكتب فيها (الموضعُ والجرعةُ في التجارب والموانع).
-//   • **وإعداداتُ الجهاز نفسِه** (نوعُه وشدّتُه وتردّدُه ونبضاتُه) **خاناتٌ فارغة يملؤها سليم من جهازه** — «ونبّهه أن يملأها»:
-//     **فلا يُعتمد بروتوكولٌ ولا يُعاد اعتمادُه وفيه جهازٌ مستعمَلٌ ناقصُ الإعدادات** (`protocolSettingsBlockers`).
+//   • **وإعداداتُ الجهاز نفسِه** (نوعُه وشدّتُه وتردّدُه ونبضاتُه) خاناتٌ يملؤها سليم من جهازه إن شاء.
+//     كانت شرطاً للاعتماد (لا يُعتمد بروتوكولٌ ناقصُها) — **ورُفع الشرطُ بجواب سليم Q5 (٢٠٢٦-١٢-٠٥): أجهزةُ المركز تعمل ببرامجها الداخلية**،
+//     فالبروتوكولُ يُعتمد ويبقى معتمَداً بخاناتٍ فارغة، والفارغُ يُقرأ «البرنامجُ الداخليّ للجهاز» (`runsOnInternalProgram` — §4.dn التكملة).
 //   • **والموجاتُ الصادمة مرّةً في الأسبوع** لا في كلّ جلسة: «الموعدُ الدوريّ» (`every_days` · `times`) يُخرج الجهازَ من التناوب ومن «كلّ جلسة»
 //     فيُطلب حين يحين موعدُه وحده (`scheduleState`) — ولا قيدَ جديدَ على الموظّفين: الموعدُ يُسقط طلبَ السبب حين لم يحن، ولا يمنع التنفيذ.
 import { DEVICE_PARAM_LABELS } from "./physio_exercises";
 import { centreUseOf } from "./physio_protocols";
 
-/** خانةٌ إلزامية: مفتاحٌ واحد، أو بدائلُ يكفي أحدُها (الشدّةُ بالبار للشعاعيّ أو بالمللي جول للمركّز). */
+/** خانةٌ أساسية: مفتاحٌ واحد، أو بدائلُ يكفي أحدُها (الشدّةُ بالبار للشعاعيّ أو بالمللي جول للمركّز). */
 export interface RequiredSetting { keys: readonly string[]; ar: string; en: string }
 
 /**
- * **الخاناتُ الإلزامية لكلّ جهاز** حين يكون مستعمَلاً في البروتوكول (أساسيّاً أو مساعداً) — بالرمز لا بالسطر، فكلُّ بروتوكولٍ فيه الجهازُ
- * تحكمه القاعدةُ نفسُها، والمزروعُ الذي يُفصَّل غداً كذلك. والجهازُ الذي «لا يُستخدم» لا يُطلب له شيء.
+ * **الخاناتُ الأساسية لكلّ جهاز** حين يكون مستعمَلاً — بالرمز لا بالسطر. **ليست شرطاً للاعتماد بعد اليوم** (جوابُ سليم Q5 — ٢٠٢٦-١٢-٠٥):
+ * تبقى خريطةَ الخانات (مفاتيحُ BTL ⟵ خاناتُ البروتوكول، وتسمياتُها) ومقياسَ «يعمل ببرنامجه الداخليّ» حين تفرغ. والاسمُ باقٍ لقرّائه القدامى.
  */
 export const DEVICE_REQUIRED_SETTINGS: Record<string, readonly RequiredSetting[]> = {
   shockwaves: [
@@ -28,8 +29,8 @@ export const DEVICE_REQUIRED_SETTINGS: Record<string, readonly RequiredSetting[]
 const filled = (params: Record<string, string> | null | undefined, key: string) =>
   typeof params?.[key] === "string" && params[key].trim() !== "";
 
-/** الخاناتُ الإلزامية الناقصة في سطر جهاز — فارغةٌ لجهازٍ بلا قاعدة أو لا يُستخدم. */
-export function missingDeviceSettings(line: {
+/** الخاناتُ الأساسية الفارغة في سطر جهازٍ مستعمَل — **للعلم وحده** (لا تمنع شيئاً): فارغةٌ لجهازٍ بلا قاعدة أو لا يُستخدم. */
+export function unsetKeySettings(line: {
   code: string | null | undefined; params?: Record<string, string> | null; centreUse?: unknown; evidence?: unknown;
 }): RequiredSetting[] {
   const rules = DEVICE_REQUIRED_SETTINGS[line.code ?? ""];
@@ -37,46 +38,11 @@ export function missingDeviceSettings(line: {
   return rules.filter((r) => !r.keys.some((k) => filled(line.params, k)));
 }
 
-export interface SettingsBlocker { code: string; nameAr: string; nameEn: string; missing: RequiredSetting[] }
+/** **يعمل ببرنامجه الداخليّ** (جوابُ سليم Q5): جهازٌ مستعمَلٌ خاناتُه الأساسية (كلُّها أو بعضُها) فارغة — يُعرض بدل «مطلوبٌ قبل الاعتماد». */
+export const runsOnInternalProgram = (line: Parameters<typeof unsetKeySettings>[0]): boolean => unsetKeySettings(line).length > 0;
 
-/** **موانعُ الاعتماد**: كلُّ جهازٍ مستعمَلٍ ناقصِ الإعدادات، باسمه وخاناته. */
-export function protocolSettingsBlockers(lines: readonly {
-  code: string | null | undefined; nameAr?: string | null; nameEn?: string | null;
-  params?: Record<string, string> | null; centreUse?: unknown; evidence?: unknown;
-}[]): SettingsBlocker[] {
-  return lines.map((l) => ({ code: String(l.code ?? ""), nameAr: l.nameAr ?? String(l.code ?? ""), nameEn: l.nameEn ?? String(l.code ?? ""), missing: missingDeviceSettings(l) }))
-    .filter((b) => b.missing.length > 0);
-}
-
-/**
- * **إعداداتٌ ناقصة في البروتوكول لأجهزةٍ في هذه الخطّة** (§4.dq — قرارُ المالك ٢٠٢٦-١٠-١٢): الخطّةُ لا تُمنع من البدء، **ومَن يبدؤها أو يعتمدها
- * يُطلب منه أن يذكّر المشرفَ العام بإدخالها**. المرجعُ البروتوكولُ كما هو الآن (المشرفُ يملؤه هناك)، والجهازُ المحذوفُ من الخطّة لا يُذكَر.
- */
-export function planSettingsGaps(protocolLines: Parameters<typeof protocolSettingsBlockers>[0], planCodes: Iterable<string | null | undefined>): SettingsBlocker[] {
-  const used = new Set(Array.from(planCodes).map((c) => String(c ?? "")));
-  return protocolSettingsBlockers(protocolLines).filter((b) => used.has(b.code));
-}
-
-/** نصُّ التذكير الذي يصل المشرفَ — الجهازُ وخاناتُه، والبروتوكولُ، ومَن ذكّره ولأيّ مريض. */
-export function settingsReminderText(p: { protocolTitle: string; gaps: readonly SettingsBlocker[]; byName: string | null; patient: string }): string {
-  return [
-    `🔔 تذكير: إعداداتُ الجهاز ناقصةٌ في بروتوكول «${p.protocolTitle}»`,
-    ...p.gaps.map((b) => `• ${b.nameAr}: ${b.missing.map((m) => m.ar).join("، ")}`),
-    "أدخلها من جهاز المركز في صفحة البروتوكول ثمّ اعتمده.",
-    `ذكّرك ${p.byName ?? "—"} عند خطّة ${p.patient}`,
-  ].join("\n");
-}
-
-/** رسالةُ الرفض — تُعرض للمشرف كما هي. */
-export function settingsBlockedMessage(blockers: readonly SettingsBlocker[]): string {
-  return "لا يُعتمد البروتوكولُ قبل إعدادات الجهاز — املأ من جهازكم: "
-    + blockers.map((b) => `${b.nameAr}: ${b.missing.map((m) => m.ar).join("، ")}`).join(" · ");
-}
-
-/** تسميةُ الخانة الإلزامية في المحرّر — لتُعلَّم «مطلوبٌ قبل الاعتماد». */
-export function requiredSettingKeys(code: string | null | undefined): Set<string> {
-  return new Set((DEVICE_REQUIRED_SETTINGS[code ?? ""] ?? []).flatMap((r) => r.keys));
-}
+export const INTERNAL_PROGRAM_AR = "يعمل ببرنامج الجهاز الداخليّ (يختار الإعداداتِ تلقائياً)";
+export const INTERNAL_PROGRAM_EN = "Runs on the device's internal programme (it selects the settings)";
 
 // ── الموعدُ الدوريّ ────────────────────────────────────────────────────────────────────────────────────────────
 export const SCHEDULE_EVERY_DAYS_MAX = 60;

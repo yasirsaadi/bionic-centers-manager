@@ -16,6 +16,7 @@
 //
 // هذا الملفُّ **المصدرُ الواحد**: الخادمُ يفحص به قبل أيّ كتابة، والشاشةُ تعرض به وتفحص قبل الإرسال، و«اقترح خطّة» يقرأ نصَّه الإنجليزي.
 import { MOVEMENT_RESTRICTION_OPTIONS } from "./physio_constraint_gate";
+import { SURGEON_ORDER_OPTIONS } from "./physio_postop_defaults";
 import { toEnglishDigits } from "./digits";
 import { otherGroupTextConflicts, TEXT_SAFETY_KEYS } from "./physio_exam_text_safety";
 import {
@@ -60,9 +61,9 @@ export interface PhysioExamV2 extends PhysioInitialAssessment {
   sheetRev?: number;
 }
 /** إصدارُ ورقة السلامة الحاليّ — وخاناتُه الجديدة إلزاميةٌ فيه وحده. */
-export const V3_SHEET_REV = 4;
+export const V3_SHEET_REV = 5;
 /** خاناتُ ورقة السلامة الجديدة وأوّلُ إصدارٍ تُلزَم فيه — المعاينةُ الموقَّعة قبله لا تصير ناقصةً بها. */
-const SHEET_KEY_REV: Readonly<Record<string, number>> = { skinLocation: 2, skinSite: 2, vteHistory: 2, vteClearance: 3, sensationInArea: 4 };
+const SHEET_KEY_REV: Readonly<Record<string, number>> = { skinLocation: 2, skinSite: 2, vteHistory: 2, vteClearance: 3, sensationInArea: 4, inflammationStage: 5 };
 const sheetRevOf = (a: unknown): number => {
   const n = a && typeof a === "object" ? (a as any).sheetRev : null;
   return Number.isInteger(n) && n >= 2 && n <= V3_SHEET_REV ? n : 1;
@@ -684,13 +685,28 @@ export const V2_CORE_FIELDS: readonly V2Field[] = [
   tx("surgeryTypeOther", "العمليةُ بالتحديد", "Surgery (specify)", { ...REQ, when: (c) => c.core.surgery === "yes" && c.core.surgeryType === "other" }),
   dt("surgeryDate", "تاريخُ العملية", "Surgery date", { ...REQ, when: (c) => c.core.surgery === "yes" }),
   yn("surgeonInstructions", "تعليماتُ الجرّاح مكتوبة", "Written surgeon instructions", { ...REQ, when: (c) => c.core.surgery === "yes" }),
+  //  جوابُ سليم Q7 (§4.iq) — **تعليماتُ الجرّاح بشأن القيد الافتراضيّ بعد العملية** (`shared/physio_postop_defaults.ts`): «تسمح» ترفعه، و«تمنع» تُبقيه
+  //  حتى التاريخ إن كان بعد مدّته (وبلا تاريخٍ بلا نهاية)، و«لا تذكره» أو فارغةٌ ⟵ المدّةُ الافتراضية. اختياريّةٌ وخارجَ ورقة السلامة، والتاريخُ قد يكون في المستقبل.
+  ch("surgeonDefaultOrder", "تعليماتُ الجرّاح بشأن القيد الافتراضيّ بعد العملية", "Surgeon's orders on the default post-op restriction",
+    SURGEON_ORDER_OPTIONS.map((x) => o(x.value, x.en, x.ar)), { when: (c) => c.core.surgery === "yes" }),
+  dt("surgeonOrderUntil", "تمنعه حتى (إن ذُكر تاريخ)", "Forbidden until (if a date is given)", { noFuture: false, when: (c) => c.core.surgery === "yes" && c.core.surgeonDefaultOrder === "forbids" }),
+  tx("surgeonOrderText", "نصُّ تعليمات الجرّاح", "Surgeon's orders (text)", { when: (c) => c.core.surgery === "yes" }),
   //  واقعةُ ٣٢٩٠ — **قيودُ الحركة والتحميل** بضغطة (والنصُّ الحرّ يضيف قيداً ولا يرفعه — `shared/physio_constraint_gate.ts`): بندٌ في الخطّة يخالفها لا يُعتمد.
   //  اختياريّةٌ في كلّ استمارة — فلا يتغيّر ما يلزم الفاحصَ ولا بصمةُ ورقة السلامة.
   { key: "movementRestrictions", ar: "قيودُ الحركة والتحميل (من الجرّاح أو الطبيب)", en: "Movement / loading restrictions", kind: "multi",
     options: MOVEMENT_RESTRICTION_OPTIONS.map((x) => o(x.value, x.en, x.ar)), exclusive: "none", required: false },
+  //  جوابُ سليم Q8 (§4.iq) — **أقصى ثنيٍ مسموح** للركبة والورك (من الجرّاح أو الطبيب): قيدٌ بحدّه يُطبَّق على الخطّة حتماً
+  //  (`shared/physio_constraint_gate.ts` — الزاويةُ المكتوبة ووسومُ البطاقة والركوعُ والقرفصاءُ والسجود). اختياريّتان، وخارجَ ورقة السلامة.
+  int("kneeFlexionLimitDeg", "أقصى ثنيٍ مسموح للركبة (من الجرّاح أو الطبيب)", "Max permitted knee flexion (surgeon / doctor)", 0, 150, { unit: "°", unitEn: "°" }),
+  int("hipFlexionLimitDeg", "أقصى ثنيٍ مسموح للورك (من الجرّاح أو الطبيب)", "Max permitted hip flexion (surgeon / doctor)", 0, 130, { unit: "°", unitEn: "°" }),
   int("painNow", "الألمُ الآن", "Pain now", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
   int("painWorstWeek", "الأسوأُ في الأسبوع الماضي", "Worst pain in the past week", 0, 10, { ...REQ, unit: "/10", unitEn: "/10" }),
   ch("irritability", "درجةُ التهيّج", "Irritability", [o("high", "High", "عالٍ"), o("moderate", "Moderate", "متوسّط"), o("low", "Low", "منخفض")], REQ),
+  //  جوابُ سليم Q4 (§4.iq): **الموجاتُ الصادمة بمرحلة الالتهاب كما يقدّرها المعالج** لا بعدد الأسابيع — «حادّ» يمنعها و«مزمن» يسمح بها،
+  //  و«غير معروف» حادّ (أسوأُ قيمه). في ورقة السلامة بإصدارها ٥ وحده — فالمعاينةُ القديمة على قاعدة الأسابيع كما كانت.
+  ch("inflammationStage", "مرحلةُ الالتهاب — يحدّدها المعالج", "Inflammation stage (therapist's judgement)",
+    [o("acute", "Acute — no shockwave", "حادّ — الموجاتُ الصادمة ممنوعة"), o("chronic", "Chronic — shockwave allowed", "مزمن — الموجاتُ الصادمة مسموحة"), SHEET_UNKNOWN_OPT],
+    { ...REQ, when: (c) => c.ruleset === "v3" && c.sheetRev >= 5 }),
   //  تقريرُ وكيل المتصفّح الأخير (قرارُ المالك ٢٠٢٦-١٢-٠١): «الإحساس» خانةٌ واحدة للمعاينة كلّها، فنقصُه في الساق كان يمنع الحرارةَ على الظهر —
   //  فيُسأل أين هو: داخلَ منطقة العلاج يمنع كما كان، وخارجَها سطرُ احتياطٍ بموضعه (`examPrecautions`) كالجرح خارج المنطقة. للثالثة بإصدارها ٤.
   ch("sensationInArea", "هل نقصُ الإحساس داخل منطقة العلاج؟", "Is the sensory loss inside the treatment area?",
@@ -951,7 +967,7 @@ function redFlagsAnsweredOfExam(a: PhysioExamV2): RedFlagDef[] {
 export const V3_REQUIRED_CORE: ReadonlySet<string> = new Set([
   "sex", "ageYears", "onsetKind", "onsetDate", "surgery", "surgeryDate", "irritability", "canReportHeat", "implants", "implantsOther",
   "metalInField", "metalTypes", "pregnant", "anticoagulant", "cancer", "cancerInField", "skin", "steroidInjection", "steroidInjectionDate",
-  "boneHealth", "epilepsy", "skinLocation", "skinSite", "vteHistory", "vteClearance", "sensationInArea",
+  "boneHealth", "epilepsy", "skinLocation", "skinSite", "vteHistory", "vteClearance", "sensationInArea", "inflammationStage",
 ]);
 /** «غير ذلك» — للإصدار الثالث وحده: يؤكّد أنّ الحالةَ خارجَ المجموعات (مسارُ «خارج المكتبة»). */
 export const V3_OTHER_GROUP = "other";
@@ -1560,15 +1576,19 @@ export function forbiddenDevices(a: unknown, opts: { today: string }): Forbidden
   const extra = worstCaseExtra(a, opts, new Set(real.map((d) => d.deviceCode)));
   //  §4.hd (المراجعة) — **بدايةُ الأعراض «غير معروف» تُعامَل حادّةً وفي أيّامها الأولى** (المجهولُ أسوأُ قيمه): لا شدَّ ولا موجاتٍ ولا إبر حتى يُكتب تاريخٌ تقريبيّ.
   //  ليست «لم يُسجَّل بعد» — يصحّحها الفاحصُ في المعاينة، أو يسأل عنها Bionic AI حين يذكر النصُّ الحرّ مدّةً (`onsetTextConflict`).
+  //  جوابُ سليم Q4 (§4.iq): من إصدار الورقة ٥ الموجاتُ الصادمة بمرحلة الالتهاب التي يحدّدها المعالج — لا بالبداية المجهولة.
   if (a.core?.onsetKind === "unknown") {
     const done = new Set([...real.map((d) => d.deviceCode), ...Array.from(extra.keys())]);
-    for (const d of ["traction", "shockwaves", "needle"]) if (!done.has(d)) extra.set(d, UNKNOWN_ONSET_REASON);
+    const byOnset = inflammationStageGoverns(examV2Ctx(a)) ? ["traction", "needle"] : ["traction", "shockwaves", "needle"];
+    for (const d of byOnset) if (!done.has(d)) extra.set(d, UNKNOWN_ONSET_REASON);
   }
   if (!extra.size) return real;
   const reasons = new Map(real.map((d) => [d.deviceCode, d.reasonAr]));
   extra.forEach((why, d) => reasons.set(d, why));
   return DEVICE_ORDER.filter((d) => reasons.has(d)).map((d) => ({ deviceCode: d, reasonAr: reasons.get(d)! }));
 }
+/** **هل تحكم مرحلةُ الالتهاب الموجاتِ الصادمة؟** — الثالثةُ بإصدار ورقتها ٥ فما فوق (جوابُ سليم Q4 — §4.iq). */
+export const inflammationStageGoverns = (c: Pick<V2Ctx, "ruleset" | "sheetRev">): boolean => c.ruleset === "v3" && c.sheetRev >= 5;
 /** سببُ منع ما تمنعه المرحلةُ الحادّة حين لا تُعرف بدايةُ الأعراض. */
 export const UNKNOWN_ONSET_REASON = "بدايةُ الأعراض غير معروفة — تُعامَل حادّةً وفي أيّامها الأولى؛ اكتب تاريخاً تقريبياً في المعاينة لتقصر القائمة";
 /** بادئةُ سببِ ما يُمنع لأنّه لم يُسجَّل بعد — تعرفه الشاشةُ فتقول «أكمل المجموعةَ وخاناتها لتقصر القائمة». */
@@ -1653,6 +1673,7 @@ export const SHEET_UNKNOWN_WORST: Readonly<Record<string, V2Values>> = {
   metalInField: { metalInField: "yes", metalTypes: concreteCodes(V2_METAL_TYPES) },
   pregnant: { pregnant: "yes" },
   epilepsy: { epilepsy: "uncontrolled" },
+  inflammationStage: { inflammationStage: "acute" },
 };
 /** خاناتُ ورقة السلامة المجابة «غير معروف — يُعامَل بالأسوأ» في هذه المعاينة. */
 export function sheetUnknownKeys(core: V2Values | null | undefined): string[] {
@@ -1783,7 +1804,14 @@ function baseRules(a: PhysioExamV2, opts: { today: string }): ForbiddenDevice[] 
   //  والإبرُ لا في الأيام الأولى.
   if (core.irritability === "high") block(["traction", "shockwaves", "tecar"], "تهيّجٌ عالٍ");
   const acuity = examV2Acuity(core, opts.today);
-  if (acuity?.code === "acute") block(["traction", "shockwaves"], "المرحلةُ الحادّة (أقلّ من 6 أسابيع)");
+  //  جوابُ سليم Q4 (§4.iq): من الإصدار ٥ يقرّر المعالجُ الموجاتِ الصادمة بمرحلة الالتهاب («حادّ» أو فارغٌ يمنع، و«غير معروف» بأسوأ قيمه)،
+  //  وتبقى الأسابيعُ للشدّ وحده؛ والمعاينةُ قبله على قاعدة الأسابيع كما كانت.
+  const stageGoverns = inflammationStageGoverns(c);
+  if (stageGoverns) {
+    if (core.inflammationStage === "acute") block(["shockwaves"], "التهابٌ حادّ بتقدير المعالج");
+    else if (isEmptyValue(core.inflammationStage)) block(["shockwaves"], `${NOT_RECORDED_PREFIX}مرحلةُ الالتهاب`);
+  }
+  if (acuity?.code === "acute") block(stageGoverns ? ["traction"] : ["traction", "shockwaves"], "المرحلةُ الحادّة (أقلّ من 6 أسابيع)");
   const onsetDays = daysSince(core.onsetDate, opts.today);
   if (core.onsetKind === "date" && onsetDays !== null && onsetDays >= 0 && onsetDays <= 7) block(["needle"], "الأيامُ الأولى بعد الإصابة");
   //  م.٢٣ الروبوتُ لمن يمشي — **للجلطة وحدها** (١٢٩ و١٥٧: «للعاجز عن المشي»)؛ وفي الحبل الشوكيّ والتصلّب بقاعدة البروتوكول نفسِه (نقدُ التصميم §أ.٥).

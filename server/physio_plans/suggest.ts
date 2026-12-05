@@ -183,7 +183,9 @@ export async function suggestPlan(p: SuggestInput) {
   //  يُحذف هنا بسببه، ويُكتب في «التعديلات» حذفاً من الخادم لا من المساعد.
   const forbiddenWhy = new Map(ctx.forbidden.map((f) => [f.deviceCode, f.reasonAr]));
   const blockedRows = usable.filter((d) => forbiddenWhy.has(d.code));
-  const allowedRows = usable.filter((d) => !forbiddenWhy.has(d.code));
+  //  §4.is — **الاقتراحُ بالجهاز لا بالاستعمال**: جهازٌ فُصل إلى استعمالات سطرٌ واحد عند المساعد (أوّلُها)، وقبولُ الاقتراح يُدخل استعمالاتِه كلَّها
+  //  (`createPlanFromSuggestion` يطابق برقم الجهاز) — فلا يتكرّر رقمٌ في `validateAdjustments`.
+  const allowedRows = usable.filter((d, i, xs) => !forbiddenWhy.has(d.code) && xs.findIndex((x) => Number(x.deviceId) === Number(d.deviceId)) === i);
   if (usable.length && !allowedRows.length) {
     throw new PlanError(422, "أجهزةُ هذا البروتوكول كلُّها ممنوعةٌ لهذا المريض بالمعاينة — اختر بروتوكولاً آخر");
   }
@@ -205,7 +207,7 @@ export async function suggestPlan(p: SuggestInput) {
     } }),
   });
   const result: SuggestionResult = validateAdjustments(rawAdj, allowed, dose);
-  for (const d of blockedRows) {
+  for (const d of blockedRows.filter((d, i, xs) => xs.findIndex((x) => Number(x.deviceId) === Number(d.deviceId)) === i)) {
     result.changes.unshift({ kind: "remove", deviceId: Number(d.deviceId), nameAr: d.nameAr, nameEn: d.nameEn,
       reasonAr: `ممنوعٌ بالمعاينة: ${forbiddenWhy.get(d.code)}`, reasonEn: "Contraindicated by the structured exam" });
   }

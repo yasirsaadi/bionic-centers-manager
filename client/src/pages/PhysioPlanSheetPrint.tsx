@@ -7,6 +7,7 @@
 // **والطباعةُ تُسجَّل** بنسختها (`…/printed`) — وطباعةُ حامل الجزء ورقتَه إقرارٌ بالنسخة يُطفئ لافتتَه. والتقطيعُ بالقياس (`packRowsIntoPages`).
 import { patientPrintFileBase } from "@shared/print_file_name";
 import { homeDoseAr } from "@shared/physio_exercise_dose";
+import { snapLineKey } from "@shared/physio_device_variant";
 import { deviceFrequencyAr, planSchedule } from "@shared/physio_plan_schedule";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -27,6 +28,7 @@ import { textLines } from "@shared/physio_exercises";
 import { btlModelById, unitAr } from "@shared/btl_devices";
 import { protocolTitleBoth } from "@shared/medical_terms_en";
 import { arText } from "@/lib/opus_agent";
+import { DEVICE_INTERNAL_PROGRAM_AR } from "@shared/physio_plan_view";
 import bionicLogo from "@/assets/intake/bionic.jpg";
 import warithLogo from "@/assets/intake/warith.jpg";
 
@@ -40,6 +42,8 @@ const VIA_HOW: Record<string, string> = { approval: "الاعتماد", direct_e
 interface SheetData {
   sheet: PlanSheet; part: PlanPart | null; version: number; versionId: number; snapshotHash: string; how: string; reason: string | null;
   versionAt: string | null; versionBy: string | null; snapshot: PlanSnapshot; sessionsSoFar?: number;
+  /** سليم Q7 (§4.iq) — قيودُ ما بعد العملية بنهايتها وتنبيهاتُها. */ postOp?: { constraints: string[]; cautions: string[];
+    /** §4.iq (البند ٠ من المراجعة) — مرحلةٌ أعفاها تقديرُ الزمن وحده: لا تُبدأ قبل يومها. */ phaseNotBefore?: { position: number; notBefore: string; labelsAr: string[] }[] };
   plan: { id: number; titleAr: string; status: string; branchName: string | null; patient: { id: number; name: string | null; code: string | null } };
   parts: { part: PlanPart; assignee: { id: number; name: string | null } | null; assignedByName: string | null; assignedAt: string | null; assignedVersion: number | null }[];
   substitutions: { id: number; substituteName: string | null; assigneeName: string | null; part: PlanPart | null; dateFrom: string; dateTo: string }[];
@@ -75,7 +79,7 @@ const doseOf = (raw: SheetExercise): string => {
   return bits.filter(Boolean).join(" · ") || "—";
 };
 //  §4.ia — الموعدُ من الجدول الفعليّ (التناوبُ والدوريُّ وما بعد الزيارات) — النصُّ نفسُه في «الخطّة كاملة» وملخّص التجربة.
-const schedOf = (d: SnapDevice, s: PlanSnapshot) => deviceFrequencyAr(d.deviceCode, planSchedule(s));
+const schedOf = (d: SnapDevice, s: PlanSnapshot) => deviceFrequencyAr(snapLineKey(d), planSchedule(s)); // §4.is — بالسطر
 const btlOf = (d: SnapDevice): string | null => {
   if (!d.btl) return null;
   const model = d.btl.modelNameAr ?? btlModelById(d.btl.modelId)?.nameAr ?? d.btl.modelNameEn ?? "";
@@ -126,6 +130,14 @@ export default function PhysioPlanSheetPrint() {
         {s.forbidden.length > 0 && <div className="ps-forbid">{forbiddenLine(s.forbidden)}</div>}
       </div>
     );
+    //  سليم Q7 (§4.iq) — قيودُ ما بعد العملية بنهايتها، بعد «توقّف فوراً» في كلّ ورقة.
+    const postOpBox = data.postOp && (data.postOp.constraints.length > 0 || data.postOp.cautions.length > 0) ? (
+      <div className="ps-stop" data-testid="ps-postop">
+        <div className="ps-stop-t">قيودُ ما بعد العملية:</div>
+        {data.postOp.constraints.map((l, i) => <div key={`c${i}`}>• {l}</div>)}
+        {data.postOp.cautions.map((l, i) => <div key={`w${i}`}>• تنبيه: {l}</div>)}
+      </div>
+    ) : null;
     const ticks = (n: number | null, label: string) => n && n > 0 ? (
       <div className="ps-block" data-testid="ps-ticks">
         <div className="ps-h">{label}</div>
@@ -149,12 +161,12 @@ export default function PhysioPlanSheetPrint() {
             <thead><tr><th>الجهاز</th><th className="ps-nw">الاستعمال</th><th className="ps-nw">الدقائق</th><th className="ps-nw">الموعد</th>{!brief && <th>الإعدادات (BTL)</th>}</tr></thead>
             <tbody>
               {s.devices.filter((d) => d.deviceCode !== "exercise").map((d) => (
-                <tr key={d.deviceCode} data-testid={`ps-device-${d.deviceCode}`}>
+                <tr key={snapLineKey(d)} data-testid={`ps-device-${snapLineKey(d)}`}>
                   <td><b>{d.nameAr}</b>{!brief && d.note ? <div className="ps-small">{d.note}</div> : null}</td>
                   <td className="ps-nw">{USE_AR[d.use] ?? d.use}</td>
                   <td className="ps-nw">{d.minutes ? arText(d.minutes) : "—"}</td>
                   <td>{schedOf(d, s)}</td>
-                  {!brief && <td className="ps-small">{btlOf(d) ?? (d.parameters || "—")}</td>}
+                  {!brief && <td className="ps-small">{btlOf(d) ?? (d.parameters || DEVICE_INTERNAL_PROGRAM_AR)}</td>}
                 </tr>
               ))}
             </tbody>
@@ -169,6 +181,8 @@ export default function PhysioPlanSheetPrint() {
       out.push({ key: `ph-${p.position}`, node: (
         <div className="ps-phead" data-testid={`ps-phase-${p.position}`}>
           <div className="ps-h">المرحلة {arText(p.position)}: {p.nameAr}{p.sessionFrom && p.sessionTo ? <span className="ps-muted"> — الجلسات {arText(p.sessionFrom)}–{arText(p.sessionTo)}</span> : null}</div>
+          {(() => { const nb = data.postOp?.phaseNotBefore?.find((x) => x.position === p.position);
+            return nb ? <div className="ps-small ps-red" data-testid={`ps-not-before-${p.position}`}><b>لا تُبدأ هذه المرحلة قبل {nb.notBefore}</b> — {nb.labelsAr.join("؛ ")}</div> : null; })()}
           {p.goals && <div className="ps-small"><b>الأهداف: </b>{p.goals}</div>}
           {p.exercises.length > 0 && (full
             ? <div className="ps-exrow ps-exhead"><span /><span>التمرين</span><span>الجرعة</span><span>توقّف إذا</span><span>✓</span></div>
@@ -204,6 +218,7 @@ export default function PhysioPlanSheetPrint() {
     };
     if (sheet === "devices") {
       if (stopBox) out.push({ key: "stop", node: stopBox });
+      if (postOpBox) out.push({ key: "postop", node: postOpBox });
       out.push({ key: "dose", node: dose });
       out.push({ key: "devices", node: deviceTable(false) });
       if (s.texts.precautionsAr) out.push({ key: "prec", node: <div className="ps-block"><div className="ps-h">الاحتياطات</div><div className="ps-pre">{s.texts.precautionsAr}</div></div> });
@@ -211,12 +226,14 @@ export default function PhysioPlanSheetPrint() {
       if (t) out.push({ key: "ticks", node: t });
     } else if (sheet === "exercises") {
       if (stopBox) out.push({ key: "stop", node: stopBox });
+      if (postOpBox) out.push({ key: "postop", node: postOpBox });
       out.push({ key: "dose", node: dose });
       //  المرحلةُ المختارة وحدها (الحاليّةُ افتراضاً)، وصورةُ كلّ تمرينٍ في صفّه — لا صفحاتِ صورٍ منفصلة ولا البرنامجَ المنزليّ (له ورقتُه).
       for (const p of shownPhases) pushPhaseRows(p, true);
       const t = ticks(s.totalSessions, "الجلسات — علّم مربّع كلّ جلسة نُفّذت فيها التمارين");
       if (t) out.push({ key: "ticks", node: t });
     } else {
+      if (postOpBox) out.push({ key: "postop", node: postOpBox });
       if (data.exam) out.push({ key: "exam", node: (
         <div className="ps-block" data-testid="ps-exam">
           <div className="ps-h">المعاينة التي بُنيت عليها النسخة</div>

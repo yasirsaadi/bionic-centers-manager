@@ -3,8 +3,9 @@
 import { adjunctMetadataIssues, deviceCountAr, deviceFrequencyAr, planSchedule } from "@shared/physio_plan_schedule";
 import { defaultOffTurn, offTurnAtFinish, sessionAdjuncts } from "@shared/physio_plans";
 import { readFileSync } from "fs";
+import { addableDeviceLines, planLineName } from "@shared/physio_device_variant";
 import { individualSchedule } from "@shared/physio_agent_gates";
-import { buildExecSheet, intensityOf, splitDose, therapistBrief } from "@shared/physio_plan_view";
+import { buildExecSheet, DEVICE_INTERNAL_PROGRAM_AR, intensityOf, splitDose, therapistBrief } from "@shared/physio_plan_view";
 
 let failures = 0;
 function same(name: string, got: unknown, want: unknown) {
@@ -75,9 +76,11 @@ same("ش.٢ **المغناطيس**: «التردّد: 10–50 Hz» و«الشد�
   items(intensityOf(dev("megnatik", { durationMin: "15–20", frequencyHz: "10–50", intensityMt: "2–10" }))), ["التردّد: 10–50 Hz", "الشدّة المغناطيسية: 2–10 mT"]);
 const swBtl = { modelId: "rswt-elite", program: null, fallback: [{ key: "shocks", value: 2500, unit: "shocks" }], flags: [] };
 const swNone = intensityOf(dev("shockwaves", {}, swBtl));
-same("ش.٣ **الموجات بـ«عدد النبضات» وحده ⟵ ما يلزم ولم يُكتب «تحتاج ضبطاً قبل التنفيذ»** (الشدّةُ والتردّد) — لا رقمَ يُفترض",
-  [swNone.items.map((x) => x.labelAr), swNone.needs.map((n) => n.replace("تحتاج ضبطاً قبل التنفيذ: ", "")), swNone.missing],
-  [["عدد النبضات"], ["الشدّة (بالبار للشعاعيّ أو بالمللي جول/مم² للمركّز)", "التردّد"], true]);
+//  §4.ir — **تغييرٌ مقصود بقرار سليم ٢** (لا تخفيفُ اختبار): كان ما لم يُكتب «تحتاج ضبطاً قبل التنفيذ» بالأحمر؛ وصار الجهازُ يعمل ببرنامجه الداخليّ
+//  ويختار إعداداتِه — فما كُتب يُطبع، والباقي «من البرنامج الداخليّ للجهاز»، ولا رقمَ يُفترض.
+same("ش.٣ **الموجات بـ«عدد النبضات» وحده ⟵ الباقي من البرنامج الداخليّ للجهاز** (لا «تحتاج ضبطاً») — لا رقمَ يُفترض",
+  [swNone.items.map((x) => x.labelAr), swNone.needs, swNone.missing, swNone.internalProgram, /والباقي من البرنامج الداخليّ للجهاز$/.test(swNone.text ?? ""), /تحتاج ضبطاً/.test(swNone.text ?? "")],
+  [["عدد النبضات"], [], false, true, true, false]);
 const swKnee = intensityOf(dev("shockwaves", { mode: "شعاعي أو مركّز", energyMj: "0.35", impulses: "2500", sessions: "الشعاعي 10 · المركّز 6", frequencyHz: "أعلى تردّد يسمح به الجهاز عند الشدّة المختارة", pressureBar: "أعلى ما يتحمّله المريض (الشعاعي)" }, swBtl));
 same("ش.٤ **وبإعدادات المشرف المعتمدة**: طريقةُ ضبط الشدّة منصوصةٌ فتُعرض («أعلى ما يتحمّله المريض» بلا وحدةٍ مفترضة، و0.35 mJ/mm²)، وعددُ الجلسات خارجها، وقيمةُ الموديل تحلّ محلَّ نظيرتها لا تتكرّر",
   [items(swKnee), swKnee.needs, swKnee.items.find((x) => x.labelAr === "عدد النبضات")?.ltr, swKnee.items.find((x) => x.labelAr === "كثافة الطاقة")?.ltr], [["النمط: شعاعي أو مركّز", "الضغط: أعلى ما يتحمّله المريض (الشعاعي)", "كثافة الطاقة: 0.35 mJ/mm²", "عدد النبضات: 2500 نبضة", "التردّد: أعلى تردّد يسمح به الجهاز عند الشدّة المختارة"], [], false, true]);
@@ -162,7 +165,8 @@ same("ن.٩ **عند الإنهاء: خارجَ النطاق «ليس دورَه
     fin({ afterBlock: true, scheduled: true, due: true }), fin({ adjunct: true }), fin({ adjunct: true, isTurn: true }), fin({}), fin({ outOfRange: true })],
   [true, false, true, true, true, true, false, false, true]);
 same("ن.١٠ **وشاشةُ التنفيذ تتحقّق بالقاعدة نفسِها** (`offTurnAtFinish` بنطاق الجهاز) — لا نسخةَ محلّية تُغفل النطاق",
-  [/offTurnAtFinish\(\{ heatOff: heatOff\.has\(deviceId\), outOfRange: outOfRange\.has\(deviceId\)/.test(execSrc), /if \(isScheduled\(d\)\) return !stateOf\(d\)\.due;/.test(execSrc)], [true, false]);
+  //  §4.is — النطاقُ بمفتاح السطر (`key` — استعمالُ الجهاز)، والحجبُ يومَ الموجات بالجهاز.
+  [/offTurnAtFinish\(\{ heatOff: heatOff\.has\(d\.deviceId\), outOfRange: outOfRange\.has\(key\)/.test(execSrc), /if \(isScheduled\(d\)\) return !stateOf\(d\)\.due;/.test(execSrc)], [true, false]);
 
 //  تقريرُ وكيل المتصفّح (الحالة ٥، الكتفُ المتجمّد): القائمةُ المختصرة تقول الحراريَّ «كلّ جلسة» والقالبُ يحجبه يومَ الموجات — **ما طُبِّق فعلاً
 //  مصدرُ القوائم والأعداد**، والزياراتُ المحجوبة تُقال.
@@ -193,6 +197,52 @@ same("ي.٣ النصُّ المختصر «كلّ جلسة عدا أيام الم
   same("ي.٤ ورقةُ التنفيذ: التكرارُ والعددُ بما طُبِّق، و«كيف» في ملخّص المعالج يقولها",
     [tr.frequency, tr.count, brief.devices.find((x) => x.nameAr === "tecar")!.how.includes("كلّ جلسة عدا أيام الموجات (الجلسات 1، 4، 7، 10)")],
     ["كلّ جلسة عدا أيام الموجات (الجلسات 1، 4، 7، 10)", "8 زيارات", true]);
+}
+
+{
+  //  §4.ir (قرارُ سليم ٢) — **جهازٌ بلا أيّ إعدادٍ مكتوب يعمل ببرنامجه الداخليّ**: النصُّ «البرنامج الداخليّ للجهاز» في الورقة وملخّص المعالج، لا «تحتاج ضبطاً»؛
+  //  والجهازُ بإعداداتٍ كاملة لا يُذكر فيه البرنامجُ الداخليّ؛ والكمّادةُ بلا قيمٍ رقمية أصلاً لا شيء.
+  const bare = intensityOf(dev("shockwaves", {}, { modelId: "rswt-elite", program: null, fallback: [], flags: [] }));
+  const full = intensityOf(dev("shockwaves", { mode: "radial", pressureBar: "2.5", frequencyHz: "8", impulses: "2000" }, { modelId: "rswt-elite", program: null, fallback: [], flags: [] }));
+  const hot = intensityOf(dev("hot_pack", {}));
+  const snap: any = { totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, phases: [], texts: {},
+    devices: [{ ...dev("shockwaves", {}, { modelId: "rswt-elite", program: null, fallback: [], flags: [] }), nameAr: "موجات", use: "core", everyDays: 7, times: 3, parameters: null }] };
+  const exec = buildExecSheet({ snapshot: snap, cards: new Map(), diagnosisLine: null, findings: [], imageUrl: () => null });
+  const brief = therapistBrief({ forbidden: [], constraints: [], stopRules: [], phases: [], home: { text: null } } as any, exec);
+  same("ش.٩ **بلا أيّ إعداد ⟵ «البرنامج الداخليّ للجهاز»** في الورقة وملخّص المعالج، وبإعداداتٍ كاملة لا، والكمّادةُ بلا قيمٍ لا شيء",
+    [bare.text, bare.internalProgram, exec.devices[0].intensity, exec.devices[0].internalProgram, exec.devices[0].intensityNeeds, brief.devices[0].setting,
+      full.internalProgram, /البرنامج الداخليّ/.test(full.text ?? ""), hot.text, hot.internalProgram],
+    [DEVICE_INTERNAL_PROGRAM_AR, true, DEVICE_INTERNAL_PROGRAM_AR, true, [], DEVICE_INTERNAL_PROGRAM_AR, false, false, null, false]);
+}
+
+{
+  //  §4.is — **محرّرُ خطّة Bionic AI بالسطر**: استعمالا التحفيز في البروتوكول كلٌّ سطرٌ يُضاف وحده (بمفتاحه)، والمستبعَدُ السطرُ الذي في المسوّدة
+  //  لا الجهازُ كلُّه، و«لا يُستخدم» لا يُعرض، والجهازُ غيرُ المفصول سطرُه الوحيد؛ والاسمُ بالسطر لا اسمُ أوّل سطرٍ بالرمز.
+  const branch = [{ code: "electro", nameAr: "التحفيز الكهربائي" }, { code: "tecar", nameAr: "التيكار" }];
+  const proto = [{ code: "electro", nameAr: "التحفيز الكهربائي", variantKey: "fes", variantAr: "للقدم" }, { code: "electro", nameAr: "التحفيز الكهربائي", variantKey: "tens", variantAr: "للألم" },
+    { code: "electro", nameAr: "التحفيز الكهربائي", variantKey: "off", variantAr: "معطّل", centreUse: "not_used" }, { code: "tecar", nameAr: "التيكار", variantKey: "" }];
+  const add = addableDeviceLines(branch, proto, [{ deviceCode: "electro", variantKey: "fes" }]);
+  const base = [{ deviceCode: "electro", variantKey: "fes", nameAr: "التحفيز الكهربائي — للقدم" }, { deviceCode: "electro", nameAr: "التحفيز الكهربائي" }];
+  same("ش.١٠ **المحرّرُ يضيف استعمالاً ثانياً بمفتاحه ويسمّي كلَّ سطرٍ باستعماله**",
+    [add.map((x) => [x.key, x.nameAr]), planLineName({ deviceCode: "electro", variantKey: "tens" }, base, proto, "التحفيز الكهربائي"),
+      planLineName({ deviceCode: "electro", variantKey: "fes" }, base, proto, "x"), planLineName({ deviceCode: "electro" }, base, proto, "x")],
+    [[["electro#tens", "التحفيز الكهربائي — للألم"], ["tecar", "التيكار"]], "التحفيز الكهربائي — للألم", "التحفيز الكهربائي — للقدم", "التحفيز الكهربائي"]);
+  const edSrc = readFileSync(new URL("../client/src/components/physio/OpusPlanEditor.tsx", import.meta.url), "utf8");
+  same("ش.١١ **وشاشةُ المحرّر تأخذ القاعدةَ من المصدر المشترك** (الإضافةُ والاسمُ) وتفتح صفَّ الجهاز ومعرّفاتِه بمفتاح السطر، والإضافةُ تحمل `variantKey`",
+    [/addableDeviceLines\(/.test(edSrc), /planLineName\(/.test(edSrc), /key=\{lk\}/.test(edSrc), /opus-edit-device-\$\{lk\}/.test(edSrc), /variantKey: dv\.variantKey/.test(edSrc),
+      /key=\{d\.deviceCode\}/.test(edSrc)], [true, true, true, true, true, false]);
+}
+{
+  //  §4.is — **صفوفُ الأجهزة بالسطر** في الورقة والخطّة كاملة: استعمالا التحفيز هدفان مختلفان (`device:electro#a` · `device:electro#b`)، والسطرُ الوحيد برمزه؛
+  //  ومفاتيحُ React ومعرّفاتُ الاختبار في صفحات Bionic AI بمفتاح السطر لا برمز الجهاز.
+  const two: any = { totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, phases: [], texts: {},
+    devices: [{ ...dev("electro", {}), variantKey: "a", nameAr: "تحفيز أ" }, { ...dev("electro", {}), variantKey: "b", nameAr: "تحفيز ب" }, { ...dev("tecar", {}), nameAr: "تيكار" }] };
+  const exec = buildExecSheet({ snapshot: two, cards: new Map(), diagnosisLine: null, findings: [], imageUrl: () => null });
+  const src = (f: string) => readFileSync(new URL(`../client/src/${f}`, import.meta.url), "utf8");
+  const files = ["pages/PhysioPlanViewPrint.tsx", "pages/PhysioPlanSheetPrint.tsx", "components/physio/OpusProposalView.tsx", "components/physio/OpusVersions.tsx", "components/physio/OpusSchedulePanel.tsx"];
+  same("ش.١٢ **أهدافُ صفوف الأجهزة بالسطر، ولا مفتاحَ ولا معرّفَ برمز الجهاز وحده في صفحات Bionic AI الخمس**",
+    [exec.devices.map((d) => d.target), files.filter((f) => /key=\{d\.deviceCode\}|key: `dev-\$\{d\.deviceCode\}`|-\$\{d\.deviceCode\}`\}/.test(src(f)))],
+    [["device:electro#a", "device:electro#b", "device:tecar"], []]);
 }
 
 console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);

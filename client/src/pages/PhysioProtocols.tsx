@@ -3,6 +3,7 @@
 //   /physio/protocols/:id   — البروتوكولُ كاملاً: الأجهزةُ بدرجة دليلها وتوفّرِها، والتمارين، والموانع، والمراجع، والصور.
 // العربيةُ للنصّ، والمصطلحُ الطبيّ بالإنكليزية بجانبه (قرارُ المالك). وكلُّ قرار صلاحيةٍ من الخادم (`canEdit`/`canApprove`).
 import { toEnglishDigits } from "@shared/digits";
+import { deviceLineKey } from "@shared/physio_device_variant";
 import { useMemo, useState } from "react";
 import { Link, useLocation, useRoute } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,7 +26,7 @@ import { ProtocolPhasesSection, type Phase } from "@/components/physio/ProtocolP
 import { SupervisorChecklistButton } from "@/components/physio/SupervisorChecklist";
 import { isDetailedProtocol, type ChecklistItem } from "@shared/physio_supervisor_checklist";
 import { DEVICE_PARAM_FIELDS, DEVICE_PARAM_LABELS, deviceParamsLine } from "@shared/physio_exercises";
-import { isScheduled, missingDeviceSettings, requiredSettingKeys, scheduleLabel, type SettingsBlocker } from "@shared/physio_device_settings";
+import { INTERNAL_PROGRAM_AR, INTERNAL_PROGRAM_EN, isScheduled, runsOnInternalProgram, scheduleLabel } from "@shared/physio_device_settings";
 import type { MeasureDef } from "@shared/physio_assessments";
 import { useBranchSession } from "@/components/BranchGate";
 import { useDebouncedSearch } from "@/hooks/use-debounced-search";
@@ -43,7 +44,6 @@ interface ListRow {
   id: number; code: string; titleAr: string; titleEn: string; category: ProtocolCategory; ageGroup: AgeGroup;
   status: "draft" | "approved"; isArchived: boolean; deviceCount: number; recommendedCount: number;
   /** §4.dn — أجهزةٌ مستعمَلةٌ ناقصةُ الإعدادات (لا يُعتمد قبلها). */
-  settingsMissing?: number;
   /** §4.dy — مراحلُه (مكتملُ التفصيل إن كانت له)، وبنودُ سليم المفتوحة. */
   phaseCount?: number; openItems?: number;
   /** مع البحث (§4.dc): أين وُجدت الكلمات ومقتطفٌ حولها. */
@@ -72,6 +72,8 @@ interface DeviceLine {
   centreUse?: CentreUse; centreUseSet?: boolean;
   //  §4.dn — الموعدُ الدوريّ: كلّ كم يوماً وكم مرّة.
   everyDays?: number | null; times?: number | null;
+  //  ترحيل ٢٣٣ (§4.is) — استعمالُ الجهاز: سطرٌ لكلّ استعمال؛ `''` السطرُ الوحيد.
+  variantKey?: string; variantAr?: string | null; variantEn?: string | null;
   code?: string; nameAr?: string; nameEn?: string; availableBranchIds?: number[];
 }
 interface Protocol {
@@ -91,10 +93,6 @@ interface Protocol {
   canEdit: boolean; canApprove: boolean;
   //  §4.cp — مقاييسُ التقييم واعتمادُها المستقلّ.
   measures?: MeasureDef[]; measuresStatus?: "draft" | "approved"; measuresApprovedByName?: string | null;
-  /** §4.dn — موانعُ الاعتماد: كلُّ جهازٍ مستعمَلٍ ناقصِ الإعدادات بخاناته. */
-  settingsBlockers?: SettingsBlocker[];
-  /** §4.dq — تذكيراتُ «ذكّر المشرف» من الخطط بهذه الإعدادات. */
-  settingsReminder?: { count: number; lastByName: string | null; lastAt: string | null } | null;
   canEditMeasures?: boolean; canApproveMeasures?: boolean;
   //  §4.cx — البرنامجُ على مراحل بتمارينه وبطاقاتها.
   phases?: Phase[];
@@ -292,10 +290,6 @@ function Library({ canEdit, lang }: { canEdit: boolean; lang: ProtocolLang }) {
                         {lang === "en" ? `Questions for Saleem: ${r.openItems}` : `أسئلةٌ لسليم: ${(r.openItems ?? 0).toLocaleString("ar-IQ-u-nu-latn")}`}</Badge>
                     )}
                     <span className="text-muted-foreground">{T[lang].deviceCount(r.deviceCount, r.recommendedCount)}</span>
-                    {(r.settingsMissing ?? 0) > 0 && (
-                      <Badge className="bg-red-600" data-testid={`protocol-settings-missing-${r.id}`}>
-                        {lang === "en" ? "Device settings needed before approval" : "إعداداتُ جهازٍ قبل الاعتماد"}</Badge>
-                    )}
                   </div>
                   {/*  **«وُجدت في»** — مكانُ الكلمة ومقتطفٌ حولها، فيُعرف لماذا ظهر البروتوكول قبل فتحه. */}
                   {r.match && r.match.hits.length > 0 && (
@@ -381,8 +375,7 @@ export function PhysioProtocolDetail() {
           {/*  §4.dy — «اضغطه يا سليم»: لمَن يعتمد (المشرفُ العام والمسؤول)، وفيه كلُّ ما ينتظر قرارَه في هذا البروتوكول. */}
           {p.canApprove && !p.isArchived && <SupervisorChecklistButton protocol={p} lang={lang} />}
           {p.canApprove && p.status === "draft" && !p.isArchived && (
-            <Button className="gap-1 bg-emerald-600 hover:bg-emerald-700" disabled={act.isPending || (p.settingsBlockers?.length ?? 0) > 0}
-              title={(p.settingsBlockers?.length ?? 0) > 0 ? "املأ إعداداتِ الجهاز أوّلاً" : undefined}
+            <Button className="gap-1 bg-emerald-600 hover:bg-emerald-700" disabled={act.isPending}
               onClick={() => act.mutate(`/api/physio/protocols/${p.id}/approve`)} data-testid="protocol-approve">
               <CheckCircle2 className="w-4 h-4" /> اعتماد
             </Button>
@@ -402,25 +395,7 @@ export function PhysioProtocolDetail() {
         </div>
       )}
 
-      {/*  §4.dn — **تنبيهُ المشرف قبل الاعتماد**: إعداداتُ الجهاز من جهاز المركز (الموجاتُ الصادمة: النوعُ والشدّةُ والتردّدُ والنبضات). */}
-      {(p.settingsBlockers?.length ?? 0) > 0 && !p.isArchived && (
-        <div className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm space-y-1" dir="rtl" data-testid="protocol-settings-blockers">
-          <div className="flex gap-2 font-semibold text-red-800"><AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
-            لا يُعتمد هذا البروتوكول قبل إعدادات الجهاز من جهاز المركز</div>
-          {p.settingsBlockers!.map((b) => (
-            <p key={b.code} data-testid={`protocol-settings-blocker-${b.code}`}><b>{b.nameAr}</b>: {b.missing.map((m) => m.ar).join("، ")}</p>
-          ))}
-          <p className="text-xs text-red-900/80">{p.canEdit
-            ? "املأها من «تعديل» في خانات الجهاز المعلَّمة بنجمة، ثمّ اعتمد — والمكتوبُ في البروتوكول (الموضعُ والجرعةُ في التجارب والموانع) دليلٌ لك."
-            : "يملؤها المشرفُ العام من جهاز المركز قبل الاعتماد."}</p>
-          {(p.settingsReminder?.count ?? 0) > 0 && p.settingsReminder?.lastAt && (
-            <p className="text-xs font-semibold text-red-900" data-testid="protocol-settings-reminded">
-              🔔 ذُكِّر المشرفُ بها من الخطط {p.settingsReminder.count === 1 ? "مرّةً" : `${p.settingsReminder.count} مرّات`} — آخرُها من {p.settingsReminder.lastByName ?? "—"}
-              {" · "}{new Date(p.settingsReminder.lastAt).toLocaleString("ar-IQ-u-nu-latn", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-            </p>
-          )}
-        </div>
-      )}
+      {/*  جوابُ سليم Q5 (٢٠٢٦-١٢-٠٥) — لافتةُ «لا يُعتمد قبل إعدادات الجهاز» (§4.dn) وسطرُ «ذُكِّر المشرفُ» (§4.dq) تقاعدا: الأجهزةُ ببرامجها الداخلية. */}
 
       {section("summary", t.overview)}
       <div className="flex flex-wrap gap-4 text-sm" data-testid="protocol-dose">
@@ -449,8 +424,9 @@ export function PhysioProtocolDetail() {
                   const params = txt(d, "parameters");
                   const note = txt(d, "note");
                   return (
-                    <tr key={d.deviceId} className="border-t align-top" data-testid={`protocol-device-${d.code}`}>
+                    <tr key={deviceLineKey(d.deviceId, d.variantKey)} className="border-t align-top" data-testid={`protocol-device-${deviceLineKey(d.code ?? d.deviceId, d.variantKey)}`}>
                       <td className="p-2"><div className="font-medium">{lang === "en" ? d.nameEn : d.nameAr}</div>
+                        {d.variantKey && <div className="text-xs font-semibold text-sky-800" data-testid={`protocol-device-variant-${d.variantKey}`}>{lang === "en" ? (d.variantEn ?? d.variantAr) : d.variantAr}</div>}
                         <div className={`text-xs text-muted-foreground ${start}`} dir={lang === "en" ? "rtl" : "ltr"}>{lang === "en" ? d.nameAr : d.nameEn}</div>
                         {d.code === DRY_NEEDLING_DEVICE_CODE && <div className="text-[11px] text-red-700 mt-0.5">{t.needle}</div>}</td>
                       <td className="p-2 space-y-1">
@@ -479,10 +455,10 @@ export function PhysioProtocolDetail() {
                           <div className="text-xs font-medium text-sky-800 mt-1" data-testid={`protocol-device-schedule-${d.code}`}>
                             {lang === "en" ? "Scheduled: " : "موعدٌ دوريّ: "}{scheduleLabel(d, lang)}</div>
                         )}
-                        {missingDeviceSettings({ code: d.code, params: d.params, centreUse: d.centreUse }).length > 0 && (
-                          <div className="text-xs font-semibold text-red-700 mt-1" data-testid={`protocol-device-missing-${d.code}`}>
-                            {lang === "en" ? "Needed before approval: " : "مطلوبٌ قبل الاعتماد: "}
-                            {missingDeviceSettings({ code: d.code, params: d.params, centreUse: d.centreUse }).map((m) => (lang === "en" ? m.en : m.ar)).join(lang === "en" ? ", " : "، ")}</div>
+                        {/*  جوابُ سليم Q5 — الخاناتُ الأساسية الفارغة لا تمنع الاعتماد: الجهازُ يعمل ببرنامجه الداخليّ (كان «مطلوبٌ قبل الاعتماد» بالأحمر). */}
+                        {runsOnInternalProgram({ code: d.code, params: d.params, centreUse: d.centreUse }) && (
+                          <div className="text-xs text-slate-600 mt-1" data-testid={`protocol-device-internal-${d.code}`}>
+                            {lang === "en" ? INTERNAL_PROGRAM_EN : INTERNAL_PROGRAM_AR}</div>
                         )}
                       </td>
                       <td className="p-2">{d.minutes ?? "—"}</td>
@@ -588,7 +564,8 @@ function ProtocolEditor({ initial, onClose }: { initial: Protocol | null; onClos
     deviceId: d.deviceId, evidence: d.evidence, parameters: d.parameters, minutes: d.minutes, note: d.note,
     parametersEn: d.parametersEn ?? null, noteEn: d.noteEn ?? null, params: d.params ?? {},
     //  الفعّالُ يُحفَظ مكتوباً: ما يراه سليم في الصفحة هو ما يُكتب.
-    centreUse: d.centreUse, everyDays: d.everyDays ?? null, times: d.times ?? null })));
+    centreUse: d.centreUse, everyDays: d.everyDays ?? null, times: d.times ?? null,
+    variantKey: d.variantKey ?? "", variantAr: d.variantAr ?? null, variantEn: d.variantEn ?? null })));
   const [refs, setRefs] = useState<ProtocolReference[]>(() => initial?.references ?? []);
   const set = (k: keyof typeof f) => (e: any) => setF((p) => ({ ...p, [k]: typeof e === "string" ? e : e.target.value }));
   const unused = useMemo(() => (matrix.data?.devices ?? []).filter((d) => !lines.some((l) => l.deviceId === d.id)), [matrix.data, lines]);
@@ -615,13 +592,9 @@ function ProtocolEditor({ initial, onClose }: { initial: Protocol | null; onClos
     },
     onSuccess: (row: any) => {
       qc.invalidateQueries({ queryKey: ["/api/physio/protocols"] });
-      const blockers: SettingsBlocker[] = row?.settingsBlockers ?? [];
-      const missingText = blockers.map((b) => `${b.nameAr}: ${b.missing.map((m) => m.ar).join("، ")}`).join(" · ");
       const warnings: string[] = row?.warnings ?? [];
       //  رسالةٌ واحدة (`TOAST_LIMIT = 1` — الثانيةُ تمحو الأولى): «حُفظ» وتحتها الخططُ فوق الأقصى الجديد.
-      const main = row?.demoted
-        ? (blockers.length ? `عاد مسوّدةً — لا يبقى معتمَداً قبل إعدادات الجهاز (${missingText}).` : "عُدّل بروتوكولٌ معتمَد فعاد مسوّدةً بانتظار اعتماد المشرف العام.")
-        : blockers.length ? `لا يُعتمد قبل إعدادات الجهاز: ${missingText}` : "";
+      const main = row?.demoted ? "عُدّل بروتوكولٌ معتمَد فعاد مسوّدةً بانتظار اعتماد المشرف العام." : "";
       const desc = [main, warnings.length ? `خططٌ فوق الأقصى الجديد: ${warnings.join(" · ")}` : ""].filter(Boolean).join(" — ");
       toast({ title: "حُفظ", description: desc || undefined });
       onClose();
@@ -682,10 +655,17 @@ function ProtocolEditor({ initial, onClose }: { initial: Protocol | null; onClos
             <p className="font-semibold">الأجهزة: استعمالُ المركز ودرجةُ الدليل</p>
             <p className="text-[11px] text-muted-foreground">«استعمالُ المركز» وحده يحكم خطّةَ المريض: الأساسيُّ في كلّ جلسة، والمساعدُ يتناوب (جهازٌ مساعدٌ واحد في كلّ جلسة)، و«لا يُستخدم» لا يدخل الخطّة. ودرجةُ الدليل للمعرفة ولا تمنع شيئاً.
               و«الموعدُ الدوريّ» (كلّ كم يوماً وكم مرّة) يُخرج الجهازَ من «كلّ جلسة» ومن التناوب فيُطلب حين يحين موعدُه — كالموجات الصادمة أسبوعياً.
-              والخاناتُ بنجمةٍ حمراء إعداداتٌ من جهاز المركز لا يُعتمد البروتوكولُ قبلها.</p>
+              والإعداداتُ اختيارية: ما يُكتب في خاناتها من جهاز المركز يُتّبع، والفارغُ يعمل فيه الجهازُ ببرنامجه الداخليّ — ولا تمنع الاعتماد.</p>
             {lines.map((l, i) => (
-              <div key={l.deviceId} className="grid gap-2 sm:grid-cols-[1fr_9rem_9rem_5rem_auto] items-start border-b pb-2" data-testid={`pf-device-${i}`}>
+              <div key={`${deviceLineKey(l.deviceId, l.variantKey)}-${i}`} className="grid gap-2 sm:grid-cols-[1fr_9rem_9rem_5rem_auto] items-start border-b pb-2" data-testid={`pf-device-${i}`}>
                 <div><div className="font-medium">{nameOf(l.deviceId)?.nameAr} <span className="text-xs text-muted-foreground" dir="ltr">{nameOf(l.deviceId)?.nameEn}</span></div>
+                  {/*  ترحيل ٢٣٣ — وصفُ الاستعمال لسطرٍ له مفتاح (إلزاميٌّ بالعربية). */}
+                  {l.variantKey ? (
+                    <div className="grid gap-1 sm:grid-cols-2 mt-1">
+                      <Input placeholder="الاستعمال (مثلاً: هبوط القدم — FES)" value={l.variantAr ?? ""} onChange={(e) => setLine(i, { variantAr: e.target.value || null })} data-testid={`pf-device-${i}-variantAr`} />
+                      <Input dir="ltr" placeholder="Use (e.g. Drop foot — FES)" value={l.variantEn ?? ""} onChange={(e) => setLine(i, { variantEn: e.target.value || null })} data-testid={`pf-device-${i}-variantEn`} />
+                    </div>
+                  ) : null}
                   <div className="grid gap-1 sm:grid-cols-2 mt-1">
                     <Input placeholder="المعاملات (الشدّة، التردّد، الموضع…)" value={l.parameters ?? ""} onChange={(e) => setLine(i, { parameters: e.target.value || null })} />
                     <Input dir="ltr" placeholder="Parameters (intensity, frequency, site…)" value={l.parametersEn ?? ""} onChange={(e) => setLine(i, { parametersEn: e.target.value || null })} data-testid={`pf-device-${i}-paramsEn`} />
@@ -694,15 +674,15 @@ function ProtocolEditor({ initial, onClose }: { initial: Protocol | null; onClos
                   </div>
                   {(DEVICE_PARAM_FIELDS[nameOf(l.deviceId)?.code ?? ""] ?? []).length > 0 && (() => {
                     const code = nameOf(l.deviceId)?.code ?? "";
-                    const required = l.centreUse === "not_used" ? new Set<string>() : requiredSettingKeys(code);
-                    const missing = new Set(missingDeviceSettings({ code, params: l.params, centreUse: l.centreUse ?? "core" }).flatMap((m) => m.keys));
+                    //  جوابُ سليم Q5 — الخاناتُ اختيارية: لا نجمةَ ولا إطارَ أحمر؛ والفارغُ يعمل ببرنامج الجهاز الداخليّ.
+                    const internal = runsOnInternalProgram({ code, params: l.params, centreUse: l.centreUse ?? "core" });
                     return (
                       <div className="grid gap-1 grid-cols-2 sm:grid-cols-3 mt-1" data-testid={`pf-device-${i}-params`}>
+                        {internal && <p className="col-span-full text-[11px] text-slate-600" data-testid={`pf-device-${i}-internal`}>{INTERNAL_PROGRAM_AR} — الخاناتُ اختيارية.</p>}
                         {(DEVICE_PARAM_FIELDS[code] ?? []).map((k) => (
                           <label key={k} className="grid gap-0.5 text-xs">
-                            <span>{DEVICE_PARAM_LABELS[k].ar}{DEVICE_PARAM_LABELS[k].unit ? ` (${DEVICE_PARAM_LABELS[k].unit})` : ""}
-                              {required.has(k) && <span className="text-red-600 font-bold" title="من جهاز المركز — لا يُعتمد البروتوكولُ قبلها"> *</span>}</span>
-                            <Input dir="ltr" value={l.params?.[k] ?? ""} className={missing.has(k) ? "border-red-400 bg-red-50/60" : undefined}
+                            <span>{DEVICE_PARAM_LABELS[k].ar}{DEVICE_PARAM_LABELS[k].unit ? ` (${DEVICE_PARAM_LABELS[k].unit})` : ""}</span>
+                            <Input dir="ltr" value={l.params?.[k] ?? ""}
                               data-testid={`pf-device-${i}-param-${k}`}
                               onChange={(e) => setLine(i, { params: { ...(l.params ?? {}), [k]: e.target.value } })} />
                           </label>
@@ -735,6 +715,14 @@ function ProtocolEditor({ initial, onClose }: { initial: Protocol | null; onClos
                     onClick={() => setLines((xs) => moveItem(xs, i, -1))}><ArrowUp className="w-4 h-4" /></Button>
                   <Button variant="ghost" size="icon" className="h-8 w-8" disabled={i === lines.length - 1} aria-label="أسفل" data-testid={`pf-device-${i}-down`}
                     onClick={() => setLines((xs) => moveItem(xs, i, 1))}><ArrowDown className="w-4 h-4" /></Button>
+                  {/*  ترحيل ٢٣٣ — استعمالٌ آخر للجهاز نفسِه: سطرٌ بإعداداته (بمفتاحٍ جديد). */}
+                  <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="استعمالٌ آخر لهذا الجهاز" title="استعمالٌ آخر لهذا الجهاز" data-testid={`pf-device-${i}-add-variant`}
+                    onClick={() => setLines((xs) => {
+                      const used = new Set(xs.filter((x) => x.deviceId === l.deviceId).map((x) => x.variantKey ?? ""));
+                      let n = 2; while (used.has(`use-${n}`)) n++;
+                      const next: DeviceLine = { ...l, variantKey: `use-${n}`, variantAr: null, variantEn: null, params: {}, parameters: null, parametersEn: null, note: null, noteEn: null };
+                      return [...xs.slice(0, i + 1), next, ...xs.slice(i + 1)];
+                    })}><Plus className="w-4 h-4" /></Button>
                   <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setLines((xs) => xs.filter((_, j) => j !== i))} aria-label="إزالة الجهاز"
                     data-testid={`pf-device-${i}-remove`}><Trash2 className="w-4 h-4" /></Button>
                 </div>

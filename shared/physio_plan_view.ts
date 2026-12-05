@@ -6,7 +6,8 @@
 //     القرارُ التالي — وكلُّ نقطةٍ تقول ما قاسه الطبيب وما استنتجه Bionic AI. حتميّةٌ بلا نموذج: لا تأخيرَ ولا كلفة.
 //   • `doseChecks` — اتّساقُ الجرعة مع الهدف وقدرة المريض الموثَّقة (التهيّجُ والألمُ ومستوى المشي): تنبيهاتٌ للطبيب، لا تُطبع للمعالج.
 import type { PlanSnapshot } from "./physio_plan_versions";
-import { CONSTRAINT_LABELS, type ConstraintCardTexts, type ConstraintFinding, type ExamConstraint } from "./physio_constraint_gate";
+import { snapLineKey } from "./physio_device_variant"; // §4.is
+import { CONSTRAINT_LABELS, timingExemptPhases, type ConstraintCardTexts, type ConstraintFinding, type ConstraintTiming, type ExamConstraint } from "./physio_constraint_gate";
 
 export const REASSESS_DAYS = 28;
 
@@ -19,12 +20,18 @@ export interface PlanViewItem {
 export interface PlanViewPhase {
   position: number; nameAr: string; sessions: string; goal: string | null; progressWhen: string | null; education: string | null;
   items: PlanViewItem[]; reassessAt: string | null;
+  /** §4.ir — أهدافٌ من البروتوكول أُسقطت لهذا المريض بسببها (للطبيب والمعتمِد — لا تدخل ملخّصَ المعالج). */
+  droppedGoals: { goalAr: string; reasonAr: string }[];
+  /** §4.iq (البند ٠ من المراجعة) — أعفاها من قيدٍ بعد العملية تقديرُ الزمن وحده: لا تُنفَّذ قبل هذا اليوم (`timingExemptPhases`). */
+  notBefore?: { date: string; labelsAr: string[] } | null;
 }
 export interface PlanView {
   draft: boolean; version: number | null; versionAt: string | null; versionBy: string | null;
   titleAr: string; protocolTitle: string | null; mode: PlanSnapshot["mode"];
   dose: { totalSessions: number | null; sessionsPerWeek: number | null; sessionMinutes: number | null; weeks: number | null };
   precautions: string[]; stopRules: string[]; forbidden: string[]; urgentReferral: string[]; constraints: string[];
+  /** سليم Q7 (§4.iq) — تنبيهاتُ ما بعد العملية (لا تمنع): الدورانُ الخارجيّ الخفيف بعد المدخل الخلفيّ، والثنيُ بلا تحميل بحسب الجرّاح. */
+  cautions: string[];
   measures: { nameAr: string; unitAr: string | null; min: number; max: number; higherIsBetter: boolean }[];
   phases: PlanViewPhase[]; home: { text: string | null; exercises: { nameAr: string; dose: string }[] };
   reassessAt: string | null;
@@ -55,6 +62,8 @@ export interface PlanViewInput {
   cards: ReadonlyMap<number, ConstraintCardTexts & { homeSuitable?: boolean }>; constraints: readonly ExamConstraint[];
   /** يومُ بدء العدّ لإعادة التقييم: يومُ الاعتماد، أو اليومُ للمسوّدة. */ startDay: string;
   urgentReferral: readonly string[];
+  /** سليم Q7 — تنبيهاتُ ما بعد العملية (`protocolDefaultConstraintsForCode(...).cautions`). */ cautions?: readonly string[];
+  /** §4.iq — توقيتُ القيود ذات النهاية (`ConstraintTiming`)؛ وإلّا من يوم البدء. */ constraintTiming?: ConstraintTiming;
 }
 
 /** قاعدةُ التوقّف للبند: ما في اللقطة إن حملت الحقلَ (ولو `null`)، وإلّا البطاقةُ الحيّة. */
@@ -74,12 +83,13 @@ export function buildPlanView(i: PlanViewInput): PlanView {
   //  إعادةُ التقييم: كلَّ ٢٨ يوماً (`REASSESS_EVERY_DAYS`)، وفي آخر كلّ مرحلة بعدد أسابيعها حين يُعرف العدد في الأسبوع.
   const phaseEndDay = (to: number | null) => (to && perWeek ? addDays(i.startDay, Math.ceil((to / perWeek) * 7)) : null);
   const devices: PlanViewItem[] = s.devices.map((d, k) => ({
-    kind: "device", order: k + 1, target: `device:${d.deviceCode}`, nameAr: d.nameAr, nameEn: d.nameEn ?? null, position: null, equipment: null, assistance: null,
+    kind: "device", order: k + 1, target: `device:${snapLineKey(d)}`, nameAr: d.nameAr, nameEn: d.nameEn ?? null, position: null, equipment: null, assistance: null,
     steps: lines(d.parameters), adapted: false,
     dose: [d.minutes ? `${ar(d.minutes)} دقيقة` : null, d.everyDays ? `كلّ ${ar(d.everyDays)} ${d.everyDays === 1 ? "يوم" : "أيّام"}${d.times ? ` × ${ar(d.times)} مرّات` : ""}` : "كلّ جلسة",
       d.use === "adjunct" ? "مساعد" : "أساسيّ"].filter(Boolean).join(" · "),
     progression: null, stopIf: null, note: d.note ?? null,
   }));
+  const notBefore = new Map(timingExemptPhases(s, i.constraints, i.cards, i.constraintTiming ?? { startDay: i.startDay }).map((x) => [x.position, x]));
   const phases: PlanViewPhase[] = s.phases.slice().sort((a, b) => a.position - b.position).map((ph) => {
     const ex: PlanViewItem[] = ph.exercises.map((x, k) => {
       const c = i.cards.get(x.exerciseId) ?? null;
@@ -101,6 +111,8 @@ export function buildPlanView(i: PlanViewInput): PlanView {
       sessions: ph.sessionFrom && ph.sessionTo ? `الجلسات ${ar(ph.sessionFrom)}–${ar(ph.sessionTo)}` : ph.timeframe ?? "",
       goal: ph.goals, progressWhen: ph.progressCriteria, education: ph.education,
       items: [...devices, ...ex], reassessAt: phaseEndDay(ph.sessionTo),
+      droppedGoals: (s.droppedGoals ?? []).filter((g) => g.phase === ph.position).map((g) => ({ goalAr: g.goalAr, reasonAr: g.reasonAr })),
+      notBefore: notBefore.has(ph.position) ? { date: notBefore.get(ph.position)!.notBefore, labelsAr: notBefore.get(ph.position)!.labelsAr } : null,
     };
   });
   const homeEx = s.phases.flatMap((ph) => ph.exercises).filter((x) => i.cards.get(x.exerciseId)?.homeSuitable)
@@ -110,7 +122,8 @@ export function buildPlanView(i: PlanViewInput): PlanView {
     dose: { totalSessions: s.totalSessions, sessionsPerWeek: s.sessionsPerWeek, sessionMinutes: s.sessionMinutes, weeks },
     precautions: lines(s.texts.precautionsAr), stopRules: lines(s.texts.stopRulesAr),
     forbidden: s.forbidden.map((f) => `${f.nameAr}: ${f.reasonAr}`), urgentReferral: i.urgentReferral.slice(),
-    constraints: i.constraints.map((c) => c.labelAr),
+    //  §4.iq (Q7) — القيدُ الافتراضيّ بعد العملية بنهايته في نصّه («— حتى 2026-12-08 (أسبوعٌ من تاريخ العملية)»)، ومرّةً لكلّ نصّ.
+    constraints: Array.from(new Set(i.constraints.map((c) => c.labelAr))), cautions: (i.cautions ?? []).slice(),
     measures: (s.measures ?? []).map((m) => ({ nameAr: m.nameAr, unitAr: m.unitAr, min: m.min, max: m.max, higherIsBetter: m.higherIsBetter })),
     phases, home: { text: s.texts.homeProgramAr, exercises: homeEx }, reassessAt: addDays(i.startDay, REASSESS_DAYS),
   };
@@ -195,7 +208,10 @@ export function doctorSummary(i: SummaryInput): SummaryPoint[] {
   if (miss.length) pt("missing", "ما يستدعي الاستبعاد أو ما ينقص", miss.join(" · "), i.redFlags.length || i.missing.length ? "doctor" : "agent");
   else pt("missing", "ما يستدعي الاستبعاد أو ما ينقص", "لا علامةَ خطر ولا نقصَ في المعاينة", "system");
   //  ٤. أهمُّ قيود السلامة.
-  const safety = [...i.constraints.map((c) => CONSTRAINT_LABELS[c.key] ?? c.labelAr), ...i.forbidden.slice(0, 3)];
+  //  §4.iq — القيدُ الرقميّ بحدّه («لا ثنيَ للركبة فوق 90°») لا باسمه العامّ.
+  //  سليم Q7 — والقيدُ الافتراضيّ بعد العملية بنصّه ونهايته.
+  const safety = [...Array.from(new Set(i.constraints.map((c) => (c.limitDeg != null || c.source === "protocol_default" ? c.labelAr : CONSTRAINT_LABELS[c.key] ?? c.labelAr)))),
+    ...i.forbidden.slice(0, 3)];
   if (safety.length) pt("safety", "أهمُّ قيود السلامة", safety.join(" · "), i.constraints.some((c) => c.source === "exam_field" || c.source === "exam_text") ? "doctor" : "system");
   //  ٥. القرارُ التالي.
   const violations = i.findings.filter((f) => f.kind === "violation").length, unverified = i.findings.filter((f) => f.kind === "unverified").length;
@@ -226,7 +242,8 @@ export interface ExecDeviceRow {
   minutes: number | null;
   /** الشدّةُ وطريقةُ الضبط بأسمائها ووحداتها (بلا الدقائق ولا عدد الجلسات — لهما عمودان) — `intensity` نصُّها المجموع للنسخ والاختبار. */
   intensityItems: IntensityItem[]; intensity: string | null;
-  /** ما يلزم ولم يُكتب: «تحتاج ضبطاً قبل التنفيذ: …» — ولا رقمَ يُفترض. */ intensityNeeds: string[]; intensityMissing: boolean; stop: string | null;
+  /** §4.ir — تقاعد (قرارُ سليم ٢: الجهازُ يعمل ببرنامجه الداخليّ): فارغٌ و`false` دائماً — يبقيان لقارئٍ قديم. */ intensityNeeds: string[]; intensityMissing: boolean;
+  /** §4.ir — ما لم يُكتب يختاره البرنامجُ الداخليّ للجهاز. */ internalProgram: boolean; stop: string | null;
   /** بديلان يتناوبان — «أحدهما فقط» في الزيارة. */ alternates: string[];
 }
 export interface IntensityItem { key: string; labelAr: string; value: string; unit: string; ltr: boolean }
@@ -263,16 +280,19 @@ const canon = (k: string) => BTL_KEY_ALIAS[k] ?? k.replace(/_/g, "").toLowerCase
 /** ما له عمودُه: الدقائقُ في «دقائق»، وعددُ الجلسات وتباعدُها في «الأيام أو الفاصل». */
 const NOT_INTENSITY = new Set(["durationmin", "sessions"]);
 /** قيمةٌ رقميةٌ صرفة: رقمٌ أو مدى أو حدّ («20–40» · «≤ 30» · «1.5») — لا حروفَ فيها. */
+/** §4.ir — قرارُ سليم ٢: **أجهزةُ المركز تعمل ببرامجها الداخلية وتختار إعداداتِها تلقائياً** — ما لم يُكتب لا يُطلب ولا يُخترع. */
+export const DEVICE_INTERNAL_PROGRAM_AR = "البرنامج الداخليّ للجهاز (يختار الإعدادات تلقائياً)";
+export const DEVICE_INTERNAL_PROGRAM_REST_AR = "والباقي من البرنامج الداخليّ للجهاز";
 const PLAIN_NUMERIC = /^[\s\d٠-٩.,\u066B\u066C+\-–—~/×x≤≥<>]*[\d٠-٩][\s\d٠-٩.,\u066B\u066C+\-–—~/×x≤≥<>]*$/;
 
 /**
  * **الشدّةُ وطريقةُ ضبطها بأسمائها ووحداتها** (تحقّقُ المالك على النسخة المنشورة ٢٠٢٦-١٢-٠٢): كانت القيمُ تُطبع بلا أسمائها
  * («CAP → RES · 20–40 · 10–15» — النمطُ والقدرةُ والدقائق)، وقيمةُ الموديل تُسقط إعداداتِ البروتوكول كلَّها (فبقي «عدد النبضات» وحده
  * للموجات). صارت: خاناتُ البروتوكول المعتمدة في الخطّة باسم كلٍّ ووحدتِه، وقيمةُ الموديل الفردية تحلّ محلَّ نظيرتها وحدها، والدقائقُ
- * وعددُ الجلسات خارجها، **والخانةُ اللازمة الغائبة «تحتاج ضبطاً قبل التنفيذ»** بقاعدة الأجهزة القائمة (`DEVICE_REQUIRED_SETTINGS`) —
- * لا رقمَ ولا وحدةَ تُفترض، ولا قاعدةَ تتغيّر.
+ * وعددُ الجلسات خارجها. **وما لم يُكتب يختاره البرنامجُ الداخليّ للجهاز** (§4.ir — قرارُ سليم ٢، وكان «تحتاج ضبطاً قبل التنفيذ») —
+ * لا رقمَ ولا وحدةَ تُفترض. و`needs`/`missing` فارغان دائماً (لقارئٍ قديم).
  */
-export function intensityOf(d: PlanSnapshot["devices"][number]): { items: IntensityItem[]; text: string | null; needs: string[]; missing: boolean } {
+export function intensityOf(d: PlanSnapshot["devices"][number]): { items: IntensityItem[]; text: string | null; needs: string[]; missing: boolean; internalProgram: boolean } {
   const items: IntensityItem[] = [];
   const put = (it: IntensityItem) => { const k = canon(it.key); const at = items.findIndex((x) => canon(x.key) === k); if (at >= 0) items[at] = it; else items.push(it); };
   const proto = (d.protocolParams ?? {}) as Record<string, unknown>;
@@ -300,10 +320,11 @@ export function intensityOf(d: PlanSnapshot["devices"][number]): { items: Intens
   //  اللازمُ بقاعدة الجهاز: الموديلُ المختار يحدّد نوعَ الموجات (شعاعيّ/مركّز)، وكلُّ قاعدةٍ تُستوفى بأيٍّ من مفاتيحها.
   const have = new Set(items.map((x) => canon(x.key)));
   if (model) have.add("mode");
-  const needs = (DEVICE_REQUIRED_SETTINGS[d.deviceCode] ?? []).filter((r) => !r.keys.some((k) => have.has(canon(k)))).map((r) => `تحتاج ضبطاً قبل التنفيذ: ${r.ar}`);
-  if (!items.length && !needs.length && (model?.params.length ?? 0) > 0) needs.push("تحتاج ضبطاً قبل التنفيذ: إعداداتُ الجهاز");
-  const text = items.length ? items.map((x) => `${x.labelAr}: ${x.ltr ? ltrIsolate(`${x.value}${x.unit ? ` ${x.unit}` : ""}`) : `${x.value}${x.unit ? ` ${x.unit}` : ""}`}`).join(" · ") : null;
-  return { items, text, needs, missing: needs.length > 0 };
+  const unset = (DEVICE_REQUIRED_SETTINGS[d.deviceCode] ?? []).some((r) => !r.keys.some((k) => have.has(canon(k))));
+  const internalProgram = unset || (!items.length && (model?.params.length ?? 0) > 0);
+  const written = items.map((x) => `${x.labelAr}: ${x.ltr ? ltrIsolate(`${x.value}${x.unit ? ` ${x.unit}` : ""}`) : `${x.value}${x.unit ? ` ${x.unit}` : ""}`}`).join(" · ");
+  const text = items.length ? (internalProgram ? `${written} · ${DEVICE_INTERNAL_PROGRAM_REST_AR}` : written) : internalProgram ? DEVICE_INTERNAL_PROGRAM_AR : null;
+  return { items, text, needs: [], missing: false, internalProgram };
 }
 
 //  قسمةُ نصّ الجرعة القديم بمكانه انتقلت إلى `physio_exercise_dose.ts` (مصدرٌ واحد للعرض والفحص) — ويُعاد تصديرُها هنا.
@@ -327,13 +348,13 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
   const sch = planSchedule(s);
   const hasShock = s.devices.some((d) => d.deviceCode === SHOCKWAVE_DEVICE_CODE);
   const devices: ExecDeviceRow[] = s.devices.filter((d) => d.deviceCode !== EXERCISE_DEVICE_CODE).map((d) => {
-    const count = deviceCountAr(d.deviceCode, sch);
+    const count = deviceCountAr(snapLineKey(d), sch); // §4.is — بالسطر
     const it = intensityOf(d);
     const stop = d.deviceCode === SHOCKWAVE_DEVICE_CODE ? "لا جهازَ حراريّ ولا أمواجَ فوق صوتية في يومها"
       : hasShock && isOffOnShockwaveDay(d.deviceCode) ? "لا يُعطى يومَ الموجات الصادمة" : null;
-    return { deviceCode: d.deviceCode, target: `device:${d.deviceCode}`, nameAr: d.nameAr, frequency: deviceFrequencyAr(d.deviceCode, sch, { after: false }), count,
-      minutes: d.minutes, intensityItems: it.items, intensity: it.text, intensityNeeds: it.needs, intensityMissing: it.missing, stop,
-      alternates: deviceAlternates(d.deviceCode, sch) };
+    return { deviceCode: d.deviceCode, target: `device:${snapLineKey(d)}`, nameAr: d.nameAr, frequency: deviceFrequencyAr(snapLineKey(d), sch, { after: false }), count,
+      minutes: d.minutes, intensityItems: it.items, intensity: it.text, intensityNeeds: it.needs, intensityMissing: it.missing, internalProgram: it.internalProgram, stop,
+      alternates: deviceAlternates(snapLineKey(d), sch) };
   });
   //  التمارين: في المركز بمراحلها، ثمّ ما يصلح للبيت مرّةً واحدة — بصورة البطاقة المعتمدة أو نقصِها صراحةً.
   const imageOf = (x: PlanSnapshot["phases"][number]["exercises"][number]): ExecImage | null => {
@@ -450,7 +471,8 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
  * نموذجٍ ولا نصٍّ يُخترع: كلُّ سطرٍ فيه مكتوبٌ في الخطّة، مختصَراً، والتفصيلُ يبقى في الورقة الكاملة تحته.
  */
 export interface TherapistBriefExercise { nameAr: string; dose: string; harder: string | null; easier: string | null }
-export interface TherapistBriefPhase { position: number; title: string; goal: string | null; exercises: TherapistBriefExercise[]; nextWhen: string[] }
+export interface TherapistBriefPhase { position: number; title: string; goal: string | null; exercises: TherapistBriefExercise[]; nextWhen: string[];
+  /** §4.iq (البند ٠ من المراجعة) — «لا تبدأ هذه المرحلة قبل …» لمرحلةٍ أعفاها تقديرُ الزمن وحده من قيدٍ بعد العملية. */ notBefore?: string | null }
 export interface TherapistBrief {
   /** ما لا يُعمل أبداً: الأجهزةُ الممنوعة بسببها، وقيودُ المعاينة، ولا يبدأ قبل تصحيح كذا. */ forbidden: string[];
   /** متى يتوقّف ويطلب المساعدة. */ stopWhen: string[];
@@ -473,6 +495,7 @@ export function therapistBrief(view: PlanView, exec: ExecSheet): TherapistBrief 
     ...exec.diagnosis.blockers.map((b) => `لا تبدأ قبل تصحيح: ${briefText(b, 120)}`),
     ...view.forbidden.map((f) => `ممنوع: ${briefText(f, 120)}`),
     ...view.constraints.map((c) => `قيدُ المعاينة: ${c}`),
+    ...(view.cautions ?? []).map((c) => `تنبيه: ${c}`),
   ];
   //  قواعدُ التوقّف ومعاييرُ الانتقال **كاملةً** — شرطُ سلامةٍ لا يُقصّ ولا يُسقط (مراجعةُ الفرع المستقلّة: الشرطُ الرابع كان يسقط).
   const stopWhen = view.stopRules.map((l) => l.replace(STOP_PREFIX, "").trim()).filter(Boolean);
@@ -480,7 +503,7 @@ export function therapistBrief(view: PlanView, exec: ExecSheet): TherapistBrief 
   const devices = exec.devices.map((d) => ({
     nameAr: d.nameAr,
     how: [d.minutes ? `${d.minutes} دقيقة` : null, d.frequency, d.alternates.length ? `يتناوب مع ${d.alternates.join(" و")} — أحدهما فقط` : null, d.stop].filter(Boolean).join(" · "),
-    setting: d.intensityNeeds.length ? d.intensityNeeds.join("؛ ") : briefText(d.intensity, 120),
+    setting: briefText(d.intensity, 120),
   }));
   //  جرعةُ الزيارة من ورقة التنفيذ (بلا تكرار البيت)، والأصعبُ والأسهلُ من البطاقة كما في الخطّة.
   const visitDose = new Map<string, string>();
@@ -494,6 +517,7 @@ export function therapistBrief(view: PlanView, exec: ExecSheet): TherapistBrief 
       harder: briefText(it.progression, 110), easier: briefText(it.assistance, 110),
     })),
     nextWhen: lines(ph.progressWhen),
+    notBefore: ph.notBefore ? `لا تبدأ هذه المرحلة قبل ${ph.notBefore.date} — ${ph.notBefore.labelsAr.join("؛ ")}` : null,
   }));
   return { forbidden, stopWhen, devices, phases, home: briefText(view.home.text, 220) };
 }

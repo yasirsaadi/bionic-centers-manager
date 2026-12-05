@@ -2,6 +2,7 @@
 // حالاتُ الوظيفة ومراحلُها بالعربية، وأشكالُ ما يرسله النموذجُ (مخطّطاتُ الأدوات) ومحلّلاتُها التي **تعيد التحقّق من كلّ شيء** —
 // فالمخطّطُ على السلك بلا حدودٍ رقمية (`STRICT_TOOLS` = false)، والحدودُ هنا وفي البوّابات (`physio_agent_gates.ts`).
 // ومَن يرى خطّةَ Opus المنتظرة (`planAccessFor`): المعتمِدُ كاملةً، وغيرُه سطراً واحداً «خطّة Opus بانتظار الاعتماد».
+import { deviceLineKey } from "./physio_device_variant"; // §4.is
 import { parseExerciseDose, type ExerciseDoseInput } from "./physio_exercise_dose";
 import { digitText } from "./digits";
 import { arabicPluralCategory, type CountForms } from "./staff_greeting";
@@ -407,6 +408,8 @@ export interface SubmittedDevice {
   reassessAr?: string | null;
   /** نطاقُ استعمال الجهاز بالزيارات (طلبُ المالك بعد التجربة ٣١) — صريحٌ لا يُستنتج من السبب. */
   visitsFrom?: number | null; visitsTo?: number | null;
+  /** §4.is — استعمالُ الجهاز في البروتوكول (`variant_key`)؛ غائبٌ = السطرُ الوحيد. */
+  variantKey?: string;
 }
 export interface SubmittedPhaseExercise {
   exerciseId: number | null; proposedKey: string | null; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
@@ -435,6 +438,9 @@ export interface SubmittedPlan {
   startingPhase: number;
   dose: { totalSessions: number | null; sessionsPerWeek: number | null; sessionMinutes: number | null; whyEn: string | null };
   phaseNotes: { phase: number; noteAr: string; noteEn: string | null }[];
+  /** §4.ir — **أهدافُ مرحلةٍ لا تنطبق على هذا المريض** (قرارُ سليم ٦): عبارةٌ كاملة من أهداف المرحلة بحرفها وسببٌ خاصّ بالمريض — في المكتبة وحدها،
+   *  والبوّابةُ (`applyGoalDrops`) لا تمسّ إلّا الأهداف، ولا تُسقط عبارةَ توقّفٍ أو سلامة. غائبٌ في الخطط الأقدم. */
+  droppedGoals?: { phase: number; goalAr: string; goalEn: string | null; reasonAr: string; reasonEn: string | null }[];
   phases: SubmittedPhase[];
   devices: SubmittedDevice[];
   /** §4.ib — **قرارُ جرعة كلّ تمرين** (المركزُ والبيتُ منفصلان) بالمرحلة ورقم التمرين — للمكتبة وخارجها. */
@@ -488,8 +494,10 @@ export function parseSubmittedPlan(input: unknown, amend: AmendLock | null = nul
     const d = obj(raw);
     const code = str(d.device_code, 40);
     if (!code) { errors.push("Every device needs device_code."); continue; }
-    if (seenDev.has(code)) { errors.push(`Device ${code} is listed twice.`); continue; }
-    seenDev.add(code);
+    //  §4.is — السطرُ بالجهاز واستعماله: استعمالان للجهاز نفسِه ليسا تكراراً.
+    const variantKey = str(d.variant_key, 60);
+    if (seenDev.has(deviceLineKey(code, variantKey))) { errors.push(`Device ${code}${variantKey ? ` (${variantKey})` : ""} is listed twice.`); continue; }
+    seenDev.add(deviceLineKey(code, variantKey));
     const use = d.use === "adjunct" ? "adjunct" : d.use === "core" ? "core" : null;
     if (!use) errors.push(`Device ${code}: use must be core or adjunct.`);
     const fallback: FallbackValue[] = [];
@@ -506,6 +514,7 @@ export function parseSubmittedPlan(input: unknown, amend: AmendLock | null = nul
       reasonAr: str(d.reason_ar, D), reasonEn: str(d.reason_en, D),
       afterBlock: d.continues_after_block === true ? true : d.continues_after_block === false ? false : null, reassessAr: strOrNull(d.reassess_ar, D),
       visitsFrom: intOrNull(d.visits_from), visitsTo: intOrNull(d.visits_to),
+      ...(variantKey ? { variantKey } : {}),
     });
   }
   const phases: SubmittedPhase[] = [];
@@ -553,6 +562,16 @@ export function parseSubmittedPlan(input: unknown, amend: AmendLock | null = nul
     if (proposedCards.length) errors.push("library mode: proposed_cards must be empty.");
     if (libraryProtocol) errors.push("library mode: library_protocol must be null.");
   }
+  //  §4.ir — إسقاطُ هدفٍ من أهداف مرحلة البروتوكول للمكتبة وحدها (خارجَها يكتب الكاتبُ أهدافَه بنفسه).
+  const droppedGoals: NonNullable<SubmittedPlan["droppedGoals"]> = [];
+  for (const raw of arr(o.dropped_goals)) {
+    const g = obj(raw);
+    const phase = intOrNull(g.phase);
+    const goalAr = str(g.goal_ar, T);
+    if (!phase || phase < 1 || !goalAr) { errors.push("Every dropped_goals entry needs phase and goal_ar (one goal clause copied exactly from that phase's goals)."); continue; }
+    droppedGoals.push({ phase, goalAr, goalEn: strOrNull(g.goal_en, T), reasonAr: str(g.reason_ar, D), reasonEn: strOrNull(g.reason_en, D) });
+  }
+  if (mode === "out_of_library" && droppedGoals.length) errors.push("out_of_library: dropped_goals must be empty — write the phase goals you want in phases[].goals_ar.");
   if (mode === "out_of_library") {
     if (!libraryProtocol || !libraryProtocol.titleAr || !libraryProtocol.titleEn) errors.push("out_of_library needs library_protocol with title_ar and title_en.");
     if (!phases.length) errors.push("out_of_library needs at least one phase.");
@@ -572,6 +591,7 @@ export function parseSubmittedPlan(input: unknown, amend: AmendLock | null = nul
     dose: { totalSessions: intOrNull(dose.total_sessions), sessionsPerWeek: intOrNull(dose.sessions_per_week), sessionMinutes: intOrNull(dose.session_minutes), whyEn: strOrNull(dose.why_en, 2000) },
     phaseNotes: arr(o.phase_notes).map((raw) => { const n = obj(raw); return { phase: intOrNull(n.phase) ?? 0, noteAr: str(n.note_ar, D), noteEn: strOrNull(n.note_en, D) }; })
       .filter((n) => n.phase > 0 && n.noteAr),
+    droppedGoals,
     phases, devices,
     //  مدخلٌ لا يُقرأ يُعاد إلى الكاتب بسببه (لا يُسقَط صامتاً ولا يُخمَّن).
     exerciseDoses: arr(o.exercise_doses).slice(0, 200).flatMap((raw, i) => { const r = parseExerciseDose(raw); if (!r.ok) errors.push(`exercise_doses[${i}]: ${r.errorAr}`); return r.ok ? [r.dose] : []; }),
@@ -705,6 +725,7 @@ export const SUBMIT_PLAN_SCHEMA: Js = O({
   starting_phase: I(),
   dose: O({ total_sessions: nul(I()), sessions_per_week: nul(I()), session_minutes: nul(I()), why_en: nul(S()) }),
   phase_notes: A(O({ phase: I(), note_ar: S(), note_en: nul(S()) })),
+  dropped_goals: A(O({ phase: I(), goal_ar: S(), goal_en: nul(S()), reason_ar: S(), reason_en: nul(S()) })),
   phases: A(O({ name_ar: S(), name_en: S(), session_from: nul(I()), session_to: nul(I()), goals_ar: nul(S()), goals_en: nul(S()),
     progress_criteria_ar: nul(S()), progress_criteria_en: nul(S()), education_ar: nul(S()), education_en: nul(S()),
     exercises: A(O({ exercise_id: nul(I()), proposed_key: nul(S()), sets: nul(I()), reps: nul(I()), hold_seconds: nul(I()), rest_seconds: nul(I()),
@@ -712,7 +733,7 @@ export const SUBMIT_PLAN_SCHEMA: Js = O({
   devices: A(O({ device_code: S(), use: E(["core", "adjunct"]), minutes: nul(I()), every_days: nul(I()), times: nul(I()), btl_model_id: nul(S()),
     program: nul(S()), fallback: A(O({ key: S(), value: N(), unit: S(), source: S() })), evidence: nul(E(["recommended", "optional", "not_recommended"])),
     reason_ar: S(), reason_en: S(), continues_after_block: nul(B()), reassess_ar: nul(S()),
-    visits_from: nul(I()), visits_to: nul(I()) })),
+    visits_from: nul(I()), visits_to: nul(I()), variant_key: nul(S()) })),
   removed_devices: A(O({ device_code: S(), reason_ar: S(), reason_en: nul(S()) })),
   exercise_doses: A(O({ phase: I(), exercise_id: nul(I()), proposed_key: nul(S()), sets: nul(I()), reps: nul(I()), hold_seconds: nul(I()), rest_seconds: nul(I()), visit_note_ar: nul(S()),
     home: nul(O({ times_per_day: nul(I()), days_per_week: nul(I()), note_ar: nul(S()) })) })),

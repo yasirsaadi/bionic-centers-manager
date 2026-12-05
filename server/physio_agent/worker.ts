@@ -223,7 +223,8 @@ async function finishRun(job: JobRecord, me: string, o: Outcome | { kind: "reque
         await tx.execute(sql`UPDATE physio_agent_jobs SET status = 'needs_answers', stage = 'questions', questions = ${JSON.stringify(o.questions)}::jsonb,
           result = ${JSON.stringify(o.result)}::jsonb, checkpoint = ${JSON.stringify(questionCheckpoint(j.checkpoint))}::jsonb,
           locked_by = NULL, locked_at = NULL, updated_at = now() WHERE id = ${j.id}`);
-        await audit("ask_questions", { count: o.questions.length, round: j.questionRounds + 1 }, "Bionic AI يسأل قبل كتابة الخطّة");
+        //  §4.it — `source: "server"`: أسئلةُ الخادم الحتمية (بلا نموذج).
+        await audit("ask_questions", { count: o.questions.length, round: j.questionRounds + 1, ...(o.source ? { source: o.source } : {}) }, "Bionic AI يسأل قبل كتابة الخطّة");
         await notifyExaminerTx(tx, j, `❓ Bionic AI يسأل قبل كتابة خطّة مريضك (${o.questions.length} ${o.questions.length === 1 ? "سؤال" : "أسئلة"})`);
         return;
       case "declined":
@@ -365,9 +366,14 @@ export async function runClaimed(job: JobRecord, me = INSTANCE_ID): Promise<void
             THEN timing ELSE COALESCE(timing, '[]'::jsonb) || ${JSON.stringify(entries)}::jsonb END
           WHERE id = ${job.id} AND ((locked_by = ${me} AND status = 'running') OR (locked_by IS NULL AND finished_at >= ${runStartedAt}))`);
       },
-      onPrivacyStop: async (kinds) => {
+      //  §4.it — والتسريبُ في نصّ الخادم (`identifier_leak`) يُسجَّل كذلك، بنوعه.
+      onPrivacyStop: async (kinds, code = "identifier_in_query") => {
         await logAudit({ entityType: "physio_agent_job", entityId: job.id, action: "privacy_stop", userName: "Bionic AI", branchId: job.branchId,
-          newValues: { kinds }, notes: JOB_ERROR_TEXTS.identifier_in_query, tx: db });
+          newValues: { kinds, code }, notes: JOB_ERROR_TEXTS[code], tx: db });
+      },
+      onPrivacySalvage: async (info) => {
+        await logAudit({ entityType: "physio_agent_job", entityId: job.id, action: "privacy_salvage", userName: "Bionic AI", branchId: job.branchId,
+          newValues: info, notes: "أُنقذت خطّةٌ سليمة بعد توقّف الخصوصية — ملاحظةٌ كبيرة يُقرّ بها المعتمِد", tx: db });
       },
     });
     await finishRun(job, me, outcome);

@@ -1,5 +1,6 @@
 // **خطّةُ العلاج الطبيعي للمريض** (ترحيل ١٠٩، §4.cm) — طبقةُ البيانات. القواعدُ في `shared/physio_plans.ts`.
 // كلُّ انتقالٍ في معاملةٍ بقفل الصفّ، وتنبيهُه في المعاملة نفسِها (`enqueueStaffEvent`) — ارتدّت ⟵ لا تنبيه.
+import { deviceLineKey, variantOf } from "@shared/physio_device_variant";
 import { structuredFromRow } from "@shared/physio_exercise_dose";
 import { lockOpusPatientFirstTx, onOpusPlanClosingTx } from "../physio_agent/versions";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -11,13 +12,10 @@ import {
 } from "@shared/schema";
 import {
   ALREADY_STARTED, canApproveFrom, canReturnFrom, canReviewFrom, canSelfActivate, canSubmitFrom, isPlanAssigneeRole, isPlanEditable, PLAN_NOT_FOUND,
-  sessionAdjuncts, type PlanStatus,
+  sessionAdjuncts, sessionAdjunctLines, type PlanStatus,
 } from "@shared/physio_plans";
 import { centreUseOf, normalizeDose, planLineUse } from "@shared/physio_protocols";
-import { isScheduled, planSettingsGaps, settingsReminderText, type SettingsBlocker } from "@shared/physio_device_settings";
-import {
-  physioSupervisors, SETTINGS_REMINDER_ACTION, SETTINGS_REMINDER_QUIET_MS, settingsReminderInfo, type SettingsReminderInfo,
-} from "../physio_protocols/settings_reminders";
+import { isScheduled } from "@shared/physio_device_settings";
 import { logAudit } from "../accounting/ledger";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
 import { examCautionInputsMissing, examGroupConfirmed, examPrecautions, forbiddenDevices } from "@shared/physio_exam_v2";
@@ -46,6 +44,8 @@ export interface PlanDeviceInput {
   /** §4.dn (ترحيل ١٣١) — الموعدُ الدوريّ: كلّ كم يوماً وكم مرّة؛ يُخرج البندَ من «كلّ جلسة» ومن التناوب. */
   everyDays?: number | null;
   times?: number | null;
+  /** ترحيل ٢٣٣ (§4.is) — استعمالُ الجهاز؛ الغائبُ السطرُ الوحيد. */
+  variantKey?: string; variantAr?: string | null; variantEn?: string | null;
 }
 export interface PlanInput {
   titleAr: string; titleEn: string | null;
@@ -130,16 +130,18 @@ export async function getPlanRow(id: number): Promise<PhysioPlan | null> {
   return r ?? null;
 }
 
-/** أيّامُ تنفيذ البنود الدوريّة في جلسات الخطّة غير الملغاة — `{ deviceId: ["YYYY-MM-DD", …] }` (§4.dn). */
-export async function scheduledDoneDates(ex: any, planId: number, deviceIds: number[], before?: string): Promise<Record<number, string[]>> {
-  const out: Record<number, string[]> = {};
-  for (const d of deviceIds) out[d] = [];
-  if (!deviceIds.length) return out;
-  const rows = await ex.select({ deviceId: physioPlanSessionItems.deviceId, date: physioPlanSessions.sessionDate })
+/** أيّامُ تنفيذ البنود الدوريّة في جلسات الخطّة غير الملغاة — `{ deviceId: ["YYYY-MM-DD", …] }` (§4.dn).
+ *  §4.is — **بالسطر**: يُعطى رقمَ الجهاز (السطرُ الوحيد) أو سطراً `{deviceId, variantKey}`، والمفتاحُ `deviceLineKey` — والسطرُ الوحيد مفتاحُه رقمُه كما كان. */
+export async function scheduledDoneDates(ex: any, planId: number, deviceIds: (number | { deviceId: number | string; variantKey?: string | null })[], before?: string): Promise<Record<string, string[]>> {
+  const out: Record<string, string[]> = {};
+  const lines = deviceIds.map((d) => (typeof d === "number" ? { deviceId: d, variantKey: "" } : { deviceId: Number(d.deviceId), variantKey: variantOf(d.variantKey) }));
+  for (const l of lines) out[deviceLineKey(l.deviceId, l.variantKey)] = [];
+  if (!lines.length) return out;
+  const rows = await ex.select({ deviceId: physioPlanSessionItems.deviceId, variantKey: physioPlanSessionItems.variantKey, date: physioPlanSessions.sessionDate })
     .from(physioPlanSessionItems).innerJoin(physioPlanSessions, eq(physioPlanSessions.id, physioPlanSessionItems.sessionId))
     .where(and(eq(physioPlanSessions.planId, planId), isNull(physioPlanSessions.cancelledAt), eq(physioPlanSessionItems.done, true),
-      inArray(physioPlanSessionItems.deviceId, deviceIds), ...(before ? [sql`${physioPlanSessions.sessionDate} <= ${before}`] : [])));
-  for (const r of rows) out[Number(r.deviceId)]?.push(String(r.date).slice(0, 10));
+      inArray(physioPlanSessionItems.deviceId, Array.from(new Set(lines.map((l) => l.deviceId)))), ...(before ? [sql`${physioPlanSessions.sessionDate} <= ${before}`] : [])));
+  for (const r of rows) out[deviceLineKey(Number(r.deviceId), r.variantKey)]?.push(String(r.date).slice(0, 10));
   return out;
 }
 
@@ -163,6 +165,7 @@ export async function getPlan(id: number) {
     note: physioPlanDevices.note, noteEn: physioPlanDevices.noteEn, displayOrder: physioPlanDevices.displayOrder,
     centreUse: physioPlanDevices.centreUse, everyDays: physioPlanDevices.everyDays, times: physioPlanDevices.times,
     visitsFrom: physioPlanDevices.visitsFrom, visitsTo: physioPlanDevices.visitsTo,
+    variantKey: physioPlanDevices.variantKey, variantAr: physioPlanDevices.variantAr, variantEn: physioPlanDevices.variantEn,
     code: devices.code, nameAr: devices.nameAr, nameEn: devices.nameEn,
   }).from(physioPlanDevices).innerJoin(devices, eq(devices.id, physioPlanDevices.deviceId))
     .where(eq(physioPlanDevices.planId, id)).orderBy(asc(physioPlanDevices.displayOrder), asc(devices.displayOrder));
@@ -183,9 +186,9 @@ export async function getPlan(id: number) {
   return {
     ...plan, branchName: branch?.name ?? null, patient: patient ?? null, protocol: protocol ?? null,
     devices: lines.map((l) => ({ ...l, centreUse: planLineUse(l.centreUse), availableInBranch: avail.has(Number(l.deviceId)) })),
-    rotation: { sessionsSoFar: Number(sessionsSoFar), turnDeviceId: rotation.turnDeviceId },
+    rotation: { sessionsSoFar: Number(sessionsSoFar), turnDeviceId: rotation.turnDeviceId, turnKey: sessionAdjunctLines(lines.map((l) => ({ ...l, deviceId: Number(l.deviceId) })), Number(sessionsSoFar)).turnKey },
     //  §4.dn — **أيّامُ تنفيذ كلّ بندٍ دوريّ** في جلسات الخطّة غير الملغاة: منها تحسب شاشةُ التنفيذ هل حان موعدُه بتاريخ الجلسة (`scheduleState`).
-    scheduleHistory: await scheduledDoneDates(db, id, lines.filter((l) => isScheduled(l)).map((l) => Number(l.deviceId))),
+    scheduleHistory: await scheduledDoneDates(db, id, lines.filter((l) => isScheduled(l))),
     //  §4.hr — **أيّامُ الموجات الصادمة للمريض** (في أيّ خطّة، جلساتٌ غير ملغاة، آخرُ تسعين يوماً): يومٌ منها لا تُعلَّم فيه الأجهزةُ الحرارية.
     shockwaveDays: await shockwaveDaysOf(plan.patientId),
     assignees,
@@ -274,64 +277,8 @@ export async function planDiffFor(plan: PhysioPlan, ex: any = db): Promise<{
   };
 }
 
-// ══ إعداداتُ الجهاز الناقصة في البروتوكول — تذكيرُ المشرف (§4.dq — ٢٠٢٦-١٠-١٢) ═══════════════════════════════════════════
-export interface PlanSettingsGaps { gaps: SettingsBlocker[]; supervisors: { id: number; name: string }[]; reminder: SettingsReminderInfo }
-
-/**
- * **ما ينقص بروتوكولَ الخطّة من إعدادات أجهزةٍ فيها** (الموجاتُ الصادمة: النوعُ والشدّةُ والتردّدُ والنبضات — §4.dn)، ومَن يُذكَّر، وآخرُ تذكير.
- * لا شيءَ لخطّةٍ بلا بروتوكول، ولا لبروتوكولٍ مكتمل، ولا لجهازٍ أُزيل من الخطّة.
- */
-export async function planSettingsGapsFor(plan: PhysioPlan, ex: any = db): Promise<PlanSettingsGaps | null> {
-  if (!plan.protocolId) return null;
-  const protoLines = await ex.select({ code: devices.code, nameAr: devices.nameAr, nameEn: devices.nameEn, params: physioProtocolDevices.params,
-    centreUse: physioProtocolDevices.centreUse, evidence: physioProtocolDevices.evidence })
-    .from(physioProtocolDevices).innerJoin(devices, eq(devices.id, physioProtocolDevices.deviceId))
-    .where(eq(physioProtocolDevices.protocolId, plan.protocolId)).orderBy(asc(physioProtocolDevices.displayOrder));
-  const planCodes = (await ex.select({ code: devices.code }).from(physioPlanDevices).innerJoin(devices, eq(devices.id, physioPlanDevices.deviceId))
-    .where(eq(physioPlanDevices.planId, plan.id))).map((r: any) => r.code);
-  const gaps = planSettingsGaps(protoLines, planCodes);
-  if (!gaps.length) return null;
-  return { gaps, supervisors: await physioSupervisors(ex), reminder: await settingsReminderInfo(plan.protocolId, ex) };
-}
-
-/** مفتاحُ القفل الاستشاريّ لتذكيرات البروتوكول — مع رقمه، فضغطتان متزامنتان على البروتوكول نفسِه تمرّان واحدةً بعد واحدة. */
-const SETTINGS_REMINDER_LOCK = 7031;
-
-/**
- * **«ذكّر المشرف»** — يصل المشرفين العامّين (غيرَ مَن ضغط) في تلغرامهم بالجهاز وخاناته والبروتوكول ومَن ذكّر ولأيّ مريض، **وسطرُ التدقيق على البروتوكول
- * في المعاملة نفسِها** (منه يراه المشرفُ في صفحته، ومنه تُحسب العشرُ دقائق). **تحت قفلٍ على البروتوكول** (مراجعةُ Codex): ضغطتان متزامنتان لا ترسلان
- * تذكيرين؛ **وإن لم يُكتب صفُّ الإرسال لا يُقال «أُرسل»** ولا يُسجَّل (٥٠٣). و`viaTelegram`: هل ربط أحدُهم تلغرامَه وفعّل النوع — وإلّا يُقال إنّه في صفحة البروتوكول وحدها.
- */
-export async function remindPlanSettings(plan: PhysioPlan, actor: Actor, meta: { ip?: string | null; userAgent?: string | null } = {}):
-  Promise<{ sent: boolean; gaps: SettingsBlocker[]; to: string[]; viaTelegram: boolean }> {
-  if (!plan.protocolId) throw new PlanError(409, "خطّةٌ بلا بروتوكول — لا تذكيرَ لازم");
-  const protocolId = plan.protocolId;
-  return db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(${SETTINGS_REMINDER_LOCK}, ${protocolId})`);
-    const g = await planSettingsGapsFor(plan, tx);
-    if (!g) throw new PlanError(409, "إعداداتُ أجهزة هذه الخطّة مكتملةٌ في البروتوكول — لا تذكيرَ لازم");
-    const targets = g.supervisors.filter((u) => u.id !== actor.userId);
-    if (!targets.length) throw new PlanError(409, "لا مشرفَ عامّاً غيرك يُذكَّر — أدخلها من صفحة البروتوكول");
-    const ids = targets.map((u) => u.id);
-    const [{ n: linked }] = (await tx.execute(sql`SELECT count(*)::int AS n FROM staff_telegram_links l
-      JOIN staff_notification_prefs p ON p.user_id = l.user_id AND p.event_type = 'physio_plan_pending'
-      WHERE l.user_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`)).rows as { n: number }[];
-    const base = { gaps: g.gaps, to: targets.map((u) => u.name), viaTelegram: Number(linked) > 0 };
-    const recent = g.reminder.lastAt && Date.now() - new Date(g.reminder.lastAt).getTime() < SETTINGS_REMINDER_QUIET_MS;
-    if (recent) return { sent: false, ...base };
-    const [pr] = await tx.select({ titleAr: physioProtocols.titleAr }).from(physioProtocols).where(eq(physioProtocols.id, protocolId));
-    const queued = await enqueueStaffEvent(tx, {
-      event: "physio_plan_pending", targetUserIds: ids, excludeUserId: actor.userId,
-      text: settingsReminderText({ protocolTitle: pr?.titleAr ?? "", gaps: g.gaps, byName: actor.name, patient: await patientLabel(tx, plan.patientId, plan.branchId) }),
-      linkPath: `/physio/protocols/${protocolId}`,
-    });
-    if (!queued) throw new PlanError(503, "تعذّر إرسال التذكير الآن — حاول ثانيةً بعد قليل");
-    await logAudit({ entityType: "physio_protocol", entityId: protocolId, action: SETTINGS_REMINDER_ACTION, userId: actor.userId, userName: actor.name,
-      newValues: { planId: plan.id, to: base.to, gaps: g.gaps.map((x) => ({ code: x.code, missing: x.missing.map((m) => m.ar) })) },
-      notes: `تذكيرُ المشرف بإعدادات الجهاز — من خطّة #${plan.id}`, ipAddress: meta.ip ?? null, userAgent: meta.userAgent ?? null, tx });
-    return { sent: true, ...base };
-  });
-}
+// ══ تذكيرُ المشرف بإعدادات الجهاز الناقصة (§4.dq) — تقاعد بجواب سليم Q5 (٢٠٢٦-١٢-٠٥): الأجهزةُ ببرامجها الداخلية، فلا فجوةَ تُذكَّر بها
+//    (`planSettingsGapsFor` · `remindPlanSettings` حُذفا، ونقطةُ «remind-settings» تردّ ٤١٠). ══════════════════════════════════════════════
 
 /**
  * **مقاييسُ الخطّة لمريضها** (§4.do — «تغيير المقاييس … مرونة عالية جداً»): تُستبدل كاملةً وتصير للخطّة (`measuresOwn`)، أو تعود إلى مقاييس
@@ -471,6 +418,7 @@ async function protocolFill(tx: any, protocolId: number, branchId: number) {
 const planDeviceRow = (planId: number, l: PlanDeviceInput, i: number) => ({
   planId, deviceId: l.deviceId, minutes: l.minutes, parameters: l.parameters, parametersEn: l.parametersEn,
   note: l.note, noteEn: l.noteEn, centreUse: l.centreUse, everyDays: l.everyDays ?? null, times: l.times ?? null, displayOrder: i,
+  variantKey: variantOf(l.variantKey), variantAr: l.variantAr ?? null, variantEn: l.variantEn ?? null,
 });
 
 export async function createPlan(p: {

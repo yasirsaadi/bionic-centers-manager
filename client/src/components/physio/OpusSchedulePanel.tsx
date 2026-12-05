@@ -11,10 +11,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { opusPost } from "@/lib/opus_agent";
+import { snapLineKey } from "@shared/physio_device_variant";
 
 export interface ScheduleCheck {
   issues: { code: string; target: string | null; reasonAr: string }[];
-  devices: { deviceCode: string; nameAr: string; use: "core" | "adjunct"; minutes: number | null; everyDays: number | null; times: number | null;
+  devices: { deviceCode: string; variantKey?: string; nameAr: string; use: "core" | "adjunct"; minutes: number | null; everyDays: number | null; times: number | null;
     afterBlock: boolean; reasonAr: string | null; reassessAr: string | null; visitsFrom?: number | null; visitsTo?: number | null }[];
   /** §4.ia التكملة ٤ — عددُ الزيارات ونطاقُ كلّ مرحلة، ليكتب المعتمِدُ نطاقَ الجهاز بالزيارات. */
   totalSessions?: number | null;
@@ -37,16 +38,21 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
 }) {
   const { toast } = useToast();
   const [draft, setDraft] = useState<Record<string, Draft>>({});
-  const set = (code: string, patch: Draft) => setDraft((s) => ({ ...s, [code]: { ...s[code], ...patch } }));
+  //  §4.is — المسوّدةُ **بالسطر** (`snapLineKey`): استعمالان للجهاز نفسِه سطران مستقلّان.
+  const set = (lineKey: string, patch: Draft) => setDraft((s) => ({ ...s, [lineKey]: { ...s[lineKey], ...patch } }));
   const [exDraft, setExDraft] = useState<Record<string, ExDraft>>({});
   const setEx = (key: string, patch: ExDraft) => setExDraft((s) => ({ ...s, [key]: { ...s[key], ...patch } }));
   const exKey = (x: { phase: number; exerciseId: number }) => `${x.phase}:${x.exerciseId}`;
   const fix = useMutation({
     mutationFn: () => opusPost<{ blocking: { code: string }[] }>(`/api/physio/plans/${planId}/opus-proposal/constraint-fix`, {
       agentJobId, proposalHash,
-      deviceSchedule: Object.entries(draft).map(([deviceCode, d]) => {
-        if (d.remove) return { deviceCode, remove: true };
-        const o: Record<string, unknown> = { deviceCode };
+      deviceSchedule: Object.entries(draft).flatMap(([lineKey, d]) => {
+        const line = check.devices.find((x) => snapLineKey(x) === lineKey);
+        return line ? [{ line, d }] : [];
+      }).map(({ line, d }) => {
+        const id: Record<string, unknown> = { deviceCode: line.deviceCode, ...(line.variantKey ? { variantKey: line.variantKey } : {}) };
+        if (d.remove) return { ...id, remove: true };
+        const o: Record<string, unknown> = { ...id };
         const m = intOrNull(d.minutes); if (d.minutes !== undefined && m !== null) o.minutes = m;
         const t = intOrNull(d.times); if (d.times !== undefined && t !== null) o.times = t;
         if (d.afterBlock !== undefined) o.afterBlock = d.afterBlock;
@@ -55,7 +61,7 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
         if (d.reasonAr !== undefined && d.reasonAr.trim()) o.reasonAr = d.reasonAr;
         if (d.reassessAr !== undefined && d.reassessAr.trim()) o.reassessAr = d.reassessAr;
         return o;
-      }).filter((o) => Object.keys(o).length > 1),
+      }).filter((o) => Object.keys(o).some((k) => k !== "deviceCode" && k !== "variantKey")),
       //  §4.ib — القرارُ المنظّم كاملاً لكلّ تمرينٍ لُمس: الأرقامُ (فارغٌ = رقمُ البطاقة) وملاحظةُ الزيارة، والبيتُ أو «لا بيت».
       exerciseDose: (check.exercises ?? []).filter((x) => exDraft[exKey(x)]).map((x) => {
         const d = exDraft[exKey(x)];
@@ -79,7 +85,7 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
   }
   //  زيارةٌ أطولُ من الجلسة: الدقائقُ لكلّ جهاز؛ وإلّا الأجهزةُ المعنيّة وحدها.
   const minutesFor = general.length > 0;
-  const shown = check.devices.filter((d) => byDevice.has(d.deviceCode) || minutesFor);
+  const shown = check.devices.filter((d) => byDevice.has(snapLineKey(d)) || minutesFor);
   const dirty = Object.values(draft).some((d) => Object.keys(d).length > 0) || Object.values(exDraft).some((d) => Object.keys(d).length > 0);
   const exercises = check.exercises ?? [];
 
@@ -90,14 +96,15 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
         {check.issues.map((i, k) => <li key={k}>{i.reasonAr}</li>)}
       </ul>
       {shown.map((d) => {
-        const codes = byDevice.get(d.deviceCode) ?? [];
-        const dr = draft[d.deviceCode] ?? {};
+        const lk = snapLineKey(d);
+        const codes = byDevice.get(lk) ?? [];
+        const dr = draft[lk] ?? {};
         const periodic = Boolean(d.everyDays);
         return (
-          <div key={d.deviceCode} className="rounded border border-red-300 bg-white p-2 space-y-1.5 min-w-0" data-testid={`opus-schedule-device-${d.deviceCode}`}>
+          <div key={lk} className="rounded border border-red-300 bg-white p-2 space-y-1.5 min-w-0" data-testid={`opus-schedule-device-${lk}`}>
             <div className="text-sm font-semibold text-red-900">{d.nameAr}{d.use === "adjunct" ? " — مساعد" : ""}</div>
             <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <Checkbox checked={Boolean(dr.remove)} data-testid={`opus-schedule-remove-${d.deviceCode}`} onCheckedChange={(v) => set(d.deviceCode, { remove: Boolean(v) })} />
+              <Checkbox checked={Boolean(dr.remove)} data-testid={`opus-schedule-remove-${lk}`} onCheckedChange={(v) => set(lk, { remove: Boolean(v) })} />
               أزِل هذا الجهاز من الخطّة
             </label>
             {!dr.remove && (
@@ -105,38 +112,38 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
                 {minutesFor && (
                   <label className="text-xs text-slate-700 space-y-0.5">
                     <span>الدقائق في الزيارة (الآن: {d.minutes ?? "غيرُ محدّدة"})</span>
-                    <Input inputMode="numeric" className="h-8 text-sm" data-testid={`opus-schedule-minutes-${d.deviceCode}`}
-                      value={dr.minutes ?? ""} onChange={(e) => set(d.deviceCode, { minutes: e.target.value })} />
+                    <Input inputMode="numeric" className="h-8 text-sm" data-testid={`opus-schedule-minutes-${lk}`}
+                      value={dr.minutes ?? ""} onChange={(e) => set(lk, { minutes: e.target.value })} />
                   </label>
                 )}
                 {periodic && (
                   <label className="text-xs text-slate-700 space-y-0.5">
                     <span>عددُ المرّات (الآن: {d.times ?? "—"} · كلَّ {d.everyDays} أيّام)</span>
-                    <Input inputMode="numeric" className="h-8 text-sm" data-testid={`opus-schedule-times-${d.deviceCode}`}
-                      value={dr.times ?? ""} onChange={(e) => set(d.deviceCode, { times: e.target.value })} />
+                    <Input inputMode="numeric" className="h-8 text-sm" data-testid={`opus-schedule-times-${lk}`}
+                      value={dr.times ?? ""} onChange={(e) => set(lk, { times: e.target.value })} />
                   </label>
                 )}
                 {periodic && d.deviceCode === SHOCKWAVE && (
                   <label className="flex items-center gap-2 text-sm cursor-pointer sm:col-span-2">
-                    <Checkbox checked={dr.afterBlock ?? d.afterBlock} data-testid={`opus-schedule-after-${d.deviceCode}`}
-                      onCheckedChange={(v) => set(d.deviceCode, { afterBlock: Boolean(v) })} />
+                    <Checkbox checked={dr.afterBlock ?? d.afterBlock} data-testid={`opus-schedule-after-${lk}`}
+                      onCheckedChange={(v) => set(lk, { afterBlock: Boolean(v) })} />
                     يُكمَل ما لا يتّسع بعد انتهاء الزيارات
                   </label>
                 )}
                 {codes.some((c) => RANGE_CODES.includes(c)) && (
-                  <div className="sm:col-span-2 space-y-1" data-testid={`opus-schedule-range-${d.deviceCode}`}>
+                  <div className="sm:col-span-2 space-y-1" data-testid={`opus-schedule-range-${lk}`}>
                     <div className="text-xs text-slate-700">نطاقُ الاستعمال بالزيارات (الآن: <bdi dir="ltr">{d.visitsFrom ?? 1}–{d.visitsTo ?? check.totalSessions ?? "؟"}</bdi>) — فارغٌ = من أوّل الخطّة أو إلى آخرها</div>
                     {(check.phases ?? []).length > 0 && (
                       <div className="text-[11px] text-slate-600">المراحل: {(check.phases ?? []).map((p) => <span key={p.position} className="me-2">{p.position}: <bdi dir="ltr">{p.sessionFrom ?? "؟"}–{p.sessionTo ?? "؟"}</bdi></span>)}</div>
                     )}
                     <div className="flex items-center gap-2">
                       <label className="text-xs text-slate-700 flex items-center gap-1">من
-                        <Input inputMode="numeric" className="h-8 w-20 text-sm" data-testid={`opus-schedule-from-${d.deviceCode}`}
-                          value={dr.visitsFrom ?? (d.visitsFrom != null ? String(d.visitsFrom) : "")} onChange={(e) => set(d.deviceCode, { visitsFrom: e.target.value })} />
+                        <Input inputMode="numeric" className="h-8 w-20 text-sm" data-testid={`opus-schedule-from-${lk}`}
+                          value={dr.visitsFrom ?? (d.visitsFrom != null ? String(d.visitsFrom) : "")} onChange={(e) => set(lk, { visitsFrom: e.target.value })} />
                       </label>
                       <label className="text-xs text-slate-700 flex items-center gap-1">إلى
-                        <Input inputMode="numeric" className="h-8 w-20 text-sm" data-testid={`opus-schedule-to-${d.deviceCode}`}
-                          value={dr.visitsTo ?? (d.visitsTo != null ? String(d.visitsTo) : "")} onChange={(e) => set(d.deviceCode, { visitsTo: e.target.value })} />
+                        <Input inputMode="numeric" className="h-8 w-20 text-sm" data-testid={`opus-schedule-to-${lk}`}
+                          value={dr.visitsTo ?? (d.visitsTo != null ? String(d.visitsTo) : "")} onChange={(e) => set(lk, { visitsTo: e.target.value })} />
                       </label>
                     </div>
                   </div>
@@ -144,15 +151,15 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
                 {((d.use === "adjunct" && codes.includes("adjunct_reason_missing")) || codes.some((c) => RANGE_CODES.includes(c) && c !== "device_range_invalid")) && (
                   <label className="text-xs text-slate-700 space-y-0.5 sm:col-span-2">
                     <span>سببُه لهذا المريض{codes.some((c) => RANGE_CODES.includes(c)) ? " — أو صحّح النصَّ ليوافق النطاق" : ""}</span>
-                    <Textarea dir="rtl" rows={2} className="text-sm" data-testid={`opus-schedule-reason-${d.deviceCode}`}
-                      value={dr.reasonAr ?? d.reasonAr ?? ""} onChange={(e) => set(d.deviceCode, { reasonAr: e.target.value })} />
+                    <Textarea dir="rtl" rows={2} className="text-sm" data-testid={`opus-schedule-reason-${lk}`}
+                      value={dr.reasonAr ?? d.reasonAr ?? ""} onChange={(e) => set(lk, { reasonAr: e.target.value })} />
                   </label>
                 )}
                 {d.use === "adjunct" && codes.includes("adjunct_reassess_missing") && (
                   <label className="text-xs text-slate-700 space-y-0.5 sm:col-span-2">
                     <span>متى يُعاد النظرُ فيه</span>
-                    <Textarea dir="rtl" rows={2} className="text-sm" data-testid={`opus-schedule-reassess-${d.deviceCode}`}
-                      value={dr.reassessAr ?? d.reassessAr ?? ""} onChange={(e) => set(d.deviceCode, { reassessAr: e.target.value })} />
+                    <Textarea dir="rtl" rows={2} className="text-sm" data-testid={`opus-schedule-reassess-${lk}`}
+                      value={dr.reassessAr ?? d.reassessAr ?? ""} onChange={(e) => set(lk, { reassessAr: e.target.value })} />
                   </label>
                 )}
               </div>

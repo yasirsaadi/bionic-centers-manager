@@ -19,7 +19,7 @@ import { intakeHeader } from "@shared/intake_sheet";
 import { packRowsIntoPages } from "@shared/print_pages";
 import { DoctorSummary, DRAFT_MARK, planViewUrl, type PlanViewResponse } from "@/components/physio/PlanViewPanel";
 import { EVAL_MARK, EvalDetails, evalPlanViewUrl, type EvalMeta } from "@/components/physio/EvalDetails";
-import type { PlanView } from "@shared/physio_plan_view";
+import { DEVICE_INTERNAL_PROGRAM_AR, DEVICE_INTERNAL_PROGRAM_REST_AR, type PlanView } from "@shared/physio_plan_view";
 import { arText } from "@/lib/opus_agent";
 import bionicLogo from "@/assets/intake/bionic.jpg";
 import warithLogo from "@/assets/intake/warith.jpg";
@@ -84,6 +84,7 @@ export default function PhysioPlanViewPrint() {
         out.push({ key: `brief-ph-${ph.position}`, node: (
           <div className="pv-brief-pt pv-brief-phead" data-testid={`pv-brief-phase-${ph.position}`}>المرحلة {ph.position}: {ph.title}{ph.goal ? <span className="pv-muted"> — الهدف: {ph.goal}</span> : null}</div>
         ) });
+        if (ph.notBefore) out.push({ key: `brief-ph-${ph.position}-nb`, node: <div className="pv-brief-ex" style={{ color: "#b91c1c", fontWeight: 700 }} data-testid={`pv-brief-not-before-${ph.position}`}>⚠ {ph.notBefore}</div> });
         ph.exercises.forEach((x, i) => out.push({ key: `brief-ph-${ph.position}-ex-${i}`, node: (
           <div className="pv-brief-ex">
             <div>• <b>{x.nameAr}</b> — {x.dose}</div>
@@ -120,21 +121,23 @@ export default function PhysioPlanViewPrint() {
         )}
       </div>
     ) });
-    for (const d of e.devices) out.push({ key: `dev-${d.deviceCode}`, node: (
-      <div className="pv-trow pv-dev" data-testid={`pv-dev-${d.deviceCode}`}>
-        <span><b>{d.nameAr}</b>{d.alternates.length ? <span className="pv-alt" data-testid={`pv-alt-${d.deviceCode}`}> أحدهما فقط — يتناوب مع {d.alternates.join(" و")}</span> : null}{flagOf(d.target)}</span>
+    //  §4.is — **بالسطر**: استعمالان للجهاز نفسِه صفّان بمفتاحين (الهدفُ `device:<الرمز>#<الاستعمال>`).
+    for (const d of e.devices) { const lk = d.target.replace(/^device:/, ""); out.push({ key: `dev-${lk}`, node: (
+      <div className="pv-trow pv-dev" data-testid={`pv-dev-${lk}`}>
+        <span><b>{d.nameAr}</b>{d.alternates.length ? <span className="pv-alt" data-testid={`pv-alt-${lk}`}> أحدهما فقط — يتناوب مع {d.alternates.join(" و")}</span> : null}{flagOf(d.target)}</span>
         <span>{d.frequency}<span className="pv-muted"> · {d.count}</span></span>
         <span>{d.minutes ?? "—"}</span>
-        <span data-testid={`pv-int-${d.deviceCode}`}>
+        <span data-testid={`pv-int-${lk}`}>
           {(d.intensityItems ?? []).map((it) => (
-            <span key={it.key} className="pv-line" data-testid={`pv-int-${d.deviceCode}-${it.key}`}>{it.labelAr}: {it.ltr ? <bdi dir="ltr">{it.value}{it.unit ? ` ${it.unit}` : ""}</bdi> : <>{it.value}{it.unit ? ` ${it.unit}` : ""}</>}</span>
+            <span key={it.key} className="pv-line" data-testid={`pv-int-${lk}-${it.key}`}>{it.labelAr}: {it.ltr ? <bdi dir="ltr">{it.value}{it.unit ? ` ${it.unit}` : ""}</bdi> : <>{it.value}{it.unit ? ` ${it.unit}` : ""}</>}</span>
           ))}
-          {(d.intensityNeeds ?? []).map((n, k) => <b key={k} className="pv-red pv-line" data-testid={`pv-int-missing-${d.deviceCode}`}>{n}</b>)}
-          {!(d.intensityItems ?? []).length && !(d.intensityNeeds ?? []).length ? "—" : null}
+          {/*  §4.ir (قرارُ سليم ٢): ما لم يُكتب يختاره البرنامجُ الداخليّ للجهاز — لا «تحتاج ضبطاً» بالأحمر. */}
+          {d.internalProgram ? <span className="pv-line pv-muted" data-testid={`pv-int-internal-${lk}`}>{(d.intensityItems ?? []).length ? DEVICE_INTERNAL_PROGRAM_REST_AR : DEVICE_INTERNAL_PROGRAM_AR}</span> : null}
+          {!(d.intensityItems ?? []).length && !d.internalProgram ? "—" : null}
         </span>
         <span className="pv-red">{d.stop ?? ""}</span>
       </div>
-    ) });
+    ) }); }
     out.push({ key: "ex-h", node: (
       <div className="pv-sec" data-testid="pv-exercises">
         <div className="pv-h">3. التمارين{e.missingImages > 0 ? <span className="pv-red pv-small" data-testid="pv-missing-images"> — {e.missingImages} بلا صورةٍ معتمدة</span> : null}</div>
@@ -275,9 +278,13 @@ export default function PhysioPlanViewPrint() {
               <div className="text-sm font-bold">المراحل</div>
               {v.phases.map((ph) => (
                 <div key={ph.position}><b>المرحلة {ph.position}: {ph.nameAr}</b> — {ph.sessions}
-                  {ph.goal && <div>الهدف: {ph.goal}</div>}{ph.progressWhen && <div>ينتقل حين: {ph.progressWhen}</div>}{ph.education && <div>التعليم: {ph.education}</div>}</div>
+                  {ph.notBefore && <div className="text-red-700 font-semibold" data-testid={`pv-not-before-${ph.position}`}>لا تُبدأ قبل {ph.notBefore.date} — {ph.notBefore.labelsAr.join("؛ ")}</div>}
+                  {ph.goal && <div>الهدف: {ph.goal}</div>}
+                  {(ph.droppedGoals ?? []).map((g, i) => <div key={`dg${i}`} data-testid={`pv-dropped-goal-${ph.position}-${i}`}>أُسقط: {g.goalAr} — {g.reasonAr}</div>)}
+                  {ph.progressWhen && <div>ينتقل حين: {ph.progressWhen}</div>}{ph.education && <div>التعليم: {ph.education}</div>}</div>
               ))}
               {v.constraints.length > 0 && <div><b>قيودُ المعاينة:</b> {v.constraints.join("؛ ")}</div>}
+              {(v.cautions ?? []).length > 0 && <div data-testid="pv-postop-cautions"><b>تنبيهاتُ ما بعد العملية:</b> {(v.cautions ?? []).join("؛ ")}</div>}
               {v.forbidden.length > 0 && <div><b>ممنوع:</b> {v.forbidden.join("؛ ")}</div>}
               {v.urgentReferral.length > 0 && <div><b>إحالةٌ عاجلة إذا ظهر:</b>{v.urgentReferral.map((l, i) => <div key={i}>• {l}</div>)}</div>}
               {v.measures.length > 0 && <div><b>ما يُقاس:</b> {v.measures.map((m) => m.nameAr).join(" · ")}</div>}

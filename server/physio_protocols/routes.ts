@@ -12,7 +12,7 @@
 //   GET    /api/physio/protocol-images/:imageId          — الصورةُ نفسُها (قراءة)
 //   GET    /api/physio/devices                            — الأجهزةُ وتوفّرُها بالفروع (قراءة)
 //   PUT    /api/physio/devices/:deviceId/branches/:branchId — تبديلُ التوفّر (`canManageDeviceAvailability`)
-import { settingsReminderInfo } from "./settings_reminders";
+import { variantKeyError, variantOf } from "@shared/physio_device_variant";
 import type { Express } from "express";
 import multer from "multer";
 import { logAudit } from "../accounting/ledger";
@@ -24,7 +24,7 @@ import {
   PROTOCOL_TEXT_MAX, REFERENCES_MAX,
 } from "@shared/physio_protocols";
 import * as store from "./store";
-import { normalizeSchedule, settingsBlockedMessage } from "@shared/physio_device_settings";
+import { normalizeSchedule } from "@shared/physio_device_settings";
 import { canApproveMeasures, canEditMeasures, parseMeasures } from "@shared/physio_assessments";
 import { CHECKLIST_NOTE_MAX } from "@shared/physio_supervisor_checklist";
 import { registerPhysioExerciseRoutes } from "./exercise_routes";
@@ -82,7 +82,13 @@ export function parseProtocolBody(b: any): store.ProtocolInput | string {
     //  §4.dn — الموعدُ الدوريّ (كلّ كم يوماً وكم مرّة)؛ الغائبُ (شاشةٌ أقدم) بلا موعد.
     const schedule = normalizeSchedule(d?.everyDays, d?.times);
     if (typeof schedule === "string") return schedule;
-    devicesIn.push({ deviceId, evidence: d.evidence, parameters: text(d?.parameters, DEVICE_TEXT_MAX), minutes, note: text(d?.note, DEVICE_TEXT_MAX),
+    //  ترحيل ٢٣٣ (§4.is) — استعمالُ الجهاز: مفتاحُه ووصفُه؛ الغائبُ (شاشةٌ أقدم) هو السطرُ الوحيد.
+    const variantKey = variantOf(d?.variantKey);
+    const badVariant = variantKeyError(variantKey);
+    if (badVariant) return badVariant;
+    const variantAr = variantKey ? text(d?.variantAr, 120) : null;
+    if (variantKey && !variantAr) return "اكتب وصفَ استعمال الجهاز";
+    devicesIn.push({ deviceId, variantKey, variantAr, variantEn: variantKey ? text(d?.variantEn, 120) : null, evidence: d.evidence, parameters: text(d?.parameters, DEVICE_TEXT_MAX), minutes, note: text(d?.note, DEVICE_TEXT_MAX),
       parametersEn: text(d?.parametersEn, DEVICE_TEXT_MAX), noteEn: text(d?.noteEn, DEVICE_TEXT_MAX), params, centreUse: isCentreUse(d?.centreUse) ? d.centreUse : null,
       ...schedule });
   }
@@ -140,9 +146,8 @@ export function registerPhysioProtocolRoutes(app: Express, isAuthenticated: any)
       const p = await store.getProtocol(id);
       if (!p || (p.isArchived && !canEditProtocols(s))) return res.status(404).json({ error: "البروتوكول غير موجود" });
       res.json({ ...p, canEdit: canEditProtocols(s), canApprove: canApproveProtocols(s),
-        canEditMeasures: canEditMeasures(s), canApproveMeasures: canApproveMeasures(s),
-        //  §4.dq — كم مرّةً ذُكِّر المشرفُ بالإعدادات الناقصة ومَن آخرُهم (من «ذكّر المشرف» في الخطط) — يراه هنا ولو لم يربط تلغرام.
-        settingsReminder: p.settingsBlockers.length ? await settingsReminderInfo(id) : null });
+        canEditMeasures: canEditMeasures(s), canApproveMeasures: canApproveMeasures(s) });
+      //  جوابُ سليم Q5 (٢٠٢٦-١٢-٠٥) — «ذُكِّر المشرفُ بها من الخطط» (`settingsReminder`، §4.dq) تقاعد مع شرط الإعدادات.
     } catch (e) { fail(res, e); }
   });
 
@@ -196,10 +201,8 @@ export function registerPhysioProtocolRoutes(app: Express, isAuthenticated: any)
       const r = await store.updateProtocol(id, input, next, actor(s), { maxTotalSessions });
       await audit(req, s, { entityType: "physio_protocol", entityId: id, action: "update",
         oldValues: r.before, newValues: { ...r.after, devices: input.devices },
-        notes: r.demoted
-          ? (r.settingsBlockers.length ? `عاد مسوّدةً: ${settingsBlockedMessage(r.settingsBlockers)}` : "عُدّل بروتوكولٌ معتمَد فعاد مسوّدةً بانتظار الاعتماد")
-          : undefined });
-      res.json({ ...r.after, demoted: r.demoted, settingsBlockers: r.settingsBlockers, warnings: r.warnings });
+        notes: r.demoted ? "عُدّل بروتوكولٌ معتمَد فعاد مسوّدةً بانتظار الاعتماد" : undefined });
+      res.json({ ...r.after, demoted: r.demoted, warnings: r.warnings });
     } catch (e) { fail(res, e); }
   });
 
