@@ -429,6 +429,23 @@ async function main() {
       const fileF = await sheet(PS, S[SUP], "file");
       same("ت.٢ **بعدد البروتوكول (24) يبقى التمديدُ بحرفه** — التمديدُ بعد آخر زيارةٍ مقصود",
         [fileF.json?.snapshot?.phases?.[0]?.progressCriteria === EXT], [true]);
+      //  التكملة (مراجعةُ التحقّق) — **صفحةُ الخطّة وشاشاتُ التنفيذ** (`GET /api/physio/plans/:id`) كانت تعرض صفوفَ المراحل بحرفها: خطّةٌ أقصرُ من بروتوكولها
+      //  بصفوفٍ فيها «في الجلسة ٢٤: تمديد» تُعرض نظيفةً والصفُّ كما هو، وإحالةُ الطبيب الباقية تبقى، وبعدد البروتوكول بحرفها.
+      const REF = "وفي الجلسة ١٠: لم يتحسّن ⟵ إلى الطبيب قبل الجلسة ١٦.";
+      const setRows = async (total: number) => {
+        await q(`UPDATE physio_plans SET total_sessions = $2, protocol_id = $3 WHERE id = $1`, [PS, total, Number(fs.id)]);
+        await q(`UPDATE physio_plan_phases SET progress_criteria = $2 WHERE plan_id = $1 AND position = (SELECT min(position) FROM physio_plan_phases WHERE plan_id = $1)`, [PS, `${REF}\n${EXT}`]);
+      };
+      await setRows(12);
+      const gp = await call("GET", `/api/physio/plans/${PS}`, S[SUP]);
+      const pc = String(gp.json?.phases?.[0]?.progressCriteria ?? "");
+      const rowPc = (await q(`SELECT progress_criteria FROM physio_plan_phases WHERE plan_id = $1 ORDER BY position LIMIT 1`, [PS]))[0].progress_criteria;
+      await setRows(Number(fs.total_sessions));
+      const gpF = await call("GET", `/api/physio/plans/${PS}`, S[SUP]);
+      same("ت.٣ **صفحةُ الخطّة بلا تمديدٍ بعد آخرها** (12 من 24): لا «٢٤» ولا «٣٠» والسطرُ المحسوب، وإحالةُ الطبيب في الزيارة ١٠ باقية بحرفها، والصفُّ كما هو؛ "
+        + "وبعدد البروتوكول النصُّ بحرفه",
+        [gp.status, /٢٤|٣٠/.test(pc), pc.includes("(12)"), pc.includes(REF), rowPc === `${REF}\n${EXT}`, String(gpF.json?.phases?.[0]?.progressCriteria ?? "") === `${REF}\n${EXT}`],
+        [200, false, true, true, true, true]);
     }
   } finally {
     httpServer.close();

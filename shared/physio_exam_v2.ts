@@ -980,8 +980,15 @@ export function redFlagsUnknownOf(a: unknown): RedFlagDef[] {
   return V2_RED_FLAGS.filter((q) => a.redFlags?.[q.key] === RED_FLAG_UNKNOWN)
     .sort((x, y) => URGENCY_RANK[x.urgency] - URGENCY_RANK[y.urgency]);
 }
-/** **ما تمنعه العلامةُ المجهولة كلَّ الخطّة**: الطارئةُ وفي اليوم نفسه — إجراؤها «لا تمرينَ» أو «إحالةٌ فوراً»، فلا قرارَ آمنٌ قبل فحصها. */
-export const redFlagUnknownBlocksPlan = (q: Pick<RedFlagDef, "urgency">): boolean => q.urgency === "emergency" || q.urgency === "same_day";
+/**
+ * **العاجلةُ التي يمنع إجراؤها كلَّ تمرينٍ أو تحميل** (§4.iv التكملة — مراجعةُ التحقّق): الكسرُ («أشعّةٌ قبل أيّ تحميل أو تمرين»)، وقاعدةُ الرقبة
+ * («تصويرٌ قبل أيّ فحصٍ للمدى أو تمرين»)، والورمُ («إيقافُ البرنامج حتى يراه الطبيب»)، وعلاماتُ الجنف («إلى الطبيب قبل البرنامج»). مجهولةً لا قرارَ آمنٌ قبل فحصها
+ * — فالخطّةُ تُمنع كالطارئة، لا سطرٌ في الخطّة لا يحرسه التنفيذ. والعاجلةُ التي تمنع جهازاً أو تقنيةً وحدها (الشدّ، الجذر، الطرف) تبقى سطراً.
+ */
+export const UNKNOWN_BLOCKS_PLAN_KEYS: ReadonlySet<string> = new Set(["fracture", "cspine_rule", "cancer_suspicion", "scoliosis_flags"]);
+/** **ما تمنعه العلامةُ المجهولة كلَّ الخطّة**: الطارئةُ وفي اليوم نفسه — إجراؤها «لا تمرينَ» أو «إحالةٌ فوراً» — والعاجلةُ التي تمنع كلَّ تمرين (`UNKNOWN_BLOCKS_PLAN_KEYS`). */
+export const redFlagUnknownBlocksPlan = (q: Pick<RedFlagDef, "urgency" | "key">): boolean =>
+  q.urgency === "emergency" || q.urgency === "same_day" || UNKNOWN_BLOCKS_PLAN_KEYS.has(q.key);
 /** اسمُ العلامة القصير — أوّلُ جملةٍ من سؤالها. */
 export const redFlagShortAr = (q: Pick<RedFlagDef, "questionAr">): string => q.questionAr.split(/[:؟]/)[0].split("،")[0].trim();
 
@@ -2052,9 +2059,10 @@ export function examV2SummaryAr(a: PhysioExamV2, opts: { today?: string; diagnos
   }
   if (a.sensation) parts.push(`الإحساس ${optLabel(PT_SENSATION, a.sensation, "ar")}`);
   const hits = redFlagsOf(a).length;
-  parts.push(hits ? `علاماتٌ حمراء: ${arDigits(hits)}` : "بلا علاماتٍ حمراء");
-  //  §4.iv — «لم تُفحص» ليست «لا»: تُذكر وحدها.
+  //  §4.iv — «لم تُفحص» ليست «لا»: لا «بلا علاماتٍ حمراء» وفيها ما لم يُفحص.
   const unk = redFlagsUnknownOf(a).length;
+  if (hits) parts.push(`علاماتٌ حمراء: ${arDigits(hits)}`);
+  else if (!unk) parts.push("بلا علاماتٍ حمراء");
   if (unk) parts.push(`علاماتٌ لم تُفحص: ${arDigits(unk)}`);
   return parts.join(" · ");
 }
@@ -2219,7 +2227,13 @@ export function agentGateFor(input: {
       : "رُفضت علامةٌ حمراء في معاينةٍ سابقة لهذا المريض — لا يعود إلّا بمعتمِد");
   }
   const hits = redFlagsOf(input.assessment);
-  if (hits.length === 0) return g(true, "clear", "بلا علاماتٍ حمراء");
+  if (hits.length === 0) {
+    //  §4.iv — المجهولةُ التي لا تمنع الخطّةَ ليست «لا»: السببُ يسمّيها ولا يقول «بلا علاماتٍ حمراء».
+    const unk = redFlagsUnknownOf(input.assessment);
+    return g(true, "clear", unk.length
+      ? `لا علامةَ حمراء «نعم»، و${unk.length > 1 ? "علاماتٌ لم تُفحص" : "علامةٌ لم تُفحص"} (${unk.map(redFlagShortAr).join("، ")}) — سطرٌ في الخطّة يطلب فحصَها قبل الجلسة الأولى`
+      : "بلا علاماتٍ حمراء");
+  }
   if (!r) return g(false, "red_flag_unreviewed", "علامةٌ حمراء لم تُرسَل للاعتماد بعد");
   const covered = new Set(r.flags.map((f) => f.key));
   if (hits.some((h) => !covered.has(h.key))) return g(false, "red_flag_changed", "تغيّرت العلاماتُ الحمراء بعد الاعتماد — تحتاج اعتماداً جديداً");

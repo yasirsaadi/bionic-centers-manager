@@ -6,7 +6,7 @@ import { sql } from "drizzle-orm";
 import { POSTOP_RESTRICTION_IN_FORCE, postOpSessionBlock, type ConstraintSnapshotView } from "@shared/physio_constraint_gate";
 import { constraintCards, planJobQa } from "../physio_agent/constraints";
 import { loadExam, newestV2ExamId } from "../physio_agent/context";
-import { PlanError } from "./store";
+import { assertNoEmergencyRedFlagTx, PlanError } from "./store";
 
 const rowsOf = (r: any): any[] => (r?.rows ?? r ?? []) as any[];
 
@@ -16,6 +16,8 @@ export async function assertPostOpSessionTx(tx: any, planId: number, a: {
   if (!a.doneExerciseIds.length && !a.doneDeviceIds.length) return;
   const plan = rowsOf(await tx.execute(sql`SELECT id, patient_id, protocol_id, out_of_library, agent_job_id FROM physio_plans WHERE id = ${planId}`))[0];
   if (!plan) return;
+  //  §4.iv (مراجعةُ التحقّق) — علامةٌ طارئة «نعم» في المعاينة النافذة يومَ الجلسة: إحالةٌ لا علاج — لا جلسةَ في خطّةٍ قائمة (يدويةٍ أو Bionic AI).
+  await assertNoEmergencyRedFlagTx(tx, Number(plan.patient_id), a.sessionDate);
   const code = plan.protocol_id && !plan.out_of_library
     ? rowsOf(await tx.execute(sql`SELECT code FROM physio_protocols WHERE id = ${plan.protocol_id}`))[0]?.code ?? null : null;
   const v2 = await newestV2ExamId(tx, Number(plan.patient_id));

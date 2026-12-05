@@ -29,7 +29,7 @@ import {
   answerFollowUps, coreFieldsFor, examAskableFields, examCautionInputsMissing, examGateInputsMissing, examGroupConfirmed, examMustAskBeforePlan,
   examV2SummaryAr, GATE_INPUTS, HIGH_INTENSITY_PROTOCOLS, isNotRecordedReason, redFlagQuestionsOfExam, UNKNOWN_ONSET_REASON, V3_REQUIRED_CORE, type V2Value,
   onsetTextConflict, textStatesOnset, SHEET_UNKNOWN, SHEET_UNKNOWN_WORST, baseRulesCallsForTests, sheetUnknownKeys, exclusiveCodes, V2_ANTICOAG, V2_IMPLANTS, V2_BONE, V2_METAL_TYPES, type V2Values,
-  examV2MissingToSign, redFlagsUnknownOf, sheetUnknownFreeSet, V2_SKIN,
+  examV2MissingToSign, redFlagsUnknownOf, sheetUnknownFreeSet, V2_SKIN, redFlagUnknownBlocksPlan,
 } from "@shared/physio_exam_v2";
 import { fastPathEligibility } from "@shared/physio_fast_path";
 import { asSelect } from "../client/src/components/physio/ExamFields";
@@ -622,19 +622,38 @@ async function main() {
         fdDvt("unknown").length > fdDvt("no").length, /لم تُفحص/.test(whyDvt), /اشتباهُ خثرة/.test(whyDvt)],
       [fdDvt("yes"), true, true, true, true, true]);
     const gU = agentGateFor({ assessment: unkDvt, diagnosis: DXQ, cancelled: false, review: null });
+    //  §4.iv التكملة (مراجعةُ التحقّق): الورمُ «لم يُفحص» كان يسمح بالخطّة وإجراؤه «إيقافُ البرنامج حتى يراه الطبيب» — صار يمنعها كالطارئة (`UNKNOWN_BLOCKS_PLAN_KEYS`)؛
+    //  والعاجلةُ التي تمنع تقنيةً وحدها (الضعفُ المتزايد: «لا تحميلَ للجذر») تبقى سطراً في الخطّة.
     const unkCancer = minimalExamV3({ redFlags: { cancer_suspicion: "unknown" } });
-    same("ط.٧ **الطارئةُ وفي اليوم نفسه «لم تُفحص» تمنع الخطّةَ وتسمّي الفحص**، والعاجلةُ تسمح وتُكتب في كلّ خطّة سطراً — ولا تصير طارئةً ولا تُرسَل للاعتماد",
+    const unkWeak = minimalExamV3({ redFlags: { progressive_weakness: "unknown" } });
+    const gWeak = agentGateFor({ assessment: unkWeak, diagnosis: DXQ, cancelled: false, review: null });
+    same("ط.٧ **الطارئةُ وفي اليوم نفسه «لم تُفحص» تمنع الخطّةَ وتسمّي الفحص**، والعاجلةُ التي يمنع إجراؤها كلَّ تمرين كذلك، والعاجلةُ الأخرى تسمح وتُكتب في كلّ خطّة سطراً "
+      + "(ولا تقول «بلا علاماتٍ حمراء») — ولا تصير طارئةً ولا تُرسَل للاعتماد",
       [gU.code, gU.reason.includes(V2_RED_FLAGS.find((q) => q.key === "dvt_pe")!.questionAr),
         agentGateFor({ assessment: minimalExamV3({ redFlags: { infection: "unknown" } }), diagnosis: DXQ, cancelled: false, review: null }).code,
         agentGateFor({ assessment: unkCancer, diagnosis: DXQ, cancelled: false, review: null }).code,
-        examPrecautions(unkCancer).filter((p) => p.key === "rf_unknown_cancer_suspicion").map((p) => [p.deviceCode, /لم تُفحص/.test(p.ar)]),
+        gWeak.code, /بلا علاماتٍ حمراء/.test(gWeak.reason), /لم تُفحص/.test(gWeak.reason),
+        examPrecautions(unkWeak).filter((p) => p.key === "rf_unknown_progressive_weakness").map((p) => [p.deviceCode, /لم تُفحص/.test(p.ar)]),
         examPrecautions(minimalExamV3()).some((p) => p.key.startsWith("rf_unknown_"))],
-      ["red_flag_unknown", true, "red_flag_unknown", "clear", [[null, true]], false]);
-    same("ط.٨ **وتُقرأ في النصّ والملخّص بأنّها لم تُفحص** — لا «no»",
-      [/\[UNKNOWN — not examined \(never a negative\)\] dvt_pe/.test(examV2EnglishText(unkDvt, { today: TODAY })), /علاماتٌ لم تُفحص: 1/.test(examV2SummaryAr(unkDvt)),
+      ["red_flag_unknown", true, "red_flag_unknown", "red_flag_unknown", "clear", false, true, [[null, true]], false]);
+    const urgentStops = V2_RED_FLAGS.filter((q) => q.urgency === "urgent" && redFlagUnknownBlocksPlan(q)).map((q) => q.key).sort();
+    same("ط.٧ب **العاجلةُ التي يمنع إجراؤها كلَّ تمرينٍ أو تحميل** («قبل أيّ تحميل أو تمرين» · «قبل أيّ فحصٍ للمدى أو تمرين» · «إيقافُ البرنامج» · «قبل البرنامج») "
+      + "تمنع الخطّةَ مجهولةً — كلٌّ منها في `agentGateFor`",
+      [urgentStops, urgentStops.map((k) => agentGateFor({ assessment: minimalExamV3({ redFlags: { [k]: "unknown" } as any }),
+        diagnosis: DXQ, cancelled: false, review: null }).code)],
+      [["cancer_suspicion", "cspine_rule", "fracture", "scoliosis_flags"], ["red_flag_unknown", "red_flag_unknown", "red_flag_unknown", "red_flag_unknown"]]);
+    same("ط.٨ **وتُقرأ في النصّ والملخّص بأنّها لم تُفحص** — لا «no»، ولا «بلا علاماتٍ حمراء» بجانبها (§4.iv التكملة)",
+      [/\[UNKNOWN — not examined \(never a negative\)\] dvt_pe/.test(examV2EnglishText(unkDvt, { today: TODAY })),
+        /علاماتٌ لم تُفحص: 1/.test(examV2SummaryAr(unkDvt)) && !/بلا علاماتٍ حمراء/.test(examV2SummaryAr(unkDvt)) && /بلا علاماتٍ حمراء/.test(examV2SummaryAr(minimalExamV3())),
         answerFollowUps(minimalExamV3({ core: { group: undefined as any } }), minimalExamV3({ core: { group: "neck", side: "right" }, module: { condition: "mechanical" }, redFlags: { arterial: "unknown", cspine_rule: "unknown", myelopathy: "unknown", bppv: "unknown" } }), ["core.group"]).filter((k) => k.startsWith("redFlags."))],
       [true, true, []]);
 
+    {
+      const src = (await import("node:fs")).readFileSync(new URL("../client/src/components/physio/ExamV3Form.tsx", import.meta.url), "utf8");
+      const rest = src.slice(src.indexOf('tid("rf-rest")'), src.indexOf('tid("rf-rest")') + 400);
+      same("ط.٨ب **عرضُ المعاينة لا يقول «كلُّها: لا» وفيها ما لم يُفحص** (§4.iv التكملة — كورقة الطباعة)",
+        [/hits\.length \|\| unknownFlags\.length \? `باقي العلامات/.test(rest)], [true]);
+    }
     //  خاناتُ ورقة السلامة النصّيةُ والتواريخ: «غير معروف / لم يُقَس» في `sheetUnknown`.
     const surgUnkDate = minimalExamV3({ core: { surgery: "yes", surgeryType: "other", surgeryTypeOther: "عملية", metalInField: "no" }, top: { sheetUnknown: ["surgeryDate"] } });
     const pS = parseExamV2(surgUnkDate, { today: TODAY, diagnosis: DXQ });

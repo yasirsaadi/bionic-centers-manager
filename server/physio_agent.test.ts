@@ -510,6 +510,20 @@ async function main() {
     })(),
     ["يخرج من البرنامج (أو يُمدَّد مرّةً بمعيار) حين يتحقّق واحدٌ ممّا يلي:\n• SPADI نقص ١٣ نقطةً فأكثر.\nولا تمديدَ لمن ثبت بلا تغيّر: يُحال إلى الطبيب، والبرنامجُ المنزليّ يستمرّ.\n"
       + extensionAtLastVisitText(16, "ar"), 2, true, true, true, [true, false, false, false, false]]);
+  //  §4.iv التكملة (مراجعةُ التحقّق) — **قاعدةُ السلامة والإحالة داخل الخطّة لا تُحذف**: نصُّ المرحلة الثانية من الكتف المتجمّد الحقيقيّ في خطّةٍ من ١٤ زيارة —
+  //  «في الجلسة ١٢ … إلى الطبيب … قبل الجلسة ١٦» كانت تُحذف كلُّها (١٦ > ١٤) فتضيع إحالةُ الزيارة ١٢. وقاعدةُ التمديد تُحذف ولو ذكرت إحالة،
+  //  و«home sessions 5–10 times a day» تكرارٌ لا زيارة (كانت تحذف جملةَ الهدف الإنكليزية وحدها في الصعر).
+  const FS2 = "حين يتحقّق ما يلي: نقصُ الألم.\n(اقتراح.) وفي الجلسة ١٢: لم ينقص ألمُ الحركة نقطتين منذ البداية أو ساءت الحال ⟵ إلى الطبيب (الحقنةُ أو مراجعةُ التشخيص) قبل الجلسة ١٦.";
+  const FS2en = "(A proposal.) At session 12: pain on movement not down 2 points from the start, or worsening → to the doctor (injection or a review of the diagnosis) before session 16.";
+  const CMT = "Stretching to the end of the range without pain, home sessions 5–10 times a day × 10 (He 2017), head-righting toward the weaker side from two months.";
+  const HIP = "ومَن لم يبلغ أيّاً منها في الجلسة ١٦ لا يُمدَّد: يُعاد الفحصُ ويراجع طبيبَ المركز.";
+  const EXTDOC = "وفي الجلسة ٢٤: تمديدٌ واحد باثنتي عشرة جلسة (حتى ٣٦) أو تأخّر إذنُ الطبيب للفترات العالية";
+  same("TF.1ج **الإحالةُ داخل الخطّة تبقى بحرفها** (١٤ من ٢٤) بالعربية والإنكليزية، و«لا يُمدَّد … طبيبَ المركز» تبقى، و«تمديدٌ واحد … الطبيب» تُحذف بسطرها، "
+    + "و«sessions 5–10 times a day» ليست زيارة، و«قد يخرج قبل الجلسة ٢٤» تُحذف (لا زيارةَ داخل الخطّة ولا إحالة)",
+    [dropStaleVisitClauses(FS2, 14).text === FS2, dropStaleVisitClauses(FS2en, 14, "en").text === FS2en, dropStaleVisitClauses(HIP, 12).text === HIP,
+      dropStaleVisitClauses(EXTDOC, 12).text === extensionAtLastVisitText(12, "ar"), staleVisitNumbers(CMT, 6), dropStaleVisitClauses(CMT, 6, "en").text === CMT,
+      dropStaleVisitClauses("وقد يخرج قبل الجلسة ٢٤ إن تحقّق.", 16).text, staleVisitNumbers("At sessions 18 and 30 the measures are repeated.", 12)],
+    [true, true, true, true, [], true, null, [18]]);
   same("TF.2 **التوقيتُ يُحسب من النطاق الجديد** (١٢ × ٦ ⟵ 1–4 · 5–8 · 9–12) **قبل نصّ البروتوكول الباقي** («— نحو الأسبوع الأوّل»)", (() => {
     const r = gate(lib({ dose: { total_sessions: 12, sessions_per_week: 6, session_minutes: 50, why_en: null } }), { protocol: proto18() });
     return r.plan.phases.map((p) => [p.sessionFrom, p.sessionTo, iso(p.timeframe), p.timeframeEn]); })(),
@@ -2527,6 +2541,15 @@ async function sectionEvidenceProgramsGoals() {
     same("Q6.10 **الخطّةُ تذكر المُسقطَ بسببه، وملخّصُ المعالج بالباقي وحده**",
       [view.phases[0].goal, view.phases[0].droppedGoals, brief.phases[0].goal, JSON.stringify(brief).includes("العودة إلى الرياضة")],
       ["تحسين المدى الحركي", [{ goalAr: "العودة إلى الرياضة", reasonAr: "لا يمارس رياضة" }], "تحسين المدى الحركي", false]);
+  }
+  {
+    //  §4.iv التكملة (مراجعةُ التحقّق) — التهيّجُ «غير معروف» يُعامَل كالعالي في اتّساق الجرعة (كان يُعدّ منخفضاً فلا تنبيه).
+    const { doseChecks } = await import("@shared/physio_plan_view");
+    const snap: any = { totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 50, phases: [{ position: 1, goals: "هدف", exercises: [{ nameAr: "قرفصاء", nameEn: "Squat", sets: 4, reps: 10 }] }] };
+    const warn = (irr: string | null) => doseChecks(snap, { irritability: irr }).filter((c) => /التهيّج/.test(c.textAr)).map((c) => c.textAr.slice(0, 30));
+    same("DC.1 **التهيّجُ «غير معروف» = عالٍ في اتّساق الجرعة**، والمنخفضُ والمتوسّطُ بلا تنبيه",
+      [warn("unknown").length, /غير معروف/.test(doseChecks(snap, { irritability: "unknown" })[0]?.textAr ?? ""), warn("high").length, warn("moderate").length, warn(null).length],
+      [1, true, 1, 0, 0]);
   }
   // ── حرّاسُ التعليمات ──
   same("B.P **التعليمات**: الكاتبُ بترتيب الدليل والبرنامجِ الداخليّ و`dropped_goals`، والمراجعُ بلا «nothing to set» وبالترتيب والإسقاط",

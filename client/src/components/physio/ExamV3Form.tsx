@@ -516,7 +516,8 @@ export function ExamV3Form({
             {hits.length > 0 && V2_RED_FLAGS.filter((q) => value.redFlags?.[q.key] === "yes").map(flagRow)}
             {unknownFlags.map(flagRow)}
             <p className="m-0 pt-1.5 text-sm text-emerald-800" data-testid={tid("rf-rest")}>
-              {hits.length ? `باقي العلامات (${arDigits(noCount)}): لا` : `العلاماتُ الحمراء كلُّها (${arDigits(noCount)}): لا`}
+              {/* §4.iv — «لم تُفحص» ليست «لا»: لا «كلُّها لا» وفيها ما لم يُفحص (كورقة الطباعة). */}
+              {hits.length || unknownFlags.length ? `باقي العلامات (${arDigits(noCount)}): لا` : `العلاماتُ الحمراء كلُّها (${arDigits(noCount)}): لا`}
               {unanswered > 0 && <span className="text-slate-500"> — بلا جواب: {arDigits(unanswered)}</span>}
             </p>
           </div>

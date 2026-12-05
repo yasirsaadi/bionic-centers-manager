@@ -1272,6 +1272,26 @@ async function main() {
           /ما بعد العملية/.test(String(xM1.json?.error ?? "")),
           JSON.stringify(xM1.json?.details ?? xM1.json ?? {}).includes("exam_field"), nM1, xM2.status],
         [200, true, 200, 409, "postop_restriction_in_force", true, false, true, 0, 200]);
+
+      //  ل.١٨ (§4.iv التكملة — مراجعةُ التحقّق) — **العلامةُ الطارئة تمنع كلَّ مسار لا Bionic AI وحده**: معاينةٌ جديدة «اشتباهُ خثرة: نعم» ⟵ لا جلسةَ في الخطّة
+      //  اليدوية القائمة، ولا «خطة جديدة»؛ وجلسةٌ بتاريخ أمس (قبل المعاينة الطارئة) تُسجَّل؛ ومعاينةٌ بعدها تُجاب فيها العلامة «لا» ⟵ تعود الجلسات.
+      const exam = (rf: Record<string, string>) => call("POST", `/api/medical/patients/${pM}/exams`, S.spec, { idempotencyKey: randomUUID(), caseType: "physiotherapy", chiefComplaint: "",
+        clinicalFindings: "", plan: "", notes: "", diagnosis: "ألم الركبة", prescription: { treatments: [{ treatmentType: "تمارين تأهيلية", sessionCount: 12 }] },
+        assessment: minimalExamV3({ core: { group: "lumbar", side: "axial", diabetes: "no", fasting: "no", movementRestrictions: ["no_kneeling"] }, module: { condition: "nonspecific" }, redFlags: rf as any }) });
+      const sgE = await exam({ dvt_pe: "yes" });
+      const nE0 = Number((await q(`SELECT count(*)::int AS n FROM physio_plan_sessions WHERE plan_id = $1`, [planM]))[0].n);
+      const xE1 = await runM(false);
+      const mkE = await call("POST", `/api/patients/${pM}/physio-plans`, S.spec, { protocolId: PM });
+      const yesterday = addDaysYmd(today, -1);
+      const xE2 = await call("POST", `/api/physio/plans/${planM}/sessions`, S.tech, { items: [{ deviceId: devId.exercise, done: true, minutes: 20, note: null }], confirmSameDay: true, date: yesterday,
+        exercises: [{ exerciseId: CKN, done: false, note: "لا ركوع" }, { exerciseId: CTA, done: true, note: null }] });
+      const nE1 = Number((await q(`SELECT count(*)::int AS n FROM physio_plan_sessions WHERE plan_id = $1`, [planM]))[0].n);
+      const sgE2 = await exam({ dvt_pe: "no" });
+      const xE3 = await runM(false);
+      same("ل.١٨ **العلامةُ الطارئة إحالةٌ في كلّ مسار** (§4.iv): بعد معاينةٍ «اشتباهُ خثرة: نعم» ⟵ جلسةُ اليوم في الخطّة اليدوية ٤٠٩ `red_flag_emergency` بإجرائها ولا جلسة، "
+        + "و«خطة جديدة» ٤٠٩ — وجلسةُ أمس (قبل المعاينة الطارئة) تُسجَّل، ومعاينةٌ بعدها «لا» ⟵ تعود الجلسة",
+        [sgE.status, xE1.status, xE1.json?.code, String(xE1.json?.error ?? "").includes("لا تمرينَ"), mkE.status, mkE.json?.code, xE2.status, nE1 - nE0, sgE2.status, xE3.status],
+        [200, 409, "red_flag_emergency", true, 409, "red_flag_emergency", 200, 1, 200, 200]);
     }
 
     console.log(`\n⏱️  مدّةُ سيناريو «أ» (بنموذجٍ مزيّف): ${((Date.now() - t0) / 1000).toFixed(1)} ث — لا تقيس زمنَ النموذج الحقيقيّ`);

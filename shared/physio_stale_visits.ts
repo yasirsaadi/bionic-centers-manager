@@ -9,22 +9,28 @@ import { toEnglishDigits } from "./digits";
 const N = "(\\d+)";
 //  ما بعد الرقم يقول إنه ليس رقمَ زيارة: وحدةٌ أو «٪» أو «°» أو كسرٌ — «جلسة ٤٥ دقيقة» و«الجلسات ٩٢٪» مدّةٌ ونسبة (مراجعةُ التحقّق).
 const NOT_VISIT = `[-–—\\u066A%°]|[.,]\\d|\\d|دقيق|ثاني|مر|كغ|كيلو|سم|متر|مم|درج|اسبوع|أسبوع|يوم|شهر|ساع|نقط|خطو|ضرب|نبض|واط|هرتز|ملي`;
+const NOT_VISIT_EN = `[-–—%°×]|[.,]\\d|\\d|(?:times?|minutes?|mins?\\b|seconds?|secs?\\b|hours?|days?|weeks?|months?|kg|cm|mm|m\\b|metres?|meters?|reps?\\b|sets?\\b|x\\b|a day|a week|per\\b|daily|weekly)`;
 const STALE_PATTERNS: readonly RegExp[] = [
   new RegExp(`(?:الجلسات|الجلسة|الزيارات|الزيارة|جلسات|جلسة|زيارات|زيارة)\\s*${N}(?:\\s*[-–—]\\s*${N})?(?!\\s*(?:${NOT_VISIT}))`, "g"),
   //  «حتى ٢٤» عددَ زيارات — لا «حتى ٥ من ١٠» ولا «حتى ٣٠ ثانية» ولا «حتى ٨٠٪» ولا «حتى ١٠–١٥ دقيقة».
   new RegExp(`حت[ىي]\\s*${N}(?!\\s*(?:${NOT_VISIT}|من))`, "g"),
-  new RegExp(`\\b(?:sessions?|visits?)\\s*${N}(?:\\s*(?:-|–|—|to)\\s*${N})?`, "gi"),
+  //  وبالإنكليزية الحارسُ نفسُه (مراجعةُ التحقّق): «home sessions 5–10 times a day» تكرارٌ لا رقمَ زيارة — كان يحذف جملةَ الهدف الإنكليزية وحدها.
+  new RegExp(`\\b(?:sessions?|visits?)\\s*${N}(?:\\s*(?:-|–|—|to)\\s*${N})?(?!\\s*(?:${NOT_VISIT_EN}))`, "gi"),
   new RegExp(`\\(\\s*(?:to|until)\\s+${N}\\s*\\)`, "gi"),
 ];
 const stripMarks = (t: string) => toEnglishDigits(t).replace(/[ً-ْٰـ]/g, "");
-/** أرقامُ الزيارات التي يذكرها النصّ وتتجاوز آخرَ زيارة. */
-export function staleVisitNumbers(text: string | null | undefined, total: number): number[] {
+/** كلُّ أرقام الزيارات التي يذكرها النصّ. */
+export function visitNumbers(text: string | null | undefined): number[] {
   const t = stripMarks(String(text ?? ""));
   const out = new Set<number>();
   for (const re of STALE_PATTERNS) for (const m of Array.from(t.matchAll(re))) {
-    for (const g of m.slice(1)) { const n = g === undefined ? NaN : Number(g); if (Number.isInteger(n) && n > total) out.add(n); }
+    for (const g of m.slice(1)) { const n = g === undefined ? NaN : Number(g); if (Number.isInteger(n) && n >= 1) out.add(n); }
   }
   return Array.from(out).sort((a, b) => a - b);
+}
+/** أرقامُ الزيارات التي يذكرها النصّ وتتجاوز آخرَ زيارة. */
+export function staleVisitNumbers(text: string | null | undefined, total: number): number[] {
+  return visitNumbers(text).filter((n) => n > total);
 }
 
 /** يُنظَّف النصُّ حين يقصُر عددُ الخطّة عن عدد البروتوكول وحده — وفي خطّةٍ بعدده (أو أطول) يبقى التمديدُ بعد آخر زيارةٍ كما كتبه البروتوكول. */
@@ -32,6 +38,21 @@ export const staleCleanupApplies = (total: number | null | undefined, protocolTo
   typeof total === "number" && total >= 1 && typeof protocolTotal === "number" && total < protocolTotal;
 
 const EXTENSION_RE = /تمديد|يمدد|تمدد|extension|extend/i;
+//  **قاعدةُ التمديد نفسُها** («تمديدٌ واحد بستّ جلسات (حتى ٣٠)» · «one extension of six sessions») — تُحذف ولو ذكرت طبيباً أو زيارةً داخل الخطّة.
+const EXTENSION_RULE_RE = /تمديد\s+(?:واحد|ب)|\b(?:one|an?)\s+extension\s+of\b/i;
+//  **قاعدةُ سلامةٍ أو إحالة** (طبيبٌ · جرّاحٌ · طوارئ · مستشفى) — لا تُحذف لأنّ رقمَ زيارةٍ فيها بعد آخر الخطّة (مراجعةُ التحقّق: «في الجلسة ١٢ … إلى الطبيب قبل
+//  الجلسة ١٦» في خطّةٍ من ١٤ كانت تُحذف كلُّها). و«ولا علامةَ إحالة» نفيٌ لا إحالة، فلا تدخل.
+const SAFETY_RE = /طبيب|جراح|طوارئ|مستشفى|doctor|surgeon|physician|emergenc|hospital/i;
+/**
+ * **أتُحذف هذه الجملة؟** (وفيها زيارةٌ بعد `total`) — قاعدةُ التمديد نعم؛ وقاعدةُ السلامة والإحالة لا (تبقى بحرفها)؛ وجملةٌ تذكر زيارةً داخل الخطّة أيضاً
+ * لا (القاعدةُ ما زالت تنطبق داخل الخطّة)؛ وما بقي — جملةٌ كلُّ زياراتها بعد آخر الخطّة («وقد يخرج قبل الجلسة ٢٤») — نعم.
+ */
+function clauseDropped(clause: string, total: number): boolean {
+  const c = stripMarks(clause);
+  if (EXTENSION_RULE_RE.test(c)) return true;
+  if (SAFETY_RE.test(c)) return false;
+  return !visitNumbers(c).some((n) => n <= total);
+}
 /** السطرُ المحسوب مكان قاعدة التمديد المحذوفة — بلا رقمٍ سريريّ (عددُ التمديد ومعيارُه في البروتوكول لا في الخطّة القصيرة). */
 export const extensionAtLastVisitText = (total: number, lang: "ar" | "en") => lang === "en"
   ? `Any extension is decided at the plan's last visit (${total}) by amending the plan — this plan has no visit after it.`
@@ -41,7 +62,8 @@ const CLAUSE_SPLIT = /(\s*[؛;]\s*|(?<=[.!؟?])\s+)/;
 
 export interface StaleClauseResult { text: string | null; removed: string[]; extension: boolean }
 /**
- * **يحذف من النصّ كلَّ جملةٍ تذكر زيارةً بعد `total`** — والجملةُ التي تبقى بحرفها. وإن كانت إحدى المحذوفات قاعدةَ تمديد أُلحق السطرُ المحسوب
+ * **يحذف من النصّ الجملةَ التي تذكر زيارةً بعد `total`** — قاعدةَ التمديد، وما لا يذكر إلّا زياراتٍ بعدها (`clauseDropped`)؛ وقاعدةُ السلامة والإحالة وما يذكر
+ * زيارةً داخل الخطّة يبقيان بحرفهما. وإن كانت إحدى المحذوفات قاعدةَ تمديد أُلحق السطرُ المحسوب
  * (`extensionAtLastVisitText`) مرّةً. وبلا شيءٍ يُحذف ⟵ النصُّ كما هو.
  */
 export function dropStaleVisitClauses(text: string | null | undefined, total: number, lang: "ar" | "en" = "ar"): StaleClauseResult {
@@ -56,7 +78,7 @@ export function dropStaleVisitClauses(text: string | null | undefined, total: nu
     let dropped = false;
     for (let i = 0; i < parts.length; i += 2) {
       const clause = parts[i] ?? "", sep = parts[i + 1] ?? "";
-      if (clause.trim() && staleVisitNumbers(clause, total).length) {
+      if (clause.trim() && staleVisitNumbers(clause, total).length && clauseDropped(clause, total)) {
         removed.push(clause.trim());
         if (EXTENSION_RE.test(stripMarks(clause))) extension = true;
         dropped = true;
@@ -95,10 +117,11 @@ export function stripStaleVisitPhases<T extends StalePhase>(phases: readonly T[]
     for (const [k, labelAr, lang] of STALE_PHASE_FIELDS) {
       const before = ph[k];
       if (typeof before !== "string") continue;
-      const numbers = staleVisitNumbers(before, total);
-      if (!numbers.length) continue;
+      if (!staleVisitNumbers(before, total).length) continue;
       const r = dropStaleVisitClauses(before, total, lang);
       if (r.text === before) continue;
+      //  ما حُذف وحده — قاعدةُ السلامة الباقية بزيارةٍ بعد آخر الخطّة لا تُذكر «محذوفة».
+      const numbers = Array.from(new Set(r.removed.flatMap((c) => staleVisitNumbers(c, total)))).sort((a, b) => a - b);
       if (next === ph) next = { ...ph };
       (next as StalePhase)[k] = r.text;
       changes.push({ position: ph.position, field: k, labelAr, numbers, before, after: r.text, removed: r.removed });
