@@ -6,6 +6,7 @@
 //     القرارُ التالي — وكلُّ نقطةٍ تقول ما قاسه الطبيب وما استنتجه Bionic AI. حتميّةٌ بلا نموذج: لا تأخيرَ ولا كلفة.
 //   • `doseChecks` — اتّساقُ الجرعة مع الهدف وقدرة المريض الموثَّقة (التهيّجُ والألمُ ومستوى المشي): تنبيهاتٌ للطبيب، لا تُطبع للمعالج.
 import type { PlanSnapshot } from "./physio_plan_versions";
+import { snapLineKey } from "./physio_device_variant"; // §4.is
 import { CONSTRAINT_LABELS, type ConstraintCardTexts, type ConstraintFinding, type ExamConstraint } from "./physio_constraint_gate";
 
 export const REASSESS_DAYS = 28;
@@ -336,13 +337,13 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
   const sch = planSchedule(s);
   const hasShock = s.devices.some((d) => d.deviceCode === SHOCKWAVE_DEVICE_CODE);
   const devices: ExecDeviceRow[] = s.devices.filter((d) => d.deviceCode !== EXERCISE_DEVICE_CODE).map((d) => {
-    const count = deviceCountAr(d.deviceCode, sch);
+    const count = deviceCountAr(snapLineKey(d), sch); // §4.is — بالسطر
     const it = intensityOf(d);
     const stop = d.deviceCode === SHOCKWAVE_DEVICE_CODE ? "لا جهازَ حراريّ ولا أمواجَ فوق صوتية في يومها"
       : hasShock && isOffOnShockwaveDay(d.deviceCode) ? "لا يُعطى يومَ الموجات الصادمة" : null;
-    return { deviceCode: d.deviceCode, target: `device:${d.deviceCode}`, nameAr: d.nameAr, frequency: deviceFrequencyAr(d.deviceCode, sch, { after: false }), count,
+    return { deviceCode: d.deviceCode, target: `device:${d.deviceCode}`, nameAr: d.nameAr, frequency: deviceFrequencyAr(snapLineKey(d), sch, { after: false }), count,
       minutes: d.minutes, intensityItems: it.items, intensity: it.text, intensityNeeds: it.needs, intensityMissing: it.missing, internalProgram: it.internalProgram, stop,
-      alternates: deviceAlternates(d.deviceCode, sch) };
+      alternates: deviceAlternates(snapLineKey(d), sch) };
   });
   //  التمارين: في المركز بمراحلها، ثمّ ما يصلح للبيت مرّةً واحدة — بصورة البطاقة المعتمدة أو نقصِها صراحةً.
   const imageOf = (x: PlanSnapshot["phases"][number]["exercises"][number]): ExecImage | null => {

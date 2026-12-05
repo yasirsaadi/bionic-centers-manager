@@ -17,6 +17,7 @@ import express from "express";
 import { createServer } from "http";
 import { pool } from "./db";
 import { registerRoutes } from "./routes";
+import * as m233 from "./migrations/233_physio_device_modes_split";
 import * as m139 from "./migrations/139_physio_supervisor_checklist";
 import * as m140 from "./migrations/140_physio_tha_detail";
 import * as m143 from "./migrations/143_physio_plantar_heel_detail";
@@ -123,7 +124,8 @@ async function main() {
   await q(m139.sql);
   const c0 = await counts();
   same("أ.١ **بنودُ كلّ بروتوكولٍ مفصَّل كما كُتبت** في الترحيل، ولا بندَ لغيره",
-    c0, Object.fromEntries(all.map(([code, items]): [string, number] => [code, items.length]).sort((a, b) => (a[0] < b[0] ? -1 : 1))));
+    //  §4.is — ومعها بنودُ ترحيل ٢٣٣ للأسطر الحدّية (`PENDING`) — تنتظر سليم.
+    c0, Object.fromEntries(all.map(([code, items]): [string, number] => [code, items.length + m233.PENDING.filter((x) => x.protocol === code).length]).sort((a, b) => (a[0] < b[0] ? -1 : 1))));
   const withPhases = (await q(`SELECT p.code FROM physio_protocols p WHERE EXISTS (SELECT 1 FROM physio_protocol_phases ph WHERE ph.protocol_id = p.id)
       AND NOT EXISTS (SELECT 1 FROM physio_protocol_checklist c WHERE c.protocol_id = p.id) ORDER BY 1`)).rows.map((r) => r.code);
   same("أ.٢ **وكلُّ بروتوكولٍ له مراحل له بنود** — فالبروتوكولُ المفصَّل القادم لا يدخل بلا «اضغطه يا سليم» (يزرعها ترحيلُه بـ`checklistSql`)", withPhases, []);

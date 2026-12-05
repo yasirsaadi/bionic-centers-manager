@@ -4,6 +4,7 @@
 //   وما تفعله البوّاباتُ بها وحدودُ البروتوكول، وكلُّ جهازٍ بسببه واستعمالِ البروتوكول له، وما تُرك من أجهزة البروتوكول، والجولاتُ والزمنُ بمراحله.
 // **قراءةٌ وحدها**: لا خطّةَ ولا نسخةَ ولا اعتمادَ ولا تنبيهَ ولا سطرَ تدقيق — وللمسؤول وحده كصفحة «تكلفة Bionic AI». وما لم يُحفظ لا يُخترع:
 //   تجربةٌ بلا اقتراحٍ محفوظ ⟵ ٤٠٩ `eval_no_proposal` بنصّه، ولا تُعاد كتابتُها من الملخّص.
+import { deviceLineName, snapLineKey } from "@shared/physio_device_variant"; // §4.is
 import { sql } from "drizzle-orm";
 import { summarizeTiming, type TimingSummary } from "@shared/physio_agent_timing";
 import { db } from "../db";
@@ -130,10 +131,11 @@ export async function evalPlanView(jobId: number, ex: any = db): Promise<PlanVie
   const sch = planSchedule(snapshot);
   const devices = g.devices.map((d) => {
     const l = lineOf.get(d.deviceCode);
-    return { code: d.deviceCode, nameAr: nameOf(d.deviceCode), use: d.use, useAr: USE_AR[d.use] ?? d.use,
+    return { code: d.deviceCode, nameAr: deviceLineName(nameOf(d.deviceCode), d.variantAr), use: d.use, useAr: USE_AR[d.use] ?? d.use,
       protocolUseAr: l ? CENTRE_USE_AR[String(l.centre_use)] ?? String(l.centre_use) : null, evidenceAr: l ? EVIDENCE_AR[String(l.evidence)] ?? String(l.evidence ?? "") : null,
       minutes: d.minutes, everyDays: d.everyDays, times: d.times, reasonAr: d.reasonAr ?? null, reasonEn: d.reasonEn ?? null, gateNotesAr: Array.from(new Set(devGate(d.deviceCode))),
-      frequencyAr: deviceFrequencyAr(d.deviceCode, sch, { after: false }), countAr: deviceCountAr(d.deviceCode, sch), reassessAr: d.reassessAr ?? null };
+      //  §4.is — الجدولُ بالسطر: استعمالان للجهاز سطران.
+      frequencyAr: deviceFrequencyAr(snapLineKey(d), sch, { after: false }), countAr: deviceCountAr(snapLineKey(d), sch), reassessAr: d.reassessAr ?? null };
   });
   const chosen = new Set(g.devices.map((d) => d.deviceCode));
   const removedBy = new Map((g.removed ?? []).map((r) => [r.deviceCode, r]));

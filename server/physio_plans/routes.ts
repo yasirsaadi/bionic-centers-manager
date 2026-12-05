@@ -14,6 +14,7 @@
 //   POST /api/physio/plans/:id/change-protocol — تغييرُ نوع الخطّة (بروتوكولٌ آخر)، لهما حصراً
 //   GET  /api/physio/plans/:id/assignee-candidates · PUT /api/physio/plans/:id/assignees
 //   POST /api/physio/plans/:id/home-sheet/telegram — ورقةُ تمارين البيت (PDF الصفحة المطبوعة) إلى تلغرام المريض (§4.ds)
+import { deviceLineKey, variantKeyError, variantOf } from "@shared/physio_device_variant";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import multer from "multer";
@@ -94,12 +95,14 @@ export function parsePlanBody(b: any): store.PlanInput | string {
   const tooLong = doseError(dose);
   if (tooLong) return tooLong;
   if (!Array.isArray(b?.devices) || b.devices.length > 40) return "قائمةُ الأجهزة غير صالحة";
-  const seen = new Set<number>();
+  const seen = new Set<string>();
   const devices: store.PlanDeviceInput[] = [];
   for (const d of b.devices) {
     const deviceId = Number(d?.deviceId);
-    if (!Number.isInteger(deviceId) || deviceId <= 0 || seen.has(deviceId)) return "جهازٌ غير صالح أو مكرّر";
-    seen.add(deviceId);
+    //  §4.is — المكرّرُ الجهازُ نفسُه بالاستعمال نفسِه؛ واستعمالان للجهاز سطران.
+    const variantKey = variantOf(d?.variantKey);
+    if (!Number.isInteger(deviceId) || deviceId <= 0 || variantKeyError(variantKey) || seen.has(deviceLineKey(deviceId, variantKey))) return "جهازٌ غير صالح أو مكرّر";
+    seen.add(deviceLineKey(deviceId, variantKey));
     const minutes = intIn(d?.minutes, 1, 120);
     if (minutes === "bad") return "دقائقُ الجهاز 1–120";
     //  ترحيل ١٢٢ — أساسيٌّ أو مساعدٌ بالتناوب؛ والغائبُ (شاشةٌ أقدم) أساسيٌّ كما كانت الخطّةُ تُنفَّذ.
@@ -108,7 +111,8 @@ export function parsePlanBody(b: any): store.PlanInput | string {
     const schedule = normalizeSchedule(d?.everyDays, d?.times);
     if (typeof schedule === "string") return schedule;
     devices.push({ deviceId, minutes, parameters: text(d?.parameters, DEVICE_TEXT_MAX), parametersEn: text(d?.parametersEn, DEVICE_TEXT_MAX),
-      note: text(d?.note, DEVICE_TEXT_MAX), noteEn: text(d?.noteEn, DEVICE_TEXT_MAX), centreUse: d?.centreUse === "adjunct" ? "adjunct" : "core", ...schedule });
+      note: text(d?.note, DEVICE_TEXT_MAX), noteEn: text(d?.noteEn, DEVICE_TEXT_MAX), centreUse: d?.centreUse === "adjunct" ? "adjunct" : "core", ...schedule,
+      variantKey, variantAr: variantKey ? text(d?.variantAr, 120) : null, variantEn: variantKey ? text(d?.variantEn, 120) : null });
   }
   return {
     titleAr, titleEn: text(b?.titleEn, 300),
@@ -769,7 +773,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       }
       if (!Array.isArray(req.body?.items) || req.body.items.length > 40) return res.status(400).json({ error: "البنودُ غير صالحة" });
       const items = req.body.items.map((i: any) => ({
-        deviceId: Number(i?.deviceId), done: i?.done === true,
+        deviceId: Number(i?.deviceId), done: i?.done === true, variantKey: variantOf(i?.variantKey),
         minutes: i?.minutes === "" || i?.minutes == null ? null : Number(i.minutes),
         note: typeof i?.note === "string" && i.note.trim() ? i.note.trim().slice(0, 500) : null,
       }));

@@ -11,6 +11,7 @@
 import { adjunctTurn, planLineUse, canApproveProtocols, canConsultProtocols, canReadProtocols, canWritePatientPlans, type ProtocolSessionLike } from "./physio_protocols";
 import { hasAnyRole, PHYSIO_ROLES } from "./user_roles";
 import { isScheduled } from "./physio_device_settings";
+import { deviceLineKey } from "./physio_device_variant";
 import { CP_CHILD_EXERCISES, EXERCISES_WITH_DEVICES } from "./pricing";
 
 export const PLAN_STATUSES = ["draft", "pending", "approved", "returned", "stopped", "graduated"] as const;
@@ -113,7 +114,11 @@ export const canExecutePlans = (s: ProtocolSessionLike | null | undefined): bool
 /** يُلغي جلسةً نُفّذت خطأً (يُرجع الزيارةَ والعدّاد): المسؤولُ والمشرفُ العام. */
 export const canCancelSessions = (s: ProtocolSessionLike | null | undefined): boolean => canApprovePlans(s);
 
-export interface ExecutionItemInput { deviceId: number; done: boolean; minutes: number | null; note: string | null }
+export interface ExecutionItemInput { deviceId: number; done: boolean; minutes: number | null; note: string | null;
+  /** ترحيل ٢٣٣ (§4.is) — استعمالُ الجهاز؛ الغائبُ السطرُ الوحيد. البندُ يُعرف بـ`deviceLineKey(deviceId, variantKey)`. */
+  variantKey?: string }
+/** مفتاحُ البند أو السطر (§4.is) — `String(deviceId)` للسطر الوحيد، فالأرقامُ القديمة مفاتيحُ صحيحة. */
+export const lineKeyOf = (x: { deviceId: number | string; variantKey?: string | null }): string => deviceLineKey(Number(x.deviceId), x.variantKey);
 
 /**
  * **البنودُ هي بنودُ الخطّة بأعيانها** — لا جهازَ زائد ولا بندَ ناقص ولا مكرَّر؛ وبندٌ واحدٌ نُفّذ على الأقلّ (جلسةٌ بلا شيءٍ نُفّذ لا تُخصم)؛
@@ -121,18 +126,20 @@ export interface ExecutionItemInput { deviceId: number; done: boolean; minutes: 
  */
 export function executionItemsError(p: {
   planDeviceIds: number[]; items: ExecutionItemInput[]; needleDeviceId: number | null; canDryNeedle: boolean;
-  /** **المساعدون الذين ليس دورَهم هذه الجلسة** (ترحيل ١٢٢، §4.cx) — تركُهم ليس «لم يُنفَّذ» فلا يُطلب له سبب. */
-  offTurnDeviceIds?: readonly number[];
+  /** §4.is — مفاتيحُ سطور الخطّة (`lineKeyOf`) حين يكون للجهاز أكثرُ من استعمال؛ وبلاها `planDeviceIds` كما كانت. */
+  planLineKeys?: readonly string[];
+  /** **المساعدون الذين ليس دورَهم هذه الجلسة** (ترحيل ١٢٢، §4.cx) — تركُهم ليس «لم يُنفَّذ» فلا يُطلب له سبب. أرقامٌ أو مفاتيحُ سطور. */
+  offTurnDeviceIds?: readonly (number | string)[];
   /** §4.hc — جزءُ خطّة Bionic AI: «بندٌ منفّذ على الأقلّ» يُحسب مع التمارين (أو لا يُطلب في الإكمال) فيفحصه المُستدعي. والافتراضُ كما كان. */
   requireOneDone?: boolean;
 }): string | null {
-  const ids = p.items.map((i) => i.deviceId);
+  const ids = p.items.map(lineKeyOf);
   if (new Set(ids).size !== ids.length) return "بندٌ مكرّر";
-  const plan = new Set(p.planDeviceIds);
+  const plan = new Set(p.planLineKeys ?? p.planDeviceIds.map(String));
   if (ids.length !== plan.size || ids.some((d) => !plan.has(d))) return "البنودُ بنودُ الخطّة بأعيانها — لا يُضاف جهازٌ ولا يُحذف بند";
   if (p.requireOneDone !== false && !p.items.some((i) => i.done)) return "لم يُعلَّم أيُّ بندٍ «نُفّذ» — لا جلسةَ تُسجَّل";
-  const offTurn = new Set(p.offTurnDeviceIds ?? []);
-  if (p.items.some((i) => !i.done && !offTurn.has(i.deviceId) && !(i.note ?? "").trim())) return "اكتب سببَ كلّ بندٍ لم يُنفَّذ";
+  const offTurn = new Set((p.offTurnDeviceIds ?? []).map(String));
+  if (p.items.some((i) => !i.done && !offTurn.has(lineKeyOf(i)) && !(i.note ?? "").trim())) return "اكتب سببَ كلّ بندٍ لم يُنفَّذ";
   if (p.needleDeviceId != null && !p.canDryNeedle && p.items.some((i) => i.deviceId === p.needleDeviceId && i.done)) {
     return "بندُ الإبر الجافة يُعلَّم «نُفّذ» بيد حامل «يطبّق الإبر الجافة» وحده";
   }
@@ -170,6 +177,14 @@ export function afterBlockOffDevices(
 ): number[] {
   if (!isAfterBlock(sessionsBefore, totalSessions, scheduledRemaining)) return [];
   return lines.filter((l) => !isScheduled(l)).map((l) => Number(l.deviceId));
+}
+/** §4.is — مثلُها بمفاتيح السطور: استعمالٌ دوريّ واستعمالٌ غيرُه للجهاز نفسِه لا يختلطان. */
+export function afterBlockOffKeys(
+  lines: readonly { deviceId: number | string; variantKey?: string | null; everyDays?: number | null; times?: number | null }[],
+  sessionsBefore: number, totalSessions: number | null | undefined, scheduledRemaining: boolean,
+): string[] {
+  if (!isAfterBlock(sessionsBefore, totalSessions, scheduledRemaining)) return [];
+  return lines.filter((l) => !isScheduled(l)).map(lineKeyOf);
 }
 
 /** **حالُ «بعد اكتمال الجلسات»** نفسُها — ولو لم يكن في الخطّة بندٌ غيرُ دوريّ (خطّةُ موجاتٍ بتمارين مراحل وحدها). */
@@ -432,19 +447,31 @@ export function parseModelJson(text: string): Record<string, any> | null {
  * **والبندُ الدوريّ** (§4.dn) لا يدخل التناوب — يحكمه موعدُه.
  */
 export function sessionAdjuncts(
-  lines: readonly { deviceId: number; centreUse?: unknown; displayOrder?: number | null; everyDays?: number | null; visitsFrom?: number | null; visitsTo?: number | null }[],
+  lines: readonly { deviceId: number; variantKey?: string | null; centreUse?: unknown; displayOrder?: number | null; everyDays?: number | null; visitsFrom?: number | null; visitsTo?: number | null }[],
   sessionsSoFar: number,
 ): { turnDeviceId: number | null; offTurnDeviceIds: number[]; outOfRange: { deviceId: number; note: string }[] } {
+  const r = sessionAdjunctLines(lines, sessionsSoFar);
+  const idOf = (k: string) => lines.find((l) => lineKeyOf(l) === k)!.deviceId;
+  return { turnDeviceId: r.turnKey === null ? null : Number(idOf(r.turnKey)), offTurnDeviceIds: r.offTurnKeys.map((k) => Number(idOf(k))),
+    outOfRange: r.outOfRange.map((o) => ({ deviceId: Number(idOf(o.key)), note: o.note })) };
+}
+/** §4.is — **القاعدةُ نفسُها بمفاتيح السطور** (`lineKeyOf`): استعمالان للجهاز نفسِه سطران في التناوب والنطاق — وبها يحكم التنفيذُ وشاشتُه. */
+export function sessionAdjunctLines(
+  lines: readonly { deviceId: number; variantKey?: string | null; centreUse?: unknown; displayOrder?: number | null; everyDays?: number | null; visitsFrom?: number | null; visitsTo?: number | null }[],
+  sessionsSoFar: number,
+): { turnKey: string | null; offTurnKeys: string[]; outOfRange: { key: string; note: string }[] } {
   //  §4.ia التكملة ٤ (التجربة ٣١) — **نطاقُ الاستعمال بالزيارات**: الجهازُ خارج نطاقه في هذه الزيارة (رقمُها ما قبلها + ١) «ليس دورَه» بملاحظةٍ تقوله،
   //  والمساعدون في نطاقهم وحدهم يتناوبون — بالقاعدة نفسِها التي يحسب بها `planSchedule` الورقة.
   const visit = Math.max(0, Math.trunc(sessionsSoFar)) + 1;
   const inRange = (l: (typeof lines)[number]) => (l.visitsFrom == null || visit >= l.visitsFrom) && (l.visitsTo == null || visit <= l.visitsTo);
-  const outOfRange = lines.filter((l) => !inRange(l)).map((l) => ({ deviceId: Number(l.deviceId), note: deviceRangeOffNote(l.visitsFrom ?? null, l.visitsTo ?? null) }));
+  const outOfRange = lines.filter((l) => !inRange(l)).map((l) => ({ key: lineKeyOf(l), note: deviceRangeOffNote(l.visitsFrom ?? null, l.visitsTo ?? null) }));
   //  §4.dn — **البندُ الدوريّ خارجَ التناوب**: له موعدُه (`scheduleState`)، فلا يأخذ دوراً ولا يُحسب «ليس دورَه».
   const adj = lines.filter((l) => planLineUse(l.centreUse) === "adjunct" && !isScheduled(l) && inRange(l))
-    .slice().sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)).map((l) => Number(l.deviceId));
-  const turnDeviceId = adjunctTurn(adj, sessionsSoFar);
-  return { turnDeviceId, offTurnDeviceIds: [...adj.filter((d) => d !== turnDeviceId), ...outOfRange.map((x) => x.deviceId)], outOfRange };
+    .slice().sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)).map(lineKeyOf);
+  //  التناوبُ بالسطر: `adjunctTurn` على ترتيب السطور لا على رقم الجهاز.
+  const i = adjunctTurn(adj.map((_, j) => j), sessionsSoFar);
+  const turnKey = i === null ? null : adj[i];
+  return { turnKey, offTurnKeys: [...adj.filter((k) => k !== turnKey), ...outOfRange.map((x) => x.key)], outOfRange };
 }
 /**
  * **العلامةُ الافتراضية لبند الجلسة: «ليس دورَه»؟** — خارجَ نطاق الاستعمال دائماً (ولو حان موعدُ الدوريّ — مراجعةُ Codex على #869)،

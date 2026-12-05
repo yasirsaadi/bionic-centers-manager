@@ -24,6 +24,7 @@ import { examFingerprint } from "./fingerprint";
 import { attachmentKindEn, type AttachmentRef } from "@shared/physio_exam_attachments";
 import { attachmentBlocks, bareRef, examAttachments } from "../physio_exam_attachments/store";
 import { textSafetyHitsOf } from "@shared/physio_exam_text_safety";
+import { agentConstraintRuleLines } from "@shared/physio_constraint_gate";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
 const clip = (s: unknown, n: number): string | null => (typeof s === "string" && s.trim() ? s.trim().slice(0, n) : null);
@@ -179,7 +180,9 @@ export async function loadGateProtocol(ex: any, protocolId: number | null): Prom
       const pl = planLineFromProtocol(line, String(l.code));
       return { deviceCode: String(l.code), centreUse: centreUseOf(line), evidence: String(l.evidence), minutes: l.minutes ?? null,
         everyDays: l.every_days ?? null, times: l.times ?? null, params: (l.params ?? {}) as Record<string, string>,
-        parameters: pl.parameters, parametersEn: pl.parametersEn, note: l.note ?? null, noteEn: l.note_en ?? null };
+        parameters: pl.parameters, parametersEn: pl.parametersEn, note: l.note ?? null, noteEn: l.note_en ?? null,
+        //  §4.is — استعمالُ الجهاز (سطرٌ لكلّ استعمال).
+        ...(l.variant_key ? { variantKey: String(l.variant_key), variantAr: l.variant_ar ?? null, variantEn: l.variant_en ?? null } : {}) };
     }),
     phases: phases.map((ph) => ({
       position: Number(ph.position), nameAr: ph.name_ar, nameEn: ph.name_en, sessionFrom: ph.session_from ?? null, sessionTo: ph.session_to ?? null,
@@ -248,6 +251,8 @@ function datesOf(a: PhysioExamV2 | null, today: string) {
     today, weeksSinceOnset: core.onsetKind === "date" ? weeks(core.onsetDate) : null, weeksSinceSurgery: core.surgery === "yes" ? weeks(core.surgeryDate) : null,
     correctedAgeMonths: typeof core.correctedAgeMonths === "number" ? core.correctedAgeMonths : null,
     acuity: a ? examV2Acuity(core, today)?.en ?? null : null,
+    //  §4.iq (سليم Q4) — مرحلةُ الالتهاب بتقدير المعالج: هي التي تحكم الموجاتِ الصادمة لا الأسابيع.
+    inflammationStage: core.inflammationStage ?? null,
   };
 }
 
@@ -388,8 +393,9 @@ export async function buildAgentContext(job: SubjectJob & { qa: QaRound[]; quest
         reasonAr: f.reasonAr, source: f.source })),
       approverConstraints: constraints,
       //  واقعةُ ٣٢٩٠ — **قيودُ الحركة والتحميل الصريحة**: بندٌ يخالفها (نصُّ البطاقة أو جرعتُها أو البرنامجُ المنزليّ) لا يُعتمد — بوّابةٌ حتمية لا يرفعها إقرار.
-      explicitMovementRestrictions: examConstraintsOfRow(exam, job.qa).map((c) => ({ key: c.key, source: c.source,
-        rule: "Every exercise text (start position, steps, cues, easier/harder variants, equipment, dose note), the home program and phase education must NOT require this. Replace or remove any card that does (e.g. hand assisting / reaching the foot under a no-bending restriction)." })),
+      //  §4.iq (سليم Q8) — بالزاوية ونصّ القاعدة، وسطرُ الصلاة على الأرض لمن اعتادها.
+      explicitMovementRestrictions: agentConstraintRuleLines(examConstraintsOfRow(exam, job.qa),
+        { floorPrayerHabit: (readStoredAssessment(exam?.assessment) as any)?.module?.floorPrayer === "yes" }),
     },
     history,
     //  الأجوبةُ نصٌّ كتبه موظّفٌ — تُنقّى كغيرها، **ولا اسمَ لمن أجاب**.

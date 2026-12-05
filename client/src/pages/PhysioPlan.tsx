@@ -47,6 +47,8 @@ import {
   PLAN_REVIEW_LABELS, PLAN_REVIEW_LABELS_EN, PLAN_STATUS_LABELS, PLAN_STATUS_LABELS_EN, UNAPPROVED_PROTOCOL_BADGE, canApproveFrom, canApprovePlans,
   canReturnFrom, canReviewFrom, canSelfActivate, canWritePlans, isPlanClosed, type PlanStatus,
 } from "@shared/physio_plans";
+import { lineKeyOf } from "@shared/physio_plans";
+import { deviceLineName } from "@shared/physio_device_variant";
 
 interface PlanDevice {
   deviceId: number; minutes: number | null; parameters: string | null; parametersEn: string | null; note: string | null; noteEn: string | null;
@@ -55,6 +57,8 @@ interface PlanDevice {
   centreUse?: "core" | "adjunct";
   //  §4.dn — الموعدُ الدوريّ (كلّ كم يوماً وكم مرّة): يُخرج البندَ من «كلّ جلسة» ومن التناوب.
   everyDays?: number | null; times?: number | null;
+  //  §4.is — استعمالُ الجهاز (ترحيل ٢٣٣): السطرُ يُعرف بـ`lineKeyOf` (الرقمُ للسطر الوحيد).
+  variantKey?: string; variantAr?: string | null; variantEn?: string | null;
 }
 interface Plan {
   id: number; patientId: number; branchId: number; branchName: string | null; status: PlanStatus;
@@ -74,7 +78,7 @@ interface Plan {
   protocol: { id: number; titleAr: string; titleEn: string; status: string; code: string } | null;
   devices: PlanDevice[]; assignees: { userId: number; name: string; role: string }[];
   /** دورُ المساعد في الجلسة القادمة (ترحيل ١٢٢). */
-  rotation?: { sessionsSoFar: number; turnDeviceId: number | null };
+  rotation?: { sessionsSoFar: number; turnDeviceId: number | null; turnKey?: string | null };
   canWrite: boolean; canApprove: boolean; canDelete: boolean; canExecute?: boolean; canCancelSessions?: boolean;
   aiSuggestion?: Suggestion | null;
   graduatedAt?: string | null; graduatedByName?: string | null;
@@ -497,20 +501,20 @@ export default function PhysioPlanPage() {
                   </tr></thead>
                   <tbody>
                     {plan.devices.map((d) => (
-                      <tr key={d.deviceId} className={`border-b last:border-0 align-top ${diffAt(diff, `device:${d.deviceId}`) ? "bg-amber-50/30" : ""}`} data-testid={`plan-device-${d.deviceId}`}>
-                        <td className="py-1.5">{lang === "en" ? d.nameEn : d.nameAr}{" "}
-                          <DiffBadge item={diffAt(diff, `device:${d.deviceId}`)} lang={lang} testId={`plan-device-diff-${d.deviceId}`} />
-                          {diffAt(diff, `device:${d.deviceId}`)?.kind === "added" && (
-                            <div className="text-[11px] text-emerald-800 print:hidden">{lang === "en" ? diffAt(diff, `device:${d.deviceId}`)?.noteEn : diffAt(diff, `device:${d.deviceId}`)?.noteAr}</div>
+                      <tr key={lineKeyOf(d)} className={`border-b last:border-0 align-top ${diffAt(diff, `device:${lineKeyOf(d)}`) ? "bg-amber-50/30" : ""}`} data-testid={`plan-device-${lineKeyOf(d)}`}>
+                        <td className="py-1.5">{lang === "en" ? deviceLineName(d.nameEn ?? "", d.variantEn ?? d.variantAr) : deviceLineName(d.nameAr ?? "", d.variantAr)}{" "}
+                          <DiffBadge item={diffAt(diff, `device:${lineKeyOf(d)}`)} lang={lang} testId={`plan-device-diff-${lineKeyOf(d)}`} />
+                          {diffAt(diff, `device:${lineKeyOf(d)}`)?.kind === "added" && (
+                            <div className="text-[11px] text-emerald-800 print:hidden">{lang === "en" ? diffAt(diff, `device:${lineKeyOf(d)}`)?.noteEn : diffAt(diff, `device:${lineKeyOf(d)}`)?.noteAr}</div>
                           )}
-                          <DiffFields item={diffAt(diff, `device:${d.deviceId}`)} lang={lang} testId={`plan-device-diff-fields-${d.deviceId}`} />
+                          <DiffFields item={diffAt(diff, `device:${lineKeyOf(d)}`)} lang={lang} testId={`plan-device-diff-fields-${lineKeyOf(d)}`} />
                           {/*  ترحيل ١٢٢ — أساسيٌّ في كلّ جلسة، أو مساعدٌ بالتناوب ومعه «دوره في الجلسة القادمة». */}
-                          <div className="text-[11px] mt-0.5" data-testid={`plan-device-use-${d.deviceId}`}>
+                          <div className="text-[11px] mt-0.5" data-testid={`plan-device-use-${lineKeyOf(d)}`}>
                             {isScheduled(d)
                               ? <span className="text-sky-800">{lang === "en" ? "Scheduled — " : "موعدٌ دوريّ — "}{scheduleLabel(d, lang)}</span>
                               : d.centreUse === "adjunct"
                               ? <span className="text-violet-800">{lang === "en" ? "Adjunct — rotates" : "مساعد — بالتناوب"}
-                                  {plan.rotation?.turnDeviceId === d.deviceId && <b> · {lang === "en" ? "next session" : "دورُه الجلسة القادمة"}</b>}</span>
+                                  {(plan.rotation?.turnKey ?? String(plan.rotation?.turnDeviceId)) === lineKeyOf(d) && <b> · {lang === "en" ? "next session" : "دورُه الجلسة القادمة"}</b>}</span>
                               : <span className="text-sky-800">{lang === "en" ? "Core — every session" : "أساسيّ — كلَّ جلسة"}</span>}
                           </div>
                           {d.availableInBranch === false && <div className="text-[11px] text-red-700">{t.notAvail}</div>}</td>
@@ -707,7 +711,7 @@ function PlanEditor({ plan, lang, onDone, onCancel }: { plan: Plan; lang: Protoc
       titleAr: f.titleAr, titleEn: f.titleEn, goals: f.goals, goalsEn: f.goalsEn, exercises: f.exercises, exercisesEn: f.exercisesEn,
       precautions: f.precautions, precautionsEn: f.precautionsEn, notes: f.notes, notesEn: f.notesEn,
       sessionsPerWeek: f.sessionsPerWeek, durationWeeks: f.durationWeeks, sessionMinutes: f.sessionMinutes, totalSessions: f.totalSessions ?? null,
-      devices: lines.map((l) => ({ deviceId: l.deviceId, minutes: l.minutes, parameters: l.parameters, parametersEn: l.parametersEn, note: l.note, noteEn: l.noteEn,
+      devices: lines.map((l) => ({ deviceId: l.deviceId, ...(l.variantKey ? { variantKey: l.variantKey, variantAr: l.variantAr ?? null, variantEn: l.variantEn ?? null } : {}), minutes: l.minutes, parameters: l.parameters, parametersEn: l.parametersEn, note: l.note, noteEn: l.noteEn,
         centreUse: l.centreUse ?? "core", everyDays: l.everyDays ?? null, times: l.times ?? null })),
     })).json(),
     onSuccess: () => {
@@ -753,17 +757,17 @@ function PlanEditor({ plan, lang, onDone, onCancel }: { plan: Plan; lang: Protoc
         </div>
         <div className="space-y-2 mt-1">
           {lines.map((l, i) => (
-            <div key={l.deviceId} className="rounded-md border p-2 space-y-2 bg-white" data-testid={`plan-line-${l.deviceId}`}>
+            <div key={lineKeyOf(l)} className="rounded-md border p-2 space-y-2 bg-white" data-testid={`plan-line-${lineKeyOf(l)}`}>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium">{en ? l.nameEn : l.nameAr}</span>
+                <span className="text-sm font-medium">{en ? deviceLineName(l.nameEn ?? "", l.variantEn ?? l.variantAr) : deviceLineName(l.nameAr ?? "", l.variantAr)}</span>
                 <div className="flex items-center gap-1">
                   {/*  §4.do — الترتيبُ لهذا المريض: يُحفظ بترتيب القائمة. */}
-                  <Button variant="ghost" size="icon" className="h-8 w-8" disabled={i === 0} aria-label="أعلى" data-testid={`plan-line-up-${l.deviceId}`}
+                  <Button variant="ghost" size="icon" className="h-8 w-8" disabled={i === 0} aria-label="أعلى" data-testid={`plan-line-up-${lineKeyOf(l)}`}
                     onClick={() => setLines((p) => moveItem(p, i, -1))}><ArrowUp className="w-4 h-4" /></Button>
-                  <Button variant="ghost" size="icon" className="h-8 w-8" disabled={i === lines.length - 1} aria-label="أسفل" data-testid={`plan-line-down-${l.deviceId}`}
+                  <Button variant="ghost" size="icon" className="h-8 w-8" disabled={i === lines.length - 1} aria-label="أسفل" data-testid={`plan-line-down-${lineKeyOf(l)}`}
                     onClick={() => setLines((p) => moveItem(p, i, 1))}><ArrowDown className="w-4 h-4" /></Button>
                   {/*  ترحيل ١٢٢ — الأساسيُّ في كلّ جلسة، والمساعدُ يتناوب: جهازٌ مساعدٌ واحد في كلّ جلسة. */}
-                  <select className="rounded-md border px-2 py-1 text-xs bg-white" value={l.centreUse ?? "core"} data-testid={`select-plan-use-${l.deviceId}`}
+                  <select className="rounded-md border px-2 py-1 text-xs bg-white" value={l.centreUse ?? "core"} data-testid={`select-plan-use-${lineKeyOf(l)}`}
                     onChange={(e) => setLines((p) => p.map((x, j) => (j === i ? { ...x, centreUse: e.target.value as "core" | "adjunct" } : x)))}>
                     <option value="core">أساسيّ — كلَّ جلسة</option>
                     <option value="adjunct">مساعد — بالتناوب</option>
@@ -772,12 +776,12 @@ function PlanEditor({ plan, lang, onDone, onCancel }: { plan: Plan; lang: Protoc
                 </div>
               </div>
               {/*  §4.dn — الموعدُ الدوريّ لهذا المريض: كلّ كم يوماً وكم مرّة (الموجاتُ الصادمة أسبوعياً). */}
-              <div className="flex flex-wrap items-center gap-1 text-xs" data-testid={`plan-line-schedule-${l.deviceId}`}>
+              <div className="flex flex-wrap items-center gap-1 text-xs" data-testid={`plan-line-schedule-${lineKeyOf(l)}`}>
                 <span className="text-muted-foreground">{en ? "Scheduled (optional): every" : "موعدٌ دوريّ (اختياري): كلّ"}</span>
-                <Input inputMode="numeric" className="w-14 h-8" value={l.everyDays ?? ""} data-testid={`plan-line-everyDays-${l.deviceId}`}
+                <Input inputMode="numeric" className="w-14 h-8" value={l.everyDays ?? ""} data-testid={`plan-line-everyDays-${lineKeyOf(l)}`}
                   onChange={(e) => setLines((p) => p.map((x, j) => (j === i ? { ...x, everyDays: num(e.target.value) } : x)))} />
                 <span className="text-muted-foreground">{en ? "days, times" : "يوماً، عددُ المرّات"}</span>
-                <Input inputMode="numeric" className="w-14 h-8" value={l.times ?? ""} data-testid={`plan-line-times-${l.deviceId}`}
+                <Input inputMode="numeric" className="w-14 h-8" value={l.times ?? ""} data-testid={`plan-line-times-${lineKeyOf(l)}`}
                   onChange={(e) => setLines((p) => p.map((x, j) => (j === i ? { ...x, times: num(e.target.value) } : x)))} />
               </div>
               <div className="grid sm:grid-cols-3 gap-2">
@@ -889,7 +893,7 @@ function AdjunctChecklist({ options, lines, setLines, lang }: {
 }) {
   if (!options.length) return null;
   const en = lang === "en";
-  const picked = options.filter((o) => lines.some((l) => l.deviceId === o.deviceId));
+  const picked = options.filter((o) => lines.some((l) => lineKeyOf(l) === lineKeyOf(o)));
   return (
     <div className="rounded-md border border-violet-200 bg-violet-50/50 p-3 space-y-2" data-testid="plan-adjunct-checklist">
       <div className="text-sm font-medium">{en ? "Adjunct devices for this patient" : "الأجهزةُ المساعدة لهذا المريض"}</div>
@@ -899,14 +903,14 @@ function AdjunctChecklist({ options, lines, setLines, lang }: {
       </p>
       <div className="grid gap-1.5 sm:grid-cols-2">
         {options.map((o) => {
-          const on = lines.some((l) => l.deviceId === o.deviceId);
+          const on = lines.some((l) => lineKeyOf(l) === lineKeyOf(o));
           return (
-            <label key={o.deviceId} className={`flex items-start gap-2 rounded border bg-white p-2 cursor-pointer ${on ? "border-violet-400" : ""}`}
-              data-testid={`plan-adjunct-${o.deviceId}`}>
+            <label key={lineKeyOf(o)} className={`flex items-start gap-2 rounded border bg-white p-2 cursor-pointer ${on ? "border-violet-400" : ""}`}
+              data-testid={`plan-adjunct-${lineKeyOf(o)}`}>
               <Checkbox checked={on} className="mt-0.5"
-                onCheckedChange={(v) => setLines((p) => (v ? [...p, { ...o, centreUse: "adjunct" }] : p.filter((l) => l.deviceId !== o.deviceId)))} />
+                onCheckedChange={(v) => setLines((p) => (v ? [...p, { ...o, centreUse: "adjunct" }] : p.filter((l) => lineKeyOf(l) !== lineKeyOf(o))))} />
               <span className="min-w-0">
-                <span className="text-sm font-medium">{en ? o.nameEn : o.nameAr}</span>
+                <span className="text-sm font-medium">{en ? deviceLineName(o.nameEn ?? "", o.variantEn ?? o.variantAr) : deviceLineName(o.nameAr ?? "", o.variantAr)}</span>
                 {o.minutes ? <span className="text-xs text-muted-foreground"> · {o.minutes} {en ? "min" : "د"}</span> : null}
                 {isScheduled(o) ? <span className="text-xs text-sky-800"> · {scheduleLabel(o, lang)}</span> : null}
                 {localizedText(o, "parameters", lang).text && (

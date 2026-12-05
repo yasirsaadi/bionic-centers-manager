@@ -256,6 +256,16 @@ async function main() {
         de.blocking.some((x) => x.code.startsWith("against_")), de.warnings.some((w) => w.code === "against_device_preferred_exists"),
         [...forb.blocking, ...forb.warnings].filter((x) => x.code.startsWith("against_")).map((x) => x.code)]; })(),
       [["electro", "tecar"], true, false, true, []]);
+    //  §4.ir × §4.is (الدمج): EG14c **بالسطر** — استعمالُ التحفيز الذي ضدّه الدليلُ يُحذف وحده، ويبقى استعمالُه الذي يسنده الدليل.
+    same("P.7irVK **EG14c بالسطر**: electro#tens «غيرُ موصى به» بجانب electro#fes الموصى به ⟵ يُحذف tens وحده", (() => {
+      const el = proto().devices.find((d) => d.deviceCode === "electro")!;
+      const prV = proto({ devices: [...proto().devices.filter((d) => d.deviceCode !== "electro"),
+        { ...el, variantKey: "fes", variantAr: "fes", variantEn: "fes", evidence: "recommended" }, { ...el, variantKey: "tens", variantAr: "tens", variantEn: "tens", evidence: "not_recommended" }] });
+      const e0 = baseSnap().devices[0];
+      const cand: PlanSnapshot = { ...baseSnap(), devices: [{ ...e0, variantKey: "fes" }, { ...e0, variantKey: "tens" }] };
+      const o = applyEditGates(cand, ectx({ protocol: prV }), "opus_amend", baseSnap());
+      return [o.snapshot.devices.map((x) => `${x.deviceCode}#${x.variantKey ?? ""}`), o.snapshot.removed.filter((x) => x.code === "against_evidence_device").map((x) => x.deviceCode)]; })(),
+      [["electro#fes"], ["electro"]]);
   }
   same("P.7e **EG9b**: قيمةٌ موروثة بمصدرها تبقى، والمعدَّلةُ برابطٍ موروث تُمنع، و«approver» تُقبل", (() => {
     const kept = dgate(edited((e) => { e.texts.precautionsAr = "x"; }));

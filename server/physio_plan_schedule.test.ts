@@ -164,7 +164,8 @@ same("ن.٩ **عند الإنهاء: خارجَ النطاق «ليس دورَه
     fin({ afterBlock: true, scheduled: true, due: true }), fin({ adjunct: true }), fin({ adjunct: true, isTurn: true }), fin({}), fin({ outOfRange: true })],
   [true, false, true, true, true, true, false, false, true]);
 same("ن.١٠ **وشاشةُ التنفيذ تتحقّق بالقاعدة نفسِها** (`offTurnAtFinish` بنطاق الجهاز) — لا نسخةَ محلّية تُغفل النطاق",
-  [/offTurnAtFinish\(\{ heatOff: heatOff\.has\(deviceId\), outOfRange: outOfRange\.has\(deviceId\)/.test(execSrc), /if \(isScheduled\(d\)\) return !stateOf\(d\)\.due;/.test(execSrc)], [true, false]);
+  //  §4.is — النطاقُ بمفتاح السطر (`key` — استعمالُ الجهاز)، والحجبُ يومَ الموجات بالجهاز.
+  [/offTurnAtFinish\(\{ heatOff: heatOff\.has\(d\.deviceId\), outOfRange: outOfRange\.has\(key\)/.test(execSrc), /if \(isScheduled\(d\)\) return !stateOf\(d\)\.due;/.test(execSrc)], [true, false]);
 
 //  تقريرُ وكيل المتصفّح (الحالة ٥، الكتفُ المتجمّد): القائمةُ المختصرة تقول الحراريَّ «كلّ جلسة» والقالبُ يحجبه يومَ الموجات — **ما طُبِّق فعلاً
 //  مصدرُ القوائم والأعداد**، والزياراتُ المحجوبة تُقال.

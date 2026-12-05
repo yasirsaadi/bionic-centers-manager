@@ -144,7 +144,7 @@ INSERT INTO physio_protocol_devices (protocol_id, device_id, evidence, parameter
 SELECT t.id, d.id, ${lit(l.evidence)}, ${lit(l.parameters?.[0])}, ${lit(l.parameters?.[1])}, ${num(l.minutes)}, ${lit(l.note[0])}, ${lit(l.note[1])},
        '{}'::jsonb, ${lit(l.use)}, 7, ${num(l.times)}, t.k + 1
   FROM target t CROSS JOIN devices d WHERE d.code = 'shockwaves'
-ON CONFLICT (protocol_id, device_id) DO NOTHING;`;
+ON CONFLICT DO NOTHING;`;
   if (!l.rewrite) return insert;
   //  السطرُ القائم (الجلطة والكتف): نصُّه الجديد وإعداداتٌ فارغة لجهاز المركز — في بروتوكولٍ لم يعدّله أحد.
   const rewrite = `UPDATE physio_protocol_devices pd SET

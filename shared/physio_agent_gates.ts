@@ -5,6 +5,7 @@
 // (العددُ حتى سقفه بالتمديد المكتوب، والدقائقُ والتواترُ لا فوقه، وأجهزتُه وحدها، والتمارينُ بطاقاتٌ معتمَدة بأرقامها). والبرنامجُ ليس في
 // الكتالوج ⟵ يُحذف، والقيمةُ الاحتياطية خارجَ نطاق الشركة أو بلا مصدرٍ فُتح ⟵ **تُحذف ولا تُقصّ**. وكلُّ حذفٍ أو قصٍّ سطرٌ في السجلّ يراه المعتمِد.
 import { applyExerciseDose, type StructuredDoseFields } from "./physio_exercise_dose";
+import { snapLineKey, variantOf } from "./physio_device_variant"; // §4.is
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr, type BtlModel } from "./btl_devices";
 import { AGE_GROUPS, PROTOCOL_CATEGORIES, TOTAL_SESSIONS_MAX, doseError, normalizeDose, type CentreUse } from "./physio_protocols";
@@ -24,6 +25,8 @@ export interface GateProtocolDevice {
   params: Record<string, string>;
   /** نصُّ المعاملات كما تنسخه الخطّةُ من البروتوكول (`planLineFromProtocol`) — سطرُ الإعدادات ثمّ الوصف. */
   parameters: string | null; parametersEn: string | null; note: string | null; noteEn: string | null;
+  /** §4.is — استعمالُ الجهاز (ترحيل ٢٣٣): سطرٌ لكلّ استعمال؛ غائبٌ = السطرُ الوحيد. */
+  variantKey?: string; variantAr?: string | null; variantEn?: string | null;
 }
 export interface GatePhaseExercise {
   exerciseId: number; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
@@ -158,8 +161,11 @@ export function allowedPlanDeviceTiers(ctx: AllowedDeviceContext, library: boole
     && !(noLoad && WEIGHT_BEARING_DEVICES.has(code));
   if (!library) return { preferred: Array.from(ctx.branchAvailable).filter(ok).sort(), against: [] };
   const lines = ctx.protocol ? ctx.protocol.devices.filter((l) => l.centreUse !== "not_used" && ok(l.deviceCode)) : [];
-  return { preferred: lines.filter((l) => !isAgainstEvidence(l.evidence)).map((l) => l.deviceCode),
-    against: lines.filter((l) => isAgainstEvidence(l.evidence)).map((l) => l.deviceCode) };
+  //  §4.is × §4.ir — الدليلُ على **السطر** (استعمالُ الجهاز)، والطبقتان برمز الجهاز: جهازٌ له استعمالٌ يسنده الدليل مفضَّل ولو كان له
+  //  استعمالٌ آخر ضدّه، ولا يتكرّر الرمزُ لاستعمالين.
+  const preferred = Array.from(new Set(lines.filter((l) => !isAgainstEvidence(l.evidence)).map((l) => l.deviceCode)));
+  const pref = new Set(preferred);
+  return { preferred, against: Array.from(new Set(lines.filter((l) => isAgainstEvidence(l.evidence) && !pref.has(l.deviceCode)).map((l) => l.deviceCode))) };
 }
 /** **الأجهزةُ إلزامية** — المسموحُ الذي يُطلب: ما يسنده الدليل، فإن لم يبقَ منه شيءٌ فما الإرشاداتُ ضدّه (الجهازُ يبقى إلزامياً — §4.ir). */
 export function allowedPlanDevices(ctx: AllowedDeviceContext, library: boolean): string[] {
@@ -266,6 +272,8 @@ export interface BuiltDevice {
   afterBlock?: boolean | null; reassessAr?: string | null;
   /** نطاقُ الاستعمال بالزيارات (التجربة ٣١) — كما كتبه الكاتب، والجدولُ يفحصه ولا يصحّحه. */
   visitsFrom?: number | null; visitsTo?: number | null;
+  /** §4.is — استعمالُ الجهاز من سطر البروتوكول. */
+  variantKey?: string; variantAr?: string | null; variantEn?: string | null;
 }
 export interface BuiltPhaseExercise extends StructuredDoseFields {
   exerciseId: number | null; proposedKey: string | null; sets: number | null; reps: number | null; holdSeconds: number | null; restSeconds: number | null;
@@ -778,9 +786,11 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
     plan.removed.push({ deviceCode, reasonAr, by: "gate", code });
   };
   for (const d of s.devices) {
+    //  §4.is — المكرّرُ **السطرُ** نفسُه (الجهازُ باستعماله): استعمالان للتحفيز ليسا تكراراً.
+    const lk = snapLineKey(d);
     if (!ctx.knownDeviceCodes.has(d.deviceCode)) { drop("unknown_device", d.deviceCode, GATE_REASONS.unknown_device); continue; }
-    if (seen.has(d.deviceCode)) { drop("duplicate_device", d.deviceCode, GATE_REASONS.duplicate_device); continue; }
-    seen.add(d.deviceCode);
+    if (seen.has(lk)) { drop("duplicate_device", d.deviceCode, GATE_REASONS.duplicate_device); continue; }
+    seen.add(lk);
     const fb = forbidden.get(d.deviceCode);
     if (fb) {
       const byApprover = fb.some((f) => f.source === "approver");
@@ -791,7 +801,11 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
     let line: GateProtocolDevice | null = null;
     let use = d.use;
     if (library && pr) {
-      line = pr.devices.find((l) => l.deviceCode === d.deviceCode) ?? null;
+      line = pr.devices.find((l) => snapLineKey(l) === lk) ?? null;
+      //  §4.is — جهازٌ فُصل في البروتوكول إلى استعمالات ولم يُسمَّ استعمالُه.
+      if (!line && !variantOf(d.variantKey) && pr.devices.some((l) => l.deviceCode === d.deviceCode)) {
+        drop("not_in_protocol", d.deviceCode, `${GATE_REASONS.not_in_protocol} — للجهاز في البروتوكول أكثرُ من استعمال، فيُسمّى استعمالُه (variant_key)`); continue;
+      }
       if (!line) { drop("not_in_protocol", d.deviceCode, GATE_REASONS.not_in_protocol); continue; }
       if (line.centreUse === "not_used") { drop("not_used", d.deviceCode, GATE_REASONS.not_used); continue; }
       if (line.centreUse === "adjunct" && use === "core") {
@@ -838,6 +852,7 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
       evidence: line ? line.evidence : d.evidence, reasonAr: d.reasonAr, reasonEn: d.reasonEn, btl: b.btl, protocolParams: pm.params,
       protocolEveryDays: line?.everyDays ?? null, protocolTimes: line?.times ?? null, afterBlock: d.afterBlock ?? null, reassessAr: d.reassessAr ?? null,
       visitsFrom: d.visitsFrom ?? null, visitsTo: d.visitsTo ?? null,
+      ...(variantOf(d.variantKey) ? { variantKey: variantOf(d.variantKey), variantAr: line?.variantAr ?? null, variantEn: line?.variantEn ?? null } : {}),
     });
     //  G9c — §4.ir (قرارُ سليم ٢): **جهازٌ بلا إعداداتٍ مكتوبة يعمل ببرنامجه الداخليّ** — سطرُ علمٍ للمعتمِد، لا تنبيهٌ ولا منعٌ ولا حذف
     //  (كان «لا يجد المعالجُ ما يضبط» تنبيهاً). ولا قيمةَ تُخترع.
@@ -849,8 +864,8 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
   }
   if (library && pr) {
     for (const l of pr.devices) {
-      if (l.centreUse !== "not_used" && !seen.has(l.deviceCode) && !s.removedDevices.some((r) => r.deviceCode === l.deviceCode)) {
-        add({ code: "protocol_device_omitted", kind: "info", target: `device:${l.deviceCode}`, reasonAr: GATE_REASONS.protocol_device_omitted });
+      if (l.centreUse !== "not_used" && !seen.has(snapLineKey(l)) && !s.removedDevices.some((r) => r.deviceCode === l.deviceCode)) {
+        add({ code: "protocol_device_omitted", kind: "info", target: `device:${snapLineKey(l)}`, reasonAr: GATE_REASONS.protocol_device_omitted });
       }
     }
     //  G14c — §4.ir (قرارُ سليم ١): **الأجهزةُ بترتيب الدليل** — ما الإرشاداتُ ضدّه لا يُستعمل بجانب جهازٍ يسنده الدليل (يُحذف)، ووحده مانعٌ ما دام
@@ -858,8 +873,9 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
     const againstIn = plan.devices.filter((d) => d.deviceCode !== EXERCISE_DEVICE_CODE && isAgainstEvidence(d.evidence));
     if (againstIn.length) {
       if (plan.devices.some((d) => d.deviceCode !== EXERCISE_DEVICE_CODE && !isAgainstEvidence(d.evidence))) {
-        const gone = new Set(againstIn.map((d) => d.deviceCode));
-        plan.devices = plan.devices.filter((d) => !gone.has(d.deviceCode));
+        //  §4.is — بالسطر: استعمالٌ ضدّه الدليلُ يُحذف ولا يأخذ معه استعمالاً آخر للجهاز نفسِه يسنده الدليل.
+        const gone = new Set(againstIn.map(snapLineKey));
+        plan.devices = plan.devices.filter((d) => !gone.has(snapLineKey(d)));
         for (const d of againstIn) drop("against_evidence_device", d.deviceCode, GATE_REASONS.against_evidence_device);
       } else {
         const tiers = allowedPlanDeviceTiers(ctx, true);
