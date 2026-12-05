@@ -101,6 +101,7 @@ interface Plan {
   newerExamSinceVersion?: boolean;
   /** §4.hc — خطّةُ Bionic AI المعتمَدة: إسنادُ كلّ جزء والبدلاءُ ومَن يسجّل الآن؛ ومَن يوقفها أو يخرّجها (قرارُ المالك D). */
   assignment?: AssignmentView | null; canClose?: boolean;
+  /** §4.hj التكملة ٢ — الاستقبالُ: يعرض الخطّةَ ويطبعها وحدهما (الخادمُ يردّ غيرَ ذلك ٤٠٣). */ printOnly?: boolean;
 }
 
 export interface ParallelOpusView {
@@ -176,7 +177,9 @@ export default function PhysioPlanPage() {
   const q = useQuery<Plan>({ queryKey: key, queryFn: async () => (await apiRequest("GET", `/api/physio/plans/${id}`)).json(), retry: false });
   //  تقييماتُ الخطّة بمفتاح «التقدّم» نفسِه (`PlanProgress`) — طلبٌ واحد يُشارك؛ ليظهر «تقرير التقدّم» حين يوجد ما يُطبع.
   const progressQ = useQuery<{ assessments?: unknown[] }>({ queryKey: [`/api/physio/plans/${id}/assessments`],
-    queryFn: async () => (await apiRequest("GET", `/api/physio/plans/${id}/assessments`)).json(), enabled: Number.isFinite(id) && id > 0, retry: false });
+    queryFn: async () => (await apiRequest("GET", `/api/physio/plans/${id}/assessments`)).json(),
+    //  §4.hj التكملة ٢ — الاستقبالُ لا يفتح التقييمات (٤٠٣) — فلا طلبَ يفشل.
+    enabled: Number.isFinite(id) && id > 0 && q.isSuccess && !q.data?.printOnly, retry: false });
   const [editing, setEditing] = useState(false);
   useEffect(() => {
     if (q.data && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("edit") === "1"
@@ -315,9 +318,11 @@ export default function PhysioPlanPage() {
           <div><span className="text-muted-foreground">{t.branch}: </span>{plan.branchName ?? "—"}</div>
           {plan.protocol && (
             <div className="sm:col-span-2"><span className="text-muted-foreground">{t.protocol}: </span>
+              {/*  §4.hj التكملة ٢ — الاستقبالُ لا يفتح المكتبة (٤٠٣) — فالاسمُ نصٌّ لا رابط. */}
+              {plan.printOnly ? <span>{lang === "en" ? plan.protocol.titleEn : protocolTitleBoth(plan.protocol.titleAr, plan.protocol.titleEn)}</span> : (
               <Link href={`/physio/protocols/${plan.protocol.id}`} className="text-primary underline print:no-underline print:text-inherit">
                 {lang === "en" ? plan.protocol.titleEn : protocolTitleBoth(plan.protocol.titleAr, plan.protocol.titleEn)}
-              </Link>
+              </Link>)}
             </div>
           )}
           <div className="text-xs text-muted-foreground sm:col-span-2">
@@ -437,7 +442,12 @@ export default function PhysioPlanPage() {
         <OpusRevisionStrip planId={plan.id} patientId={plan.patientId} approver={Boolean(plan.canApprove)} revising={Boolean(plan.opusRevision)}
           onEdit={opusCanEdit ? () => setOpusEditing(true) : undefined} />
       )}
-      {!editing && !opusEditing && isOpus && opusLocked && !plan.canApprove && (
+      {plan.printOnly && (
+        <p className="text-[11px] text-muted-foreground print:hidden" dir="rtl" data-testid="plan-print-only">
+          للعرض والطباعة — اطبع الخطّةَ وورقتَي الأجهزة والتمارين للكادر، وورقةَ تمارين البيت للمريض. لا يُعدَّل منها شيءٌ من هنا.
+        </p>
+      )}
+      {!editing && !opusEditing && isOpus && opusLocked && !plan.canApprove && !plan.printOnly && (
         <p className="text-[11px] text-muted-foreground print:hidden" data-testid="plan-opus-readonly">
           خطّةٌ كتبها {AI_BRAND} — يعدّلها ويُسندها المسؤولُ أو المشرفُ العام، ويوقفها أو يخرّجها الأخصائيُّ أو أحدُهما. تنفّذ ما أُسند إليك منها كما هو.
         </p>
@@ -473,12 +483,12 @@ export default function PhysioPlanPage() {
               onAssign={() => setPartsOpen(true)} onSubstitute={() => setSubOpen(true)} />
           )}
           {/*  **ما بُنيت عليه الخطّة** (§4.da المرحلة ٤): التقييمُ الأوّليّ في آخر معاينة — سطرُه وبنودُ «خطة العلاج» التي أشّرها الفاحص. */}
-          <div className="print:hidden"><LatestAssessmentBox patientId={plan.patientId} lang={lang} /></div>
-          <div className={printMode === "progress" ? "" : "print:hidden"}>
+          {!plan.printOnly && <div className="print:hidden"><LatestAssessmentBox patientId={plan.patientId} lang={lang} /></div>}
+          {!plan.printOnly && <div className={printMode === "progress" ? "" : "print:hidden"}>
             <PlanProgress planId={plan.id} planStatus={plan.status} lang={lang} patientId={plan.patientId}
               modifyByApprover={opusLocked ? (opusCanEdit ? "me" : "other") : null}
               onModify={() => (opusLocked ? (opusCanEdit ? setOpusEditing(true) : undefined) : setEditing(true))} />
-          </div>
+          </div>}
           <div className={`space-y-3 ${printMode === "progress" ? "print:hidden" : ""}`}>
           <Section title={t.dose}>
             <div className="text-sm flex flex-wrap gap-4 items-center" data-testid="plan-dose">
@@ -554,10 +564,10 @@ export default function PhysioPlanPage() {
                 : <p className="text-sm">{plan.assignees.map((a) => a.name).join("، ")}</p>}
             </Section>
           )}
-          {isOpus && opusLocked && (
+          {isOpus && opusLocked && !plan.printOnly && (
             <div className="print:hidden"><Section title={lang === "en" ? "Version history" : "سجلّ النسخ"}><OpusVersionHistory planId={plan.id} /></Section></div>
           )}
-          <div className="print:hidden"><Section title={t.sessions}><PlanSessionsHistory planId={plan.id} /></Section></div>
+          {!plan.printOnly && <div className="print:hidden"><Section title={t.sessions}><PlanSessionsHistory planId={plan.id} /></Section></div>}
           <div className="hidden print:flex justify-between pt-8 text-sm">
             <div>{t.signature}: ____________</div>
             <div>{t.approval}: {plan.status === "approved" ? plan.decidedByName : "____________"}</div>

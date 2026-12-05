@@ -15,7 +15,7 @@
 //   POST /api/physio/plans/:id/sheets/:sheet/printed — سجلُّ الطباعة: { version } (وطباعةُ حامل الجزء ورقتَه إقرار)
 import type { Express } from "express";
 import { canApproveProtocols } from "@shared/physio_protocols";
-import { canExecutePlans } from "@shared/physio_plans";
+import { canExecutePlans, canPrintPlanSheets } from "@shared/physio_plans";
 import { AI_BRAND } from "@shared/ai_brand";
 import { canAssignOpusPlans, isPlanPart, type PlanPart } from "@shared/physio_plan_assignment";
 import * as assignment from "./assignment";
@@ -31,7 +31,7 @@ import { baghdadTodayYmd } from "@shared/visit_date";
 import { planViewPayload } from "./plan_view";
 
 interface Deps {
-  loadPlan: (req: any, res: any, id: number | null) => Promise<{ s: any; row: any } | null>;
+  loadPlan: (req: any, res: any, id: number | null, opts?: { printRecord?: boolean }) => Promise<{ s: any; row: any } | null>;
   audit: (req: any, s: any, p: { entityId: number; action: string; branchId: number | null; oldValues?: any; newValues?: any; notes?: string }) => Promise<void>;
   actor: (s: any) => Actor;
   sess: (req: any) => any;
@@ -242,14 +242,14 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
     return snapshotWithoutStaleVisits(snap, Number.isFinite(total) ? total : null);
   }
 
-  async function sheetFor(req: any, res: any) {
-    const l = await d.loadPlan(req, res, d.idOf(req.params.id));
+  async function sheetFor(req: any, res: any, opts: { printRecord?: boolean } = {}) {
+    const l = await d.loadPlan(req, res, d.idOf(req.params.id), opts);
     if (!l || !opusLive(res, l.row)) return null;
     const sheet = req.params.sheet;
     if (!isPlanSheet(sheet)) { res.status(400).json({ error: "الورقة: نسخة الملف أو الأجهزة أو التمارين", code: "sheet_invalid" }); return null; }
     const approver = canApproveProtocols(l.s);
     const canClose = canClosePlan(l.s, l.row, d.scopeOf(req, l.s));
-    const acc = await sheets.sheetAccess(l.row.id, sheet, { userId: l.s.userId ?? null, approver, canClose });
+    const acc = await sheets.sheetAccess(l.row.id, sheet, { userId: l.s.userId ?? null, approver, canClose, printer: canPrintPlanSheets(l.s) });
     if (!acc.ok) {
       res.status(403).json({ error: sheet === "file" ? "نسخةُ الملفّ للمسؤول والمشرف العام والأخصائيّ" : "الورقةُ لحاملي جزئها اليوم والمعتمِد", code: "sheet_forbidden" });
       return null;
@@ -266,7 +266,8 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
       if (!v) return res.status(409).json({ error: "النسخةُ النافذة غير موجودة", code: "version_missing" });
       const pt = ((await db.execute(sql`SELECT p.name, p.patient_code, b.name AS branch FROM patients p LEFT JOIN branches b ON b.id = ${l.row.branchId}
           WHERE p.id = ${l.row.patientId}`)) as any).rows?.[0];
-      const view = await assignment.assignmentView(l.row as any, { userId: l.s.userId ?? null, approver: x.approver, session: l.s, scope: d.scopeOf(req, l.s) });
+      const view = await assignment.assignmentView(l.row as any, { userId: l.s.userId ?? null, approver: x.approver, session: l.s, scope: d.scopeOf(req, l.s),
+        printer: canPrintPlanSheets(l.s) });
       const part = sheetPart(sheet);
       //  (أ) نسخةُ الملفّ تبدأ بملخّص المعاينة التي بُنيت عليها النسخة (`basis.examId`).
       const examId = (v.snapshot as any)?.basis?.examId ?? null;
@@ -342,7 +343,8 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
       const canClose = canClosePlan(l.s, l.row, d.scopeOf(req, l.s));
       const holder = (await sheets.sheetAccess(l.row.id, "devices", { userId: l.s.userId ?? null, approver: false, canClose: false })).ok
         || (await sheets.sheetAccess(l.row.id, "exercises", { userId: l.s.userId ?? null, approver: false, canClose: false })).ok;
-      if (!approver && !canClose && !holder) return res.status(403).json({ error: "الخطّةُ للمعتمِد والأخصائيّ وحاملي أجزائها", code: "plan_view_forbidden" });
+      //  §4.hj التكملة ٢ — والاستقبالُ (قارئُ الطباعة) يطبعها للكادر — بلا خلاصة الطبيب (`forDoctor` للمعتمِد ومَن يوقفها وحدهما).
+      if (!approver && !canClose && !holder && !canPrintPlanSheets(l.s)) return res.status(403).json({ error: "الخطّةُ للمعتمِد والأخصائيّ وحاملي أجزائها والاستقبال", code: "plan_view_forbidden" });
       const v = await sheets.versionRowTx(db, l.row.id, Number(l.row.opusVersion));
       if (!v) return res.status(409).json({ error: "النسخةُ النافذة غير موجودة", code: "version_missing" });
       const snap = v.snapshot as any;
@@ -358,7 +360,8 @@ export function registerPhysioAssignmentRoutes(app: Express, isAuthenticated: an
 
   app.post("/api/physio/plans/:id/sheets/:sheet/printed", isAuthenticated, async (req: any, res) => {
     try {
-      const x = await sheetFor(req, res);
+      //  §4.hj التكملة ٢ — البابُ الوحيد الذي يكتب فيه الاستقبال: سجلُّ ما طُبع (فلا تُحذف خطّةٌ خرجت ورقتُها) — **بلا إقرار** (`holder: false`).
+      const x = await sheetFor(req, res, { printRecord: true });
       if (!x) return;
       const version = versionOf(req.body?.version);
       if (!version) return res.status(400).json({ error: "رقمُ النسخة غير صالح", code: "version_invalid" });

@@ -24,7 +24,8 @@ import { getSession, accessibleBranchesFor } from "../sessions_module/permission
 import { scopeReachesPatient } from "../patients/branch_access";
 import { storage } from "../storage";
 import {
-  canApprovePlans, canDeletePlans, canReadPlans, canWritePlans, isPlanClosed, planStatusAfterEdit, planVisibleTo, PLAN_NOT_FOUND,
+  canApprovePlans, canDeletePlans, canPrintPlanSheets, canPrintPlansOnly, canReadPlans, canViewPlans, canWritePlans, isPlanClosed, planStatusAfterEdit, planVisibleTo, PLAN_NOT_FOUND,
+  PRINT_ONLY_TEXT,
 } from "@shared/physio_plans";
 import * as store from "./store";
 import * as opusPlans from "../physio_agent/plans";
@@ -158,12 +159,15 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
   async function homeSheetAccessOf(row: any, s: any, scope: number[] | null): Promise<{ canPrint: boolean; canSend: boolean; reasonAr: string | null; code: string | null }> {
     const teamHere = canExecutePlans(s) && (scope === null || scope.includes(Number(row.branchId)));
     if (row.origin !== "opus") return { canPrint: true, canSend: teamHere, reasonAr: null, code: null };
+    //  §4.hj التكملة ٢ — الاستقبالُ يطبع ورقةَ البيت ليعطيها المريض، ولا يرسلها (الإرسالُ لفريق العلاج).
+    if (canPrintPlansOnly(s)) return { canPrint: true, canSend: false, reasonAr: null, code: null };
     const holders = (await assignment.partHoldersOf(db, Number(row.id))).exercises;
     const names = holders.length ? ((await db.execute(sql`SELECT display_name FROM system_users WHERE id IN (${sql.join(holders.map((i) => sql`${i}`), sql`, `)})
         ORDER BY display_name`)) as any).rows.map((r: any) => String(r.display_name ?? "")).filter(Boolean) : [];
     const exercisePart = (await assignment.partsOfPlanTx(db, row)).includes("exercises");
     const a = homeSheetOpusAccess({ approver: canApproveProtocols(s), userId: s.userId ?? null, exerciseHolderIds: holders, exerciseHolderNames: names, exercisePart });
-    return { canPrint: a.ok, canSend: a.ok, reasonAr: a.reasonAr, code: a.ok ? null : HOME_SHEET_OPUS_HOLDERS_CODE };
+    //  §4.hj التكملة ٢ — ومديرُ الفرع يطبعها كالاستقبال؛ والإرسالُ بقاعدته (حاملُ «التمارين» والمعتمِد).
+    return { canPrint: a.ok || canPrintPlanSheets(s), canSend: a.ok, reasonAr: a.reasonAr, code: a.ok ? null : HOME_SHEET_OPUS_HOLDERS_CODE };
   }
   async function homeSheetFor(row: any, s: any, scope: number[] | null) {
     const a = await homeSheetAccessOf(row, s, scope);
@@ -183,10 +187,24 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       canPermit: blocked && canApproveProtocols(s) };
   }
 
+  /** §4.hj التكملة ٢ — ما يفتحه قارئُ الطباعة: الخطّةُ نفسُها، و`plan-view`، و`sheets/:sheet` قراءةً، و`sheets/:sheet/printed` (سجلُّ الطباعة) وحده كتابةً. */
+  const printOnlyAllows = (req: any, opts: { printRecord?: boolean }): boolean => {
+    const segs = String(req.path ?? "").split("/").filter(Boolean);
+    const at = segs.indexOf("plans");
+    const rest = at >= 0 ? segs.slice(at + 2) : [];
+    if (req.method === "GET") return rest.length === 0 || (rest.length === 1 && rest[0] === "plan-view") || (rest.length === 2 && rest[0] === "sheets");
+    return req.method === "POST" && opts.printRecord === true && rest.length === 3 && rest[0] === "sheets" && rest[2] === "printed";
+  };
+
   /** الخطّةُ وحارساها: قراءةُ المريض بنطاق السائل، ورؤيةُ حالتها. */
-  async function loadPlan(req: any, res: any, id: number | null) {
+  async function loadPlan(req: any, res: any, id: number | null, opts: { printRecord?: boolean } = {}) {
     const s = sess(req);
-    if (!canReadPlans(s)) { res.status(403).json({ error: "خططُ العلاج الطبيعي لقسمه والمستشيرين" }); return null; }
+    if (!canViewPlans(s)) { res.status(403).json({ error: "خططُ العلاج الطبيعي لقسمه والمستشيرين" }); return null; }
+    //  §4.hj التكملة ٢ — **قارئُ الطباعة (الاستقبال)**: الخطّةُ وورقتُها الكاملة وأوراقُ الأجزاء قراءةً، وسجلُّ الطباعة وحده كتابةً (`printRecord`).
+    //  كلُّ بابٍ آخر — قراءةً أو كتابة — ٤٠٣ قبل أن يُقرأ شيء، فلا يتّسع له بابٌ يُضاف لاحقاً بصمت.
+    if (canPrintPlansOnly(s) && !printOnlyAllows(req, opts)) {
+      res.status(403).json({ error: PRINT_ONLY_TEXT, code: "plan_print_only" }); return null;
+    }
     if (!id) { res.status(400).json({ error: "رقمٌ غير صالح" }); return null; }
     const row = await store.getPlanRow(id);
     if (!row) { res.status(404).json({ error: PLAN_NOT_FOUND }); return null; }
@@ -216,7 +234,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
 
   app.get("/api/patients/:patientId/physio-plans", isAuthenticated, async (req: any, res) => {
     const s = sess(req);
-    if (!canReadPlans(s)) return res.status(403).json({ error: "خططُ العلاج الطبيعي لقسمه والمستشيرين" });
+    //  §4.hj التكملة ٢ — والاستقبالُ يرى خططَ مريضه المعتمَدة ليفتحها ويطبعها (`planAccessFor` يحجب عنه المسوّدات والمقترحة).
+    if (!canViewPlans(s)) return res.status(403).json({ error: "خططُ العلاج الطبيعي لقسمه والمستشيرين" });
     const patientId = idOf(req.params.patientId);
     if (!patientId) return res.status(400).json({ error: "رقمٌ غير صالح" });
     try {
@@ -350,7 +369,10 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
         canExecute, canCancelSessions: canCancelSessions(l.s),
         //  §4.hc — قرارُ المالك D: الإيقافُ والتخرّجُ لخطّة Bionic AI للأخصائيّ والمسؤول والمشرف العام وحدهم (وغيرُها بقاعدتها).
         canClose: canClosePlan(l.s, l.row, scope) && !isPlanClosed(l.row.status),
-        assignment: isOpusLive ? await assignment.assignmentView(l.row as any, { userId: l.s.userId ?? null, approver: canApproveProtocols(l.s), session: l.s, scope }) : null,
+        assignment: isOpusLive ? await assignment.assignmentView(l.row as any, { userId: l.s.userId ?? null, approver: canApproveProtocols(l.s), session: l.s, scope,
+          printer: canPrintPlanSheets(l.s) }) : null,
+        //  §4.hj التكملة ٢ — قارئُ الطباعة: الصفحةُ تُخفي ما لا يفتحه (سجلَّ الجلسات والنسخ والتقييمات) وكلَّ زرّ كتابة.
+        printOnly: canPrintPlansOnly(l.s),
         aiSuggestion: await suggest.suggestionOfPlan(l.row.id),
         //  §4.ds — ورقةُ تمارين البيت: تُطبع لكلّ قارئ، وتُرسَل عبر تلغرام بيد فريق العلاج في فرعها لمريضٍ مربوط.
         //  §4.hi (الثغرةُ ٣) — ولخطّة Bionic AI: لحامل جزء «التمارين» والمعتمِد وحدهم (`canPrint` · `blockedReason`).

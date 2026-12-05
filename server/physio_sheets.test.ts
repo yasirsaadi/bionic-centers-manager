@@ -38,9 +38,11 @@ const PORT = Number(process.env.PHYSIO_SHEETS_TEST_PORT) || 7063;
 const BASE = `http://127.0.0.1:${PORT}`;
 const MARK = "اختبار-الأوراق-والإقرار";
 const B1 = 9951;
-const SUP = 9961, SPEC = 9962, T1 = 9963, T3 = 9964, T4 = 9965, REC = 9966, APH = 9967;
-const IDS = [SUP, SPEC, T1, T3, T4, REC, APH];
-const NAMES: Record<number, string> = { [SUP]: "سليم", [SPEC]: "مصطفى", [T1]: "علي", [T3]: "زينب", [T4]: "مريم", [REC]: "الاستقبال", [APH]: "حسن المعتمِد" };
+const SUP = 9961, SPEC = 9962, T1 = 9963, T3 = 9964, T4 = 9965, REC = 9966, APH = 9967, MGR = 9968, REC2 = 9969;
+const B2 = 9952;
+const IDS = [SUP, SPEC, T1, T3, T4, REC, APH, MGR, REC2];
+const NAMES: Record<number, string> = { [SUP]: "سليم", [SPEC]: "مصطفى", [T1]: "علي", [T3]: "زينب", [T4]: "مريم", [REC]: "الاستقبال", [APH]: "حسن المعتمِد",
+  [MGR]: "مدير الفرع", [REC2]: "استقبال فرعٍ آخر" };
 
 async function main() {
   // ══ ق. القواعدُ الصرفة ══════════════════════════════════════════════════════════════════════════════════════
@@ -59,13 +61,17 @@ async function main() {
   const users: [number, string, Record<string, unknown>][] = [
     [SUP, "branch_manager", { can_supervise_physio: true }], [SPEC, "physio_specialist", {}], [T1, "therapist", {}], [T3, "physio_trainer", {}], [T4, "therapist", {}],
     [REC, "reception", {}], [APH, "therapist", { can_supervise_physio: true }],
+    //  §4.hj التكملة ٢ — مديرُ فرعٍ بلا إشراف، واستقبالُ فرعٍ آخر.
+    [MGR, "branch_manager", {}], [REC2, "reception", { branch: B2 }],
   ];
+  await q(`INSERT INTO branches (id, name) VALUES ($1, 'فرع أوراق ٢') ON CONFLICT DO NOTHING`, [B2]);
   for (const [id, role, extra] of users) {
     await q(`INSERT INTO system_users (id, username, password_hash, display_name, role, branch_id, branch_ids, is_active, can_supervise_physio)
-             VALUES ($1, $2, 'x', $3, $4, $5, $6::jsonb, true, $7)`, [id, `ps-${id}`, NAMES[id], role, B1, JSON.stringify([B1]), extra.can_supervise_physio === true]);
+             VALUES ($1, $2, 'x', $3, $4, $5, $6::jsonb, true, $7)`, [id, `ps-${id}`, NAMES[id], role, (extra.branch as number) ?? B1, JSON.stringify([(extra.branch as number) ?? B1]),
+               extra.can_supervise_physio === true]);
   }
-  const S = Object.fromEntries(users.map(([id, role]) => [id, hdr({ userId: id, displayName: NAMES[id], role, roles: [role], branchId: B1, isAdmin: false,
-    accessibleBranches: [B1], permissions: id === SUP || id === APH ? { canSupervisePhysio: true } : {}, shift: "morning" })])) as Record<number, string>;
+  const S = Object.fromEntries(users.map(([id, role, extra]) => [id, hdr({ userId: id, displayName: NAMES[id], role, roles: [role], branchId: (extra.branch as number) ?? B1, isAdmin: false,
+    accessibleBranches: [(extra.branch as number) ?? B1], permissions: id === SUP || id === APH ? { canSupervisePhysio: true } : {}, shift: "morning" })])) as Record<number, string>;
   const app = express();
   app.use(express.json());
   app.use((req: any, _res, next) => {
@@ -146,7 +152,7 @@ async function main() {
     same("A.2 **الورقةُ من النسخة النافذة** برقمها وبصمتها وترويستها — وغيرُ حاملها ⟵ ٤٠٣",
       [s1.status, s1.json?.version, s1.json?.snapshotHash === (await q(`SELECT snapshot_hash FROM physio_plan_versions WHERE plan_id = $1 AND version = 1`, [P1]))[0].snapshot_hash,
         s1.json?.plan?.patient?.name?.includes(MARK), s1.json?.plan?.branchName, s1.json?.snapshot?.devices?.map((x: any) => x.deviceCode),
-        (await sheet(P1, S[T3], "devices")).json?.code, (await sheet(P1, S[T1], "file")).json?.code, (await sheet(P1, S[REC], "exercises")).status,
+        (await sheet(P1, S[T3], "devices")).json?.code, (await sheet(P1, S[T1], "file")).json?.code, (await sheet(P1, S[REC], "file")).status,
         (await sheet(P1, S[T1], "x")).json?.code],
       [200, 1, true, true, "فرع أوراق ١", ["electro", "exercise"], "sheet_forbidden", "sheet_forbidden", 403, "sheet_invalid"]);
     const f1 = await sheet(P1, S[SUP], "file");
@@ -173,6 +179,86 @@ async function main() {
       same("A.5ب **الصفُّ يعود كما كان** (`sets` و`updated_at`)", [restored?.sets ?? null, String(restored?.updated_at ?? null)], [orig?.sets ?? null, String(orig?.updated_at ?? null)]);
       same("A.5 **الجرعةُ الاحتياطيةُ من النسخة لا من المكتبة الآن**، و`sessionsSoFar` في ردّ الورقة",
         [ex1.status, before === after, typeof ex1.json?.sessionsSoFar], [200, true, "number"]);
+    }
+
+    // ══ ر. الاستقبالُ يعرض الخطّةَ ويطبعها (طلبُ المالك ٢٠٢٦-١٢-٠٥ — §4.hj التكملة ٢) ═════════════════════════════════════
+    console.log("\n── ر. الاستقبالُ يعرض ويطبع — ولا يكتب ولا يقرّ ──");
+    {
+      const PR = await mkPlan(PA, "خطّة الاستقبال", ["electro", "exercise"]);
+      await assign(PR, S[SUP], { devices: T1, exercises: T3 });
+      const lst = await call("GET", `/api/patients/${PA}/physio-plans`, S[REC]);
+      const rv = await call("GET", `/api/physio/plans/${PR}`, S[REC]);
+      same("ر.١ **الاستقبالُ يفتح خطّةَ Bionic AI المعتمَدة من ملفّ المريض**: القائمةُ ثمّ الصفحةُ للطباعة وحدها — ورقتا الأجزاء لا نسخةُ الملفّ، "
+        + "وورقةُ البيت تُطبع ولا تُرسَل، ولا إسنادَ ولا إيقافَ ولا تنفيذ",
+        [lst.status, (lst.json?.plans ?? []).some((p: any) => p.id === PR && p.canExecute === false && !p.stub), rv.status, rv.json?.printOnly, rv.json?.assignment?.sheets,
+          rv.json?.homeSheet?.canPrint, rv.json?.homeSheet?.canSend, rv.json?.assignment?.canAssign, rv.json?.assignment?.canClose, rv.json?.canExecute, rv.json?.canWrite,
+          rv.json?.canApprove, rv.json?.canDelete, rv.json?.canClose, rv.json?.canOpusEdit],
+        [200, true, 200, true, { file: false, devices: true, exercises: true }, true, false, false, false, false, false, false, false, false, false]);
+      const pv = await call("GET", `/api/physio/plans/${PR}/plan-view`, S[REC]);
+      const dv = await sheet(PR, S[REC], "devices");
+      const xv = await sheet(PR, S[REC], "exercises");
+      same("ر.٢ **الخطّةُ كاملةً للمعالج وورقتا الأجهزة والتمارين** ⟵ ٢٠٠ من النسخة النافذة، بلا خلاصة الطبيب، وليس حاملَ جزء؛ ونسخةُ الملفّ ⟵ ٤٠٣",
+        [pv.status, pv.json?.view?.draft, pv.json?.view?.version, pv.json?.summary ?? null, dv.status, dv.json?.version, dv.json?.holder, xv.status, xv.json?.holder,
+          (await sheet(PR, S[REC], "file")).json?.code],
+        [200, false, 1, null, 200, 1, false, 200, false, "sheet_forbidden"]);
+      const acksBefore = Number((await q(`SELECT count(*)::int AS n FROM physio_plan_part_acks WHERE plan_id = $1`, [PR]))[0].n);
+      const pr1 = await printed(PR, S[REC], "exercises", 1);
+      const pr2 = await printed(PR, S[REC], "devices", 1);
+      const prints = await q(`SELECT sheet, printed_by, version FROM physio_plan_sheet_prints WHERE plan_id = $1 ORDER BY id`, [PR]);
+      same("ر.٣ **طباعةُ الاستقبال تُسجَّل ولا تكون إقراراً**: سطرا طباعةٍ باسمه ونسختهما، ولا صفَّ إقرار، ولا سطرَ تدقيق «part_ack»",
+        [pr1.status, pr1.json?.acknowledged, pr2.status, pr2.json?.acknowledged, prints.map((r) => [r.sheet, Number(r.printed_by), r.version]),
+          Number((await q(`SELECT count(*)::int AS n FROM physio_plan_part_acks WHERE plan_id = $1`, [PR]))[0].n) - acksBefore,
+          Number((await q(`SELECT count(*)::int AS n FROM audit_log WHERE entity_type = 'physio_plan' AND entity_id = $1 AND action = 'part_ack' AND user_id = $2`, [PR, REC]))[0].n)],
+        [200, false, 200, false, [["exercises", REC, 1], ["devices", REC, 1]], 0, 0]);
+      same("ر.٤ **وطبعُ نسخة الملفّ وإقرارُه بالجزء ⟵ ٤٠٣**، وطباعةُ نسخةٍ ليست النافذة ⟵ ٤٠٩ كغيره",
+        [(await printed(PR, S[REC], "file", 1)).status, (await ack(PR, S[REC], "exercises", 1)).status, (await printed(PR, S[REC], "exercises", 9)).status], [403, 403, 409]);
+      //  كلُّ باب كتابة — ومعه القراءةُ خارج الخطّة وأوراقها — ⟵ ٤٠٣.
+      const writes: [string, string, unknown][] = [
+        ["PUT", `/api/physio/plans/${PR}/part-assignments`, { exercises: T4, reason: "x" }], ["POST", `/api/physio/plans/${PR}/part-ack`, { part: "devices", version: 1 }],
+        ["POST", `/api/physio/plans/${PR}/sessions`, { sessionDate: today, items: [] }], ["POST", `/api/physio/plans/${PR}/stop`, { reason: "x" }],
+        ["POST", `/api/physio/plans/${PR}/opus-edit`, {}], ["POST", `/api/physio/plans/${PR}/opus-edit/preview`, {}], ["POST", `/api/physio/plans/${PR}/opus-amend`, {}],
+        ["POST", `/api/physio/plans/${PR}/home-sheet/telegram`, {}], ["DELETE", `/api/physio/plans/${PR}`, undefined], ["PUT", `/api/physio/plans/${PR}/assignees`, { userIds: [T1] }],
+        ["POST", `/api/physio/plans/${PR}/assessments`, { decision: "continue", pain: 2 }], ["POST", "/api/physio/substitutes", { planId: PR, part: "exercises" }],
+        ["GET", `/api/physio/plans/${PR}/versions`, undefined], ["GET", `/api/physio/plans/${PR}/versions/1`, undefined], ["GET", `/api/physio/plans/${PR}/sessions`, undefined],
+        ["GET", `/api/physio/plans/${PR}/assessments`, undefined], ["GET", `/api/physio/plans/${PR}/opus-revision`, undefined],
+      ];
+      const bad: [string, number][] = [];
+      for (const [m, path, body] of writes) { const st = (await call(m, path, S[REC], body)).status; if (st !== 403) bad.push([`${m} ${path}`, st]); }
+      same("ر.٥ **كلُّ باب كتابةٍ وكلُّ قراءةٍ خارج الخطّة وأوراقها ⟵ ٤٠٣ للاستقبال**", bad, []);
+      same("ر.٦ ولم يتغيّر شيء: الحالةُ والإسنادُ ولا جلسة", [(await q(`SELECT status FROM physio_plans WHERE id = $1`, [PR]))[0].status,
+        (await q(`SELECT part, user_id FROM physio_plan_part_assignments WHERE plan_id = $1 ORDER BY part`, [PR])).map((r) => [r.part, Number(r.user_id)]),
+        Number((await q(`SELECT count(*)::int AS n FROM physio_plan_sessions WHERE plan_id = $1`, [PR]))[0].n)],
+        ["approved", [["devices", T1], ["exercises", T3]], 0]);
+      //  ورقةٌ خرجت لا تُحذف خطّتُها — قاعدةُ §4.hj تبقى: الورقةُ في يد الكادر أو المريض تشير إلى نسختها.
+      same("ر.٧ **وخطّةٌ طبع الاستقبالُ ورقتَها لا تُحذف** (٤٠٩ `plan_sheet_printed` للمعتمِد)", (await call("DELETE", `/api/physio/plans/${PR}`, S[SUP])).json?.code, "plan_sheet_printed");
+      //  المقترحةُ قبل اعتمادها ومسوّدةٌ يدوية: لا تُفتح، والمقترحةُ سطرٌ بلا محتوى في القائمة.
+      const PW = await mkPlan(PA, "مقترحةٌ بانتظار الاعتماد", ["electro"]);
+      await q(`UPDATE physio_plans SET status = 'pending', decided_at = NULL WHERE id = $1`, [PW]);
+      const PD = Number((await q(`INSERT INTO physio_plans (patient_id, branch_id, title_ar, status, origin, created_by, created_by_name) VALUES ($1, $2, 'مسوّدة يدوية', 'draft', 'manual', $3, 'مصطفى') RETURNING id`, [PA, B1, SPEC]))[0].id);
+      const rows2 = (await call("GET", `/api/patients/${PA}/physio-plans`, S[REC])).json?.plans ?? [];
+      same("ر.٨ **المقترحةُ قبل اعتمادها والمسوّدة لا يفتحها الاستقبال** (٤٠٤) ولا يطبعها، والمقترحةُ في القائمة سطرٌ بلا عنوان، والمسوّدةُ غائبة",
+        [(await call("GET", `/api/physio/plans/${PW}`, S[REC])).status, (await call("GET", `/api/physio/plans/${PW}/plan-view`, S[REC])).status, (await sheet(PW, S[REC], "devices")).status,
+          (await call("GET", `/api/physio/plans/${PD}`, S[REC])).status, rows2.find((p: any) => p.id === PW)?.stub ?? null, rows2.find((p: any) => p.id === PW)?.titleAr?.includes("مقترحة") ?? null,
+          rows2.some((p: any) => p.id === PD)],
+        [404, 404, 404, 404, true, false, false]);
+      //  خارج الفرع: استقبالُ فرعٍ آخر لا يصل الملفّ.
+      const PB = await mkPatient("مريض فرعٍ آخر");
+      const PRB = await mkPlan(PB, "خطّة فرعٍ آخر", ["electro"]);
+      same("ر.٩ **خارج الفرع ⟵ ٤٠٤** (لا يصل الملفّ): القائمةُ والخطّةُ والخطّةُ كاملةً والورقة والطباعة",
+        [(await call("GET", `/api/patients/${PB}/physio-plans`, S[REC2])).status, (await call("GET", `/api/physio/plans/${PRB}`, S[REC2])).status,
+          (await call("GET", `/api/physio/plans/${PRB}/plan-view`, S[REC2])).status, (await sheet(PRB, S[REC2], "exercises")).status, (await printed(PRB, S[REC2], "exercises", 1)).status],
+        [404, 404, 404, 404, 404]);
+      //  مديرُ الفرع (مستشيرٌ يقرأ الخطط): يطبع ورقتَي الأجزاء والخطّةَ كاملةً وورقةَ البيت — وطباعتُه ليست إقراراً.
+      const mv = await call("GET", `/api/physio/plans/${PR}`, S[MGR]);
+      const mp = await printed(PR, S[MGR], "devices", 1);
+      same("ر.١٠ **مديرُ الفرع يطبع كذلك** (ليس «للطباعة وحدها» — يقرأ الخطط أصلاً): ورقتا الأجزاء، وورقةُ البيت، والخطّةُ كاملةً، وطباعتُه بلا إقرار",
+        [mv.json?.printOnly, mv.json?.assignment?.sheets, mv.json?.homeSheet?.canPrint, mv.json?.homeSheet?.canSend, (await call("GET", `/api/physio/plans/${PR}/plan-view`, S[MGR])).status,
+          (await sheet(PR, S[MGR], "exercises")).json?.holder, mp.status, mp.json?.acknowledged,
+          Number((await q(`SELECT count(*)::int AS n FROM physio_plan_part_acks WHERE plan_id = $1 AND user_id = $2`, [PR, MGR]))[0].n)],
+        [false, { file: false, devices: true, exercises: true }, true, false, 200, false, 200, false, 0]);
+      //  وحاملُ الجزء الحقيقيّ ما زالت طباعتُه إقراراً — فلا تُمسّ قاعدةُ §4.hj.
+      const t3p = await printed(PR, S[T3], "exercises", 1);
+      same("ر.١١ **وحاملُ الجزء (زينب) طباعتُه إقرارٌ كما كانت**", [t3p.status, t3p.json?.acknowledged], [200, true]);
     }
 
     console.log("\n── ب. النسخةُ الأحدث وإقرارُها ──");

@@ -69,7 +69,7 @@ export function PhysioPlansSection({ patientId }: { patientId: number }) {
     queryFn: async () => { const r = await fetch(`/api/medical/patients/${patientId}/exams`, { credentials: "include" }); if (!r.ok) throw new Error("تعذّر تحميل المعاينات"); return r.json(); },
     enabled: Boolean(q.data?.canWrite),
   });
-  //  مَن لا يقرأ الخطط (استقبالٌ مثلاً) لا يرى هذا القسم أصلاً — والخادمُ يردّ ٤٠٣.
+  //  مَن لا يقرأ الخطط لا يرى هذا القسم أصلاً — والخادمُ يردّ ٤٠٣. (والاستقبالُ يراه للعرض والطباعة — §4.hj التكملة ٢.)
   if (q.isError) return null;
   const plans = q.data?.plans ?? [];
   //  **Opus يكتب خطّةً لهذا المريض** (§4.ha ٩) — وظيفةٌ تعمل أو خطّةٌ تنتظر الاعتماد: تنبيهٌ لا منع (درسُ ٢٥)، فخطّتان معاً تُعدّان مرّتين.
