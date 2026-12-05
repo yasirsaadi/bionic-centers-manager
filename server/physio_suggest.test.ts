@@ -311,7 +311,7 @@ async function main() {
       [acc6.status, g6?.devices?.some((d: any) => d.deviceId === LASER), g6?.devices?.length > 0], [200, false, true]);
     //  **الفحصُ الشامل (٢٠٢٦-١٢-٠١) — احتياطاتُ المعاينة الإلزامية تُكتب في الخطّة المفتوحة من الاقتراح** (`latestExamPrecautions`، §4.hn):
     //  ما حلّ محلَّ منع الجهاز (الجرحُ خارج المنطقة بموضعه، وإذنُ الضغط بعد الجلطة، والروبوتُ مع القرحة) لا يضيع حين يُقبل «اقترح خطّة».
-    const v3 = (core: Record<string, unknown>) => ({ ...completeExamV2({ core: { metalInField: "no", steroidInjection: "no", vteHistory: "none", ...core } as any }),
+    const v3 = (core: Record<string, unknown>) => ({ ...completeExamV2({ core: { metalInField: "no", steroidInjection: "no", vteHistory: "none", inflammationStage: "chronic", ...core } as any }),
       version: emptyExamV3().version, sheetRev: V3_SHEET_REV });
     const P3 = (await q(`INSERT INTO physio_protocols (code, title_ar, title_en, category, age_group, sessions_per_week, duration_weeks, session_minutes)
       VALUES ('TEST-SUG-3', 'ضغط وتمارين — اختبار', 'Compression + exercise — test', 'other', 'adult', 3, 6, 40) RETURNING id`)).rows[0].id;
