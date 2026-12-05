@@ -722,7 +722,7 @@ export async function assignmentView(plan: Record<string, any>, viewer: { userId
   const holders = await partHoldersOf(db, Number(plan.id), today);
   const closeHere = canClosePlan(viewer.session, { origin: "opus", branchId: Number(plan.branch_id ?? plan.branchId) }, viewer.scope ?? null);
   const sheets = {
-    file: viewer.approver || closeHere,
+    file: viewer.approver || closeHere || viewer.printer === true,
     devices: required.includes("devices") && (viewer.approver || viewer.printer === true || (viewer.userId != null && holders.devices.includes(viewer.userId))),
     exercises: required.includes("exercises") && (viewer.approver || viewer.printer === true || (viewer.userId != null && holders.exercises.includes(viewer.userId))),
   };
