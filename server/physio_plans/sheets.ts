@@ -152,11 +152,12 @@ export async function acknowledgePart(planId: number, part: PlanPart, version: n
 
 /** **مَن يقرأ الورقة**: (ب) و(ج) حاملو جزئها والمعتمِد؛ (أ) نسخةُ الملفّ للمعتمِد ومَن يوقف الخطّةَ أو يخرّجها (الأخصائيُّ في فرعها). */
 export async function sheetAccess(planId: number, sheet: PlanSheet, viewer: { userId: number | null; approver: boolean; canClose: boolean;
-  /** §4.hj التكملة ٢ — قارئُ الطباعة (الاستقبال ومديرُ الفرع): ورقتا الأجزاء وحدهما، **وطباعتُه ليست إقراراً** (`holder: false`) ما لم يحمل الجزءَ نفسُه. */ printer?: boolean }) {
+  /** §4.hj التكملة ٢ — قارئُ الطباعة (الاستقبال ومديرُ الفرع): ورقتا الأجزاء ونسخةُ الملفّ (التكملة ٣)، **وطباعتُه ليست إقراراً** (`holder: false`) ما لم يحمل الجزءَ نفسُه. */ printer?: boolean }) {
   const part = sheetPart(sheet);
   //  المعتمِدُ يفتح الأوراقَ كلَّها — **وإن كان حاملَ الجزء أيضاً فطباعتُه ورقتَه إقرارٌ** كغيره (لافتتُه تنطفئ بها).
   if (viewer.approver) return { ok: true as const, holder: Boolean(part && viewer.userId && (await partHoldersOf(db, planId))[part].includes(viewer.userId)) };
-  if (!part) return viewer.canClose ? { ok: true as const, holder: false } : { ok: false as const };
+  //  §4.hj التكملة ٣ (طلبُ المالك) — **ونسخةُ الملفّ لقارئ الطباعة أيضاً** (الاستقبالُ يطبعها للملفّ)، ولا إقرارَ فيها أصلاً.
+  if (!part) return viewer.canClose || viewer.printer ? { ok: true as const, holder: false } : { ok: false as const };
   const holders = await partHoldersOf(db, planId);
   if (viewer.userId && holders[part].includes(viewer.userId)) return { ok: true as const, holder: true };
   //  قارئُ الطباعة يفتح الورقةَ ولا يحمل جزءَها ⟵ طباعتُه سجلٌّ لا إقرار.

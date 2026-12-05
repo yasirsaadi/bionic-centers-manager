@@ -152,7 +152,7 @@ async function main() {
     same("A.2 **الورقةُ من النسخة النافذة** برقمها وبصمتها وترويستها — وغيرُ حاملها ⟵ ٤٠٣",
       [s1.status, s1.json?.version, s1.json?.snapshotHash === (await q(`SELECT snapshot_hash FROM physio_plan_versions WHERE plan_id = $1 AND version = 1`, [P1]))[0].snapshot_hash,
         s1.json?.plan?.patient?.name?.includes(MARK), s1.json?.plan?.branchName, s1.json?.snapshot?.devices?.map((x: any) => x.deviceCode),
-        (await sheet(P1, S[T3], "devices")).json?.code, (await sheet(P1, S[T1], "file")).json?.code, (await sheet(P1, S[REC], "file")).status,
+        (await sheet(P1, S[T3], "devices")).json?.code, (await sheet(P1, S[T1], "file")).json?.code, (await sheet(P1, S[T3], "file")).status,
         (await sheet(P1, S[T1], "x")).json?.code],
       [200, 1, true, true, "فرع أوراق ١", ["electro", "exercise"], "sheet_forbidden", "sheet_forbidden", 403, "sheet_invalid"]);
     const f1 = await sheet(P1, S[SUP], "file");
@@ -193,14 +193,14 @@ async function main() {
         [lst.status, (lst.json?.plans ?? []).some((p: any) => p.id === PR && p.canExecute === false && !p.stub), rv.status, rv.json?.printOnly, rv.json?.assignment?.sheets,
           rv.json?.homeSheet?.canPrint, rv.json?.homeSheet?.canSend, rv.json?.assignment?.canAssign, rv.json?.assignment?.canClose, rv.json?.canExecute, rv.json?.canWrite,
           rv.json?.canApprove, rv.json?.canDelete, rv.json?.canClose, rv.json?.canOpusEdit],
-        [200, true, 200, true, { file: false, devices: true, exercises: true }, true, false, false, false, false, false, false, false, false, false]);
+        [200, true, 200, true, { file: true, devices: true, exercises: true }, true, false, false, false, false, false, false, false, false, false]);
       const pv = await call("GET", `/api/physio/plans/${PR}/plan-view`, S[REC]);
       const dv = await sheet(PR, S[REC], "devices");
       const xv = await sheet(PR, S[REC], "exercises");
-      same("ر.٢ **الخطّةُ كاملةً للمعالج وورقتا الأجهزة والتمارين** ⟵ ٢٠٠ من النسخة النافذة، بلا خلاصة الطبيب، وليس حاملَ جزء؛ ونسخةُ الملفّ ⟵ ٤٠٣",
+      same("ر.٢ **الخطّةُ كاملةً للمعالج وورقتا الأجهزة والتمارين** ⟵ ٢٠٠ من النسخة النافذة، بلا خلاصة الطبيب، وليس حاملَ جزء؛ ونسخةُ الملفّ ⟵ ٢٠٠ (التكملة ٣) بلا «مَن أقرّ»",
         [pv.status, pv.json?.view?.draft, pv.json?.view?.version, pv.json?.summary ?? null, dv.status, dv.json?.version, dv.json?.holder, xv.status, xv.json?.holder,
-          (await sheet(PR, S[REC], "file")).json?.code],
-        [200, false, 1, null, 200, 1, false, 200, false, "sheet_forbidden"]);
+          (await sheet(PR, S[REC], "file")).status, (await sheet(PR, S[REC], "file")).json?.holder, (await sheet(PR, S[REC], "file")).json?.acks ?? null],
+        [200, false, 1, null, 200, 1, false, 200, false, 200, false, null]);
       const acksBefore = Number((await q(`SELECT count(*)::int AS n FROM physio_plan_part_acks WHERE plan_id = $1`, [PR]))[0].n);
       const pr1 = await printed(PR, S[REC], "exercises", 1);
       const pr2 = await printed(PR, S[REC], "devices", 1);
@@ -210,8 +210,8 @@ async function main() {
           Number((await q(`SELECT count(*)::int AS n FROM physio_plan_part_acks WHERE plan_id = $1`, [PR]))[0].n) - acksBefore,
           Number((await q(`SELECT count(*)::int AS n FROM audit_log WHERE entity_type = 'physio_plan' AND entity_id = $1 AND action = 'part_ack' AND user_id = $2`, [PR, REC]))[0].n)],
         [200, false, 200, false, [["exercises", REC, 1], ["devices", REC, 1]], 0, 0]);
-      same("ر.٤ **وطبعُ نسخة الملفّ وإقرارُه بالجزء ⟵ ٤٠٣**، وطباعةُ نسخةٍ ليست النافذة ⟵ ٤٠٩ كغيره",
-        [(await printed(PR, S[REC], "file", 1)).status, (await ack(PR, S[REC], "exercises", 1)).status, (await printed(PR, S[REC], "exercises", 9)).status], [403, 403, 409]);
+      same("ر.٤ **وطبعُ نسخة الملفّ يُسجَّل بلا إقرار (التكملة ٣) وإقرارُه بالجزء ⟵ ٤٠٣**، وطباعةُ نسخةٍ ليست النافذة ⟵ ٤٠٩ كغيره",
+        [(await printed(PR, S[REC], "file", 1)).json?.acknowledged, (await ack(PR, S[REC], "exercises", 1)).status, (await printed(PR, S[REC], "exercises", 9)).status], [false, 403, 409]);
       //  كلُّ باب كتابة — ومعه القراءةُ خارج الخطّة وأوراقها — ⟵ ٤٠٣.
       const writes: [string, string, unknown][] = [
         ["PUT", `/api/physio/plans/${PR}/part-assignments`, { exercises: T4, reason: "x" }], ["POST", `/api/physio/plans/${PR}/part-ack`, { part: "devices", version: 1 }],
@@ -255,7 +255,7 @@ async function main() {
         [mv.json?.printOnly, mv.json?.assignment?.sheets, mv.json?.homeSheet?.canPrint, mv.json?.homeSheet?.canSend, (await call("GET", `/api/physio/plans/${PR}/plan-view`, S[MGR])).status,
           (await sheet(PR, S[MGR], "exercises")).json?.holder, mp.status, mp.json?.acknowledged,
           Number((await q(`SELECT count(*)::int AS n FROM physio_plan_part_acks WHERE plan_id = $1 AND user_id = $2`, [PR, MGR]))[0].n)],
-        [false, { file: false, devices: true, exercises: true }, true, false, 200, false, 200, false, 0]);
+        [false, { file: true, devices: true, exercises: true }, true, false, 200, false, 200, false, 0]);
       //  وحاملُ الجزء الحقيقيّ ما زالت طباعتُه إقراراً — فلا تُمسّ قاعدةُ §4.hj.
       const t3p = await printed(PR, S[T3], "exercises", 1);
       same("ر.١١ **وحاملُ الجزء (زينب) طباعتُه إقرارٌ كما كانت**", [t3p.status, t3p.json?.acknowledged], [200, true]);
