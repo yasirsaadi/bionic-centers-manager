@@ -66,7 +66,8 @@ export const TOOLS_BY_MODE: Record<ToolMode, Record<AgentRole, Anthropic.ToolUni
     auditor: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, NEW_FINDING, SUBMIT_AUDIT],
   },
   //  §4.ix — «البروتوكول أوّلاً»: طابق الخادمُ بروتوكولاً من المكتبة، فالكاتبُ يعدّل عليه **بلا بحثٍ ولا فتح** — ويبقى له «لا بروتوكولَ يناسب»
-  //  (`request_out_of_library_research` ⟵ محادثةُ «خارج المكتبة» بميزانيّتها) و«أوقف» و«لا خطّة». والمراجعُ المستقلّ باقٍ بلا بحث (البوّاباتُ كما هي).
+  //  (`request_out_of_library_research` ⟵ محادثةُ «خارج المكتبة» بميزانيّتها) و«أوقف» و«لا خطّة». §4.iy — والخطّةُ على بروتوكولٍ من القائمة القصيرة
+  //  لا مراجعَ لها (البوّاباتُ الحتمية وحدها — قرارُ المالك ٢٠٢٦-١٢-٠٥)؛ فقائمةُ المراجع لخطّةٍ على بروتوكولٍ من خارج القائمة وحدها، بلا بحث.
   matched: {
     writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_PLAN, REQUEST_OOL_MATCHED],
     reviewer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_REVIEW],

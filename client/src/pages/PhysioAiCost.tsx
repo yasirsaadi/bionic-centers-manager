@@ -28,6 +28,7 @@ interface CostRow {
   examId: number | null; draftId: number | null; baseJobId: number | null; usd: number; estimated: boolean;
   /** §4.hz — المسارُ السريع (تجربةٌ وحدها) وزمنُ الوظيفة من طلبها إلى نهايتها. */ fastPath?: boolean; durationMs?: number | null;
   /** §4.ix — الطريق: «من المكتبة مباشرةً» أم «بحثٌ أعمق» (`agentPathOf`). */ path?: AgentPath | null;
+  /** §4.iy — قُبلت بالبوّابات الحتمية وحدها بقصد («البروتوكول أوّلاً»). */ reviewSkipped?: boolean;
   /** أجزاءُ الزمن: المعالجةُ (نداءاتُ النموذج وخطواتُ الخادم) هي «المدّة»، والطابورُ وانتظارُ أجوبة الفاحص بخطٍّ أصغر. */
   processingMs?: number | null; queueMs?: number | null; waitingMs?: number | null;
   /** ما انتهت إليه (`plan` · `new_finding` · `questions` · `declined` · `failed` · `cancelled`) — والجاريةُ `null`. */
@@ -40,7 +41,7 @@ interface Outcome { outcome: string; textAr?: string | null; questions?: (string
 interface CompareItem { jobId: number; kind: string; status: JobStatus; at: string; examId: number | null; sameExamContent: boolean | null; outcome: Outcome;
   usd: number; estimated: boolean; tokens: CostRow["tokens"]; web: CostRow["web"]; turns: number }
 
-interface LatencyGroup { env: "deployed" | "local"; envAr: string; mode: "fast" | "matched" | "full"; simulated: boolean; modelLabel: string; total: LatencyStats; processing: LatencyStats;
+interface LatencyGroup { env: "deployed" | "local"; envAr: string; mode: "fast" | "matched" | "matched_reviewed" | "full"; simulated: boolean; modelLabel: string; total: LatencyStats; processing: LatencyStats;
   outcomes: Record<string, number>; exits: Record<string, number>; verdictAr?: string;
   recent?: { jobId: number; at: string; ms: number | null; outcome: string; code: string | null; patientName?: string | null }[];
   breakdown?: { writerModel: LatencyStats; writerFirstToken: LatencyStats; reviewModel: LatencyStats; gates: LatencyStats; server: LatencyStats } | null }
@@ -75,7 +76,7 @@ function LatencyCard() {
             return (
               <li key={`${g.env}-${g.mode}-${g.simulated}-${g.modelLabel}`} className={cn("rounded-md border px-2.5 py-1.5 min-w-0", g.simulated ? "border-slate-200 bg-slate-50 text-slate-600" : "border-sky-200 bg-sky-50/50")}
                 data-testid={`ai-latency-${g.env}-${g.mode}${g.simulated ? "-sim" : ""}`}>
-                <div className="text-xs font-semibold">{g.mode === "fast" ? "المسارُ السريع" : g.mode === "matched" ? "من المكتبة مباشرةً (البروتوكول أوّلاً)" : "المسارُ الكامل"} — {g.envAr}{g.modelLabel ? ` · ${g.modelLabel}` : ""}{g.simulated ? " · نموذجٌ مزيّف لا يمثّل زمنَ Bionic AI الحقيقيّ" : ""}</div>
+                <div className="text-xs font-semibold">{g.mode === "fast" ? "المسارُ السريع" : g.mode === "matched" ? "من المكتبة مباشرةً — بلا مراجعٍ ثانٍ" : g.mode === "matched_reviewed" ? "من المكتبة مباشرةً — مع المراجع الثاني" : "المسارُ الكامل"} — {g.envAr}{g.modelLabel ? ` · ${g.modelLabel}` : ""}{g.simulated ? " · نموذجٌ مزيّف لا يمثّل زمنَ Bionic AI الحقيقيّ" : ""}</div>
                 <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
                   <M label="خطط" v={g.total.n} />
                   <M label="الوسيط" v={sec(g.total.medianMs)} />
@@ -312,6 +313,8 @@ export default function PhysioAiCost() {
                       {x.path && x.path !== "fast" && <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", x.path === "matched" ? "bg-emerald-100 text-emerald-900"
                         : x.path === "out_of_library" ? "bg-orange-100 text-orange-900" : "bg-slate-100 text-slate-800")} data-testid={`ai-cost-path-${x.jobId}`} data-path={x.path}>
                         {AGENT_PATH_AR[x.path]}</span>}
+                      {x.reviewSkipped && <span className="rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 text-[11px]" data-testid={`ai-cost-review-skipped-${x.jobId}`}>
+                        بلا مراجعٍ ثانٍ — البوّاباتُ وحدها</span>}
                       <span className="text-xs text-slate-600">{TRIGGER_AR[x.trigger] ?? x.trigger}</span>
                       {(() => {
                         //  العنوانُ بما انتهت إليه الوظيفة لا بحالتها في الطابور — التجربةُ تنتهي «نجحت» ولو وجدت ما لم تسجّله المعاينة.

@@ -387,12 +387,28 @@ async function main() {
       [false, true, true, true, "النموذج — لم يكتب سبباً"]);
     //  §4.ix — **«من المكتبة مباشرةً» فئةٌ مستقلّة في القياس** (لا تُخلط بالكامل) والطريقُ في ورقة التجربة.
     {
-      const matched = await clone(`result || '{"protocolFirst":{"path":"matched","startMode":"matched","switchedToOol":false,"candidates":[],"chosenCode":null},"runEnv":"local","simulated":true}'::jsonb`, []);
+      //  §4.iy (المراجعة) — المطابَقةُ القديمة **راجعها المراجعُ فعلاً** (مراجعةٌ محفوظة): الفئةُ بما جرى لا بغياب العلامة وحده.
+      const matched = await clone(`result || '{"protocolFirst":{"path":"matched","startMode":"matched","switchedToOol":false,"candidates":[],"chosenCode":null},"reviews":[{"verdict":"pass","issues":[],"round":1}],"runEnv":"local","simulated":true}'::jsonb`, []);
       await q(`UPDATE physio_agent_jobs SET fast_path = false WHERE id = $1`, [matched]);
       const latM = await call("GET", `/api/physio/fast-path/latency`, S.admin);
       const evM = (await call("GET", `/api/physio/opus-jobs/${matched}/eval-plan-view`, S.admin)).json?.evalMeta;
-      same("هـ.٥ **«من المكتبة مباشرةً» فئةٌ في القياس** وطريقُ التجربة في ورقتها (§4.ix)",
-        [(latM.json?.groups ?? []).some((g: any) => g.mode === "matched" && g.recent.some((r: any) => r.jobId === matched)), evM?.path, vN?.path], [true, "matched", "fast"]);
+      //  §4.iy — مطابَقةٌ بلا `reviewSkipped` (قبل ٢٠٢٦-١٢-٠٥ أو على بروتوكولٍ من خارج القائمة) راجعها المراجعُ: فئةُ «مع المراجع» لا تُخلط بما قُبل بالبوّابات وحدها.
+      same("هـ.٥ **«من المكتبة مباشرةً» فئةٌ في القياس** وطريقُ التجربة في ورقتها (§4.ix) — **ومع المراجع فئتُها** (§4.iy)",
+        [(latM.json?.groups ?? []).some((g: any) => g.mode === "matched_reviewed" && g.recent.some((r: any) => r.jobId === matched)), evM?.path, vN?.path], [true, "matched", "fast"]);
+      const skipped = await clone(`result || '{"protocolFirst":{"path":"matched","startMode":"matched","switchedToOol":false,"candidates":[],"chosenCode":null},"reviewSkipped":"matched","runEnv":"local","simulated":true}'::jsonb`, []);
+      await q(`UPDATE physio_agent_jobs SET fast_path = false WHERE id = $1`, [skipped]);
+      const latS = await call("GET", `/api/physio/fast-path/latency`, S.admin);
+      const inMode = (m: string, id: number) => (latS.json?.groups ?? []).some((g: any) => g.mode === m && g.recent.some((r: any) => r.jobId === id));
+      same("هـ.٥ب §4.iy **«من المكتبة مباشرةً — بلا مراجعٍ ثانٍ» فئةٌ مستقلّة** (`reviewSkipped`) لا يدخل وسيطَها ما راجعه المراجع",
+        [inMode("matched", skipped), inMode("matched_reviewed", skipped), inMode("matched", matched)], [true, false, false]);
+      //  §4.iy (المراجعة) — وظيفةٌ «matched» جديدة انتهت ببوّابةٍ مانعة قبل أيّ مراجع (لا علامةَ تخطٍّ لأنّها لم تُقبل) ⟵ فئةُ «بلا مراجعٍ ثانٍ»،
+      //  لا تُحسب نتيجتُها ولا خروجُها على «مع المراجع».
+      const blocked = await clone(`(result - 'eval' - 'reviews') || '{"protocolFirst":{"path":"matched","startMode":"matched","switchedToOol":false,"candidates":[],"chosenCode":null},"runEnv":"local","simulated":true}'::jsonb`, []);
+      await q(`UPDATE physio_agent_jobs SET fast_path = false, status = 'failed', error_code = 'gates_blocking', error = 'بوّاباتٌ مانعة', result = jsonb_set(result, '{usage,reviewer,turns}', '0'::jsonb, true) WHERE id = $1`, [blocked]);
+      const latB = await call("GET", `/api/physio/fast-path/latency`, S.admin);
+      const gB = (m: string) => (latB.json?.groups ?? []).filter((g: any) => g.mode === m && g.recent.some((r: any) => r.jobId === blocked));
+      same("هـ.٥ج §4.iy (المراجعة) **«matched» فشلت ببوّابةٍ قبل المراجع ⟵ فئةُ «بلا مراجعٍ ثانٍ»** وخروجُها فيها، لا في «مع المراجع»",
+        [gB("matched").length, gB("matched_reviewed").length, gB("matched")[0]?.exits?.gates_blocking > 0], [1, 0, true]);
     }
   } finally {
     await q(`UPDATE physio_protocols SET code = 'TEST-FAST-LIB' WHERE code = $1 AND title_en = 'Fast path test protocol'`, [FAST_PATH_PROTOCOLS.knee_oa]).catch(() => undefined);

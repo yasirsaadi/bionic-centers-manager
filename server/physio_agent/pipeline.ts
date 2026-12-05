@@ -135,6 +135,8 @@ interface State {
   unresolved: { reviewer: Issue[]; auditor: Issue[] }; submissions: number; auditFixUsed: boolean; auditPending: boolean;
   accepted: SubmittedPlan | null; acceptedGated: GatedPlan | null; decline?: Decline; newFinding?: NewFinding;
   sound: SoundDraft | null; privacySalvage?: PrivacySalvage;
+  /** §4.iy — قُبلت الخطّةُ بالبوّابات الحتمية وحدها لأنّها على بروتوكولٍ من القائمة القصيرة في «البروتوكول أوّلاً» (قرارُ المالك ٢٠٢٦-١٢-٠٥). */
+  reviewSkipped?: "matched";
 }
 
 export async function runJob(job: JobRecord, rt: Runtime): Promise<Outcome> {
@@ -237,6 +239,8 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
     drafts: cp.drafts ?? [], reviews: cp.reviews ?? [], audits: cp.audits ?? [], gateLog: cp.gateLog ?? [],
     unresolved: cp.unresolved ?? { reviewer: [], auditor: [] }, submissions: 0, auditFixUsed: false, auditPending: false,
     accepted: cp.accepted ?? null, acceptedGated: cp.acceptedGated ?? null, sound: cp.sound ?? null,
+    //  §4.iy — يعبر نقاطَ الاستئناف بعد القبول («saving») ونقطةَ التبنّي: الخطّةُ المقبولة بلا مراجعٍ تبقى كذلك في السجلّ.
+    ...(cp.reviewSkipped === "matched" ? { reviewSkipped: "matched" as const } : {}),
   };
   const resultOf = (): Record<string, any> => ({
     drafts: st.drafts, reviews: st.reviews, audits: st.audits, gateLog: st.gateLog, unresolved: st.unresolved,
@@ -246,6 +250,8 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
       webFetches: web.writer.fetches + web.reviewer.fetches + web.auditor.fetches }, trace: runCtx.trace.slice(0, 400),
     ...(refusalsSeen.length ? { refusals: refusalsSeen } : {}),
     ...(st.privacySalvage ? { privacySalvage: st.privacySalvage } : {}),
+    //  §4.iy — المراجعُ الثاني لم يُستدعَ بقصد (لا لعطل): لصفحة الكلفة وقياس الزمن.
+    ...(st.reviewSkipped ? { reviewSkipped: st.reviewSkipped } : {}),
     ...runMeta, ...(fast ? { fastPath: fast } : {}),
     //  §4.ix — أيُّ طريقٍ كُتبت به الخطّة (للفرق في الزمن والكلفة): رموزٌ ودرجاتٌ وحدها، لا نصَّ من المعاينة.
     ...(job.kind !== "revise" ? { protocolFirst: {
@@ -260,7 +266,7 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
   const checkpointNow = async (stage: string, extra: Record<string, unknown> = {}) => {
     await tm.step("checkpoint", () => rt.saveCheckpoint({ stage, accepted: st.accepted, acceptedGated: st.acceptedGated, drafts: st.drafts, reviews: st.reviews, audits: st.audits,
       gateLog: st.gateLog, unresolved: st.unresolved, fetchedUrls: Array.from(runCtx.fetched), searchedUrls: Array.from(runCtx.searched),
-      webCounts: web, usage: runCtx.usage, sound: st.sound,
+      webCounts: web, usage: runCtx.usage, sound: st.sound, ...(st.reviewSkipped ? { reviewSkipped: st.reviewSkipped } : {}),
       pf: { passMode, switchedToOol, startMode: fast ? "fast" : pfStartMode ?? (pfCandidates.length ? "matched" : "library"),
         candidates: pfCandidates.map((m) => ({ id: m.id, code: m.code, score: m.score, approved: m.approved, origin: m.origin, hint: m.hint, matchedOn: [] })) }, ...extra }));
     hook?.(`after_checkpoint_${stage}`);
@@ -349,7 +355,7 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
 
   type Sub = { kind: "review"; review: Review } | { kind: "audit"; audit: Audit } | { kind: "declined"; decline: Decline } | { kind: "new_finding"; finding: NewFinding };
   //  §4.he (C1) — أدواتُ المراجع وميزانيّتُه بنوع الخطّة التي يراجعها (يُعرف قبل أن تبدأ محادثتُه، فهي ثابتةٌ فيها).
-  //  §4.ix — خطّةُ مكتبةٍ كُتبت في «البروتوكول أوّلاً» يراجعها المراجعُ بلا بحثٍ كذلك («matched»).
+  //  §4.ix — خطّةُ مكتبةٍ كُتبت في «البروتوكول أوّلاً» يراجعها المراجعُ بلا بحثٍ كذلك («matched») — §4.iy: وهي على بروتوكولٍ من خارج القائمة وحدها.
   const planMode = (plan: unknown): WebMode => (plan as any)?.mode === "out_of_library" ? "out_of_library" : passMode === "matched" ? "matched" : "library";
   const runReviewer = async (plan: GatedPlan, gateLog: GateLogEntry[], round: number): Promise<Sub> => {
     stageNow = "review"; await rt.setStage("review");
@@ -493,6 +499,15 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         st.sound = { plan, gated: g.plan, round, reviewer: [], auditor: auditRound ? (st.audits.at(-1)?.issues ?? []) : [], audited: false };
         //  §4.hz — المسارُ السريع: البوّاباتُ الحتمية هي المراجع — لا مراجعَ مستقلّ ولا مدقّق.
         if (writerMode === "fast") { st.accepted = plan; st.acceptedGated = g.plan; return { kind: "done", outcome: { kind: "done" } }; }
+        //  §4.iy — **«البروتوكول أوّلاً» بلا مراجعٍ ثانٍ** (قرارُ المالك ٢٠٢٦-١٢-٠٥ «استغنِ عن المراجع الثاني»): خطّةُ مكتبةٍ على بروتوكولٍ
+        //  من القائمة القصيرة (التي طابقها الخادمُ بالتشخيص والمنطقة والعمر) تُقبل بالبوّابات الحتمية وحدها — وكلُّ مانعٍ فيها أوقفها أعلاه.
+        //  وخطّةٌ على بروتوكولٍ اختاره الكاتبُ من خارج القائمة (لم يُطابَق عمرُه ولا منطقتُه) يراجعها المراجعُ كما كان؛ و«خارج المكتبة» كما كان.
+        //  §4.iy (المراجعة) — **ومعاينةٌ بمرفقات تبقى للمراجع** (قاعدةُ §4.im/§4.hz): البوّاباتُ لا تقرأ تقريراً ولا صورة، فلا يكون الكاتبُ وحده قارئَها.
+        if (writerMode === "matched" && plan.mode === "library" && !ctxA.attachmentBlocks?.length && shortlist.some((m) => m.id === plan.protocolId)) {
+          st.accepted = plan; st.acceptedGated = g.plan; st.reviewSkipped = "matched";
+          await note("gates", "طابق بروتوكولاً من المكتبة — البوّاباتُ الحتمية تكفي، بلا مراجعٍ ثانٍ");
+          return { kind: "done", outcome: { kind: "done" } };
+        }
         const rv = await runReviewer(g.plan, g.log, round);
         const so = subOutcome(rv);
         if (so) return { kind: "done", outcome: so };

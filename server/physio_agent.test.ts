@@ -766,6 +766,8 @@ async function main() {
   //  يحملونه؛ وطلبُ الاعتماد ورفضُ مَن لا يحمله في `test:physio-ai-access`.
   await q(`UPDATE system_users SET can_use_bionic_ai = true WHERE id = ANY($1::int[])`, [[ADMIN, SUP, SPEC, SPEC2, TECH]]);
   for (const u of [ADMIN, SUP]) await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1, 'physio_opus_plan_ready') ON CONFLICT DO NOTHING`, [u]);
+  //  §4.iy — «بروتوكولٌ جديد من Bionic AI في المكتبة» للمعتمِدَين (يزرعه ترحيلُ ٢٣٨ لمن كان قبله؛ المستخدمون هنا بعده).
+  for (const u of [ADMIN, SUP]) await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1, 'physio_opus_protocol_saved') ON CONFLICT DO NOTHING`, [u]);
   for (const u of [SPEC, SPEC2, ADMIN, SUP]) await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1, 'physio_opus_questions') ON CONFLICT DO NOTHING`, [u]);
   const devId = Object.fromEntries((await q(`SELECT id, code FROM devices`)).map((d) => [d.code, Number(d.id)]));
   for (const c of ["electro", "shockwaves", "ultrasound", "tecar", "exercise", "megnatik"]) {
@@ -2420,6 +2422,9 @@ async function main() {
       same("PF.1 **معاينةٌ تطابق بروتوكولاً ⟵ الكاتبُ بلا أدوات بحث** ومعه «لا بروتوكولَ يناسب»، والمراجعُ بلا بحث، والوظيفةُ نجحت",
         [jf1.status, webTools(writerCalls()[0]), toolNames(writerCalls()[0]).includes("request_out_of_library_research"), webTools(r1)],
         ["succeeded", [], true, []]);
+      same("PF.1ج §4.iy **خطّةٌ على بروتوكولٍ من خارج القائمة القصيرة (`TEST-OPUS-LIB`) في «matched» ⟵ المراجعُ يراجعها كما كان** (لا تخطّي)",
+        [(jf1.result?.protocolFirst?.candidates ?? []).some((c: any) => c.code === "TEST-OPUS-LIB"), calls.filter((c) => c.role === "reviewer").length, jf1.result?.reviewSkipped ?? null,
+          (jf1.result?.reviews ?? []).length], [false, 1, null, 1]);
       {
         const oolTool = ((writerCalls()[0]?.body as any)?.tools ?? []).find((t: any) => t.name === "request_out_of_library_research");
         same("PF.1ب **وصفُ «لا بروتوكولَ يناسب» في «matched» لا يَعِد بميزانية بحث** ويقول طريقَ سؤال السلامة (تنبيهٌ · أوقف · لا خطّة)",
@@ -2457,6 +2462,7 @@ async function main() {
         same("PF.4 **لا بروتوكولَ يطابق ⟵ وضعُ المكتبة كما كان**: أدواتُ البحث القليلة ولا قائمة ولا «PROTOCOL FIRST»، والطريقُ «library»",
           [jf2.status, webTools(writerCalls()[0]), c2?.library?.shortlist ?? null, /PROTOCOL FIRST/.test(String(c2?.task)), jf2.result?.protocolFirst?.path, jf2.result?.protocolFirst?.candidates],
           ["succeeded", [["web_search", 3], ["web_fetch", 3]], null, false, "library", []]);
+        same("PF.4ب §4.iy **وضعُ المكتبة يراجعه المراجعُ كما كان** — لا `reviewSkipped`", [calls.filter((c) => c.role === "reviewer").length, jf2.result?.reviewSkipped ?? null], [1, null]);
       } finally {
         await q(`UPDATE physio_protocols SET is_archived = false WHERE id = ANY($1::int[])`, [hidden]);
       }
@@ -2477,6 +2483,8 @@ async function main() {
       same("PF.5 **«لا بروتوكولَ يناسب» من «matched» ⟵ محادثةُ «خارج المكتبة» بميزانيّتها**، والطريقُ «out_of_library» والانتقالُ مكتوب",
         [jf3.status, webTools(w3[0]), webTools(w3[1]), jf3.result?.protocolFirst?.startMode, jf3.result?.protocolFirst?.switchedToOol, jf3.result?.protocolFirst?.path],
         ["succeeded", [], [["web_search", 20], ["web_fetch", 25]], "matched", true, "out_of_library"]);
+      same("PF.5ج §4.iy **بعد الانتقال من «matched» إلى «خارج المكتبة» ⟵ المراجعُ والمدقّقُ كما كانا** — لا تخطّي",
+        [calls.filter((c) => c.role === "reviewer").length, calls.filter((c) => c.role === "auditor").length, jf3.result?.reviewSkipped ?? null], [1, 1, null]);
       {
         const firstText = (c: AgentModelCall | undefined) => JSON.stringify((c?.body.messages[0] as any)?.content ?? null);
         const wOol = firstText(w3[1]);
@@ -2487,10 +2495,49 @@ async function main() {
           [/OUT-OF-LIBRARY PASS/.test(wOol), clean(wOol), clean(rev3), clean(aud3), /protocolDetail/.test(firstText(w3[0]))], [true, true, true, true, true]);
       }
       const plf3 = await planOfJob(Number(jf3.id));
+      //  §4.iy — **الاعتمادُ يرتدّ ⟵ لا بروتوكولَ ولا تنبيه**: `approveOpusPlanVersioned` بحفظٍ يرمي بعد أن كتب البروتوكولَ وصفَّ الصادر.
+      {
+        const { approveOpusPlanVersioned } = await import("./physio_agent/versions");
+        const plansMod = await import("./physio_agent/plans");
+        const ob0 = await maxOutbox();
+        const protoBefore = Number((await q(`SELECT count(*) FROM physio_protocols WHERE code = $1`, [`opus-${plf3.id}`]))[0].count);
+        let threw: string | null = null;
+        try {
+          await approveOpusPlanVersioned(plf3.id, await approveBody(plf3.id, [], S.admin), { userId: ADMIN, name: "م 9941" }, {
+            opusStaleness: plansMod.opusStaleness, hasActivePlan: async () => false,
+            saveDraftProtocolTx: async (tx: any, planId: number, result: any, actor: any) => { await plansMod.saveDraftProtocolTx(tx, planId, result, actor); throw new Error("boom"); } });
+        } catch (e) { threw = (e as Error).message; }
+        same("PF.6ر §4.iy **اعتمادٌ ارتدّ بعد حفظ البروتوكول ⟵ لا صفَّ تنبيهٍ ولا بروتوكول** (الصادرُ في معاملة الاعتماد نفسِها)",
+          [threw, (await outbox("physio_opus_protocol_saved", ob0)).length, Number((await q(`SELECT count(*) FROM physio_protocols WHERE code = $1`, [`opus-${plf3.id}`]))[0].count), protoBefore],
+          ["boom", 0, 0, 0]);
+      }
+      const ob3 = await maxOutbox();
       const ap3 = await call("POST", `/api/physio/plans/${plf3.id}/approve`, S.admin, await approveBody(plf3.id, [], S.admin));
       const draftId = Number(ap3.json?.draftProtocolId);
       same("PF.6 **اعتمادُ «خارج المكتبة» يحفظ بروتوكولاً مسوّدة** يدخل فهرسَ المكتبة بحاله (`approved = false` · `opus`)",
         [ap3.status, (await libraryIndex(db)).filter((l) => l.id === draftId).map((l) => [l.approved, l.origin, l.titleAr])], [200, [[false, "opus", "تيبّس الإبهام الزنادي"]]]);
+      {
+        //  §4.iy — **«نبّه سليم»**: صفٌّ واحد لمعتمِدي البروتوكولات برابط البروتوكول، بعنوانه واسمِ معتمِد الخطّة، بلا هويّة مريض.
+        const rowsN = await q(`SELECT id, branch_id, target_user_ids, exclude_user_id, specialty, link_path, text FROM staff_notification_outbox WHERE event_type = 'physio_opus_protocol_saved' AND id > $1 ORDER BY id`, [ob3]);
+        const pRow = (await q(`SELECT name, phone, patient_code FROM patients WHERE id = $1`, [pf3]))[0];
+        const t = String(rowsN[0]?.text ?? "");
+        const ids = [pRow.name, String(pRow.name).split(" ")[0], pRow.phone, pRow.patient_code].filter((x) => typeof x === "string" && x.length > 2);
+        same("PF.6ت §4.iy **تنبيهُ «بروتوكولٌ جديد في المكتبة»** — صفٌّ واحد برابط البروتوكول، بعنوانه واسمِ المعتمِد و«Bionic AI»، **ولا اسمَ مريضٍ ولا هاتفَه ولا رمزَه**",
+          [rowsN.length, rowsN[0]?.link_path, t.includes("تيبّس الإبهام الزنادي"), t.includes("م 9941"), t.includes("Bionic AI"), /opus/i.test(t), ids.some((x) => t.includes(x)), rowsN[0]?.target_user_ids ?? null, rowsN[0]?.exclude_user_id ?? null],
+          [1, `/physio/protocols/${draftId}`, true, true, true, false, false, null, null]);
+        const { resolveInboxRecipients, deliverInboxOnce } = await import("./staff_telegram/dispatcher");
+        const rec = (await resolveInboxRecipients({ event_type: "physio_opus_protocol_saved", branch_id: null, target_user_ids: null, exclude_user_id: null, specialty: null }))
+          .map((r) => r.userId).filter((u) => IDS.includes(u)).sort((a, b) => a - b);
+        //  معتمِدٌ (المشرف) يحمل التفضيلَ ولا يربط تلغرام: يصله في صندوق التطبيق — والأخصائيُّ يُختار له فلا يصله (ليس معتمِداً).
+        await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1, 'physio_opus_protocol_saved') ON CONFLICT DO NOTHING`, [SPEC]);
+        const rec2 = (await resolveInboxRecipients({ event_type: "physio_opus_protocol_saved", branch_id: null, target_user_ids: null, exclude_user_id: null, specialty: null }))
+          .map((r) => r.userId).filter((u) => IDS.includes(u)).sort((a, b) => a - b);
+        await q(`DELETE FROM staff_notification_prefs WHERE user_id = $1 AND event_type = 'physio_opus_protocol_saved'`, [SPEC]);
+        await deliverInboxOnce();
+        const inbox = (await q(`SELECT user_id, link_path FROM staff_inbox WHERE outbox_id = $1 ORDER BY user_id`, [rowsN[0]?.id])).map((r) => [Number(r.user_id), r.link_path]);
+        same("PF.6ث §4.iy **المستلِمون: المسؤولُ والمشرفُ العام وحدهما** (معتمِدُ الخطّة منهم — الحفظُ فعلُ Bionic AI)، **ويصل صندوقَ التطبيق** بلا ربط تلغرام",
+          [rec, rec2, inbox], [[ADMIN, SUP], [ADMIN, SUP], [[ADMIN, `/physio/protocols/${draftId}`], [SUP, `/physio/protocols/${draftId}`]]]);
+      }
 
       // (d) حالةٌ مشابهة ⟵ تطابق المسوّدةَ أوّلاً، و`get_protocol` يقرؤها، والخطّةُ عليها بتنبيهٍ ظاهر أوّلَها وفي الاقتراح والخطّة المعتمَدة.
       const pf4 = await patient("ابهام زنادي ثان");
@@ -2498,9 +2545,18 @@ async function main() {
       resetModel();
       const onDraft = () => lib({ protocol_id: draftId, devices: [dev("electro", { btl_model_id: "btl-4825s-electro" })], dose: { total_sessions: 12, sessions_per_week: 3, session_minutes: 45, why_en: null }, sources: [] });
       queues.writer.push(msg([tu("get_protocol", { protocol_id: draftId })]), msg([tu("submit_plan", onDraft())]));
-      queues.reviewer.push(pass());
       await runAgentOnce({ skipReconcile: true });
       const jf4 = (await jobsOf(pf4))[0];
+      same("PF.7م §4.iy **خطّةٌ على بروتوكولٍ من القائمة القصيرة في «matched» ⟵ لا مراجعَ ثانٍ**: البوّاباتُ وحدها، و`reviewSkipped` في النتيجة، ولا مراجعات",
+        [jf4.status, calls.filter((c) => c.role === "reviewer").length, jf4.result?.reviewSkipped, (jf4.result?.reviews ?? []).length, jf4.result?.protocolFirst?.path,
+          jf4.result?.unresolved?.reviewer ?? null], ["succeeded", 0, "matched", 0, "matched", []]);
+      {
+        const { costReport } = await import("./physio_agent/cost");
+        const rowsC = (await costReport())?.rows ?? [];
+        const byId = (id: number) => rowsC.find((r: any) => r.jobId === id) as any;
+        same("PF.7ك §4.iy **صفحةُ الكلفة تقول «بلا مراجعٍ ثانٍ»** للوظيفة المقبولة بالبوّابات وحدها، لا لما راجعه المراجع (PF.1)",
+          [byId(Number(jf4.id))?.reviewSkipped, byId(Number(jf1.id))?.reviewSkipped], [true, false]);
+      }
       const c4 = ctxOfWriter(writerCalls()[0]);
       const toolRes = JSON.stringify(writerCalls()[1]?.body.messages.at(-1) ?? null);
       const alert = "البروتوكولُ اقترحه Bionic AI من حالةٍ سابقة ولم يعتمده المشرفُ بعد — راجِعه قبل الاعتماد";
@@ -2513,7 +2569,13 @@ async function main() {
       same("PF.8 **الخطّةُ على المسوّدة تُكتب بتنبيهٍ أوّلَها** (الخادمُ أوّلاً) وسطرٍ في سجلّ البوّابات، وفي «الخطّة المقترحة»",
         [jf4.status, plf4?.status, (jf4.result?.final?.gated?.alerts ?? [])[0], (jf4.result?.gateLog ?? []).some((e: any) => e.code === "protocol_unapproved" && e.kind === "warning"),
           JSON.stringify(prop4.json ?? {}).includes(alert)], ["succeeded", "pending", alert, true, true]);
+      {
+        const prop4b = await call("GET", `/api/physio/plans/${plf4?.id}/opus-proposal`, S.admin);
+        same("PF.8ب §4.iy **«الخطّة المقترحة» تقول إنّ لا مراجعَ ثانٍ رآها** (`reviewSkipped`)", [prop4b.json?.reviewSkipped, prop4.json?.reviews ?? null], ["matched", []]);
+      }
+      const ob4 = await maxOutbox();
       const ap4 = await call("POST", `/api/physio/plans/${plf4.id}/approve`, S.admin, await approveBody(plf4.id, [], S.admin));
+      same("PF.9ت §4.iy **اعتمادُ خطّةٍ على بروتوكول المكتبة (ولو مسوّدة) لا يحفظ بروتوكولاً ⟵ لا تنبيه**", (await outbox("physio_opus_protocol_saved", ob4)).length, 0);
       const got4 = await call("GET", `/api/physio/plans/${plf4.id}`, S.admin);
       same("PF.9 **وتُعتمد كما تُعتمد خطّةُ مسوّدة المكتبة** (لا ٤٠٩ «تغيّر الاقتراح») **والتنبيهُ أوّلَ الخطّة المعتمَدة**",
         [ap4.status, ap4.json?.code ?? null, JSON.stringify(got4.json ?? {}).includes(alert)], [200, null, true]);
@@ -2535,6 +2597,30 @@ async function main() {
       await q(`UPDATE physio_protocols SET status = 'draft' WHERE id = $1`, [draftId]);
       same("PF.10 **المعتمَدُ يتقدّم على المسوّدة** — البروتوكولُ نفسُه معتمَداً درجتُه أعلى (`approved` في القائمة)", [after?.approved, (after?.score ?? 0) > before, before > 0], [true, true, true]);
       same("PF.10ب **والخطّةُ على بروتوكولٍ معتمَد بلا تنبيه المسوّدة** (PF.1)", (jf1.result?.final?.gated?.alerts ?? []).some((a: string) => /المشرفُ بعد/.test(a)), false);
+      // (e٢) §4.iy (المراجعة) — **معاينةٌ بمرفق تبقى للمراجع** ولو طابقت القائمةَ القصيرة (قاعدةُ §4.im/§4.hz: البوّاباتُ لا تقرأ تقريراً ولا صورة).
+      {
+        const pfa = await patient("ابهام زنادي مع رنين");
+        const exA = await sign(pfa, { diagnosis: "إبهام زنادي مع تيبّس" }); await waitJobs(pfa, 1); await onlyThis(pfa);
+        const content = Buffer.from("fake-mri-image-bytes");
+        const sha = (await import("crypto")).createHash("sha256").update(content).digest("hex");
+        const docId = Number((await q(`INSERT INTO documents (patient_id, document_type, file_name, file_url) VALUES ($1, 'رنين مغناطيسي — لـ Bionic AI', 'mri.png', '') RETURNING id`, [pfa]))[0].id);
+        await q(`INSERT INTO document_files (document_id, content, mime_type, size_bytes) VALUES ($1, $2, 'image/png', $3)`, [docId, content, content.length]);
+        await q(`INSERT INTO physio_exam_attachments (patient_id, document_id, exam_id, kind, mime_type, size_bytes, pages, sha256, status)
+          VALUES ($1, $2, $3, 'mri', 'image/png', $4, NULL, $5, 'approved')`, [pfa, docId, exA, content.length, sha]);
+        //  المرفقُ يدخل بصمةَ المعاينة (§4.im) — فالوظيفةُ المنتظرة تُحمل على البصمة الجديدة كما لو أُضيف قبل طلبها.
+        await q(`UPDATE physio_agent_jobs SET exam_fingerprint = $1 WHERE patient_id = $2 AND status = 'queued'`, [fingerprintOf((await loadExam(db, exA))!), pfa]);
+        resetModel();
+        queues.writer.push(msg([tu("submit_plan", onDraft())]));
+        queues.reviewer.push(pass());
+        await runAgentOnce({ skipReconcile: true });
+        const jfa = (await jobsOf(pfa))[0];
+        const rv = calls.find((c) => c.role === "reviewer");
+        const rvHasImage = JSON.stringify(rv?.body.messages ?? []).includes('"type":"image"');
+        same("PF.10ج §4.iy **خطّةٌ على بروتوكولٍ من القائمة القصيرة لمعاينةٍ بمرفق ⟵ المراجعُ يراجعها ويرى المرفق** — لا `reviewSkipped`، والطريقُ «matched»",
+          [jfa.status, (jfa.result?.protocolFirst?.candidates ?? []).some((c: any) => c.code === (jf4.result?.protocolFirst?.chosenCode ?? "")), jfa.result?.protocolFirst?.path,
+            calls.filter((c) => c.role === "reviewer").length, rvHasImage, jfa.result?.reviewSkipped ?? null, (jfa.result?.reviews ?? []).length],
+          ["succeeded", true, "matched", 1, true, null, 1]);
+      }
 
       // (f) المؤرشفُ مانعٌ كما كان ولو طابق.
       {
@@ -2546,6 +2632,8 @@ async function main() {
         try { await runAgentOnce({ skipReconcile: true }); } finally { await q(`UPDATE physio_protocols SET is_archived = false WHERE id = $1`, [draftId]); }
         const jf5 = (await jobsOf(pf5))[0];
         same("PF.11 **بروتوكولٌ أُرشف ⟵ `protocol_missing` مانعٌ كما كان** (المسوّدةُ وحدها صارت تمرّ)", [jf5.status, jf5.error_detail], ["failed", "protocol_missing"]);
+        same("PF.11ب §4.iy **البوّابةُ المانعة في «matched» بلا مراجع**: تُعيد الكاتبَ في الجولتين الأوليين وتُفشل في الأخيرة `gates_blocking` — ولا مراجعَ ولا تخطٍّ مسجَّل",
+          [jf5.error_code, writerCalls().length, calls.filter((c) => c.role === "reviewer").length, jf5.result?.reviewSkipped ?? null], ["gates_blocking", 3, 0, null]);
       }
 
       // (h) §4.ix (المراجعة) — مسوّدةٌ حُذفت خطّتُها المصدر لا تُستعمل، ومسوّدةٌ لحالةٍ بعد عملية لا تُطابَق لمن لا تسجّل معاينتُه العملية.
@@ -2591,8 +2679,49 @@ async function main() {
         queues.reviewer.push(pass());
         await runAgentOnce({ skipReconcile: true });
         const jf6 = (await jobsOf(pf6))[0];
-        same("PF.12 **الاستئنافُ من `submitted` في «matched»**: لا كاتبَ ثانيةً، والمراجعُ بلا بحث، والطريقُ «matched»",
-          [cpMode, jf6.status, writerCalls().length, webTools(calls.find((c) => c.role === "reviewer")), jf6.result?.protocolFirst?.path], ["matched", "succeeded", 0, [], "matched"]);
+        same("PF.12 **الاستئنافُ من `submitted` في «matched»** (خطّةٌ على بروتوكولٍ من خارج القائمة): لا كاتبَ ثانيةً، والمراجعُ بلا بحث، والطريقُ «matched»",
+          [cpMode, jf6.status, writerCalls().length, webTools(calls.find((c) => c.role === "reviewer")), jf6.result?.protocolFirst?.path, jf6.result?.reviewSkipped ?? null],
+          ["matched", "succeeded", 0, [], "matched", null]);
+      }
+      // (g2) §4.iy — الاستئنافُ في «matched» بخطّةٍ على بروتوكولٍ من القائمة: من `submitted` ثمّ من `saving` — لا كاتبَ ولا مراجع، و`reviewSkipped` يعبر النقطتين.
+      {
+        const pf9 = await patient("استئناف بلا مراجع");
+        await sign(pf9, { diagnosis: "إبهام زنادي مع تيبّس" }); await waitJobs(pf9, 1); await onlyThis(pf9);
+        resetModel();
+        let stopAt: string | null = "after_checkpoint_submitted";
+        setPipelineHookForTests((point) => { if (point === stopAt) { stopAt = point === "after_checkpoint_submitted" ? "after_checkpoint_saving" : null; throw new AgentStop("shutdown"); } });
+        queues.writer.push(msg([tu("submit_plan", onDraft())]));
+        const seen: unknown[] = [];
+        try {
+          await runAgentOnce({ skipReconcile: true });
+          seen.push((await jobsOf(pf9))[0]?.checkpoint?.stage);
+          await q(`UPDATE physio_agent_jobs SET locked_by = NULL, locked_at = NULL WHERE patient_id = $1`, [pf9]);
+          resetModel();
+          await runAgentOnce({ skipReconcile: true });
+          const cp9 = (await jobsOf(pf9))[0]?.checkpoint;
+          seen.push(cp9?.stage, cp9?.reviewSkipped ?? null, calls.length);
+          await q(`UPDATE physio_agent_jobs SET locked_by = NULL, locked_at = NULL WHERE patient_id = $1`, [pf9]);
+          resetModel();
+          await runAgentOnce({ skipReconcile: true });
+        } finally { setPipelineHookForTests(null); }
+        const jf9 = (await jobsOf(pf9))[0];
+        same("PF.16 §4.iy **الاستئنافُ في «matched» بخطّةٍ من القائمة** من `submitted` ثمّ من `saving`: لا كاتبَ ولا مراجع، و`reviewSkipped` في النقطة والنتيجة",
+          [...seen, jf9.status, calls.length, jf9.result?.reviewSkipped, jf9.result?.protocolFirst?.path],
+          ["submitted", "saving", "matched", 0, "succeeded", 0, "matched", "matched"]);
+        //  والتبنّي (وظيفةُ مسوّدة الاستمارة ⟵ التوقيع) يحمل الطريقَ وتخطّيَ المراجع إلى نقطة «الحفظ».
+        const { adoptionCheckpoint } = await import("./physio_agent/store");
+        const acp = adoptionCheckpoint({ id: Number(jf9.id), result: jf9.result } as any);
+        same("PF.17 §4.iy **نقطةُ التبنّي تحمل `reviewSkipped` والطريق** (كانت تُكتب «library» بعد التبنّي)",
+          [acp.stage, acp.reviewSkipped, acp.pf?.passMode, acp.pf?.startMode, (acp.pf?.candidates ?? []).length > 0,
+            adoptionCheckpoint({ id: 1, result: { proposal: {} } } as any).reviewSkipped ?? null], ["saving", "matched", "matched", "matched", true, null]);
+      }
+      {
+        //  §4.iy — النصوصُ لا تَعِد بمراجعٍ لا يجري: الكاتبُ يعلم أنّه آخرُ فحصٍ سريريّ في «البروتوكول أوّلاً».
+        const { WRITER_SYSTEM } = await import("./physio_agent/prompts");
+        const { MATCHED_TASK_LINE } = await import("./physio_agent/context");
+        same("PF.18 §4.iy **نصّا الكاتب و«PROTOCOL FIRST» يقولان: لا مراجعَ ثانٍ للخطّة على بروتوكولٍ من القائمة**",
+          [/NO SECOND REVIEW \(PROTOCOL FIRST\)/.test(WRITER_SYSTEM), /nor for a plan on a shortlisted protocol in a PROTOCOL FIRST/.test(WRITER_SYSTEM.replace(/\s+/g, " ")),
+            /deterministic gates are the only reviewer in this pass/.test(MATCHED_TASK_LINE("x", false))], [true, true, true]);
       }
       // (i) §4.ix (المراجعة) — الاستئنافُ بعد «لا بروتوكولَ يناسب»: الطريقُ الأوّل محفوظ (القائمةُ ووضعُ البداية)، والسياقُ بلا «البروتوكول أوّلاً».
       {

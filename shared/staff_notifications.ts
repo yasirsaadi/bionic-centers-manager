@@ -71,6 +71,9 @@ export const STAFF_EVENTS: readonly StaffEventDef[] = [
   //  §4.im التكملة (ترحيل ٢٣٢) — مرفقٌ أضافه الأخصائيُّ بعد توقيع المعاينة: للمسؤول والمشرف العام؛ وقرارُه لمن أضافه.
   { key: "physio_exam_attachment_pending", label: "مرفقٌ (تقريرٌ أو رنينٌ أو أشعّة) أُضيف بعد توقيع معاينةٍ ينتظر اعتمادك", group: "العلاج الطبيعي", scope: "global" },
   { key: "physio_exam_attachment_decided", label: "مرفقُه بعد توقيع المعاينة اعتُمد أو رُفض", group: "العلاج الطبيعي", scope: "targeted" },
+  //  §4.iy (ترحيل ٢٣٨) — بروتوكولٌ جديد اقترحه Bionic AI حُفظ في المكتبة مسوّدةً عند اعتماد خطّةٍ «خارج المكتبة»: لمعتمِدي البروتوكولات (سليم والمسؤول)
+  //  ليراجعوه ويعتمدوه أو يؤرشفوه — بلا اسم مريضٍ ولا رمزه (البروتوكولُ عامّ).
+  { key: "physio_opus_protocol_saved", label: "بروتوكولٌ جديد اقترحه Bionic AI حُفظ في المكتبة مسوّدةً — للمراجعة والاعتماد", group: "العلاج الطبيعي", scope: "global" },
 ] as const;
 
 export const STAFF_EVENT_KEYS: readonly string[] = STAFF_EVENTS.map((e) => e.key);
@@ -140,7 +143,9 @@ export function staffEventDeliverable(u: StaffEligibilityUser, event: string, ta
 }
 const PHYSIO_APPROVER_EVENTS = ["physio_plan_pending", "physio_exam_red_flag_pending", "physio_opus_plan_ready", "physio_opus_plan_versioned", "physio_substitute_pending",
   //  §4.hf التكملة ٢ — طلبُ استعمال Bionic AI يعتمده المشرفُ العام أيضاً (قرارُ المالك ٢٠٢٦-١٢-٠١، ترحيل ٢١٣).
-  "physio_ai_access_pending", "physio_exam_attachment_pending"];
+  "physio_ai_access_pending", "physio_exam_attachment_pending",
+  //  §4.iy — مَن يعتمد البروتوكولات (`canApproveProtocols` = المسؤولُ أو المشرفُ العام) يُنبَّه بالمسوّدة الجديدة في المكتبة.
+  "physio_opus_protocol_saved"];
 const PHYSIO_WRITER_EVENTS = ["physio_plan_decided", "physio_session_note", "physio_assessment_due", "physio_exam_red_flag_decided", "physio_opus_questions",
   "physio_opus_plan_versioned", "physio_ai_access_decided", "physio_exam_attachment_decided"];
 const PHYSIO_EXECUTOR_EVENTS = ["physio_plan_assigned", "physio_opus_plan_versioned", "physio_substitute_decided"];
