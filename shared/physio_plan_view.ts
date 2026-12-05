@@ -28,6 +28,8 @@ export interface PlanView {
   titleAr: string; protocolTitle: string | null; mode: PlanSnapshot["mode"];
   dose: { totalSessions: number | null; sessionsPerWeek: number | null; sessionMinutes: number | null; weeks: number | null };
   precautions: string[]; stopRules: string[]; forbidden: string[]; urgentReferral: string[]; constraints: string[];
+  /** سليم Q7 (§4.iq) — تنبيهاتُ ما بعد العملية (لا تمنع): الدورانُ الخارجيّ الخفيف بعد المدخل الخلفيّ، والثنيُ بلا تحميل بحسب الجرّاح. */
+  cautions: string[];
   measures: { nameAr: string; unitAr: string | null; min: number; max: number; higherIsBetter: boolean }[];
   phases: PlanViewPhase[]; home: { text: string | null; exercises: { nameAr: string; dose: string }[] };
   reassessAt: string | null;
@@ -58,6 +60,7 @@ export interface PlanViewInput {
   cards: ReadonlyMap<number, ConstraintCardTexts & { homeSuitable?: boolean }>; constraints: readonly ExamConstraint[];
   /** يومُ بدء العدّ لإعادة التقييم: يومُ الاعتماد، أو اليومُ للمسوّدة. */ startDay: string;
   urgentReferral: readonly string[];
+  /** سليم Q7 — تنبيهاتُ ما بعد العملية (`protocolDefaultConstraintsForCode(...).cautions`). */ cautions?: readonly string[];
 }
 
 /** قاعدةُ التوقّف للبند: ما في اللقطة إن حملت الحقلَ (ولو `null`)، وإلّا البطاقةُ الحيّة. */
@@ -114,7 +117,8 @@ export function buildPlanView(i: PlanViewInput): PlanView {
     dose: { totalSessions: s.totalSessions, sessionsPerWeek: s.sessionsPerWeek, sessionMinutes: s.sessionMinutes, weeks },
     precautions: lines(s.texts.precautionsAr), stopRules: lines(s.texts.stopRulesAr),
     forbidden: s.forbidden.map((f) => `${f.nameAr}: ${f.reasonAr}`), urgentReferral: i.urgentReferral.slice(),
-    constraints: i.constraints.map((c) => c.labelAr),
+    //  §4.iq (Q7) — القيدُ الافتراضيّ بعد العملية بنهايته في نصّه («— حتى 2026-12-08 (أسبوعٌ من تاريخ العملية)»)، ومرّةً لكلّ نصّ.
+    constraints: Array.from(new Set(i.constraints.map((c) => c.labelAr))), cautions: (i.cautions ?? []).slice(),
     measures: (s.measures ?? []).map((m) => ({ nameAr: m.nameAr, unitAr: m.unitAr, min: m.min, max: m.max, higherIsBetter: m.higherIsBetter })),
     phases, home: { text: s.texts.homeProgramAr, exercises: homeEx }, reassessAt: addDays(i.startDay, REASSESS_DAYS),
   };
@@ -200,7 +204,9 @@ export function doctorSummary(i: SummaryInput): SummaryPoint[] {
   else pt("missing", "ما يستدعي الاستبعاد أو ما ينقص", "لا علامةَ خطر ولا نقصَ في المعاينة", "system");
   //  ٤. أهمُّ قيود السلامة.
   //  §4.iq — القيدُ الرقميّ بحدّه («لا ثنيَ للركبة فوق 90°») لا باسمه العامّ.
-  const safety = [...i.constraints.map((c) => (c.limitDeg != null ? c.labelAr : CONSTRAINT_LABELS[c.key] ?? c.labelAr)), ...i.forbidden.slice(0, 3)];
+  //  سليم Q7 — والقيدُ الافتراضيّ بعد العملية بنصّه ونهايته.
+  const safety = [...Array.from(new Set(i.constraints.map((c) => (c.limitDeg != null || c.source === "protocol_default" ? c.labelAr : CONSTRAINT_LABELS[c.key] ?? c.labelAr)))),
+    ...i.forbidden.slice(0, 3)];
   if (safety.length) pt("safety", "أهمُّ قيود السلامة", safety.join(" · "), i.constraints.some((c) => c.source === "exam_field" || c.source === "exam_text") ? "doctor" : "system");
   //  ٥. القرارُ التالي.
   const violations = i.findings.filter((f) => f.kind === "violation").length, unverified = i.findings.filter((f) => f.kind === "unverified").length;
@@ -483,6 +489,7 @@ export function therapistBrief(view: PlanView, exec: ExecSheet): TherapistBrief 
     ...exec.diagnosis.blockers.map((b) => `لا تبدأ قبل تصحيح: ${briefText(b, 120)}`),
     ...view.forbidden.map((f) => `ممنوع: ${briefText(f, 120)}`),
     ...view.constraints.map((c) => `قيدُ المعاينة: ${c}`),
+    ...(view.cautions ?? []).map((c) => `تنبيه: ${c}`),
   ];
   //  قواعدُ التوقّف ومعاييرُ الانتقال **كاملةً** — شرطُ سلامةٍ لا يُقصّ ولا يُسقط (مراجعةُ الفرع المستقلّة: الشرطُ الرابع كان يسقط).
   const stopWhen = view.stopRules.map((l) => l.replace(STOP_PREFIX, "").trim()).filter(Boolean);

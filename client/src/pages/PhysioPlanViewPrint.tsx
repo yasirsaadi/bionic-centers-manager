@@ -281,6 +281,7 @@ export default function PhysioPlanViewPrint() {
                   {ph.progressWhen && <div>ينتقل حين: {ph.progressWhen}</div>}{ph.education && <div>التعليم: {ph.education}</div>}</div>
               ))}
               {v.constraints.length > 0 && <div><b>قيودُ المعاينة:</b> {v.constraints.join("؛ ")}</div>}
+              {(v.cautions ?? []).length > 0 && <div data-testid="pv-postop-cautions"><b>تنبيهاتُ ما بعد العملية:</b> {(v.cautions ?? []).join("؛ ")}</div>}
               {v.forbidden.length > 0 && <div><b>ممنوع:</b> {v.forbidden.join("؛ ")}</div>}
               {v.urgentReferral.length > 0 && <div><b>إحالةٌ عاجلة إذا ظهر:</b>{v.urgentReferral.map((l, i) => <div key={i}>• {l}</div>)}</div>}
               {v.measures.length > 0 && <div><b>ما يُقاس:</b> {v.measures.map((m) => m.nameAr).join(" · ")}</div>}

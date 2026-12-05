@@ -31,7 +31,7 @@ import { AgentJobError, cancelActiveJobsTx, enqueueReviseTx, jobOf, lockPatientA
 import { AgentStop } from "./model";
 import { constraintCards, examConstraintsOfRow, planJobQa } from "./constraints";
 import type { QaRound } from "@shared/physio_agent";
-import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, isConstraintIssue } from "@shared/physio_constraint_gate";
+import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintIdentity, constraintVerdict, isConstraintIssue } from "@shared/physio_constraint_gate";
 import { DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "@shared/physio_protocols";
 
 const rows = (r: any): Record<string, any>[] => (r?.rows ?? []) as Record<string, any>[];
@@ -322,23 +322,27 @@ export async function buildEditGateContext(ex: any, plan: Record<string, any>, b
       baseVersion: plan.opus_version ?? null, examConfirm: examConfirmOf(live),
       examPrecautions: live ? examPrecautions(readStoredAssessment(live.assessment)) : [],
       //  واقعةُ ٣٢٩٠ — قيودُ المعاينة الصريحة ونصوصُ البطاقات كاملةً: كلُّ نسخةٍ تُفحص بها (الاعتمادُ والتصحيحُ والتعديلُ وقبولُ اقتراح Bionic AI).
-      constraints: await planConstraints(ex, patientId, live, plan), constraintCards: await constraintCards(ex, exIds) },
+      constraints: await planConstraints(ex, patientId, live, plan, protocol?.code ?? null), constraintCards: await constraintCards(ex, exIds),
+      //  سليم Q7 — القيدُ الافتراضيّ ذو النهاية يحكم المراحلَ التي قد تبدأ قبلها: من اليوم بعد ما نُفّذ، بجلسةٍ في اليوم على الأكثر.
+      constraintTiming: { sessionsDone: done } },
     exam: live, protocol,
     basis: await basisOf(ex, patientId, live, gate?.code ?? null, Number(plan.branch_id), candidate.mode === "library" ? candidate.protocolId : null),
   };
 }
 /** §4.hx — **قيودُ الخطّة**: معاينةُ الإصدار الثاني أو الثالث للبوّابة واتّحادُها بأحدث معاينة علاجٍ طبيعيّ بأيّ استمارة (قد تكون الأولى بنصٍّ يمنع الانحناء). */
-async function planConstraints(ex: any, patientId: number, live: ExamRow | null, plan: Record<string, any>) {
-  return examConstraintsUnion(ex, patientId, live, await planJobQa(ex, plan));
+async function planConstraints(ex: any, patientId: number, live: ExamRow | null, plan: Record<string, any>, protocolCode: string | null) {
+  return examConstraintsUnion(ex, patientId, live, await planJobQa(ex, plan), protocolCode);
 }
 /** §4.hx — اتّحادُ قيود المعاينة الحيّة (بأجوبتها) وأحدثِ معاينة علاجٍ طبيعيّ بأيّ استمارة — **مصدرٌ واحد** للاعتماد (`planConstraints`)
  *  ولقرار إعادة الكاتب في الوظيفة (`reviewNeedsRewrite`): ما يحجب الاعتمادَ هو ما يُعيد الكاتب. */
-export async function examConstraintsUnion(ex: any, patientId: number, live: (ExamRow & { plan?: string | null }) | null, qa: readonly QaRound[]) {
-  const out = examConstraintsOfRow(live, qa);
+export async function examConstraintsUnion(ex: any, patientId: number, live: (ExamRow & { plan?: string | null }) | null, qa: readonly QaRound[],
+  protocolCode: string | null = null) {
+  //  سليم Q7 — بالقيود الافتراضية بعد العملية (من المعاينة ورمز البروتوكول)، والاتّحادُ بالهويّة (`constraintIdentity`): قيدُ أسبوعٍ لا يُسقط قيدَ المعاينة بلا نهاية.
+  const out = examConstraintsOfRow(live, qa, { protocolCode });
   const newestAny = await newestPhysioExamId(ex, patientId);
   if (newestAny && newestAny !== live?.id) {
     const other = await loadExam(ex, newestAny);
-    for (const c of examConstraintsOfRow(other, [])) if (!out.some((x) => x.key === c.key)) out.push(c);
+    for (const c of examConstraintsOfRow(other, [], { protocolCode })) if (!out.some((x) => constraintIdentity(x) === constraintIdentity(c))) out.push(c);
   }
   return out;
 }
@@ -502,7 +506,7 @@ export async function onOpusPlanClosingTx(tx: any, planId: number, reason: "plan
 /** **مراجعةُ المعتمِد لبنودٍ «لم يُتحقَّق من توافقها»** — ببصمتها الآن. والمخالفةُ لا تُراجَع (تُزال أو تُعدَّل أو تُستبدل)، والهدفُ المجهول خطأ. */
 function withConstraintReviews(c: PlanSnapshot, ctx: EditGateContext, targets: readonly string[] | undefined, byName: string | null): { ok: true; snapshot: PlanSnapshot } | Refused {
   if (!targets?.length) return { ok: true, snapshot: c };
-  const v = constraintVerdict(c, ctx.constraints ?? [], ctx.constraintCards ?? new Map());
+  const v = constraintVerdict(c, ctx.constraints ?? [], ctx.constraintCards ?? new Map(), ctx.constraintTiming);
   const out = clone(c);
   const reviews = (out.constraintReviews ?? []).slice();
   for (const t of targets) {
@@ -539,7 +543,7 @@ export async function proposalConstraintCheck(planId: number) {
   if (!pc) return null;
   const { plan, result, exam, candidate } = pc;
   const g = await buildEditGateContext(db, plan, null, candidate, { examId: exam?.id ?? null });
-  const v = constraintVerdict(candidate, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map());
+  const v = constraintVerdict(candidate, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map(), g.ctx.constraintTiming);
   return {
     constraints: v.constraints, findings: v.findings, reviewedTargets: v.reviewedTargets,
     constraintIssueIds: (g.ctx.constraints?.length ?? 0) > 0 ? unresolvedMajorsOf(result).filter(isConstraintIssue).map((i) => i.id) : [],
@@ -712,7 +716,7 @@ export async function correctProposalConstraints(planId: number, body: any, acto
     const next = { ...result, final: { ...result.final, regated: { snapshot: res.snapshot, gateLog: res.log, at, gated },
       ...(touchedConstraints ? { constraintFix: stamp } : {}), ...(schedIn.length || doseIn.length ? { scheduleFix: stamp } : {}) } };
     await tx.execute(sql`UPDATE physio_agent_jobs SET result = ${JSON.stringify(next)}::jsonb, updated_at = now() WHERE id = ${job.id}`);
-    const v = constraintVerdict(res.snapshot, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map());
+    const v = constraintVerdict(res.snapshot, g.ctx.constraints ?? [], g.ctx.constraintCards ?? new Map(), g.ctx.constraintTiming);
     await logAudit({ entityType: "physio_plan", entityId: planId, action: "proposal_constraint_fix", userId: actor.userId, userName: actor.name, branchId: plan.branch_id,
       newValues: { jobId: Number(job.id), removed: removes.map(key), removedDevices: removeDevices, adapted: adapts.map(key), reviewed: reviewTargets, remaining: v.findings.map((f) => `${f.kind}:${f.target}`),
         ...(schedIn.length ? { deviceSchedule: schedIn } : {}), ...(doseIn.length ? { exerciseDose: doseIn } : {}) },

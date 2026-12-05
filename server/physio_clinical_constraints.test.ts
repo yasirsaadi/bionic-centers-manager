@@ -5,7 +5,7 @@
 //   ٦٥ (رفع مقدّمة القدم جالساً) «بمساعدة المعالج أو باليد» — وتتكرّر المساعدةُ في البرنامج المنزليّ. والمراجِعُ صنّفها «كبيرة لم تُحلّ».
 // ق. القواعدُ الصرفة · أ. الاقتراحُ يُحفظ للتصحيح والاعتمادُ يُحجب ولو بالإقرار · ب. التصحيحُ وإعادةُ الفحص والاعتمادُ بنسخةٍ مصحَّحة ·
 // ج. التعديلُ بعد الاعتماد يُعاد فحصُه · د. علامةٌ حمراء موجبة محجوبة · هـ. النفيُ الصريح ليس «بلا جواب» · و. بلا قيود لا شيء يتغيّر ·
-// ز. المعالجُ لا يطبع اقتراحاً غيرَ معتمَد.
+// ز. المعالجُ لا يطبع اقتراحاً غيرَ معتمَد. · ي. قيودُ الركبة والورك والصلاة (Q8) · ل. القيودُ الافتراضية بعد العمليات (Q7 — §4.iq).
 //
 // **بنموذجٍ مزيّف** (`setAgentModelForTests`) على Postgres محلّي — لا مفتاحَ ولا طلبَ خارجيّ، ولا يُلمس سجلٌّ إنتاجيّ.
 
@@ -36,8 +36,9 @@ import { softDeletePatient } from "./patients/trash_store";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import {
   constraintVerdict, examConstraints, isConstraintIssue, itemRequirementHits, stableFingerprint, type ConstraintSnapshotView,
-  agentConstraintRuleLines, MOVEMENT_TAGS,
+  agentConstraintRuleLines, MOVEMENT_TAGS, constraintIdentity,
 } from "@shared/physio_constraint_gate";
+import { addDaysYmd, protocolDefaultConstraintsForCode } from "@shared/physio_postop_defaults";
 import { parseExamV2 } from "@shared/physio_exam_v2";
 import { SEED as TAG_SEED, TAGS as TAG_LIST } from "./migrations/234_physio_exercise_movement_tags";
 import { parsePlanEdit } from "@shared/physio_plan_versions";
@@ -992,6 +993,156 @@ async function main() {
       same("ي.١٠ **الاعتمادُ محجوبٌ بها** (٤٠٩)، و«أزِل» ثمّ مراجعةُ ما بقي ⟵ يُعتمد",
         [aY1.status, aY1.json?.code, rmY.status, (rmY.json?.findings ?? []).filter((f: any) => f.kind === "violation").length, rvY.status, aY2.status],
         [409, "proposal_gates_blocking", 200, 0, 200, 200]);
+    }
+
+    // ══ ل. جوابُ سليم Q7 (§4.iq): القيودُ الافتراضية بعد العمليات — بمدّتها من تاريخ العملية، ونطاقِ المراحل، وتعليماتِ الجرّاح ═══════════════
+    console.log("\n── ل. القيودُ الافتراضية بعد العمليات (Q7) ──");
+    {
+      const D = addDaysYmd(today, -3);
+      const pd = (core: Record<string, unknown>, module: Record<string, unknown> = {}, code: string | null = null, asOf = today) =>
+        protocolDefaultConstraintsForCode(code, { core: { surgery: "yes", surgeryDate: D, ...core }, module }, { asOf });
+      const brief = (r: ReturnType<typeof pd>) => r.constraints.map((c) => [c.key, c.limitDeg ?? null, c.untilDate ?? null, c.source]);
+      same("ل.١ **استبدالُ الركبة**: لا ثنيَ فوق 90° أسبوعاً من تاريخ العملية (يُرفع في اليوم السابع)، ومنتهٍ يومَ الخطّة لا يُكتب، و«تسمح» ترفعه، "
+        + "و«تمنع حتى» أبعدُ المدّتين، و«تمنع» بلا تاريخ بلا نهاية، وبلا تاريخ عمليةٍ بلا نهاية — ومن رمز البروتوكول وحده (الاستمارةُ الأولى بتاريخها)",
+        [brief(pd({ surgeryType: "tka" })), pd({ surgeryType: "tka" }).constraints[0]?.labelAr, brief(pd({ surgeryType: "tka" }, {}, null, addDaysYmd(D, 7))),
+          brief(pd({ surgeryType: "tka", surgeonDefaultOrder: "allows" })), brief(pd({ surgeryType: "tka", surgeonDefaultOrder: "forbids", surgeonOrderUntil: addDaysYmd(D, 20) })),
+          brief(pd({ surgeryType: "tka", surgeonDefaultOrder: "forbids", surgeonOrderUntil: addDaysYmd(D, 2) })), brief(pd({ surgeryType: "tka", surgeonDefaultOrder: "forbids" })),
+          brief(pd({ surgeryType: "tka", surgeryDate: null })), /تاريخُ العملية غير مسجَّل/.test(pd({ surgeryType: "tka", surgeryDate: null }).constraints[0]?.labelAr ?? ""),
+          protocolDefaultConstraintsForCode("tka-geriatric", { surgeryDate: D }, { asOf: today }).constraints.map((c) => [c.key, c.untilDate])],
+        [[["knee_flexion_limit", 90, addDaysYmd(D, 7), "protocol_default"]], `لا ثنيَ للركبة فوق 90° — حتى ${addDaysYmd(D, 7)} (أسبوعٌ من تاريخ العملية)`, [],
+          [], [["knee_flexion_limit", 90, addDaysYmd(D, 21), "protocol_default"]], [["knee_flexion_limit", 90, addDaysYmd(D, 7), "protocol_default"]],
+          [["knee_flexion_limit", 90, null, "protocol_default"]], [["knee_flexion_limit", 90, null, "protocol_default"]], true, [["knee_flexion_limit", addDaysYmd(D, 7)]]]);
+      same("ل.٢ **خياطةُ الغضروف**: لا ثنيَ مع التحميل ستّةَ أسابيع (الأسوأ من ٤–٦) وتنبيهُ الثني بلا تحميل، والاستئصالُ والتنكّسيُّ بلا قيد، "
+        + "و«عمليةُ غضروف» بلا مسار ⟵ الأسوأ، والرباطُ مع خياطة الغضروف ⟵ القيدُ نفسُه، و«تسمح» ترفعه",
+        [brief(pd({}, { condition: "meniscal", meniscalTrack: "post_repair" })), pd({}, { condition: "meniscal", meniscalTrack: "post_repair" }).cautions.map((c) => c.key),
+          brief(pd({ surgeryType: "meniscus" }, { condition: "meniscal", meniscalTrack: "post_meniscectomy" })), brief(pd({ surgery: "no" }, { condition: "meniscal", meniscalTrack: "degenerative" })),
+          brief(pd({ surgeryType: "meniscus" })), /يُعامَل خياطةً/.test(pd({ surgeryType: "meniscus" }).constraints[0]?.evidenceAr ?? ""),
+          brief(pd({}, { condition: "acl", aclStage: "postop", concurrentMeniscalRepair: "yes" })).map((x) => x[0]),
+          brief(pd({ surgeonDefaultOrder: "allows" }, { condition: "meniscal", meniscalTrack: "post_repair" }))],
+        [[["no_loaded_knee_flexion", null, addDaysYmd(D, 42), "protocol_default"]], ["meniscal_unloaded_flexion"], [], [],
+          [["no_loaded_knee_flexion", null, addDaysYmd(D, 42), "protocol_default"]], true, ["no_loaded_knee_flexion"], []]);
+      same("ل.٣ **الرباطُ الصليبيّ**: لا قيدَ افتراضيّاً — إلّا تورّمٌ شديد (3+) أو ألمٌ شديد (7 من 10) فلا ثنيَ فوق 90° بلا نهاية، أو منعُ الجرّاح؛ وقبل العملية لا شيء",
+        [brief(pd({ surgeryType: "acl", painNow: 4 }, { condition: "acl", aclStage: "postop", swellingStroke: "2+" })),
+          brief(pd({ surgeryType: "acl", painNow: 2 }, { condition: "acl", aclStage: "postop", swellingStroke: "3+" })),
+          brief(pd({ surgeryType: "acl", painNow: 7 }, { condition: "acl", aclStage: "postop", swellingStroke: "1+" })),
+          brief(pd({ surgeryType: "acl", surgeonDefaultOrder: "forbids", surgeonOrderUntil: addDaysYmd(today, 10) }, { condition: "acl", aclStage: "postop" })),
+          brief(protocolDefaultConstraintsForCode("acl-reconstruction-adult", { core: { surgery: "no", painNow: 9 }, module: { condition: "acl", aclStage: "preop", swellingStroke: "3+" } }, { asOf: today }))],
+        [[], [["knee_flexion_limit", 90, null, "protocol_default"]], [["knee_flexion_limit", 90, null, "protocol_default"]],
+          [["knee_flexion_limit", 90, addDaysYmd(today, 11), "protocol_default"]], []]);
+      const tha = (approach: string | null) => pd({ surgeryType: "tha" }, { condition: "tha", ...(approach ? { thaApproach: approach } : {}) });
+      same("ل.٤ **استبدالُ الورك**: الخلفيّ ⟵ لا دورانَ داخليّاً والخارجيُّ الخفيف تنبيهٌ لا منع، والأماميّ ⟵ لا دورانَ خارجيّاً، والمجهولُ والفارغُ والوحشيّ ⟵ الاثنان — "
+        + "ستّةَ أسابيع من العملية",
+        [brief(tha("posterior")).map((x) => [x[0], x[2]]), tha("posterior").cautions.map((c) => c.key), brief(tha("anterior")).map((x) => x[0]), tha("anterior").cautions.length,
+          brief(tha("unknown")).map((x) => x[0]), brief(tha(null)).map((x) => x[0]), brief(tha("lateral")).map((x) => x[0]),
+          brief(pd({ surgeryType: "tha" }, { condition: "tha", thaApproach: "posterior" }, null, addDaysYmd(D, 42)))],
+        [[["no_hip_internal_rotation", addDaysYmd(D, 42)]], ["tha_posterior_mild_er"], ["no_hip_external_rotation"], 0,
+          ["no_hip_internal_rotation", "no_hip_external_rotation"], ["no_hip_internal_rotation", "no_hip_external_rotation"], ["no_hip_internal_rotation", "no_hip_external_rotation"], []]);
+      same("ل.٥ **إصلاحُ الكفّة**: بلا تعليماتٍ واضحة ⟵ السلبيُّ والبندوليّ وحدهما بلا نهاية، و«تسمح» ترفعه، و«تمنع حتى» تاريخٌ ينهيه — ومن الحالة أو رمز البروتوكول",
+        [brief(pd({ surgeryType: "rotator_cuff" })), brief(pd({ surgeryType: "rotator_cuff", surgeonDefaultOrder: "allows" })),
+          brief(pd({ surgeryType: "rotator_cuff", surgeonDefaultOrder: "forbids", surgeonOrderUntil: addDaysYmd(today, 30) })),
+          brief(pd({ surgery: "no" }, { condition: "cuff_repair" })).map((x) => x[0]),
+          protocolDefaultConstraintsForCode("rotator-cuff-repair-adult", {}, { asOf: today }).constraints.map((c) => c.key),
+          protocolDefaultConstraintsForCode("knee-meniscal-adult", {}, { asOf: today }).constraints.length],
+        [[["shoulder_passive_only", null, null, "protocol_default"]], [], [["shoulder_passive_only", null, addDaysYmd(today, 31), "protocol_default"]],
+          ["shoulder_passive_only"], ["shoulder_passive_only"], 0]);
+      //  المطابقةُ بنصّ البطاقة ومنطقتها — بلا قاعدة بيانات.
+      const exK = (id: number, nameAr: string, steps: string) => ({ exerciseId: id, nameAr, nameEn: nameAr, doseNote: null, doseNoteEn: null, note: null, noteEn: null, card: { steps, stepsEn: null } });
+      const cardK = (region: string, steps: string, tags: string[] = []) => ({ nameAr: null, nameEn: null, startPosition: null, startPositionEn: null, steps, stepsEn: null,
+        cues: null, cuesEn: null, easier: null, easierEn: null, harder: null, harderEn: null, equipment: null, equipmentEn: null, doseNote: null, doseNoteEn: null, region, movementTags: tags });
+      const svK = (phases: { pos: number; from: number; ex: ReturnType<typeof exK>[] }[], home: string | null = null): ConstraintSnapshotView => ({ devices: [],
+        texts: { homeProgramAr: home, homeProgramEn: null }, constraintReviews: [],
+        phases: phases.map((p) => ({ position: p.pos, nameAr: `م${p.pos}`, sessionFrom: p.from, education: null, educationEn: null, notes: null, notesEn: null, exercises: p.ex })) });
+      const kindsK = (v: ReturnType<typeof constraintVerdict>) => v.findings.map((f) => [f.target, f.kind]);
+      const menisc = examConstraints({ core: { surgery: "yes", surgeryType: "meniscus", surgeryDate: D }, module: { condition: "meniscal", meniscalTrack: "post_repair" } }, [], { asOf: today });
+      const mCards = new Map([[1, cardK("knee", "Mini squat to 45° holding a chair")], [2, cardK("knee", "اجلس على الكرسي ثم قم من الكرسي ببطء")], [3, cardK("knee", "استلقِ على ظهرك وازلق الكعب نحو الإلية حتى 60°")],
+        [4, cardK("hip", "Step-ups onto a 10 cm box")], [5, cardK("lumbar", "حرّك الحوض ببطء", ["kneeling"])]]);
+      same("ل.٦ **ثنيُ الركبة مع التحميل** (الغضروف): القرفصاءُ بأيّ عمق والجلوسُ والقيام والخطوةُ مخالفة، والثنيُ مستلقياً بلا تحميل «لم يُتحقَّق»، ووسمُ الحبو مخالفة",
+        kindsK(constraintVerdict(svK([{ pos: 1, from: 1, ex: [1, 2, 3, 4, 5].map((i) => exK(i, `ب${i}`, mCards.get(i)!.steps)) }]), menisc, mCards)),
+        [["exercise:1:1", "violation"], ["exercise:1:2", "violation"], ["exercise:1:3", "unverified"], ["exercise:1:4", "violation"], ["exercise:1:5", "violation"]]);
+      const thaPost = examConstraints({ core: { surgery: "yes", surgeryType: "tha", surgeryDate: D }, module: { condition: "tha", thaApproach: "posterior" } }, [], { asOf: today });
+      const thaAnt = examConstraints({ core: { surgery: "yes", surgeryType: "tha", surgeryDate: D }, module: { condition: "tha", thaApproach: "anterior" } }, [], { asOf: today });
+      const hCards = new Map([[1, cardK("hip", "Clamshells: lie on the side and open the knees")], [2, cardK("hip", "اجلس ولا تضع ساقاً على ساق، ثم ضع ساق على ساق للراحة")],
+        [3, cardK("shoulder", "دوران خارجي للكتف بالمطاط")], [4, cardK("hip", "Turn your foot inward while lying")]]);
+      const hv = (c: typeof thaPost) => kindsK(constraintVerdict(svK([{ pos: 1, from: 1, ex: [1, 2, 3, 4].map((i) => exK(i, `ب${i}`, hCards.get(i)!.steps)) }]), c, hCards));
+      same("ل.٧ **دورانُ الورك**: الخلفيّ يمنع التدويرَ للداخل وساقاً على ساق والصدفةُ «لم يُتحقَّق» (خارجيٌّ بحذر)، والأماميّ يمنع الصدفة؛ "
+        + "و«دوران خارجي للكتف» ليس دورانَ الورك (بطاقةُ الكتف لا تُحكم)",
+        [hv(thaPost), hv(thaAnt)],
+        [[["exercise:1:1", "unverified"], ["exercise:1:2", "violation"], ["exercise:1:4", "violation"]], [["exercise:1:1", "violation"], ["exercise:1:2", "unverified"], ["exercise:1:4", "unverified"]]]);
+      const rcr = examConstraints({ core: { surgery: "yes", surgeryType: "rotator_cuff", surgeryDate: D } }, [], { asOf: today });
+      const sCards = new Map([[1, cardK("shoulder", "تمرين البندول: انحنِ قليلاً ودع الذراع تتدلّى وتتأرجح")], [2, cardK("shoulder", "Passive forward elevation by the therapist")],
+        [3, cardK("shoulder", "ارفع ذراعك بالعصا فوق رأسك")], [4, cardK("shoulder", "External rotation with a resistance band")], [5, cardK("elbow", "ثني المرفق بالمطاط")],
+        [6, cardK("shoulder", "تمرينٌ للكتف")], [7, cardK("wrist_hand", "اقبض اليد وافتحها")]]);
+      same("ل.٨ **إصلاحُ الكفّة بلا تعليمات**: البندوليُّ والسلبيّ متوافقان، ورفعُ الذراع بالعصا والمطّاطُ للكتف مخالفة، والمرفقُ بالمطّاط واليدُ متوافقان (ليسا الكتف)، "
+        + "وبطاقةُ كتفٍ لا يُعرف نوعُها «لم يُتحقَّق» — والبرنامجُ المنزليّ «ارفع ذراعك» مخالفة",
+        [kindsK(constraintVerdict(svK([{ pos: 1, from: 1, ex: [1, 2, 3, 4, 5, 6, 7].map((i) => exK(i, `ب${i}`, sCards.get(i)!.steps)) }]), rcr, sCards)),
+          kindsK(constraintVerdict(svK([], "ارفع ذراعك أمام المرآة عشر مرات"), rcr, sCards))],
+        [[["exercise:1:3", "violation"], ["exercise:1:4", "violation"], ["exercise:1:6", "unverified"]], [["texts:home_program", "violation"]]]);
+      //  نطاقُ المراحل — القيدُ ينتهي بعد ٤ أيّام (العمليةُ قبل ٣ أيّام): المرحلةُ الأولى (١) قد تقع قبله، والثانية (٧) لا تبدأ قبل اليوم السادس بجلسةٍ في اليوم.
+      const tka = examConstraints({ core: { surgery: "yes", surgeryType: "tka", surgeryDate: D, kneeFlexionLimitDeg: 120 } }, [], { asOf: today });
+      const tCards = new Map([[1, cardK("knee", "اثنِ الركبة حتى ١١٠°")], [2, cardK("knee", "اثنِ الركبة حتى ١٣٠°")]]);
+      const tV = (timing: Parameters<typeof constraintVerdict>[3]) => constraintVerdict(svK([{ pos: 1, from: 1, ex: [exK(1, "ب1", "")] }, { pos: 2, from: 7, ex: [exK(1, "ب1", ""), exK(2, "ب2", "")] }]), tka, tCards, timing);
+      const t0V = tV({ asOf: today });
+      same("ل.٩ **نطاقُ المراحل**: قيدُ الأسبوع (90°) يحكم المرحلةَ التي قد تقع قبل نهايته ويقول ذلك، والتي تبدأ بعدها يقيناً تحكمها قيودُ المعاينة وحدها (120° — فـ110° متوافقة و130° مخالفة)؛ "
+        + "وبعد ثلاث جلسات منفَّذة تقترب الثانية فتدخل، وبعد نهايته لا شيء منه",
+        [kindsK(t0V), /قد تبدأ في .* قبل نهاية القيد/.test(t0V.findings[0]?.reasonAr ?? ""), kindsK(tV({ asOf: today, sessionsDone: 3 })),
+          kindsK(tV({ asOf: addDaysYmd(today, 4) })), kindsK(tV({ asOf: today, startDay: addDaysYmd(today, 5) }))],
+        [[["exercise:1:1", "violation"], ["exercise:2:1", "unverified"], ["exercise:2:2", "violation"]], true,
+          [["exercise:1:1", "violation"], ["exercise:2:1", "violation"], ["exercise:2:2", "violation"]],
+          [["exercise:1:1", "unverified"], ["exercise:2:1", "unverified"], ["exercise:2:2", "violation"]],
+          [["exercise:1:1", "unverified"], ["exercise:2:1", "unverified"], ["exercise:2:2", "violation"]]]);
+      const kl = agentConstraintRuleLines([...tka, ...tka]);
+      same("ل.١٠ **سطورُ الكاتب**: قيدُ المعاينة (120°) والافتراضيّ (90° بنهايته) سطران لا يُطويان بالمفتاح، والافتراضيُّ يقول متى ينتهي وما يحكم — والهويّةُ تفصلهما في الاتّحاد",
+        [kl.map((l) => [l.key, l.limitDeg ?? null, l.untilDate ?? null]), /Post-operative default restriction .* It ends on/.test(kl[1]?.rule ?? ""),
+          constraintIdentity(tka[0]) !== constraintIdentity(tka[1])],
+        [[["knee_flexion_limit", 120, null], ["knee_flexion_limit", 90, addDaysYmd(D, 7)]], true, true]);
+      const pvTka = buildPlanView({ snapshot: { titleAr: "خطّة", mode: "library", totalSessions: 12, sessionsPerWeek: 6, sessionMinutes: 50, forbidden: [], measures: [],
+        texts: { precautionsAr: null, stopRulesAr: null, homeProgramAr: null, goalsAr: null }, phases: [], devices: [] } as any, draft: true, version: null, versionAt: null, versionBy: null,
+        protocolTitle: null, cards: new Map(), constraints: tka, startDay: today, urgentReferral: [], cautions: ["تنبيهٌ للاختبار"] });
+      const sumTka = doctorSummary({ diagnosis: "د", chiefComplaint: null, measured: [], protocolTitle: null, mode: "library", agentAssumptions: [], missing: [], redFlags: [],
+        constraints: tka, forbidden: [], findings: [], questionsPending: 0, doseChecks: [], hasPlan: true });
+      const sumTha = doctorSummary({ diagnosis: "د", chiefComplaint: null, measured: [], protocolTitle: null, mode: "library", agentAssumptions: [], missing: [], redFlags: [],
+        constraints: thaPost, forbidden: [], findings: [], questionsPending: 0, doseChecks: [], hasPlan: true });
+      same("ل.١١ **الورقةُ وخلاصةُ الطبيب**: القيدُ الافتراضيّ بنهايته في «قيود المعاينة» والتنبيهُ في سطره، وفي «أهمُّ قيود السلامة» (الرقميُّ وغيرُ الرقميّ — لا اسمُه العامّ)",
+        [pvTka.constraints, pvTka.cautions, (sumTka.find((p) => p.key === "safety")?.textAr ?? "").includes(`حتى ${addDaysYmd(D, 7)}`),
+          (sumTha.find((p) => p.key === "safety")?.textAr ?? "").includes(`لا تدويرَ داخليّاً للورك (ولا ساقاً على ساق) — حتى ${addDaysYmd(D, 42)}`)],
+        [["لا ثنيَ للركبة فوق 120°", `لا ثنيَ للركبة فوق 90° — حتى ${addDaysYmd(D, 7)} (أسبوعٌ من تاريخ العملية)`], ["تنبيهٌ للاختبار"], true, true]);
+      const okOrder = parseExamV2(minimalExamV3({ core: { surgery: "yes", surgeryType: "tka", surgeryDate: D, surgeonInstructions: "yes", surgeonDefaultOrder: "forbids",
+        surgeonOrderUntil: addDaysYmd(today, 20), surgeonOrderText: "لا ثني فوق 90 لثلاثة أسابيع" } }), { today, diagnosis: "د" });
+      const badOrder = parseExamV2(minimalExamV3({ core: { surgery: "yes", surgeryType: "tka", surgeryDate: D, surgeonInstructions: "yes", surgeonDefaultOrder: "maybe" } }), { today, diagnosis: "د" });
+      same("ل.١٢ **خانةُ تعليمات الجرّاح** تُحفظ (و«حتى» قد يكون في المستقبل)، وخيارٌ خارج القائمة يُرفض",
+        [okOrder.ok ? [okOrder.value.core.surgeonDefaultOrder, okOrder.value.core.surgeonOrderUntil] : okOrder.error, badOrder.ok],
+        [["forbids", addDaysYmd(today, 20)], false]);
+
+      //  ل.١٣ — **على النقاط الحقيقية**: استبدالُ ركبةٍ قبل ثلاثة أيّام بلا «أقصى ثنيٍ مسموح» في المعاينة. المرحلةُ الأولى (بطاقاتُ ي.٩: الركوعُ والحبوُ و110°)
+      //  مخالفةٌ للقيد الافتراضيّ، وبطاقةُ 120° في المرحلة الثانية (الجلسة ٧ — بعد نهاية القيد) حرّة.
+      const cid = async (code: string) => Number((await q(`SELECT id FROM physio_exercises WHERE code = $1`, [`TEST-CONS-${code}`]))[0].id);
+      const [kKN, kTG, kAN] = [await cid("KN"), await cid("TG"), await cid("AN")];
+      const phaseIdK = async (pos: number) => Number((await q(`SELECT id FROM physio_protocol_phases WHERE protocol_id = $1 AND position = $2`, [P, pos]))[0].id);
+      const CP2 = await card("P2", "ثنيُ الركبة جالساً", "اثنِ الركبة حتى ١٢٠° جالساً.", "knee");
+      await q(`INSERT INTO physio_protocol_phase_exercises (phase_id, exercise_id, position, sets, reps) VALUES ($1, $2, 30, 2, 10)`, [await phaseIdK(2), CP2]);
+      const pK = await patient("كاظم جاسم");
+      const sK = await sign(pK, "ما بعد استبدال مفصل الركبة", postOp({ surgeryType: "tka", surgeryDate: D }));
+      resetModel();
+      const ph1CardsK = (await q(`SELECT exercise_id FROM physio_protocol_phase_exercises WHERE phase_id = $1`, [await phaseIdK(1)])).map((r) => Number(r.exercise_id));
+      const planK = { ...plan(HOME_OK), exercise_doses: [...STRUCTURED_DOSES, ...ph1CardsK.filter((id) => !STRUCTURED_DOSES.some((d) => d.phase === 1 && d.exercise_id === id))
+        .map((id) => ({ phase: 1, exercise_id: id, ...nums, visit_note_ar: null, home: { times_per_day: 2, days_per_week: 7, note_ar: null } }))] };
+      for (let i = 0; i < 3; i++) { queues.writer.push(msg([tu("submit_plan", planK)])); queues.reviewer.push(pass()); }
+      await runAgentOnce({ skipReconcile: true });
+      const jK = (await jobsOf(pK))[0];
+      const plK = await planOfJob(Number(jK.id));
+      const prK = await proposal(Number(plK.id));
+      const defK = (prK.constraintCheck.constraints as any[]).filter((c) => c.source === "protocol_default").map((c) => [c.key, c.limitDeg ?? null, c.untilDate ?? null]);
+      const violK = (prK.constraintCheck.findings as any[]).filter((f) => f.kind === "violation").map((f) => f.target).sort();
+      const firstWriter = JSON.stringify(calls.find((c) => c.role === "writer")?.body ?? {});
+      const aK = await approve(Number(plK.id));
+      const pvK = await call("GET", `/api/physio/plans/${plK.id}/plan-view`, S.sup);
+      same("ل.١٣ **على النقاط الحقيقية**: القيدُ الافتراضيّ بمصدره ونهايته في «قيود المعاينة»، والكاتبُ يقرؤه بنهايته، وبنودُ المرحلة الأولى مخالفة "
+        + "وبطاقةُ المرحلة الثانية بعد نهايته حرّة، والاعتمادُ محجوب (٤٠٩)، والورقةُ والخلاصةُ تقولانه بنهايته",
+        [sK.ask.status, jK.status, defK, /Post-operative default restriction/.test(firstWriter) && firstWriter.includes(`It ends on ${addDaysYmd(D, 7)}`),
+          violK, (prK.constraintCheck.findings as any[]).some((f) => f.target === `exercise:2:${CP2}`), aK.status,
+          (pvK.json?.view?.constraints ?? []).includes(`لا ثنيَ للركبة فوق 90° — حتى ${addDaysYmd(D, 7)} (أسبوعٌ من تاريخ العملية)`),
+          String((pvK.json?.summary ?? []).find((p: any) => p.key === "safety")?.textAr ?? "").includes(`حتى ${addDaysYmd(D, 7)}`)],
+        [202, "succeeded", [["knee_flexion_limit", 90, addDaysYmd(D, 7)]], true, [`exercise:1:${kAN}`, `exercise:1:${kKN}`, `exercise:1:${kTG}`].sort(), false, 409, true, true]);
     }
 
     console.log(`\n⏱️  مدّةُ سيناريو «أ» (بنموذجٍ مزيّف): ${((Date.now() - t0) / 1000).toFixed(1)} ث — لا تقيس زمنَ النموذج الحقيقيّ`);

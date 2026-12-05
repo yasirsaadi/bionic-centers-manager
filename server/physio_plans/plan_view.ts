@@ -7,6 +7,8 @@ import {
   redFlagsOf, type V2Field,
 } from "@shared/physio_exam_v2";
 import { constraintVerdict } from "@shared/physio_constraint_gate";
+import { protocolDefaultConstraintsForCode } from "@shared/physio_postop_defaults";
+import { baghdadTodayYmd } from "@shared/visit_date";
 import { buildExecSheet, buildPlanView, doctorSummary, doseChecks, shortWhole, therapistBrief, type TherapistBrief, type ExecSheet, type PlanView, type SummaryPoint, type DoseCheck } from "@shared/physio_plan_view";
 import { EXERCISE_IMAGE_FILES, exerciseImageUrl } from "@shared/physio_exercise_media";
 import type { PlanSnapshot } from "@shared/physio_plan_versions";
@@ -48,17 +50,21 @@ export async function planViewPayload(ex: any, a: {
   if (uniq.length) for (const r of rows(await ex.execute(sql`SELECT id, home_suitable FROM physio_exercises WHERE id IN (${sql.join(uniq.map((i) => sql`${i}`), sql`, `)})`))) {
     const c = cards.get(Number(r.id)); if (c) c.homeSuitable = r.home_suitable !== false;
   }
-  const constraints = examConstraintsOfRow(a.exam, a.qa);
-  const verdict = constraintVerdict(s, constraints, cards);
+  //  سليم Q7 (§4.iq) — ومعها القيودُ الافتراضية بعد العملية برمز البروتوكول، والمراحلُ من يوم بدء الخطّة (بجلسةٍ في اليوم على الأكثر).
+  const protocolRow = s.protocolId ? rows(await ex.execute(sql`SELECT title_ar, code FROM physio_protocols WHERE id = ${s.protocolId}`))[0] ?? null : null;
+  const constraints = examConstraintsOfRow(a.exam, a.qa, { protocolCode: protocolRow?.code ?? null });
+  const verdict = constraintVerdict(s, constraints, cards, { startDay: a.startDay });
+  const postOpCautions = a.exam && !a.exam.cancelled
+    ? protocolDefaultConstraintsForCode(protocolRow?.code ?? null, readStoredAssessment(a.exam.assessment), { asOf: baghdadTodayYmd() }).cautions.map((c) => c.ar) : [];
   const assessment = a.exam ? readStoredAssessment(a.exam.assessment) : null;
   const v2 = isExamV2(assessment) ? assessment as any : null;
   const group = v2?.core?.group ?? null;
   //  الإحالةُ العاجلة على الورقة: علاماتُ الخطر الطارئة وفي اليوم نفسه لمجموعة المريض (والعامّةُ لكلّ مريض) — نصُّ السؤال مختصراً.
   const urgentReferral = V2_RED_FLAGS.filter((r) => (r.urgency === "emergency" || r.urgency === "same_day") && (!r.groups || (group && r.groups.includes(group))))
     .map((r) => `${r.questionAr.replace(/؟$/, "").slice(0, 110)} ⟵ ${r.actionAr.split(/[،,.]/)[0]}`);
-  const protocolTitle = s.protocolId ? (rows(await ex.execute(sql`SELECT title_ar FROM physio_protocols WHERE id = ${s.protocolId}`))[0]?.title_ar ?? null) : null;
+  const protocolTitle = protocolRow?.title_ar ?? null;
   const view = buildPlanView({ snapshot: s, draft: a.draft, version: a.version, versionAt: a.versionAt, versionBy: a.versionBy, protocolTitle, cards, constraints,
-    startDay: a.startDay, urgentReferral });
+    startDay: a.startDay, urgentReferral, cautions: postOpCautions });
   const pt = rows(await ex.execute(sql`SELECT p.name, p.patient_code, b.name AS branch FROM patients p LEFT JOIN branches b ON b.id = ${a.branchId} WHERE p.id = ${a.patientId}`))[0];
   let summary: SummaryPoint[] | null = null, checks: DoseCheck[] | null = null;
   //  §4.ia — سطرُ التشخيص المختصر للورقة: الحالةُ والجهةُ والمرحلةُ أو العمليةُ كما وثّقها الطبيب، ثمّ نصُّه الحرّ إن قصر.
