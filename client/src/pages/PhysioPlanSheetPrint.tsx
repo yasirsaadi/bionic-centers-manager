@@ -27,6 +27,7 @@ import { textLines } from "@shared/physio_exercises";
 import { btlModelById, unitAr } from "@shared/btl_devices";
 import { protocolTitleBoth } from "@shared/medical_terms_en";
 import { arText } from "@/lib/opus_agent";
+import { DEVICE_INTERNAL_PROGRAM_AR } from "@shared/physio_plan_view";
 import bionicLogo from "@/assets/intake/bionic.jpg";
 import warithLogo from "@/assets/intake/warith.jpg";
 
@@ -154,7 +155,7 @@ export default function PhysioPlanSheetPrint() {
                   <td className="ps-nw">{USE_AR[d.use] ?? d.use}</td>
                   <td className="ps-nw">{d.minutes ? arText(d.minutes) : "—"}</td>
                   <td>{schedOf(d, s)}</td>
-                  {!brief && <td className="ps-small">{btlOf(d) ?? (d.parameters || "—")}</td>}
+                  {!brief && <td className="ps-small">{btlOf(d) ?? (d.parameters || DEVICE_INTERNAL_PROGRAM_AR)}</td>}
                 </tr>
               ))}
             </tbody>

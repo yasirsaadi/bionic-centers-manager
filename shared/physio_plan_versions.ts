@@ -10,7 +10,7 @@
 //  • `snapshotFromAmendDelta` / `snapshotFromAmendFull` — تعديلُ Opus: في المكتبة **فرقٌ** على مراحل النسخة النافذة، وخارجَها الخطّةُ كاملة.
 //  • `diffSnapshots` / `diffSummaryAr` — الفرقُ بين نسختين بالأقسام، وكلُّ تغييرٍ بمن أحدثه (البوّابات · Opus · المعتمِد).
 import { sameText, toEnglishDigits } from "./digits";
-import { btlLineText, paramsAtPlanMinutes, rescalePhaseRanges, restampPhaseTimeframes, protocolTimeframePart, type BtlLine, type GateProtocolDevice } from "./physio_agent_gates";
+import { applyGoalDrops, btlLineText, paramsAtPlanMinutes, type DroppedGoal, rescalePhaseRanges, restampPhaseTimeframes, protocolTimeframePart, type BtlLine, type GateProtocolDevice } from "./physio_agent_gates";
 import { btlModelById } from "./btl_devices";
 import { arCount, arDigits, normalizeSourceUrl, type AgentSource, type PlanMeasure, type SubmittedPlan } from "./physio_agent";
 import { normalizeDose, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
@@ -95,6 +95,8 @@ export interface PlanSnapshot {
   basis: SnapBasis;
   /** **مراجعةُ المعتمِد لبندٍ لم يُتحقَّق من توافقه مع قيد** (`shared/physio_constraint_gate.ts`) — ببصمة البند، فأيُّ تغييرٍ بعدها يُسقطها. غائبةٌ في النسخ الأقدم. */
   constraintReviews?: ConstraintReview[];
+  /** §4.ir — **أهدافُ مراحل أُسقطت لهذا المريض** بعبارتها وسببها ومَن أسقطها (قرارُ سليم ٦). غائبٌ في النسخ الأقدم وحين لا إسقاط. */
+  droppedGoals?: DroppedGoal[];
 }
 
 export const EMPTY_PROTOCOL_TEXTS: SnapProtocolTexts = { goals: null, goalsEn: null, exercises: null, exercisesEn: null, contraindications: null,
@@ -526,6 +528,9 @@ export function snapshotFromAmendDelta(base: PlanSnapshot, s: SubmittedPlan, x: 
     if (n.noteEn) ph.notesEn = [ph.notesEn, `Bionic AI: ${n.noteEn}`].filter(Boolean).join("\n");
   }
   c.phaseNotes = [...base.phaseNotes, ...s.phaseNotes];
+  //  §4.ir — إسقاطُ أهدافٍ من مراحل النسخة النافذة بقاعدة الكتابة نفسِها (`applyGoalDrops`)، وما أُسقط قبلها باقٍ.
+  const drops = applyGoalDrops(c.phases, s.droppedGoals);
+  if (drops.length) c.droppedGoals = [...(base.droppedGoals ?? []), ...drops];
   if (c.totalSessions && base.totalSessions && c.totalSessions !== base.totalSessions) c.phases = rescalePhaseRanges(c.phases, base.totalSessions, c.totalSessions);
   //  توقيتُ المرحلة المحسوب يتبع النطاقَ والتواترَ الجديدين (ونصُّ البروتوكول باقٍ — `restampPhaseTimeframes`).
   if (c.totalSessions !== base.totalSessions || c.sessionsPerWeek !== base.sessionsPerWeek) c.phases = restampPhaseTimeframes(c.phases, c.sessionsPerWeek);
@@ -583,7 +588,7 @@ export const FIELD_LABELS: Record<string, string> = {
   protocolParams: "معاملاتُ البروتوكول", btl: "إعداداتُ الجهاز", goalsAr: "الأهداف", precautionsEn: "الاحتياطاتُ بالإنكليزية",
   stopRulesEn: "قواعدُ التوقّف بالإنكليزية", homeProgramEn: "البرنامجُ المنزليّ بالإنكليزية", rationaleEn: "المبرّراتُ بالإنكليزية",
   titleAr: "عنوانُ الخطّة", titleEn: "عنوانُ الخطّة بالإنكليزية", mode: "نوعُ الخطّة", protocolId: "البروتوكول", draftProtocolId: "البروتوكولُ المسوّدة",
-  protocolCode: "رمزُ البروتوكول", exerciseChanges: "تبديلاتُ التمارين", phaseNotes: "ملاحظاتُ المراحل", title: "العنوان", org: "الجهة", year: "السنة",
+  protocolCode: "رمزُ البروتوكول", exerciseChanges: "تبديلاتُ التمارين", phaseNotes: "ملاحظاتُ المراحل", droppedGoals: "أهدافٌ أُسقطت", title: "العنوان", org: "الجهة", year: "السنة",
   usedFor: "استُعمل لـ", reason: "السبب", source: "المصدر", unitAr: "الوحدة", unitEn: "الوحدةُ بالإنكليزية", min: "الحدُّ الأدنى", max: "الحدُّ الأعلى",
   higherIsBetter: "الأعلى أفضل", addedBy: "أضافه", fetchedInJob: "فُتح في الوظيفة", whyEn: "سببُ المسار بالإنكليزية", sets: "المجموعات", reps: "التكرارات",
   holdSeconds: "ثواني الثبات", restSeconds: "ثواني الراحة", doseNote: "ملاحظةُ الجرعة", sessionFrom: "من الجلسة", sessionTo: "إلى الجلسة",

@@ -7,12 +7,13 @@
 // وما يمنع في كلّ حال: البوّابةُ مغلقة أو لا معاينةَ حيّة، والعددُ دون ما نُفّذ، والجرعةُ غيرُ صالحة، والخطّةُ الفارغة، والمراحلُ خارجَ بنية البروتوكول.
 import { toEnglishDigits } from "./digits";
 import { btlModelById, btlModelsFor, unitAr } from "./btl_devices";
-import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, paramsAtPlanMinutes, planDeviceCount, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, restampPhaseTimeframes, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
+import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, allowedPlanDeviceTiers, isAgainstEvidence, paramsAtPlanMinutes, planDeviceCount, individualSchedule, examConfirmIssues, protocolNumberRange, GATE_REASONS, rescalePhaseRanges, restampPhaseTimeframes, type ExamConfirmInput, type GateExercise, type GateLogEntry, type GateProtocol } from "./physio_agent_gates";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_agent";
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText } from "./physio_agent_gates";
 import { adjunctMetadataIssues, DEVICE_RANGE_TEXT_CODES, planSchedule } from "./physio_plan_schedule";
 import { exerciseDoseIssues } from "./physio_exercise_dose";
+import { EXERCISE_DEVICE_CODE } from "./physio_plans";
 import { canonicalJson, clone, editFromSnapshot, type PlanEdit, type PlanSnapshot, type SnapForbidden } from "./physio_plan_versions";
 import { CONSTRAINT_UNVERIFIED_CODE, CONSTRAINT_VIOLATION_CODE, constraintVerdict, type ConstraintCardTexts, type ExamConstraint } from "./physio_constraint_gate";
 
@@ -327,6 +328,30 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
     kept.push(d);
   }
   fixed.devices = kept;
+  // ── EG14c — §4.ir (قرارُ سليم ١): **الأجهزةُ بترتيب الدليل** في كلّ نسخة — قاعدةُ G14c نفسُها: ما الإرشاداتُ ضدّه بجانب جهازٍ يسنده الدليل يُحذف
+  //    (تصحيحٌ: مانعٌ بتصحيحٍ مقترح في التعديل المباشر)، ووحده مانعٌ ما دام جهازٌ يسنده الدليل لم يُترك بسببٍ مكتوب. وسطرٌ لم يمسّه التعديلُ منذ
+  //    النسخة النافذة يبقى بتنبيه (كـEG3) — فالخطّةُ المعتمَدة قبل القاعدة لا تتجمّد. والتعديلُ المباشر لا يكتب سببَ ترك ⟵ قرارُ المعتمِد تنبيه.
+  if (library && pr) {
+    const lineEv = (code: string) => pr.devices.find((l) => l.deviceCode === code)?.evidence ?? null;
+    const againstIn = fixed.devices.filter((d) => d.deviceCode !== EXERCISE_DEVICE_CODE && isAgainstEvidence(lineEv(d.deviceCode)));
+    if (againstIn.length) {
+      const fresh = againstIn.filter((d) => !untouchedDev(d.deviceCode));
+      for (const d of againstIn) if (untouchedDev(d.deviceCode)) warn("against_evidence_kept", `device:${d.deviceCode}`);
+      if (fixed.devices.some((d) => d.deviceCode !== EXERCISE_DEVICE_CODE && !isAgainstEvidence(lineEv(d.deviceCode)))) {
+        const gone = new Set(fresh.map((d) => d.deviceCode));
+        fixed.devices = fixed.devices.filter((d) => !gone.has(d.deviceCode));
+        for (const d of fresh) dropDev("against_evidence_device", d.deviceCode, GATE_REASONS.against_evidence_device);
+      } else if (fresh.length) {
+        const tiers = allowedPlanDeviceTiers({ ...ctx, constraintKeys: (ctx.constraints ?? []).map((c) => c.key) }, true);
+        const explained = (code: string) => [...fixed.removed, ...(base?.removed ?? [])].some((r) => r.deviceCode === code && r.reasonAr.trim().length >= 3);
+        const unexplained = tiers.preferred.filter((c) => !explained(c));
+        if (unexplained.length) {
+          (policy === "direct_edit" ? warn : always)("against_device_preferred_exists", "devices");
+          log[log.length - 1].after = unexplained;
+        } else if (tiers.preferred.length) warn("against_device_only", "devices");
+      }
+    }
+  }
   // ── EG17 — §4.ia: **الجدولُ الفعليّ** (التناوبُ والدوريُّ ويومُ الموجات): زمنُ الزيارة لا يتجاوز مدّةَ الجلسة، والدوريُّ يتّسع للزيارات أو يُكتب
   //    «يُكمَل بعدها»، والجرعةُ الفردية لا تتجاوز المرجعية — مانعٌ في كلّ سياسة، كقيود المعاينة.
   //  ونصُّ الجهاز ونطاقُه (التجربة ٣١): مانعٌ لاعتماد الاقتراح، وتنبيهٌ في تعديل نسخةٍ قديمة لم يكن فيها نطاقٌ يُكتب.

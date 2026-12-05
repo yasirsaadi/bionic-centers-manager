@@ -334,9 +334,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       if (!l) return;
       const plan = await store.getPlan(l.row.id);
       const scope = scopeOf(req, l.s);
-      //  §4.dq — **إعداداتُ جهازٍ ناقصة في البروتوكول** لمن يبدأ الخطّةَ أو يعتمدها: يُطلب منه أن يذكّر المشرفَ العام (والمشرفُ نفسُه يُدَلّ على البروتوكول).
-      const writesOrApproves = canWritePlans(l.s) || canApprovePlans(l.s);
-      const gaps = writesOrApproves && !isPlanClosed(l.row.status) ? await store.planSettingsGapsFor(l.row) : null;
+      //  §4.ir (قرارُ سليم ٢) — لافتةُ «إعداداتُ الجهاز ناقصة — ذكّر سليم» (§4.dq) تقاعدت للخطط: الجهازُ يعمل ببرنامجه الداخليّ ويختار إعداداتِه،
+      //  فلا يُطلب من الأخصائيّ تذكير. ومسارُ اعتماد البروتوكول (`DEVICE_REQUIRED_SETTINGS`) وتذكيرُه باقيان كما كانا حتى يقرّر المالك.
       const isOpusLive = l.row.origin === "opus" && !isOpusAwaiting(l.row);
       //  §4.hi — يدويةٌ بجانب خطّة Bionic AI معتمَدة: لا تبدأ ولا تُنفَّذ بلا سماحٍ مكتوب.
       const parallel = await parallelView(l.row, l.s);
@@ -353,7 +352,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
         //  §4.hi (الثغرةُ ٣) — ولخطّة Bionic AI: لحامل جزء «التمارين» والمعتمِد وحدهم (`canPrint` · `blockedReason`).
         homeSheet: await homeSheetFor(l.row, l.s, scope),
         parallelOpus: parallel,
-        settingsGaps: gaps ? { ...gaps, supervisors: gaps.supervisors.map((u) => u.name), youFill: l.s.permissions?.canSupervisePhysio === true } : null,
+        settingsGaps: null,
         ...(await opusPlanFields(l.row, l.s)) });
     } catch (e) { fail(res, e); }
   });

@@ -144,6 +144,8 @@ export async function snapshotFromGatedTx(ex: any, gated: GatedPlan, p: { patien
     sources: gated.sources.map((s): SnapSource => ({ ...s, addedBy: "opus", fetchedInJob: p.sources?.fetchedInJob ?? null })),
     removed: gated.removed,
     basis: await basisOf(ex, p.patientId, p.exam, p.gateCode ?? null, p.branchId, gated.mode === "library" ? gated.protocolId : null),
+    //  §4.ir — أهدافُ المراحل التي أسقطها Bionic AI بسببها (لا مفتاحَ بلا إسقاط — فبصمةُ ما قبلها كما هي).
+    ...(gated.droppedGoals?.length ? { droppedGoals: gated.droppedGoals } : {}),
   };
 }
 

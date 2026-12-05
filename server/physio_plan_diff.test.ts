@@ -384,15 +384,16 @@ async function main() {
       FROM devices d WHERE d.id = pd.device_id AND d.code = 'shockwaves' AND pd.protocol_id = $1`, [kneeId]);
     const pt3 = await newPatient("هدى");
     const p5 = (await call("POST", `/api/patients/${pt3}/physio-plans`, S.spec, { protocolId: kneeId })).json.id as number;
+    //  §4.ir — **تغييرٌ مقصود بقرار سليم ٢** (لا تخفيفُ اختبار): الجهازُ يعمل ببرنامجه الداخليّ، فلافتةُ «ذكّر سليم» تقاعدت من الخطّة (`settingsGaps: null`)
+    //  للأخصائيّ والمشرف معاً؛ ونقطةُ التذكير وتذكيرُ صفحة البروتوكول باقيان كما هما حتى يقرّر المالك (ت.٤–ت.١٠).
     const gs = (await getPlan(p5)).settingsGaps;
-    same("ت.١ **خطّةٌ على الركبة والموجاتُ الصادمة بلا إعدادات**: الأخصائيُّ يرى الجهازَ وخاناتِه الأربع ومَن يذكّره، ولم يُذكَّر بعد",
-      [gs?.gaps?.map((g: any) => g.code), gs?.gaps?.[0]?.missing?.length, gs?.supervisors, gs?.youFill, gs?.reminder?.count], [["shockwaves"], 4, ["سليم"], false, 0]);
-    same("ت.٢ **والمشرفُ يُدَلّ على البروتوكول ليملأها**", (await getPlan(p5, S.sup)).settingsGaps?.youFill, true);
+    same("ت.١ **خطّةٌ على الركبة والموجاتُ الصادمة بلا إعدادات**: لا لافتةَ «ذكّر سليم» للأخصائيّ (البرنامجُ الداخليّ — §4.ir)", gs ?? null, null);
+    same("ت.٢ **ولا للمشرف**", (await getPlan(p5, S.sup)).settingsGaps ?? null, null);
     const started = await call("POST", `/api/physio/plans/${p5}/activate`, S.spec);
     const techView = await getPlan(p5, S.tech);
     same("ت.٣ **ولا تُمنع الخطّةُ من البدء** — والمنفّذُ يرى الخطّةَ ولا يرى اللافتة",
       [started.status, (await getPlan(p5)).status, Boolean((await getPlan(p5)).settingsGaps), techView?.status, techView?.settingsGaps ?? null],
-      [200, "approved", true, "approved", null]);
+      [200, "approved", false, "approved", null]);
     const denied = await call("POST", `/api/physio/plans/${p5}/remind-settings`, S.tech);
     const sent = await call("POST", `/api/physio/plans/${p5}/remind-settings`, S.spec);
     const ob = await outboxOf();
@@ -406,8 +407,8 @@ async function main() {
     same("ت.٥ **وضغطةٌ ثانية خلال عشر دقائق لا تُرسل ثانيةً**", [again.status, again.json?.sent, (await outboxOf()).length], [200, false, 1]);
     const seenPlan = (await getPlan(p5)).settingsGaps?.reminder;
     const seenProto = (await call("GET", `/api/physio/protocols/${kneeId}`, S.sup)).json?.settingsReminder;
-    same("ت.٦ **ويُرى التذكيرُ في الخطّة وفي صفحة البروتوكول عند المشرف** — ولو لم يربط تلغرام",
-      [seenPlan?.count, seenPlan?.lastByName, seenProto?.count, seenProto?.lastByName], [1, "مصطفى", 1, "مصطفى"]);
+    same("ت.٦ **ويُرى التذكيرُ في صفحة البروتوكول عند المشرف** — ولو لم يربط تلغرام (ولا لافتةَ في الخطّة — §4.ir)",
+      [seenPlan ?? null, seenProto?.count, seenProto?.lastByName], [null, 1, "مصطفى"]);
     same("ت.٧ **والمشرفُ لا يذكّر نفسَه**", (await call("POST", `/api/physio/plans/${p5}/remind-settings`, S.sup)).status, 409);
     const p6 = (await call("POST", `/api/patients/${pt3}/physio-plans`, S.spec, { protocolId: kneeId })).json.id as number;
     const g10 = await getPlan(p6);
