@@ -677,7 +677,8 @@ export async function markSubstitutionsSeen(ids: number[], actor: Actor): Promis
 }
 
 /** **حالُ الإسناد في صفحة الخطّة** (§6.4) — لخطّة Bionic AI المعتمَدة أو المنتهية. */
-export async function assignmentView(plan: Record<string, any>, viewer: { userId: number | null; approver: boolean; session: any; scope?: number[] | null }, today = baghdadToday()) {
+export async function assignmentView(plan: Record<string, any>, viewer: { userId: number | null; approver: boolean; session: any; scope?: number[] | null;
+  /** §4.hj التكملة ٢ — قارئُ الطباعة (الاستقبال): يفتح ورقتَي الأجزاء ليطبعهما للكادر، ولا يحمل جزءاً ولا يقرّ. */ printer?: boolean }, today = baghdadToday()) {
   const v = (await verdictsFor(db, [plan], { userId: viewer.userId, approver: viewer.approver }, today)).get(Number(plan.id))!;
   const required = v.plan.parts;
   const planHasNeedle = Boolean(rows(await db.execute(sql`SELECT 1 FROM physio_plan_devices l JOIN devices d ON d.id = l.device_id WHERE l.plan_id = ${plan.id} AND d.code = 'needle' LIMIT 1`)).length);
@@ -722,8 +723,8 @@ export async function assignmentView(plan: Record<string, any>, viewer: { userId
   const closeHere = canClosePlan(viewer.session, { origin: "opus", branchId: Number(plan.branch_id ?? plan.branchId) }, viewer.scope ?? null);
   const sheets = {
     file: viewer.approver || closeHere,
-    devices: required.includes("devices") && (viewer.approver || (viewer.userId != null && holders.devices.includes(viewer.userId))),
-    exercises: required.includes("exercises") && (viewer.approver || (viewer.userId != null && holders.exercises.includes(viewer.userId))),
+    devices: required.includes("devices") && (viewer.approver || viewer.printer === true || (viewer.userId != null && holders.devices.includes(viewer.userId))),
+    exercises: required.includes("exercises") && (viewer.approver || viewer.printer === true || (viewer.userId != null && holders.exercises.includes(viewer.userId))),
   };
   const versionNotices = await sheetsMod.viewerNotices(plan as any, viewer.userId, today);
   const acks = viewer.approver ? await sheetsMod.ackStatus(plan as any, today) : null;

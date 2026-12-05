@@ -7,7 +7,7 @@ import { parseExerciseDose, type ExerciseDoseInput } from "./physio_exercise_dos
 import { digitText } from "./digits";
 import { arabicPluralCategory, type CountForms } from "./staff_greeting";
 import { canApproveProtocols, type ProtocolSessionLike, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
-import { canReadPlans, planVisibleTo } from "./physio_plans";
+import { canViewPlans, planVisibleTo } from "./physio_plans";
 import { TEXT_SAFETY_TERMS } from "./physio_exam_text_safety";
 import { askedFieldNotNeeded, canBeUnknown, conditionOf, EXAM_UNKNOWN_VALUE, examV2MissingLabel, isNeverAskable, moduleOf, V2_MODULES, type V2Value } from "./physio_exam_v2";
 
@@ -792,7 +792,8 @@ export const isOpusAwaiting = (p: { origin?: string | null; status: string }): b
   p.origin === "opus" && ["draft", "pending", "returned"].includes(p.status);
 
 export function planAccessFor(s: ProtocolSessionLike | null | undefined, p: { origin?: string | null; status: string }): "full" | "stub" | "none" {
-  if (!canReadPlans(s)) return "none";
+  //  §4.hj التكملة ٢ — قارئُ الطباعة (الاستقبال) يفتح المعتمَدة وحدها؛ والمقترحةُ قبل اعتمادها سطرٌ كغيره.
+  if (!canViewPlans(s)) return "none";
   if (isOpusAwaiting(p)) return canApproveProtocols(s) ? "full" : "stub";
   return planVisibleTo(s, p.status) ? "full" : "none";
 }

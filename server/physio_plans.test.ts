@@ -20,7 +20,9 @@ import { createServer } from "http";
 import { pool } from "./db";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
-import { ALREADY_STARTED, canReviewFrom, canSelfActivate, planStatusAfterEdit, planVisibleTo } from "@shared/physio_plans";
+import { ALREADY_STARTED, canPrintPlanSheets, canPrintPlansOnly, canReviewFrom, canSelfActivate, planStatusAfterEdit, planVisibleTo } from "@shared/physio_plans";
+import { planAccessFor } from "@shared/physio_agent";
+import { baghdadTodayYmd } from "@shared/visit_date";
 import { eligibleStaffEvents } from "@shared/staff_notifications";
 import { sql as migration110Sql } from "./migrations/110_physio_plan_notify_prefs";
 
@@ -70,6 +72,16 @@ async function main() {
   same("ق.٣ والمُعادةُ تبقى مُعادة حتى الإرسال", planStatusAfterEdit("returned", spec), "returned");
   check(!planVisibleTo(tech, "draft") && !planVisibleTo(tech, "pending") && planVisibleTo(tech, "approved"), "ق.٤ المنفّذُ يرى المعتمَدة وحدها");
   check(planVisibleTo({ role: "doctor", permissions: {} }, "draft"), "ق.٥ والطبيبُ يرى المسوّدة");
+  {
+    //  §4.hj التكملة ٢ — الاستقبالُ قارئُ طباعة: المعتمَدةُ والموقوفةُ والمتخرّجة وحدها، والمقترحةُ قبل اعتمادها سطرٌ بلا محتوى.
+    const rec = { role: "reception", permissions: {} };
+    same("ق.٥ب **الاستقبالُ يرى المعتمَدة والمنتهية وحدها**، و«للطباعة وحدها» لا يمسّ مَن يقرأ الخطط (استقبالٌ يحمل دوراً من القسم، ومديرُ الفرع)",
+      [["draft", "pending", "returned", "approved", "stopped", "graduated"].map((st) => planVisibleTo(rec, st)), canPrintPlansOnly(rec),
+        canPrintPlansOnly({ role: "reception", roles: ["reception", "therapist"], permissions: {} }), canPrintPlansOnly({ role: "branch_manager", permissions: {} }),
+        canPrintPlanSheets({ role: "branch_manager", permissions: {} }), canPrintPlanSheets(rec), canPrintPlanSheets({ role: "therapist", permissions: {} }),
+        planAccessFor(rec, { origin: "opus", status: "pending" }), planAccessFor(rec, { origin: "opus", status: "approved" }), planAccessFor(rec, { origin: "manual", status: "draft" })],
+      [[false, false, false, true, true, true], true, false, false, true, true, false, "stub", "full", "none"]);
+  }
   const ev = (u: any) => eligibleStaffEvents(u).filter((k) => k.startsWith("physio_plan"));
   same("ق.٦ تنبيهاتُ المشرف العام: الانتظارُ والقرار", ev({ role: "branch_manager", canSupervisePhysio: true }), ["physio_plan_pending", "physio_plan_decided"]);
   same("ق.٧ والأخصائيّ: القرارُ والإسناد", ev({ role: "physio_specialist" }), ["physio_plan_decided", "physio_plan_assigned"]);
@@ -146,7 +158,12 @@ async function main() {
 
   try {
     console.log("\n── أ. مَن يقرأ ومَن يكتب ──");
-    same("أ.١ الاستقبالُ لا يقرأ الخطط", (await call("GET", `/api/patients/${pt}/physio-plans`, S.rec)).status, 403);
+    //  §4.hj التكملة ٢ (طلبُ المالك ٢٠٢٦-١٢-٠٥) — الاستقبالُ يرى خططَ مريضه ليفتح المعتمَدةَ ويطبعها — بلا أيّ صلاحية كتابة.
+    {
+      const r = await call("GET", `/api/patients/${pt}/physio-plans`, S.rec);
+      same("أ.١ الاستقبالُ يقرأ قائمةَ الخطط للعرض والطباعة وحدهما — لا كتابةَ ولا حذفَ ولا اعتمادَ ولا «اقترح»",
+        [r.status, r.json?.canWrite, r.json?.canApprove, r.json?.canDelete, r.json?.suggest], [200, false, false, false, null]);
+    }
     same("أ.٢ التقنيُّ لا يكتب", (await call("POST", `/api/patients/${pt}/physio-plans`, S.tech, { protocolId: P })).status, 403);
     same("أ.٣ الطبيبُ لا يكتب", (await call("POST", `/api/patients/${pt}/physio-plans`, S.doc, { protocolId: P })).status, 403);
     same("أ.٤ وبلا بروتوكولٍ ولا عنوان ⟵ ٤٠٠", (await call("POST", `/api/patients/${pt}/physio-plans`, S.spec, {})).status, 400);
@@ -177,6 +194,8 @@ async function main() {
     same("ج.١ التقنيُّ لا يفتحها", (await call("GET", `/api/physio/plans/${id}`, S.tech)).status, 404);
     same("ج.٢ ولا تظهر في قائمته", (await call("GET", `/api/patients/${pt}/physio-plans`, S.tech)).json?.plans?.length, 0);
     same("ج.٣ والطبيبُ يراها", (await call("GET", `/api/physio/plans/${id}`, S.doc)).status, 200);
+    same("ج.٣ب **والاستقبالُ لا يرى المسوّدة** — لا تفتح ولا تظهر في قائمته (§4.hj التكملة ٢)",
+      [(await call("GET", `/api/physio/plans/${id}`, S.rec)).status, (await call("GET", `/api/patients/${pt}/physio-plans`, S.rec)).json?.plans?.length], [404, 0]);
 
     console.log("\n── التعديل والأجهزة ──");
     const editBody = (extra: Record<string, unknown> = {}) => ({
@@ -220,6 +239,38 @@ async function main() {
     same("ج.٤ والتقنيُّ يراها معتمَدة", (await call("GET", `/api/physio/plans/${id}`, S.tech)).status, 200);
     same("ج.٥ وفي «المسندة إليّ»", ((await call("GET", "/api/physio/plans?view=assigned", S.tech)).json?.plans ?? []).map((p: any) => p.id), [id]);
     same("ج.٦ ولا يعدّلها", (await call("PUT", `/api/physio/plans/${id}`, S.tech, editBody())).status, 403);
+    {
+      //  §4.hj التكملة ٢ — الاستقبالُ يفتح المعتمَدة ويطبعها (والورقةُ المنزلية) ولا يكتب فيها شيئاً.
+      const rv = await call("GET", `/api/physio/plans/${id}`, S.rec);
+      same("ج.٧ **الاستقبالُ يفتح الخطّةَ المعتمَدة للطباعة**: `printOnly`، وورقةُ البيت تُطبع ولا تُرسَل، وكلُّ صلاحيات الكتابة مطفأة",
+        [rv.status, rv.json?.printOnly, rv.json?.canWrite, rv.json?.canApprove, rv.json?.canDelete, rv.json?.canExecute, rv.json?.canClose, rv.json?.canCancelSessions,
+          rv.json?.homeSheet?.canPrint, rv.json?.homeSheet?.canSend,
+          ((await call("GET", `/api/patients/${pt}/physio-plans`, S.rec)).json?.plans ?? []).map((p: any) => [p.id, p.canExecute])],
+        [200, true, false, false, false, false, false, false, true, false, [[id, false]]]);
+      same("ج.٨ **ومن يقرأ الخطط أصلاً لا يصير «للطباعة وحدها»**", [(await call("GET", `/api/physio/plans/${id}`, S.tech)).json?.printOnly,
+        (await call("GET", `/api/physio/plans/${id}`, S.doc)).json?.printOnly], [false, false]);
+      const writes: [string, string, unknown][] = [
+        ["PUT", `/api/physio/plans/${id}`, editBody()], ["PUT", `/api/physio/plans/${id}/phases`, { phases: [] }],
+        ["PUT", `/api/physio/plans/${id}/measures`, { measures: [] }], ["DELETE", `/api/physio/plans/${id}/measures`, undefined],
+        ["POST", `/api/physio/plans/${id}/approve`, {}], ["POST", `/api/physio/plans/${id}/return`, { note: "x" }], ["POST", `/api/physio/plans/${id}/submit`, {}],
+        ["POST", `/api/physio/plans/${id}/activate`, {}], ["POST", `/api/physio/plans/${id}/review`, {}], ["POST", `/api/physio/plans/${id}/stop`, { reason: "x" }],
+        ["POST", `/api/physio/plans/${id}/change-protocol`, { protocolId: P }], ["POST", `/api/physio/plans/${id}/parallel-permit`, { reason: "سببٌ مكتوب" }],
+        ["PUT", `/api/physio/plans/${id}/assignees`, { userIds: [TECH] }], ["POST", `/api/physio/plans/${id}/sessions`, { sessionDate: baghdadTodayYmd(), items: [] }],
+        ["POST", `/api/physio/plans/${id}/assessments`, { decision: "continue", pain: 3 }], ["POST", `/api/physio/plans/${id}/home-sheet/telegram`, {}],
+        ["POST", `/api/physio/plans/${id}/part-ack`, { part: "exercises", version: 1 }], ["PUT", `/api/physio/plans/${id}/part-assignments`, { exercises: TECH }],
+        ["POST", `/api/physio/plans/${id}/opus-edit`, {}], ["POST", `/api/physio/plans/${id}/opus-amend`, {}], ["POST", `/api/physio/plans/${id}/opus-return`, {}],
+        ["DELETE", `/api/physio/plans/${id}`, undefined],
+        //  والقراءةُ خارج الخطّة وأوراقها ⟵ ٤٠٣ كذلك (سجلُّ الجلسات والتقييماتُ والنسخُ ومرشّحو الإسناد).
+        ["GET", `/api/physio/plans/${id}/sessions`, undefined], ["GET", `/api/physio/plans/${id}/assessments`, undefined],
+        ["GET", `/api/physio/plans/${id}/versions`, undefined], ["GET", `/api/physio/plans/${id}/assignee-candidates`, undefined],
+        ["GET", "/api/physio/plans?view=assigned", undefined], ["GET", "/api/physio/today", undefined],
+      ];
+      const statuses = [] as [string, number][];
+      for (const [m, path, body] of writes) statuses.push([`${m} ${path.replace(String(id), ":id")}`, (await call(m, path, S.rec, body)).status]);
+      same("ج.٩ **كلُّ باب كتابةٍ (وكلُّ قراءةٍ خارج الخطّة) ⟵ ٤٠٣ للاستقبال**", statuses.filter(([, st]) => st !== 403), []);
+      same("ج.١٠ ولم يتغيّر شيء: الحالةُ والعنوانُ والمنفّذون", (await q(`SELECT status, title_ar, (SELECT count(*)::int FROM physio_plan_sessions WHERE plan_id = $1) AS n
+          FROM physio_plans WHERE id = $1`, [id])).rows[0], { status: "approved", title_ar: "شلل دماغي — خطة أحمد", n: 0 });
+    }
 
     console.log("\n── هـ. تعديلُ المعتمَدة ──");
     const byAdmin = await call("PUT", `/api/physio/plans/${id}`, S.admin, editBody({ notes: "من المسؤول" }));
@@ -237,6 +288,7 @@ async function main() {
     same("و.٦ بسببه", (await call("POST", `/api/physio/plans/${id}/stop`, S.spec, { reason: "أنهى البرنامج" })).json?.status, "stopped");
     same("و.٧ والموقوفةُ لا تُعدَّل", (await call("PUT", `/api/physio/plans/${id}`, S.spec, editBody())).status, 409);
     same("و.٨ والمنفّذُ يراها تاريخاً", (await call("GET", `/api/physio/plans/${id}`, S.tech)).status, 200);
+    same("و.٨ب والاستقبالُ يطبعها تاريخاً", (await call("GET", `/api/physio/plans/${id}`, S.rec)).json?.printOnly, true);
 
     //  §4.eh — طلبُ المالك ٢٠٢٦-١٠-١٥: «مثل مصطفى وسارة» — وكان للمسؤول والمشرف العام حصراً (٢٠٢٦-١٠-٠٧).
     console.log("\n── ي. الحذفُ لكاتب الخطّة: الأخصائيّ والمشرف العام والمسؤول — والمنفّذُ والطبيبُ لا ──");

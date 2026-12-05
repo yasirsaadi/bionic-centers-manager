@@ -9,7 +9,7 @@
 //   • **تعديلُ المعتمَدة بيد الأخصائيّ لا يوقفها**: تبقى تُنفَّذ وتعود «بانتظار مراجعة المشرف». والمنفّذُ (معالج · تقنيّ · مدرّب) يرى ولا يعدّل.
 //   • **الخططُ القديمة** (`treatment_plans`) تبقى للقراءة في التبويب نفسِه.
 import { adjunctTurn, planLineUse, canApproveProtocols, canConsultProtocols, canReadProtocols, canWritePatientPlans, type ProtocolSessionLike } from "./physio_protocols";
-import { hasAnyRole, PHYSIO_ROLES } from "./user_roles";
+import { hasAnyRole, hasRole, PHYSIO_ROLES } from "./user_roles";
 import { isScheduled } from "./physio_device_settings";
 import { deviceLineKey } from "./physio_device_variant";
 import { CP_CHILD_EXERCISES, EXERCISES_WITH_DEVICES } from "./pricing";
@@ -47,9 +47,26 @@ export const canDeletePlans = (s: ProtocolSessionLike | null | undefined): boole
 /** **يقرأ** الخطط: مَن يقرأ المكتبة. */
 export const canReadPlans = (s: ProtocolSessionLike | null | undefined): boolean => canReadProtocols(s);
 
+/**
+ * **الاستقبالُ يعرض الخطّةَ ويطبعها** (طلبُ المالك ٢٠٢٦-١٢-٠٥ — §4.hj التكملة ٢): «هو مَن سيعطي الخطّةَ مطبوعةً للكادر من جهة وللمريض من جهة».
+ * قارئُ طباعةٍ وحدها: يفتح الخطّةَ المعتمَدة (والموقوفةَ والمتخرّجة) في نطاق فروعه، ويطبع ورقتَي الأجهزة والتمارين والخطّةَ كاملةً وورقةَ البيت —
+ * **ولا يكتب شيئاً** (لا اعتمادَ ولا تعديلَ ولا تنفيذَ ولا إسنادَ ولا إقرارَ ولا تلغرام ولا حذف)، ولا يرى المقترحةَ قبل اعتمادها.
+ * ومَن يقرأ الخطط أصلاً (`canReadPlans`) بقاعدته — فلا تضيق صلاحيةُ استقبالٍ يحمل دوراً من القسم.
+ */
+export const canPrintPlansOnly = (s: ProtocolSessionLike | null | undefined): boolean => !!s && !canReadPlans(s) && hasRole(s, "reception");
+/**
+ * **يطبع أوراقَ الخطّة المعتمَدة للكادر والمريض** — ورقتا الأجهزة والتمارين، والخطّةُ كاملةً للمعالج، وورقةُ البيت لخطّة Bionic AI — بلا أن يحمل جزءاً:
+ * الاستقبالُ (`canPrintPlansOnly`) ومديرُ الفرع (يقرأ الخطط أصلاً — مستشير). وطباعتُه سجلٌّ لا إقرار.
+ */
+export const canPrintPlanSheets = (s: ProtocolSessionLike | null | undefined): boolean => canPrintPlansOnly(s) || (canReadPlans(s) && hasRole(s, "branch_manager"));
+/** ما يُردّ به كلُّ بابٍ آخر على قارئ الطباعة (٤٠٣ `plan_print_only`). */
+export const PRINT_ONLY_TEXT = "الاستقبالُ يعرض الخطّةَ المعتمَدة ويطبعها وحدهما — لا يعدّل ولا يعتمد ولا ينفّذ";
+/** **يفتح الخطّة**: قارئُ الخطط، أو قارئُ الطباعة (`canPrintPlansOnly`). */
+export const canViewPlans = (s: ProtocolSessionLike | null | undefined): boolean => canReadPlans(s) || canPrintPlansOnly(s);
+
 /** **المنفّذُ يرى المعتمَدة والموقوفة وحدهما** — المسوّدةُ لم تُقرَّر بعد فلا تُنفَّذ. والمستشيرُ (الطبيبُ ومديرُ الفرع) يرى كلَّ شيء. */
 export function planVisibleTo(s: ProtocolSessionLike | null | undefined, status: string): boolean {
-  if (!canReadPlans(s)) return false;
+  if (!canViewPlans(s)) return false;
   return canConsultProtocols(s) || status === "approved" || status === "stopped" || status === "graduated";
 }
 

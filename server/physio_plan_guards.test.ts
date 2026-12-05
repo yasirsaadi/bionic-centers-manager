@@ -338,6 +338,12 @@ async function main() {
     const hm = (await plan(MH, S[T1])).json?.homeSheet;
     same("H.5 **اليدويةُ كما كانت**: يطبعها كلُّ قارئ ويرسلها فريقُ الفرع", [hm?.canPrint, hm?.canSend, hm?.blockedReason, (await plan(MH, S[SPEC])).json?.homeSheet?.canPrint,
       (await call("POST", `/api/physio/plans/${MH}/home-sheet/telegram`, S[T1], {})).status !== 403], [true, true, null, true, true]);
+    //  §4.hj التكملة ٢ (طلبُ المالك ٢٠٢٦-١٢-٠٥) — **الاستقبالُ يطبع ورقةَ البيت ليعطيها المريض**، لخطّة Bionic AI واليدوية — ولا يرسلها (٤٠٣).
+    const hr = await hsOf(S[REC]), hrm = (await plan(MH, S[REC])).json?.homeSheet;
+    same("H.7 **الاستقبالُ يطبع ورقةَ البيت ولا يرسلها**: خطّةُ Bionic AI واليدوية، والإرسالُ ⟵ ٤٠٣",
+      [hr?.canPrint, hr?.canSend, hr?.blockedReason ?? null, hrm?.canPrint, hrm?.canSend, (await tg(S[REC])).status,
+        (await call("POST", `/api/physio/plans/${MH}/home-sheet/telegram`, S[REC], {})).status, (await plan(OH, S[REC])).json?.printOnly],
+      [true, false, null, true, false, 403, 403, true]);
   } finally {
     httpServer.close();
   }
