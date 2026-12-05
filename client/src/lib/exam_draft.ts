@@ -62,8 +62,10 @@ export function aiAssistedOf(assessment: unknown): boolean | null {
  * لا وظيفة ⟵ تُحفظ وحدها؛ اقتراحٌ على المحتوى نفسِه ⟵ يُرسَل للاعتماد؛ يعمل والمحتوى نفسُه ⟵ يكمل؛ تغيّر المحتوى أو ينتظر أجوبة ⟵ يكتب على الموقّعة؛
  * رفضٌ أو ما لم تسجّله أو بوّاباتٌ مانعة ⟵ لا خطّة (رأيُه أعلاه).
  */
-export function signOutcomeLine(s: Pick<DraftState, "job" | "stale" | "proposal"> | null | undefined, hasRedFlag: boolean): string {
+export function signOutcomeLine(s: Pick<DraftState, "job" | "stale" | "proposal"> | null | undefined, hasRedFlag: boolean, hasEmergency = false): string {
   const j = s?.job ?? null;
+  //  §4.iv — العلامةُ الطارئة إحالةٌ لا خطّة: لا يُقال «قبل الاعتماد» كأنّ خطّةً تتبعه.
+  if (hasEmergency) return "فيها علامةٌ طارئة — تُحفظ موقّعةً وتوثّق الإحالةَ في الخطوة التالية، ولا خطّةَ علاجية لهذه المعاينة.";
   if (hasRedFlag) return "فيها علامةٌ حمراء — تُحفظ موقّعةً وتُرسلها للاعتماد في الخطوة التالية، ولا يكتب Bionic AI قبل الاعتماد.";
   if (!j || j.status === "cancelled") return `تُحفظ المعاينة موقّعةً باسمك — «${AI_NOT_USED_LABEL}»، ولا خطّةَ تلقائية (تُطلب من بطاقة المعاينة إن شئت).`;
   if (j.status === "needs_answers") return "تُحفظ موقّعةً، ويعود Bionic AI بأسئلته على بطاقة المعاينة (لم تُرسَل أجوبتُك بعد).";

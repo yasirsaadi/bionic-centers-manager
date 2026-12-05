@@ -29,6 +29,8 @@ export function requestNoteLabel(review: Pick<RedFlagReviewSummary, "requestedBy
 }
 
 export const APPROVE_LABEL = "اعتماد — يكمل Bionic AI";
+/** §4.iv — العلامةُ الطارئة: الاعتمادُ توثيقٌ للإحالة، لا خطّةَ بعده. */
+export const EMERGENCY_APPROVE_LABEL = "اعتماد — توثيق الإحالة (لا خطّة)";
 export const REJECT_LABEL = "رفض — تتوقّف";
 export const DECISION_NOTE_PLACEHOLDER = "ملاحظةُ الاعتماد (إلزامية — يقرؤها Bionic AI قيداً على الخطّة)";
 
@@ -121,7 +123,7 @@ export function RedFlagReviewBox({
             : { t: "لم تُرسَل للاعتماد", c: "bg-red-100 text-red-800" };
   const decisionButtons = (onPick: (d: "approve" | "reject") => void, disabled: boolean, idPrefix: string) => (
     <>
-      <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800" disabled={disabled} onClick={() => onPick("approve")} data-testid={`button-redflag-${idPrefix}approve-${examId}`}>{APPROVE_LABEL}</Button>
+      <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800" disabled={disabled} onClick={() => onPick("approve")} data-testid={`button-redflag-${idPrefix}approve-${examId}`}>{emergency ? EMERGENCY_APPROVE_LABEL : APPROVE_LABEL}</Button>
       <Button size="sm" variant="outline" className="text-red-700 border-red-300" disabled={disabled} onClick={() => onPick("reject")} data-testid={`button-redflag-${idPrefix}reject-${examId}`}>{REJECT_LABEL}</Button>
     </>
   );

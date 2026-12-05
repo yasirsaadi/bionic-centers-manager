@@ -1355,7 +1355,9 @@ export function NewExamDialog({
             <DialogHeader>
               <DialogTitle className="text-red-800 flex items-center gap-2 pr-10" data-testid="exam-rf-step-title">حُفظت المعاينة — فيها علامةٌ حمراء</DialogTitle>
               <p className="text-sm text-muted-foreground text-right">
-                نفّذ الإجراءَ العاجل الآن ولا تنتظر. ولا يكتب Bionic AI خطّةً قبل أن يعتمدها المسؤول أو المشرف العام بملاحظته.
+                {emergencyHits(rfStep.assessment).length > 0
+                  ? "علامةٌ طارئة: أحِل المريضَ الآن ووثّق الإحالةَ هنا — لا خطّةَ علاجية لهذه المعاينة."
+                  : "نفّذ الإجراءَ العاجل الآن ولا تنتظر. ولا يكتب Bionic AI خطّةً قبل أن يعتمدها المسؤول أو المشرف العام بملاحظته."}
               </p>
             </DialogHeader>
             <div data-testid="exam-rf-step">
@@ -1644,7 +1646,7 @@ export function NewExamDialog({
                 }); }} />
             </div>
             <p className="m-0 rounded-md bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs text-slate-800" data-testid="exam-sign-outcome">
-              <b>«حفظ وتوقيع»:</b> {signOutcomeLine(draftState, redFlagsOf(assessment).length > 0)}
+              <b>«حفظ وتوقيع»:</b> {signOutcomeLine(draftState, redFlagsOf(assessment).length > 0, emergencyHits(assessment).length > 0)}
             </p>
           </section>
         )}
