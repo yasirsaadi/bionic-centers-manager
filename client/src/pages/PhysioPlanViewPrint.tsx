@@ -66,6 +66,10 @@ export default function PhysioPlanViewPrint() {
     ) : null;
     //  **ملخّصُ المعالج — اقرأه أوّلاً** (ملاحظةُ سليم ٢٠٢٦-١٢-٠٣): الممنوعُ ومتى يتوقّف، والأجهزةُ، وتمارينُ كلّ مرحلة بجرعتها ومتى تصعب أو تسهل،
     //  ومتى ينتقل إلى المرحلة التالية — من الخطّة نفسِها (`therapistBrief`)، والورقةُ الكاملة بعده.
+    //  §4.iw — **التنبيهاتُ القصيرة أوّلاً** (بدل أسئلة Bionic AI — قرارُ المالك ٢٠٢٦-١٢-٠٥).
+    if (data?.alerts?.length) out.push({ key: "alerts", node: (
+      <div className="pv-brief pv-alerts" data-testid="pv-alerts"><b>⚠ تنبيهات:</b>{data.alerts.map((a, i) => <div key={i} dir="auto">• {a}</div>)}</div>
+    ) });
     const b = data?.brief;
     if (b) {
       //  صفوفٌ صغيرة لا كتلةٌ واحدة — الصفُّ الأطول من الصفحة يُقصّ في ملفّ الآيفون (مراجعةُ الفرع المستقلّة).
@@ -388,6 +392,7 @@ const PV_CSS = `
 .pv-brief-phead { border-top:2px solid var(--pv-accent); padding-top:1.5mm; }
 .pv-brief-t { font-weight:800; font-size:14px; color:var(--pv-accent); }
 .pv-brief-no { color:#991b1b; }
+.pv-alerts { border-color:#b45309; color:#78350f; }
 .pv-brief-stop { color:#7c2d12; }
 .pv-brief-pt { font-weight:800; color:#0f172a; }
 .pv-brief-ex { padding-inline-start:2mm; font-size:12px; overflow-wrap:anywhere; }

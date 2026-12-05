@@ -203,6 +203,7 @@ export const JOB_ERROR_TEXTS: Record<string, string> = {
   revision_declined: "يرى Bionic AI ألّا يُنفَّذ التعديلُ المطلوب",
   revision_no_change: "لم يغيّر Bionic AI شيئاً في الخطّة بعد البوّابات",
   questions_in_revision: "سأل Bionic AI مرّتين — الأسئلةُ غيرُ متاحة في التعديل",
+  questions_disabled: "حاول Bionic AI أن يسأل مرّتين — الأسئلةُ معطّلة، أعِد المحاولة",
   //  §4.hz — المسارُ السريع (تجربةٌ وحدها).
   fast_path_ineligible: "لا تصلح المعاينةُ للمسار السريع — تُكتب بالمسار الكامل",
   fast_path_protocol_missing: "بروتوكولُ المسار السريع غيرُ موجود في المكتبة",
@@ -457,10 +458,37 @@ export interface SubmittedPlan {
   alternatives: { protocolId: number; whyNotAr: string }[];
   assumptions: string[];
   sources: AgentSource[];
+  /** §4.iw — **تنبيهاتٌ قصيرة أوّلَ الخطّة** بدل الأسئلة (قرارُ المالك ٢٠٢٦-١٢-٠٥): ما كان Bionic AI سيسأل عنه يكتبه سطراً قصيراً واضحاً للمعالج. */
+  alertsAr?: string[];
 }
 
 const T = PROTOCOL_TEXT_MAX;
 const D = DEVICE_TEXT_MAX;
+
+
+// ══ §4.iw — تنبيهاتُ الخطّة بدل الأسئلة (قرارُ المالك ٢٠٢٦-١٢-٠٥) ═══════════════════════════════════════
+/** أقصى عدد تنبيهات الكاتب، وأقصى طول التنبيه — والزائدُ يُردّ إلى الكاتب بسببه ولا يُقصّ صامتاً (درسُ §4.fp). */
+export const PLAN_ALERTS_MAX = 5;
+export const PLAN_ALERT_MAX_CHARS = 120;
+function parseAlerts(v: unknown, errors: string[]): string[] {
+  if (v == null) return [];
+  if (!Array.isArray(v)) { errors.push("alerts_ar must be an array of short Arabic strings."); return []; }
+  const out: string[] = [];
+  for (const raw of v) {
+    const t = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+    if (!t) continue;
+    if (t.length > PLAN_ALERT_MAX_CHARS) { errors.push(`alerts_ar: "${t.slice(0, 60)}…" is ${t.length} characters — each alert must be one short line of at most ${PLAN_ALERT_MAX_CHARS} characters.`); continue; }
+    if (!out.includes(t)) out.push(t);
+  }
+  if (out.length > PLAN_ALERTS_MAX) errors.push(`alerts_ar has ${out.length} alerts — at most ${PLAN_ALERTS_MAX}; keep only what the therapist must check before or during the sessions.`);
+  return out;
+}
+/** **تنبيهاتُ الخطّة بالترتيب**: تنبيهاتُ الخادم أوّلاً ثمّ الكاتب، بلا تكرار. */
+export function mergePlanAlerts(...lists: readonly (readonly string[] | null | undefined)[]): string[] {
+  const out: string[] = [];
+  for (const l of lists) for (const raw of l ?? []) { const t = String(raw ?? "").replace(/\s+/g, " ").trim(); if (t && !out.includes(t)) out.push(t); }
+  return out;
+}
 
 /** **قفلُ التعديل بعد الاعتماد** (§4.hb ٣.٥): الوضعُ والبروتوكولُ من النسخة النافذة، ولا بطاقاتٍ مقترحة ولا بروتوكولَ عامّاً؛
  *  في المكتبة تعديلٌ بالفرق (`exercise_changes`) بلا مراحل، وخارجَها المراحلُ كاملةً بلا `exercise_changes`. */
@@ -610,12 +638,13 @@ export function parseSubmittedPlan(input: unknown, amend: AmendLock | null = nul
       .filter((a) => a.protocolId > 0),
     assumptions: arr(o.assumptions).map((a) => str(a, D)).filter(Boolean).slice(0, 30),
     sources,
+    alertsAr: parseAlerts(o.alerts_ar, errors),
   };
   //  قرارُ المالك ٢٠٢٦-١٢-٠١ — **لا نصَّ في الخطّة يخاطب الفاحص**: الخطّةُ تُعتمد وتُطبع للمعالجين، وسطرُ «يُرجى من الفاحص … قبل التوقيع» يبقى فيها.
   //  يُردّ إلى الكاتب (لا يُحذف صامتاً): يسأل بدله أو يكتبه افتراضاً محايداً.
   for (const hit of examinerAddressedTexts(value)) {
     errors.push(`${hit.path} addresses the examiner ("${hit.text.slice(0, 120)}"). Plan texts are approved and printed for the therapists: never ask the examiner for anything or mention signing. `
-      + "If an exam fact is missing or contradicts the free text, ask it with ask_questions (affects = \"exam_field\"); otherwise state it as a neutral fact in assumptions (\"UNKNOWN: …\").");
+      + "If an exam fact is missing, write one short alert in alerts_ar for the therapist (e.g. \"تأكّد من السكري قبل الجلسة الأولى\"); if it contradicts the free text, call report_new_finding.");
   }
   return errors.length ? { ok: false, errors } : { ok: true, value };
 }
@@ -749,6 +778,7 @@ export const SUBMIT_PLAN_SCHEMA: Js = O({
   alternatives: A(O({ protocol_id: I(), why_not_ar: S() })),
   assumptions: A(S()),
   sources: A(O({ title: S(), url: S(), org: nul(S()), year: nul(I()), used_for: nul(S()) })),
+  alerts_ar: A(S()),
 });
 export const ASK_QUESTIONS_SCHEMA: Js = O({ questions: A(O({ id: S(), text_ar: S(), why_en: S(), affects: E(QUESTION_AFFECTS),
   exam_fields: A(S()), suggestions: A(O({ field: S(), value: S() })) })) });

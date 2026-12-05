@@ -637,6 +637,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       //  ما يُرسَل مع «تنفيذ جلسة» — النسخةُ النافذة نفسُها: والتنفيذُ يكتب النسخَ المحسوبة لخطّةٍ قبل نظام النسخ ثمّ يطابقها (§4.hb D9).
       executionVersion: awaiting || row.status !== "approved" ? null : (current?.version ?? null),
       canOpusEdit: approver && row.status === "approved", editLocked: awaiting ? null : "opus_versioned",
+      //  §4.iw — تنبيهاتُ النسخة النافذة القصيرة (بدل أسئلة Bionic AI) — لكلّ مَن يرى الخطّة.
+      opusAlerts: Array.isArray(current?.snapshot?.alerts) ? current!.snapshot.alerts : [],
       opusRevision: active ? { jobId: Number(active.id), scope: active.revise_scope, status: active.status, stage: active.stage, stages: active.stages,
         ...(approver ? { note: active.revise_note } : {}) } : null,
       pendingProposal: approver && pending ? { jobId: Number(pending.id), baseVersion: pending.base_version } : null,

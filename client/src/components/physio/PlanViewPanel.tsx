@@ -11,6 +11,7 @@ export const planPrintHref = (p: { planId?: number | null; draftId?: number | nu
 
 export interface PlanViewResponse {
   view: PlanView; summary: SummaryPoint[] | null; doseChecks: DoseCheck[] | null;
+  /** §4.iw — تنبيهاتٌ قصيرة أوّلَ الخطّة بدل أسئلة Bionic AI. */ alerts?: string[];
   /** §4.ia — ورقةُ التنفيذ المختصرة من الجدول الفعليّ. */ exec?: ExecSheet;
   /** ملخّصُ المعالج المبتدئ (ملاحظةُ سليم ٢٠٢٦-١٢-٠٣). */ brief?: TherapistBrief;
   findings: { target: string; kind: string; itemLabelAr: string }[];
@@ -52,8 +53,21 @@ export function DoctorSummary({ summary, doseChecks, testId = "doctor-summary" }
 }
 
 
+/** §4.iw — **تنبيهاتُ الخطّة القصيرة** (قرارُ المالك ٢٠٢٦-١٢-٠٥): ما كان Bionic AI يسأل عنه — أوّلَ الخطّة، سطراً سطراً. */
+export function PlanAlerts({ alerts, testId = "plan-alerts" }: { alerts: readonly string[] | null | undefined; testId?: string }) {
+  if (!alerts?.length) return null;
+  return (
+    <div className="rounded-md border border-amber-300 bg-amber-50 p-2.5 min-w-0" dir="rtl" data-testid={testId}>
+      <div className="text-sm font-bold text-amber-950">تنبيهات</div>
+      <ul className="m-0 ps-4 space-y-0.5 text-sm text-amber-950">
+        {alerts.map((a, i) => <li key={i} dir="auto" className="break-words" data-testid={`${testId}-${i}`}>{a}</li>)}
+      </ul>
+    </div>
+  );
+}
+
 /** الخلاصةُ ورابطُ الخطّة كاملةً — يجلب `plan-view` لمسوّدة المعاينة أو للخطّة المنتظرة. */
-export function PlanViewPanel({ planId, draftId, refreshKey, testId = "plan-view-panel" }: { planId?: number | null; draftId?: number | null; refreshKey?: string | null; testId?: string }) {
+export function PlanViewPanel({ planId, draftId, refreshKey, testId = "plan-view-panel", showAlerts = true }: { planId?: number | null; draftId?: number | null; refreshKey?: string | null; testId?: string; showAlerts?: boolean }) {
   const url = planViewUrl({ planId, draftId });
   const { data, error } = useQuery<PlanViewResponse>({
     queryKey: [url, refreshKey ?? ""], queryFn: async () => (await apiRequest("GET", url)).json(), enabled: Boolean(planId || draftId), retry: false,
@@ -61,6 +75,7 @@ export function PlanViewPanel({ planId, draftId, refreshKey, testId = "plan-view
   if (error || !data) return null;
   return (
     <div className="space-y-1.5 min-w-0" data-testid={testId}>
+      {showAlerts && <PlanAlerts alerts={data.alerts} testId={`${testId}-alerts`} />}
       <DoctorSummary summary={data.summary} doseChecks={data.doseChecks} testId={`${testId}-summary`} />
       <a href={planPrintHref({ planId, draftId })} target="_blank" rel="noopener noreferrer"
         className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"

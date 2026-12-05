@@ -5,7 +5,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import {
-  ASK_QUESTIONS_SCHEMA, DECLINE_SCHEMA, GET_EXERCISES_SCHEMA, GET_PROTOCOL_SCHEMA, NEW_FINDING_SCHEMA, SEARCH_EXERCISES_SCHEMA, STRICT_TOOLS,
+  DECLINE_SCHEMA, GET_EXERCISES_SCHEMA, GET_PROTOCOL_SCHEMA, NEW_FINDING_SCHEMA, SEARCH_EXERCISES_SCHEMA, STRICT_TOOLS,
   SUBMIT_AUDIT_SCHEMA, SUBMIT_PLAN_SCHEMA, SUBMIT_REVIEW_SCHEMA, protocolSessionCeiling, REQUEST_OOL_SCHEMA, LIBRARY_WEB_BUDGET, LIBRARY_FETCH_MAX_CONTENT_TOKENS,
 } from "@shared/physio_agent";
 import type { AgentRole } from "./model";
@@ -19,7 +19,7 @@ const tool = (name: string, description: string, input_schema: Record<string, un
 const GET_PROTOCOL = tool("get_protocol", "Read one library protocol in full: phases with their exercises and doses, every device line (evidence grade, centreUse core/adjunct/not_used, minutes, schedule, written settings), measures, contraindications, precautions, total sessions and the ceiling that already includes the written extension. Only protocols in the library index can be read.", GET_PROTOCOL_SCHEMA);
 const SEARCH_EXERCISES = tool("search_exercises", "Search the centre's exercise card library by words (English or Arabic), optionally by region and kind. Returns card ids, names, kind, region, status (approved/draft) and default dose. Use approved cards for substitutions.", SEARCH_EXERCISES_SCHEMA);
 const GET_EXERCISES = tool("get_exercises", "Read exercise cards in full by id (steps, cues, stop-if, equipment, default dose, home suitability).", GET_EXERCISES_SCHEMA);
-const ASK_QUESTIONS = tool("ask_questions", "Ask the examiner 1–5 clarifying questions (Arabic text_ar) before writing. affects=exam_field when the answer is a fact the examination form records. Finishing tool: call it alone.", ASK_QUESTIONS_SCHEMA);
+//  §4.iw — **لا أداةَ أسئلة** (قرارُ المالك ٢٠٢٦-١٢-٠٥): ما كان يُسأل يكتبه الكاتبُ تنبيهاً قصيراً في `alerts_ar`.
 const DECLINE = tool("decline_plan", "State that no plan should be written now (e.g. urgent referral, imaging first), with the reason and the recommended action. Finishing tool: call it alone.", DECLINE_SCHEMA);
 const NEW_FINDING = tool("report_new_finding", "Report a red flag or contraindication that the examination did not record (found in an answer, the exam text, an attached report or image, or a source). Finishing tool: call it alone.", NEW_FINDING_SCHEMA);
 const SUBMIT_PLAN = tool("submit_plan", "Submit the complete plan. Deterministic gates run on it, then an independent reviewer. The result is either {\"status\":\"accepted\"} or {\"status\":\"revise\", …issues} — fix every issue and submit again. Finishing tool: call it alone.", SUBMIT_PLAN_SCHEMA);
@@ -48,7 +48,7 @@ const LIB_FETCH = LIBRARY_FETCH_MAX_CONTENT_TOKENS;
 /** **القائمةُ الثابتة لكلّ دورٍ ووضع** — نفسُ المصفوفة في كلّ طلبٍ من المحادثة. والمدقّقُ لخارج المكتبة وحده. */
 export const TOOLS_BY_MODE: Record<ToolMode, Record<AgentRole, Anthropic.ToolUnion[]>> = {
   library: {
-    writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, ASK_QUESTIONS, DECLINE, NEW_FINDING, SUBMIT_PLAN, REQUEST_OOL,
+    writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_PLAN, REQUEST_OOL,
       webSearch(LIBRARY_WEB_BUDGET.writer.searches), webFetch(LIBRARY_WEB_BUDGET.writer.fetches, LIB_FETCH)],
     reviewer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_REVIEW,
       webSearch(LIBRARY_WEB_BUDGET.reviewer.searches), webFetch(LIBRARY_WEB_BUDGET.reviewer.fetches, LIB_FETCH)],
@@ -62,7 +62,7 @@ export const TOOLS_BY_MODE: Record<ToolMode, Record<AgentRole, Anthropic.ToolUni
     auditor: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, NEW_FINDING, SUBMIT_AUDIT],
   },
   out_of_library: {
-    writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, ASK_QUESTIONS, DECLINE, NEW_FINDING, SUBMIT_PLAN, webSearch(20), webFetch(25)],
+    writer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_PLAN, webSearch(20), webFetch(25)],
     reviewer: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, DECLINE, NEW_FINDING, SUBMIT_REVIEW, webSearch(15), webFetch(20)],
     auditor: [GET_PROTOCOL, SEARCH_EXERCISES, GET_EXERCISES, NEW_FINDING, SUBMIT_AUDIT, webSearch(20), webFetch(30)],
   },

@@ -31,6 +31,7 @@ const MEASURED_CORE = ["painNow", "painWorstWeek", "irritability", "fac", "walki
 
 export interface PlanViewPayload {
   view: PlanView; summary: SummaryPoint[] | null; doseChecks: DoseCheck[] | null;
+  /** §4.iw — **تنبيهاتٌ قصيرة أوّلَ الخطّة** بدل أسئلة Bionic AI — للجميع وللطباعة. */ alerts: string[];
   /** **ملخّصُ المعالج المبتدئ** (ملاحظةُ سليم ٢٠٢٦-١٢-٠٣) — للجميع، من الخطّة نفسِها. */ brief: TherapistBrief;
   /** §4.ia — **ورقةُ التنفيذ المختصرة** (الأقسامُ الأربعة) من الجدول الفعليّ — والطباعةُ تعرضها وحدها. */ exec: ExecSheet;
   findings: { target: string; kind: string; itemLabelAr: string }[];
@@ -109,7 +110,7 @@ export async function planViewPayload(ex: any, a: {
     });
   }
   return {
-    view, summary, doseChecks: checks, exec, brief: therapistBrief(view, exec),
+    view, summary, doseChecks: checks, exec, brief: therapistBrief(view, exec), alerts: Array.isArray(s.alerts) ? s.alerts : [],
     findings: verdict.findings.map((f) => ({ target: f.target, kind: f.kind, itemLabelAr: f.itemLabelAr })),
     patient: { id: a.patientId, name: pt?.name ?? null, code: pt?.patient_code ?? null }, branchName: pt?.branch ?? null,
     exam: a.exam ? { diagnosis: a.exam.diagnosis, chiefComplaint: a.exam.chiefComplaint, signedAt: a.exam.signedAt, doctorName: a.exam.doctorName || null } : null,

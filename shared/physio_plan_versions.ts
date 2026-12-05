@@ -13,7 +13,7 @@ import { deviceLineName, snapLineKey, variantKeyError, variantOf } from "./physi
 import { sameText, toEnglishDigits } from "./digits";
 import { applyGoalDrops, btlLineText, paramsAtPlanMinutes, type DroppedGoal, rescalePhaseRanges, restampPhaseTimeframes, protocolTimeframePart, type BtlLine, type GateProtocolDevice } from "./physio_agent_gates";
 import { btlModelById } from "./btl_devices";
-import { arCount, arDigits, normalizeSourceUrl, type AgentSource, type PlanMeasure, type SubmittedPlan } from "./physio_agent";
+import { arCount, arDigits, mergePlanAlerts, normalizeSourceUrl, type AgentSource, type PlanMeasure, type SubmittedPlan } from "./physio_agent";
 import { normalizeDose, DEVICE_TEXT_MAX, PROTOCOL_TEXT_MAX } from "./physio_protocols";
 import type { ConstraintReview } from "./physio_constraint_gate";
 import { applyExerciseDose, type StructuredDoseFields } from "./physio_exercise_dose";
@@ -100,6 +100,8 @@ export interface PlanSnapshot {
   constraintReviews?: ConstraintReview[];
   /** §4.ir — **أهدافُ مراحل أُسقطت لهذا المريض** بعبارتها وسببها ومَن أسقطها (قرارُ سليم ٦). غائبٌ في النسخ الأقدم وحين لا إسقاط. */
   droppedGoals?: DroppedGoal[];
+  /** §4.iw — **تنبيهاتٌ قصيرة أوّلَ الخطّة** بدل أسئلة Bionic AI (قرارُ المالك ٢٠٢٦-١٢-٠٥). غائبٌ في النسخ الأقدم وحين لا تنبيه — فبصمتُها كما هي. */
+  alerts?: string[];
 }
 
 export const EMPTY_PROTOCOL_TEXTS: SnapProtocolTexts = { goals: null, goalsEn: null, exercises: null, exercisesEn: null, contraindications: null,
@@ -556,6 +558,8 @@ export function snapshotFromAmendDelta(base: PlanSnapshot, s: SubmittedPlan, x: 
     return b ?? { ...src, addedBy: "opus" as const, fetchedInJob: null };
   });
   c.removed = s.removedDevices.map((r) => ({ deviceCode: r.deviceCode, reasonAr: r.reasonAr, by: "model" as const, code: null }));
+  //  §4.iw — تنبيهاتُ النسخة باقية، وما يضيفه «التعديل» بعدها (بلا مفتاحٍ إن لم يكن تنبيه).
+  { const al = mergePlanAlerts(base.alerts, s.alertsAr); if (al.length) c.alerts = al; }
   applySubmittedDoses(c, s);
   return c;
 }
@@ -604,7 +608,7 @@ export const FIELD_LABELS: Record<string, string> = {
   protocolParams: "معاملاتُ البروتوكول", btl: "إعداداتُ الجهاز", goalsAr: "الأهداف", precautionsEn: "الاحتياطاتُ بالإنكليزية",
   stopRulesEn: "قواعدُ التوقّف بالإنكليزية", homeProgramEn: "البرنامجُ المنزليّ بالإنكليزية", rationaleEn: "المبرّراتُ بالإنكليزية",
   titleAr: "عنوانُ الخطّة", titleEn: "عنوانُ الخطّة بالإنكليزية", mode: "نوعُ الخطّة", protocolId: "البروتوكول", draftProtocolId: "البروتوكولُ المسوّدة",
-  protocolCode: "رمزُ البروتوكول", exerciseChanges: "تبديلاتُ التمارين", phaseNotes: "ملاحظاتُ المراحل", droppedGoals: "أهدافٌ أُسقطت", title: "العنوان", org: "الجهة", year: "السنة",
+  protocolCode: "رمزُ البروتوكول", exerciseChanges: "تبديلاتُ التمارين", phaseNotes: "ملاحظاتُ المراحل", droppedGoals: "أهدافٌ أُسقطت", alerts: "التنبيهات", title: "العنوان", org: "الجهة", year: "السنة",
   usedFor: "استُعمل لـ", reason: "السبب", source: "المصدر", unitAr: "الوحدة", unitEn: "الوحدةُ بالإنكليزية", min: "الحدُّ الأدنى", max: "الحدُّ الأعلى",
   higherIsBetter: "الأعلى أفضل", addedBy: "أضافه", fetchedInJob: "فُتح في الوظيفة", whyEn: "سببُ المسار بالإنكليزية", sets: "المجموعات", reps: "التكرارات",
   holdSeconds: "ثواني الثبات", restSeconds: "ثواني الراحة", doseNote: "ملاحظةُ الجرعة", sessionFrom: "من الجلسة", sessionTo: "إلى الجلسة",

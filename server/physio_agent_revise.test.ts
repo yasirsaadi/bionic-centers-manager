@@ -317,17 +317,22 @@ async function main() {
     const approver = dgate(edited((e) => { e.devices[0].fallback[0].value = 80; e.devices[0].fallback[0].source = "approver"; }));
     return [kept.blocking.length, changed.blocking.map((b) => b.code), approver.blocking.length]; })(), [0, ["param_unsourced"], 0]);
   //  §4.hd (المراجعة) — **تعديلُ الخطّة بعد اعتمادها على معاينة التشخيص الحرّ** يمرّ بما تمرّ به كتابتُها الأولى (`examConfirmIssues`).
-  same("P.7v3 **إضافةُ الإبر بتعديلٍ مباشر وكبتُ المناعة لم يُسجَّل ⟵ مانع**، وبتسجيله يمرّ، **وبروتوكولٌ من غير المجموعة ⟵ مانع**", (() => {
+  //  §4.iw — ومعلومةُ الحذر الناقصة صارت **تنبيهاً قصيراً لا مانعاً** (قرارُ المالك ٢٠٢٦-١٢-٠٥)، والبروتوكولُ من غير المجموعة مانعٌ كما كان.
+  same("P.7v3 **إضافةُ الإبر بتعديلٍ مباشر وكبتُ المناعة لم يُسجَّل ⟵ تنبيهٌ بسطرٍ قصير لا مانع** (§4.iw)، وبتسجيله لا تنبيه، **وبروتوكولٌ من غير المجموعة ⟵ مانع**", (() => {
     const v3e = (core: Record<string, unknown> = {}) => minimalExamV3({ core: { group: "lumbar", side: "right", diabetes: "no", fasting: "no", ...core } as any,
       module: { condition: "nonspecific" } });
     const b = { ...baseSnap(), protocolCode: "lbp-chronic-adult" };
     const withNeedle = { ...b, devices: [...b.devices, { ...b.devices[0], deviceCode: "needle", btl: null }] };
     const ex = (c: PlanSnapshot, exam: unknown) => applyEditGates(c, ectx({ examConfirm: { exam } }), "direct_edit", b).blocking.map((x) => x.code).filter((x) => /^(exam_|library_)/.test(x));
-    return [ex(withNeedle, v3e()), ex(withNeedle, v3e({ immunosuppressed: "no" })), ex({ ...b, protocolCode: "stroke-chronic-adult" }, v3e({ betaBlocker: "no", atrialFibrillation: "no", weightKg: 70 })), ex(withNeedle, completeExamV2())];
-  })(), [["exam_caution_inputs_missing"], [], ["library_protocol_outside_group"], []]);
+    const warn = (c: PlanSnapshot, exam: unknown) => applyEditGates(c, ectx({ examConfirm: { exam } }), "direct_edit", b).log
+      .filter((x) => x.kind === "warning" && x.code === "exam_caution_inputs_missing").map((x) => x.reasonAr);
+    return [ex(withNeedle, v3e()), warn(withNeedle, v3e()), warn(withNeedle, v3e({ immunosuppressed: "no" })),
+      ex({ ...b, protocolCode: "stroke-chronic-adult" }, v3e({ betaBlocker: "no", atrialFibrillation: "no", weightKg: 70 })), ex(withNeedle, completeExamV2())];
+  })(), [[], ["تأكّد قبل الجلسة الأولى من: كبتُ مناعة أو دواءٌ بيولوجيّ"], [], ["library_protocol_outside_group"], []]);
   //  §4.ib — **الجرعةُ المنظّمة لا ترفع مانعاً آخر**: في الاعتماد تُحجب الجرعةُ المختلطة بلا قرار، والقرارُ المنظّم يزيل مانعَها وحده —
   //  ومعلومةُ الحذر الناقصة (كبتُ المناعة مع الإبر) تبقى مانعةً معه. والتعديلُ المباشر لخطّةٍ قديمة لا يُحجب بنصّها الموروث.
-  same("P.7ib **الاعتمادُ: الجرعةُ المختلطة مانع، والمنظّمةُ تزيله وحده، ونقصُ معلومةٍ حرجة يبقى مانعاً**", (() => {
+  //  §4.iw — ونقصُ معلومة الحذر تنبيهٌ لا مانع في الاعتماد والتعديل كليهما.
+  same("P.7ib **الاعتمادُ: الجرعةُ المختلطة مانع، والمنظّمةُ تزيله وحده، ونقصُ معلومة الحذر لا يمنع (§4.iw)**", (() => {
     const v3e = minimalExamV3({ core: { group: "lumbar", side: "right", diabetes: "no", fasting: "no" } as any, module: { condition: "nonspecific" } });
     const b = { ...baseSnap(), protocolCode: "lbp-chronic-adult" };
     const mixed: PlanSnapshot = { ...b, devices: [...b.devices, { ...b.devices[0], deviceCode: "needle", btl: null }],
@@ -338,7 +343,7 @@ async function main() {
     const codes = (c: PlanSnapshot, policy: "approval" | "direct_edit") => applyEditGates(c, ectx({ examConfirm: { exam: v3e } }), policy, b).blocking
       .map((x) => x.code).filter((x) => /^(exam_caution|exercise_)/.test(x)).sort();
     return [codes(mixed, "approval"), codes(structured, "approval"), codes(visitMixed, "approval"), codes(mixed, "direct_edit")];
-  })(), [["exam_caution_inputs_missing", "exercise_dose_unstructured"], ["exam_caution_inputs_missing"], ["exam_caution_inputs_missing", "exercise_visit_dose_mixed"], ["exam_caution_inputs_missing"]]);
+  })(), [["exercise_dose_unstructured"], [], ["exercise_visit_dose_mixed"], []]);
   //  مراجعةُ Codex على #872: **نصُّ جرعةٍ جديد على تمرينٍ منظّم يُسقط القرار** (وإلّا حُفظ النصُّ وتجاهلته العروض)، وتعديلٌ لا يمسّ النصَّ يُبقيه.
   same("P.7id **تعديلُ نصّ الجرعة على تمرينٍ منظّم**: النصُّ الجديد هو الجرعة والقرارُ يسقط، وتغييرُ الأرقام وحدها يُبقي القرار", (() => {
     const st: PlanSnapshot = { ...baseSnap(), phases: baseSnap().phases.map((p, i) => (i === 0 ? { ...p, exercises: [{ ...p.exercises[0],

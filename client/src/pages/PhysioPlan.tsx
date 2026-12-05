@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { OpusProposalView } from "@/components/physio/OpusProposalView";
+import { PlanAlerts } from "@/components/physio/PlanViewPanel";
 import { OpusVersionBadge, OpusVersionHistory } from "@/components/physio/OpusVersions";
 import { OpusRevisionStrip, RequestOpusAmendDialog } from "@/components/physio/OpusAmend";
 import { OpusPlanEditor } from "@/components/physio/OpusPlanEditor";
@@ -95,6 +96,7 @@ interface Plan {
   /** §4.hb — خطّةُ Opus بعد الاعتماد: النسخةُ النافذة، ومَن يعدّلها، والطلبُ الجاري، والممنوعُ الآن. */
   opusVersion?: number | null; versionCount?: number; versionsVirtual?: boolean; executionVersion?: number | null;
   canOpusEdit?: boolean; editLocked?: "opus_versioned" | null;
+  /** §4.iw — تنبيهاتُ النسخة النافذة القصيرة (بدل أسئلة Bionic AI). */ opusAlerts?: string[];
   opusRevision?: { jobId: number; scope: "return" | "amend" | null; status: string; stage: string | null; note?: string | null } | null;
   pendingProposal?: { jobId: number; baseVersion: number } | null;
   forbiddenNow?: { deviceCode: string; nameAr: string; reasonAr: string }[];
@@ -300,6 +302,7 @@ export default function PhysioPlanPage() {
           <Home className="w-3.5 h-3.5 inline-block me-1 align-[-2px]" />{plan.homeSheet!.blockedReason}
         </p>
       )}
+      {isOpus && <PlanAlerts alerts={plan.opusAlerts} testId="plan-opus-alerts" />}
       <Card><CardContent className="p-4 space-y-2 print:p-0">
         <div className="flex items-center gap-2 flex-wrap">
           <ClipboardList className="w-5 h-5 text-green-700 print:hidden" />

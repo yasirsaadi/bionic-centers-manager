@@ -302,7 +302,8 @@ async function main() {
       const card = await call("GET", `/api/physio/exams/${sA.json?.id}/opus-job`, S.spec);
       const adopted = (await jobsOf(pA)).find((j) => Number(j.exam_id) === Number(sA.json?.id));
       same("A.6 **وُقّعت بالثالثة ⟵ «بمساعدة Bionic AI»**، **ووظيفةُ المعاينة الموقّعة ترث إذنَ وظيفة المسوّدة** (الطلبُ نفسُه — تتمّةٌ لا استعمالٌ ثانٍ)، **والاعتمادُ المستعمَل لا يفتح البطاقة لتشغيلٍ جديد**",
-        [sA.status, sA.json?.aiAssisted, adopted?.trigger, Number(adopted?.ai_auth_request_id), card.json?.aiAccess?.verdict], [200, true, "exam_signed", reqA, "needs_approval"]);
+        //  §4.iw — مسوّدةٌ بلا مجموعة لا تُسأل: خطّتُها تُكتب فتتبنّاها المعاينةُ الموقّعة (`draft_adopted`) — والإذنُ نفسُه.
+        [sA.status, sA.json?.aiAssisted, adopted?.trigger, Number(adopted?.ai_auth_request_id), card.json?.aiAccess?.verdict], [200, true, "draft_adopted", reqA, "needs_approval"]);
     }
     await park();
 

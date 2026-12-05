@@ -637,13 +637,16 @@ async function main() {
         cmpF.json?.original?.outcome?.outcome, JSON.stringify(await counts(pF)) === JSON.stringify(beforeF), (await q(`SELECT count(*)::int AS n FROM staff_notification_outbox WHERE id > $1`, [outF]))[0].n],
       [202, true, "plan", P, 12, 6, ["electro"], "plan", true, 0]);
     const evQ = await call("POST", `/api/physio/exams/${f.examId}/eval`, S.admin, {});
-    resetModel(); queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "w", text_ar: "هل يعمل واقفاً؟", why_en: "load", affects: "history" }] })]));
+    //  §4.iw — التجربةُ لا تسأل كذلك: نداءُ الأسئلة يُردّ «اكتبه تنبيهاً» فتكتب الخطّة.
+    resetModel(); queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "w", text_ar: "هل يعمل واقفاً؟", why_en: "load", affects: "history" }] })]),
+      msg([tu("submit_plan", { ...libPlan(), alerts_ar: ["اسأل إن كان يعمل واقفاً"] })]));
+    queues.reviewer.push(pass());
     const outQ = await maxOutbox();
     await runAgentOnce({ skipReconcile: true });
     const evQRow = (await q(`SELECT * FROM physio_agent_jobs WHERE id = $1`, [evQ.json?.job?.id]))[0];
-    same("F.5 **سألت ⟵ تُسجَّل الأسئلةُ وتقف** (لا «ينتظر أجوبة» ولا تنبيهَ للفاحص)",
-      [evQRow.status, evQRow.result?.eval?.outcome, evQRow.result?.eval?.questions?.length, (await q(`SELECT count(*)::int AS n FROM staff_notification_outbox WHERE id > $1`, [outQ]))[0].n],
-      ["succeeded", "questions", 1, 0]);
+    same("F.5 **التجربةُ لا تسأل (§4.iw)** ⟵ نداءُ الأسئلة يُردّ فتكتب الخطّةَ، ولا «ينتظر أجوبة» ولا تنبيهَ للفاحص",
+      [evQRow.status, evQRow.result?.eval?.outcome, evQRow.result?.eval?.questions?.length ?? 0, (await q(`SELECT count(*)::int AS n FROM staff_notification_outbox WHERE id > $1`, [outQ]))[0].n],
+      ["succeeded", "plan", 0, 0]);
     {
       //  **عنوانُ الصفّ في «تكلفة Bionic AI» بنتيجته لا بحالته** — التجربةُ تنتهي `succeeded` ولو وجدت ما لم تسجّله المعاينة (كانت «كتب الخطّة — بانتظار الاعتماد»).
       const { jobOutcomeLabel } = await import("@shared/physio_agent");
@@ -653,7 +656,7 @@ async function main() {
       same("F.5ب **صفُّ التجربة بنتيجتها**: ما لم تسجّله المعاينة · خطّة · أسئلة — لا «بانتظار الاعتماد»",
         [rN?.status, rN?.outcome, jobOutcomeLabel(rN ?? {}).text, jobOutcomeLabel(rN ?? {}).tone, rP?.outcome, jobOutcomeLabel(rP ?? {}).text, rQ?.outcome, jobOutcomeLabel(rQ ?? {}).text,
           /بانتظار الاعتماد/.test(jobOutcomeLabel(rN ?? {}).text), row(jA.id)?.outcome],
-        ["succeeded", "new_finding", "وجد Bionic AI ما لم تسجّله المعاينة", "warn", "plan", "كتب Bionic AI الخطّة", "questions", "سأل Bionic AI أسئلة", false, "new_finding"]);
+        ["succeeded", "new_finding", "وجد Bionic AI ما لم تسجّله المعاينة", "warn", "plan", "كتب Bionic AI الخطّة", "plan", "كتب Bionic AI الخطّة", false, "new_finding"]);
     }
     {
       //  §4.he التكملة ٥ — **الخطّةُ معاينةٌ كُتبت لها خطّةٌ فعلاً، مرّةً واحدة، بكلفة عمرها بلا التجارب**.

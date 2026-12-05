@@ -24,7 +24,7 @@ import { CancelRevisionButton, ReturnToOpusDialog, RevisionStages, revisionOutco
 import { PlanDiffView, when } from "@/components/physio/OpusVersions";
 import { OpusConstraintPanel, constraintsBlockApproval, type ConstraintCheck } from "@/components/physio/OpusConstraintPanel";
 import { OpusSchedulePanel, scheduleBlocksApproval, type ScheduleCheck } from "@/components/physio/OpusSchedulePanel";
-import { PlanViewPanel } from "@/components/physio/PlanViewPanel";
+import { PlanAlerts, PlanViewPanel } from "@/components/physio/PlanViewPanel";
 import { DEVICE_INTERNAL_PROGRAM_AR } from "@shared/physio_plan_view";
 
 const SEVERITY_AR: Record<string, string> = { critical: "حرجة", major: "كبيرة", minor: "صغيرة" };
@@ -141,6 +141,9 @@ export function OpusProposalView({ planId }: { planId: number }) {
       <p className="m-0 text-xs text-muted-foreground">
         كتبها Bionic AI من معاينة {p.plan.createdByName ?? "الفاحص"}{p.job?.finishedAt ? ` في ${arText(formatDateIraq(p.job.finishedAt))}` : ""}. لا يراها المعالجون ولا تُنفَّذ قبل اعتمادك.
       </p>
+
+      {/* §4.iw — ما كان Bionic AI يسأل عنه: تنبيهاتٌ قصيرة أوّلَ الاقتراح. */}
+      <PlanAlerts alerts={f?.alerts} testId="opus-proposal-alerts" />
 
       {revising && (
         <div className="rounded-md border border-violet-300 bg-violet-50 p-2 space-y-2" data-testid="opus-proposal-revising">
@@ -324,7 +327,7 @@ export function OpusProposalView({ planId }: { planId: number }) {
         </div>
       )}
 
-      <PlanViewPanel planId={planId} refreshKey={p.proposalHash ?? null} testId="opus-plan-view" />
+      <PlanViewPanel planId={planId} refreshKey={p.proposalHash ?? null} testId="opus-plan-view" showAlerts={false} />
       {constraintCheck && (
         <OpusConstraintPanel planId={planId} check={constraintCheck} agentJobId={p.agentJobId ?? null} proposalHash={p.proposalHash ?? null}
           onChanged={() => refresh(p.plan.patientId)} />

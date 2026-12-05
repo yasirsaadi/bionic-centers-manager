@@ -38,7 +38,6 @@ import { isPromptTooLong, isTransient, retryDelayMs, setRetryDelaysForTests } fr
 import { TOOLS } from "./physio_agent/tools";
 import { claimOne, recoverStale, releaseAllForTests, runAgentOnce, runClaimed, setAgentTimingForTests, workerStartedForTest } from "./physio_agent/worker";
 import { reviewNeedsRewrite, setPipelineHookForTests } from "./physio_agent/pipeline";
-import { deterministicExamQuestions } from "./physio_agent/questions";
 import { examConstraintsUnion } from "./physio_agent/versions";
 import { reconcilerScan } from "./physio_agent/reconcile";
 import { libraryIndex } from "./physio_agent/context";
@@ -350,21 +349,29 @@ async function main() {
     module: { condition: "nonspecific" } });
   //  §4.hd (المراجعة) — بروتوكولُ المكتبة من مجموعة المعاينة وحالتِها (`library_protocol_outside_group`): بروتوكولُ الاختبار برمز ألم الظهر.
   const lbp = { protocol: proto({ code: "lbp-chronic-adult" }) };
-  same("س.ب١ **مجموعةٌ لم تُؤكَّد ⟵ مانع**، والمؤكَّدةُ لا", [gate(lib(), { ...lbp, examConfirm: { exam: minimalExamV3() } }).blocking.map((b) => b.code).filter((c) => c.startsWith("exam_")),
-    gate(lib(), { ...lbp, examConfirm: { exam: v3Ready } }).blocking.length], [["exam_group_unconfirmed", "exam_caution_inputs_missing"], 0]);
+  //  §4.iw — **ما كان يُسأل تنبيهٌ لا مانع** (قرارُ المالك ٢٠٢٦-١٢-٠٥): المجموعةُ غيرُ المؤكَّدة ومدخلُ الحذر ⟵ «تنبيه» وسطرٌ في `alerts`.
+  { const g1 = gate(lib(), { ...lbp, examConfirm: { exam: minimalExamV3() } });
+  same("س.ب١ **مجموعةٌ لم تُؤكَّد ⟵ تنبيهٌ أوّلَ الخطّة لا مانع** (§4.iw)، والمؤكَّدةُ بلا تنبيه",
+    [g1.blocking.map((b) => b.code).filter((c) => c.startsWith("exam_")), g1.log.filter((e) => e.kind === "warning" && e.code.startsWith("exam_")).map((e) => e.code),
+      (g1.plan.alerts ?? []).length >= 2, (g1.plan.alerts ?? [])[0], gate(lib(), { ...lbp, examConfirm: { exam: v3Ready } }).blocking.length,
+      gate(lib(), { ...lbp, examConfirm: { exam: v3Ready } }).plan.alerts],
+    [[], ["exam_group_unconfirmed", "exam_caution_inputs_missing"], true, "التشخيص لم يُؤكَّد في المعاينة — تأكّد أنّ البروتوكول يناسبه", 0, undefined]); }
   same("س.ب٢ **«غير ذلك» تمرّ خارجَ المكتبة، وبروتوكولُ مكتبةٍ عليها مانع**",
     [gate(lib(), { ...lbp, examConfirm: { exam: { ...v3Ready, core: { ...v3Ready.core, group: "other" }, module: {} } } }).blocking.map((b) => b.code).filter((c) => /^(exam_|library_)/.test(c)),
       gate(oolPlan(), { protocol: null, examConfirm: { exam: { ...v3Ready, core: { ...v3Ready.core, group: "other" }, module: {} } } }).blocking.map((b) => b.code).filter((c) => /^(exam_|library_)/.test(c))],
     [["library_protocol_group_other"], []]);
-  same("س.ب٣ **مدخلُ الحذر بالخطّة**: الإبرُ بلا كبت المناعة ⟵ مانع، ومدخلُ البوّابة الفارغ ⟵ مانع",
+  same("س.ب٣ **مدخلُ الحذر بالخطّة**: الإبرُ بلا كبت المناعة ⟵ تنبيه، ومدخلُ البوّابة الفارغ ⟵ تنبيه (§4.iw — لا مانع)",
     [gate(lib({ devices: [dev("electro"), dev("needle")] }), { ...lbp, examConfirm: { exam: v3Ready } }).blocking.map((b) => b.code),
-      gate(lib(), { ...lbp, examConfirm: { exam: { ...v3Ready, core: { ...v3Ready.core, side: null } } } }).blocking.map((b) => b.code)],
-    [["exam_caution_inputs_missing"], ["exam_gate_inputs_missing"]]);
+      gate(lib({ devices: [dev("electro"), dev("needle")] }), { ...lbp, examConfirm: { exam: v3Ready } }).plan.alerts?.some((a) => /^تأكّد قبل الجلسة الأولى من: /.test(a)),
+      gate(lib(), { ...lbp, examConfirm: { exam: { ...v3Ready, core: { ...v3Ready.core, side: null } } } }).blocking.map((b) => b.code),
+      gate(lib(), { ...lbp, examConfirm: { exam: { ...v3Ready, core: { ...v3Ready.core, side: null } } } }).plan.alerts?.some((a) => /^لم يُسجَّل: .*احتياطاً$/.test(a))],
+    [[], true, [], true]);
   //  §4.hd (المراجعة) — ما أضافته مراجعةُ السلامة.
   const noHigh = { ...v3Ready, core: { ...v3Ready.core, betaBlocker: null, atrialFibrillation: null, weightKg: null } };
-  same("س.ب٥ **«خارج المكتبة» تلزمه مدخلاتُ الشدّة** (لا يُعرف أنّه ليس شديداً)، وبروتوكولُ المكتبة العاديّ لا",
-    [gate(oolPlan(), { protocol: null, examConfirm: { exam: noHigh } }).blocking.find((b) => b.code === "exam_caution_inputs_missing")?.target,
-      gate(lib(), { ...lbp, examConfirm: { exam: noHigh } }).blocking.length], ["core.betaBlocker,core.atrialFibrillation,core.weightKg", 0]);
+  same("س.ب٥ **«خارج المكتبة» تلزمه مدخلاتُ الشدّة** (لا يُعرف أنّه ليس شديداً) — تنبيهاً لا مانعاً (§4.iw)، وبروتوكولُ المكتبة العاديّ لا",
+    [gate(oolPlan(), { protocol: null, examConfirm: { exam: noHigh } }).log.find((b) => b.code === "exam_caution_inputs_missing")?.target,
+      gate(oolPlan(), { protocol: null, examConfirm: { exam: noHigh } }).blocking.some((b) => b.code === "exam_caution_inputs_missing"),
+      gate(lib(), { ...lbp, examConfirm: { exam: noHigh } }).blocking.length], ["core.betaBlocker,core.atrialFibrillation,core.weightKg", false, 0]);
   same("س.ب٦ **بروتوكولُ مكتبةٍ من غير مجموعة المعاينة وحالتِها ⟵ مانع** (الروبوتُ للجلطة وحدها لا يُفتح بظهر)",
     [gate(lib(), { protocol: proto({ code: "stroke-chronic-adult" }), examConfirm: { exam: v3Ready } }).blocking.map((b) => b.code),
       gate(lib(), { ...lbp, examConfirm: { exam: v3Ready } }).blocking.map((b) => b.code)], [["library_protocol_outside_group"], []]);
@@ -411,11 +418,17 @@ async function main() {
         (() => { const r = withAsk(); return r.ok ? null : r.errors.some((e) => /never asked/.test(e)); })()], [true, false, false, true]);
     const bad = (over: Record<string, unknown>) => { const r = parseSubmittedPlan(lib(over)); return r.ok ? null : r.errors.find((e) => /addresses the examiner/.test(e)) ?? r.errors.join(" | "); };
     same("ع.٩ **نصٌّ في الخطّة يخاطب الفاحصَ يُردّ إلى الكاتب** (الاحتياطاتُ والافتراضاتُ والإنكليزيّ)، ويقول له: اسأل أو اكتبه افتراضاً",
-      [/^plan\.precautionsAr addresses the examiner.*ask_questions.*assumptions/.test(bad({ precautions_ar: "تجنّب الشدّ. يُرجى من الفاحص إدخال تاريخ تقريبي للبداية قبل التوقيع" }) ?? ""),
+      [/^plan\.precautionsAr addresses the examiner.*alerts_ar.*report_new_finding/.test(bad({ precautions_ar: "تجنّب الشدّ. يُرجى من الفاحص إدخال تاريخ تقريبي للبداية قبل التوقيع" }) ?? ""),
         /^plan\.assumptions\[0\]/.test(bad({ assumptions: ["على الفاحص تحديد بداية الأعراض"] }) ?? ""),
         /^plan\.rationaleEn/.test(bad({ rationale_en: "Please ask the examiner to enter the onset date before signing." }) ?? ""),
         bad({ precautions_ar: "بدايةُ الأعراض غير معروفة في المعاينة — عوملت حادّة: لا شدّ", assumptions: ["UNKNOWN: core.onsetKind — عوملت حادّة", "كما سجّله الفاحص: لا جرح"] })],
       [true, true, true, null]);
+    //  §4.iw — **تنبيهاتُ الكاتب**: خمسٌ على الأكثر وكلٌّ سطرٌ قصير — والزائدُ يُردّ إليه بسببه ولا يُقصّ صامتاً، والمكرّرُ مرّة.
+    { const pa = (alerts: unknown): string[] => { const r = parseSubmittedPlan(lib({ alerts_ar: alerts })); return r.ok ? r.value.alertsAr ?? [] : r.errors.filter((e) => /alerts_ar/.test(e)).map((e) => e.slice(0, 40)); };
+      same("ت.١ **`alerts_ar`**: الصالحُ يُقرأ بلا تكرار، وغائبُه فارغ، والسادسُ والسطرُ الطويل يُردّان بسببهما",
+        [pa(["تأكّد من السكر قبل الجلسة الأولى", "تأكّد من السكر قبل الجلسة الأولى", " "]), (() => { const r = parseSubmittedPlan(lib()); return r.ok ? r.value.alertsAr : null; })(),
+          pa(["١", "٢", "٣", "٤", "٥", "٦"]).length, pa(["ط".repeat(121)]).length, pa("نصّ").length],
+        [["تأكّد من السكر قبل الجلسة الأولى"], [], 1, 1, 1]); }
     //  مراجعةُ Codex على #818 — **كلُّ طلبٍ بصيغة الوجوب يخاطب الفاحص** لا أفعالُ الإدخال وحدها، والوصفُ المحايد يمرّ.
     same("ع.٩ب **«The examiner must review…» و«should reassess…» و«ask the examiner» تُردّ، و«سجّل الفاحص» و«المعالج يعيد التقييم» تمرّ**",
       [bad({ rationale_en: "The examiner must review the MRI before treatment." }), bad({ precautions_en: "The examiner should reassess pain before proceeding." }),
@@ -629,7 +642,8 @@ async function main() {
     [schemaKeys(SUBMIT_PLAN_SCHEMA), schemaKeys(SUBMIT_REVIEW_SCHEMA), schemaKeys(ASK_QUESTIONS_SCHEMA), STRICT_TOOLS,
       TOOLS.writer.every((t: any) => t.type ? true : (t.strict === true) === STRICT_TOOLS), (TOOLS.writer.find((t: any) => t.name === "web_fetch") as any)?.citations ?? null,
       TOOLS.writer.map((t: any) => t.name)],
-    [[], [], [], false, true, null, ["get_protocol", "search_exercises", "get_exercises", "ask_questions", "decline_plan", "report_new_finding", "submit_plan", "web_search", "web_fetch"]]);
+    //  §4.iw — لا `ask_questions` في أدوات الكاتب.
+    [[], [], [], false, true, null, ["get_protocol", "search_exercises", "get_exercises", "decline_plan", "report_new_finding", "submit_plan", "web_search", "web_fetch"]]);
 
   console.log("\n── ر. الخصوصية ──");
   same("R.1 **اسمٌ واحد لا يطابق** («على الركبة» مع مريضٍ اسمه علي حسين)، والاسمان معاً يطابقان", [findAuthoredLeaks("ضع الكمّادة على الركبة وحسن الوضعية", ids0),
@@ -770,6 +784,17 @@ async function main() {
       status, error_code, error, cancel_reason, finished_at, requested_by, requested_by_name, ai_auth_user_id)
       VALUES ($1, $2, $3, 'manual', 'seed-request', 'cancelled', 'gate_closed', 'أُغلقت', 'gate_closed', now(), $4, 'أخصائيّ', $4)`, [pid, examId, branch, SPEC]);
   const waitJobs = async (pid: number, n: number) => { for (let i = 0; i < 60; i++) { if ((await jobsOf(pid)).length >= n) break; await wait(50); } return jobsOf(pid); };
+  //  §4.iw — **الأسئلةُ تقاعدت** (قرارُ المالك ٢٠٢٦-١٢-٠٥): لا يسأل Bionic AI بعد اليوم. وظيفةٌ تركها العاملُ القديم «تنتظر الأجوبة» يومَ النشر
+  //  تبقى تُجاب بمسارها (والجوابُ يُكتب في المعاينة) — فهذه الحالةُ تُوضع كما تركها العاملُ القديم ليُختبر مسارُ الأجوبة لها.
+  const park0 = async () => q(`UPDATE physio_agent_jobs SET status = 'cancelled', error_code = 'cancelled_by_user', error = 'تنظيف', finished_at = now()
+    WHERE status IN ('queued','needs_answers') AND patient_id IN (SELECT id FROM patients WHERE referral_sub_source = $1)`, [MARK]);
+  const legacyAsk = async (pid: number, raw: { questions: any[] }) => {
+    const qs = raw.questions.map((x: any) => ({ id: x.id, textAr: x.text_ar, whyEn: x.why_en ?? "", affects: x.affects,
+      ...(x.exam_fields ? { examFields: x.exam_fields } : {}), ...(x.suggestions ? { suggestions: x.suggestions } : {}) }));
+    const j = (await q(`SELECT id FROM physio_agent_jobs WHERE patient_id = $1 AND status IN ('queued','needs_answers') ORDER BY id DESC LIMIT 1`, [pid]))[0];
+    await q(`UPDATE physio_agent_jobs SET status = 'needs_answers', stage = 'questions', questions = $2::jsonb, locked_by = NULL, locked_at = NULL, updated_at = now()
+      WHERE id = $1`, [j.id, JSON.stringify(qs)]);
+  };
   //  §4.he — تحديثُ المالك ٢٠٢٦-١١-٢٩: **لا وظيفةَ تلقائية بعد التوقيع** — الفاحصُ يضغط «اطلب خطّة من Bionic AI» (`ask`، افتراضاً كما يفعل في كلّ سيناريو هنا).
   //  وردُّ الزرّ لا يُشترط (العلامةُ الحمراء غيرُ المعتمَدة تردّه ٤٠٩ كما ينبغي).
   async function sign(pid: number, over: Record<string, unknown> = {}, s = S.spec, ask = true) {
@@ -994,31 +1019,62 @@ async function main() {
     const cq = await call("POST", `/api/physio/opus-jobs/${j5[1].id}/cancel`, S.spec);
     same("E.19 إلغاءُ المنتظرة في الحال", [cq.status, cq.json?.job?.status, cq.json?.job?.errorCode], [200, "cancelled", "cancelled_by_user"]);
 
-    console.log("\n── س. الأسئلة ──");
+    console.log("\n── س. الأسئلة تقاعدت ⟵ تنبيهات (§4.iw) ──");
     const p6 = await patient("أسئلة");
     const e6 = await sign(p6);
     await waitJobs(p6, 1);
+    //  §4.iw — Bionic AI لا يسأل: الأداةُ ليست في قائمته، ومن يناديها يُردّ إلى «اكتب التنبيه»، والتنبيهُ يصل الخطّة.
     resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "q1", text_ar: "هل يعمل واقفاً طوال اليوم؟", why_en: "load", affects: "history" }] })]));
     const b6 = await maxOutbox();
+    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "q1", text_ar: "هل يعمل واقفاً طوال اليوم؟", why_en: "load", affects: "history" }] })]),
+      msg([tu("submit_plan", libFor({ alerts_ar: ["اسأل إن كان يعمل واقفاً طوال اليوم"] }))]));
+    queues.reviewer.push(pass());
     await runAgentOnce({ skipReconcile: true });
     const j6 = (await jobsOf(p6))[0];
-    same("E.8 **سؤالٌ ⟵ «يسأل»، والفاحصُ يُنبَّه**", [j6.status, j6.questions.length, (await outbox("physio_opus_questions", b6)).some((r) => r.target_user_ids.includes(SPEC))], ["needs_answers", 1, true]);
-    same("E.8ب التقنيُّ ٤٠٣، والناقصُ ٤٠٠", [(await call("POST", `/api/physio/opus-jobs/${j6.id}/answers`, S.tech, { answers: [{ id: "q1", answer: "نعم" }] })).status,
-      (await call("POST", `/api/physio/opus-jobs/${j6.id}/answers`, S.spec2, { answers: [] })).json?.code], [403, "answers_incomplete"]);
-    const ph6 = (await q(`SELECT phone FROM patients WHERE id = $1`, [p6]))[0].phone;
-    const ans = await call("POST", `/api/physio/opus-jobs/${j6.id}/answers`, S.spec2, { answers: [{ id: "q1", answer: `نعم، ثماني ساعات — قالت أسئلة ${MARK} على ${ph6}` }] });
+    const w6 = writerCalls();
+    const plan6 = await planOfJob(Number(j6.id));
+    const prop6 = plan6 ? (await call("GET", `/api/physio/plans/${plan6.id}/opus-proposal`, S.admin)).json : null;
+    same("E.8 **لا أسئلة (§4.iw)**: `ask_questions` ليس في أدوات الكاتب، ونداؤه يُردّ «اكتبه تنبيهاً»، والخطّةُ تُكتب وتنبيهُه أوّلَها، ولا تنبيهَ «يسأل»",
+      [w6[0]?.body.tools?.some((t: any) => t.name === "ask_questions"), /Questions are disabled.*alerts_ar/.test(JSON.stringify(w6[1]?.body.messages.at(-1))),
+        j6.status, j6.question_rounds, prop6?.final?.alerts, (await outbox("physio_opus_questions", b6)).length],
+      [false, true, "succeeded", 0, ["اسأل إن كان يعمل واقفاً طوال اليوم"], 0]);
+    //  نداءان ⟵ تنتهي الوظيفةُ `questions_disabled` (لا حلقةَ بلا نهاية).
+    await park0();
+    const p6b = await patient("أسئلة مرّتين");
+    await sign(p6b);
+    await waitJobs(p6b, 1);
+    resetModel();
+    const askMsg = () => msg([tu("ask_questions", { questions: [{ id: "q", text_ar: "؟", why_en: "", affects: "history" }] })]);
+    queues.writer.push(askMsg(), askMsg());
+    await runAgentOnce({ skipReconcile: true });
+    same("E.8أ **نداءُ الأسئلة مرّتين ⟵ `questions_disabled`** ولا خطّة", [(await jobsOf(p6b))[0].status, (await jobsOf(p6b))[0].error_code], ["failed", "questions_disabled"]);
+    //  **وظيفةٌ تنتظر الأجوبة من قبل النشر** — مسارُ الأجوبة كما كان، والإعادةُ بعده تكتب الخطّة بلا سؤالٍ جديد.
+    await park0();
+    const p6c = await patient("أسئلة قديمة");
+    await sign(p6c);
+    await waitJobs(p6c, 1);
+    await legacyAsk(p6c, { questions: [{ id: "q1", text_ar: "هل يعمل واقفاً طوال اليوم؟", why_en: "load", affects: "history" },
+      { id: "q2", text_ar: "هل هي حامل الآن؟", why_en: "x", affects: "exam_field" }] });
+    const j6c = (await jobsOf(p6c))[0];
+    same("E.8ب التقنيُّ ٤٠٣، والناقصُ ٤٠٠", [(await call("POST", `/api/physio/opus-jobs/${j6c.id}/answers`, S.tech, { answers: [{ id: "q1", answer: "نعم" }] })).status,
+      (await call("POST", `/api/physio/opus-jobs/${j6c.id}/answers`, S.spec2, { answers: [] })).json?.code], [403, "answers_incomplete"]);
+    same("E.8هـ **سؤالُ خانة المعاينة لا يُجاب نصّاً** ⟵ ٤٠٠", (await call("POST", `/api/physio/opus-jobs/${j6c.id}/answers`, S.spec, { answers: [{ id: "q1", answer: "نعم" }, { id: "q2", answer: "لا" }] })).json?.code,
+      "answer_needs_exam_revision");
+    await legacyAsk(p6c, { questions: [{ id: "q1", text_ar: "هل يعمل واقفاً طوال اليوم؟", why_en: "load", affects: "history" }] });
+    const ph6 = (await q(`SELECT phone FROM patients WHERE id = $1`, [p6c]))[0].phone;
+    const ans = await call("POST", `/api/physio/opus-jobs/${j6c.id}/answers`, S.spec2, { answers: [{ id: "q1", answer: `نعم، ثماني ساعات — قالت أسئلة ${MARK} على ${ph6}` }] });
     same("E.8ج **زميلُه في الفرع يجيب** ⟵ للطابور", [ans.status, ans.json?.job?.status, ans.json?.job?.questionRounds], [202, "queued", 1]);
     resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "q2", text_ar: "هل هي حامل الآن؟ نحتاج الجواب", why_en: "x", affects: "exam_field" }] })]));
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(pass());
     await runAgentOnce({ skipReconcile: true });
     const qa6 = calls[0] ? JSON.parse((calls[0].body.messages[0] as any).content[0].text).qa : [{ answers: [{ answer: "" }] }];
-    same("E.8د **والأجوبةُ في أوّل طلب بعدها — منقّاةً من اسم المريض وهاتفه، وبلا اسمِ مَن أجاب**", [qa6[0].answers[0].answer.startsWith("نعم، ثماني ساعات"),
-      qa6[0].answers[0].answer.includes(MARK), qa6[0].answers[0].answer.includes(ph6), "byName" in qa6[0]],
-      [true, false, false, false]);
-    const j6b = (await jobsOf(p6))[0];
-    same("E.8هـ **سؤالُ خانة المعاينة لا يُجاب نصّاً** ⟵ ٤٠٠", (await call("POST", `/api/physio/opus-jobs/${j6b.id}/answers`, S.spec, { answers: [{ id: "q2", answer: "لا" }] })).json?.code,
-      "answer_needs_exam_revision");
+    same("E.8د **والأجوبةُ في أوّل طلب بعدها — منقّاةً من اسم المريض وهاتفه، وبلا اسمِ مَن أجاب**، والوظيفةُ القديمة تكمل خطّتَها بلا سؤال",
+      [qa6[0].answers[0].answer.startsWith("نعم، ثماني ساعات"), qa6[0].answers[0].answer.includes(MARK), qa6[0].answers[0].answer.includes(ph6), "byName" in qa6[0],
+        (await jobsOf(p6c))[0].status], [true, false, false, false, "succeeded"]);
+    await park0();
+    //  خارجَ مرشّحي المصالِح الدوريّ في ما بعده (N.6 بحدٍّ واحد).
+    for (const pid of [p6, p6b, p6c]) await softDeletePatient({ patientId: pid, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
 
     const p7 = await patient("اكتشاف");
     const e7 = await sign(p7);
@@ -1042,29 +1098,34 @@ async function main() {
       WHERE status IN ('queued','needs_answers') AND patient_id IN (SELECT id FROM patients WHERE referral_sub_source = $1)`, [MARK]);
     const examV = async (id: number) => (await q(`SELECT version, assessment FROM medical_exams WHERE id = $1`, [id]))[0];
     const DX = "ألمٌ في وتر العرقوب الأيمن منذ ثلاثة أشهر، يسوء مع الجري";
+    const p8n = await patient("عرقوب بلا أسئلة");
+    await sign(p8n, { diagnosis: DX, assessment: minimalExamV3({ core: { weightKg: 80 } }) });
+    await waitJobs(p8n, 1);
+    //  §4.iw — **بلا مجموعةٍ ولا مدخلات حذر: لا «اسأل أوّلاً» — الخطّةُ تُكتب وما لم يُسجَّل تنبيهٌ أوّلَها**؛ والموانعُ بأسوأ القيم.
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const j8n = (await jobsOf(p8n))[0];
+    const ctx8 = JSON.parse((writerCalls()[0]?.body.messages[0] as any).content[0].text);
+    const plan8n = await planOfJob(Number(j8n.id));
+    const prop8n = plan8n ? (await call("GET", `/api/physio/plans/${plan8n.id}/opus-proposal`, S.admin)).json : null;
+    same("س.١ **بلا مجموعة (§4.iw): لا سؤالَ ولا «اسأل أوّلاً»** — الخطّةُ تُكتب في جولةٍ واحدة، و«غيرُ المؤكَّد» للكاتب بياناً، والتنبيهاتُ أوّلَها (المجموعةُ ثمّ الحذر) بلا مانع",
+      [j8n.status, j8n.question_rounds, writerCalls().length, ctx8.rules.questionsAvailable, ctx8.rules.unconfirmedExamFacts, ctx8.rules.mustAskBeforeSubmit ?? null,
+        ctx8.exam.ruleset, ctx8.exam.groupConfirmed, prop8n?.final?.alerts?.[0], prop8n?.final?.alerts?.some((x: string) => /^تأكّد قبل الجلسة الأولى من: /.test(x)),
+        (prop8n?.gateLog ?? []).filter((g: any) => g.kind === "blocking").length],
+      ["succeeded", 0, 1, false, ["core.group", "module.condition", "core.diabetes", "core.fasting"], null, "v3", false,
+        "التشخيص لم يُؤكَّد في المعاينة — تأكّد أنّ البروتوكول يناسبه", true, 0]);
+    await softDeletePatient({ patientId: p8n, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
+    //  وظيفةٌ تنتظر الأجوبة من قبل النشر (العاملُ القديم): مسارُ الأجوبة والكتابةُ في المعاينة كما كانا.
     const p8 = await patient("عرقوب");
     const e8 = await sign(p8, { diagnosis: DX, assessment: minimalExamV3({ core: { weightKg: 80 } }) });
-    const j8rows = await waitJobs(p8, 1);
-    resetModel();
-    queues.writer.push(
-      msg([tu("submit_plan", libFor())]),
-      msg([tu("ask_questions", { questions: [{ id: "bad", text_ar: "هل في منطقة العلاج معدن؟", why_en: "", affects: "exam_field", exam_fields: ["core.metalInField"] }] })]),
-      msg([tu("ask_questions", { questions: [
-        { id: "g", text_ar: "ما مجموعةُ التشخيص وحالتُها؟ أرجّح اعتلالَ وتر العرقوب", why_en: "group", affects: "exam_field", exam_fields: ["core.group", "module.condition"],
-          suggestions: [{ field: "core.group", value: "foot_ankle" }, { field: "module.condition", value: "achilles" }] },
-        { id: "d", text_ar: "هل عنده سكّري، وهل يصوم الآن؟", why_en: "caution", affects: "exam_field", exam_fields: ["core.diabetes", "core.fasting"] }] })]),
-    );
-    await runAgentOnce({ skipReconcile: true });
+    await waitJobs(p8, 1);
+    await legacyAsk(p8, { questions: [
+      { id: "g", text_ar: "ما مجموعةُ التشخيص وحالتُها؟ أرجّح اعتلالَ وتر العرقوب", why_en: "group", affects: "exam_field", exam_fields: ["core.group", "module.condition"],
+        suggestions: [{ field: "core.group", value: "foot_ankle" }, { field: "module.condition", value: "achilles" }] },
+      { id: "d", text_ar: "هل عنده سكّري، وهل يصوم الآن؟", why_en: "caution", affects: "exam_field", exam_fields: ["core.diabetes", "core.fasting"] }] });
     const j8 = (await jobsOf(p8))[0];
-    const w8 = writerCalls();
-    const ctx8 = JSON.parse((w8[0]?.body.messages[0] as any).content[0].text);
-    same("س.١ **بلا مجموعة: `submit_plan` يُردّ «اسأل أوّلاً» قبل البوّابات ولا يُحسب**، وسؤالٌ عن ورقة السلامة يُردّ، ثمّ يسأل ⟵ «يسأل»",
-      [j8.status, j8.questions.map((x: any) => x.examFields), /Ask first: .*core\.group/.test(JSON.stringify(w8[1]?.body.messages.at(-1))),
-        /metalInField is never asked/.test(JSON.stringify(w8[2]?.body.messages.at(-1))), (j8.result?.drafts ?? []).length, ctx8.rules.mustAskBeforeSubmit,
-        ctx8.exam.ruleset, ctx8.exam.groupConfirmed, j8.questions[0].suggestions],
-      ["needs_answers", [["core.group", "module.condition"], ["core.diabetes", "core.fasting"]], true, true, 0,
-        ["core.group", "module.condition", "core.diabetes", "core.fasting"], "v3", false,
-        [{ field: "core.group", value: "foot_ankle" }, { field: "module.condition", value: "achilles" }]]);
     const ansBody = (g: Record<string, unknown>, d: Record<string, unknown> = { "core.diabetes": "no", "core.fasting": "no" }) =>
       ({ answers: [{ id: "g", answer: "", fields: g }, { id: "d", answer: "", fields: d }] });
     const okFields = { "core.group": "foot_ankle", "module.condition": "achilles", "module.tendonType": "insertional", "module.priorRupture": "no" };
@@ -1121,7 +1182,7 @@ async function main() {
     const d8 = plan8 ? await q(`SELECT d.code FROM physio_plan_devices l JOIN devices d ON d.id = l.device_id WHERE l.plan_id = $1`, [plan8.id]) : [];
     same("س.٦ب **الوظيفةُ التي سألت تكمل** (لا إلغاءَ بـ«تغيّرت المعاينة») — تقرأ الجوابَ في المعاينة، والموجاتُ ممنوعةٌ بالارتكازيّ، والخطّةُ على الوظيفة نفسِها",
       [j8b.length, j8b[0].status, /Tendinopathy type: Insertional \(added by an answer to Bionic AI, exam version 2\)/.test(ctx8b.exam.text),
-        ctx8b.constraints.forbiddenDevices.find((f: any) => f.deviceCode === "shockwaves")?.reasonAr, ctx8b.rules.mustAskBeforeSubmit,
+        ctx8b.constraints.forbiddenDevices.find((f: any) => f.deviceCode === "shockwaves")?.reasonAr, ctx8b.rules.unconfirmedExamFacts,
         ctx8b.qa[0].answers[0].fields?.["module.tendonType"], d8.map((r) => r.code), plan8?.status],
       [1, "succeeded", true, "اعتلالٌ ارتكازيّ في وتر العرقوب", [], "insertional", ["electro"], "pending"]);
     await q(`UPDATE physio_protocols SET code = 'TEST-OPUS-LIB' WHERE id = $1`, [P]);
@@ -1140,10 +1201,8 @@ async function main() {
     const p9 = await patient("ثابت");
     const e9 = await sign(p9, { diagnosis: DX, assessment: minimalExamV3({ core: { implants: ["pacemaker"] } }) });
     await waitJobs(p9, 1);
-    resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "g", text_ar: "ما مجموعةُ التشخيص وحالتُها؟", why_en: "", affects: "exam_field",
-      exam_fields: ["core.group", "module.condition"] }] })]));
-    await runAgentOnce({ skipReconcile: true });
+    await legacyAsk(p9, { questions: [{ id: "g", text_ar: "ما مجموعةُ التشخيص وحالتُها؟", why_en: "", affects: "exam_field",
+      exam_fields: ["core.group", "module.condition"] }] });
     const j9 = (await jobsOf(p9))[0];
     setExamAnswerInvariantHookForTests((m) => ({ ...m, core: { ...m.core, implants: ["none"] } }));
     const a9 = await call("POST", `/api/physio/opus-jobs/${j9.id}/answers`, S.spec, { answers: [{ id: "g", fields: { "core.group": "lymphedema", "module.limb": "arm", "module.heartFailure": "none" } }] });
@@ -1173,14 +1232,10 @@ async function main() {
     const p11 = await patient("تعديلٌ مباشر");
     const e11 = await sign(p11, { diagnosis: DX, assessment: minimalExamV3() });
     await waitJobs(p11, 1);
-    resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "d", text_ar: "هل عنده سكّري، وهل يصوم الآن؟", why_en: "", affects: "exam_field", exam_fields: ["core.diabetes", "core.fasting"] }] })]));
-    await runAgentOnce({ skipReconcile: true });
+    await legacyAsk(p11, { questions: [{ id: "d", text_ar: "هل عنده سكّري، وهل يصوم الآن؟", why_en: "", affects: "exam_field", exam_fields: ["core.diabetes", "core.fasting"] }] });
     const j11 = (await jobsOf(p11))[0];
     await call("POST", `/api/physio/opus-jobs/${j11.id}/answers`, S.spec, { answers: [{ id: "d", fields: { "core.diabetes": "no", "core.fasting": "no" } }] });
-    resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "g", text_ar: "ما مجموعةُ التشخيص وحالتُها؟", why_en: "", affects: "exam_field", exam_fields: ["core.group", "module.condition"] }] })]));
-    await runAgentOnce({ skipReconcile: true });
+    await legacyAsk(p11, { questions: [{ id: "g", text_ar: "ما مجموعةُ التشخيص وحالتُها؟", why_en: "", affects: "exam_field", exam_fields: ["core.group", "module.condition"] }] });
     same("س.١٠ (تمهيد) الجولةُ الثانية تسأل", [(await jobsOf(p11))[0].status, (await jobsOf(p11))[0].question_rounds], ["needs_answers", 1]);
     const direct = await call("PATCH", `/api/medical/exams/${e11}`, S.spec, { caseType: "physiotherapy", notes: "x", diagnosis: DX, prescription: {}, baseVersion: 2,
       assessment: minimalExamV3({ core: { diabetes: "oral", neuropathy: "no", fasting: "no" } }) });
@@ -1200,9 +1255,7 @@ async function main() {
     const pU = await patient("غير معروف بعد التوقيع");
     const eU = await sign(pU, { diagnosis: DX, assessment: minimalExamV3() });
     await waitJobs(pU, 1);
-    resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "d", text_ar: "هل عنده سكّري، وهل يصوم الآن؟", why_en: "", affects: "exam_field", exam_fields: ["core.diabetes", "core.fasting"] }] })]));
-    await runAgentOnce({ skipReconcile: true });
+    await legacyAsk(pU, { questions: [{ id: "d", text_ar: "هل عنده سكّري، وهل يصوم الآن؟", why_en: "", affects: "exam_field", exam_fields: ["core.diabetes", "core.fasting"] }] });
     const jU = (await jobsOf(pU))[0];
     const ansU = await call("POST", `/api/physio/opus-jobs/${jU.id}/answers`, S.spec, { answers: [{ id: "d", fields: { "core.diabetes": EXAM_UNKNOWN_VALUE, "core.fasting": "no" } }] });
     const exU = (await q(`SELECT assessment FROM medical_exams WHERE id = $1`, [eU]))[0].assessment;
@@ -1231,9 +1284,7 @@ async function main() {
       const exRowL = await loadExam(db, eL);
       await q(`UPDATE physio_agent_jobs SET exam_fingerprint = $2 WHERE patient_id = $1 AND status IN ('queued','needs_answers')`, [pL, fingerprintOf(exRowL!)]);
     }
-    resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "g", text_ar: "ما مجموعةُ التشخيص؟", why_en: "", affects: "exam_field", exam_fields: ["core.group"] }] })]));
-    await runAgentOnce({ skipReconcile: true });
+    await legacyAsk(pL, { questions: [{ id: "g", text_ar: "ما مجموعةُ التشخيص؟", why_en: "", affects: "exam_field", exam_fields: ["core.group"] }] });
     const jL = (await jobsOf(pL))[0];
     const ansL = await call("POST", `/api/physio/opus-jobs/${jL.id}/answers`, S.spec, { answers: [{ id: "g",
       fields: { "core.group": "lymphedema", "module.limb": "leg", "module.heartFailure": "none", "module.abi": EXAM_UNKNOWN_VALUE } }] });
@@ -1249,18 +1300,30 @@ async function main() {
     // ── قرارُ المالك ٢٠٢٦-١٢-٠١ — **«بدايةُ الأعراض» غير معروف والتشخيصُ «منذ ٦ أشهر»**: يسأل عنها Bionic AI، والجوابُ يكتب فوق «غير معروف» وحده.
     await park();
     const unkOnset = minimalExamV3({ core: { onsetKind: "unknown", onsetDate: null, diabetes: "no", fasting: "no" } });
+    //  §4.iw — التناقضُ لا يُسأل: الخطّةُ تُكتب و«بداية الأعراض غير مؤكّدة» تنبيهٌ أوّلَها، والبدايةُ المجهولة حادّةٌ في الموانع.
+    const pO0 = await patient("زهير مراد بلا أسئلة");
+    await sign(pO0, { diagnosis: "ألم أسفل الظهر منذ ٦ أشهر", assessment: unkOnset });
+    await waitJobs(pO0, 1);
+    resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(pass());
+    await runAgentOnce({ skipReconcile: true });
+    const ctxO = JSON.parse((writerCalls()[0]?.body.messages[0] as any).content[0].text);
+    const jO0 = (await jobsOf(pO0))[0];
+    const planO0 = await planOfJob(Number(jO0.id));
+    const propO0 = planO0 ? (await call("GET", `/api/physio/plans/${planO0.id}/opus-proposal`, S.admin)).json : null;
+    same("ع.١٠ **السياقُ يقول التناقض** (`onsetTextConflict` وفي «غير المؤكَّد»)، **ولا سؤال (§4.iw)**: الخطّةُ تُكتب وتنبيهُ البداية فيها (والموانعُ حادّة — ع.١٣)",
+      [ctxO.exam.onsetTextConflict, ctxO.rules.unconfirmedExamFacts.includes("core.onsetKind"), jO0.status,
+        (propO0?.final?.alerts ?? []).includes("بداية الأعراض غير مؤكّدة — عوملت الحالة حادّة احتياطاً")],
+      [true, true, "succeeded", true]);
+    await softDeletePatient({ patientId: pO0, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
+    //  ووظيفةٌ قديمةٌ سألت عنها قبل النشر: الجوابُ يكتب فوق «غير معروف» وحده.
     const pO = await patient("زهير مراد");
     const eO = await sign(pO, { diagnosis: "ألم أسفل الظهر منذ ٦ أشهر", assessment: unkOnset });
     await waitJobs(pO, 1);
-    resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "o", text_ar: "التشخيص يقول «منذ ٦ أشهر» وبداية الأعراض «غير معروف» — متى بدأت؟", why_en: "",
-      affects: "exam_field", exam_fields: ["core.onsetKind"] }] })]));
-    await runAgentOnce({ skipReconcile: true });
-    const ctxO = JSON.parse((writerCalls()[0]?.body.messages[0] as any).content[0].text);
+    await legacyAsk(pO, { questions: [{ id: "o", text_ar: "التشخيص يقول «منذ ٦ أشهر» وبداية الأعراض «غير معروف» — متى بدأت؟", why_en: "",
+      affects: "exam_field", exam_fields: ["core.onsetKind"] }] });
     const jO = (await jobsOf(pO))[0];
-    same("ع.١٠ **السياقُ يقول التناقض**: `onsetTextConflict`، وبدايةُ الأعراض (لا تاريخُها — يفرضه «بتاريخ») في `askableFields` وفي ما يُسأل قبل الخطّة، والسؤالُ عنها يمرّ",
-      [ctxO.exam.onsetTextConflict, ctxO.exam.askableFields.map((f: any) => f.key).filter((k: string) => k.startsWith("core.onset")),
-        ctxO.rules.mustAskBeforeSubmit.includes("core.onsetKind"), jO.status], [true, ["core.onsetKind"], true, "needs_answers"]);
     const maxAudit = Number((await q(`SELECT COALESCE(max(id),0) AS m FROM audit_log`))[0].m);
     const ansO = await call("POST", `/api/physio/opus-jobs/${jO.id}/answers`, S.spec, { answers: [{ id: "o", fields: { "core.onsetKind": "date", "core.onsetDate": "2026-06-01" } }] });
     const exO = (await q(`SELECT assessment FROM medical_exams WHERE id = $1`, [eO]))[0].assessment;
@@ -1309,10 +1372,8 @@ async function main() {
       "cardiac", "suicide", "stroke_signs"].includes(k)));
     const e12 = await sign(p12, { diagnosis: DX, assessment: general });
     await waitJobs(p12, 1);
-    resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "g", text_ar: "ما مجموعةُ التشخيص وحالتُها؟", why_en: "", affects: "exam_field",
-      exam_fields: ["core.group", "module.condition"] }] })]));
-    await runAgentOnce({ skipReconcile: true });
+    await legacyAsk(p12, { questions: [{ id: "g", text_ar: "ما مجموعةُ التشخيص وحالتُها؟", why_en: "", affects: "exam_field",
+      exam_fields: ["core.group", "module.condition"] }] });
     const j12 = (await jobsOf(p12))[0];
     const g12 = { "core.group": "foot_ankle", "module.condition": "achilles", "module.tendonType": "midportion", "module.priorRupture": "no" };
     const footFlags = ["inflammatory", "fracture", "tendon_rupture", "quinolones"];
@@ -1335,9 +1396,7 @@ async function main() {
     const p13 = await patient("تعديلٌ قبل خطّافه");
     const e13 = await sign(p13, { diagnosis: DX, assessment: minimalExamV3() });
     await waitJobs(p13, 1);
-    resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "d", text_ar: "هل عنده سكّري، وهل يصوم الآن؟", why_en: "", affects: "exam_field", exam_fields: ["core.diabetes", "core.fasting"] }] })]));
-    await runAgentOnce({ skipReconcile: true });
+    await legacyAsk(p13, { questions: [{ id: "d", text_ar: "هل عنده سكّري، وهل يصوم الآن؟", why_en: "", affects: "exam_field", exam_fields: ["core.diabetes", "core.fasting"] }] });
     const j13 = (await jobsOf(p13))[0];
     const row13 = (await q(`SELECT * FROM medical_exams WHERE id = $1`, [e13]))[0];
     const { reviseExam } = await import("./medical/store");
@@ -1540,77 +1599,34 @@ async function main() {
       actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any }); };
     const lumbarNoCaution = (core: Record<string, any> = {}) => minimalExamV3({ core: { group: "lumbar", side: "right", ...core }, module: { condition: "nonspecific" } });
     const auditActions = async (jobId: number) => (await q(`SELECT action, new_values FROM audit_log WHERE entity_type = 'physio_agent_job' AND entity_id = $1 ORDER BY id`, [String(jobId)]));
-    {
-      //  القاعدةُ الصرفة: المجموعةُ أو حالتُها ناقصة ⟵ للكاتب (يقترحهما)، وما لا يُسأل وحده ⟵ `not_askable`.
-      const f = (key: string, ar: string) => ({ key, en: key, ar, kind: "choice" as const, options: null });
-      same("DQ.0 **المجموعةُ ناقصة ⟵ لا أسئلةَ خادم** (الكاتبُ يقترح المجموعةَ وحالتَها)، **وما لا يُسأل وحده ⟵ `not_askable`**",
-        [deterministicExamQuestions(["core.group", "core.diabetes"], [f("core.group", "م"), f("core.diabetes", "سكّري")], new Set(["core.group", "core.diabetes"])),
-          deterministicExamQuestions(["core.weightKg"], [], new Set()), deterministicExamQuestions([], [], new Set())],
-        [null, { kind: "not_askable", keys: ["core.weightKg"] }, null]);
-    }
     await parkD();
+    //  §4.iw — **أسئلةُ الخادم الحتمية تقاعدت**: المجموعةُ مؤكَّدة ومدخلاتُ الحذر ناقصة ⟵ الكاتبُ يُنادى ويكتب، والناقصُ تنبيهٌ أوّلَ الخطّة —
+    //  لا «يسأل» ولا خطوةَ «الأسئلة» ولا سطرَ تدقيقٍ `ask_questions`، ولو بلغت الجولاتُ سقفَها (لا `exam_confirmation_needed`).
     const pD1 = await patient("أسئلة الخادم");
     const exD1 = lumbarNoCaution();
-    const eD1 = await sign(pD1, { diagnosis: "ألم أسفل الظهر", assessment: exD1 });
-    await waitJobs(pD1, 1);
+    await sign(pD1, { diagnosis: "ألم أسفل الظهر", assessment: exD1 });
+    const jD1a = (await waitJobs(pD1, 1))[0];
+    await q(`UPDATE physio_agent_jobs SET question_rounds = 3 WHERE id = $1`, [jD1a.id]);
     const mustD1 = examMustAskBeforePlan(exD1);
+    //  بروتوكولُ الاختبار برمز ألم الظهر — من مجموعة المعاينة (وإلّا ردّه `library_protocol_outside_group`، وهو مانعٌ باقٍ).
+    await q(`UPDATE physio_protocols SET code = 'lbp-chronic-adult--seeded' WHERE code = 'lbp-chronic-adult'`);
+    await q(`UPDATE physio_protocols SET code = 'lbp-chronic-adult' WHERE id = $1`, [P]);
     resetModel();
+    queues.writer.push(msg([tu("submit_plan", libFor())]));
+    queues.reviewer.push(pass());
     await runAgentOnce({ skipReconcile: true });
+    await q(`UPDATE physio_protocols SET code = 'TEST-OPUS-LIB' WHERE id = $1`, [P]);
+    await q(`UPDATE physio_protocols SET code = 'lbp-chronic-adult' WHERE code = 'lbp-chronic-adult--seeded'`);
     const jD1 = (await jobsOf(pD1))[0];
-    const askAudit = (await auditActions(Number(jD1.id))).find((r) => r.action === "ask_questions");
-    same("DQ.1 **ما يلزم والمجموعةُ مؤكَّدة ⟵ يسأل الخادمُ بلا نداءٍ للنموذج**: سؤالٌ واحد بخاناته كلِّها، والتدقيقُ `source: server`، وخطوةُ «الأسئلة» في الزمن",
-      [jD1.status, calls.length, jD1.questions.map((x: any) => [x.id, x.affects, x.examFields]), mustD1.includes("core.diabetes"),
-        (typeof askAudit?.new_values === "string" ? JSON.parse(askAudit.new_values) : askAudit?.new_values)?.source,
-        (jD1.timing ?? []).some((e: any) => e.k === "step" && e.step === "questions"), /قبل أن يكتب Bionic AI الخطّة أكمل: /.test(jD1.questions[0]?.textAr ?? "")],
-      ["needs_answers", 0, [["server_fields", "exam_field", mustD1]], true, "server", true, true]);
-    const fieldsD1 = Object.fromEntries(mustD1.map((k) => [k, "no"]));
-    const ansD1 = await call("POST", `/api/physio/opus-jobs/${jD1.id}/answers`, S.spec, { answers: [{ id: "server_fields", answer: "", fields: fieldsD1 }] });
-    resetModel();
-    queues.writer.push(msg([tu("decline_plan", { reason_ar: "ينتظر التصوير", reason_en: "x", recommended_action_ar: "صورة" })]));
-    await runAgentOnce({ skipReconcile: true });
-    const ctxD1 = writerCalls()[0] ? JSON.parse((writerCalls()[0].body.messages[0] as any).content[0].text) : null;
-    same("DQ.1ب **والجوابُ يُكتب في المعاينة فيكمل الكاتبُ** (لا شيءَ يلزم بعده)", [ansD1.status, writerCalls().length, ctxD1?.rules?.mustAskBeforeSubmit,
-      (await jobsOf(pD1))[0].error_code], [202, 1, [], "agent_declined"]);
-
+    const planD1 = await planOfJob(Number(jD1.id));
+    const propD1 = planD1 ? (await call("GET", `/api/physio/plans/${planD1.id}/opus-proposal`, S.admin)).json : null;
+    same("DQ.1 **ما كان يسأله الخادمُ صار تنبيهاً (§4.iw)**: الكاتبُ يُنادى ويكتب ولو بلغت الجولاتُ سقفَها، ولا «يسأل» ولا خطوةَ «الأسئلة» ولا تدقيقَ سؤال، والتنبيهُ يسمّي الناقص",
+      [mustD1.includes("core.diabetes"), jD1.status, writerCalls().length, (jD1.timing ?? []).some((e: any) => e.k === "step" && e.step === "questions"),
+        (await auditActions(Number(jD1.id))).some((r) => r.action === "ask_questions"),
+        (propD1?.final?.alerts ?? []).some((x: string) => /^تأكّد قبل الجلسة الأولى من: .*السكّري|^تأكّد قبل الجلسة الأولى من: /.test(x))],
+      [true, "succeeded", 1, false, false, true]);
     await parkD();
-    const pD2 = await patient("بداية غير معروفة");
-    await sign(pD2, { diagnosis: "ألم أسفل الظهر منذ ٦ أشهر", assessment: lumbarNoCaution({ onsetKind: "unknown", onsetDate: null, diabetes: "no", fasting: "no" }) });
-    await waitJobs(pD2, 1);
-    resetModel();
-    await runAgentOnce({ skipReconcile: true });
-    const jD2 = (await jobsOf(pD2))[0];
-    same("DQ.2 **تناقضُ «بداية الأعراض» ⟵ سؤالُ الخادم عنها وحدها** (تاريخُها يفرضه «بتاريخ») بلا نموذج",
-      [jD2.status, calls.length, jD2.questions.map((x: any) => [x.id, x.examFields])], ["needs_answers", 0, [["server_onset", ["core.onsetKind"]]]]);
-    const ansD2 = await call("POST", `/api/physio/opus-jobs/${jD2.id}/answers`, S.spec, { answers: [{ id: "server_onset", fields: { "core.onsetKind": "date", "core.onsetDate": "2026-06-01" } }] });
-    resetModel();
-    queues.writer.push(msg([tu("decline_plan", { reason_ar: "ينتظر التصوير", reason_en: "x", recommended_action_ar: "صورة" })]));
-    await runAgentOnce({ skipReconcile: true });
-    same("DQ.2ب **والجوابُ «بتاريخ» يُكمل الكاتب**", [ansD2.status, writerCalls().length, (await jobsOf(pD2))[0].error_code], [202, 1, "agent_declined"]);
-
-    await parkD();
-    const pD3 = await patient("جولات الخادم");
-    await sign(pD3, { diagnosis: "ألم أسفل الظهر", assessment: lumbarNoCaution() });
-    const jD3 = (await waitJobs(pD3, 1))[0];
-    await q(`UPDATE physio_agent_jobs SET question_rounds = 3 WHERE id = $1`, [jD3.id]);
-    resetModel();
-    await runAgentOnce({ skipReconcile: true });
-    const jD3b = (await jobsOf(pD3))[0];
-    same("DQ.3 **عند سقف الجولات وما زال ما يلزم ⟵ `exam_confirmation_needed` بخاناته** بلا نداءٍ للنموذج",
-      [jD3b.status, jD3b.error_code, jD3b.error_detail, calls.length, await planOfJob(Number(jD3.id))],
-      ["failed", "exam_confirmation_needed", examMustAskBeforePlan(lumbarNoCaution()).join(","), 0, null]);
-
-    await parkD();
-    const pD4 = await patient("بلا مجموعة");
-    await sign(pD4, { diagnosis: "ألم", assessment: minimalExamV3() });
-    await waitJobs(pD4, 1);
-    resetModel();
-    queues.writer.push(msg([tu("ask_questions", { questions: [{ id: "g", text_ar: "ما مجموعةُ التشخيص وحالتُها؟", why_en: "", affects: "exam_field",
-      exam_fields: ["core.group", "module.condition"], suggestions: [{ field: "core.group", value: "lumbar" }] }] })]));
-    await runAgentOnce({ skipReconcile: true });
-    same("DQ.4 **بلا مجموعة ⟵ الكاتبُ يسأل كما كان** (واقتراحُه للمجموعة باقٍ)", [writerCalls().length, (await jobsOf(pD4))[0].questions[0]?.suggestions],
-      [1, [{ field: "core.group", value: "lumbar" }]]);
-    await parkD();
-    await trashD([pD1, pD2, pD3, pD4]);
+    await trashD([pD1]);
 
     // ── نقطةُ «submitted»: إعادةُ النشر بعد التقديم تستأنف منه.
     const pE = await patient("استئناف بعد التقديم");
@@ -1975,27 +1991,21 @@ async function main() {
     same("E.16ج والخطّةُ أخذت بطاقتَها المقترحة", (await q(`SELECT count(*) FROM physio_plan_phase_exercises pe JOIN physio_plan_phases ph ON ph.id = pe.phase_id
       JOIN physio_exercises e ON e.id = pe.exercise_id WHERE ph.plan_id = $1 AND e.code = $2`, [plan23.id, `opus-${plan23.id}-new1`]))[0].count, "1");
 
-    console.log("\n── خ٢. سؤالٌ في جولة إصلاح المدقّق ──");
+    console.log("\n── خ٢. سؤالٌ في جولة إصلاح المدقّق ⟵ يُردّ (§4.iw) ──");
     const p23q = await patient("سؤال بعد المدقق");
     await sign(p23q); await waitJobs(p23q, 1);
     resetModel();
     queues.writer.push(toOol(), msg([...fetchBlocks(GUIDE), tu("submit_plan", oolSub())], "tool_use", { server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 } }),
-      msg([tu("ask_questions", { questions: [{ id: "qa1", text_ar: "هل يمارس الرياضة؟", why_en: "load", affects: "history" }] })]));
-    queues.reviewer.push(pass());
-    queues.auditor.push(auditMsg("concerns", "a9", "major"));
+      msg([tu("ask_questions", { questions: [{ id: "qa1", text_ar: "هل يمارس الرياضة؟", why_en: "load", affects: "history" }] })]),
+      msg([tu("submit_plan", oolSub({ alerts_ar: ["اسأل إن كان يمارس الرياضة"] }))]));
+    queues.reviewer.push(pass(), pass());
+    queues.auditor.push(auditMsg("concerns", "a9", "major"), auditMsg("pass"));
     await runAgentOnce({ skipReconcile: true });
     const j23q = (await jobsOf(p23q))[0];
-    same("E.13q **سؤالٌ في جولة إصلاح المدقّق ⟵ «يسأل» ونقطةُ الاستئناف بلا الخطّة المقبولة** (والمصادرُ المفتوحة باقية)",
-      [j23q.status, j23q.checkpoint?.accepted ?? null, j23q.checkpoint?.stage ?? null, (j23q.checkpoint?.fetchedUrls ?? []).length > 0], ["needs_answers", null, null, true]);
-    await call("POST", `/api/physio/opus-jobs/${j23q.id}/answers`, S.spec, { answers: [{ id: "qa1", answer: "يمشي يومياً" }] });
-    resetModel();
-    queues.writer.push(toOol(), msg([tu("submit_plan", oolSub())]));
-    queues.reviewer.push(pass());
-    queues.auditor.push(auditMsg("pass"));
-    await runAgentOnce({ skipReconcile: true });
-    same("E.13r **وبعد الجواب يُعاد الكاتبُ بالأجوبة** (لا تُحفظ الخطّةُ القديمة)، ثمّ المراجعُ والمدقّق",
-      [(await jobsOf(p23q))[0].status, writerCalls().length, JSON.parse((writerCalls()[0]?.body.messages[0] as any)?.content?.[0]?.text ?? "{}").qa?.[0]?.answers?.[0]?.answer,
-        calls.filter((c) => c.role === "auditor").length], ["succeeded", 2, "يمشي يومياً", 1]);
+    const w23q = writerCalls();
+    same("E.13q **سؤالٌ في جولة إصلاح المدقّق ⟵ يُردّ «اكتبه تنبيهاً»** (§4.iw)، والكاتبُ يقدّم فالمراجعُ والمدقّق، ولا «يسأل»",
+      [j23q.status, j23q.question_rounds, w23q.some((c) => /Questions are disabled/.test(JSON.stringify(c.body.messages.at(-1)))),
+        calls.filter((c) => c.role === "auditor").length], ["succeeded", 0, true, 2]);
     {
       //  (الكلفة) المدقّقُ يُشغَّل مرّةً وبادئتُه لا يشاركها المراجع ⟵ سياقُه بخمس دقائق (بلا `ttl`)؛ والمراجعُ بساعة.
       const ctxOf = (role: string) => ((calls.find((c) => c.role === role)?.body.messages[0] as any)?.content ?? []).find((b: any) => String(b.text ?? "").startsWith("CONTEXT (JSON)"));
