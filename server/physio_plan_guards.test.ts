@@ -18,7 +18,7 @@ import { baghdadTodayYmd } from "@shared/visit_date";
 import {
   DEVICE_FORBIDDEN_NOW_CODE, deviceForbiddenNote, forbiddenDoneItems, homeSheetOpusAccess, PARALLEL_OPUS_CODE, parallelReasonError,
 } from "@shared/physio_plan_guards";
-import { completeExamV2 } from "./test_fixtures/physio_exam_v2";
+import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
 import * as migration209 from "./migrations/209_physio_parallel_plan_permit";
 import { approveOpusPlanVersioned, proposalHashOf } from "./physio_agent/versions";
 import { hasActivePlan } from "./physio_agent/store";
@@ -338,6 +338,49 @@ async function main() {
     const hm = (await plan(MH, S[T1])).json?.homeSheet;
     same("H.5 **اليدويةُ كما كانت**: يطبعها كلُّ قارئ ويرسلها فريقُ الفرع", [hm?.canPrint, hm?.canSend, hm?.blockedReason, (await plan(MH, S[SPEC])).json?.homeSheet?.canPrint,
       (await call("POST", `/api/physio/plans/${MH}/home-sheet/telegram`, S[T1], {})).status !== 403], [true, true, null, true, true]);
+
+    // ══ ط. العلامةُ الطارئة و«تسجيل زيارة» (§4.iv التكملة ٢ — واقعةُ WB-03323) ═══════════════════════════════════════════
+    console.log("\n── ط. العلامةُ الطارئة تمنع جلسةَ «تسجيل زيارة» ──");
+    //  الصلاحياتُ تُقرأ حيّاً من صفّ الحساب (`applyFreshUser`) — فمفتاحا التعديل والحذف على الصفّ.
+    await q(`UPDATE system_users SET can_edit_visits = true, can_delete_visits = true WHERE id = $1`, [REC]);
+    const RECV = hdr({ userId: REC, displayName: NAMES[REC], role: "reception", roles: ["reception"], branchId: B1, isAdmin: false, accessibleBranches: [B1],
+      permissions: { canAddPatients: true, canEditVisits: true, canDeleteVisits: true }, shift: "morning" });
+    const signRf = async (patientId: number, rf: Record<string, "yes" | "no">) => Number((await q(`INSERT INTO medical_exams (patient_id, case_id, case_type, branch_id,
+        doctor_id, doctor_name, diagnosis, prescription, assessment, signed_at)
+      SELECT $1, pc.id, 'physiotherapy', $2, $3, 'مصطفى', 'ألم أسفل الظهر', '{}'::jsonb, $4::jsonb, now() FROM patient_cases pc
+       WHERE pc.patient_id = $1 AND pc.case_type = 'physiotherapy' RETURNING id`,
+      [patientId, B1, SPEC, JSON.stringify(minimalExamV3({ core: { group: "lumbar", side: "axial", diabetes: "no", fasting: "no" }, module: { condition: "nonspecific" }, redFlags: rf as any }))]))[0].id);
+    const PE = await mkPatient("مريض ذيل الفرس");
+    await signRf(PE, { cauda_equina: "yes" });
+    const yday = baghdadTodayYmd(new Date(Date.now() - 86_400_000));
+    const addV = (body: Record<string, unknown>) => call("POST", `/api/visits`, RECV, { patientId: PE, branchId: B1, details: "زيارة", notes: null, confirmSameDay: true, ...body });
+    const vE0 = await visitsOf(PE);
+    const e1 = await addV({ treatmentType: "تمارين تأهيلية", details: "جلسة علاج طبيعي" });
+    const e1b = await addV({ treatmentType: "روبوت", details: "جلسة علاج طبيعي", confirmSameDay: false });
+    const v1 = await visitsOf(PE);
+    same("V.1 **معاينةٌ موقَّعة بذيل الفرس «نعم»** ⟵ «تسجيل زيارة جلسة علاج طبيعي» (تمارين تأهيلية · روبوت بلا تأكيد اليوم) ٤٠٩ `red_flag_emergency` بنصّ الإحالة ولا زيارة",
+      [e1.status, e1.json?.code, /إحالةٌ لا علاج/.test(e1.json?.message ?? ""), (e1.json?.flags ?? []).includes("cauda_equina"), e1b.status, e1b.json?.code, v1 - vE0],
+      [409, "red_flag_emergency", true, true, 409, "red_flag_emergency", 0]);
+    const c1 = await addV({ treatmentType: "استشارة طبية", details: "استشارة" });
+    const n1 = await addV({ treatmentType: null, details: "مراجعة أطراف" });
+    const y1 = await addV({ treatmentType: "تمارين تأهيلية", details: "جلسة علاج طبيعي", customDate: yday });
+    same("V.2 **ما ليس جلسةً يبقى**: «استشارة طبية» وزيارةٌ بلا نوع علاجٍ طبيعيّ ٢٠١ — **وجلسةٌ بتاريخ أمس** (قبل يوم المعاينة الطارئة) ٢٠١",
+      [c1.status, n1.status, y1.status, (await visitsOf(PE)) - v1], [201, 201, 201, 3]);
+    const p1 = await call("PATCH", `/api/visits/${c1.json?.id}`, RECV, { details: "استشارة", notes: null, treatmentType: "تمارين تأهيلية" });
+    const p1Row = (await q(`SELECT treatment_type FROM visits WHERE id = $1`, [c1.json?.id]))[0];
+    const p2 = await call("PATCH", `/api/visits/${y1.json?.id}`, RECV, { details: "جلسة علاج طبيعي", notes: "ملاحظةٌ مصحَّحة", treatmentType: "تمارين تأهيلية", customDate: yday });
+    const p3 = await call("PATCH", `/api/visits/${y1.json?.id}`, RECV, { details: "جلسة علاج طبيعي", notes: "ملاحظةٌ مصحَّحة", treatmentType: "تمارين تأهيلية", customDate: today });
+    const p3Day = (await q(`SELECT to_char(visit_date + interval '3 hours', 'YYYY-MM-DD') AS d FROM visits WHERE id = $1`, [y1.json?.id]))[0].d;
+    const d1 = await call("DELETE", `/api/visits/${n1.json?.id}`, RECV);
+    same("V.3 **التعديلُ لا يصنع جلسةً في يومٍ طارئ**: الاستشارةُ ⟵ «تمارين تأهيلية» ٤٠٩ ولا تتغيّر، وملاحظةُ جلسة أمس ٢٠٠، ونقلُ جلسة أمس إلى اليوم ٤٠٩ ويبقى يومُها — والحذفُ ٢٠٠",
+      [p1.status, p1.json?.code, p1Row.treatment_type, p2.status, p3.status, p3.json?.code, p3Day, d1.status],
+      [409, "red_flag_emergency", "استشارة طبية", 200, 409, "red_flag_emergency", yday, 200]);
+    await signRf(PE, { cauda_equina: "no" });
+    const ok1 = await addV({ treatmentType: "تمارين تأهيلية", details: "جلسة علاج طبيعي" });
+    const ok2 = await call("PATCH", `/api/visits/${c1.json?.id}`, RECV, { details: "استشارة", notes: null, treatmentType: "تمارين تأهيلية" });
+    same("V.4 **معاينةٌ أحدث تُجاب فيها العلامة «لا»** ⟵ الجلسةُ ٢٠١ والتعديلُ إلى جلسة ٢٠٠", [ok1.status, ok2.status], [201, 200]);
+    const PN = await mkPatient("مريض بلا طارئة");
+    same("V.5 **مريضٌ بلا معاينة**: الجلسةُ كما كانت ٢٠١", [(await call("POST", `/api/visits`, RECV, { patientId: PN, branchId: B1, details: "جلسة", treatmentType: "تمارين تأهيلية" })).status], [201]);
   } finally {
     httpServer.close();
   }

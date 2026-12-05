@@ -101,7 +101,7 @@ import { registerPhysioAgentRoutes } from "./physio_agent/routes";
 import { registerPhysioExamDraftRoutes } from "./physio_exam_drafts/routes";
 import { registerPhysioExamAttachmentRoutes } from "./physio_exam_attachments/routes";
 import { registerPhysioAiAccessRoutes } from "./physio_ai_access/routes";
-import { physioOfferingBranchIds } from "./physio_plans/store";
+import { physioOfferingBranchIds, PlanError } from "./physio_plans/store";
 import { createDocumentWithFile, getDocument, getDocumentFile, ALLOWED_MIME as DOCUMENT_MIME, MAX_BYTES as MAX_DOCUMENT_BYTES } from "./documents/files";
 import { ownerDrawingsForPeriod } from "./cash_book/store";
 import { RETIRED_EXPENSE_CATEGORIES, RETIRED_CATEGORY_ERROR, RESERVES_START, RESERVE_LABELS, reserveOfCategory } from "@shared/cash_book";
@@ -141,6 +141,7 @@ import { newServiceDiscountRef } from "@shared/discount";
 import { baghdadTodayYmd, checkVisitDate, mayBackdateVisits } from "@shared/visit_date";
 import { isSameDaySessionType, SAME_DAY_SAME_TYPE, sameDaySameTypeText } from "@shared/same_day_session";
 import { findSameDaySession, lockSameDayTx } from "./visits/same_day";
+import { assertNoEmergencyForPhysioVisitTx, isPhysioSessionVisit } from "./visits/emergency_guard";
 import {
   checkRequiredPatientData, checkAmputationSite, isAdministrativeOnlyPatch,
 } from "@shared/patient_required";
@@ -4712,17 +4713,29 @@ export async function registerRoutes(
     //  §4.hr — **جلسةٌ ثانية من النوع نفسِه للمريض في يومها** (قرارُ سليم): تنبيهٌ يؤكّده الموظّف لا منع — ٤٠٩ حتى `confirmSameDay`.
     //  ويومُها يومُ الزيارة (تاريخُها المختار وإلّا اليوم)، وزيارةُ التدريب أو الجهاز ليست جلسة.
     //  والفحصُ والكتابةُ تحت قفل المريض في معاملةٍ واحدة (مراجعةُ Codex على #824) — فطلبان متزامنان لا يمرّان معاً بلا سؤال.
+    //  §4.iv التكملة ٢ — **وجلسةُ العلاج الطبيعي لا تُسجَّل والمعاينةُ النافذة يومَها فيها علامةٌ طارئة «نعم»** (واقعةُ WB-03323):
+    //  إحالةٌ لا علاج — القاعدةُ قاعدةُ الخطّة (`assertNoEmergencyRedFlagTx`) بيوم الزيارة، في المعاملة نفسِها قبل الكتابة.
+    //  والاستشارةُ وزيارةُ التدريب وزيارةُ الجهاز وسجلُّ الشراء خارجها — فطلبُ المعاينة الجديدة التي ترفع العلامة يبقى ممكناً.
     let visit: Awaited<ReturnType<typeof storage.createVisit>>;
-    if (!isTraining && (input as any).deviceEpisodeId == null && isSameDaySessionType((input as any).treatmentType)) {
+    const physioSession = !isTraining && (input as any).deviceEpisodeId == null && isPhysioSessionVisit(input as any);
+    const sameDayGuard = !isTraining && (input as any).deviceEpisodeId == null && isSameDaySessionType((input as any).treatmentType);
+    if (sameDayGuard || physioSession) {
       const day = (input as any).customDate || baghdadTodayYmd();
-      const r = await db.transaction(async (tx) => {
-        await lockSameDayTx(tx, input.patientId);
-        if (confirmSameDay !== true) {
-          const existing = await findSameDaySession(tx, { patientId: input.patientId, treatmentType: (input as any).treatmentType, day });
-          if (existing) return { existing, visit: null };
-        }
-        return { existing: null, visit: await storage.createVisit(input, tx) };
-      });
+      let r: { existing: Awaited<ReturnType<typeof findSameDaySession>>; visit: Awaited<ReturnType<typeof storage.createVisit>> | null };
+      try {
+        r = await db.transaction(async (tx) => {
+          await lockSameDayTx(tx, input.patientId);
+          if (physioSession) await assertNoEmergencyForPhysioVisitTx(tx, input.patientId, input as any, day);
+          if (sameDayGuard && confirmSameDay !== true) {
+            const existing = await findSameDaySession(tx, { patientId: input.patientId, treatmentType: (input as any).treatmentType, day });
+            if (existing) return { existing, visit: null };
+          }
+          return { existing: null, visit: await storage.createVisit(input, tx) };
+        });
+      } catch (e: any) {
+        if (e instanceof PlanError) return res.status(e.status).json({ message: e.message, code: e.code ?? null, ...(e.extra ?? {}) });
+        throw e;
+      }
       if (r.existing) {
         return res.status(409).json({ message: sameDaySameTypeText(r.existing.treatmentType, day, baghdadTodayYmd()), code: SAME_DAY_SAME_TYPE, existing: r.existing, day });
       }
@@ -4871,6 +4884,23 @@ export async function registerRoutes(
         return res.status(409).json({
           message: "هذه الزيارة مرتبطة بجهاز محدَّد — لا يمكن تغيير نوعها إلى خدمة أخرى",
         });
+      }
+    }
+
+    //  §4.iv التكملة ٢ — **ولا تعديلٌ يصنع جلسةَ علاجٍ طبيعيّ في يومٍ معاينتُه النافذةُ طارئة**: زيارةٌ تصير جلسةً (نوعُها أو تفاصيلُها)
+    //  أو جلسةٌ يُنقل تاريخُها — تُفحص بيومها الجديد. وتعديلُ الملاحظة أو النوع بين جلستين في يومها كما هو لا يُفحص (الجلسةُ مكتوبةٌ قبلُ).
+    {
+      const nextVisit = { treatmentType: treatmentType !== undefined ? treatmentType : existing.treatmentType,
+        details: details !== undefined ? details : existing.details };
+      const nowSession = existing.deviceEpisodeId == null && isPhysioSessionVisit(nextVisit);
+      const wasSession = existing.deviceEpisodeId == null && isPhysioSessionVisit(existing);
+      if (nowSession && (!wasSession || dateChanged)) {
+        const day = dateChanged ? String(customDate) : (existingYmd ?? baghdadTodayYmd());
+        try { await assertNoEmergencyForPhysioVisitTx(db, existing.patientId, nextVisit, day); }
+        catch (e: any) {
+          if (e instanceof PlanError) return res.status(e.status).json({ message: e.message, code: e.code ?? null, ...(e.extra ?? {}) });
+          throw e;
+        }
       }
     }
 
