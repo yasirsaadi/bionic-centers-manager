@@ -38,7 +38,6 @@ import { LatestAssessmentBox } from "@/components/physio/LatestAssessment";
 import { ProtocolPhasesSection, type Phase } from "@/components/physio/ProtocolPhases";
 import { DiffBadge, DiffFields, PlanDiffBox, RemovedList, type ProtocolDiffView } from "@/components/physio/PlanDiff";
 import { PlanMeasuresSection } from "@/components/physio/ProtocolMeasures";
-import { PlanSettingsReminder, type PlanSettingsGapsView } from "@/components/physio/PlanSettingsReminder";
 import { diffAt } from "@shared/physio_plan_diff";
 import { parallelReasonError } from "@shared/physio_plan_guards";
 import type { MeasureDef } from "@shared/physio_assessments";
@@ -83,7 +82,6 @@ interface Plan {
   /** §4.do — مقاييسُ هذه الخطّة (لها إن عُدّلت لمريضها)، وما تختلف به عن بروتوكولها كما هو الآن. */
   measures?: MeasureDef[]; measuresOwn?: boolean; protocolDiff?: ProtocolDiffView | null;
   /** §4.dq — إعداداتُ جهازٍ ناقصة في البروتوكول: لمن يبدؤها أو يعتمدها (والمشرفُ يملؤها). */
-  settingsGaps?: PlanSettingsGapsView | null;
   /** §4.ha — مَن كتبها: يدويّاً أم «اقترح خطّة» أم Opus. */
   origin?: "manual" | "suggest" | "opus" | null;
   /** §4.ds — ورقةُ تمارين البيت: من خطّةٍ بدأت، وإرسالُها عبر تلغرام لفريق العلاج في فرعها لمريضٍ مربوط. */
@@ -222,11 +220,8 @@ export default function PhysioPlanPage() {
   const act = useMutation({
     mutationFn: async (p: { path: string; body?: any }) => (await apiRequest("POST", `/api/physio/plans/${id}/${p.path}`, p.body ?? {})).json(),
     onSuccess: (_d, p) => {
-      const askRemind = q.data?.settingsGaps && !q.data.settingsGaps.youFill
-        ? ` وإعداداتُ جهاز ${q.data.settingsGaps.gaps.map((g) => `«${g.nameAr}»`).join("، ")} ناقصةٌ في البروتوكول — ذكّر ${q.data.settingsGaps.supervisors[0] ?? "المشرف"} من الزرّ أعلى الصفحة.`
-        : "";
       toast(p.path === "activate"
-        ? { title: "بدأت الخطّة", description: `نزلت في ملفّ المريض وتُنفَّذ الآن، ونُبّه المشرفُ ليطّلع عليها.${askRemind}` }
+        ? { title: "بدأت الخطّة", description: "نزلت في ملفّ المريض وتُنفَّذ الآن، ونُبّه المشرفُ ليطّلع عليها." }
         : p.path === "parallel-permit" ? { title: "سُمح بالخطّة الموازية", description: "السببُ مكتوبٌ على الخطّة وفي سجلّ التدقيق، ونُبّه كاتبُها." }
         : { title: "تم" });
       setAsk(null); setPermitOpen(false); setPermitReason(""); refresh();
@@ -372,10 +367,7 @@ export default function PhysioPlanPage() {
         <PartVersionNotices planId={plan.id} notices={(plan.assignment.versionNotices ?? []).filter((n) => !plan.assignment!.myUnseen.includes(n.part))}
           canPrint={plan.assignment.sheets ?? {}} onAcked={() => refreshAssignment(plan.id)} />
       )}
-      {/*  §4.dq — الخطّةُ لا تُمنع، **ومَن يبدؤها أو يعتمدها يُطلب منه أن يذكّر المشرف** بإعدادات الجهاز الناقصة في البروتوكول. */}
-      {!editing && !opusEditing && plan.settingsGaps && (
-        <PlanSettingsReminder planId={plan.id} protocolId={plan.protocol?.id ?? null} view={plan.settingsGaps} onSent={refresh} />
-      )}
+      {/*  §4.ir (قرارُ سليم ٢) — لافتةُ «ذكّر سليم بإعدادات الجهاز» (§4.dq) تقاعدت: الجهازُ يعمل ببرنامجه الداخليّ. */}
       {/*  الأزرارُ بحسب صلاحية السائل (من الخادم) وحالة الخطّة. */}
       {!editing && !opusEditing && (
         <div className="flex flex-wrap gap-2 print:hidden" data-testid="plan-actions">

@@ -257,15 +257,19 @@ async function main() {
     const r = gate(oolPlan({ dose: { total_sessions: null, sessions_per_week: 3, session_minutes: 45, why_en: null },
       phases: [{ ...phase([exRow(1)]), session_from: null, session_to: null }] }), { protocol: null });
     return r.blocking.map((b) => b.code).includes("dose_missing"); })(), true);
-  same("G.9c **جهازٌ بلا برنامجٍ ولا قيمٍ ولا إعداداتٍ في البروتوكول ⟵ تنبيه**، وبقيمةٍ أو بإعدادات البروتوكول لا", (() => {
+  //  §4.ir — **تغييرٌ مقصود بقرار سليم ٢** (لا تخفيفُ اختبار): الجهازُ بلا إعداداتٍ يعمل ببرنامجه الداخليّ — سطرُ علمٍ `internal_program` لا تنبيه،
+  //  ولا `no_settings` بعد اليوم، ولا منع ولا حذف.
+  same("G.9c **جهازٌ بلا برنامجٍ ولا قيمٍ ولا إعداداتٍ في البروتوكول ⟵ «البرنامج الداخليّ» سطرُ علم** (لا تنبيه)، وبقيمةٍ أو بإعدادات البروتوكول لا", (() => {
     const bare = gate(oolPlan({ devices: [{ ...dev("megnatik"), evidence: "optional" }] }), { protocol: null });
     const valued = gate(oolPlan({ devices: [{ ...dev("megnatik"), evidence: "optional", fallback: [{ key: "frequency_hz", value: 20, unit: "Hz", source: GUIDE }] }] }), { protocol: null });
     const written = gate(lib({ devices: [dev("electro"), dev("shockwaves", { btl_model_id: "rswt-elite" })] }));
     const bareLine = { deviceCode: "electro", centreUse: "core" as const, evidence: "recommended", minutes: 20, everyDays: null, times: null, params: {}, parameters: null, parametersEn: null, note: null, noteEn: null };
     const unwritten = gate(lib({ devices: [dev("electro")] }), { protocol: proto({ devices: [bareLine] }) });
-    return [codes(bare).includes("no_settings"), bare.blocking.length, codes(valued).includes("no_settings"),
-      written.log.filter((e) => e.code === "no_settings").length, unwritten.log.filter((e) => e.code === "no_settings").map((e) => e.target)]; })(),
-    [true, 0, false, 0, ["device:electro"]]);
+    const all = [bare, valued, written, unwritten].flatMap((r) => r.log);
+    return [bare.log.find((e) => e.code === "internal_program")?.kind, bare.blocking.length, dcodes(bare), codes(valued).includes("internal_program"),
+      written.log.filter((e) => e.code === "internal_program").length, unwritten.log.filter((e) => e.code === "internal_program").map((e) => e.target),
+      all.some((e) => e.code === "no_settings"), all.some((e) => e.kind === "warning" && /يضبط/.test(e.reasonAr))]; })(),
+    ["info", 0, ["megnatik"], false, 0, ["device:electro"], false, false]);
   same("G.ar **نصوصُ البوّابة بالعربية**: النطاقُ بوحدته العربية وأرقامٍ هنديّة، والقيدُ المتبادل بالعربية، وسطرُ المعالج بأسماء القيم العربية", (() => {
     const r = gate(lib({ devices: [dev("electro", { fallback: [{ key: "intensity_ma", value: 500, unit: "mA", source: GUIDE }, { key: "pulse_us", value: 200, unit: "us", source: GUIDE }] }),
       dev("shockwaves", { btl_model_id: "rswt-elite", fallback: [{ key: "pressure_bar", value: 5.5, unit: "bar", source: GUIDE }, { key: "frequency_hz", value: 15, unit: "Hz", source: GUIDE }] })],
@@ -2019,6 +2023,8 @@ async function main() {
       await q(`UPDATE physio_agent_jobs SET status = 'cancelled', cancel_reason = 'cancelled_by_user', error_code = 'cancelled_by_user', error = 'ألغاه', finished_at = now()
         WHERE patient_id = $1 AND status = 'queued'`, [r11]);
     }
+    //  §4.ir — قسمٌ مستقلّ في آخر الملفّ.
+    await sectionEvidenceProgramsGoals();
   } catch (e) {
     failures++;
     console.error("❌ FAIL  استثناءٌ في الاختبار:", e);
@@ -2071,6 +2077,151 @@ async function cleanup() {
   await q(`DELETE FROM audit_log WHERE user_id = ANY($1::int[]) OR branch_id = ANY($2::int[])`, [IDS, [B1, B3]]);
   await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [IDS]);
   await q(`DELETE FROM branches WHERE id = ANY($1::int[])`, [[B1, B3]]);
+}
+
+// ══ §4.ir — قراراتُ سليم ١ و٢ و٦: الأجهزةُ بترتيب الدليل · البرنامجُ الداخليّ · إسقاطُ أهداف المرحلة (صرفةٌ بلا قاعدة) ══════════════════
+async function sectionEvidenceProgramsGoals() {
+  console.log("\n── ب. §4.ir الأجهزةُ بالدليل والبرنامجُ الداخليّ وإسقاطُ الأهداف ──");
+  const { allowedPlanDevices, allowedPlanDeviceTiers, applyGoalDrops, goalClauses } = await import("@shared/physio_agent_gates");
+  const { snapshotFromAmendDelta } = await import("@shared/physio_plan_versions");
+  const { buildPlanView, buildExecSheet, therapistBrief } = await import("@shared/physio_plan_view");
+  const { WRITER_SYSTEM, REVIEWER_SYSTEM } = await import("./physio_agent/prompts");
+  const line = (deviceCode: string, centreUse: "core" | "adjunct" | "not_used", evidence: string) => ({ deviceCode, centreUse, evidence, minutes: 10, everyDays: null, times: null,
+    params: {}, parameters: null, parametersEn: null, note: null, noteEn: null });
+  const G1 = "تخفيف الألم؛ تحسين المدى الحركي؛ العودة إلى الرياضة";
+  const G1E = "Reduce pain; improve range of motion; return to sport";
+  const phaseB = (position: number, goals: string | null, goalsEn: string | null = null) => ({ position, nameAr: `م${position}`, nameEn: `P${position}`,
+    sessionFrom: (position - 1) * 4 + 1, sessionTo: position * 4, timeframe: null, timeframeEn: null, goals, goalsEn, education: `تثقيف ${position}`, educationEn: null,
+    progressCriteria: `ينتقل حين ${position}`, progressCriteriaEn: null, notes: `ملاحظة ${position}`, notesEn: null,
+    exercises: [{ exerciseId: 1, sets: 2, reps: 10, holdSeconds: null, restSeconds: null, doseNote: null, doseNoteEn: null, note: null, noteEn: null }] });
+  const protoB = (devices = [line("electro", "core", "recommended"), line("tecar", "adjunct", "optional"), line("megnatik", "adjunct", "not_recommended"),
+    line("ultrasound", "not_used", "not_recommended")]): GateProtocol => ({
+    id: 88, code: "tb", status: "approved", origin: "library", isArchived: false, totalSessions: 12, maxTotalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, devices,
+    phases: [phaseB(1, G1, G1E), phaseB(2, "تقوية الفخذ؛ أوقف التمرين إذا زاد الألم"), phaseB(3, "هدفٌ وحيد")] });
+  const ctxB = (over: Partial<GateContext> = {}): GateContext => ({
+    agentGate: { allowed: true, code: "clear", reason: "" }, forbidden: [], knownDeviceCodes: new Set(["electro", "tecar", "megnatik", "ultrasound", "exercise"]),
+    branchAvailable: new Set(["electro", "tecar", "megnatik", "ultrasound", "exercise"]), protocol: protoB(),
+    exercises: new Map([[1, { archived: false, status: "approved", kind: "strength", region: "knee" }]]), fetchedUrls: new Set(), searchedUrls: new Set(), libraryIds: new Set([88]),
+    ids: patientIdentifierSet({ name: "سالم كريم" }), final: false, ...over });
+  const devB = (code: string, use = "adjunct") => ({ device_code: code, use, minutes: 10, every_days: null, times: null, btl_model_id: null, program: null, fallback: [], evidence: null,
+    reason_ar: `سبب ${code}`, reason_en: "why", continues_after_block: null, reassess_ar: "بعد 6 جلسات", visits_from: null, visits_to: null });
+  const libB = (over: Record<string, unknown> = {}) => ({
+    mode: "library", protocol_id: 88, track: null, starting_phase: 1, dose: { total_sessions: 12, sessions_per_week: 3, session_minutes: 60, why_en: null }, phase_notes: [], dropped_goals: [],
+    phases: [], devices: [devB("electro", "core")], removed_devices: [], exercise_doses: [], exercise_changes: [], proposed_cards: [], library_protocol: null,
+    precautions_ar: "احتياط", precautions_en: null, stop_rules_ar: "توقّف إذا زاد الألم", stop_rules_en: null, home_program_ar: null, home_program_en: null, measures: [],
+    goals_ar: null, goals_en: null, rationale_ar: "لأنّ", rationale_en: null, alternatives: [], assumptions: [], sources: [], ...over });
+  const gateB = (input: unknown, over: Partial<GateContext> = {}) => {
+    const p = parseSubmittedPlan(input);
+    if (!p.ok) throw new Error(`parse: ${p.errors.join("; ")}`);
+    return applyPlanGates(p.value, ctxB(over));
+  };
+  const cs = (r: ReturnType<typeof gateB>) => r.log.map((e) => e.code);
+  const ds = (r: ReturnType<typeof gateB>) => r.plan.devices.map((d) => d.deviceCode);
+
+  // ── Q1 — الأجهزةُ بترتيب الدليل (G14c) ──
+  same("B.4j **غيرُ الموصى به بجانب جهازٍ يسنده الدليل يُحذف** (`against_evidence_device`) بلا منع، ويبقى الموصى به",
+    (() => { const r = gateB(libB({ devices: [devB("electro", "core"), devB("megnatik")] }));
+      return [ds(r), r.plan.removed.map((x) => [x.deviceCode, x.code]), r.blocking.length]; })(),
+    [["electro"], [["megnatik", "against_evidence_device"]], 0]);
+  same("B.4k **وحده بينما جهازٌ يسنده الدليل مسموحٌ لم يُترك بسبب ⟵ مانع** `against_device_preferred_exists` بالمسموح (أساسيٌّ واختياريّ)",
+    (() => { const r = gateB(libB({ devices: [devB("megnatik")] }));
+      const b = r.blocking.find((x) => x.code === "against_device_preferred_exists"); return [Boolean(b), b?.after, ds(r)]; })(),
+    [true, ["electro", "tecar"], ["megnatik"]]);
+  same("B.4l **وكلُّ ما يسنده الدليل تُرك بسببٍ مكتوب ⟵ تنبيهٌ** `against_device_only` لا منع",
+    (() => { const r = gateB(libB({ devices: [devB("megnatik")], removed_devices: [{ device_code: "electro", reason_ar: "منظّم قلب", reason_en: null },
+      { device_code: "tecar", reason_ar: "معدنٌ في المنطقة", reason_en: null }] }));
+      return [r.blocking.map((x) => x.code), cs(r).includes("against_device_only"), ds(r)]; })(),
+    [[], true, ["megnatik"]]);
+  same("B.4l٢ **وسببٌ أقصرُ من ثلاثة أحرف لا يُعدّ سبباً**",
+    gateB(libB({ devices: [devB("megnatik")], removed_devices: [{ device_code: "electro", reason_ar: "x", reason_en: null },
+      { device_code: "tecar", reason_ar: "معدنٌ في المنطقة", reason_en: null }] })).blocking.find((x) => x.code === "against_device_preferred_exists")?.after, ["electro"]);
+  same("B.4m **ما يسنده الدليلُ ممنوعٌ بالمعاينة ⟵ غيرُ الموصى به وحده يمرّ، ويبقى إلزامياً**: `allowedPlanDevices` = [megnatik]، وخطّةٌ بالتمرين وحده ⟵ `no_device` بالمغناطيس",
+    (() => {
+      const forbidden = [{ deviceCode: "electro", reasonAr: "منظّم", source: "exam" as const }, { deviceCode: "tecar", reasonAr: "معدن", source: "exam" as const }];
+      const alone = gateB(libB({ devices: [devB("megnatik")] }), { forbidden });
+      const none = gateB(libB({ devices: [devB("exercise", "core")] }), { forbidden });
+      return [alone.blocking.length, cs(alone).some((c) => c.startsWith("against_")), allowedPlanDevices(ctxB({ forbidden }), true),
+        none.blocking.find((x) => x.code === "no_device")?.after]; })(),
+    [0, false, ["megnatik"], ["megnatik"]]);
+  same("B.4m٢ **والمسموحُ بالترتيب**: `allowedPlanDeviceTiers` يقسم، و`allowedPlanDevices` يقدّم ما يسنده الدليل، وخارجَ المكتبة كلُّه مفضَّل",
+    [allowedPlanDeviceTiers(ctxB(), true), allowedPlanDevices(ctxB(), true), allowedPlanDeviceTiers(ctxB(), false).against],
+    [{ preferred: ["electro", "tecar"], against: ["megnatik"] }, ["electro", "tecar"], []]);
+  same("B.4n **خارجَ المكتبة كما كان**: غيرُ الموصى به يُحذف بـ`not_recommended` ولا قاعدةَ ترتيب",
+    (() => { const r = gateB(oolPlan({ devices: [{ ...devB("electro", "core"), evidence: "optional" }, { ...devB("megnatik"), evidence: "not_recommended" }] }), { protocol: null });
+      return [ds(r), cs(r).includes("not_recommended"), cs(r).some((c) => c.startsWith("against_"))]; })(),
+    [["electro"], true, false]);
+
+  // ── Q6 — إسقاطُ أهداف المرحلة (G12g) ──
+  const drop = (phase: number, goal_ar: string, reason_ar = "لا يمارس رياضة", goal_en: string | null = null) => ({ phase, goal_ar, goal_en, reason_ar, reason_en: null });
+  const keepFields = (r: ReturnType<typeof gateB>) => r.plan.phases.map((p) => [p.progressCriteria, p.education, p.notes, p.exercises.length]);
+  const plain = gateB(libB());
+  same("Q6.1 **عبارةٌ كاملة بسببها تُسقط** من الأهداف (والإنكليزيةُ بعبارتها)، والمعاييرُ والتثقيفُ والملاحظاتُ والتمارينُ والاحتياطاتُ وقواعدُ التوقّف كما هي بحرفها",
+    (() => { const r = gateB(libB({ dropped_goals: [drop(1, "العودة إلى الرياضة", "لا يمارس رياضة", "return to sport")] }));
+      return [r.plan.phases[0].goals, r.plan.phases[0].goalsEn, JSON.stringify(keepFields(r)) === JSON.stringify(keepFields(plain)),
+        [r.plan.precautionsAr, r.plan.stopRulesAr], r.plan.droppedGoals, cs(r).includes("goal_dropped"), r.blocking.length]; })(),
+    ["تخفيف الألم؛ تحسين المدى الحركي", "Reduce pain; improve range of motion", true, ["احتياط", "توقّف إذا زاد الألم"],
+      [{ phase: 1, goalAr: "العودة إلى الرياضة", goalEn: "return to sport", reasonAr: "لا يمارس رياضة", reasonEn: null, by: "opus" }], true, 0]);
+  same("Q6.2 **جزءُ عبارةٍ أو ما ليس في المرحلة لا يُسقط شيئاً** (`goal_not_in_protocol`)",
+    (() => { const r = gateB(libB({ dropped_goals: [drop(1, "العودة"), drop(2, "تخفيف الألم"), drop(9, "تخفيف الألم")] }));
+      return [r.plan.phases.map((p) => p.goals), cs(r).filter((c) => c === "goal_not_in_protocol").length, r.plan.droppedGoals ?? null]; })(),
+    [[G1, "تقوية الفخذ؛ أوقف التمرين إذا زاد الألم", "هدفٌ وحيد"], 3, null]);
+  same("Q6.3 **بلا سببٍ لا يُسقط** (`goal_reason_missing`)",
+    (() => { const r = gateB(libB({ dropped_goals: [drop(1, "العودة إلى الرياضة", "  ")] })); return [r.plan.phases[0].goals, cs(r).includes("goal_reason_missing")]; })(), [G1, true]);
+  same("Q6.4 **لا تُسقط أهدافُ المرحلة كلُّها** — آخرُ هدفٍ يبقى (`goal_drop_all`)",
+    (() => { const r = gateB(libB({ dropped_goals: [drop(3, "هدفٌ وحيد")] })); return [r.plan.phases[2].goals, cs(r).includes("goal_drop_all")]; })(), ["هدفٌ وحيد", true]);
+  same("Q6.5 **عبارةُ التوقّف في الأهداف لا تُسقط** (`goal_safety_clause_kept`)، وغيرُها في المرحلة نفسِها يُسقط",
+    (() => { const r = gateB(libB({ dropped_goals: [drop(2, "أوقف التمرين إذا زاد الألم")] }));
+      const r2 = gateB(libB({ dropped_goals: [drop(1, "تخفيف الألم", "ألمٌ صفر عند الفحص")] }));
+      return [r.plan.phases[1].goals, cs(r).includes("goal_safety_clause_kept"), r2.plan.phases[0].goals]; })(),
+    ["تقوية الفخذ؛ أوقف التمرين إذا زاد الألم", true, "تحسين المدى الحركي؛ العودة إلى الرياضة"]);
+  same("Q6.6 **نصُّ المعايير أو التوقّف عبر `dropped_goals` لا يُمسّ** — ليس في الأهداف",
+    (() => { const r = gateB(libB({ dropped_goals: [drop(1, "ينتقل حين 1"), drop(1, "توقّف إذا زاد الألم")] }));
+      return [r.plan.phases[0].progressCriteria, r.plan.stopRulesAr, r.plan.phases[0].goals]; })(), ["ينتقل حين 1", "توقّف إذا زاد الألم", G1]);
+  same("Q6.7 **خارجَ المكتبة `dropped_goals` خطأٌ في المحلّل**، وفي المكتبة يُقرأ، وبلا عبارةٍ خطأ",
+    [(() => { const p = parseSubmittedPlan(oolPlan({ dropped_goals: [drop(1, "أهداف")] })); return p.ok ? null : p.errors.some((e) => /dropped_goals must be empty/.test(e)); })(),
+      (() => { const p = parseSubmittedPlan(libB({ dropped_goals: [drop(1, "العودة إلى الرياضة")] })); return p.ok ? p.value.droppedGoals : null; })(),
+      (() => { const p = parseSubmittedPlan(libB({ dropped_goals: [{ phase: 1, goal_ar: "", goal_en: null, reason_ar: "x", reason_en: null }] })); return p.ok; })()],
+    [true, [{ phase: 1, goalAr: "العودة إلى الرياضة", goalEn: null, reasonAr: "لا يمارس رياضة", reasonEn: null }], false]);
+  {
+    //  Q6.8 — تعديلُ Bionic AI بعد الاعتماد: الإسقاطُ على النسخة النافذة، وما أُسقط قبلها باقٍ.
+    const snap: any = { schema: 1, mode: "library", protocolId: 88, draftProtocolId: null, protocolCode: "tb", titleAr: "خ", titleEn: "P", track: null, startingPhase: 1,
+      totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, texts: { goalsAr: null, goalsEn: null, precautionsAr: null, precautionsEn: null, stopRulesAr: null, stopRulesEn: null,
+        homeProgramAr: null, homeProgramEn: null, rationaleAr: null, rationaleEn: null },
+      protocolTexts: { goals: null, goalsEn: null, exercises: null, exercisesEn: null, contraindications: null, contraindicationsEn: null, precautions: null, precautionsEn: null },
+      forbidden: [], devices: [], phases: [{ ...phaseB(1, "تحسين المدى الحركي؛ العودة إلى الرياضة"), exercises: [] }, { ...phaseB(2, "تقوية؛ مشي"), exercises: [] }],
+      exerciseChanges: [], phaseNotes: [], measuresOwn: false, measures: [], sources: [], removed: [],
+      droppedGoals: [{ phase: 1, goalAr: "تخفيف الألم", goalEn: null, reasonAr: "ألمٌ صفر", reasonEn: null, by: "opus" }],
+      basis: { examId: 1, examFingerprint: "f", gateCode: "clear", redFlagReviewIds: [], approverConstraintReviewIds: [], branchId: 1, protocolUpdatedAt: null } };
+    const p = parseSubmittedPlan(libB({ devices: [], dropped_goals: [drop(1, "العودة إلى الرياضة"), drop(2, "مشي", "يمشي بلا صعوبة")] }), { mode: "library", protocolId: 88 });
+    if (!p.ok) throw new Error(p.errors.join("; "));
+    const c = snapshotFromAmendDelta(snap, p.value, { cards: new Map(), deviceLabels: new Map(), protocolLines: null });
+    same("Q6.8 **التعديلُ يُسقط على النسخة النافذة ويُبقي ما أُسقط قبلها**، والمعاييرُ كما هي",
+      [c.phases.map((x: any) => x.goals), c.droppedGoals?.map((g) => g.goalAr), c.phases.map((x: any) => x.progressCriteria)],
+      [["تحسين المدى الحركي", "تقوية"], ["تخفيف الألم", "العودة إلى الرياضة", "مشي"], ["ينتقل حين 1", "ينتقل حين 2"]]);
+  }
+  same("Q6.9 **العباراتُ بفواصلها** («؛» و«;» والسطرُ و«•»)، والإسقاطُ لا يترك فاصلاً معلّقاً",
+    (() => { const ph = [{ position: 1, goals: "• أوّل\n• ثانٍ\n• ثالث", goalsEn: null }];
+      const out = applyGoalDrops(ph, [{ phase: 1, goalAr: "أوّل", goalEn: null, reasonAr: "سبب", reasonEn: null }]);
+      return [goalClauses("أ؛ ب; ج\nد • هـ"), ph[0].goals, out.length]; })(),
+    [["أ", "ب", "ج", "د", "هـ"], "ثانٍ\n• ثالث", 1]);
+  {
+    //  Q6.10 — العرض: الخطّةُ تذكر ما أُسقط بسببه للطبيب، وملخّصُ المعالج بالأهداف الباقية وحدها.
+    const snap: any = { totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, mode: "library", titleAr: "خ", texts: { stopRulesAr: null, precautionsAr: null, homeProgramAr: null },
+      forbidden: [], measures: [], devices: [], phases: [{ ...phaseB(1, "تحسين المدى الحركي"), exercises: [] }],
+      droppedGoals: [{ phase: 1, goalAr: "العودة إلى الرياضة", goalEn: null, reasonAr: "لا يمارس رياضة", reasonEn: null, by: "opus" }] };
+    const view = buildPlanView({ snapshot: snap, draft: true, version: null, versionAt: null, versionBy: null, protocolTitle: null, cards: new Map(), constraints: [],
+      startDay: "2026-12-05", urgentReferral: [] });
+    const brief = therapistBrief(view, buildExecSheet({ snapshot: snap, cards: new Map(), diagnosisLine: null, findings: [], imageUrl: () => null }));
+    same("Q6.10 **الخطّةُ تذكر المُسقطَ بسببه، وملخّصُ المعالج بالباقي وحده**",
+      [view.phases[0].goal, view.phases[0].droppedGoals, brief.phases[0].goal, JSON.stringify(brief).includes("العودة إلى الرياضة")],
+      ["تحسين المدى الحركي", [{ goalAr: "العودة إلى الرياضة", reasonAr: "لا يمارس رياضة" }], "تحسين المدى الحركي", false]);
+  }
+  // ── حرّاسُ التعليمات ──
+  same("B.P **التعليمات**: الكاتبُ بترتيب الدليل والبرنامجِ الداخليّ و`dropped_goals`، والمراجعُ بلا «nothing to set» وبالترتيب والإسقاط",
+    [/DEVICE CHOICE BY EVIDENCE/.test(WRITER_SYSTEM), /"not_recommended"[^.]*ONLY when no other allowed device/.test(WRITER_SYSTEM), /INTERNAL PROGRAMS/.test(WRITER_SYSTEM),
+      /Never omit or drop a device because settings are missing/.test(WRITER_SYSTEM), /something to set/.test(WRITER_SYSTEM), /DROPPED GOALS/.test(WRITER_SYSTEM),
+      /nothing to set/.test(REVIEWER_SYSTEM), /device choice by evidence/.test(REVIEWER_SYSTEM), /dropped_goals/.test(REVIEWER_SYSTEM)],
+    [true, true, true, true, false, true, false, true, true]);
 }
 
 main().catch(async (e) => {

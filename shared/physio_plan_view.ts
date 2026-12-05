@@ -19,6 +19,8 @@ export interface PlanViewItem {
 export interface PlanViewPhase {
   position: number; nameAr: string; sessions: string; goal: string | null; progressWhen: string | null; education: string | null;
   items: PlanViewItem[]; reassessAt: string | null;
+  /** §4.ir — أهدافٌ من البروتوكول أُسقطت لهذا المريض بسببها (للطبيب والمعتمِد — لا تدخل ملخّصَ المعالج). */
+  droppedGoals: { goalAr: string; reasonAr: string }[];
 }
 export interface PlanView {
   draft: boolean; version: number | null; versionAt: string | null; versionBy: string | null;
@@ -101,6 +103,7 @@ export function buildPlanView(i: PlanViewInput): PlanView {
       sessions: ph.sessionFrom && ph.sessionTo ? `الجلسات ${ar(ph.sessionFrom)}–${ar(ph.sessionTo)}` : ph.timeframe ?? "",
       goal: ph.goals, progressWhen: ph.progressCriteria, education: ph.education,
       items: [...devices, ...ex], reassessAt: phaseEndDay(ph.sessionTo),
+      droppedGoals: (s.droppedGoals ?? []).filter((g) => g.phase === ph.position).map((g) => ({ goalAr: g.goalAr, reasonAr: g.reasonAr })),
     };
   });
   const homeEx = s.phases.flatMap((ph) => ph.exercises).filter((x) => i.cards.get(x.exerciseId)?.homeSuitable)
@@ -226,7 +229,8 @@ export interface ExecDeviceRow {
   minutes: number | null;
   /** الشدّةُ وطريقةُ الضبط بأسمائها ووحداتها (بلا الدقائق ولا عدد الجلسات — لهما عمودان) — `intensity` نصُّها المجموع للنسخ والاختبار. */
   intensityItems: IntensityItem[]; intensity: string | null;
-  /** ما يلزم ولم يُكتب: «تحتاج ضبطاً قبل التنفيذ: …» — ولا رقمَ يُفترض. */ intensityNeeds: string[]; intensityMissing: boolean; stop: string | null;
+  /** §4.ir — تقاعد (قرارُ سليم ٢: الجهازُ يعمل ببرنامجه الداخليّ): فارغٌ و`false` دائماً — يبقيان لقارئٍ قديم. */ intensityNeeds: string[]; intensityMissing: boolean;
+  /** §4.ir — ما لم يُكتب يختاره البرنامجُ الداخليّ للجهاز. */ internalProgram: boolean; stop: string | null;
   /** بديلان يتناوبان — «أحدهما فقط» في الزيارة. */ alternates: string[];
 }
 export interface IntensityItem { key: string; labelAr: string; value: string; unit: string; ltr: boolean }
@@ -263,16 +267,19 @@ const canon = (k: string) => BTL_KEY_ALIAS[k] ?? k.replace(/_/g, "").toLowerCase
 /** ما له عمودُه: الدقائقُ في «دقائق»، وعددُ الجلسات وتباعدُها في «الأيام أو الفاصل». */
 const NOT_INTENSITY = new Set(["durationmin", "sessions"]);
 /** قيمةٌ رقميةٌ صرفة: رقمٌ أو مدى أو حدّ («20–40» · «≤ 30» · «1.5») — لا حروفَ فيها. */
+/** §4.ir — قرارُ سليم ٢: **أجهزةُ المركز تعمل ببرامجها الداخلية وتختار إعداداتِها تلقائياً** — ما لم يُكتب لا يُطلب ولا يُخترع. */
+export const DEVICE_INTERNAL_PROGRAM_AR = "البرنامج الداخليّ للجهاز (يختار الإعدادات تلقائياً)";
+export const DEVICE_INTERNAL_PROGRAM_REST_AR = "والباقي من البرنامج الداخليّ للجهاز";
 const PLAIN_NUMERIC = /^[\s\d٠-٩.,\u066B\u066C+\-–—~/×x≤≥<>]*[\d٠-٩][\s\d٠-٩.,\u066B\u066C+\-–—~/×x≤≥<>]*$/;
 
 /**
  * **الشدّةُ وطريقةُ ضبطها بأسمائها ووحداتها** (تحقّقُ المالك على النسخة المنشورة ٢٠٢٦-١٢-٠٢): كانت القيمُ تُطبع بلا أسمائها
  * («CAP → RES · 20–40 · 10–15» — النمطُ والقدرةُ والدقائق)، وقيمةُ الموديل تُسقط إعداداتِ البروتوكول كلَّها (فبقي «عدد النبضات» وحده
  * للموجات). صارت: خاناتُ البروتوكول المعتمدة في الخطّة باسم كلٍّ ووحدتِه، وقيمةُ الموديل الفردية تحلّ محلَّ نظيرتها وحدها، والدقائقُ
- * وعددُ الجلسات خارجها، **والخانةُ اللازمة الغائبة «تحتاج ضبطاً قبل التنفيذ»** بقاعدة الأجهزة القائمة (`DEVICE_REQUIRED_SETTINGS`) —
- * لا رقمَ ولا وحدةَ تُفترض، ولا قاعدةَ تتغيّر.
+ * وعددُ الجلسات خارجها. **وما لم يُكتب يختاره البرنامجُ الداخليّ للجهاز** (§4.ir — قرارُ سليم ٢، وكان «تحتاج ضبطاً قبل التنفيذ») —
+ * لا رقمَ ولا وحدةَ تُفترض. و`needs`/`missing` فارغان دائماً (لقارئٍ قديم).
  */
-export function intensityOf(d: PlanSnapshot["devices"][number]): { items: IntensityItem[]; text: string | null; needs: string[]; missing: boolean } {
+export function intensityOf(d: PlanSnapshot["devices"][number]): { items: IntensityItem[]; text: string | null; needs: string[]; missing: boolean; internalProgram: boolean } {
   const items: IntensityItem[] = [];
   const put = (it: IntensityItem) => { const k = canon(it.key); const at = items.findIndex((x) => canon(x.key) === k); if (at >= 0) items[at] = it; else items.push(it); };
   const proto = (d.protocolParams ?? {}) as Record<string, unknown>;
@@ -300,10 +307,11 @@ export function intensityOf(d: PlanSnapshot["devices"][number]): { items: Intens
   //  اللازمُ بقاعدة الجهاز: الموديلُ المختار يحدّد نوعَ الموجات (شعاعيّ/مركّز)، وكلُّ قاعدةٍ تُستوفى بأيٍّ من مفاتيحها.
   const have = new Set(items.map((x) => canon(x.key)));
   if (model) have.add("mode");
-  const needs = (DEVICE_REQUIRED_SETTINGS[d.deviceCode] ?? []).filter((r) => !r.keys.some((k) => have.has(canon(k)))).map((r) => `تحتاج ضبطاً قبل التنفيذ: ${r.ar}`);
-  if (!items.length && !needs.length && (model?.params.length ?? 0) > 0) needs.push("تحتاج ضبطاً قبل التنفيذ: إعداداتُ الجهاز");
-  const text = items.length ? items.map((x) => `${x.labelAr}: ${x.ltr ? ltrIsolate(`${x.value}${x.unit ? ` ${x.unit}` : ""}`) : `${x.value}${x.unit ? ` ${x.unit}` : ""}`}`).join(" · ") : null;
-  return { items, text, needs, missing: needs.length > 0 };
+  const unset = (DEVICE_REQUIRED_SETTINGS[d.deviceCode] ?? []).some((r) => !r.keys.some((k) => have.has(canon(k))));
+  const internalProgram = unset || (!items.length && (model?.params.length ?? 0) > 0);
+  const written = items.map((x) => `${x.labelAr}: ${x.ltr ? ltrIsolate(`${x.value}${x.unit ? ` ${x.unit}` : ""}`) : `${x.value}${x.unit ? ` ${x.unit}` : ""}`}`).join(" · ");
+  const text = items.length ? (internalProgram ? `${written} · ${DEVICE_INTERNAL_PROGRAM_REST_AR}` : written) : internalProgram ? DEVICE_INTERNAL_PROGRAM_AR : null;
+  return { items, text, needs: [], missing: false, internalProgram };
 }
 
 //  قسمةُ نصّ الجرعة القديم بمكانه انتقلت إلى `physio_exercise_dose.ts` (مصدرٌ واحد للعرض والفحص) — ويُعاد تصديرُها هنا.
@@ -332,7 +340,7 @@ export function buildExecSheet(i: ExecSheetInput): ExecSheet {
     const stop = d.deviceCode === SHOCKWAVE_DEVICE_CODE ? "لا جهازَ حراريّ ولا أمواجَ فوق صوتية في يومها"
       : hasShock && isOffOnShockwaveDay(d.deviceCode) ? "لا يُعطى يومَ الموجات الصادمة" : null;
     return { deviceCode: d.deviceCode, target: `device:${d.deviceCode}`, nameAr: d.nameAr, frequency: deviceFrequencyAr(d.deviceCode, sch, { after: false }), count,
-      minutes: d.minutes, intensityItems: it.items, intensity: it.text, intensityNeeds: it.needs, intensityMissing: it.missing, stop,
+      minutes: d.minutes, intensityItems: it.items, intensity: it.text, intensityNeeds: it.needs, intensityMissing: it.missing, internalProgram: it.internalProgram, stop,
       alternates: deviceAlternates(d.deviceCode, sch) };
   });
   //  التمارين: في المركز بمراحلها، ثمّ ما يصلح للبيت مرّةً واحدة — بصورة البطاقة المعتمدة أو نقصِها صراحةً.
@@ -480,7 +488,7 @@ export function therapistBrief(view: PlanView, exec: ExecSheet): TherapistBrief 
   const devices = exec.devices.map((d) => ({
     nameAr: d.nameAr,
     how: [d.minutes ? `${d.minutes} دقيقة` : null, d.frequency, d.alternates.length ? `يتناوب مع ${d.alternates.join(" و")} — أحدهما فقط` : null, d.stop].filter(Boolean).join(" · "),
-    setting: d.intensityNeeds.length ? d.intensityNeeds.join("؛ ") : briefText(d.intensity, 120),
+    setting: briefText(d.intensity, 120),
   }));
   //  جرعةُ الزيارة من ورقة التنفيذ (بلا تكرار البيت)، والأصعبُ والأسهلُ من البطاقة كما في الخطّة.
   const visitDose = new Map<string, string>();

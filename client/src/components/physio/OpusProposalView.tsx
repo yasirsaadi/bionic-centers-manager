@@ -24,6 +24,7 @@ import { PlanDiffView, when } from "@/components/physio/OpusVersions";
 import { OpusConstraintPanel, constraintsBlockApproval, type ConstraintCheck } from "@/components/physio/OpusConstraintPanel";
 import { OpusSchedulePanel, scheduleBlocksApproval, type ScheduleCheck } from "@/components/physio/OpusSchedulePanel";
 import { PlanViewPanel } from "@/components/physio/PlanViewPanel";
+import { DEVICE_INTERNAL_PROGRAM_AR } from "@shared/physio_plan_view";
 
 const SEVERITY_AR: Record<string, string> = { critical: "حرجة", major: "كبيرة", minor: "صغيرة" };
 const KIND_AR: Record<GateKind, { t: string; c: string }> = {
@@ -190,6 +191,11 @@ export function OpusProposalView({ planId }: { planId: number }) {
                   {ph.sessionFrom && ph.sessionTo ? <div className="text-[11px] text-muted-foreground">الجلسات من {ar(ph.sessionFrom)} إلى {ar(ph.sessionTo)}</div> : null}
                   {ph.goals && <div className="text-xs text-slate-700 whitespace-pre-line" dir="auto">{ph.goals}</div>}
                   {notes.map((n, i) => <div key={i} className="mt-1 text-xs rounded bg-violet-100 text-violet-900 px-1.5 py-0.5">ملاحظة Bionic AI: {n.noteAr}</div>)}
+                  {(f.droppedGoals ?? []).filter((g) => g.phase === ph.position).map((g, i) => (
+                    <div key={`dg${i}`} className="mt-1 text-xs rounded border border-amber-200 bg-amber-50 text-amber-950 px-1.5 py-0.5" data-testid={`opus-dropped-goal-${ph.position}-${i}`}>
+                      أُسقط لهذا المريض: <span className="line-through">{g.goalAr}</span> — {g.reasonAr}
+                    </div>
+                  ))}
                 </div>
               );
             })}
@@ -214,10 +220,10 @@ export function OpusProposalView({ planId }: { planId: number }) {
           {f.devices.length === 0 ? <p className="m-0 text-sm text-muted-foreground">لا جهازَ في هذه الخطّة — تمارينُ وحدها.</p> : (
             <div className="grid gap-2">
               {f.devices.map((d) => <DeviceCard key={d.deviceCode} d={d} name={devName(d.deviceCode)}
-                noSettings={finalLog.some((g) => g.code === "no_settings" && g.target === `device:${d.deviceCode}`)} />)}
+                internalProgram={finalLog.some((g) => (g.code === "internal_program" || g.code === "no_settings") && g.target === `device:${d.deviceCode}`)} />)}
             </div>
           )}
-          <p className="m-0 text-[11px] text-muted-foreground">أسماءُ البرامج تُختار من قائمة برامج كلّ جهاز المسجَّلة في التطبيق — ولم تُسجَّل بعد، فيضبط المعالجُ القيمَ الاحتياطية.</p>
+          <p className="m-0 text-[11px] text-muted-foreground">أجهزةُ المركز تعمل ببرامجها الداخلية وتختار إعداداتِها تلقائياً — وما كُتب هنا من البروتوكول أو بمصدره.</p>
         </Section>
       )}
 
@@ -508,7 +514,7 @@ function writtenParams(t: string | null): string | null {
   return v || null;
 }
 
-function DeviceCard({ d, name, noSettings = false }: { d: BuiltDevice; name: string; noSettings?: boolean }) {
+function DeviceCard({ d, name, internalProgram = false }: { d: BuiltDevice; name: string; internalProgram?: boolean }) {
   const differs = new Set(d.btl?.flags ?? []);
   const proto = Object.entries(d.protocolParams ?? {}).filter(([, v]) => v);
   return (
@@ -523,7 +529,7 @@ function DeviceCard({ d, name, noSettings = false }: { d: BuiltDevice; name: str
       <div className="grid gap-1 sm:grid-cols-[9rem_1fr] text-xs">
         {d.btl && (<>
           <span className="text-muted-foreground">جهاز BTL</span><span>{d.btl.modelNameAr ?? btlModelById(d.btl.modelId)?.nameAr ?? <Ltr>{d.btl.modelNameEn}</Ltr>}</span>
-          <span className="text-muted-foreground">البرنامج الجاهز</span><span>{d.btl.program ? <Ltr>{d.btl.program}</Ltr> : "— (لم تُسجَّل برامج الجهاز بعد)"}</span>
+          <span className="text-muted-foreground">البرنامج الجاهز</span><span>{d.btl.program ? <Ltr>{d.btl.program}</Ltr> : "البرنامج الداخليّ للجهاز"}</span>
         </>)}
         <span className="text-muted-foreground">{d.btl ? "إن لم يوجد البرنامج" : "الإعدادات"}</span>
         <span>{d.btl && d.btl.fallback.length ? (
@@ -535,13 +541,13 @@ function DeviceCard({ d, name, noSettings = false }: { d: BuiltDevice; name: str
               </li>
             ))}
           </ul>
-        ) : (writtenParams(d.parameters) || "—")}</span>
+        ) : (writtenParams(d.parameters) || DEVICE_INTERNAL_PROGRAM_AR)}</span>
         {proto.length > 0 && (<><span className="text-muted-foreground">إعداداتُ البروتوكول</span><span className="space-y-0.5">{proto.map(([k, v]) => { const l = (DEVICE_PARAM_LABELS as Record<string, { ar: string; unit: string }>)[k];
           return <div key={k}>{l?.ar ?? k}: <Ltr>{v}{l?.unit ? ` ${l.unit}` : ""}</Ltr></div>; })}</span></>)}
       </div>
-      {noSettings && (
-        <div className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900" data-testid={`opus-device-nosettings-${d.deviceCode}`}>
-          ⚠ {GATE_REASONS.no_settings}
+      {internalProgram && (
+        <div className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700" data-testid={`opus-device-internal-${d.deviceCode}`}>
+          {GATE_REASONS.internal_program}
         </div>
       )}
       {d.reasonAr && <div className="text-xs text-slate-700">لماذا: {d.reasonAr}</div>}

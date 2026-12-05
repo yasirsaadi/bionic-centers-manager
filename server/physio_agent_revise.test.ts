@@ -222,6 +222,41 @@ async function main() {
     const noC = dgate(edited((e) => { e.devices = []; }), { branchAvailable: avail, knownDeviceCodes: known, protocol: pr });
     return [withC.blocking.some((b) => b.code === "no_device"), withC.warnings.some((w) => w.code === "no_device_allowed"), noC.blocking.find((b) => b.code === "no_device")?.after]; })(),
     [false, true, ["robotik"]]);
+  //  §4.ir — **EG14c: الأجهزةُ بترتيب الدليل في كلّ نسخة** (قرارُ سليم ١): المغناطيسُ «غيرُ موصى به» في البروتوكول.
+  {
+    const mgLine = { deviceCode: "megnatik", centreUse: "adjunct" as const, evidence: "not_recommended", minutes: 10, everyDays: null, times: null, params: {}, parameters: null,
+      parametersEn: null, note: null, noteEn: null };
+    const prM = proto({ devices: [...proto().devices, mgLine] });
+    const ev = (over: Partial<EditGateContext> = {}) => ectx({ protocol: prM, knownDeviceCodes: new Set(["electro", "tecar", "ultrasound", "shockwaves", "laser", "megnatik"]),
+      branchAvailable: new Set(["electro", "tecar", "ultrasound", "shockwaves", "megnatik"]), ...over });
+    const mg = { ...baseSnap().devices[0], deviceCode: "megnatik", nameAr: "المغناطيس", nameEn: "Magnetic", use: "adjunct" as const, evidence: "not_recommended", minutes: 10,
+      btl: { modelId: "sis-elite", modelNameEn: "BTL-6000 Super Inductive System Elite", modelNameAr: "مغناطيس BTL-6000 Super Inductive System Elite", program: null, fallback: [], flags: [] },
+      parameters: null, reasonAr: "سبب", reassessAr: "بعد 6 جلسات" } as PlanSnapshot["devices"][number];
+    const withMg = (): PlanSnapshot => ({ ...baseSnap(), devices: [...baseSnap().devices, mg] });
+    const onlyMg = (): PlanSnapshot => ({ ...baseSnap(), devices: [mg] });
+    same("P.7ir1 **EG14c**: مغناطيسٌ «غيرُ موصى به» يُضاف بجانب التحفيز ⟵ في التعديل المباشر مانعٌ بتصحيحٍ مقترح بلاه، وفي تعديل Bionic AI يُحذف بسطرٍ في السجلّ", (() => {
+      const d = applyEditGates(withMg(), ev(), "direct_edit", baseSnap());
+      const o = applyEditGates(withMg(), ev(), "opus_amend", baseSnap());
+      return [d.blocking.map((x) => x.code).filter((c) => c.startsWith("against_")), d.suggestedEdit?.devices.map((x) => x.deviceCode),
+        o.blocking.some((x) => x.code.startsWith("against_")), o.snapshot.devices.map((x) => x.deviceCode), o.snapshot.removed.map((x) => x.code), o.changed]; })(),
+      [["against_evidence_device"], ["electro"], false, ["electro"], ["against_evidence_device"], true]);
+    same("P.7ir2 **ونسخةٌ قديمة فيها المغناطيسُ لم يمسّه التعديل ⟵ تنبيهٌ `against_evidence_kept` ويبقى** (الخطّةُ المعتمَدة قبل القاعدة لا تتجمّد)", (() => {
+      const kept = applyEditGates({ ...withMg(), texts: { ...withMg().texts, precautionsAr: "x" } }, ev(), "direct_edit", withMg());
+      const amend = applyEditGates(withMg(), ev(), "opus_amend", withMg());
+      return [kept.blocking.map((x) => x.code), kept.warnings.map((w) => w.code), amend.snapshot.devices.map((x) => x.deviceCode), amend.blocking.length]; })(),
+      [[], ["against_evidence_kept"], ["electro", "megnatik"], 0]);
+    same("P.7ir3 **المغناطيسُ وحده والتحفيزُ والتيكارُ مسموحان بلا سبب ⟵ مانعٌ لاعتماد الاقتراح وتعديل Bionic AI**، وفي التعديل المباشر قرارُ المعتمِد تنبيه، "
+      + "وما يسنده الدليلُ ممنوعٌ كلُّه ⟵ لا شيء", (() => {
+      const ap = applyEditGates(onlyMg(), ev(), "approval", null);
+      const am = applyEditGates(onlyMg(), ev(), "opus_amend", baseSnap());
+      const de = applyEditGates(onlyMg(), ev(), "direct_edit", baseSnap());
+      const forb = applyEditGates(onlyMg(), ev({ forbidden: [...baseSnap().forbidden, { deviceCode: "electro", nameAr: "التحفيز", reasonAr: "منظّم", source: "exam" },
+        { deviceCode: "tecar", nameAr: "التيكار", reasonAr: "معدن", source: "exam" }] }), "approval", null);
+      return [ap.blocking.find((x) => x.code === "against_device_preferred_exists")?.after, am.blocking.some((x) => x.code === "against_device_preferred_exists"),
+        de.blocking.some((x) => x.code.startsWith("against_")), de.warnings.some((w) => w.code === "against_device_preferred_exists"),
+        [...forb.blocking, ...forb.warnings].filter((x) => x.code.startsWith("against_")).map((x) => x.code)]; })(),
+      [["electro", "tecar"], true, false, true, []]);
+  }
   same("P.7e **EG9b**: قيمةٌ موروثة بمصدرها تبقى، والمعدَّلةُ برابطٍ موروث تُمنع، و«approver» تُقبل", (() => {
     const kept = dgate(edited((e) => { e.texts.precautionsAr = "x"; }));
     const changed = dgate(edited((e) => { e.devices[0].fallback[0].value = 80; }));

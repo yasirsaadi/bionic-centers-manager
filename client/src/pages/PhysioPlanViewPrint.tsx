@@ -19,7 +19,7 @@ import { intakeHeader } from "@shared/intake_sheet";
 import { packRowsIntoPages } from "@shared/print_pages";
 import { DoctorSummary, DRAFT_MARK, planViewUrl, type PlanViewResponse } from "@/components/physio/PlanViewPanel";
 import { EVAL_MARK, EvalDetails, evalPlanViewUrl, type EvalMeta } from "@/components/physio/EvalDetails";
-import type { PlanView } from "@shared/physio_plan_view";
+import { DEVICE_INTERNAL_PROGRAM_AR, DEVICE_INTERNAL_PROGRAM_REST_AR, type PlanView } from "@shared/physio_plan_view";
 import { arText } from "@/lib/opus_agent";
 import bionicLogo from "@/assets/intake/bionic.jpg";
 import warithLogo from "@/assets/intake/warith.jpg";
@@ -129,8 +129,9 @@ export default function PhysioPlanViewPrint() {
           {(d.intensityItems ?? []).map((it) => (
             <span key={it.key} className="pv-line" data-testid={`pv-int-${d.deviceCode}-${it.key}`}>{it.labelAr}: {it.ltr ? <bdi dir="ltr">{it.value}{it.unit ? ` ${it.unit}` : ""}</bdi> : <>{it.value}{it.unit ? ` ${it.unit}` : ""}</>}</span>
           ))}
-          {(d.intensityNeeds ?? []).map((n, k) => <b key={k} className="pv-red pv-line" data-testid={`pv-int-missing-${d.deviceCode}`}>{n}</b>)}
-          {!(d.intensityItems ?? []).length && !(d.intensityNeeds ?? []).length ? "—" : null}
+          {/*  §4.ir (قرارُ سليم ٢): ما لم يُكتب يختاره البرنامجُ الداخليّ للجهاز — لا «تحتاج ضبطاً» بالأحمر. */}
+          {d.internalProgram ? <span className="pv-line pv-muted" data-testid={`pv-int-internal-${d.deviceCode}`}>{(d.intensityItems ?? []).length ? DEVICE_INTERNAL_PROGRAM_REST_AR : DEVICE_INTERNAL_PROGRAM_AR}</span> : null}
+          {!(d.intensityItems ?? []).length && !d.internalProgram ? "—" : null}
         </span>
         <span className="pv-red">{d.stop ?? ""}</span>
       </div>
@@ -275,7 +276,9 @@ export default function PhysioPlanViewPrint() {
               <div className="text-sm font-bold">المراحل</div>
               {v.phases.map((ph) => (
                 <div key={ph.position}><b>المرحلة {ph.position}: {ph.nameAr}</b> — {ph.sessions}
-                  {ph.goal && <div>الهدف: {ph.goal}</div>}{ph.progressWhen && <div>ينتقل حين: {ph.progressWhen}</div>}{ph.education && <div>التعليم: {ph.education}</div>}</div>
+                  {ph.goal && <div>الهدف: {ph.goal}</div>}
+                  {(ph.droppedGoals ?? []).map((g, i) => <div key={`dg${i}`} data-testid={`pv-dropped-goal-${ph.position}-${i}`}>أُسقط: {g.goalAr} — {g.reasonAr}</div>)}
+                  {ph.progressWhen && <div>ينتقل حين: {ph.progressWhen}</div>}{ph.education && <div>التعليم: {ph.education}</div>}</div>
               ))}
               {v.constraints.length > 0 && <div><b>قيودُ المعاينة:</b> {v.constraints.join("؛ ")}</div>}
               {v.forbidden.length > 0 && <div><b>ممنوع:</b> {v.forbidden.join("؛ ")}</div>}

@@ -137,19 +137,34 @@ export function individualSchedule(d: { everyDays: number | null; times: number 
  * في البروتوكول ليس «لا يُستخدم» (ذاك قرارُ سليم في بروتوكوله — لسلامةٍ غالباً، فلا يُفرض). قاعدةٌ واحدة لكتابة Bionic AI (`applyPlanGates`)
  * ولكلّ نسخةٍ بعدها (`applyEditGates`).
  */
-export function allowedPlanDevices(ctx: {
+export interface AllowedDeviceContext {
   knownDeviceCodes: ReadonlySet<string>; branchAvailable: ReadonlySet<string>; forbidden: readonly { deviceCode: string }[];
-  protocol: { devices: readonly { deviceCode: string; centreUse: CentreUse }[] } | null;
+  protocol: { devices: readonly { deviceCode: string; centreUse: CentreUse; evidence?: string | null }[] } | null;
   /** **قيودُ المعاينة الصريحة** (§4.hx): جهازٌ يخالفها مخالفةً لا تُرفع إلّا بإزالته (الروبوتُ مع «بلا تحميل» أو «لمسٌ فقط») ليس مسموحاً —
    *  وإلّا حُجب الاعتمادُ بالطريقين: بقاؤه يخالف القيد، وإزالتُه تترك الخطّةَ بلا جهاز (مراجعةُ الفرع المستقلّة). */
   constraintKeys?: readonly string[];
-}, library: boolean): string[] {
+}
+/** §4.ir — **الإرشاداتُ ضدّه روتينياً** (`not_recommended`). */
+export const isAgainstEvidence = (e: string | null | undefined): boolean => e === "not_recommended";
+/**
+ * §4.ir — **الأجهزةُ المسموحة بترتيب الدليل** (قرارُ سليم ١): في وضع المكتبة سطورُ البروتوكول المسموحة قسمان — ما يسنده الدليل
+ * («موصى به» و«اختياريّ») وما الإرشاداتُ ضدّه («غيرُ موصى به») الذي لا يُستعمل إلّا ملاذاً أخيراً. وخارجَ المكتبة كلُّها مفضَّلة
+ * (وغيرُ الموصى به يُحذف هناك أصلاً).
+ */
+export function allowedPlanDeviceTiers(ctx: AllowedDeviceContext, library: boolean): { preferred: string[]; against: string[] } {
   const forbidden = new Set(ctx.forbidden.map((f) => f.deviceCode));
   const noLoad = (ctx.constraintKeys ?? []).some((k) => k === "non_weight_bearing" || k === "touch_weight_bearing");
   const ok = (code: string) => code !== EXERCISE_DEVICE_CODE && ctx.knownDeviceCodes.has(code) && ctx.branchAvailable.has(code) && !forbidden.has(code)
     && !(noLoad && WEIGHT_BEARING_DEVICES.has(code));
-  if (library) return ctx.protocol ? ctx.protocol.devices.filter((l) => l.centreUse !== "not_used" && ok(l.deviceCode)).map((l) => l.deviceCode) : [];
-  return Array.from(ctx.branchAvailable).filter(ok).sort();
+  if (!library) return { preferred: Array.from(ctx.branchAvailable).filter(ok).sort(), against: [] };
+  const lines = ctx.protocol ? ctx.protocol.devices.filter((l) => l.centreUse !== "not_used" && ok(l.deviceCode)) : [];
+  return { preferred: lines.filter((l) => !isAgainstEvidence(l.evidence)).map((l) => l.deviceCode),
+    against: lines.filter((l) => isAgainstEvidence(l.evidence)).map((l) => l.deviceCode) };
+}
+/** **الأجهزةُ إلزامية** — المسموحُ الذي يُطلب: ما يسنده الدليل، فإن لم يبقَ منه شيءٌ فما الإرشاداتُ ضدّه (الجهازُ يبقى إلزامياً — §4.ir). */
+export function allowedPlanDevices(ctx: AllowedDeviceContext, library: boolean): string[] {
+  const t = allowedPlanDeviceTiers(ctx, library);
+  return t.preferred.length ? t.preferred : t.against;
 }
 /** أجهزةُ الخطّة سوى «التمرين». */
 export const planDeviceCount = (devices: readonly { deviceCode: string }[]): number => devices.filter((d) => d.deviceCode !== EXERCISE_DEVICE_CODE).length;
@@ -219,7 +234,19 @@ export const GATE_REASONS: Record<string, string> = {
   exam_text_safety_conflict: "في النصّ ما يخالف ورقةَ السلامة",
   device_minutes_from_plan: "مدّةُ الجهاز في الإعدادات من دقائق الخطّة",
   stale_visit_reference: "نصٌّ منسوخ من البروتوكول يذكر زيارةً بعد آخر زيارة في الخطّة",
-  no_settings: "لا برنامجَ ولا قيمَ احتياطيةً ولا إعداداتٍ في البروتوكول — لا يجد المعالجُ ما يضبط به الجهاز",
+  //  §4.ir — قرارُ سليم ٢: أجهزةُ المركز تعمل ببرامجها الداخلية وتختار إعداداتِها — فلا «لا يجد المعالجُ ما يضبط» (تقاعد `no_settings`).
+  internal_program: "يعمل على البرنامج الداخليّ للجهاز — يختار الجهازُ إعداداتِه تلقائياً",
+  //  §4.ir — قرارُ سليم ١: ترتيبُ الأجهزة بالدليل، وما الإرشاداتُ ضدّه ملاذٌ أخير.
+  against_evidence_device: "الإرشاداتُ ضدّه روتينياً — يُستعمل فقط إن لم يبقَ جهازٌ مسموحٌ يسنده الدليل، وفي الخطّة جهازٌ يسنده",
+  against_device_preferred_exists: "في الخطّة جهازٌ الإرشاداتُ ضدّه وجهازٌ يسنده الدليلُ مسموحٌ لم يُختر ولم يُذكر سببُ تركه — اختر ما يسنده الدليل أو اكتب سببَ تركه في الأجهزة المحذوفة",
+  against_device_only: "جهازٌ الإرشاداتُ ضدّه وحده — كلُّ جهازٍ يسنده الدليلُ تُرك بسببٍ مكتوب",
+  against_evidence_kept: "جهازٌ الإرشاداتُ ضدّه بقي كما في النسخة السابقة — يُراجَع",
+  //  §4.ir — قرارُ سليم ٦: إسقاطُ هدفٍ من أهداف المرحلة.
+  goal_dropped: "هدفٌ من أهداف المرحلة أُسقط لهذا المريض",
+  goal_not_in_protocol: "ليس عبارةً كاملة من أهداف هذه المرحلة بحرفها — لم يُسقط شيء",
+  goal_reason_missing: "إسقاطُ هدفٍ بلا سببٍ خاصّ بالمريض — لم يُسقط",
+  goal_drop_all: "لا تُسقط أهدافُ المرحلة كلُّها — يبقى هدفٌ واحد على الأقلّ",
+  goal_safety_clause_kept: "عبارةُ توقّفٍ أو سلامةٍ أو إحالة ليست هدفاً يُسقط — بقيت",
 };
 
 // ══ الخطّةُ بعد البناء والبوّابات ══════════════════════════════════════════════════════════════════════
@@ -262,6 +289,8 @@ export interface GatedPlan {
   rationaleAr: string | null; rationaleEn: string | null;
   measures: PlanMeasure[]; alternatives: SubmittedPlan["alternatives"]; assumptions: string[]; sources: AgentSource[];
   phaseNotes: SubmittedPlan["phaseNotes"];
+  /** §4.ir — أهدافُ المراحل التي أُسقطت بسببها (غائبٌ في الخطط الأقدم). */
+  droppedGoals?: DroppedGoal[];
 }
 export interface GateResult { plan: GatedPlan; log: GateLogEntry[]; blocking: GateLogEntry[] }
 
@@ -289,13 +318,68 @@ export function rescalePhaseRanges<T extends { sessionFrom: number | null; sessi
   });
 }
 
+// ══ §4.ir — إسقاطُ أهداف المرحلة (قرارُ سليم ٦) ══════════════════════════════════════════════════════════════
+export interface DroppedGoal { phase: number; goalAr: string; goalEn: string | null; reasonAr: string; reasonEn: string | null; by: "opus" | "approver" }
+//  الأهدافُ نصٌّ واحد لكلّ مرحلة بعباراتٍ تفصلها «؛» أو «;» أو سطرٌ أو «•».
+const GOAL_SEP = /(\s*(?:[؛;\n]|•)\s*)/;
+const normClause = (t: string) => toEnglishDigits(t).replace(/[\u064B-\u0652\u0670\u0640]/g, "").replace(/[.،,:\s]+$/, "").replace(/\s+/g, " ").trim().toLowerCase();
+/** عباراتُ الأهداف كما كُتبت (بلا فواصلها). */
+export function goalClauses(text: string | null | undefined): string[] {
+  return String(text ?? "").split(GOAL_SEP).filter((_, i) => i % 2 === 0).map((x) => x.trim()).filter(Boolean);
+}
+/** النصُّ بلا العبارة (بفاصلها) — أو `null` إن لم تكن فيه عبارةً كاملة. */
+function withoutClause(text: string, clause: string): string | null {
+  const parts = text.split(GOAL_SEP);
+  const target = normClause(clause);
+  if (!target) return null;
+  const k = parts.findIndex((p, i) => i % 2 === 0 && normClause(p) === target);
+  if (k < 0) return null;
+  if (k > 0) parts.splice(k - 1, 2); else parts.splice(0, Math.min(2, parts.length));
+  return parts.join("").replace(/^\s*(?:[؛;\n]|•)\s*/, "").trim();
+}
+//  ما يقول «توقّف/أحِل/ممنوع/تجنّب…» قاعدةُ سلامةٍ لا هدف — لا يُسقط أبداً.
+const SAFETY_CLAUSE = /توقف|اوقف|أوقف|ايقاف|إيقاف|احال|أحال|إحال|احل\s|أحل\s|علام(?:ة|ات) (?:حمراء|الخطر)|خطر|ممنوع|يمنع|منع\s|تجنب|حذر|لا ي|لا ت|\bstop|\brefer|red.?flag|contraindicat|\bavoid|\bnever\b|\bdo not\b|\bdon'?t\b|caution|warning|precaution|\bforbid|\bdanger/i;
+export const isSafetyClause = (t: string): boolean => SAFETY_CLAUSE.test(normClause(t));
+/**
+ * **إسقاطُ أهداف المرحلة** — قاعدةٌ واحدة لكتابة Bionic AI (`buildLibraryPlan`) ولتعديله بعد الاعتماد (`snapshotFromAmendDelta`): تمسّ `goals`
+ * و`goalsEn` وحدهما، والعبارةُ كاملةٌ بحرفها من أهداف المرحلة الآن، وسببٌ ثلاثةُ أحرفٍ على الأقلّ، ولا تُسقط عبارةُ توقّفٍ أو سلامة، ولا آخرُ
+ * هدفٍ في المرحلة. وما لا يطابق سطرٌ في السجلّ ولا يتغيّر شيء.
+ */
+export function applyGoalDrops<P extends { position: number; goals: string | null; goalsEn: string | null }>(phases: P[],
+  drops: SubmittedPlan["droppedGoals"], add?: (e: Omit<GateLogEntry, "at">) => void, by: DroppedGoal["by"] = "opus"): DroppedGoal[] {
+  const out: DroppedGoal[] = [];
+  for (const d of drops ?? []) {
+    const target = `phase:${d.phase}`;
+    const refuse = (code: string) => add?.({ code, kind: "info", target, reasonAr: GATE_REASONS[code], before: d });
+    const ph = phases.find((p) => p.position === d.phase);
+    const rest = ph?.goals ? withoutClause(ph.goals, d.goalAr) : null;
+    if (!ph || rest === null) { refuse("goal_not_in_protocol"); continue; }
+    if (isSafetyClause(d.goalAr)) { refuse("goal_safety_clause_kept"); continue; }
+    if ((d.reasonAr ?? "").trim().length < 3) { refuse("goal_reason_missing"); continue; }
+    if (!goalClauses(rest).length) { refuse("goal_drop_all"); continue; }
+    const clause = goalClauses(ph.goals).find((c) => normClause(c) === normClause(d.goalAr)) ?? d.goalAr;
+    ph.goals = rest;
+    let goalEn: string | null = null;
+    if (d.goalEn && ph.goalsEn) {
+      const restEn = withoutClause(ph.goalsEn, d.goalEn);
+      if (restEn !== null && goalClauses(restEn).length) {
+        goalEn = goalClauses(ph.goalsEn).find((c) => normClause(c) === normClause(d.goalEn!)) ?? d.goalEn;
+        ph.goalsEn = restEn;
+      }
+    }
+    out.push({ phase: d.phase, goalAr: clause, goalEn, reasonAr: d.reasonAr.trim(), reasonEn: d.reasonEn, by });
+    add?.({ code: "goal_dropped", kind: "info", target, reasonAr: `${GATE_REASONS.goal_dropped}: «${clause}» — ${d.reasonAr.trim()}`, before: clause });
+  }
+  return out;
+}
+
 /**
  * **خطّةُ المكتبة تُبنى من البروتوكول** — مراحلُه وتمارينُها بجرعتها، وإعداداتُ أجهزته المكتوبة، كما ينسخها «خطة جديدة»؛ والنموذجُ يختار داخلها:
  * التبديلُ والحذفُ والإضافةُ بأرقام بطاقاتٍ **معتمَدة** في مرحلتها، وملاحظاتُ المراحل ملاحظاتٌ لا نصوص. وما لا يطابق ⟵ سطرٌ في السجلّ ويُتجاهل.
  */
 export function buildLibraryPlan(protocol: GateProtocol, s: SubmittedPlan, exercises: ReadonlyMap<number, GateExercise>, total: number, log: GateLogEntry[], at?: string,
   sessionsPerWeek?: number | null): {
-  phases: BuiltPhase[]; changes: GatedPlan["exerciseChanges"];
+  phases: BuiltPhase[]; changes: GatedPlan["exerciseChanges"]; droppedGoals: DroppedGoal[];
 } {
   const add = (e: Omit<GateLogEntry, "at">) => log.push({ ...e, ...(at ? { at } : {}) });
   const phases: BuiltPhase[] = protocol.phases.slice().sort((a, b) => a.position - b.position).map((p, i) => ({
@@ -336,6 +420,8 @@ export function buildLibraryPlan(protocol: GateProtocol, s: SubmittedPlan, exerc
     changes.push(c);
     add({ code: "exercise_changed", kind: "info", target, reasonAr: c.reasonAr || GATE_REASONS.exercise_changed });
   }
+  //  G12g — §4.ir: أهدافُ المرحلة التي لا تنطبق على المريض تُسقط بعبارتها وسببها — والمعاييرُ والتثقيفُ والملاحظاتُ وقواعدُ التوقّف لا تُمسّ.
+  const droppedGoals = applyGoalDrops(phases, s.droppedGoals, add);
   for (const n of s.phaseNotes) {
     const ph = phases.find((p) => p.position === n.phase);
     if (!ph) continue;
@@ -348,7 +434,7 @@ export function buildLibraryPlan(protocol: GateProtocol, s: SubmittedPlan, exerc
   const changed = (protocol.totalSessions != null && protocol.totalSessions !== total)
     || (spw != null && protocol.sessionsPerWeek != null && spw !== protocol.sessionsPerWeek);
   //  ونصُّ البروتوكول لا يُمحى أبداً (مراجعةُ التحقّق): المحسوبُ قبله، وبروتوكولاتُ الكتل لا يُحسب لها أسبوعٌ خطّيّ (`restampPhaseTimeframes`).
-  return { phases: changed ? restampPhaseTimeframes(rescaled, spw) : rescaled, changes };
+  return { phases: changed ? restampPhaseTimeframes(rescaled, spw) : rescaled, changes, droppedGoals };
 }
 
 //  السطرُ المحسوب بصيغته في أوّل النصّ (بعزله أو بلاه) — يُنزع ليبقى نصُّ البروتوكول وحده ثمّ يُحسب من جديد.
@@ -613,6 +699,7 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
   if (library && pr) {
     const built = buildLibraryPlan(pr, s, ctx.exercises, total ?? pr.totalSessions ?? 1, log, ctx.at, spw);
     plan.phases = built.phases; plan.exerciseChanges = built.changes;
+    if (built.droppedGoals.length) plan.droppedGoals = built.droppedGoals;
     //  نصٌّ منسوخ يذكر زيارةً بعد آخر الخطّة — حين قصُر العددُ عن البروتوكول وحده (تمديدُ البروتوكول بعد آخر زياراته مقصود).
     if (total !== null && pr.totalSessions != null && total < pr.totalSessions) for (const e of staleVisitReferenceEntries(plan.phases, total)) add(e);
     if (s.measures.length) add({ code: "measures_from_protocol", kind: "info", target: "measures", reasonAr: GATE_REASONS.measures_from_protocol });
@@ -752,18 +839,34 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
       protocolEveryDays: line?.everyDays ?? null, protocolTimes: line?.times ?? null, afterBlock: d.afterBlock ?? null, reassessAr: d.reassessAr ?? null,
       visitsFrom: d.visitsFrom ?? null, visitsTo: d.visitsTo ?? null,
     });
-    //  G9c — **جهازٌ بلا ما يُضبط**: للموديل قيمٌ رقمية ولا برنامجَ ولا قيمةً احتياطيةً بقيت ولا إعداداتٍ كتبها البروتوكول — المعالجُ لا يجد ما يضعه
-    //  في الجهاز. تنبيهٌ للمعتمِد لا منع (أجهزةُ الحرارة والشمع بلا قيمٍ رقمية أصلاً فلا تُنبَّه).
+    //  G9c — §4.ir (قرارُ سليم ٢): **جهازٌ بلا إعداداتٍ مكتوبة يعمل ببرنامجه الداخليّ** — سطرُ علمٍ للمعتمِد، لا تنبيهٌ ولا منعٌ ولا حذف
+    //  (كان «لا يجد المعالجُ ما يضبط» تنبيهاً). ولا قيمةَ تُخترع.
     const modelHasParams = b.btl ? (btlModelById(b.btl.modelId)?.params.length ?? 0) > 0 : false;
     const protoHasSettings = Boolean(line && (line.parameters?.trim() || Object.values(line.params ?? {}).some((v) => String(v ?? "").trim())));
     if (modelHasParams && !b.btl!.program && b.btl!.fallback.length === 0 && !protoHasSettings) {
-      add({ code: "no_settings", kind: "warning", target: `device:${d.deviceCode}`, reasonAr: GATE_REASONS.no_settings });
+      add({ code: "internal_program", kind: "info", target: `device:${d.deviceCode}`, reasonAr: GATE_REASONS.internal_program });
     }
   }
   if (library && pr) {
     for (const l of pr.devices) {
       if (l.centreUse !== "not_used" && !seen.has(l.deviceCode) && !s.removedDevices.some((r) => r.deviceCode === l.deviceCode)) {
         add({ code: "protocol_device_omitted", kind: "info", target: `device:${l.deviceCode}`, reasonAr: GATE_REASONS.protocol_device_omitted });
+      }
+    }
+    //  G14c — §4.ir (قرارُ سليم ١): **الأجهزةُ بترتيب الدليل** — ما الإرشاداتُ ضدّه لا يُستعمل بجانب جهازٍ يسنده الدليل (يُحذف)، ووحده مانعٌ ما دام
+    //  جهازٌ مسموحٌ يسنده الدليل لم يُختر ولم يُذكر سببُ تركه، وإلّا تنبيهٌ للمعتمِد. والأجهزةُ تبقى إلزامية (G14b).
+    const againstIn = plan.devices.filter((d) => d.deviceCode !== EXERCISE_DEVICE_CODE && isAgainstEvidence(d.evidence));
+    if (againstIn.length) {
+      if (plan.devices.some((d) => d.deviceCode !== EXERCISE_DEVICE_CODE && !isAgainstEvidence(d.evidence))) {
+        const gone = new Set(againstIn.map((d) => d.deviceCode));
+        plan.devices = plan.devices.filter((d) => !gone.has(d.deviceCode));
+        for (const d of againstIn) drop("against_evidence_device", d.deviceCode, GATE_REASONS.against_evidence_device);
+      } else {
+        const tiers = allowedPlanDeviceTiers(ctx, true);
+        const explained = (code: string) => plan.removed.some((r) => r.deviceCode === code && r.reasonAr.trim().length >= 3);
+        const unexplained = tiers.preferred.filter((c) => !explained(c));
+        if (unexplained.length) add({ code: "against_device_preferred_exists", kind: "blocking", target: "devices", reasonAr: GATE_REASONS.against_device_preferred_exists, after: unexplained });
+        else if (tiers.preferred.length) add({ code: "against_device_only", kind: "warning", target: "devices", reasonAr: GATE_REASONS.against_device_only, after: tiers.preferred });
       }
     }
     //  G4e — بلا جهازٍ أساسيّ: تنبيهٌ لا منع.

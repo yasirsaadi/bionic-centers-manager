@@ -4,7 +4,7 @@ import { adjunctMetadataIssues, deviceCountAr, deviceFrequencyAr, planSchedule }
 import { defaultOffTurn, offTurnAtFinish, sessionAdjuncts } from "@shared/physio_plans";
 import { readFileSync } from "fs";
 import { individualSchedule } from "@shared/physio_agent_gates";
-import { buildExecSheet, intensityOf, splitDose, therapistBrief } from "@shared/physio_plan_view";
+import { buildExecSheet, DEVICE_INTERNAL_PROGRAM_AR, intensityOf, splitDose, therapistBrief } from "@shared/physio_plan_view";
 
 let failures = 0;
 function same(name: string, got: unknown, want: unknown) {
@@ -75,9 +75,11 @@ same("ش.٢ **المغناطيس**: «التردّد: 10–50 Hz» و«الشد�
   items(intensityOf(dev("megnatik", { durationMin: "15–20", frequencyHz: "10–50", intensityMt: "2–10" }))), ["التردّد: 10–50 Hz", "الشدّة المغناطيسية: 2–10 mT"]);
 const swBtl = { modelId: "rswt-elite", program: null, fallback: [{ key: "shocks", value: 2500, unit: "shocks" }], flags: [] };
 const swNone = intensityOf(dev("shockwaves", {}, swBtl));
-same("ش.٣ **الموجات بـ«عدد النبضات» وحده ⟵ ما يلزم ولم يُكتب «تحتاج ضبطاً قبل التنفيذ»** (الشدّةُ والتردّد) — لا رقمَ يُفترض",
-  [swNone.items.map((x) => x.labelAr), swNone.needs.map((n) => n.replace("تحتاج ضبطاً قبل التنفيذ: ", "")), swNone.missing],
-  [["عدد النبضات"], ["الشدّة (بالبار للشعاعيّ أو بالمللي جول/مم² للمركّز)", "التردّد"], true]);
+//  §4.ir — **تغييرٌ مقصود بقرار سليم ٢** (لا تخفيفُ اختبار): كان ما لم يُكتب «تحتاج ضبطاً قبل التنفيذ» بالأحمر؛ وصار الجهازُ يعمل ببرنامجه الداخليّ
+//  ويختار إعداداتِه — فما كُتب يُطبع، والباقي «من البرنامج الداخليّ للجهاز»، ولا رقمَ يُفترض.
+same("ش.٣ **الموجات بـ«عدد النبضات» وحده ⟵ الباقي من البرنامج الداخليّ للجهاز** (لا «تحتاج ضبطاً») — لا رقمَ يُفترض",
+  [swNone.items.map((x) => x.labelAr), swNone.needs, swNone.missing, swNone.internalProgram, /والباقي من البرنامج الداخليّ للجهاز$/.test(swNone.text ?? ""), /تحتاج ضبطاً/.test(swNone.text ?? "")],
+  [["عدد النبضات"], [], false, true, true, false]);
 const swKnee = intensityOf(dev("shockwaves", { mode: "شعاعي أو مركّز", energyMj: "0.35", impulses: "2500", sessions: "الشعاعي 10 · المركّز 6", frequencyHz: "أعلى تردّد يسمح به الجهاز عند الشدّة المختارة", pressureBar: "أعلى ما يتحمّله المريض (الشعاعي)" }, swBtl));
 same("ش.٤ **وبإعدادات المشرف المعتمدة**: طريقةُ ضبط الشدّة منصوصةٌ فتُعرض («أعلى ما يتحمّله المريض» بلا وحدةٍ مفترضة، و0.35 mJ/mm²)، وعددُ الجلسات خارجها، وقيمةُ الموديل تحلّ محلَّ نظيرتها لا تتكرّر",
   [items(swKnee), swKnee.needs, swKnee.items.find((x) => x.labelAr === "عدد النبضات")?.ltr, swKnee.items.find((x) => x.labelAr === "كثافة الطاقة")?.ltr], [["النمط: شعاعي أو مركّز", "الضغط: أعلى ما يتحمّله المريض (الشعاعي)", "كثافة الطاقة: 0.35 mJ/mm²", "عدد النبضات: 2500 نبضة", "التردّد: أعلى تردّد يسمح به الجهاز عند الشدّة المختارة"], [], false, true]);
@@ -193,6 +195,22 @@ same("ي.٣ النصُّ المختصر «كلّ جلسة عدا أيام الم
   same("ي.٤ ورقةُ التنفيذ: التكرارُ والعددُ بما طُبِّق، و«كيف» في ملخّص المعالج يقولها",
     [tr.frequency, tr.count, brief.devices.find((x) => x.nameAr === "tecar")!.how.includes("كلّ جلسة عدا أيام الموجات (الجلسات 1، 4، 7، 10)")],
     ["كلّ جلسة عدا أيام الموجات (الجلسات 1، 4، 7، 10)", "8 زيارات", true]);
+}
+
+{
+  //  §4.ir (قرارُ سليم ٢) — **جهازٌ بلا أيّ إعدادٍ مكتوب يعمل ببرنامجه الداخليّ**: النصُّ «البرنامج الداخليّ للجهاز» في الورقة وملخّص المعالج، لا «تحتاج ضبطاً»؛
+  //  والجهازُ بإعداداتٍ كاملة لا يُذكر فيه البرنامجُ الداخليّ؛ والكمّادةُ بلا قيمٍ رقمية أصلاً لا شيء.
+  const bare = intensityOf(dev("shockwaves", {}, { modelId: "rswt-elite", program: null, fallback: [], flags: [] }));
+  const full = intensityOf(dev("shockwaves", { mode: "radial", pressureBar: "2.5", frequencyHz: "8", impulses: "2000" }, { modelId: "rswt-elite", program: null, fallback: [], flags: [] }));
+  const hot = intensityOf(dev("hot_pack", {}));
+  const snap: any = { totalSessions: 12, sessionsPerWeek: 3, sessionMinutes: 60, phases: [], texts: {},
+    devices: [{ ...dev("shockwaves", {}, { modelId: "rswt-elite", program: null, fallback: [], flags: [] }), nameAr: "موجات", use: "core", everyDays: 7, times: 3, parameters: null }] };
+  const exec = buildExecSheet({ snapshot: snap, cards: new Map(), diagnosisLine: null, findings: [], imageUrl: () => null });
+  const brief = therapistBrief({ forbidden: [], constraints: [], stopRules: [], phases: [], home: { text: null } } as any, exec);
+  same("ش.٩ **بلا أيّ إعداد ⟵ «البرنامج الداخليّ للجهاز»** في الورقة وملخّص المعالج، وبإعداداتٍ كاملة لا، والكمّادةُ بلا قيمٍ لا شيء",
+    [bare.text, bare.internalProgram, exec.devices[0].intensity, exec.devices[0].internalProgram, exec.devices[0].intensityNeeds, brief.devices[0].setting,
+      full.internalProgram, /البرنامج الداخليّ/.test(full.text ?? ""), hot.text, hot.internalProgram],
+    [DEVICE_INTERNAL_PROGRAM_AR, true, DEVICE_INTERNAL_PROGRAM_AR, true, [], DEVICE_INTERNAL_PROGRAM_AR, false, false, null, false]);
 }
 
 console.log(`\n${failures === 0 ? "✅ كل البنود ناجحة" : `❌ ${failures} بنداً فاشلاً`}`);
