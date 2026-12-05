@@ -198,7 +198,8 @@ export function doctorSummary(i: SummaryInput): SummaryPoint[] {
   if (miss.length) pt("missing", "ما يستدعي الاستبعاد أو ما ينقص", miss.join(" · "), i.redFlags.length || i.missing.length ? "doctor" : "agent");
   else pt("missing", "ما يستدعي الاستبعاد أو ما ينقص", "لا علامةَ خطر ولا نقصَ في المعاينة", "system");
   //  ٤. أهمُّ قيود السلامة.
-  const safety = [...i.constraints.map((c) => CONSTRAINT_LABELS[c.key] ?? c.labelAr), ...i.forbidden.slice(0, 3)];
+  //  §4.iq — القيدُ الرقميّ بحدّه («لا ثنيَ للركبة فوق 90°») لا باسمه العامّ.
+  const safety = [...i.constraints.map((c) => (c.limitDeg != null ? c.labelAr : CONSTRAINT_LABELS[c.key] ?? c.labelAr)), ...i.forbidden.slice(0, 3)];
   if (safety.length) pt("safety", "أهمُّ قيود السلامة", safety.join(" · "), i.constraints.some((c) => c.source === "exam_field" || c.source === "exam_text") ? "doctor" : "system");
   //  ٥. القرارُ التالي.
   const violations = i.findings.filter((f) => f.kind === "violation").length, unverified = i.findings.filter((f) => f.kind === "unverified").length;

@@ -1247,7 +1247,8 @@ async function main() {
     same("ع.١٣ **الجوابُ يفتح ما منعته «بدايةٌ غير معروفة» وحدها** (الشدُّ والموجاتُ والإبر) بلا حارس الثابت",
       [forbiddenDevices(achU, { today: baghdadTodayYmd() }).filter((d) => d.reasonAr === UNKNOWN_ONSET_REASON).map((d) => d.deviceCode),
         typeof opened === "object" ? opened.keys : opened, forbiddenDevices(exO4, { today: baghdadTodayYmd() }).map((d) => d.deviceCode)],
-      [["traction", "shockwaves", "needle"], ["core.onsetKind", "core.onsetDate"], []]);
+      //  §4.iq (جوابُ سليم Q4): من إصدار الورقة ٥ الموجاتُ الصادمة بمرحلة الالتهاب («مزمن» في المعاينة) — لا بالبداية المجهولة.
+      [["traction", "needle"], ["core.onsetKind", "core.onsetDate"], []]);
     for (const pid of [pO2, pO3, pO4]) await softDeletePatient({ patientId: pid, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
     // ── §4.hd (المراجعة) — **علاماتُ المجموعة التي يؤكّدها الجوابُ تُجاب معه**، و«نعم» فيها تغلق البوّابة.
     await park();
