@@ -21,7 +21,7 @@ import { agentEnabled } from "./model";
 import { physioOfferingBranchIds } from "../physio_plans/store";
 import { isExamV2 } from "@shared/physio_exam_v2";
 import { readStoredAssessment } from "@shared/physio_initial_assessment";
-import { GATE_REASONS } from "@shared/physio_agent_gates";
+import { GATE_REASONS, intensityInputsIssue } from "@shared/physio_agent_gates";
 import { ExamAnswerError, writeAnswersToExamTx } from "./exam_answers";
 import { autoAuthForExamTx, stampAuthTx, userAiDirectNow, type AiAuth } from "../physio_ai_access/auth";
 const GATE_REASONS_ALL: Record<string, string> = { ...GATE_REASONS, ...EDIT_GATE_REASONS };
@@ -454,6 +454,14 @@ export async function enqueueReviseTx(tx: any, p: { plan: Record<string, any>; s
   if (!exam || exam.cancelled) throw new AgentJobError(409, "لا معاينةَ علاجٍ طبيعيّ حيّة للمريض", "no_live_exam");
   const gate = await examAgentGate(exam.id, tx);
   if (!gate.allowed) throw new AgentJobError(409, gate.reason, "gate_closed");
+  //  تقريرُ وكيل كروم (D2) — التعديلُ (`amend`) بنمط الخطّة وبروتوكولها المقفولين: «خارج المكتبة» أو بروتوكولُ شدّةٍ عالية يلزمه مدخلاتُ الشدّة
+  //  من المعاينة (حاصراتُ بيتا والرجفانُ والوزن) — تُطلب عند الطلب بأسماء خاناتها، لا بعد تشغيلٍ مدفوعٍ ينتهي إليها.
+  if (p.scope === "amend") {
+    const ool = Boolean(plan.out_of_library);
+    const code = !ool && plan.protocol_id ? (rows(await tx.execute(sql`SELECT code FROM physio_protocols WHERE id = ${Number(plan.protocol_id)}`))[0]?.code ?? null) : null;
+    const missing = intensityInputsIssue(readStoredAssessment(exam.assessment), { protocolCode: code == null ? null : String(code), outOfLibrary: ool });
+    if (missing) throw new AgentJobError(409, missing.reasonAr, "exam_confirmation_needed", { fields: missing.keys, examId: exam.id });
+  }
   const access = await p.aiUse(tx, { patientId, examId: exam.id });
   if (!access.auth) throw new AgentJobError(access.denial!.status, access.denial!.error, access.denial!.code, access.denial!.extra);
   const ins = rows(await tx.execute(sql`

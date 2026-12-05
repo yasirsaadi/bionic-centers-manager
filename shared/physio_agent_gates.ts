@@ -112,6 +112,22 @@ export function examConfirmAlerts(issues: readonly ExamConfirmIssue[]): string[]
   for (const i of issues) if (i.alertAr && EXAM_ALERT_ONLY_CODES.has(i.code) && !out.includes(i.alertAr)) out.push(i.alertAr);
   return out;
 }
+/** بندُ `exam_caution_safety_missing` بخاناته — مصدرٌ واحد للبوّابة ولفحص ما قبل «خارج المكتبة» (`oolCautionSafetyIssue`). */
+function cautionSafetyIssueOf(keys: string[], group: unknown): ExamConfirmIssue {
+  return { code: "exam_caution_safety_missing", target: keys.join(","),
+    reasonAr: `${GATE_REASONS.exam_caution_safety_missing}: ${keys.map((k) => examV2MissingLabel(k, group as any)).join("، ")}`, keys };
+}
+/**
+ * **تقريرُ وكيل كروم (D2)** — «خارج المكتبة» وبروتوكولاتُ الشدّة العالية (`HIGH_INTENSITY_PROTOCOLS`) تلزمها مدخلاتُ الشدّة (حاصراتُ بيتا والرجفانُ
+ * والوزن — `examCautionSafetyMissing`)، ولا يملكها الكاتب: خانةُ معاينة يكملها الفاحص. فتُفحص **قبل** أيّ محادثةٍ يُعرف طريقُها إليهما — لحظةَ
+ * «لا بروتوكولَ يناسب» قبل محادثة «خارج المكتبة»، وعند طلب تعديل خطّةٍ نمطُها وبروتوكولُها مقفولان (`amend`) — بالبند نفسِه الذي تمنع به البوّابةُ
+ * بعد الكتابة، لا بعد دقائق من البحث. والأجهزةُ لا تدخل (الإبرُ تُزال بالكتابة). `null` حين لا ينقص شيء (أو ليست معاينةَ الإصدار الثالث).
+ */
+export function intensityInputsIssue(exam: unknown, plan: { protocolCode: string | null; outOfLibrary: boolean }): ExamConfirmIssue | null {
+  if (!isExamV2(exam) || examRuleset(exam) !== "v3") return null;
+  const hard = examCautionSafetyMissing(exam, { deviceCodes: [], protocolCode: plan.outOfLibrary ? null : plan.protocolCode, outOfLibrary: plan.outOfLibrary });
+  return hard.length ? cautionSafetyIssueOf(hard, (exam as any)?.core?.group) : null;
+}
 /**
  * **ما يمنع خطّةً على معاينة الإصدار الثالث** — قاعدةٌ واحدة لكتابة Bionic AI (`applyPlanGates`) ولتعديل الخطّة بعد اعتمادها (`applyEditGates`):
  * المجموعةُ وحالتُها، ومدخلاتُ الموانع، ومدخلاتُ سلامة التمرين بأجهزة الخطّة وبروتوكولها (و«خارج المكتبة» مدخلاتُ الشدّة كلُّها)،
@@ -135,7 +151,7 @@ export function examConfirmIssues(c: ExamConfirmInput, plan: { deviceCodes: read
   //  §4.iw (المراجعة) — **ما لا تقرؤه الموانع يبقى مانعاً**: كبتُ المناعة مع الإبر (والمجهولُ أسوؤه: لا إبر)، وحاصراتُ بيتا والرجفانُ والوزنُ
   //  للشدّة العالية و«خارج المكتبة». والباقي (السكّريّ والاعتلالُ والصيامُ…) تنبيهٌ قصير.
   const hard = examCautionSafetyMissing(a, planIn);
-  if (hard.length) out.push({ code: "exam_caution_safety_missing", target: hard.join(","), reasonAr: `${GATE_REASONS.exam_caution_safety_missing}: ${names(hard)}`, keys: hard });
+  if (hard.length) out.push(cautionSafetyIssueOf(hard, g));
   const cm = examCautionInputsMissing(a, planIn).filter((k) => !hard.includes(k));
   if (cm.length) out.push({ code: "exam_caution_inputs_missing", target: cm.join(","), reasonAr: `${GATE_REASONS.exam_caution_inputs_missing}: ${names(cm)}`, keys: cm,
     alertAr: `تأكّد قبل الجلسة الأولى من: ${names(cm)}` });

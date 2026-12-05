@@ -45,6 +45,7 @@ import { AgentStop } from "./physio_agent/model";
 import { MAX_TOTAL_SESSIONS } from "./migrations/199_physio_agent_jobs";
 import { softDeletePatient } from "./patients/trash_store";
 import { examAgentGate } from "./physio_exam_reviews/store";
+import { enqueueReviseTx, jobOf, jobView } from "./physio_agent/store";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -2058,6 +2059,82 @@ async function main() {
       const ctxOf = (role: string) => ((calls.find((c) => c.role === role)?.body.messages[0] as any)?.content ?? []).find((b: any) => String(b.text ?? "").startsWith("CONTEXT (JSON)"));
       same("E.13r3 **سياقُ المدقّق بنقطة تخزين خمس دقائق (بلا ساعة)، والمراجعُ بساعة**", [ctxOf("auditor")?.cache_control, ctxOf("reviewer")?.cache_control],
         [{ type: "ephemeral" }, { type: "ephemeral", ttl: "1h" }]);
+    }
+
+    console.log("\n── خ٣. مدخلاتُ «خارج المكتبة» قبل محادثتها (تقرير وكيل كروم — D2) ──");
+    {
+      //  تقريرُ وكيل كروم: حاصراتُ بيتا والرجفانُ بلا جواب، و«لا بروتوكولَ يناسب» ⟵ بحثٌ في الإرشادات سبعَ دقائق ثمّ «أكمل في المعاينة».
+      //  الآن: الطلبُ يُعرف عند الانتقال قبل أيّ نداءٍ للنموذج في محادثة «خارج المكتبة» — بالرسالة نفسِها وأسماءِ الخانات.
+      const pD2 = await patient("خارج بلا بيتا");
+      const eD2 = await sign(pD2, { diagnosis: "ألمٌ مزمن غيرُ مألوف في الساق منذ سنة", assessment: minimalExamV3() });
+      await waitJobs(pD2, 1);
+      resetModel();
+      queues.writer.push(toOol(), msg([...fetchBlocks(GUIDE), tu("submit_plan", oolSub())], "tool_use", { server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 } }),
+        msg([tu("submit_plan", oolSub())]), msg([tu("submit_plan", oolSub())]));
+      queues.reviewer.push(pass(), pass());
+      queues.auditor.push(auditMsg("pass"), auditMsg("pass"));
+      await runAgentOnce({ skipReconcile: true });
+      const jD2 = (await jobsOf(pD2))[0];
+      const vD2: any = jobView(jobOf(jD2));
+      same("D2.1 **«لا بروتوكولَ يناسب» ومدخلاتُ الشدّة ناقصة ⟵ تقف الوظيفةُ عند الانتقال** `exam_confirmation_needed` بأسماء الخانات، **ونداءٌ واحد للنموذج** (لا محادثةَ «خارج المكتبة»)",
+        [jD2.status, jD2.error_code, jD2.error_detail, calls.length, writerCalls().length, jD2.result?.protocolFirst?.switchedToOol ?? null],
+        ["failed", "exam_confirmation_needed", "core.betaBlocker,core.atrialFibrillation,core.weightKg", 1, 1, true]);
+      same("D2.2 والرسالةُ للفاحص بالخانات الثلاث وتُعلَّم بالأحمر",
+        [/بيتا/.test(String(vD2.errorDetailAr ?? "")) && /الأذين/.test(String(vD2.errorDetailAr ?? "")), vD2.errorFields],
+        [true, ["core.betaBlocker", "core.atrialFibrillation", "core.weightKg"]]);
+      //  وعند طلب «تعديل» خطّةٍ نمطُها وبروتوكولُها مقفولان: «خارج المكتبة» أو بروتوكولُ شدّةٍ عالية ⟵ ٤٠٩ بالخانات عند الطلب (لا تشغيلَ مدفوع)،
+      //  وبروتوكولٌ عاديّ يمضي إلى إذن الباب كما كان.
+      {
+        const hi = (await q(`SELECT id FROM physio_protocols WHERE code = 'stroke-chronic-adult'`))[0]?.id;
+        const lo = (await q(`SELECT id FROM physio_protocols WHERE code <> ALL($1::text[]) AND origin = 'library' ORDER BY id LIMIT 1`, [["stroke-subacute-adult", "stroke-chronic-adult",
+          "parkinsons-geriatric", "multiple-sclerosis-adult", "axial-spa-adult", "rheumatoid-arthritis-adult", "osteoporosis-falls-geriatric", "sci-incomplete-adult"]]))[0]?.id;
+        const tryAmend = async (plan: Record<string, unknown>) => {
+          try {
+            await db.transaction((tx) => enqueueReviseTx(tx, { plan: { id: 0, patient_id: pD2, branch_id: B1, ...plan }, scope: "amend", note: "خفّف الجرعة", baseVersion: 1, examId: eD2,
+              actor: { userId: ADMIN, name: "م", isAdmin: true },
+              aiUse: async () => ({ denial: { status: 403, error: "توقّف الاختبار", code: "test_stop", extra: {} } }) }));
+            return ["enqueued"];
+          } catch (e: any) { return [e?.status, e?.code, e?.extra?.fields ?? null]; }
+        };
+        same("D2.5 **طلبُ «تعديل» خطّةٍ «خارج المكتبة» أو على بروتوكول شدّةٍ عالية ⟵ ٤٠٩ `exam_confirmation_needed` بالخانات عند الطلب**، والعاديُّ يمضي",
+          [await tryAmend({ out_of_library: true, protocol_id: null }), await tryAmend({ out_of_library: false, protocol_id: hi }),
+            await tryAmend({ out_of_library: false, protocol_id: lo }), Boolean(hi && lo)],
+          [[409, "exam_confirmation_needed", ["core.betaBlocker", "core.atrialFibrillation", "core.weightKg"]],
+            [409, "exam_confirmation_needed", ["core.betaBlocker", "core.atrialFibrillation", "core.weightKg"]], [403, "test_stop", null], true]);
+      }
+      //  وبعد إكمالها: «خارج المكتبة» كما كان (لا منعَ زائد).
+      await park0();
+      const pD2b = await patient("خارج ببيتا");
+      await sign(pD2b, { diagnosis: "ألمٌ مزمن غيرُ مألوف في الساق منذ سنة", assessment: minimalExamV3({ core: { betaBlocker: "no", atrialFibrillation: "no", weightKg: 80 } }) });
+      await waitJobs(pD2b, 1);
+      resetModel();
+      //  الموجاتُ الصادمة ممنوعةٌ بلا مجموعة (اتّحادُ الموانع) — فالخطّةُ بجهازٍ مسموح.
+      const oolElectro = () => oolSub({ devices: [dev("electro")] });
+      queues.writer.push(toOol(), msg([...fetchBlocks(GUIDE), tu("submit_plan", oolElectro())], "tool_use", { server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 } }));
+      queues.reviewer.push(pass());
+      queues.auditor.push(auditMsg("pass"));
+      await runAgentOnce({ skipReconcile: true });
+      const jD2b = (await jobsOf(pD2b))[0];
+      same("D2.3 **والمدخلاتُ مسجَّلة ⟵ «خارج المكتبة» يكتب كما كان**", [jD2b.status, writerCalls().length, (await planOfJob(Number(jD2b.id)))?.out_of_library],
+        ["succeeded", 2, true]);
+      //  الاستئنافُ من نقطة `submitted` في «خارج المكتبة» (إعادةُ نشرٍ في أثناء البوّابات): الكاتبُ لا يصلح خانةَ معاينة — تقف بلا نداء.
+      await park0();
+      const pD2c = await patient("خارج استئناف");
+      await sign(pD2c, { diagnosis: "ألمٌ مزمن غيرُ مألوف في الساق منذ سنة", assessment: minimalExamV3() });
+      const [jD2c0] = await waitJobs(pD2c, 1);
+      await q(`UPDATE physio_agent_jobs SET checkpoint = $2::jsonb WHERE id = $1`, [jD2c0.id, JSON.stringify({ stage: "submitted", pendingInput: oolSub(),
+        submissionsBefore: 0, writerMode: "out_of_library", oolReason: "no library protocol fits", pf: { passMode: "out_of_library", switchedToOol: true, startMode: "library", candidates: [] } })]);
+      resetModel();
+      queues.writer.push(msg([tu("submit_plan", oolSub())]), msg([tu("submit_plan", oolSub())]), msg([tu("submit_plan", oolSub())]));
+      await runAgentOnce({ skipReconcile: true });
+      const jD2c = (await jobsOf(pD2c))[0];
+      same("D2.4 **الاستئنافُ بخطّة «خارج المكتبة» ومدخلاتُها ناقصة ⟵ تقف بلا أيّ نداءٍ للنموذج** (لا «راجِع» للكاتب على خانةٍ لا يملكها)",
+        [jD2c.status, jD2c.error_code, jD2c.error_detail, calls.length], ["failed", "exam_confirmation_needed", "core.betaBlocker,core.atrialFibrillation,core.weightKg", 0]);
+      await park0();
+      //  انتهى السيناريو — المرضى إلى السلّة فلا يصيرون مرشّحين للمصالِح في ما بعده (N.6 بحدٍّ واحد).
+      for (const pid of [pD2, pD2b, pD2c]) {
+        await softDeletePatient({ patientId: pid, reason: "انتهى سيناريو الاختبار", actor: { userId: ADMIN, displayName: "م", role: "admin", isAdmin: true, scope: null } as any });
+      }
     }
 
     console.log("\n── ر. مراجعةُ المرحلة: العاملُ والحفظُ واللوح ──");
