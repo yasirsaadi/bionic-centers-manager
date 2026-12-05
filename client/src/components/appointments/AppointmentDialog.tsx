@@ -18,6 +18,7 @@ import {
   APPOINTMENT_KINDS, APPOINTMENT_KIND_LABELS, APPOINTMENT_KIND_NOTE_MAX, APPOINTMENT_PATIENT_NOTE_MAX,
   APPOINTMENT_REASON_MAX,
 } from "@shared/patient_portal";
+import type { ReminderRule } from "@shared/appointment_reminders";
 
 export interface StaffAppointment {
   id: number; patientId: number; patientName: string; patientCode: string | null; patientPhone: string | null;
@@ -25,6 +26,13 @@ export interface StaffAppointment {
   kind: string; kindNote: string | null; title: string; scheduledAt: string; day: string; time: string; time12: string; weekday: string;
   patientNote: string | null; status: string; statusLabel: string; statusReason: string | null;
   createdByName: string | null; createdAt: string; updatedByName: string | null;
+  /** تذكيراتُ الموعد (§4.iu): مصدرُها وقواعدُها ولحظاتُها — من الخادم. */
+  reminders?: AppointmentReminders;
+}
+
+export interface AppointmentReminders {
+  mode: "inherit" | "custom" | "none"; source: "default" | "patient" | "appointment"; off: boolean;
+  rules: ReminderRule[] | null; effective: ReminderRule[]; times: { key: string; at: string; label: string }[];
 }
 
 /** حارسُ الواجهة كحارس الخادم: المسؤولُ ومديرُ الفرع والاستقبالُ بـ«عرض المرضى» — لا المعالجُ ولا الطبيبُ ولا الخبير. */

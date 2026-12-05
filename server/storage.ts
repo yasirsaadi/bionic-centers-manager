@@ -2748,6 +2748,12 @@ export class DatabaseStorage implements IStorage {
       await tx.execute(sql`DELETE FROM patient_portal_devices WHERE patient_id = ${id}`);
       await tx.execute(sql`DELETE FROM patient_portal_access WHERE patient_id = ${id}`);
       await tx.execute(sql`DELETE FROM patient_inbox WHERE patient_id = ${id}`);
+      //  وتذكيراتُ المواعيد (ترحيل ٢٣٧، §4.iu): «أُرسل» يتبع الموعد فقبله، وإعدادُ المريض.
+      await tx.execute(sql`
+        DELETE FROM patient_appointment_reminder_sends
+         WHERE appointment_id IN (SELECT id FROM patient_appointments WHERE patient_id = ${id})
+      `);
+      await tx.execute(sql`DELETE FROM patient_reminder_settings WHERE patient_id = ${id}`);
       await tx.execute(sql`DELETE FROM patient_appointments WHERE patient_id = ${id}`);
       // ══ متابعةُ ما بعد المعاينة (ترحيل ٠٥٣) — **أوّلاً** ═══════════════
       // الجداول الثلاثة تشير إلى `patients` و`patient_cases`
@@ -3849,6 +3855,13 @@ export class DatabaseStorage implements IStorage {
       //  وكودُه يُحذف — للهدف كودُه.
       await repoint("patientAppointments", patientAppointments, patientAppointments.patientId);
       await repoint("patientInbox", patientInbox, patientInbox.patientId);
+      //  إعدادُ تذكير المواعيد (ترحيل ٢٣٧، §4.iu): للهدف إعدادُه إن كان، وإلّا يأخذ إعدادَ المصدر — ثمّ يُحذف صفُّ المصدر.
+      await tx.execute(sql`
+        INSERT INTO patient_reminder_settings (patient_id, enabled, rules, updated_by, updated_by_name, updated_at)
+        SELECT ${targetId}, enabled, rules, updated_by, updated_by_name, updated_at FROM patient_reminder_settings WHERE patient_id = ${sourceId}
+        ON CONFLICT (patient_id) DO NOTHING
+      `);
+      await tx.execute(sql`DELETE FROM patient_reminder_settings WHERE patient_id = ${sourceId}`);
       await tx.execute(sql`
         DELETE FROM patient_push_subscriptions
          WHERE device_id IN (SELECT id FROM patient_portal_devices WHERE patient_id = ${sourceId})

@@ -12,6 +12,7 @@ import { baghdadTodayYmd } from "@shared/visit_date";
 import {
   AppointmentActions, AppointmentDialog, AppointmentStatusBadge, mayManageAppointmentsClient, type StaffAppointment,
 } from "@/components/appointments/AppointmentDialog";
+import { AppointmentReminderBadge, AppointmentReminderButton } from "@/components/appointments/ReminderSettingsDialog";
 
 type BranchRow = { id: number; name: string; temporarilyClosed?: boolean | null };
 const shiftDay = (ymd: string, d: number) => {
@@ -95,6 +96,7 @@ export default function Appointments() {
                     <Link href={`/patients/${a.patientId}`} className="font-bold text-slate-900 hover:underline">{a.patientName}</Link>
                     {a.patientCode && <span className="text-xs font-mono text-muted-foreground" dir="ltr">{a.patientCode}</span>}
                     <AppointmentStatusBadge a={a} />
+                    <AppointmentReminderBadge a={a} />
                   </div>
                   <div className="text-sm text-slate-700 mt-0.5">{a.title} · {a.departmentLabel}</div>
                   <div className="text-xs text-muted-foreground mt-0.5 flex flex-wrap gap-x-3">
@@ -104,7 +106,10 @@ export default function Appointments() {
                   </div>
                   {a.patientNote && <div className="text-xs text-slate-600 mt-1">ملاحظة للمريض: {a.patientNote}</div>}
                 </div>
-                <AppointmentActions a={a} onEdit={setEdit} />
+                <div className="flex flex-wrap gap-1.5">
+                  <AppointmentActions a={a} onEdit={setEdit} />
+                  <AppointmentReminderButton a={a} />
+                </div>
               </li>
             ))}
           </ul>

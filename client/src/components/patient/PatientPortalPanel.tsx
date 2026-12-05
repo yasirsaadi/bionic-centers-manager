@@ -17,6 +17,7 @@ import { SessionSeriesDialog, useSeriesOptions, canRescheduleSeries } from "@/co
 import {
   AppointmentActions, AppointmentDialog, AppointmentStatusBadge, mayManageAppointmentsClient, type StaffAppointment,
 } from "@/components/appointments/AppointmentDialog";
+import { AppointmentReminderBadge, AppointmentReminderButton, PatientReminderSettingsDialog } from "@/components/appointments/ReminderSettingsDialog";
 
 export interface PortalInfo {
   eligible: boolean; portalCode: string | null; url: string; name: string | null; phone: string | null;
@@ -141,6 +142,8 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
   const [seriesOpen, setSeriesOpen] = useState<false | "new" | "reschedule">(false);
   //  مواعيدُ البكج كثيرة: الخمسةُ القادمة ثمّ «عرض كلّ المواعيد».
   const [showAllAppts, setShowAllAppts] = useState(false);
+  //  «إعدادات التذكير» (§4.iu): عددُ تذكيرات مواعيده ووقتُها وتاريخُها، أو لا تذكير.
+  const [remindersOpen, setRemindersOpen] = useState(false);
 
   const rotate = useMutation({
     mutationFn: () => post(`/api/patients/${patientId}/portal/code`),
@@ -203,9 +206,13 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
           نفسِها (`eligible`)، والخادمُ يردّ الإنشاءَ لغيره؛ وما حُجز قبلُ يبقى ظاهراً بأزراره. */}
       {canAppoint && (data?.eligible || list.length > 0) && (
         <div className="space-y-2" data-testid="patient-appointments">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><CalendarClock className="w-4 h-4 text-teal-700" />المواعيد</span>
-            {data?.eligible && <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" className="h-8 gap-1.5 text-violet-800 border-violet-200" onClick={() => setRemindersOpen(true)} data-testid="button-reminder-settings">
+                <BellRing className="w-3.5 h-3.5" />إعدادات التذكير
+              </Button>
+            {data?.eligible && <>
               {series.data && !series.data.caseClosed && (
                 <Button size="sm" variant="outline" className="h-8 gap-1.5 text-teal-800 border-teal-200" onClick={() => setSeriesOpen("new")} data-testid="button-series-appointments">
                   <CalendarRange className="w-3.5 h-3.5" />ترتيب مواعيد الجلسات
@@ -217,7 +224,8 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
               <Button size="sm" className="h-8 gap-1.5" onClick={() => setDialog({ open: true, existing: null })} data-testid="button-new-appointment">
                 <CalendarPlus className="w-3.5 h-3.5" />تحديد موعد
               </Button>
-            </div>}
+            </>}
+            </div>
           </div>
           {upcoming.length === 0 && rest.length === 0 && <p className="text-xs text-muted-foreground">لا مواعيد.</p>}
           {(showAllAppts ? [...upcoming, ...rest] : [...upcoming.slice(0, 5), ...(upcoming.length > 5 ? [] : rest)]).map((a) => (
@@ -226,6 +234,7 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-semibold text-sm">{a.title}</span>
                   <AppointmentStatusBadge a={a} />
+                  <AppointmentReminderBadge a={a} />
                 </div>
                 <div className="text-xs text-muted-foreground mt-0.5">
                   {a.weekday} <span dir="ltr">{a.day}</span> — {a.time12} · {a.branchName} · {a.departmentLabel}
@@ -233,7 +242,10 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
                 </div>
                 {a.patientNote && <div className="text-xs text-slate-600 mt-0.5">ملاحظة للمريض: {a.patientNote}</div>}
               </div>
-              <AppointmentActions a={a} onEdit={(x) => setDialog({ open: true, existing: x })} />
+              <div className="flex flex-wrap gap-1.5">
+                <AppointmentActions a={a} onEdit={(x) => setDialog({ open: true, existing: x })} />
+                <AppointmentReminderButton a={a} />
+              </div>
             </div>
           ))}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -249,6 +261,7 @@ export function PatientPortalPanel({ patientId, patientName }: { patientId: numb
               </Button>
             )}
           </div>
+          {remindersOpen && <PatientReminderSettingsDialog open onOpenChange={setRemindersOpen} patientId={patientId} patientName={patientName} />}
           {seriesOpen && <SessionSeriesDialog open onOpenChange={(v) => { if (!v) setSeriesOpen(false); }} mode={seriesOpen} patientId={patientId} patientName={patientName} />}
           <AppointmentDialog open={dialog.open} onOpenChange={(v) => setDialog((d) => ({ ...d, open: v }))}
             patientId={patientId} patientName={patientName} existing={dialog.existing} />

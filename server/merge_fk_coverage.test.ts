@@ -77,6 +77,7 @@ const MERGE_DECISIONS: Record<string, string> = {
   //  بوابةُ المريض (ترحيل ٢٢٤).
   "patient_appointments.patient_id": "repoint — مواعيدُ المريض تتبع صاحبَها",
   "patient_inbox.patient_id": "repoint — صندوقُ المريض يتبع صاحبَه",
+  "patient_reminder_settings.patient_id": "نقلٌ إلى الهدف إن لم يكن له إعدادُه، ثمّ حذفُ صفّ المصدر (ترحيل ٢٣٧، §4.iu)",
   "patient_portal_access.patient_id": "حذف كود المصدر — للهدف كودُه",
   "patient_portal_devices.patient_id": "حذف أجهزة المصدر واشتراكاتِها — يدخل من جديد بكود الملفّ المدموج",
   "patient_notification_deliveries.patient_id": "repoint — الصادر يتبع المريض، ولا تصادم فيه",

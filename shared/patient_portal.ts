@@ -148,7 +148,7 @@ export function branchPhrase(branchName: string | null | undefined): string {
   return /^(فرع|مركز)\s/.test(n) ? n : `فرع ${n}`;
 }
 
-export type AppointmentNoticeKind = "created" | "rescheduled" | "cancelled" | "day_before" | "same_day";
+export type AppointmentNoticeKind = "created" | "rescheduled" | "cancelled" | "day_before" | "same_day" | "reminder";
 
 /**
  * **نصُّ الإشعار يذكر القسم** (البند ٨): «تمّ تحديد موعد {النوع} لـ{الاسم الأوّل} يوم {اليوم} {dd/mm} الساعة {h:mm ص/م} في {الفرع} — قسم {القسم}».
@@ -156,6 +156,8 @@ export type AppointmentNoticeKind = "created" | "rescheduled" | "cancelled" | "d
  */
 export function appointmentNoticeText(kind: AppointmentNoticeKind, a: {
   patientName: string; kind: string; kindNote?: string | null; scheduledAt: Date; branchName: string | null; department: string; sessionPay?: string | null;
+  /** «reminder» (تذكيرٌ قبل الموعد بيومين فأكثر — §4.iu): كم يوماً بقي. */
+  daysLeft?: number;
 }): string {
   const p = baghdadParts(a.scheduledAt);
   const what = `موعد ${appointmentKindText(a.kind, a.kindNote, a.sessionPay)}`;
@@ -170,5 +172,10 @@ export function appointmentNoticeText(kind: AppointmentNoticeKind, a: {
     case "cancelled": return `تمّ إلغاء ${what} ${who} ${when}${tail}`;
     case "day_before": return `تذكير: غداً ${what} ${who} ${when}${tail}`;
     case "same_day": return `تذكير: اليوم ${what} ${who} الساعة ${p.time12}${tail}`;
+    case "reminder": {
+      const n = Math.max(2, Math.round(a.daysLeft ?? 2));
+      const left = n === 2 ? "بعد يومين" : n <= 10 ? `بعد ${n} أيام` : `بعد ${n} يوماً`;
+      return `تذكير: ${left} ${what} ${who} ${when}${tail}`;
+    }
   }
 }

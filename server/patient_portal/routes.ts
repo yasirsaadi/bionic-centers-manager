@@ -49,6 +49,9 @@ import { SERIES_MAX, isSessionPay, rescheduleCapacityOf } from "@shared/appointm
 import { physioQueueTx, relabelPhysioQueueTx, toScheduleOf } from "./physio_queue";
 import { hasInviteGrant } from "./invite_notice";
 import { notifyChange } from "../live/updates";
+import {
+  DEFAULT_REMINDER_RULES, LEGACY_DAY_BEFORE_KEY, LEGACY_SAME_DAY_KEY, parseReminderRules, reminderMomentLabel, reminderPlan, reminderRuleLabel, resolveReminderRules, type ReminderRule,
+} from "@shared/appointment_reminders";
 
 const rowsOf = async <T = any>(ex: { execute: (q: any) => Promise<any> }, q: any): Promise<T[]> => ((await ex.execute(q)).rows ?? []) as T[];
 const sessionOf = (req: Request): any => (req.session as any)?.branchSession ?? null;
@@ -162,10 +165,12 @@ function parseWhen(body: any, cur: any | null): Date | null {
 
 const staffAppointmentSelect = sql`
   SELECT a.*, b.name AS branch_name, p.name AS patient_name, p.patient_code, p.phone AS patient_phone,
-         cu.display_name AS created_by_name, uu.display_name AS updated_by_name
+         cu.display_name AS created_by_name, uu.display_name AS updated_by_name,
+         rs.enabled AS rs_enabled, rs.rules AS rs_rules, (rs.patient_id IS NOT NULL) AS rs_has
     FROM patient_appointments a
     JOIN patients p ON p.id = a.patient_id
     LEFT JOIN branches b ON b.id = a.branch_id
+    LEFT JOIN patient_reminder_settings rs ON rs.patient_id = a.patient_id
     LEFT JOIN system_users cu ON cu.id = a.created_by
     LEFT JOIN system_users uu ON uu.id = a.updated_by`;
 function staffAppointmentOf(r: any) {
@@ -182,6 +187,21 @@ function staffAppointmentOf(r: any) {
     patientNote: r.patient_note ?? null, status: st, statusLabel: isAppointmentStatus(st) ? APPOINTMENT_STATUS_LABELS[st] : st,
     statusReason: r.status_reason ?? null, createdByName: r.created_by_name ?? null, createdAt: new Date(r.created_at).toISOString(),
     updatedByName: r.updated_by_name ?? null,
+    reminders: appointmentReminderView(r),
+  };
+}
+
+/** **تذكيراتُ الموعد للموظّف** (§4.iu): مصدرُها (الافتراضيّ · إعدادُ المريض · هذا الموعد)، وقواعدُه، ولحظاتُ إطلاقها. */
+function appointmentReminderView(r: any) {
+  const override = r.reminder_rules ?? null;
+  const resolved = resolveReminderRules(r.rs_has ? { enabled: r.rs_enabled !== false, rules: r.rs_rules } : null, override);
+  const plan = reminderPlan(resolved.rules, new Date(r.scheduled_at));
+  return {
+    mode: override == null ? "inherit" : (Array.isArray(override) && override.length === 0 ? "none" : "custom"),
+    source: resolved.source, off: resolved.off,
+    rules: override == null ? null : resolved.rules,
+    effective: resolved.rules,
+    times: plan.map((x) => ({ key: x.key, at: x.at.toISOString(), label: reminderMomentLabel(x.at) })),
   };
 }
 
@@ -189,6 +209,39 @@ const auditBase = (req: Request) => {
   const s = sessionOf(req);
   return { userId: s?.userId ?? null, userName: s?.displayName ?? null, ipAddress: req.ip ?? null, userAgent: req.get?.("user-agent") ?? null };
 };
+
+/** وضعُ إعداد المريض للتدقيق والمقارنة: «default» · «off» · «custom» بقواعده. */
+function settingMode(row: { enabled: boolean; rules: unknown } | null): { mode: "default" | "off" | "custom"; rules: ReminderRule[] | null } {
+  if (!row) return { mode: "default", rules: null };
+  if (!row.enabled) return { mode: "off", rules: null };
+  if (row.rules == null) return { mode: "default", rules: null };
+  const p = parseReminderRules(row.rules, { allowAt: false });
+  const rules = "rules" in p ? p.rules : [];
+  return rules.length ? { mode: "custom", rules } : { mode: "off", rules: null };
+}
+
+/** **ما تعرضه نافذةُ «إعدادات التذكير»**: الإعدادُ، والافتراضيّ، ومَن غيّره ومتى، والمواعيدُ القادمة بتذكيراتها وما أُرسل منها. */
+async function reminderSettingsView(patientId: number) {
+  const [row] = await rowsOf(db as any, sql`SELECT enabled, rules, updated_by_name, updated_at FROM patient_reminder_settings WHERE patient_id = ${patientId}`);
+  const mode = settingMode(row ?? null);
+  const up = await rowsOf(db as any, sql`${staffAppointmentSelect}
+     WHERE a.patient_id = ${patientId} AND a.status = 'scheduled' AND a.scheduled_at > ${portalNow()} ORDER BY a.scheduled_at, a.id LIMIT 5`);
+  const sentRows = up.length ? await rowsOf(db as any, sql`
+    SELECT appointment_id, rule_key, scheduled_at, skipped FROM patient_appointment_reminder_sends
+     WHERE appointment_id IN (${sql.join(up.map((u) => sql`${Number(u.id)}`), sql`, `)})`) : [];
+  return {
+    mode: mode.mode, rules: mode.rules, defaults: DEFAULT_REMINDER_RULES,
+    updatedByName: row?.updated_by_name ?? null, updatedAt: row?.updated_at ? new Date(row.updated_at).toISOString() : null,
+    upcoming: up.map((r) => {
+      const a = staffAppointmentOf(r);
+      const ts = new Date(r.scheduled_at).getTime();
+      const sent = sentRows.filter((x) => Number(x.appointment_id) === a.id && new Date(x.scheduled_at).getTime() === ts && !x.skipped).map((x) => String(x.rule_key));
+      if (r.reminded_day_before_at) sent.push(LEGACY_DAY_BEFORE_KEY);
+      if (r.reminded_same_day_at) sent.push(LEGACY_SAME_DAY_KEY);
+      return { ...a, sentKeys: Array.from(new Set(sent)) };
+    }),
+  };
+}
 
 export const APPOINTMENT_NOT_ELIGIBLE_MESSAGE = "المريض لم يشترِ شيئاً بعد — المواعيدُ لمن اشترى جهازاً أو جلسات";
 
@@ -569,7 +622,8 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
           const sameDay = timeChanged ? (re.sameDayServed ? now : null) : (locked.reminded_same_day_at ?? null);
           await tx.execute(sql`
             UPDATE patient_appointments SET branch_id = ${branchId}, scheduled_at = ${m}, patient_note = ${keepNotes ? (locked.patient_note ?? null) : patientNote}, series_key = ${seriesKey},
-                   updated_by = ${s.userId}, updated_at = ${now}, reminded_day_before_at = ${dayBefore}, reminded_same_day_at = ${sameDay}
+                   updated_by = ${s.userId}, updated_at = ${now}, reminded_day_before_at = ${dayBefore}, reminded_same_day_at = ${sameDay},
+                   reminders_armed_at = ${timeChanged ? now : (locked.reminders_armed_at ?? null)}
              WHERE id = ${r.id}`);
           moved.push(r.id);
         }
@@ -705,7 +759,8 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
         await tx.execute(sql`
           UPDATE patient_appointments SET branch_id = ${v.branchId}, kind = ${v.kind}, kind_note = ${v.kindNote}, scheduled_at = ${v.scheduledAt},
                  patient_note = ${v.patientNote}, updated_by = ${s.userId}, updated_at = ${now},
-                 reminded_day_before_at = ${dayBefore}, reminded_same_day_at = ${sameDay}
+                 reminded_day_before_at = ${dayBefore}, reminded_same_day_at = ${sameDay},
+                 reminders_armed_at = ${moved ? now : (locked.reminders_armed_at ?? null)}
            WHERE id = ${id}`);
         const before = { branchId: Number(locked.branch_id), kind: locked.kind, kindNote: locked.kind_note, scheduledAt: new Date(locked.scheduled_at).toISOString(), patientNote: locked.patient_note };
         const after = { branchId: v.branchId, kind: v.kind, kindNote: v.kindNote, scheduledAt: v.scheduledAt.toISOString(), patientNote: v.patientNote };
@@ -764,6 +819,111 @@ export function registerPatientPortalRoutes(app: Express, isAuthenticated: any) 
     } catch {
       console.error("[portal] appointment status failed");
       return res.status(500).json({ message: "تعذّر حفظ حالة الموعد" });
+    }
+  });
+
+  // ── تذكيراتُ المواعيد (§4.iu — طلبُ المالك ٢٠٢٦-١٢-٠٥): للمريض كلِّه، ولموعدٍ بعينه يغلبه. بحارس المواعيد نفسِه وسطرِ تدقيق. ──
+  app.get("/api/patients/:patientId/reminder-settings", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const patient = await appointmentPatient(req, res, idParam(req.params.patientId));
+      if (!patient) return;
+      return res.json(await reminderSettingsView(patient.id));
+    } catch {
+      console.error("[portal] reminder settings read failed");
+      return res.status(500).json({ message: "تعذّر قراءة إعدادات التذكير" });
+    }
+  });
+
+  app.put("/api/patients/:patientId/reminder-settings", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const patient = await appointmentPatient(req, res, idParam(req.params.patientId));
+      if (!patient) return;
+      const body = req.body ?? {};
+      const mode = body.mode;
+      let next: { enabled: boolean; rules: ReminderRule[] | null };
+      if (mode === "default") next = { enabled: true, rules: null };
+      else if (mode === "off") next = { enabled: false, rules: null };
+      else if (mode === "custom") {
+        const p = parseReminderRules(body.rules, { allowAt: false });
+        if ("error" in p) return res.status(400).json({ message: p.error });
+        if (!p.rules.length) return res.status(400).json({ message: "أضف تذكيراً واحداً على الأقلّ، أو اختر «بلا تذكير»" });
+        next = { enabled: true, rules: p.rules };
+      } else return res.status(400).json({ message: "اختر: الافتراضيّ أو مخصّص أو بلا تذكير" });
+      const s = sessionOf(req);
+      const now = portalNow();
+      await db.transaction(async (tx) => {
+        //  قفلُ المريض (الترتيبُ الواحد مع المشغّل والمواعيد).
+        await tx.execute(sql`SELECT id FROM patients WHERE id = ${patient.id} FOR UPDATE`);
+        const [old] = await rowsOf(tx as any, sql`SELECT enabled, rules FROM patient_reminder_settings WHERE patient_id = ${patient.id}`);
+        const before = settingMode(old ?? null);
+        const after = settingMode(next);
+        //  لا تغيير ⟵ لا كتابة (ولا يتقدّم وقتُ التسليح فيُسقط تذكيراً حان للتوّ).
+        if (JSON.stringify(before) === JSON.stringify(after)) return;
+        await tx.execute(sql`
+          INSERT INTO patient_reminder_settings (patient_id, enabled, rules, updated_by, updated_by_name, updated_at)
+          VALUES (${patient.id}, ${next.enabled}, ${next.rules == null ? null : JSON.stringify(next.rules)}::jsonb, ${s.userId ?? null}, ${s.displayName ?? null}, ${now})
+          ON CONFLICT (patient_id) DO UPDATE SET enabled = EXCLUDED.enabled, rules = EXCLUDED.rules,
+            updated_by = EXCLUDED.updated_by, updated_by_name = EXCLUDED.updated_by_name, updated_at = EXCLUDED.updated_at`);
+        await logAudit({ tx, entityType: "patient", entityId: patient.id, action: "reminder_settings", branchId: patient.branchId,
+          oldValues: before, newValues: after, notes: "إعدادُ تذكير مواعيد المريض", ...auditBase(req) });
+      });
+      return res.json(await reminderSettingsView(patient.id));
+    } catch {
+      console.error("[portal] reminder settings save failed");
+      return res.status(500).json({ message: "تعذّر حفظ إعدادات التذكير" });
+    }
+  });
+
+  app.put("/api/appointments/:id/reminders", isAuthenticated, async (req: Request, res: Response) => {
+    try {
+      const id = idParam(req.params.id);
+      if (id == null) return res.status(400).json({ message: "معرّف غير صالح" });
+      if (!mayManageAppointments(sessionOf(req))) return res.status(403).json({ message: "تحديد المواعيد للاستقبال ومدير الفرع" });
+      const [cur] = await rowsOf(db as any, sql`SELECT * FROM patient_appointments WHERE id = ${id}`);
+      if (!cur) return res.status(404).json({ message: "الموعد غير موجود" });
+      const patient = await appointmentPatient(req, res, Number(cur.patient_id));
+      if (!patient) return;
+      const s = sessionOf(req);
+      if (!s.isAdmin && !branchesOf(s).includes(Number(cur.branch_id))) return res.status(403).json({ message: "غير مصرح لك بهذا الفرع" });
+      const body = req.body ?? {};
+      let rules: ReminderRule[] | null;
+      if (body.mode === "inherit") rules = null;
+      else if (body.mode === "none") rules = [];
+      else if (body.mode === "custom") {
+        const p = parseReminderRules(body.rules, { allowAt: true });
+        if ("error" in p) return res.status(400).json({ message: p.error });
+        if (!p.rules.length) return res.status(400).json({ message: "أضف تذكيراً واحداً على الأقلّ، أو اختر «بلا تذكير»" });
+        rules = p.rules;
+      } else return res.status(400).json({ message: "اختر: كإعداد المريض أو مخصّص أو بلا تذكير" });
+      const now = portalNow();
+      const out = await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT id FROM patients WHERE id = ${patient.id} FOR UPDATE`);
+        const [locked] = await rowsOf(tx as any, sql`SELECT * FROM patient_appointments WHERE id = ${id} FOR UPDATE`);
+        if (locked.status !== "scheduled") return { status: 409, message: "لا تُعدَّل تذكيراتُ إلّا الموعدِ المحدَّد" };
+        const at = new Date(locked.scheduled_at);
+        if (at.getTime() <= now.getTime()) return { status: 409, message: "الموعدُ مضى" };
+        //  كلُّ تذكيرٍ قبل الموعد — والتاريخُ المحدّد في المستقبل (ما مضى لا يُرسَل فلا يُحفظ وهماً).
+        for (const r of rules ?? []) {
+          const due = reminderPlan([r], at)[0]?.at ?? null;
+          if (!due) return { status: 400, message: `«${reminderRuleLabel(r)}» يقع بعد الموعد أو معه` };
+          if (r.kind === "at" && due.getTime() <= now.getTime()) return { status: 400, message: `«${reminderRuleLabel(r)}» وقتٌ مضى` };
+        }
+        const before = locked.reminder_rules ?? null;
+        if (JSON.stringify(before) === JSON.stringify(rules)) return { status: 200 };
+        await tx.execute(sql`
+          UPDATE patient_appointments SET reminder_rules = ${rules == null ? null : JSON.stringify(rules)}::jsonb, reminders_armed_at = ${now}
+           WHERE id = ${id}`);
+        const modeOf = (v: unknown) => v == null ? "inherit" : (Array.isArray(v) && v.length === 0 ? "none" : "custom");
+        await logAudit({ tx, entityType: "appointment", entityId: id, action: "reminders", branchId: Number(locked.branch_id),
+          oldValues: { mode: modeOf(before), rules: before }, newValues: { mode: modeOf(rules), rules }, notes: "تذكيراتُ هذا الموعد", ...auditBase(req) });
+        return { status: 200 };
+      });
+      if (out.status !== 200) return res.status(out.status).json({ message: (out as any).message });
+      const [r] = await rowsOf(db as any, sql`${staffAppointmentSelect} WHERE a.id = ${id}`);
+      return res.json({ appointment: staffAppointmentOf(r) });
+    } catch {
+      console.error("[portal] appointment reminders save failed");
+      return res.status(500).json({ message: "تعذّر حفظ تذكيرات الموعد" });
     }
   });
 

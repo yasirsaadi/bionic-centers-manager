@@ -3917,7 +3917,12 @@ export const patientAppointments = pgTable("patient_appointments", {
   sessionPay: text("session_pay"),
   /** مواعيدُ رُتّبت معاً بنافذة البكج — رقمٌ يجمعها (إشعارٌ واحد). */
   seriesKey: text("series_key"),
+  /** تذكيراتُ هذا الموعد (ترحيل ٢٣٧، §4.iu): `NULL` يرث إعدادَ المريض، و`[]` بلا تذكير. */
+  reminderRules: jsonb("reminder_rules"),
+  /** آخرُ تغييرٍ لوقت الموعد أو لتذكيراته — ما فاتت لحظتُه قبله لا يُطلَق. */
+  remindersArmedAt: timestamp("reminders_armed_at", { withTimezone: true }),
 }, (t) => [
+  check("ck_pappt_reminder_rules_array", sql`${t.reminderRules} IS NULL OR jsonb_typeof(${t.reminderRules}) = 'array'`),
   check("ck_pappt_session_pay", sql`${t.sessionPay} IS NULL OR ${t.sessionPay} IN ('paid','gift')`),
   index("idx_pappt_branch_time").on(t.branchId, t.scheduledAt),
   index("idx_pappt_patient_time").on(t.patientId, t.scheduledAt),
@@ -3926,6 +3931,30 @@ export const patientAppointments = pgTable("patient_appointments", {
   check("ck_pappt_status", sql`${t.status} IN ('scheduled','attended','missed','cancelled')`),
   check("ck_pappt_note_len", sql`${t.patientNote} IS NULL OR char_length(${t.patientNote}) <= 300`),
   check("ck_pappt_other_note", sql`${t.kind} <> 'other' OR (${t.kindNote} IS NOT NULL AND btrim(${t.kindNote}) <> '')`),
+]);
+
+/** إعدادُ تذكير مواعيد المريض كلِّها (ترحيل ٢٣٧، §4.iu) — `rules = NULL` الافتراضيّ. */
+export const patientReminderSettings = pgTable("patient_reminder_settings", {
+  patientId: integer("patient_id").primaryKey().references(() => patients.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(true),
+  rules: jsonb("rules"),
+  updatedBy: integer("updated_by"),
+  updatedByName: text("updated_by_name"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check("ck_prs_rules_array", sql`${t.rules} IS NULL OR jsonb_typeof(${t.rules}) = 'array'`),
+]);
+
+/** «أُرسل» لكلّ (موعد، قاعدة، وقت الموعد) مرّةً واحدة (ترحيل ٢٣٧). */
+export const patientAppointmentReminderSends = pgTable("patient_appointment_reminder_sends", {
+  id: serial("id").primaryKey(),
+  appointmentId: integer("appointment_id").notNull().references(() => patientAppointments.id, { onDelete: "cascade" }),
+  ruleKey: text("rule_key").notNull(),
+  scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
+  sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  skipped: boolean("skipped").notNull().default(false),
+}, (t) => [
+  uniqueIndex("uq_pars_appt_rule_time").on(t.appointmentId, t.ruleKey, t.scheduledAt),
 ]);
 
 /** صندوقُ المريض داخل التطبيق. */
