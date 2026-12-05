@@ -8,6 +8,7 @@
 // والباقي استبعادٌ محافظ — كلُّ ما يحتاج حكماً فردياً يخرج إلى المسار الكامل. يراجعها سليم قبل أيّ استعمالٍ سريريّ.
 import {
   conditionOf, examCautionInputsMissing, examMustAskBeforePlan, examUnknownSet, examV2Acuity, isExamV2, redFlagsOf, sheetUnknownKeys,
+  redFlagsUnknownOf, sheetUnknownFreeSet,
 } from "./physio_exam_v2";
 import { examConstraints } from "./physio_constraint_gate";
 
@@ -83,7 +84,8 @@ export function fastPathEligibility(a: unknown, opts: { today: string; texts: re
   if (core.surgery === "yes") exits.push(X("post_surgery", "بعد عمليةٍ جراحية لهذه الحالة"));
   if (core.pregnant === "yes") exits.push(X("pregnancy", "حامل"));
   //  «غير معروف — يُعامَل بالأسوأ» في ورقة السلامة (قرارُ المالك ٢٠٢٦-١٢-٠٤) — حكمٌ فرديّ لا مسارٌ سريع.
-  const sheetUnk = sheetUnknownKeys(core);
+  //  §4.iv — ومعها النصّيةُ والتواريخ «غير معروف / لم يُقَس» والعلاماتُ الحمراء «لم تُفحص».
+  const sheetUnk = [...sheetUnknownKeys(core), ...Array.from(sheetUnknownFreeSet(a)), ...redFlagsUnknownOf(a).map((q) => `redFlags.${q.key}`)];
   if (sheetUnk.length) exits.push(X("sheet_unknown", `ورقةُ السلامة فيها «غير معروف» (${sheetUnk.length})`));
   if (core.cancer === "current" || core.cancerInField === "yes") exits.push(X("cancer", "ورمٌ حاليّ أو في منطقة العلاج"));
   if (core.irritability === "high") exits.push(X("high_irritability", "التهيّجُ عالٍ — الجرعةُ تحتاج حكماً فردياً"));

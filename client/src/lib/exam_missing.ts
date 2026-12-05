@@ -5,6 +5,8 @@
 //  - `focusExamField` — يفتح كلَّ قسمٍ مطويّ فوقها، ثمّ ينزل إليها بعد أن يُرسم المفتوح، ويضع المؤشّر فيها؛ ويقول إن لم يجدها (لا رجوعَ صامت).
 //  - `keepMarksAfterEdit` — **تعديلُ خانةٍ لا يمحو أحمرَ غيرها** (كان كلُّ تعديلٍ يمحو العلاماتِ كلَّها): الأحمرُ يزول عن الخانة التي تغيّرت وامتلأت وحدها.
 
+import { emergencyHits } from "@shared/physio_exam_v2";
+
 /** قيمةُ الخانة بمفتاحها في التقييم (الأولى أو الثالثة) — المفتاحُ مسارٌ بالنقاط. */
 export function valueAtKey(a: unknown, key: string): unknown {
   if (!a || typeof a !== "object") return undefined;
@@ -32,6 +34,8 @@ export function keepMarksAfterEdit(marks: readonly string[], before: unknown, af
     if (k === "diagnosis") return true;
     //  «غير معروف / لم يُقَس» جوابٌ تامّ — لا أحمرَ عليها.
     if (unknown.has(k)) return false;
+    //  §4.iv — علامةٌ طارئة «نعم»: يكفي للتوقيع ما في `stillMissing` (التشخيصُ والجنسُ والعمر) — فيزول أحمرُ خانات العلاج كلِّها.
+    if (still && !still.has(k) && emergencyHits(after).length) return false;
     //  العلامةُ الحمراء التي لم تعد إلزامية (مجموعةٌ أخرى اختيرت) لا تبقى «بلا جواب»؛ وخاناتُ وحدة المجموعة القديمة تزول بتبديلها.
     if (still && k.startsWith("redFlags.") && !still.has(k)) return false;
     if (groupChanged && k.startsWith("module.") && !(still?.has(k))) return false;

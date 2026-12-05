@@ -105,12 +105,16 @@ export function RedFlagReviewBox({
   if (!hits.length && !pending && !rejected) return null;
   const busy = request.isPending || decide.isPending;
   //  طلبٌ جديد: لا طلبَ بعد، أو تغيّرت العلاماتُ بعد الاعتماد، أو رُفضت ومَن يراها معتمِد.
+  //  §4.iv — والطارئةُ تقول البوّابةُ «إحالةٌ لا خطّة» قبل أيّ اعتماد، فـ«تغيّرت» تُقرأ من الطلب نفسِه.
+  const changedSinceApproval = review?.status === "approved" && hits.some((h) => !review.flags.some((f) => f.key === h.key));
+  const emergency = gate?.code === "red_flag_emergency";
   const canRequest = !pending && (isAuthor || canApprove)
-    && (review === null || gate?.code === "red_flag_changed" || (rejected && canApprove));
+    && (review === null || gate?.code === "red_flag_changed" || (emergency && changedSinceApproval) || (rejected && canApprove));
   //  معتمِدٌ على معاينة غيره: قرارٌ مباشرٌ بملاحظة قراره وحدها.
   const direct = canRequest && canApprove && !isAuthor;
   const pill = pending ? { t: "بانتظار المسؤول أو المشرف العام", c: "bg-amber-100 text-amber-900" }
     : rejected ? { t: "رُفضت — توقّفت المعاينة", c: "bg-red-100 text-red-800" }
+      : emergency && review?.status === "approved" && !changedSinceApproval ? { t: `وُثّقت الإحالة (${review?.decidedByName ?? ""}) — لا خطّةَ علاجية`, c: "bg-red-100 text-red-800" }
       : gate?.code === "red_flag_other_exam" ? { t: "موقوفة — علامةٌ في معاينةٍ أخرى لم تُعتمد", c: "bg-amber-100 text-amber-900" }
         : gate?.code === "red_flag_approved" ? { t: `اعتمدها ${review?.decidedByName ?? ""}`, c: "bg-emerald-100 text-emerald-800" }
           : gate?.code === "red_flag_changed" ? { t: "تغيّرت العلامات — اعتمادٌ جديد", c: "bg-amber-100 text-amber-900" }
@@ -129,6 +133,11 @@ export function RedFlagReviewBox({
         <span className="text-xs font-bold text-red-900">اعتمادُ العلامة الحمراء</span>
         <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", pill.c)} data-testid={`exam-redflag-status-${examId}`}>{pill.t}</span>
       </div>
+      {emergency && (
+        <p className="m-0 text-xs font-semibold text-red-900" data-testid={`exam-redflag-emergency-${examId}`}>
+          علامةٌ طارئة: الإحالةُ فوراً — يُوثَّق هنا مكانُها ووقتُها، ولا يكتب Bionic AI خطّةً لهذه المعاينة ولو اعتُمدت.
+        </p>
+      )}
       {hits.length > 0 ? (
         <ul className="m-0 ps-5 list-disc text-xs text-red-900">
           {hits.map((h) => <li key={h.key}><b>{RED_FLAG_URGENCY_AR[h.urgency]}:</b> {h.actionAr}{redFlagEnglish(h.key) && <bdi dir="ltr" className="ms-1 text-xs font-semibold text-red-800/80" data-medical-en="">({redFlagEnglish(h.key)})</bdi>}</li>)}

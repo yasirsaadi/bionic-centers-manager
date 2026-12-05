@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { JOB_ERROR_TEXTS, MAX_QUESTION_ROUNDS, isActiveJobStatus } from "@shared/physio_agent";
-import { V2_DEVICE_NAMES, canBeUnknown, examUnknownSet, moduleOf, type PhysioExamV2, type V2Value } from "@shared/physio_exam_v2";
+import { V2_DEVICE_NAMES, canBeUnknown, emergencyHits, examUnknownSet, moduleOf, type PhysioExamV2, type V2Value } from "@shared/physio_exam_v2";
 import { StageList, errorText } from "@/components/physio/OpusPanel";
 import { ar } from "@/lib/opus_agent";
 import { AI_FORM_BUTTON_LABEL, draftJobStatusLabel, type DraftProposal, type DraftState } from "@/lib/exam_draft";
@@ -90,7 +90,10 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
   const active = Boolean(job && isActiveJobStatus(job.status));
   const group = (assessment?.core?.group as string | undefined) ?? null;
   const cap = state?.costCap ?? null;
-  const disabledReason = !state?.enabled ? "Bionic AI غيرُ مفعّل على هذا الخادم بعد — املأ الاستمارة وأرسلها كما كانت." : cap ? cap.reason : null;
+  //  §4.iv — **علامةٌ طارئة «نعم»**: إحالةٌ لا خطّة — الزرُّ معطَّلٌ بسببه (لا «أكمل ٢٤ جواباً»).
+  const emergencyBlocked = emergencyHits(assessment).length > 0;
+  const disabledReason = !state?.enabled ? "Bionic AI غيرُ مفعّل على هذا الخادم بعد — املأ الاستمارة وأرسلها كما كانت."
+    : emergencyBlocked ? "علامةٌ حمراء طارئة — لا خطّةَ علاجية لهذه المعاينة: وقّعها ووثّق الإحالةَ في «أرسل للاعتماد»." : cap ? cap.reason : null;
   const unknownKeys = useMemo(() => examUnknownSet(assessment), [assessment]);
   const typedMissing = useMemo(() => {
     if (!job || job.status !== "needs_answers") return [] as string[];

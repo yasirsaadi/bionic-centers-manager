@@ -377,7 +377,8 @@ export function validateAnswers(questions: readonly AgentQuestion[], raw: unknow
         const v = f[k];
         if (emptyAnswerValue(v) || unk.includes(k) || askedFieldNotNeeded(k, { ...roundFields, ...f })) continue;
         if (v === EXAM_UNKNOWN_VALUE) return { ok: false, code: "answer_fields_missing", error: "«غير معروف» لا يجوز في هذه الخانة", missing: [k] };
-        if (k.startsWith("redFlags.") && v !== "yes" && v !== "no") return { ok: false, code: "answer_fields_missing", error: "جوابُ العلامة الحمراء «نعم» أو «لا»", missing: [k] };
+        //  §4.iv — و«غير معروف — لم يُفحص» جوابٌ تامّ (ليس «لا» — والبوّابةُ تحكم ما يمنعه).
+        if (k.startsWith("redFlags.") && v !== "yes" && v !== "no" && v !== "unknown") return { ok: false, code: "answer_fields_missing", error: "جوابُ العلامة الحمراء «نعم» أو «لا» أو «غير معروف — لم يُفحص»", missing: [k] };
         if (!(typeof v === "string" || typeof v === "number" || (Array.isArray(v) && v.every((x) => typeof x === "string")))) {
           return { ok: false, code: "answer_fields_missing", error: "قيمةٌ غيرُ صالحة في خانة المعاينة", missing: [k] };
         }

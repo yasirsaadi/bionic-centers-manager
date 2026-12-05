@@ -10,7 +10,7 @@
 //     **والثانيةُ المخزَّنة حين لا يُرسَل تقييمٌ تُفحَص مع التشخيص الجديد** — التنقيحُ يكتب التشخيصَ كما وصل، فلا يُمحى إلزاميٌّ من بابٍ جانبيّ.
 import { assessmentHasContent, parseInitialAssessment } from "@shared/physio_initial_assessment";
 import {
-  examRuleset, examV2Missing, examV2MissingLabel, examV2MissingText, isExamV2, parseExamV2, PT_FORM_CODE_V2, PT_FORM_VERSION_V2,
+  examRuleset, examV2Missing, examV2MissingLabel, examV2MissingToSign, examV2MissingText, isExamV2, parseExamV2, PT_FORM_CODE_V2, PT_FORM_VERSION_V2,
   PT_FORM_VERSION_V3, withCurrentSheetRev, type ExamFieldSource,
 } from "@shared/physio_exam_v2";
 import { baghdadTodayYmd } from "@shared/visit_date";
@@ -57,7 +57,8 @@ export function prepareAssessmentForCreate(caseType: unknown, body: any): Assess
 
 /** ما ينقص الثانيةَ المخزَّنة مع التشخيص الذي سيُكتب — بصيغة ردّ التوقيع. */
 function incompleteOf(a: Parameters<typeof examV2Missing>[0], diagnosis: unknown): AssessmentPrep | null {
-  const missing = examV2Missing(a, typeof diagnosis === "string" ? diagnosis : "");
+  //  §4.iv — معاينةٌ فيها علامةٌ طارئة «نعم» تبقى قابلةً للتوقيع والتنقيح بالتشخيص والجنس والعمر (الإحالةُ لا خطّةُ علاج).
+  const missing = examV2MissingToSign(a, typeof diagnosis === "string" ? diagnosis : "");
   if (!missing.length) return null;
   const group = a.core?.group;
   return {
