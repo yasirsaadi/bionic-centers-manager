@@ -321,7 +321,7 @@ export async function buildEditGateContext(ex: any, plan: Record<string, any>, b
   return {
     ctx: { agentGate: gate ? { allowed: gate.allowed, code: gate.code, reason: gate.reason } : null, forbidden, knownDeviceCodes: await knownDeviceCodes(ex),
       branchAvailable: await branchDeviceCodes(ex, Number(plan.branch_id)), protocol, exercises, fetchedUrls: opts.fetched ?? new Set(), sessionsDone: done, allowDraftIds,
-      baseVersion: plan.opus_version ?? null, examConfirm: examConfirmOf(live),
+      baseVersion: plan.opus_version ?? null, examConfirm: examConfirmOf(live, await planProtocolCode(ex, plan)),
       examPrecautions: live ? examPrecautions(readStoredAssessment(live.assessment)) : [],
       //  واقعةُ ٣٢٩٠ — قيودُ المعاينة الصريحة ونصوصُ البطاقات كاملةً: كلُّ نسخةٍ تُفحص بها (الاعتمادُ والتصحيحُ والتعديلُ وقبولُ اقتراح Bionic AI).
       constraints: await planConstraints(ex, patientId, live, plan, protocol?.code ?? null), constraintCards: await constraintCards(ex, exIds),
@@ -350,10 +350,16 @@ export async function examConstraintsUnion(ex: any, patientId: number, live: (Ex
   return out;
 }
 /** §4.hd (المراجعة) — معاينةُ الإصدار الثالث الحيّة للبوّابات (وغيرُها `null`): المخزَّنةُ ونصوصُها الحرّة. */
-function examConfirmOf(live: ExamRow | null): EditGateContext["examConfirm"] {
+function examConfirmOf(live: ExamRow | null, planCode: string | null): EditGateContext["examConfirm"] {
   if (!live) return null;
   const a = readStoredAssessment(live.assessment);
-  return isExamV2(a) && examRuleset(a) === "v3" ? { exam: a, texts: [live.diagnosis, live.chiefComplaint, live.clinicalFindings, live.notes] } : null;
+  //  §4.iz — بروتوكولُ الخطّة نفسِها كتبه الكاتبُ على ما طابقه التشخيص (بوّابةُ الوظيفة) — فتعديلُها واعتمادُها لا يُردّان بمجموعته.
+  return isExamV2(a) && examRuleset(a) === "v3" ? { exam: a, texts: [live.diagnosis, live.chiefComplaint, live.clinicalFindings, live.notes],
+    acceptedProtocolCodes: planCode ? [planCode] : [] } : null;
+}
+async function planProtocolCode(ex: any, plan: Record<string, any>): Promise<string | null> {
+  if (plan.protocol_id == null) return null;
+  return (rows(await ex.execute(sql`SELECT code FROM physio_protocols WHERE id = ${Number(plan.protocol_id)}`))[0] as any)?.code ?? null;
 }
 /** المرشَّحُ بما يحسبه الخادم: الممنوعُ و`basis`، ونصوصُ البروتوكول الحاليّ في المكتبة. */
 function serverDerived(c: PlanSnapshot, g: { ctx: EditGateContext; protocol: GateProtocol | null; basis: PlanSnapshot["basis"] }, protocolRow: Record<string, any> | null): PlanSnapshot {

@@ -1234,6 +1234,28 @@ export function protocolsOfExam(a: unknown): readonly string[] {
   const cond = conditionOf(a.core?.group, a.module?.condition);
   return cond?.protocols ?? moduleOf(a.core?.group)?.protocols ?? [];
 }
+/** **بروتوكولُ مجموعة**: رمزُه في مجموعةٍ أو حالةٍ من مجموعات المعاينة (`V2_MODULES`) — له موانعُ مجموعته. ومسوّدةُ Bionic AI (`opus-<id>`)
+ *  وبروتوكولُ الاختبار ليسا منها. */
+const GROUP_TIED_PROTOCOLS: ReadonlySet<string> = new Set(V2_MODULES.flatMap((m) => [...m.protocols, ...(m.conditions ?? []).flatMap((c) => c.protocols)]));
+export const isGroupTiedProtocol = (code: string | null | undefined): boolean => typeof code === "string" && GROUP_TIED_PROTOCOLS.has(code);
+/**
+ * **بروتوكولُ المكتبة ومجموعةُ المعاينة** (§4.hd المراجعة — قاعدةٌ واحدة للبوّابة `examConfirmIssues` وللقائمة القصيرة قبل أيّ نداءٍ للنموذج):
+ * بروتوكولُ مجموعةٍ على معاينةٍ «غير ذلك»، أو من غير مجموعتها المؤكَّدة وحالتِها، يُسقط موانعَ تلك المجموعة (الروبوتُ للجلطة وحدها…) ⟵ مانع.
+ * **وتقريرُ وكيل كروم (D3)**: البروتوكولُ الذي لا تربطه المعاينةُ بمجموعة — مسوّدةُ Bionic AI المحفوظة من خطّةٍ «خارج المكتبة» — لا تسقط باستعماله
+ * موانعُ مجموعةٍ أخرى (الموانعُ من المعاينة نفسِها كما كانت)، فتصحّ على أيّ مجموعةٍ ومع «غير ذلك»: **التشخيصُ الحَكَم** (§4.ix).
+ * للإصدار الثالث وحده (الثانيةُ بلا «غير ذلك» ولا تأكيد).
+ * **§4.iz (المراجعة)** — والإعفاءُ لما طابقه التشخيص وحده (`accepted`): مسوّدةٌ في القائمة القصيرة لهذه الوظيفة، أو بروتوكولُ الخطّة نفسِها في تعديلها؛
+ * وبروتوكولٌ بلا مجموعة لم يُطابَق (مسوّدةُ حالةٍ أخرى اختارها الكاتبُ من الفهرس، أو ما أنشأه المشرف) يُمنع كما كان قبل D3.
+ */
+export function libraryProtocolGroupIssue(a: unknown, code: string | null | undefined, accepted: (code: string) => boolean = () => false):
+  "library_protocol_group_other" | "library_protocol_outside_group" | null {
+  if (!isExamV2(a) || examRuleset(a) !== "v3" || typeof code !== "string") return null;
+  if (!isGroupTiedProtocol(code) && accepted(code)) return null;
+  const g = a.core?.group;
+  if (g === V3_OTHER_GROUP) return "library_protocol_group_other";
+  const allowed = protocolsOfExam(a);
+  return examGroupConfirmed(a) && allowed.length && !allowed.includes(code!) ? "library_protocol_outside_group" : null;
+}
 /** **ما يجوز أن يُسأل عنه الفاحصُ خانةً في المعاينة** (§4.hd ٥.٢): الفارغُ الآن من المجموعة والحالة وخاناتِ الوحدة والنواةِ الاختيارية —
  *  **لا ورقةَ السلامة ولا العلاماتِ الحمراء ولا الجنسَ والعمر** أبداً. */
 export interface AskableField { key: string; en: string; ar: string; kind: V2Kind; options: { code: string; en: string }[] | null; min?: number; max?: number }

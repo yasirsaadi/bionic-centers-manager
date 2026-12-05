@@ -13,13 +13,14 @@ import {
   AUTO_TRIGGERS, gatesStageNote, researchStageNote, reviewStageNote, MAX_WRITER_ROUNDS, OPUS_MODEL_ID, parseAudit, parseDecline, parseNewFinding, parseReview,
   parseSubmittedPlan, type AgentQuestion, type Audit, type Decline, type Issue, type NewFinding, type Review, type SubmittedPlan,
 } from "@shared/physio_agent";
-import { applyPlanGates, EXAM_CONFIRM_CODES, type GateLogEntry, type GatedPlan } from "@shared/physio_agent_gates";
+import { applyPlanGates, EXAM_CONFIRM_CODES, intensityInputsIssue, type ExamConfirmIssue, type GateLogEntry, type GatedPlan } from "@shared/physio_agent_gates";
 import { examAgentGate } from "../physio_exam_reviews/store";
 import { buildAgentContext, buildGateContext, examSafetyTexts, fingerprintOf, loadExam, loadSubject, newestAgentExamId, type AgentContext } from "./context";
 import { fastPathEligibility, type FastPathVerdict } from "@shared/physio_fast_path";
 import { shortlistForExam } from "./shortlist";
 import type { ShortlistEntry } from "@shared/protocol_search";
 import { baghdadTodayYmd } from "@shared/visit_date";
+import { HIGH_INTENSITY_PROTOCOLS } from "@shared/physio_exam_v2";
 import { runConversation, type RunCtx, type TerminalResult, type TraceEntry, type Usage } from "./conversation";
 import { AgentFatal, AgentStop, agentModelIsSimulated, runEnvNow, type AgentRole } from "./model";
 import { NO_QUESTIONS_ERROR, OOL_NEEDS_PASS_ERROR, oolPassNote, QUESTIONS_DISABLED_ERROR } from "./prompts";
@@ -209,6 +210,15 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
     if (!shortlist.length) return;
     ctxText = (await tm.step("context", () => buildAgentContext(job, db, web.writer, rev, null, null))).initialUser;
   };
+  //  تقريرُ وكيل كروم (D2) — **مدخلاتُ الشدّة قبل محادثةٍ تحتاجها لا بعدها**: «خارج المكتبة» يلزمه
+  //  حاصراتُ بيتا والرجفانُ والوزن، والكاتبُ لا يملك خانةَ معاينة — فكانت البوّابةُ تعيده «راجِع» جولةً بعد جولة حتى الأخيرة (٧٫٦ دقيقة).
+  //  الآن تقف الوظيفةُ `exam_confirmation_needed` بالبند نفسِه وأسماء الخانات قبل أيّ نداءٍ للنموذج لتلك المحادثة. المعاينةُ كما تقرؤها البوّابات.
+  const intensityPrecheck = async (plan: { protocolCode: string | null; outOfLibrary: boolean }): Promise<ExamConfirmIssue | null> => {
+    const exam = job.draftId ? ctxA.exam : await loadExam(db, job.examId);
+    return exam ? intensityInputsIssue(readStoredAssessment(exam.assessment), plan) : null;
+  };
+  const examinerOutcome = (issues: readonly { code: string; target: string | null }[]): Outcome =>
+    ({ kind: "failed", code: "exam_confirmation_needed", detail: examConfirmDetail(issues), result: resultOf() });
   const fastProtocolId = fast ? ctxA.library.find((l) => l.code === fast!.protocolCode)?.id ?? null : null;
   if (fast && !fastProtocolId) return { kind: "failed", code: "fast_path_protocol_missing", detail: fast.protocolCode, result: { fastPath: fast, ...runMeta } };
   let asksInRevision = 0;
@@ -285,7 +295,10 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
       fetched: runCtx.fetched, searched: runCtx.searched, final, at: `round_${round}`, qa: job.qa,
       //  §4.he — وظيفةُ المسوّدة: البوّابةُ على لقطتها، والسياقُ منها.
       agentGate: job.draftId ? await (await import("../physio_exam_drafts/store")).draftJobGate(db, job) : await examAgentGate(job.examId),
-      subject: job.draftId ? ctxA.exam : null });
+      subject: job.draftId ? ctxA.exam : null,
+      //  §4.iz — مسوّدةٌ بلا مجموعة تصحّ مع «غير ذلك» أو مجموعةٍ أخرى **إن طابقها التشخيص**: في القائمة القصيرة لهذه الوظيفة، أو بروتوكولُ الخطّة في «أعِده».
+      acceptedProtocolCodes: rev ? [ctxA.library.find((l) => l.id === Number(rev.plan?.protocol_id))?.code].filter((c): c is string => Boolean(c))
+        : pfCandidates.map((m) => m.code) });
     //  «أعِده إلى Opus»: الممنوعُ اتّحادُ كلّ ما منعه المعتمِدون (D10).
     //  مفاتيحُ قيود المعاينة لما يُعدّ جهازاً مسموحاً في «الأجهزةُ إلزامية» — جهازٌ يخالفها ليس بديلاً يُطلب.
     //  سليم Q7 — ومعها القيودُ الافتراضية بعد العملية برمز البروتوكول المكتوب.
@@ -484,7 +497,10 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
           await note("gates", gatesStageNote(byGate, Math.max(0, changed - byGate))); }
         //  §4.hd (المراجعة) — ما لا يصلحه الكاتبُ بل الفاحصُ في المعاينة: تناقضُ النصّ وورقةِ السلامة دائماً، وكلُّ ما يلزم المعاينةَ في «التعديل»
         //  (لا أسئلةَ فيه) ⟵ تنتهي الوظيفةُ `exam_confirmation_needed` بالخانات — لا «بوّاباتٌ مانعة» مبهمة.
-        const examinerFix = g.blocking.filter((b) => b.code === "exam_text_safety_conflict" || (rev && EXAM_CONFIRM_CODES.has(b.code) && b.code !== "library_protocol_outside_group"));
+        //  D2 — وخطّةُ «خارج المكتبة» بلا مدخلات الشدّة: لا بروتوكولَ يُبدَّل إليه ولا خانةَ يكتبها الكاتب ⟵ للفاحص في الحال، لا «راجِع».
+        const examinerFix = g.blocking.filter((b) => b.code === "exam_text_safety_conflict" || (rev && EXAM_CONFIRM_CODES.has(b.code) && b.code !== "library_protocol_outside_group")
+          //  §4.iz — **وبروتوكولُ الشدّة العالية من المكتبة كذلك** (المراجعة): الكاتبُ لا يملك الخانة، و«راجِع» تدفعه إلى بروتوكولٍ لا يناسب التشخيص.
+          || b.code === "exam_caution_safety_missing");
         if (examinerFix.length || (final && g.blocking.length && g.blocking.every((b) => EXAM_CONFIRM_CODES.has(b.code)))) {
           const list = examinerFix.length ? examinerFix : g.blocking;
           return { kind: "done", outcome: { kind: "failed", code: "exam_confirmation_needed", detail: examConfirmDetail(list), result: resultOf() } };
@@ -572,6 +588,12 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         if (r.kind === "done") writerOut = r.outcome;
         else resumeNote = resumeRewriteNote(redactDeep(cp.pendingInput, ctxA.ids), redactAuthoredText(r.content, ctxA.ids));
       }
+      //  §4.iz — **قبل أوّل نداءٍ للكاتب في «البروتوكول أوّلاً»**: إن كانت القائمةُ القصيرة كلُّها بروتوكولاتِ شدّةٍ عالية (الجلطةُ المزمنة، باركنسون…)
+      //  فمدخلاتُ الشدّة لازمةٌ لكلّ خطّةٍ تلائم التشخيص — فتُطلب من الفاحص الآن بلا نداءٍ واحد للنموذج.
+      if (writerOut === null && writerMode === "matched" && !cp.pendingInput && shortlist.length && shortlist.every((m) => HIGH_INTENSITY_PROTOCOLS.includes(m.code))) {
+        const missing = await intensityPrecheck({ protocolCode: shortlist[0].code, outOfLibrary: false });
+        if (missing) return examinerOutcome([missing]);
+      }
       while (writerOut === null) {
         const base = writerMode === "out_of_library" && oolReason !== null ? `${ctxText}\n\n${oolPassNote(oolReason)}` : ctxText;
         const first = resumeNote ? `${base}\n\n${resumeNote}` : base;
@@ -579,6 +601,9 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
         writerOut = await runConversation("writer", first, runCtx, writerHandler, revisionBlocks, { mode: writerMode, attachments: ctxA.attachmentBlocks });
         if (writerOut?.kind === "switch_ool" && (writerMode === "library" || writerMode === "matched")) {
           writerMode = "out_of_library"; passMode = writerMode; switchedToOol = true; oolReason = String(writerOut.reason);
+          //  D2 — قبل محادثة «خارج المكتبة» وبحثِها: ما ينقص المعاينةَ لها يُطلب الآن.
+          const missing = await intensityPrecheck({ protocolCode: null, outOfLibrary: true });
+          if (missing) return examinerOutcome([missing]);
           await leaveMatchedContext();
           await note("writing", "لا بروتوكولَ في المكتبة يناسب — يبحث في الإرشادات");
           writerOut = null;
