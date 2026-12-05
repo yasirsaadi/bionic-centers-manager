@@ -62,8 +62,10 @@ function NumField({ label, value, onChange, testId, className }: { label: string
   );
 }
 
-export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessionsDone, onDone, onCancel, revisionRunning = false, hasPendingProposal = false }: {
+export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessionsDone, onDone, onCancel, revisionRunning = false, hasPendingProposal = false, canReviewConstraints = false }: {
   planId: number; patientId: number; branchId: number; opusVersion: number; sessionsDone: number; onDone: () => void; onCancel: () => void;
+  /** §4.iw (المراجعة) — مراجعةُ بندٍ «لم يُتحقَّق» مع قيود المعاينة للمعتمِد وحده؛ الأخصائيُّ يحذفه أو يعدّله (والخادمُ يردّ غيرَه ٤٠٣). */
+  canReviewConstraints?: boolean;
   /** طلبُ «تعديل» إلى Opus جارٍ / اقتراحُه ينتظر — حفظُك يوقف الأوّلَ ويُسقط الثاني (الخادمُ يفعل ذلك)، فيُقال قبل الحفظ ويُسأل. */
   revisionRunning?: boolean; hasPendingProposal?: boolean;
 }) {
@@ -303,7 +305,10 @@ export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessi
               <div className="text-sm font-bold text-red-900">ما يمنع الحفظ ({ar(r.blocking.length)})</div>
               <GateLogList entries={r.blocking as GateLogEntry[]} devName={nameOfTarget} exName={(id) => (id === null ? "—" : exName(id))} />
               {/* §4.hx — بندٌ «لم يُتحقَّق من توافقه» مع قيود المعاينة: يراجعه المعتمِد هنا (والمخالفةُ تُزال أو تُعدَّل، لا تُراجَع). */}
-              {(r.blocking as GateLogEntry[]).filter((b) => b.code === "exam_constraint_unverified" && b.target).map((b) => {
+              {!canReviewConstraints && (r.blocking as GateLogEntry[]).some((b) => b.code === "exam_constraint_unverified") && (
+                <p className="m-0 text-xs text-red-900" data-testid="opus-edit-review-approver-only">مراجعةُ القيد للمسؤول أو المشرف العام — احذف البندَ أو عدّله.</p>
+              )}
+              {canReviewConstraints && (r.blocking as GateLogEntry[]).filter((b) => b.code === "exam_constraint_unverified" && b.target).map((b) => {
                 const t = b.target!;
                 const on = (draft?.constraintReviewTargets ?? []).includes(t);
                 return (

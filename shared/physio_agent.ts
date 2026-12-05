@@ -889,6 +889,8 @@ export function canEditOpusPlan(s: ProtocolSessionLike | null | undefined, planB
   return canWritePlans(s) && Array.isArray(scope) && scope.includes(Number(planBranchId));
 }
 export const OPUS_EDIT_FORBIDDEN_TEXT = "يعدّل خطّةَ Bionic AI المسؤولُ أو المشرفُ العام أو أخصائيُّ فرع الخطّة";
+/** §4.iw (المراجعة) — مراجعةُ بندٍ «لم يُتحقَّق» مع قيود المعاينة للمعتمِد وحده (§4.hx): غيرُه يحذف البندَ أو يعدّله. */
+export const CONSTRAINT_REVIEW_APPROVER_ONLY_TEXT = "مراجعةُ القيد للمسؤول أو المشرف العام — احذف البندَ أو عدّله";
 export function opusApprovedBlocked(p: { origin?: string | null; status: string }, action: string): string | null {
   if (p.origin !== "opus" || isOpusAwaiting(p)) return null;
   return (OPUS_VERSIONED_BLOCKED as readonly string[]).includes(action) ? OPUS_VERSIONED_ERROR : null;

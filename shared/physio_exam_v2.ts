@@ -1102,6 +1102,30 @@ export function examCautionInputsMissing(a: unknown, plan?: { deviceCodes?: read
     return Boolean(f) && applies(f!, c) && isEmptyValue(valueAt(a, key));
   });
 }
+/**
+ * §4.iw (المراجعة) — **مدخلاتُ الحذر التي تحمي سلامةً حقيقية** فلا تكفيها جملةُ تنبيه: كبتُ المناعة مع الإبر الجافّة (فارغاً **أو «غير معروف»** —
+ * أسوأُ قيمه: لا إبر)، وحاصراتُ بيتا والرجفانُ والوزنُ للشدّة العالية و«خارج المكتبة» (فارغةً وحدها — و«غير معروف» يُعامَل بأسوئه: الشدّةُ
+ * بمقياس الجهد لا بالنبض، `examHrInputsUnknown`). **ولا موانعَ تقرؤها** (`forbiddenDevices` لا يعرفها) — فكانت حمايتُها السؤالَ أو المانع.
+ */
+export function examCautionSafetyMissing(a: unknown, plan?: { deviceCodes?: readonly string[]; protocolCode?: string | null; outOfLibrary?: boolean } | null): string[] {
+  if (!isExamV2(a) || examRuleset(a) === "v2") return [];
+  const c = examV2Ctx(a);
+  const unknown = examUnknownSet(a);
+  const out: string[] = [];
+  const empty = (key: string) => { const f = fieldAt(key, c.group); return Boolean(f) && applies(f!, c) && isEmptyValue(valueAt(a, key)); };
+  if (plan?.deviceCodes?.includes("needle") && (unknown.has("core.immunosuppressed") || empty("core.immunosuppressed"))) out.push("core.immunosuppressed");
+  if ((plan?.protocolCode && HIGH_INTENSITY_PROTOCOLS.includes(plan.protocolCode)) || plan?.outOfLibrary) {
+    for (const key of ["core.betaBlocker", "core.atrialFibrillation", "core.weightKg"]) if (!unknown.has(key) && empty(key)) out.push(key);
+  }
+  return out;
+}
+/** §4.iw (المراجعة) — حاصراتُ بيتا أو الرجفانُ «غير معروف» في خطّةٍ شديدة أو «خارج المكتبة»: يُعامَل بأسوئه (الشدّةُ بمقياس الجهد لا بالنبض). */
+export function examHrInputsUnknown(a: unknown, plan?: { protocolCode?: string | null; outOfLibrary?: boolean } | null): string[] {
+  if (!isExamV2(a) || examRuleset(a) === "v2") return [];
+  if (!((plan?.protocolCode && HIGH_INTENSITY_PROTOCOLS.includes(plan.protocolCode)) || plan?.outOfLibrary)) return [];
+  const unknown = examUnknownSet(a);
+  return ["core.betaBlocker", "core.atrialFibrillation"].filter((k) => unknown.has(k));
+}
 // ══ تناقضُ بداية الأعراض والنصّ الحرّ (قرارُ المالك ٢٠٢٦-١٢-٠١) ═══════════════════════════════════════════
 //  تجربةُ وكيل المتصفّح: «بدايةُ الأعراض» في ورقة السلامة «غير معروف» (منقولةٌ من ملفّ المريض) والتشخيصُ يقول «منذ ٦ أشهر» —
 //  فعاملت البوّاباتُ الحالةَ حادّةً (المجهولُ أسوأُ قيمه) ومنعت الشدَّ والإبر، وكتب Bionic AI في احتياطات الخطّة المعتمدة سطراً للفاحص.

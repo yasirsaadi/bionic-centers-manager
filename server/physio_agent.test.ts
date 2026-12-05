@@ -360,18 +360,33 @@ async function main() {
     [gate(lib(), { ...lbp, examConfirm: { exam: { ...v3Ready, core: { ...v3Ready.core, group: "other" }, module: {} } } }).blocking.map((b) => b.code).filter((c) => /^(exam_|library_)/.test(c)),
       gate(oolPlan(), { protocol: null, examConfirm: { exam: { ...v3Ready, core: { ...v3Ready.core, group: "other" }, module: {} } } }).blocking.map((b) => b.code).filter((c) => /^(exam_|library_)/.test(c))],
     [["library_protocol_group_other"], []]);
-  same("س.ب٣ **مدخلُ الحذر بالخطّة**: الإبرُ بلا كبت المناعة ⟵ تنبيه، ومدخلُ البوّابة الفارغ ⟵ تنبيه (§4.iw — لا مانع)",
-    [gate(lib({ devices: [dev("electro"), dev("needle")] }), { ...lbp, examConfirm: { exam: v3Ready } }).blocking.map((b) => b.code),
-      gate(lib({ devices: [dev("electro"), dev("needle")] }), { ...lbp, examConfirm: { exam: v3Ready } }).plan.alerts?.some((a) => /^تأكّد قبل الجلسة الأولى من: /.test(a)),
+  //  §4.iw (المراجعة) — **ما لا تقرؤه الموانع يبقى مانعاً**: الإبرُ بلا كبت المناعة (فارغاً أو «غير معروف») ⟵ مانعٌ مسمّى، ومعه «لا» ⟵ يمرّ؛
+  //  والسكّريُّ والاعتلالُ والصيامُ تنبيهٌ قصير.
+  const ndl = (exam: unknown) => gate(lib({ devices: [dev("electro"), dev("needle")] }), { ...lbp, examConfirm: { exam } });
+  same("س.ب٣أ **الإبرُ وكبتُ المناعة غيرُ مسجَّل أو «غير معروف» ⟵ مانع** (`exam_caution_safety_missing`)، و«لا» ⟵ يمرّ، وبلا إبر لا يُطلب",
+    [ndl(v3Ready).blocking.map((b) => [b.code, b.target]), ndl({ ...v3Ready, unknownFields: ["core.immunosuppressed"] }).blocking.map((b) => b.code),
+      ndl({ ...v3Ready, core: { ...v3Ready.core, immunosuppressed: "no" } }).blocking.map((b) => b.code),
+      gate(lib(), { ...lbp, examConfirm: { exam: v3Ready } }).blocking.map((b) => b.code)],
+    [[["exam_caution_safety_missing", "core.immunosuppressed"]], ["exam_caution_safety_missing"], [], []]);
+  same("س.ب٣ **مدخلُ الحذر العامّ تنبيه** (السكّريّ والاعتلال…)، ومدخلُ البوّابة الفارغ ⟵ تنبيه (§4.iw — لا مانع)",
+    [ndl({ ...v3Ready, core: { ...v3Ready.core, immunosuppressed: "no" } }).blocking.map((b) => b.code),
+      ndl({ ...v3Ready, core: { ...v3Ready.core, immunosuppressed: "no", diabetes: null } }).plan.alerts?.some((a) => /^تأكّد قبل الجلسة الأولى من: /.test(a)),
       gate(lib(), { ...lbp, examConfirm: { exam: { ...v3Ready, core: { ...v3Ready.core, side: null } } } }).blocking.map((b) => b.code),
       gate(lib(), { ...lbp, examConfirm: { exam: { ...v3Ready, core: { ...v3Ready.core, side: null } } } }).plan.alerts?.some((a) => /^لم يُسجَّل: .*احتياطاً$/.test(a))],
     [[], true, [], true]);
   //  §4.hd (المراجعة) — ما أضافته مراجعةُ السلامة.
   const noHigh = { ...v3Ready, core: { ...v3Ready.core, betaBlocker: null, atrialFibrillation: null, weightKg: null } };
-  same("س.ب٥ **«خارج المكتبة» تلزمه مدخلاتُ الشدّة** (لا يُعرف أنّه ليس شديداً) — تنبيهاً لا مانعاً (§4.iw)، وبروتوكولُ المكتبة العاديّ لا",
-    [gate(oolPlan(), { protocol: null, examConfirm: { exam: noHigh } }).log.find((b) => b.code === "exam_caution_inputs_missing")?.target,
-      gate(oolPlan(), { protocol: null, examConfirm: { exam: noHigh } }).blocking.some((b) => b.code === "exam_caution_inputs_missing"),
-      gate(lib(), { ...lbp, examConfirm: { exam: noHigh } }).blocking.length], ["core.betaBlocker,core.atrialFibrillation,core.weightKg", false, 0]);
+  //  §4.iw (المراجعة) — أهدافُ احتياطيّ النبض لا تصحّ بلا حاصرات بيتا والرجفان: **فارغةٌ ⟵ مانع**، و«غير معروف» ⟵ أسوؤه تنبيهاً (الجهدُ لا النبض).
+  const hrUnknown = { ...noHigh, core: { ...noHigh.core, weightKg: 70 }, unknownFields: ["core.betaBlocker", "core.atrialFibrillation"] };
+  same("س.ب٥ **«خارج المكتبة» تلزمه مدخلاتُ الشدّة** (لا يُعرف أنّه ليس شديداً) — **مانعاً** (`exam_caution_safety_missing`)، وبروتوكولُ المكتبة العاديّ لا، و«غير معروف» ⟵ تنبيهُ الجهد",
+    [gate(oolPlan(), { protocol: null, examConfirm: { exam: noHigh } }).blocking.find((b) => b.code === "exam_caution_safety_missing")?.target,
+      gate(lib(), { ...lbp, examConfirm: { exam: noHigh } }).blocking.length,
+      gate(oolPlan(), { protocol: null, examConfirm: { exam: hrUnknown } }).blocking.map((b) => b.code).filter((c) => c.startsWith("exam_")),
+      gate(oolPlan(), { protocol: null, examConfirm: { exam: hrUnknown } }).plan.alerts?.some((a) => /الشدّة بمقياس الجهد لا بالنبض/.test(a))],
+    ["core.betaBlocker,core.atrialFibrillation,core.weightKg", 0, [], true]);
+  same("س.ب٥ب **البروتوكولُ الشديد كذلك**: الجلطةُ المزمنة بلا حاصرات بيتا ⟵ مانع",
+    [gate(lib(), { protocol: proto({ code: "stroke-chronic-adult" }), examConfirm: { exam: { ...noHigh, core: { ...noHigh.core, group: "neuro_adult" }, module: { condition: "stroke" } } } })
+      .blocking.some((b) => b.code === "exam_caution_safety_missing")], [true]);
   same("س.ب٦ **بروتوكولُ مكتبةٍ من غير مجموعة المعاينة وحالتِها ⟵ مانع** (الروبوتُ للجلطة وحدها لا يُفتح بظهر)",
     [gate(lib(), { protocol: proto({ code: "stroke-chronic-adult" }), examConfirm: { exam: v3Ready } }).blocking.map((b) => b.code),
       gate(lib(), { ...lbp, examConfirm: { exam: v3Ready } }).blocking.map((b) => b.code)], [["library_protocol_outside_group"], []]);

@@ -12,9 +12,10 @@ import type { PlanEdit, PlanEditDevice, PlanSnapshot } from "./physio_plan_versi
 /** سببُ النسخة حين لا يكتب المعدِّلُ سبباً — والتدقيقُ (مَن ومتى) باقٍ كما هو. */
 export const QUICK_EDIT_DEFAULT_REASON = "تعديلٌ سريع";
 
-/** عددُ مرّات الجهاز في الخطّة كما يقع فعلاً: زياراتُه في الجدول وما يُكمَل له بعد آخر جلسة (حين يُسمح). بلا عددٍ كلّيّ ⟵ `null`. */
+/** عددُ مرّات الجهاز في الخطّة كما يقع فعلاً: زياراتُه في الجدول وما يُكمَل له بعد آخر جلسة (حين يُسمح). بلا عددٍ كلّيّ أو بلا تواتر ⟵ `null`. */
 export function deviceSessionsFrom(sch: PlanSchedule, key: string): number | null {
-  if (!sch.totalSessions) return null;
+  //  §4.iw (المراجعة) — بلا «جلسات في الأسبوع» لا جدولَ فعليّاً (`planSchedule` يعود فارغاً) ⟵ لا عدد، لا «0 جلسة».
+  if (!sch.totalSessions || sch.sessionsPerWeek == null) return null;
   const applied = sch.applied.find((x) => (x.key ?? x.deviceCode) === key)?.sessions ?? [];
   const per = sch.periodic.find((x) => (x.key ?? x.deviceCode) === key);
   return applied.length + (per && per.afterBlockAllowed ? per.afterBlock : 0);
@@ -56,4 +57,51 @@ export function withDeviceSessions(d: PlanEditDevice, n: number, total: number |
   if (count >= total) return { ...d, visitsFrom: null, visitsTo: null };
   const start = Math.max(1, Math.min(from, total - count + 1));
   return { ...d, visitsFrom: start, visitsTo: start + count - 1 };
+}
+
+/** ما تغيّر عددُه من الأجهزة الأخرى بتعديل جهاز — يُقال تحت كلٍّ منها. */
+export interface SessionsKnockOn { key: string; before: number | null; after: number | null }
+export type SetDeviceSessionsResult =
+  | { ok: true; edit: PlanEdit; others: SessionsKnockOn[] }
+  | { ok: false; messageAr: string; max: number | null };
+
+/**
+ * §4.iw (المراجعة) — **«N جلسة» يعطي N فعلاً** ولو كان الجهازُ مساعداً بالتناوب: نطاقُ الزيارات يُختار بالجدول الفعليّ (`planSchedule`)
+ * حتى يقع للجهاز N مرّة — يبدأ من بدايته، ثمّ من الأولى؛ وما لا يقع بأيّ نطاقٍ يُردّ برسالةٍ قصيرة بأقصى الممكن.
+ * والأجهزةُ الأخرى التي تغيّر عددُها بالتناوب معه تُعاد بأسمائها (`others`) — لا يتغيّر عددُ جهازٍ لم يُلمس بصمت.
+ */
+export function setDeviceSessions(base: PlanSnapshot, e: PlanEdit, index: number, n: number): SetDeviceSessionsResult {
+  const d = e.devices[index];
+  if (!d) return { ok: false, messageAr: "الجهازُ غيرُ موجود", max: null };
+  const count = Math.max(1, Math.trunc(n));
+  const key = deviceLineKey(d.deviceCode, d.variantKey);
+  const before = draftDeviceSessions(base, e);
+  const withDev = (nd: PlanEditDevice): PlanEdit => ({ ...e, devices: e.devices.map((x, j) => (j === index ? nd : x)) });
+  const done = (edit: PlanEdit): SetDeviceSessionsResult => {
+    const after = draftDeviceSessions(base, edit);
+    const others: SessionsKnockOn[] = [];
+    after.forEach((v, k) => { if (k !== key && before.has(k) && before.get(k) !== v) others.push({ key: k, before: before.get(k) ?? null, after: v }); });
+    return { ok: true, edit, others };
+  };
+  const total = e.totalSessions;
+  //  بلا تواترٍ لا جدولَ فعليّاً ⟵ نطاقٌ بطول العدد كما كان.
+  if (isPeriodic(d) || !total || !e.sessionsPerWeek) return done(withDev(withDeviceSessions(d, count, total)));
+  let max: number | null = null;
+  const tryFrom = (start: number): PlanEdit | null => {
+    for (let end = start; end <= total; end++) {
+      const nd: PlanEditDevice = start === 1 && end === total ? { ...d, visitsFrom: null, visitsTo: null } : { ...d, visitsFrom: start, visitsTo: end };
+      const edit = withDev(nd);
+      const got = draftDeviceSessions(base, edit).get(key) ?? null;
+      if (got !== null) max = Math.max(max ?? 0, got);
+      if (got === count) return edit;
+      if (got !== null && got > count) return null;
+    }
+    return null;
+  };
+  const from = d.visitsFrom ?? 1;
+  const hit = tryFrom(from) ?? (from !== 1 ? tryFrom(1) : null);
+  if (hit) return done(hit);
+  return { ok: false, max, messageAr: max !== null && count > max
+    ? `أقصى ما يقع لهذا الجهاز ${max} جلسة${d.use === "adjunct" ? " لأنّه بالتناوب مع غيره — اجعله كلَّ جلسة أو قلّل غيرَه" : " في هذه الخطّة"}`
+    : `لا يقع لهذا الجهاز ${count} جلسة بالتناوب — جرّب رقماً قريباً` };
 }

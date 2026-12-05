@@ -489,7 +489,7 @@ export default function PhysioPlanPage() {
           onDone={() => { setOpusEditing(false); refresh(); }} onCancel={() => setOpusEditing(false)} onFull={() => setOpusEditing("full")} />
       ) : opusEditing && opusCanEdit ? (
         <OpusPlanEditor planId={plan.id} patientId={plan.patientId} branchId={plan.branchId} opusVersion={plan.opusVersion!}
-          revisionRunning={Boolean(plan.opusRevision && plan.opusRevision.scope === "amend")} hasPendingProposal={Boolean(plan.pendingProposal)}
+          revisionRunning={Boolean(plan.opusRevision && plan.opusRevision.scope === "amend")} hasPendingProposal={Boolean(plan.pendingProposal)} canReviewConstraints={Boolean(plan.canOpusAmend)}
           sessionsDone={plan.rotation?.sessionsSoFar ?? 0} onDone={() => { setOpusEditing(false); refresh(); }} onCancel={() => setOpusEditing(false)} />
       ) : editing ? (
         <PlanEditor plan={plan} lang={lang} onDone={() => { setEditing(false); refresh(); }} onCancel={() => setEditing(false)} />

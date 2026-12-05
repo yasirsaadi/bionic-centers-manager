@@ -21,7 +21,8 @@ import { storage } from "./storage";
 import { completeExamV2, minimalExamV3 } from "./test_fixtures/physio_exam_v2";
 import { applyProductionChecks } from "./test_fixtures/production_checks";
 import { canEditOpusPlan, JOB_ERROR_TEXTS, normalizeSourceUrl, parseSubmittedPlan } from "@shared/physio_agent";
-import { draftDeviceSessions, withDeviceSessions } from "@shared/physio_quick_edit";
+import { deviceSessionsFrom, draftDeviceSessions, setDeviceSessions, withDeviceSessions } from "@shared/physio_quick_edit";
+import { planSchedule } from "@shared/physio_plan_schedule";
 import { findAuthoredLeaks, patientIdentifierSet, redactDeep, stripNoteEcho } from "@shared/physio_agent_privacy";
 import {
   applyPlanEdit, canonicalJson, snapshotContent, composePlanColumns, diffSnapshots, diffSummaryAr, editFromSnapshot, parsePlanEdit, snapshotFromAmendDelta, FORBIDDEN_LINE_PREFIX,
@@ -320,7 +321,8 @@ async function main() {
     return [kept.blocking.length, changed.blocking.map((b) => b.code), approver.blocking.length]; })(), [0, ["param_unsourced"], 0]);
   //  §4.hd (المراجعة) — **تعديلُ الخطّة بعد اعتمادها على معاينة التشخيص الحرّ** يمرّ بما تمرّ به كتابتُها الأولى (`examConfirmIssues`).
   //  §4.iw — ومعلومةُ الحذر الناقصة صارت **تنبيهاً قصيراً لا مانعاً** (قرارُ المالك ٢٠٢٦-١٢-٠٥)، والبروتوكولُ من غير المجموعة مانعٌ كما كان.
-  same("P.7v3 **إضافةُ الإبر بتعديلٍ مباشر وكبتُ المناعة لم يُسجَّل ⟵ تنبيهٌ بسطرٍ قصير لا مانع** (§4.iw)، وبتسجيله لا تنبيه، **وبروتوكولٌ من غير المجموعة ⟵ مانع**", (() => {
+  //  §4.iw (المراجعة) — **إلّا كبتَ المناعة مع الإبر**: لا موانعَ تقرؤه، فيبقى مانعاً (`exam_caution_safety_missing`) ولا يصير تنبيهاً.
+  same("P.7v3 **إضافةُ الإبر بتعديلٍ مباشر وكبتُ المناعة لم يُسجَّل ⟵ مانعٌ مسمّى** (§4.iw المراجعة)، وبتسجيله يمرّ، **وبروتوكولٌ من غير المجموعة ⟵ مانع**", (() => {
     const v3e = (core: Record<string, unknown> = {}) => minimalExamV3({ core: { group: "lumbar", side: "right", diabetes: "no", fasting: "no", ...core } as any,
       module: { condition: "nonspecific" } });
     const b = { ...baseSnap(), protocolCode: "lbp-chronic-adult" };
@@ -330,11 +332,12 @@ async function main() {
       .filter((x) => x.kind === "warning" && x.code === "exam_caution_inputs_missing").map((x) => x.reasonAr);
     return [ex(withNeedle, v3e()), warn(withNeedle, v3e()), warn(withNeedle, v3e({ immunosuppressed: "no" })),
       ex({ ...b, protocolCode: "stroke-chronic-adult" }, v3e({ betaBlocker: "no", atrialFibrillation: "no", weightKg: 70 })), ex(withNeedle, completeExamV2())];
-  })(), [[], ["تأكّد قبل الجلسة الأولى من: كبتُ مناعة أو دواءٌ بيولوجيّ"], [], ["library_protocol_outside_group"], []]);
+  })(), [["exam_caution_safety_missing"], [], [], ["library_protocol_outside_group"], []]);
   //  §4.ib — **الجرعةُ المنظّمة لا ترفع مانعاً آخر**: في الاعتماد تُحجب الجرعةُ المختلطة بلا قرار، والقرارُ المنظّم يزيل مانعَها وحده —
   //  ومعلومةُ الحذر الناقصة (كبتُ المناعة مع الإبر) تبقى مانعةً معه. والتعديلُ المباشر لخطّةٍ قديمة لا يُحجب بنصّها الموروث.
   //  §4.iw — ونقصُ معلومة الحذر تنبيهٌ لا مانع في الاعتماد والتعديل كليهما.
-  same("P.7ib **الاعتمادُ: الجرعةُ المختلطة مانع، والمنظّمةُ تزيله وحده، ونقصُ معلومة الحذر لا يمنع (§4.iw)**", (() => {
+  //  §4.iw (المراجعة) — وكبتُ المناعة مع الإبر عاد مانعاً (لا تقرؤه الموانع): يبقى مع الجرعة المنظّمة كما كان قبل §4.iw.
+  same("P.7ib **الاعتمادُ: الجرعةُ المختلطة مانع، والمنظّمةُ تزيله وحده، وكبتُ المناعة الناقص مع الإبر يبقى مانعاً**", (() => {
     const v3e = minimalExamV3({ core: { group: "lumbar", side: "right", diabetes: "no", fasting: "no" } as any, module: { condition: "nonspecific" } });
     const b = { ...baseSnap(), protocolCode: "lbp-chronic-adult" };
     const mixed: PlanSnapshot = { ...b, devices: [...b.devices, { ...b.devices[0], deviceCode: "needle", btl: null }],
@@ -345,7 +348,7 @@ async function main() {
     const codes = (c: PlanSnapshot, policy: "approval" | "direct_edit") => applyEditGates(c, ectx({ examConfirm: { exam: v3e } }), policy, b).blocking
       .map((x) => x.code).filter((x) => /^(exam_caution|exercise_)/.test(x)).sort();
     return [codes(mixed, "approval"), codes(structured, "approval"), codes(visitMixed, "approval"), codes(mixed, "direct_edit")];
-  })(), [["exercise_dose_unstructured"], [], ["exercise_visit_dose_mixed"], []]);
+  })(), [["exam_caution_safety_missing", "exercise_dose_unstructured"], ["exam_caution_safety_missing"], ["exam_caution_safety_missing", "exercise_visit_dose_mixed"], ["exam_caution_safety_missing"]]);
   //  مراجعةُ Codex على #872: **نصُّ جرعةٍ جديد على تمرينٍ منظّم يُسقط القرار** (وإلّا حُفظ النصُّ وتجاهلته العروض)، وتعديلٌ لا يمسّ النصَّ يُبقيه.
   same("P.7id **تعديلُ نصّ الجرعة على تمرينٍ منظّم**: النصُّ الجديد هو الجرعة والقرارُ يسقط، وتغييرُ الأرقام وحدها يُبقي القرار", (() => {
     const st: PlanSnapshot = { ...baseSnap(), phases: baseSnap().phases.map((p, i) => (i === 0 ? { ...p, exercises: [{ ...p.exercises[0],
@@ -1229,6 +1232,43 @@ async function main() {
       same("تع.٨ **البوّاباتُ على تعديل الأخصائيّ**: تمرينٌ بلا جرعة ⟵ مانعٌ مسمّى والحفظُ ٤٠٩، وجهازٌ غيرُ متوفّرٍ في الفرع ⟵ مانع — ولا نسخةَ جديدة",
         [pvB.json?.blocking?.some((b: any) => b.code === "exercise_dose_units_missing"), svB.json?.code, (pvU.json?.blocking ?? []).length > 0, (await versionsOf(planQ)).length],
         [true, "edit_gates_blocking", true, 2]);
+
+      //  §4.iw (المراجعة) — **مراجعةُ القيد للمعتمِد وحده** (§4.hx): الأخصائيُّ لا يرفع بإقراره بنداً «لم يُتحقَّق» — ٤٠٣ معاينةً وحفظاً، ولا نسخة؛
+      //  وبلا بنود (أو قائمةٍ فارغة) يمرّ كما كان، والمعتمِدُ لا يُردّ بهذا.
+      const rvT = ["exercise:1:999"];
+      const pvR = await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.spec, { baseVersion: 2, edit: { ...v2e(), constraintReviewTargets: rvT } });
+      const svR = await call("POST", `/api/physio/plans/${planQ}/opus-edit`, S.spec, { baseVersion: 2, edit: { ...v2e(), constraintReviewTargets: rvT }, reason: "تعديلٌ سريع", gateHash: "x" });
+      const pvE = await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.spec, { baseVersion: 2, edit: { ...v2e(), constraintReviewTargets: [] } });
+      const pvSup = await call("POST", `/api/physio/plans/${planQ}/opus-edit/preview`, S.sup, { baseVersion: 2, edit: { ...v2e(), constraintReviewTargets: rvT } });
+      same("تع.٩ **الأخصائيُّ لا يراجع قيدَ المعاينة**: `constraintReviewTargets` ⟵ ٤٠٣ `constraint_review_approver_only` (معاينةً وحفظاً) ولا نسخة، والفارغةُ تمرّ، والمعتمِدُ يمرّ الحارسَ (وبندُه المجهول يُردّ بسببه)",
+        [pvR.status, pvR.json?.code, svR.status, svR.json?.code, (await versionsOf(planQ)).length, pvE.status, pvSup.json?.code === "constraint_review_approver_only", pvSup.json?.code],
+        [403, "constraint_review_approver_only", 403, "constraint_review_approver_only", 2, 200, false, "constraint_review_unknown"]);
+
+      //  §4.iw (المراجعة) — **«N جلسة» لمساعدٍ بالتناوب تعطي N فعلاً**، والجهازُ الآخر الذي تغيّر يُسمّى (`setDeviceSessions`).
+      const adj = (code: string) => ({ deviceCode: code, use: "adjunct" as const, minutes: 10, everyDays: null, times: null, noteAr: null, btlModelId: null, program: null, fallback: [] });
+      const baseAB = { ...v2!, totalSessions: 12, sessionsPerWeek: 3,
+        devices: [{ ...v2!.devices[0], ...adj("electro"), visitsFrom: null, visitsTo: null }, { ...v2!.devices[0], ...adj("megnatik"), visitsFrom: null, visitsTo: null }] } as PlanSnapshot;
+      const eAB = editFromSnapshot(baseAB);
+      const before = draftDeviceSessions(baseAB, eAB);
+      const r4 = setDeviceSessions(baseAB, eAB, 0, 4);
+      const after4 = r4.ok ? draftDeviceSessions(baseAB, r4.edit) : null;
+      const old4 = draftDeviceSessions(baseAB, { ...eAB, devices: [withDeviceSessions(eAB.devices[0], 4, 12), eAB.devices[1]] });
+      same("تع.١٠ **مساعدان بالتناوب، ١٢ × ٣: «الكهربائيّ ٤»** ⟵ يقع ٤ فعلاً (كان ٢ بالنطاق وحده)، والمغناطيسُ الذي تغيّر معه يُسمّى بعدده قبل وبعد",
+        [[before.get("electro"), before.get("megnatik")], old4.get("electro"), r4.ok, after4?.get("electro"),
+          r4.ok ? r4.others.map((o) => [o.key, o.before, o.after]) : null],
+        [[6, 6], 2, true, 4, [["megnatik", 6, 8]]]);
+      const r7 = setDeviceSessions(baseAB, eAB, 0, 7);
+      same("تع.١١ **عددٌ لا يقع بالتناوب ⟵ رسالةٌ قصيرة بأقصى الممكن وسببِه** ولا تعديل (٧ من مساعدَين في ١٢ — أقصاه ٦)",
+        [r7.ok, r7.ok ? null : r7.max, r7.ok ? null : /^أقصى ما يقع لهذا الجهاز 6 جلسة لأنّه بالتناوب/.test(r7.messageAr)], [false, 6, true]);
+
+      //  §4.iw (المراجعة) — **بلا «جلسات في الأسبوع» لا جدولَ فعليّاً ⟵ لا عدد** (لا «0 جلسة»)، و«N جلسة» نطاقٌ بطوله كما كان.
+      const noSpw = { ...baseAB, sessionsPerWeek: null } as PlanSnapshot;
+      const schNo = planSchedule({ totalSessions: 12, sessionsPerWeek: null, sessionMinutes: 50, phases: [], devices: [{ deviceCode: "laser", nameAr: "ليزر", use: "core", minutes: 10 } as any] });
+      const rNo = setDeviceSessions(noSpw, editFromSnapshot(noSpw), 0, 5);
+      same("تع.١٢ **بلا تواتر**: `deviceSessionsFrom` ⟵ null لا ٠، والمسوّدةُ بلا عدد، و«٥ جلسات» ⟵ النطاقُ ١–٥",
+        [deviceSessionsFrom(schNo, "laser"), draftDeviceSessions(noSpw, editFromSnapshot(noSpw)).get("electro"),
+          rNo.ok ? [rNo.edit.devices[0].visitsFrom, rNo.edit.devices[0].visitsTo] : null],
+        [null, null, [1, 5]]);
     }
 
     console.log("\n── د. حذفُ المريض كاملاً ──");

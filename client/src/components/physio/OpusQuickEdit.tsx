@@ -4,7 +4,7 @@
 // مرحلةً مرحلة بجرعتها (تُغيَّر أو تُحذف أو تُضاف من بطاقات المكتبة). للمعتمِد ولأخصائيّ فرع الخطّة (`canEditOpusPlan`).
 // «احفظ» يراجع البوّاباتِ في الخادم ثمّ يحفظ في ضغطةٍ واحدة — وما يمنع يُقال سطراً قصيراً لكلّ مانع، ولا يُحفظ شيء.
 // والحفظُ نسخةٌ جديدة من الباب نفسِه (`opus-edit`): باسم المعدِّل ووقته في سجلّ النسخ والتدقيق، وتنبيهُ «عُدّلت» للمعتمِد وحاملي الأجزاء.
-// «كم جلسة» يكتب نطاقَ الزيارات أو مرّاتِ الدوريّ (`withDeviceSessions`) والعددُ الظاهر هو الفعليّ من الجدول (`draftDeviceSessions`).
+// «كم جلسة» يكتب نطاقَ الزيارات أو مرّاتِ الدوريّ (`setDeviceSessions` — يعطي العددَ المكتوب فعلاً ولو بالتناوب، ويقول ما تغيّر من غيره) والعددُ الظاهر هو الفعليّ من الجدول (`draftDeviceSessions`).
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Plus, Save, Trash2, X } from "lucide-react";
@@ -18,7 +18,7 @@ import { btlModelsFor } from "@shared/btl_devices";
 import { editFromSnapshot, type PlanEdit, type PlanEditDevice, type PlanSnapshot } from "@shared/physio_plan_versions";
 import { addableDeviceLines, planLineName, snapLineKey, type ProtocolLineView } from "@shared/physio_device_variant";
 import { briefText } from "@shared/physio_plan_view";
-import { draftDeviceSessions, QUICK_EDIT_DEFAULT_REASON, withDeviceSessions } from "@shared/physio_quick_edit";
+import { draftDeviceSessions, QUICK_EDIT_DEFAULT_REASON, setDeviceSessions } from "@shared/physio_quick_edit";
 import type { GateLogEntry } from "@shared/physio_agent_gates";
 import { GATE_REASONS } from "@shared/physio_agent_gates";
 import { ar, opusGet, opusPost, versionKey, type EditPreviewResponse, type VersionDetail } from "@/lib/opus_agent";
@@ -76,6 +76,8 @@ export function OpusQuickEdit({ planId, patientId, branchId, opusVersion, onDone
   const [draft, setDraft] = useState<PlanEdit | null>(null);
   const [reason, setReason] = useState("");
   const [problems, setProblems] = useState<string[] | null>(null);
+  //  §4.iw (المراجعة) — رسالةُ «N جلسة» لا تقع، وما تغيّر عددُه من غيره بالتناوب (تحت كلّ جهاز).
+  const [sessNotes, setSessNotes] = useState<Map<string, string>>(new Map());
   useEffect(() => { if (base && !draft) setDraft(editFromSnapshot(base)); }, [base]);
   const changedUnderneath = opusVersion !== baseVersion;
 
@@ -146,11 +148,20 @@ export function OpusQuickEdit({ planId, patientId, branchId, opusVersion, onDone
           return (
             <div key={lk} className="rounded-md border bg-white p-2 flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid={`quick-device-${lk}`}>
               <b className="text-sm min-w-0 flex-1 basis-40">{deviceName(d)}</b>
-              <Num label="جلسات" value={real} onChange={(n) => { if (n && n > 0) setDev(i, withDeviceSessions(d, n, total)); }} testId={`quick-device-sessions-${lk}`} />
+              <Num label="جلسات" value={real} testId={`quick-device-sessions-${lk}`} onChange={(n) => {
+                if (!n || n <= 0) return;
+                const r = setDeviceSessions(base, draft, i, n);
+                const notes = new Map<string, string>();
+                if (!r.ok) { notes.set(lk, r.messageAr); setSessNotes(notes); return; }
+                for (const o of r.others) notes.set(o.key, `تغيّر عددُه بتعديل «${deviceName(d)}»: ${ar(o.before ?? 0)} ⟵ ${ar(o.after ?? 0)}`);
+                setSessNotes(notes);
+                set({ devices: r.edit.devices });
+              }} />
               <Num label="دقيقة" value={d.minutes} onChange={(n) => setDev(i, { ...d, minutes: n })} testId={`quick-device-minutes-${lk}`} />
               <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="احذف الجهاز" onClick={() => set({ devices: draft.devices.filter((_, j) => j !== i) })}
                 data-testid={`quick-device-remove-${lk}`}><Trash2 className="w-4 h-4 text-destructive" /></Button>
-              {d.use === "adjunct" && !d.everyDays && <span className="basis-full text-[11px] text-muted-foreground">بالتناوب مع غيره — العددُ الظاهر ما يقع فعلاً.</span>}
+              {d.use === "adjunct" && !d.everyDays && <span className="basis-full text-[11px] text-muted-foreground">بالتناوب مع غيره.</span>}
+              {sessNotes.get(lk) && <span className="basis-full text-[11px] text-amber-900" data-testid={`quick-device-note-${lk}`}>{sessNotes.get(lk)}</span>}
             </div>
           );
         })}
