@@ -183,7 +183,7 @@ export function exerciseDoseIssues(phases: readonly { position: number; exercise
       continue;
     }
     const pres = exerciseDosePresence(x);
-    if (!pres.center || pres.home === false) out.push(unitsMissing(target, where, !pres.center, pres.home === false));
+    if (!pres.center || pres.home === false) out.push(unitsMissing(target, where, !pres.center, pres.home === false, x.home != null));
     if (hasHomeOrFrequency(x.visitNote)) {
       out.push({ code: "exercise_visit_dose_mixed", kind: "blocking", target,
         reasonAr: `${where}: ملاحظةُ الزيارة «${String(x.visitNote).trim()}» تقول تكراراً أو بيتاً — مكانُه تكرارُ البيت` });
@@ -196,12 +196,17 @@ export function exerciseDoseIssues(phases: readonly { position: number; exercise
   return out;
 }
 
-function unitsMissing(target: string, where: string, center: boolean, home: boolean): DoseIssue {
-  const parts = [
-    center ? "جرعةُ الزيارة غيرُ محدّدة — اكتب الأرقام (المجموعات · التكرار · الثبات) أو ملاحظةَ الزيارة (المدّة أو المسافة أو ما يُعمل في الزيارة)" : null,
-    home ? "جرعةُ المرّة في البيت غيرُ محدّدة — اكتب ملاحظةَ البيت (المدّة أو المسافة) أو «لا بيت»" : null,
-  ].filter(Boolean);
-  return { code: EXERCISE_DOSE_UNITS_MISSING, kind: "blocking", target, reasonAr: `${where}: ${parts.join("، و")} — الورقةُ المطبوعة تُنفَّذ كما هي` };
+/**
+ * رسالةُ `exercise_dose_units_missing` — تسمّي **الحقلَ الذي يرفع المنع وحده** (مراجعةُ التكملة ٢): جرعةُ البيت تتبع جرعةَ الزيارة
+ * (`exerciseDosePresence`)، فما دامت الزيارةُ ناقصة لا تُطلب ملاحظةُ البيت — كتابتُها وحدها لا ترفع المنع، وكتابةُ ملاحظة الزيارة ترفع الاثنين.
+ * وملاحظةُ البيت تُسمّى حين تكون الزيارةُ محدّدةً والبيتُ ناقصاً وحده (لا يقع بالقاعدة الحاليّة، ويبقى صحيحاً إن تغيّرت).
+ */
+function unitsMissing(target: string, where: string, center: boolean, home: boolean, hasHome = false): DoseIssue {
+  const msg = center
+    ? "جرعةُ الزيارة غيرُ محدّدة — اكتب الأرقام (المجموعات · التكرار · الثبات) أو ملاحظةَ الزيارة (المدّة أو المسافة أو ما يُعمل في الزيارة)"
+      + (hasHome ? "؛ وجرعةُ المرّة في البيت تتبعها ما لم تُكتب ملاحظةُ البيت" : "")
+    : home ? "جرعةُ المرّة في البيت غيرُ محدّدة — اكتب ملاحظةَ البيت (المدّة أو المسافة) أو «لا بيت»" : "";
+  return { code: EXERCISE_DOSE_UNITS_MISSING, kind: "blocking", target, reasonAr: `${where}: ${msg} — الورقةُ المطبوعة تُنفَّذ كما هي` };
 }
 
 /** يطبّق قراراً على تمرينٍ (المسوّدة أو اللقطة) — الأرقامُ والملاحظةُ والبيت، ونصُّ الجرعة القديم يُمحى (لا يبقى مصدرٌ ثانٍ). */

@@ -45,7 +45,7 @@ import { parsePlanEdit } from "@shared/physio_plan_versions";
 import { sanitizeTimingEntry, summarizeTiming } from "@shared/physio_agent_timing";
 import { evalTiming } from "./physio_agent/eval_view";
 import { briefText, buildPlanView, doctorSummary } from "@shared/physio_plan_view";
-import { exerciseDoseIssues, exerciseDosePresence, type DoseCheckExercise } from "@shared/physio_exercise_dose";
+import { exerciseDoseIssues, exerciseDosePresence, type DoseCheckExercise, type DoseIssue } from "@shared/physio_exercise_dose";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {
@@ -905,6 +905,37 @@ async function main() {
         exerciseDosePresence(await dx(WALK, { sets: 1 }))],
       [["exercise_dose_units_missing", `exercise:1:${WALK}`, true, true, true, true], [], { center: false, home: true }, { center: false, home: null },
         { center: true, home: null }, [], ["exercise_dose_units_missing"], ["exercise_dose_unstructured"], { center: true, home: null }]);
+    //  ص.٩ب — **الرسالةُ تسمّي ما يرفع المنع وحده** (مراجعةُ التكملة ٢): البيتُ يتبع الزيارة، فلا «اكتب ملاحظةَ البيت» والزيارةُ ناقصة —
+    //  كتابتُها وحدها لا ترفع المنع والرسالةُ هي هي، وملاحظةُ الزيارة وحدها ترفعه كلَّه.
+    const walkHomeOnly = exerciseDoseIssues([{ position: 1, exercises: [{ ...walkBare, home: { timesPerDay: 1, daysPerWeek: 7, noteAr: "١٠ دقائق" } }] }]);
+    const msgOf = (i?: DoseIssue) => [/ملاحظةَ الزيارة/.test(i?.reasonAr ?? ""), /اكتب ملاحظةَ البيت/.test(i?.reasonAr ?? ""), /«لا بيت»/.test(i?.reasonAr ?? ""),
+      /تتبعها/.test(i?.reasonAr ?? "")];
+    same("ص.٩ب الرسالةُ للزيارة وحدها: بلا أرقامٍ ولا ملاحظة ⟵ «ملاحظةَ الزيارة» و«تتبعها» بلا «اكتب ملاحظةَ البيت» ولا «لا بيت»؛ وبملاحظة البيت وحدها ما زال محجوباً بالرسالة نفسِها؛ "
+      + "وبملاحظة الزيارة وحدها لا شيء؛ وبلا بيت الرسالةُ بلا «تتبعها»",
+      [msgOf(walkIssue), walkHomeOnly.map((i) => i.code), msgOf(walkHomeOnly[0]),
+        await codesOf({ ...walkBare, visitNote: "٢٠ دقيقة", home: { timesPerDay: 1, daysPerWeek: 7, noteAr: null } }),
+        msgOf(exerciseDoseIssues([{ position: 1, exercises: [{ ...walkBare, home: null }] }])[0])],
+      [[true, false, false, true], ["exercise_dose_units_missing"], [true, false, false, true], [], [true, false, false, false]]);
+    //  ص.٩ج — **كلفةُ المانع على المكتبة كما هي** (مراجعةُ التكملة ٢): كلُّ مرحلةٍ في كلّ بروتوكول، منسوخةً كما هي، لا يقع فيها `exercise_dose_units_missing` —
+    //  البطاقاتُ بلا أرقامٍ كلُّها بنصّ جرعة، والمختلطُ منها كان يُعاد إلى الكاتب قبل المانع (`exercise_dose_unstructured`). فالجولةُ الزائدة لا تقع إلّا
+    //  حين يكتب الكاتبُ قراراً منظّماً بلا أرقامٍ ولا ملاحظة زيارة — وفي المسار السريع (الركبةُ وألمُ الظهر بنوعيه) كذلك.
+    const libRows = await q(`SELECT p.code, ph.position, pe.exercise_id, pe.sets, pe.reps, pe.hold_seconds, pe.rest_seconds, pe.dose_note,
+        e.sets AS cs, e.reps AS cr, e.hold_seconds AS ch, e.rest_seconds AS crs, e.dose_note AS cdn
+      FROM physio_protocols p JOIN physio_protocol_phases ph ON ph.protocol_id = p.id
+      JOIN physio_protocol_phase_exercises pe ON pe.phase_id = ph.id JOIN physio_exercises e ON e.id = pe.exercise_id
+      WHERE p.id <> $1 AND e.code NOT LIKE 'TEST-%'`, [P]);
+    const libPhases = new Map<string, DoseCheckExercise[]>();
+    for (const r of libRows) {
+      const k = `${r.code}|${r.position}`; const a = libPhases.get(k) ?? []; libPhases.set(k, a);
+      a.push({ exerciseId: r.exercise_id, nameAr: r.code, sets: r.sets, reps: r.reps, holdSeconds: r.hold_seconds, restSeconds: r.rest_seconds, doseNote: r.dose_note,
+        card: { dose: { doseNote: r.cdn, sets: r.cs, reps: r.cr, holdSeconds: r.ch, restSeconds: r.crs } } });
+    }
+    const libIssues = [...libPhases].flatMap(([k, ex]) => exerciseDoseIssues([{ position: 1, exercises: ex }]).map((i) => [k.split("|")[0], i.code]));
+    const fastCodes = ["knee-oa-geriatric", "lbp-acute-adult", "lbp-chronic-adult--cons"]; //  الأخيرُ رمزُ البروتوكول الحقيقيّ مؤقّتاً في هذه الحزمة.
+    same("ص.٩ج **المكتبةُ كما هي لا يقع فيها المانع**: صفُّ مرحلةٍ في كلّ بروتوكول بلا `exercise_dose_units_missing`، وبروتوكولاتُ المسار السريع الثلاثة فيها المختلطُ وحده (القديم)",
+      [libRows.length > 500, libIssues.filter(([, c]) => c === "exercise_dose_units_missing"),
+        fastCodes.map((c) => libIssues.some(([p, k]) => p === c && k === "exercise_dose_unstructured"))],
+      [true, [], [true, true, true]]);
 
     //  ص.١٠ — **على النقاط الحقيقية**: «المشي المتدرّج» في البروتوكول بلا أرقام (كما في ألم الظهر المزمن)؛ الكاتبُ يكتب قرارَه بلا جرعة ⟵ يُعاد إليه في كلّ جولة،
     //  والأخيرةُ تُحفظ مقترحاً «يمنع الاعتماد»، والاعتمادُ ٤٠٩ برسالةٍ تسمّي التمرينَ ومرحلتَه، والورقةُ «لا يبدأ التنفيذ».
