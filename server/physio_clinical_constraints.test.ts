@@ -36,7 +36,10 @@ import { softDeletePatient } from "./patients/trash_store";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import {
   constraintVerdict, examConstraints, isConstraintIssue, itemRequirementHits, stableFingerprint, type ConstraintSnapshotView,
+  agentConstraintRuleLines, MOVEMENT_TAGS,
 } from "@shared/physio_constraint_gate";
+import { parseExamV2 } from "@shared/physio_exam_v2";
+import { SEED as TAG_SEED, TAGS as TAG_LIST } from "./migrations/234_physio_exercise_movement_tags";
 import { parsePlanEdit } from "@shared/physio_plan_versions";
 import { sanitizeTimingEntry, summarizeTiming } from "@shared/physio_agent_timing";
 import { evalTiming } from "./physio_agent/eval_view";
@@ -877,6 +880,119 @@ async function main() {
       [evS.status, evalTiming({ createdAt: new Date(0), startedAt: new Date(0), finishedAt: new Date(10), stages: [], timing: tl }).breakdown?.model.writer.calls,
         evalTiming({ createdAt: new Date(0), startedAt: new Date(0), finishedAt: new Date(10), stages: [] }).breakdown],
       [404, 1, null]);
+
+    // ══ ي. جوابُ سليم Q8 (§4.iq): الركوعُ والقرفصاءُ والصلاةُ على الأرض و«أقصى ثنيٍ مسموح» تُطبَّق على الخطّة حتماً ═══════════════
+    console.log("\n── ي. قيودُ الركبة والورك والصلاة (Q8) ──");
+    {
+      const K = (keys: string[], core: Record<string, unknown> = {}) => examConstraints({ core: { movementRestrictions: keys, ...core } }, []);
+      const fromField = K(["no_kneeling", "no_deep_squat", "no_floor_prayer"], { kneeFlexionLimitDeg: 90, hipFlexionLimitDeg: 100 });
+      const pv = parseExamV2(minimalExamV3({ core: { movementRestrictions: ["no_kneeling", "no_floor_prayer"], kneeFlexionLimitDeg: 90, hipFlexionLimitDeg: 100 } }), { today, diagnosis: "د" });
+      const pvBad = parseExamV2(minimalExamV3({ core: { kneeFlexionLimitDeg: 200 } }), { today, diagnosis: "د" });
+      same("ي.١ **الخانة**: الخياراتُ الثلاثة قيود، و«أقصى ثنيٍ مسموح» قيدٌ بحدّه ونصّه («لا ثنيَ للركبة فوق 90°»)، والمعاينةُ تحفظها وترفض ما فوق المدى، "
+        + "والمفتاحُ الرقميّ لا يُكتب في خانة الخيارات",
+        [fromField.map((c) => [c.key, c.limitDeg ?? null, c.source]), fromField.find((c) => c.key === "knee_flexion_limit")?.labelAr,
+          pv.ok ? [pv.value.core.movementRestrictions, pv.value.core.kneeFlexionLimitDeg, pv.value.core.hipFlexionLimitDeg] : pv.error, pvBad.ok,
+          K(["knee_flexion_limit"]).length],
+        [[["no_kneeling", null, "exam_field"], ["no_deep_squat", null, "exam_field"], ["no_floor_prayer", null, "exam_field"], ["knee_flexion_limit", 90, "exam_field"], ["hip_flexion_limit", 100, "exam_field"]],
+          "لا ثنيَ للركبة فوق 90°", [["no_kneeling", "no_floor_prayer"], 90, 100], false, 0]);
+      const kh = (keys: string[], t: string, core: Record<string, unknown> = {}) =>
+        Array.from(new Set(itemRequirementHits([{ field: "steps", labelAr: "s", text: t }], K(keys, core)).map((h) => h.constraint)));
+      same("ي.٢ **النصّ**: الجثوُ والحبوُ للركوع (لا «يداك على ركبتيك» ولا الركوعُ في الصلاة)، والقرفصاءُ العميقةُ والمرحاضُ العربيّ (لا نصفُها)، "
+        + "والسجودُ والجلوسُ على الأرض والقيامُ منها (لا «الكرسيّ بدل السجود»)",
+        [kh(["no_kneeling"], "انزل على ركبتيك فوق وسادة"), kh(["no_kneeling"], "Quadruped position: on hands and knees"), kh(["no_kneeling"], "Place your hands on your knees and stand up"),
+          kh(["no_kneeling"], "الركوع في الصلاة بثني الوركين"),
+          kh(["no_deep_squat"], "انزل إلى القرفصاء العميقة"), kh(["no_deep_squat"], "استعمل المرحاض العربي"), kh(["no_deep_squat"], "نصف قرفصاء مستنداً إلى الحائط"), kh(["no_deep_squat"], "Mini squat to 45°"),
+          kh(["no_floor_prayer"], "عودةٌ متدرّجة إلى السجود"), kh(["no_floor_prayer"], "الصلاة على الكرسيّ بدل السجود"), kh(["no_floor_prayer"], "الجلوس على الأرض متربّعاً"),
+          kh(["no_floor_prayer"], "Getting up from the floor using a chair")],
+        [["no_kneeling"], ["no_kneeling"], [], [], ["no_deep_squat"], ["no_deep_squat"], [], [], ["no_floor_prayer"], [], ["no_floor_prayer"], ["no_floor_prayer"]]);
+      const lim = (t: string, core: Record<string, unknown>, fallback: "knee" | "hip" | null = null) =>
+        itemRequirementHits([{ field: "steps", labelAr: "s", text: t }], K([], core), { fallbackJoint: fallback }).map((h) => h.constraint);
+      same("ي.٣ **الزاويةُ المكتوبة بحدّها**: «١١٠° أو أكثر» و«105–110°» فوق 90 للركبة، و«حتى ٩٠°» متوافقة، وزاويةُ الورك لا تُحسب للركبة، "
+        + "و«Stopping at 90° → continue to 110°» بلا ذكر مفصل لبطاقة الركبة وحدها، والكعبُ إلى الإلية والركبةُ إلى الصدر",
+        [lim("اثنِ الركبة حتى ١١٠° أو أكثر", { kneeFlexionLimitDeg: 90 }), lim("Knee flexion to 105–110° by week 6", { kneeFlexionLimitDeg: 90 }),
+          lim("اثنِ الركبة حتى ٩٠°", { kneeFlexionLimitDeg: 90 }), lim("Hip flexion to 110°", { kneeFlexionLimitDeg: 90 }), lim("Hip flexion to 110°", { hipFlexionLimitDeg: 100 }),
+          lim("Stopping at 90° → continue to 110° or more", { kneeFlexionLimitDeg: 90 }, "knee"), lim("Stopping at 90° → continue to 110° or more", { kneeFlexionLimitDeg: 90 }),
+          lim("Heels to buttocks in prone", { kneeFlexionLimitDeg: 120 }), lim("سحب الركبة إلى الصدر", { hipFlexionLimitDeg: 100 })],
+        [["knee_flexion_limit"], ["knee_flexion_limit"], [], [], ["hip_flexion_limit"], ["knee_flexion_limit"], [], ["knee_flexion_limit"], ["hip_flexion_limit"]]);
+      same("ي.٣ب **الحدُّ يمنع ما تزيد زاويتُه اللازمة عليه**: الركوعُ (≈100°) بحدّ 90 لا بحدّ 120، والقرفصاءُ والسجودُ (≈130°) بحدّ 120",
+        [lim("انزل على ركبتيك فوق وسادة", { kneeFlexionLimitDeg: 90 }), lim("انزل على ركبتيك فوق وسادة", { kneeFlexionLimitDeg: 120 }),
+          lim("عودةٌ متدرّجة إلى السجود", { kneeFlexionLimitDeg: 120 }), lim("عودةٌ متدرّجة إلى السجود", { hipFlexionLimitDeg: 120 })],
+        [["knee_flexion_limit"], [], ["knee_flexion_limit"], []]);
+      //  بطاقاتٌ بوسومٍ ومناطق — بلا قاعدة بيانات.
+      const ex = (id: number, nameAr: string, steps: string, adaptedAr: string | null = null) =>
+        ({ exerciseId: id, nameAr, nameEn: nameAr, doseNote: null, doseNoteEn: null, note: null, noteEn: null, adaptedAr, card: { steps, stepsEn: null } });
+      const sv = (exercises: ReturnType<typeof ex>[], devices: ConstraintSnapshotView["devices"] = [], home: string | null = null, reviews: ConstraintSnapshotView["constraintReviews"] = []): ConstraintSnapshotView =>
+        ({ devices, texts: { homeProgramAr: home, homeProgramEn: null }, constraintReviews: reviews,
+          phases: [{ position: 1, nameAr: "م١", education: null, educationEn: null, notes: null, notesEn: null, exercises }] });
+      const cardOf = (region: string, tags: string[] = [], steps = "تمرينٌ هادئ") => ({ nameAr: null, nameEn: null, startPosition: null, startPositionEn: null, steps, stepsEn: null,
+        cues: null, cuesEn: null, easier: null, easierEn: null, harder: null, harderEn: null, equipment: null, equipmentEn: null, doseNote: null, doseNoteEn: null, region, movementTags: tags });
+      const cards = new Map([[1, cardOf("lumbar", ["kneeling"])], [2, cardOf("knee", ["knee_flex_gt90"])], [3, cardOf("cervical")], [4, cardOf("shoulder")], [5, cardOf("knee")]]);
+      const kinds = (v: ReturnType<typeof constraintVerdict>) => v.findings.map((f) => [f.target, f.kind]);
+      const tagV = constraintVerdict(sv([ex(1, "القطة والجمل", "تمرينٌ هادئ"), ex(2, "شدّ الركبة", "تمرينٌ هادئ")]), K(["no_kneeling"], { kneeFlexionLimitDeg: 90 }), cards);
+      same("ي.٤ **وسمُ البطاقة مخالفةٌ ولو سكت نصُّها** (الحبوُ لـ«لا ركوع»، وفوق 90° بحدّ 90) — وبتعليماتٍ معدَّلة «لم يُتحقَّق» للمراجعة، وبحدّ 120 لا يخالف وسمُ «فوق 90°»",
+        [kinds(tagV), tagV.findings[0]?.hits.map((h) => h.field),
+          kinds(constraintVerdict(sv([ex(1, "القطة والجمل", "تمرينٌ هادئ", "استلقِ على ظهرك وشدّ البطن")]), K(["no_kneeling"]), cards)),
+          kinds(constraintVerdict(sv([ex(2, "شدّ الركبة", "تمرينٌ هادئ")]), K([], { kneeFlexionLimitDeg: 120 }), cards))],
+        [[["exercise:1:1", "violation"], ["exercise:1:2", "violation"]], ["movementTags", "movementTags"], [["exercise:1:1", "unverified"]], [["exercise:1:2", "unverified"]]]);
+      const scopeV = (keys: string[], core: Record<string, unknown>) => kinds(constraintVerdict(sv([ex(3, "الرقبة", "حرّك رأسك ببطء"), ex(4, "الكتف", "ارفع الذراع"), ex(5, "الركبة", "اثنِ الركبة ببطء"), ex(9, "بلا بطاقة", "تمرين")],
+        [{ deviceCode: "electro", nameAr: "كهربائي", parameters: "15 دقيقة على الظهر" }, { deviceCode: "cpm", nameAr: "تحريك مستمر", parameters: "0-80" }], "المشي القصير يومياً"), K(keys, core), cards));
+      same("ي.٥ **«لم يُتحقَّق» للقيود الجديدة في بنود الطرف السفليّ وحدها**: الرقبةُ والكتفُ والكهربائيُّ على الظهر والمشيُ متوافقة، والركبةُ والبطاقةُ المجهولة وجهازُ التحريك تُراجَع — "
+        + "ومع قيدٍ قديم كلُّ بندٍ كما كان",
+        [scopeV([], { kneeFlexionLimitDeg: 90 }), scopeV(["no_lifting"], { kneeFlexionLimitDeg: 90 }).length],
+        [[["exercise:1:5", "unverified"], ["exercise:1:9", "unverified"], ["device:cpm", "unverified"]], 7]);
+      const fpOf = (deg: number) => constraintVerdict(sv([ex(5, "الركبة", "اثنِ الركبة ببطء")]), K([], { kneeFlexionLimitDeg: deg }), cards).findings[0]?.fingerprint;
+      const golden = constraintVerdict({ devices: [{ deviceCode: "electro", nameAr: "كهربائي", parameters: "15 دقيقة" }], texts: { homeProgramAr: "المشي يومياً", homeProgramEn: null },
+        phases: [{ position: 1, nameAr: "م١", education: "تعليم", educationEn: null, notes: null, notesEn: null, exercises: [
+          { exerciseId: 7, nameAr: "تنفّس", nameEn: "Breathing", doseNote: null, doseNoteEn: null, note: null, noteEn: null, card: { steps: "تنفّس ببطء", stepsEn: null } }] }] },
+        examConstraints({ core: { movementRestrictions: ["no_lifting", "no_trunk_twist"] }, module: { weightBearing: "partial" } }, []), new Map());
+      same("ي.٦ **البصمةُ بالحدّ**: تغييرُ «أقصى ثنيٍ مسموح» من 90 إلى 100 يُسقط المراجعة — **وبصماتُ القيود القديمة كما كانت قبل اليوم** (محسوبةٌ بشيفرة ed02f24)",
+        [fpOf(90) !== fpOf(100), golden.findings.map((f) => f.fingerprint)],
+        [true, ["959f13dbcc9eee89", "8e371fd79f8795e1", "e7cfbf8134ae8f8f", "78539792dc4aafe0"]]);
+      const lines = agentConstraintRuleLines(K(["no_floor_prayer"], { kneeFlexionLimitDeg: 90 }), { floorPrayerHabit: true });
+      same("ي.٧ **سطورُ القيود لكاتب الخطّة**: الحدُّ بدرجاته وما يمنعه، والصلاةُ على الكرسيّ إلزاميةٌ لمن يصلّي على الأرض",
+        [lines.map((l) => [l.key, l.limitDeg ?? null]), /beyond 90° of flexion/.test(lines.find((l) => l.key === "knee_flexion_limit")?.rule ?? ""),
+          /no kneeling, deep squat, floor prayer/.test(lines.find((l) => l.key === "knee_flexion_limit")?.rule ?? ""), /chair prayer .* mandatory/.test(lines.find((l) => l.key === "no_floor_prayer")?.rule ?? "")],
+        [[["no_floor_prayer", null], ["knee_flexion_limit", 90]], true, true, true]);
+      //  ي.٨ الوسومُ المزروعة (ترحيل ٢٣٤): كلُّ رمزٍ بطاقةٌ في المكتبة، وكلُّ وسمٍ معروفٌ للقاعدة، والقيدُ CHECK يرفض غيرَها.
+      const seeded = (await q(`SELECT code, movement_tags FROM physio_exercises WHERE code = ANY($1::text[])`, [Object.keys(TAG_SEED)])).map((r) => [r.code, r.movement_tags]);
+      let checkRejects = false;
+      try { await q(`UPDATE physio_exercises SET movement_tags = '{bogus}' WHERE id = $1`, [CTA]); } catch { checkRejects = true; }
+      same("ي.٨ **الوسومُ المزروعة**: كلُّ رمزٍ في الترحيل بطاقةٌ في المكتبة بوسومه، والوسومُ نفسُها في القاعدة والترحيل، والقيدُ يرفض وسماً مجهولاً",
+        [seeded.length === Object.keys(TAG_SEED).length, seeded.every(([c, t]) => JSON.stringify(t) === JSON.stringify(TAG_SEED[c as string])),
+          [...TAG_LIST].sort(), checkRejects], [true, true, [...MOVEMENT_TAGS].sort(), true]);
+      //  ي.٩ — **على النقاط الحقيقية**: «أقصى ثنيٍ مسموح للركبة 90» و«لا صلاةَ على الأرض»، وفي المرحلة الأولى ركوعٌ بنصّه وبطاقةٌ موسومةٌ بالحبو وزاويةٌ فوق الحدّ.
+      const CKN = await card("KN", "النزول إلى الركوع", "انزل على ركبتيك فوق وسادة ثم قم.", "whole_body");
+      const CTG = await card("TG", "تمرينُ الحوض", "حرّك الحوض للأمام والخلف ببطء.", "lumbar");
+      await q(`UPDATE physio_exercises SET movement_tags = '{kneeling}' WHERE id = $1`, [CTG]);
+      const CAN = await card("AN", "ثنيُ الركبة بالخطوة", "اثنِ الركبة حتى ١١٠° أو أكثر.", "knee");
+      const protoPh1 = Number((await q(`SELECT id FROM physio_protocol_phases WHERE protocol_id = $1 AND position = 1`, [P]))[0].id);
+      for (const [i, e] of [CKN, CTG, CAN].entries()) await q(`INSERT INTO physio_protocol_phase_exercises (phase_id, exercise_id, position, sets, reps) VALUES ($1, $2, $3, 2, 10)`, [protoPh1, e, 20 + i]);
+      const pY = await patient("سالم ناجي");
+      const sY = await sign(pY, "ما بعد جراحة الظهر — الجرّاح: لا تتجاوز الركبة 90 درجة ولا صلاة على الأرض", postOp({ movementRestrictions: ["no_floor_prayer"], kneeFlexionLimitDeg: 90 }));
+      resetModel();
+      //  وجرعةُ كلّ بطاقةٍ في المرحلة الأولى منظّمة (ومنها ما أضافه «ص.» إلى البروتوكول) — فلا يحجب الاعتمادَ إلّا القيود.
+      const ph1Cards = (await q(`SELECT ppe.exercise_id FROM physio_protocol_phase_exercises ppe WHERE ppe.phase_id = $1`, [protoPh1])).map((r) => Number(r.exercise_id));
+      const planY = { ...plan(HOME_OK), exercise_doses: [...STRUCTURED_DOSES, ...ph1Cards.filter((id) => !STRUCTURED_DOSES.some((d) => d.phase === 1 && d.exercise_id === id))
+        .map((id) => ({ phase: 1, exercise_id: id, ...nums, visit_note_ar: null, home: { times_per_day: 2, days_per_week: 7, note_ar: null } }))] };
+      for (let i = 0; i < 3; i++) { queues.writer.push(msg([tu("submit_plan", planY)])); queues.reviewer.push(pass()); }
+      await runAgentOnce({ skipReconcile: true });
+      const jY = (await jobsOf(pY))[0];
+      const plY = await planOfJob(Number(jY.id));
+      const prY = await proposal(Number(plY.id));
+      const violY = prY.constraintCheck.findings.filter((f: any) => f.kind === "violation").map((f: any) => f.target).sort();
+      const writerSawLimit = calls.filter((c) => c.role === "writer").slice(1).every((c) => JSON.stringify(c.body).includes("exam_constraint_violation"));
+      same("ي.٩ **على النقاط الحقيقية**: القيدان في «قيود المعاينة» والكاتبُ تُعاد إليه المخالفة، والبنودُ الثلاثة مخالفة (النصُّ والوسمُ والزاوية)، والكهربائيُّ لا يُراجَع",
+        [sY.ask.status, jY.status, prY.constraintCheck.constraints.map((c: any) => [c.key, c.limitDeg ?? null]).sort(), writerSawLimit, violY,
+          prY.constraintCheck.findings.some((f: any) => f.target === "device:electro")],
+        [202, "succeeded", [["knee_flexion_limit", 90], ["no_floor_prayer", null]], true, [`exercise:1:${CAN}`, `exercise:1:${CKN}`, `exercise:1:${CTG}`].sort(), false]);
+      const aY1 = await approve(Number(plY.id));
+      const rmY = await fix(Number(plY.id), { removeExercises: [{ phase: 1, exerciseId: CKN }, { phase: 1, exerciseId: CTG }, { phase: 1, exerciseId: CAN }] });
+      const rvY = await fix(Number(plY.id), { reviewTargets: (rmY.json?.findings ?? []).map((f: any) => f.target) });
+      const aY2 = await approve(Number(plY.id));
+      same("ي.١٠ **الاعتمادُ محجوبٌ بها** (٤٠٩)، و«أزِل» ثمّ مراجعةُ ما بقي ⟵ يُعتمد",
+        [aY1.status, aY1.json?.code, rmY.status, (rmY.json?.findings ?? []).filter((f: any) => f.kind === "violation").length, rvY.status, aY2.status],
+        [409, "proposal_gates_blocking", 200, 0, 200, 200]);
+    }
 
     console.log(`\n⏱️  مدّةُ سيناريو «أ» (بنموذجٍ مزيّف): ${((Date.now() - t0) / 1000).toFixed(1)} ث — لا تقيس زمنَ النموذج الحقيقيّ`);
   } finally {

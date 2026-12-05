@@ -3263,6 +3263,8 @@ export const physioExercises = pgTable("physio_exercises", {
   perSide: boolean("per_side").notNull().default(false),
   homeSuitable: boolean("home_suitable").notNull().default(true),
   images: jsonb("images").$type<{ key: string; captionAr: string; captionEn: string; search: string }[]>().notNull().default([]),
+  //  وسومُ الحركة المنظّمة (ترحيل ٢٣٤ — §4.iq): ما تتطلّبه البطاقةُ بنفسها (الركوعُ والقرفصاءُ والصلاةُ على الأرض وثنيٌ فوق 90°).
+  movementTags: text("movement_tags").array().notNull().default(sql`'{}'::text[]`),
   status: text("status").notNull().default("draft"),
   approvedBy: integer("approved_by").references(() => systemUsers.id),
   approvedByName: text("approved_by_name"),
