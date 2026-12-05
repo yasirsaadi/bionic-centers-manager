@@ -1,4 +1,5 @@
 // **مكتبةُ بروتوكولات العلاج الطبيعي** (ترحيل ١٠٦، §4.cj) — طبقةُ البيانات. القواعدُ في `shared/physio_protocols.ts`.
+import { deviceLineKey, variantOf } from "@shared/physio_device_variant";
 import { digitText } from "@shared/digits";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
@@ -36,6 +37,8 @@ export interface DeviceLineInput {
   /** §4.dn (ترحيل ١٣١) — الموعدُ الدوريّ: كلّ كم يوماً وكم مرّة؛ `null` بلا موعد (في كلّ جلسة أو بالتناوب). */
   everyDays?: number | null;
   times?: number | null;
+  /** ترحيل ٢٣٣ (§4.is) — استعمالُ الجهاز؛ `''`/غائبٌ = السطرُ الوحيد. */
+  variantKey?: string; variantAr?: string | null; variantEn?: string | null;
 }
 export interface ProtocolInput {
   code: string; titleAr: string; titleEn: string; category: string; ageGroup: string;
@@ -108,6 +111,7 @@ export async function getProtocol(id: number) {
     params: physioProtocolDevices.params, centreUse: physioProtocolDevices.centreUse,
     everyDays: physioProtocolDevices.everyDays, times: physioProtocolDevices.times,
     displayOrder: physioProtocolDevices.displayOrder,
+    variantKey: physioProtocolDevices.variantKey, variantAr: physioProtocolDevices.variantAr, variantEn: physioProtocolDevices.variantEn,
     code: devices.code, nameAr: devices.nameAr, nameEn: devices.nameEn,
   }).from(physioProtocolDevices).innerJoin(devices, eq(devices.id, physioProtocolDevices.deviceId))
     .where(eq(physioProtocolDevices.protocolId, id))
@@ -188,13 +192,16 @@ async function writeDevices(tx: any, protocolId: number, lines: DeviceLineInput[
     protocolId, deviceId: l.deviceId, evidence: l.evidence, parameters: l.parameters, minutes: l.minutes, note: l.note,
     parametersEn: l.parametersEn, noteEn: l.noteEn, params: l.params ?? {}, centreUse: l.centreUse ?? null,
     everyDays: l.everyDays ?? null, times: l.times ?? null, displayOrder: i,
+    variantKey: variantOf(l.variantKey), variantAr: l.variantAr ?? null, variantEn: l.variantEn ?? null,
   })));
 }
 
 /** يتأكّد أنّ الأجهزة موجودةٌ وفعّالة وغيرُ مكرّرة — ويُرجع رمزَ كلٍّ واسمَه (لموانع الاعتماد، §4.dn). */
 export async function assertDevices(lines: DeviceLineInput[]): Promise<{ id: number; code: string; nameAr: string; nameEn: string }[]> {
-  const ids = lines.map((l) => l.deviceId);
-  if (new Set(ids).size !== ids.length) throw new ProtocolError(400, "جهازٌ مكرّر في البروتوكول");
+  //  ترحيل ٢٣٣ — المكرّرُ هو الجهازُ نفسُه **بالاستعمال نفسِه**؛ واستعمالان للجهاز سطران.
+  const keys = lines.map((l) => deviceLineKey(l.deviceId, l.variantKey));
+  if (new Set(keys).size !== keys.length) throw new ProtocolError(400, "جهازٌ مكرّر في البروتوكول (بالاستعمال نفسِه)");
+  const ids = Array.from(new Set(lines.map((l) => l.deviceId)));
   if (!ids.length) return [];
   const found = await db.select({ id: devices.id, code: devices.code, nameAr: devices.nameAr, nameEn: devices.nameEn })
     .from(devices).where(and(inArray(devices.id, ids), eq(devices.isActive, true)));
@@ -437,6 +444,8 @@ export async function protocolBrief(id: number, lang: ProtocolLang, activeBranch
       ...text,
       devices: p.devices.map((d) => ({
         device: en ? d.nameEn : d.nameAr, deviceOtherLanguage: en ? d.nameAr : d.nameEn, code: d.code,
+        //  ترحيل ٢٣٣ — استعمالُ الجهاز (سطرٌ لكلّ استعمال).
+        ...(d.variantKey ? { use: en ? (d.variantEn ?? d.variantAr) : d.variantAr } : {}),
         evidence: (en ? EVIDENCE_LABELS_EN : EVIDENCE_LABELS)[d.evidence as EvidenceLevel] ?? d.evidence,
         //  ترحيل ١٢٢ — ما يحكم الخطّة في المركز، منفصلاً عن درجة الدليل.
         centreUse: `${(en ? CENTRE_USE_LABELS_EN : CENTRE_USE_LABELS)[d.centreUse as CentreUse]} — ${(en ? CENTRE_USE_HINTS_EN : CENTRE_USE_HINTS)[d.centreUse as CentreUse]}`,

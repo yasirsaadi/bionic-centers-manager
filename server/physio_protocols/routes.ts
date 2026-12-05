@@ -12,6 +12,7 @@
 //   GET    /api/physio/protocol-images/:imageId          — الصورةُ نفسُها (قراءة)
 //   GET    /api/physio/devices                            — الأجهزةُ وتوفّرُها بالفروع (قراءة)
 //   PUT    /api/physio/devices/:deviceId/branches/:branchId — تبديلُ التوفّر (`canManageDeviceAvailability`)
+import { variantKeyError, variantOf } from "@shared/physio_device_variant";
 import { settingsReminderInfo } from "./settings_reminders";
 import type { Express } from "express";
 import multer from "multer";
@@ -82,7 +83,13 @@ export function parseProtocolBody(b: any): store.ProtocolInput | string {
     //  §4.dn — الموعدُ الدوريّ (كلّ كم يوماً وكم مرّة)؛ الغائبُ (شاشةٌ أقدم) بلا موعد.
     const schedule = normalizeSchedule(d?.everyDays, d?.times);
     if (typeof schedule === "string") return schedule;
-    devicesIn.push({ deviceId, evidence: d.evidence, parameters: text(d?.parameters, DEVICE_TEXT_MAX), minutes, note: text(d?.note, DEVICE_TEXT_MAX),
+    //  ترحيل ٢٣٣ (§4.is) — استعمالُ الجهاز: مفتاحُه ووصفُه؛ الغائبُ (شاشةٌ أقدم) هو السطرُ الوحيد.
+    const variantKey = variantOf(d?.variantKey);
+    const badVariant = variantKeyError(variantKey);
+    if (badVariant) return badVariant;
+    const variantAr = variantKey ? text(d?.variantAr, 120) : null;
+    if (variantKey && !variantAr) return "اكتب وصفَ استعمال الجهاز";
+    devicesIn.push({ deviceId, variantKey, variantAr, variantEn: variantKey ? text(d?.variantEn, 120) : null, evidence: d.evidence, parameters: text(d?.parameters, DEVICE_TEXT_MAX), minutes, note: text(d?.note, DEVICE_TEXT_MAX),
       parametersEn: text(d?.parametersEn, DEVICE_TEXT_MAX), noteEn: text(d?.noteEn, DEVICE_TEXT_MAX), params, centreUse: isCentreUse(d?.centreUse) ? d.centreUse : null,
       ...schedule });
   }

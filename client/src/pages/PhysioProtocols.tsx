@@ -3,6 +3,7 @@
 //   /physio/protocols/:id   — البروتوكولُ كاملاً: الأجهزةُ بدرجة دليلها وتوفّرِها، والتمارين، والموانع، والمراجع، والصور.
 // العربيةُ للنصّ، والمصطلحُ الطبيّ بالإنكليزية بجانبه (قرارُ المالك). وكلُّ قرار صلاحيةٍ من الخادم (`canEdit`/`canApprove`).
 import { toEnglishDigits } from "@shared/digits";
+import { deviceLineKey } from "@shared/physio_device_variant";
 import { useMemo, useState } from "react";
 import { Link, useLocation, useRoute } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -72,6 +73,8 @@ interface DeviceLine {
   centreUse?: CentreUse; centreUseSet?: boolean;
   //  §4.dn — الموعدُ الدوريّ: كلّ كم يوماً وكم مرّة.
   everyDays?: number | null; times?: number | null;
+  //  ترحيل ٢٣٣ (§4.is) — استعمالُ الجهاز: سطرٌ لكلّ استعمال؛ `''` السطرُ الوحيد.
+  variantKey?: string; variantAr?: string | null; variantEn?: string | null;
   code?: string; nameAr?: string; nameEn?: string; availableBranchIds?: number[];
 }
 interface Protocol {
@@ -449,8 +452,9 @@ export function PhysioProtocolDetail() {
                   const params = txt(d, "parameters");
                   const note = txt(d, "note");
                   return (
-                    <tr key={d.deviceId} className="border-t align-top" data-testid={`protocol-device-${d.code}`}>
+                    <tr key={deviceLineKey(d.deviceId, d.variantKey)} className="border-t align-top" data-testid={`protocol-device-${deviceLineKey(d.code ?? d.deviceId, d.variantKey)}`}>
                       <td className="p-2"><div className="font-medium">{lang === "en" ? d.nameEn : d.nameAr}</div>
+                        {d.variantKey && <div className="text-xs font-semibold text-sky-800" data-testid={`protocol-device-variant-${d.variantKey}`}>{lang === "en" ? (d.variantEn ?? d.variantAr) : d.variantAr}</div>}
                         <div className={`text-xs text-muted-foreground ${start}`} dir={lang === "en" ? "rtl" : "ltr"}>{lang === "en" ? d.nameAr : d.nameEn}</div>
                         {d.code === DRY_NEEDLING_DEVICE_CODE && <div className="text-[11px] text-red-700 mt-0.5">{t.needle}</div>}</td>
                       <td className="p-2 space-y-1">
@@ -588,7 +592,8 @@ function ProtocolEditor({ initial, onClose }: { initial: Protocol | null; onClos
     deviceId: d.deviceId, evidence: d.evidence, parameters: d.parameters, minutes: d.minutes, note: d.note,
     parametersEn: d.parametersEn ?? null, noteEn: d.noteEn ?? null, params: d.params ?? {},
     //  الفعّالُ يُحفَظ مكتوباً: ما يراه سليم في الصفحة هو ما يُكتب.
-    centreUse: d.centreUse, everyDays: d.everyDays ?? null, times: d.times ?? null })));
+    centreUse: d.centreUse, everyDays: d.everyDays ?? null, times: d.times ?? null,
+    variantKey: d.variantKey ?? "", variantAr: d.variantAr ?? null, variantEn: d.variantEn ?? null })));
   const [refs, setRefs] = useState<ProtocolReference[]>(() => initial?.references ?? []);
   const set = (k: keyof typeof f) => (e: any) => setF((p) => ({ ...p, [k]: typeof e === "string" ? e : e.target.value }));
   const unused = useMemo(() => (matrix.data?.devices ?? []).filter((d) => !lines.some((l) => l.deviceId === d.id)), [matrix.data, lines]);
@@ -684,8 +689,15 @@ function ProtocolEditor({ initial, onClose }: { initial: Protocol | null; onClos
               و«الموعدُ الدوريّ» (كلّ كم يوماً وكم مرّة) يُخرج الجهازَ من «كلّ جلسة» ومن التناوب فيُطلب حين يحين موعدُه — كالموجات الصادمة أسبوعياً.
               والخاناتُ بنجمةٍ حمراء إعداداتٌ من جهاز المركز لا يُعتمد البروتوكولُ قبلها.</p>
             {lines.map((l, i) => (
-              <div key={l.deviceId} className="grid gap-2 sm:grid-cols-[1fr_9rem_9rem_5rem_auto] items-start border-b pb-2" data-testid={`pf-device-${i}`}>
+              <div key={`${deviceLineKey(l.deviceId, l.variantKey)}-${i}`} className="grid gap-2 sm:grid-cols-[1fr_9rem_9rem_5rem_auto] items-start border-b pb-2" data-testid={`pf-device-${i}`}>
                 <div><div className="font-medium">{nameOf(l.deviceId)?.nameAr} <span className="text-xs text-muted-foreground" dir="ltr">{nameOf(l.deviceId)?.nameEn}</span></div>
+                  {/*  ترحيل ٢٣٣ — وصفُ الاستعمال لسطرٍ له مفتاح (إلزاميٌّ بالعربية). */}
+                  {l.variantKey ? (
+                    <div className="grid gap-1 sm:grid-cols-2 mt-1">
+                      <Input placeholder="الاستعمال (مثلاً: هبوط القدم — FES)" value={l.variantAr ?? ""} onChange={(e) => setLine(i, { variantAr: e.target.value || null })} data-testid={`pf-device-${i}-variantAr`} />
+                      <Input dir="ltr" placeholder="Use (e.g. Drop foot — FES)" value={l.variantEn ?? ""} onChange={(e) => setLine(i, { variantEn: e.target.value || null })} data-testid={`pf-device-${i}-variantEn`} />
+                    </div>
+                  ) : null}
                   <div className="grid gap-1 sm:grid-cols-2 mt-1">
                     <Input placeholder="المعاملات (الشدّة، التردّد، الموضع…)" value={l.parameters ?? ""} onChange={(e) => setLine(i, { parameters: e.target.value || null })} />
                     <Input dir="ltr" placeholder="Parameters (intensity, frequency, site…)" value={l.parametersEn ?? ""} onChange={(e) => setLine(i, { parametersEn: e.target.value || null })} data-testid={`pf-device-${i}-paramsEn`} />
@@ -735,6 +747,14 @@ function ProtocolEditor({ initial, onClose }: { initial: Protocol | null; onClos
                     onClick={() => setLines((xs) => moveItem(xs, i, -1))}><ArrowUp className="w-4 h-4" /></Button>
                   <Button variant="ghost" size="icon" className="h-8 w-8" disabled={i === lines.length - 1} aria-label="أسفل" data-testid={`pf-device-${i}-down`}
                     onClick={() => setLines((xs) => moveItem(xs, i, 1))}><ArrowDown className="w-4 h-4" /></Button>
+                  {/*  ترحيل ٢٣٣ — استعمالٌ آخر للجهاز نفسِه: سطرٌ بإعداداته (بمفتاحٍ جديد). */}
+                  <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="استعمالٌ آخر لهذا الجهاز" title="استعمالٌ آخر لهذا الجهاز" data-testid={`pf-device-${i}-add-variant`}
+                    onClick={() => setLines((xs) => {
+                      const used = new Set(xs.filter((x) => x.deviceId === l.deviceId).map((x) => x.variantKey ?? ""));
+                      let n = 2; while (used.has(`use-${n}`)) n++;
+                      const next: DeviceLine = { ...l, variantKey: `use-${n}`, variantAr: null, variantEn: null, params: {}, parameters: null, parametersEn: null, note: null, noteEn: null };
+                      return [...xs.slice(0, i + 1), next, ...xs.slice(i + 1)];
+                    })}><Plus className="w-4 h-4" /></Button>
                   <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setLines((xs) => xs.filter((_, j) => j !== i))} aria-label="إزالة الجهاز"
                     data-testid={`pf-device-${i}-remove`}><Trash2 className="w-4 h-4" /></Button>
                 </div>

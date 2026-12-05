@@ -3216,7 +3216,11 @@ export const physioProtocolDevices = pgTable("physio_protocol_devices", {
   everyDays: integer("every_days"),
   times: integer("times"),
   displayOrder: integer("display_order").notNull().default(0),
-}, (t) => ({ uqProtocolDevice: unique("physio_protocol_devices_protocol_id_device_id_key").on(t.protocolId, t.deviceId) }));
+  //  ترحيل ٢٣٣ (§4.is) — استعمالُ الجهاز: سطرٌ لكلّ استعمال (`''` = السطرُ الوحيد، كلُّ ما قبله)، ووصفُه الظاهر.
+  variantKey: text("variant_key").notNull().default(""),
+  variantAr: text("variant_ar"),
+  variantEn: text("variant_en"),
+}, (t) => ({ uqProtocolDevice: unique("physio_protocol_devices_protocol_id_device_id_variant_key_key").on(t.protocolId, t.deviceId, t.variantKey) }));
 
 export const physioProtocolImages = pgTable("physio_protocol_images", {
   id: serial("id").primaryKey(),
@@ -3409,7 +3413,11 @@ export const physioPlanDevices = pgTable("physio_plan_devices", {
   //  ترحيل ٢٢١ — نطاقُ استعمال الجهاز بالزيارات (التجربة ٣١)؛ `NULL` = من أوّل الخطّة / إلى آخرها.
   visitsFrom: integer("visits_from"),
   visitsTo: integer("visits_to"),
-}, (t) => ({ uqPlanDevice: unique("physio_plan_devices_plan_id_device_id_key").on(t.planId, t.deviceId) }));
+  //  ترحيل ٢٣٣ (§4.is) — استعمالُ الجهاز: سطرٌ لكلّ استعمال (`''` = السطرُ الوحيد، كلُّ ما قبله)، ووصفُه الظاهر.
+  variantKey: text("variant_key").notNull().default(""),
+  variantAr: text("variant_ar"),
+  variantEn: text("variant_en"),
+}, (t) => ({ uqPlanDevice: unique("physio_plan_devices_plan_id_device_id_variant_key_key").on(t.planId, t.deviceId, t.variantKey) }));
 
 // ══ نسخةُ المريض من مراحل البروتوكول وتمارينها (ترحيل ١٢٣، §4.dd) ══════════════════════════
 //  يعدّلها الأخصائيُّ لهذا المريض ولا يمسّ البروتوكول. تتبع الخطّةَ في الحذف، والخطّةُ تتبع المريضَ في `deletePatient`.
@@ -3492,7 +3500,11 @@ export const physioPlanSessionItems = pgTable("physio_plan_session_items", {
   note: text("note"),
   //  ترحيل ١٢٢ — مساعدٌ لم يكن دورَه في الجلسة: ليس «لم يُنفَّذ» ولا انحرافاً.
   offTurn: boolean("off_turn").notNull().default(false),
-}, (t) => ({ uqSessionDevice: unique("physio_plan_session_items_session_id_device_id_key").on(t.sessionId, t.deviceId) }));
+  //  ترحيل ٢٣٣ (§4.is) — استعمالُ الجهاز: سطرٌ لكلّ استعمال (`''` = السطرُ الوحيد، كلُّ ما قبله)، ووصفُه الظاهر.
+  variantKey: text("variant_key").notNull().default(""),
+  variantAr: text("variant_ar"),
+  variantEn: text("variant_en"),
+}, (t) => ({ uqSessionDevice: unique("physio_plan_session_items_session_id_device_id_variant_key_key").on(t.sessionId, t.deviceId, t.variantKey) }));
 
 /** **تمارينُ الجلسة** (ترحيل ١٣٤، §4.dr) — تمرينٌ لكلّ سطر: نُفّذ أم لا وسببُه، وجرعتُه في الخطّة يومَها. يُحذف بحذف جلسته. */
 export const physioPlanSessionExercises = pgTable("physio_plan_session_exercises", {
