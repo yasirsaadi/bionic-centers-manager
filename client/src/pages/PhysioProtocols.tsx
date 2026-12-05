@@ -655,7 +655,7 @@ function ProtocolEditor({ initial, onClose }: { initial: Protocol | null; onClos
             <p className="font-semibold">الأجهزة: استعمالُ المركز ودرجةُ الدليل</p>
             <p className="text-[11px] text-muted-foreground">«استعمالُ المركز» وحده يحكم خطّةَ المريض: الأساسيُّ في كلّ جلسة، والمساعدُ يتناوب (جهازٌ مساعدٌ واحد في كلّ جلسة)، و«لا يُستخدم» لا يدخل الخطّة. ودرجةُ الدليل للمعرفة ولا تمنع شيئاً.
               و«الموعدُ الدوريّ» (كلّ كم يوماً وكم مرّة) يُخرج الجهازَ من «كلّ جلسة» ومن التناوب فيُطلب حين يحين موعدُه — كالموجات الصادمة أسبوعياً.
-              والخاناتُ بنجمةٍ حمراء إعداداتٌ من جهاز المركز لا يُعتمد البروتوكولُ قبلها.</p>
+              والإعداداتُ اختيارية: ما يُكتب في خاناتها من جهاز المركز يُتّبع، والفارغُ يعمل فيه الجهازُ ببرنامجه الداخليّ — ولا تمنع الاعتماد.</p>
             {lines.map((l, i) => (
               <div key={`${deviceLineKey(l.deviceId, l.variantKey)}-${i}`} className="grid gap-2 sm:grid-cols-[1fr_9rem_9rem_5rem_auto] items-start border-b pb-2" data-testid={`pf-device-${i}`}>
                 <div><div className="font-medium">{nameOf(l.deviceId)?.nameAr} <span className="text-xs text-muted-foreground" dir="ltr">{nameOf(l.deviceId)?.nameEn}</span></div>

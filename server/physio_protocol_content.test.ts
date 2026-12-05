@@ -85,8 +85,10 @@ import * as m183 from "./migrations/183_physio_whiplash_detail";
 import * as m184 from "./migrations/184_physio_multiple_sclerosis_detail";
 import * as m185 from "./migrations/185_physio_last_three_image_captions";
 import * as m186 from "./migrations/186_physio_protocol_references_restore";
+import { readFileSync } from "fs";
 import * as m233 from "./migrations/233_physio_device_modes_split";
 import * as m235 from "./migrations/235_physio_device_modes_borderline";
+import * as m236 from "./migrations/236_physio_device_settings_text";
 import { executionItemsError, sessionAdjunctLines } from "@shared/physio_plans";
 import { planSchedule } from "@shared/physio_plan_schedule";
 import { deviceLineKey } from "@shared/physio_device_variant";
@@ -1159,6 +1161,39 @@ async function main() {
     same("ن.١٨ **وأسطرُ ٢٣٣ التي عدّلها المشرفُ لا يُلحق بها الرابع** — بندٌ «أضِفه من المحرّر» والبندُ الحدّيّ مفتوح",
       [sc6.includes(m235.APPEND157.variantKey), it6["devices-modes-electro-shoulder"]?.[0], it6["devices-modes-pending"]?.[0]], [false, false, false]);
     same("ن.١٩ **وما علّمه سليم بقراره لا يُكتب فوقه**", (await itemsOf("frozen-shoulder-adult"))["device-shockwaves"], [true, "قراري"]);
+
+    // ══ س. نصُّ إعدادات الجهاز — ترحيل ٢٣٦ (جوابُ سليم Q5): «يملؤها المشرفُ قبل الاعتماد» تُعاد كتابتُها حيث النصُّ كما زُرع ══
+    console.log("\n── س. ترحيل ٢٣٦ — نصُّ إعدادات الجهاز ──");
+    for (const code of ["plantar-heel-pain-adult", "lateral-elbow-adult"]) await q(CONTENT.find((c) => c.PROTOCOL.code === code)!.sql);
+    //  المشرفُ عدّل نصَّ الموجات بالإنكليزية في مرفق التنس — فلا يُمسّ.
+    await q(`UPDATE physio_protocol_devices pd SET parameters_en = parameters_en || ' (edited)' FROM devices d
+        WHERE d.id = pd.device_id AND d.code = 'shockwaves' AND pd.protocol_id = $1`, [await pidOf("lateral-elbow-adult")]);
+    const OLD_AR = "يملؤها المشرفُ قبل الاعتماد", OLD_NOTE = "فتُطلب إعداداتُه قبل الاعتماد";
+    const shockText = async (code: string) => (await q(`SELECT pd.parameters AS a, pd.parameters_en AS e FROM physio_protocol_devices pd JOIN devices d ON d.id = pd.device_id
+        WHERE d.code = 'shockwaves' AND pd.protocol_id = $1`, [await pidOf(code)])).rows[0];
+    const audits236 = async () => Number((await q(`SELECT count(*)::int AS n FROM audit_log WHERE user_name = $1 AND entity_id = $2`, [m236.AUDIT_USER, await pidOf("plantar-heel-pain-adult")])).rows[0].n);
+    const latBefore = await shockText("lateral-elbow-adult");
+    const a36 = await audits236();
+    await q(m236.sql);
+    const heel = await shockText("plantar-heel-pain-adult");
+    const a36b = await audits236();
+    await q(m236.sql);
+    const left36 = (await q(`SELECT p.code FROM physio_protocol_devices pd JOIN physio_protocols p ON p.id = pd.protocol_id
+        WHERE pd.parameters LIKE $1 OR pd.note LIKE $2 ORDER BY 1`, [`%${OLD_AR}%`, `%${OLD_NOTE}%`])).rows.map((r) => r.code);
+    same("س.١ **نصُّ الموجات المزروع يقول «اختيارية … ولا تمنع الاعتماد» بالعربية والإنكليزية وباقيه كما هو**، وسطرُ تدقيقٍ واحد، والإعادةُ بلا أثر، "
+      + "**وما عدّله المشرفُ لا يُمسّ** (والجملةُ القديمة لم تبقَ إلّا فيه)",
+      [heel.a.includes(OLD_AR), heel.a.includes("اختيارية") && heel.a.includes("ولا تمنع الاعتماد"), /before approval/.test(heel.e), /do not block approval/.test(heel.e),
+        heel.a.replace(m236.REWRITES[0].new[0], m236.REWRITES[0].old[0]) === m143.PROTOCOL.devices.find((d) => d.code === "shockwaves")!.parameters![0],
+        a36b - a36, (await audits236()) - a36b, JSON.stringify(await shockText("lateral-elbow-adult")) === JSON.stringify(latBefore), left36],
+      [false, true, false, true, true, 1, 0, true, ["lateral-elbow-adult"]]);
+    same("س.٢ **ترحيلُ ٢٣٦ مسجَّلٌ في المشغّل بعد ٢٣٥**، وأهدافُه أسطرُ الموجات في البذور السبع (ومنها «لا يُستخدم» في ١٣١)",
+      [(() => { const src = readFileSync(new URL("./migrations/runner.ts", import.meta.url), "utf8"); return /migration235, migration236\]/.test(src) && /from "\.\/236_physio_device_settings_text"/.test(src); })(),
+        m236.TARGETS.every((t) => t.device === "shockwaves"), m236.TARGETS.some((t) => t.column === "note"), m236.TARGETS.length >= 12], [true, true, true, true]);
+    {
+      const ui = readFileSync(new URL("../client/src/pages/PhysioProtocols.tsx", import.meta.url), "utf8");
+      same("س.٣ **وشرحُ المحرّر لا يقول «لا يُعتمد البروتوكولُ قبلها»** — الإعداداتُ اختيارية والفارغُ ببرنامج الجهاز الداخليّ",
+        [/لا يُعتمد البروتوكولُ قبلها/.test(ui), /الإعداداتُ اختيارية[^<]*برنامجه الداخليّ[^<]*ولا تمنع الاعتماد/.test(ui)], [false, true]);
+    }
   } finally {
     await cleanup();
     httpServer.close();
