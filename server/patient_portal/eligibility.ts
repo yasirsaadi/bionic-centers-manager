@@ -32,6 +32,18 @@ export function eligiblePatientSql(alias = "p"): SQL {
   ))`;
 }
 
+/**
+ * **«نزّل التطبيق»** — تعريفٌ واحد لمستلمي الرسالة الجماعية (`broadcastAudienceTx`) وإشارة «لديه تطبيق المريض» في سجلّ المرضى (§4.id التكملة ٩):
+ * مؤهَّلٌ (`eligiblePatientSql`) **وجهازٌ داخلٌ نشِط على ملفّه هو** (`patient_portal_devices.patient_id` — غيرُ مُخرَج ولا منتهٍ).
+ * والجهازُ على ملفّ مَن دخل به: قريبُ العائلة الذي يراه من صندوق قريبه لا يُعدّ حاملاً للتطبيق — كما لا تصله الرسالةُ الجماعية باسمه.
+ * (الفهرسُ `idx_ppd_patient` — ترحيل ٢٢٤ — يكفي الـ`EXISTS`.)
+ */
+export function portalAppInstalledSql(alias = "p"): SQL {
+  const p = sql.raw(alias);
+  return sql`(${eligiblePatientSql(alias)}
+    AND EXISTS (SELECT 1 FROM patient_portal_devices d WHERE d.patient_id = ${p}.id AND d.revoked_at IS NULL AND d.expires_at > now()))`;
+}
+
 /** كلُّ المؤهَّلين — للاستعلامات الجامعة. */
 export const eligiblePatientIdsSql: SQL = sql`SELECT p.id FROM patients p WHERE ${eligiblePatientSql("p")}`;
 

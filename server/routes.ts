@@ -43,6 +43,7 @@ import { registerWeatherRoutes } from "./weather/routes";
 import { registerPatientCardRoutes } from "./patient_card/routes";
 import { registerPatientPortalRoutes } from "./patient_portal/routes";
 import { registerPatientBroadcastRoutes } from "./patient_portal/broadcast";
+import { portalAppInstalledSql } from "./patient_portal/eligibility";
 import { notePortalInvite, portalInviteMiddleware } from "./patient_portal/invite_notice";
 import { notifyNewPatient, testAndLink, TELEGRAM_SETTINGS } from "./notifications/telegram";
 import { z } from "zod";
@@ -2406,6 +2407,16 @@ export async function registerRoutes(
       }
     }
 
+    //  ══ **«لديه تطبيق المريض»** (طلبُ المالك ٢٠٢٦-١٢-٠٥ — §4.id التكملة ٩): إشارةٌ صغيرة بجانب الاسم ══
+    //  بتعريف مستلمي الرسالة الجماعية نفسِه (`portalAppInstalledSql`) — استعلامٌ واحد لمرضى الصفحة. **عرضٌ لا نطاق**.
+    const appInstalled = new Set<number>();
+    if (ids.length > 0) {
+      const app = await db.execute(sql`
+        SELECT p.id FROM patients p
+         WHERE p.id IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)}) AND ${portalAppInstalledSql("p")}`);
+      for (const r of app.rows as any[]) appInstalled.add(Number(r.id));
+    }
+
     // Tab-badge counts: patients in the selected branch scope, and of those,
     // patients with a visit on the selected day — independent of the search.
     //  **ونطاقُ الرقم نطاقُ القائمة تحته** (§4.ar البند ١١): كان الرقمُ لفرع التسجيل وحده، والقائمةُ تُظهر
@@ -2447,6 +2458,7 @@ export async function registerRoutes(
         ...(canViewPayments && scopedMoney.has(r.id) ? { scopedPaid: scopedMoney.get(r.id)!.paid } : {}),
         activeDeviceAssignments: assignmentsByPatient.get(r.id) ?? [],
         sharedBranchIds: sharedByPatient.get(r.id) ?? [],
+        hasPatientApp: appInstalled.has(r.id),
         ...(req.query.lastVisit === "1" ? {
           lastVisitReason: lastVisitByPatient.get(r.id)?.reason ?? null,
           lastVisitAt: lastVisitByPatient.get(r.id)?.at ?? null,

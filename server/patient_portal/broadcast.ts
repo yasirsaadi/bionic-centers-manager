@@ -11,7 +11,7 @@ import { getSession } from "../sessions_module/permissions";
 import { sendPatientPushes } from "../web_push/push";
 import { BROADCAST_KIND, broadcastDedupeKey, parseBroadcastText } from "@shared/patient_broadcast";
 import { PORTAL_PATH } from "@shared/patient_portal";
-import { eligiblePatientSql } from "./eligibility";
+import { portalAppInstalledSql } from "./eligibility";
 import { insertInboxTx } from "./store";
 
 type Ex = { execute: (q: any) => Promise<any> };
@@ -21,8 +21,7 @@ const rowsOf = async <T = any>(ex: Ex, q: any): Promise<T[]> => ((await ex.execu
 export async function broadcastAudienceTx(ex: Ex | null | undefined): Promise<number[]> {
   const rows = await rowsOf<{ id: number }>(ex ?? (db as any), sql`
     SELECT p.id FROM patients p
-     WHERE ${eligiblePatientSql("p")}
-       AND EXISTS (SELECT 1 FROM patient_portal_devices d WHERE d.patient_id = p.id AND d.revoked_at IS NULL AND d.expires_at > now())
+     WHERE ${portalAppInstalledSql("p")}
      ORDER BY p.id`);
   return rows.map((r) => Number(r.id));
 }

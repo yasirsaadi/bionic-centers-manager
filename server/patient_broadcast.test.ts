@@ -149,6 +149,28 @@ async function main() {
     const seenD = (await http("GET", "/api/portal/inbox", { cookie: ckCD })).body?.items?.filter((i: any) => i.text === T2).length;
     same("ج٧. **سلسلةُ العائلة غيرُ المتعدّية** (مراجعةُ Codex على #889): كلُّ فردٍ يرى الرسالةَ مرّةً واحدة — الطرفان والوسط",
       [Boolean(ckC), Boolean(ckCA), Boolean(ckCD), seenA, seenC, seenD], [true, true, true, 1, 1, 1]);
+
+    console.log("\n── د. «لديه تطبيق المريض» في سجلّ المرضى (§4.id التكملة ٩) ──");
+    const regFlags = async (sess: any, pids: number[]) => {
+      const r = await http("GET", "/api/patients/registry?pageSize=500", { session: sess });
+      const by = new Map<number, any>((r.body?.rows ?? []).map((x: any) => [Number(x.id), x]));
+      return pids.map((id) => by.get(id)?.hasPatientApp ?? "غائب");
+    };
+    const all = [pA, pB, pC, pD, cA, cC, cD];
+    same("د١. الإشارةُ لمن اشترى ودخل بجهازه وحده — لا للمشتري بلا تطبيق ولا لغير المشتري، وللمدير بصلاحية العرض كالمسؤول",
+      [await regFlags(S.admin, all), await regFlags(S.recv, all)],
+      [[true, true, false, false, true, true, true], [true, true, false, false, true, true, true]]);
+    //  الخروجُ، والانتهاءُ، وجهازٌ بلا أهليّة، والأهليّةُ تُفقد والجهازُ باقٍ.
+    await http("POST", "/api/portal/logout", { cookie: ckA });
+    await q(`UPDATE patient_portal_devices SET expires_at = now() - interval '1 minute' WHERE patient_id = $1`, [pB]);
+    await q(`INSERT INTO patient_portal_devices (patient_id, token_hash, expires_at) VALUES ($1, md5(random()::text), now() + interval '30 days')`, [pD]);
+    await q(`UPDATE prosthetic_work_orders SET status = 'cancelled' WHERE patient_id = $1`, [cC]);
+    const activeC = (await q(`SELECT count(*)::int n FROM patient_portal_devices WHERE patient_id = $1 AND revoked_at IS NULL AND expires_at > now()`, [cC]))[0].n;
+    same("د٢. بعد الخروج ⟵ لا، وبعد انتهاء الجهاز ⟵ لا، وجهازٌ نشِط بلا شراء ⟵ لا، وفقدُ الأهليّة والجهازُ نشِط ⟵ لا، والباقون كما هم",
+      [await regFlags(S.admin, all), activeC], [[false, false, false, false, true, false, true], 1]);
+    const audNow = (await http("GET", "/api/admin/patient-broadcasts", { session: S.admin })).body?.audience;
+    const flagged = (await http("GET", "/api/patients/registry?pageSize=500", { session: S.admin })).body?.rows?.filter((x: any) => x.hasPatientApp).length;
+    same("د٣. **تعريفٌ واحد**: عددُ المُشار إليهم في السجلّ = مستلمو الرسالة الجماعية الآن", [flagged, audNow], [2, 2]);
     void pC; void pD;
   } finally {
     await q(`DELETE FROM patient_inbox WHERE kind = 'broadcast'`);
