@@ -2592,6 +2592,66 @@ async function main() {
         await q(`UPDATE physio_protocols SET is_archived = false WHERE id = ANY($1::int[])`, [hidden]);
       }
 
+      // (b٢) **سيناريو التحقّق اليدويّ كاملاً — حالةُ الركبة عند العدّائين** (تقريرُ وكيل كروم ٢٠٢٦-١٢-٠٥: «خارج المكتبة» نحو ٢٠ دقيقة ثمّ
+      //  إعادةُ الاستعمال نحو دقيقة): «متلازمة الشريط الحرقفي الظنبوبي» ⟵ «خارج المكتبة» ⟵ الاعتمادُ يحفظ المسوّدة ⟵ مريضٌ ثانٍ بمجموعة «غير ذلك»
+      //  يُكتب على المسوّدة بجولة كاتبٍ واحدة **بلا بحثٍ ولا مراجعٍ ولا مدقّق** ⟵ الاعتمادُ ينجح. سلسلةٌ واحدة على المكتبة المزروعة الحقيقية
+      //  تجمع D1 («الحرقفي» ليس حرقاً) وD3 (المجموعة) وحفظَ البروتوكول وإعادةَ استعماله — فإن انكسر حلقةٌ منها سقط هذا القسم.
+      {
+        const ITB = "متلازمة الشريط الحرقفي الظنبوبي عند العدّائين";
+        const ITB_TITLE = "متلازمة الشريط الحرقفي الظنبوبي";
+        const draftAlert = "البروتوكولُ اقترحه Bionic AI من حالةٍ سابقة ولم يعتمده المشرفُ بعد — راجِعه قبل الاعتماد";
+        const pia = await patient("ركبة عداء اول");
+        await sign(pia, { diagnosis: ITB }); await waitJobs(pia, 1); await onlyThis(pia);
+        resetModel();
+        const oolItb = oolPlan({ devices: [dev("electro", { btl_model_id: "btl-4825s-electro" })], phases: [phase([exRow(EX1)])],
+          library_protocol: lp({ title_ar: ITB_TITLE, title_en: "Iliotibial band syndrome", category: "lower_limb", summary_ar: "برنامجٌ عامّ لألم الركبة الجانبيّ عند العدّائين" }),
+          sources: [{ title: "Guide", url: GUIDE, org: "Org", year: 2024, used_for: "dose" }] });
+        queues.writer.push(toOol(), msg([...fetchBlocks(GUIDE), tu("submit_plan", oolItb)], "tool_use", { server_tool_use: { web_search_requests: 0, web_fetch_requests: 1 } }));
+        queues.reviewer.push(pass());
+        queues.auditor.push(auditMsg("pass"));
+        await runAgentOnce({ skipReconcile: true });
+        const jia = (await jobsOf(pia))[0];
+        same("PF.19 الركبة **الحالةُ الأولى ⟵ «خارج المكتبة» تنجح** بلا تناقضٍ نصّيّ، وبمراجعٍ ومدقّق وبحثها",
+          [jia.status, jia.error_code ?? null, jia.result?.protocolFirst?.path, (jia.result?.gateLog ?? []).some((e: any) => /^text:|exam_confirmation/.test(String(e.code))),
+            calls.filter((c) => c.role === "reviewer").length, calls.filter((c) => c.role === "auditor").length, jia.result?.usage?.webFetches],
+          ["succeeded", null, "out_of_library", false, 1, 1, 1]);
+        //  لا استثناءَ يُسقط ما بعد القسم: خطّةٌ لم تُكتب ⟵ تأكيداتٌ ساقطة بأسمائها لا خطأٌ يوقف الحزمة (المراجعةُ العكسية تقيس كلَّ حارسٍ وحده).
+        const pia1 = (await planOfJob(Number(jia.id))) ?? { id: 0 };
+        const apA = pia1.id ? await call("POST", `/api/physio/plans/${pia1.id}/approve`, S.admin, await approveBody(pia1.id, [], S.admin)) : { status: 0, json: null };
+        const itbId = Number(apA.json?.draftProtocolId);
+        const rowA = (await q(`SELECT code, status, title_ar, source_plan_id, is_archived FROM physio_protocols WHERE id = $1`, [itbId]))[0];
+        same("PF.19ب الركبة **الاعتمادُ يحفظ البروتوكولَ مسوّدةً** برمز `opus-<الخطّة>` وعنوانه وخطّته المصدر، ويدخل الفهرسَ مسوّدةً من Bionic AI",
+          [apA.status, rowA?.code, rowA?.status, rowA?.title_ar, Number(rowA?.source_plan_id), rowA?.is_archived,
+            (await libraryIndex(db)).filter((l) => l.id === itbId).map((l) => [l.approved, l.origin])],
+          [200, `opus-${pia1.id}`, "draft", ITB_TITLE, Number(pia1.id), false, [[false, "opus"]]]);
+
+        const pib = await patient("ركبة عداء ثان");
+        await sign(pib, { diagnosis: ITB, assessment: minimalExamV3({ core: { group: "other", side: "right" } }) }); await waitJobs(pib, 1); await onlyThis(pib);
+        resetModel();
+        queues.writer.push(msg([tu("submit_plan", lib({ protocol_id: itbId, devices: [dev("electro", { btl_model_id: "btl-4825s-electro" })],
+          dose: { total_sessions: 12, sessions_per_week: 3, session_minutes: 45, why_en: null }, sources: [] }))]));
+        await runAgentOnce({ skipReconcile: true });
+        const jib = (await jobsOf(pib))[0];
+        const cB = ctxOfWriter(writerCalls()[0]);
+        same("PF.19ج الركبة **الحالةُ المشابهة تطابق المسوّدةَ أوّلاً** مع «غير ذلك» (D3) ولا يوقفها «الحرقفي» حرقاً على جلدٍ سليم (D1): أوّلُ القائمة القصيرة وبروتوكولُها في السياق، والطريقُ «matched» واختيارُها",
+          [jib.status, jib.error_code ?? null, cB?.library?.shortlist?.[0]?.id, cB?.library?.protocolDetail?.id, jib.result?.protocolFirst?.path,
+            jib.result?.protocolFirst?.chosenCode, (jib.result?.gateLog ?? []).some((e: any) => /^library_protocol_/.test(e.code))],
+          ["succeeded", null, itbId, itbId, "matched", `opus-${pia1.id}`, false]);
+        same("PF.19د الركبة **إعادةُ الاستعمال بلا بحثٍ ولا مراجعٍ ولا مدقّق** (سببُ الدقيقة مقابل العشرين): جولةُ كاتبٍ واحدة بلا أدوات `web_*` وبلا طلب بحث، و`reviewSkipped`",
+          [writerCalls().length, webTools(writerCalls()[0]), toolNames(writerCalls()[0]).includes("ask_questions"),
+            calls.filter((c) => c.role === "reviewer").length, calls.filter((c) => c.role === "auditor").length, jib.result?.reviewSkipped,
+            jib.result?.usage?.webSearches, jib.result?.usage?.webFetches, (jib.result?.fetchedUrls ?? []).length],
+          [1, [], false, 0, 0, "matched", 0, 0, 0]);
+        const pib1 = (await planOfJob(Number(jib.id))) ?? { id: 0 };
+        const ob19 = await maxOutbox();
+        const apB = pib1.id ? await call("POST", `/api/physio/plans/${pib1.id}/approve`, S.admin, await approveBody(pib1.id, [], S.admin)) : { status: 0, json: null };
+        same("PF.19هـ الركبة **اعتمادُ الخطّة على المسوّدة مع «غير ذلك» ينجح** بتنبيه «اقترحه Bionic AI» أوّلَها، **ولا يحفظ بروتوكولاً ثانياً ولا ينبّه ثانيةً**",
+          [apB.status, apB.json?.draftProtocolId ?? null, (jib.result?.final?.gated?.alerts ?? [])[0],
+            Number((await q(`SELECT count(*) FROM physio_protocols WHERE title_ar = $1`, [ITB_TITLE]))[0].count), (await outbox("physio_opus_protocol_saved", ob19)).length],
+          [200, null, draftAlert, 1, 0]);
+      }
+
+
       // (c) يطابق ثمّ «لا بروتوكولَ يناسب» ⟵ محادثةُ «خارج المكتبة» بميزانيّتها، ثمّ يُعتمد فيُحفظ بروتوكولاً مسوّدة (لا تكرار لما كان).
       const pf3 = await patient("ابهام زنادي اول");
       await sign(pf3, { diagnosis: "ألم أسفل الظهر المزمن" }); await waitJobs(pf3, 1); await onlyThis(pf3);
@@ -2766,7 +2826,6 @@ async function main() {
         same("PF.10هـ §4.iz **اعتمادُ الخطّة على المسوّدة مع «غير ذلك» ⟵ ينجح** (لا `library_protocol_*` في بوّابة الاعتماد)",
           [apO.status, /library_protocol/.test(JSON.stringify(apO.json ?? {}))], [200, false]);
       }
-
       // (f) المؤرشفُ مانعٌ كما كان ولو طابق.
       {
         const pf5 = await patient("مؤرشف");
