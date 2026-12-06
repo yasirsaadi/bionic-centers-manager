@@ -13,7 +13,7 @@ import { baghdadDayBounds } from "../storage";
 import { BOOK_EXPENSE_SECTION, HOSPITAL_RATIO_CATEGORY, type BranchCashConfig, type CashBook } from "@shared/cash_book";
 import {
   CUSTODY_SHARE_SUBCATEGORY, HOSPITAL_CUSTODY_START, custodyApplies, custodyBox, custodySendable, custodySendExceeds,
-  custodySettlementNote, custodyShareNote, settlementWarnings,
+  custodySettlementNote, custodyShareNote, settlementWarnings, refundHospitalShare, refundOwed, refundShareExceeds, type RefundOwedItem,
 } from "@shared/hospital_custody";
 import { addDays, branchConfigOf, lockDay, CashBookError } from "../cash_book/store";
 
@@ -79,19 +79,22 @@ async function custodyBalanceAll(branchId: number, book: CashBook, ex: Tx): Prom
 
 export interface SettlementRow {
   id: number; branchId: number; book: CashBook; settledOn: string; fromDay: string; toDay: string;
-  receivedAmount: number; hospitalShare: number; sentInRange: number; pct: number | null; note: string | null;
+  receivedAmount: number; hospitalShare: number; refundShareReceived: number; sentInRange: number; pct: number | null; note: string | null;
   returnEntryId: number | null; shareExpenseId: number | null; deliveryId: number | null;
   createdBy: number | null; createdByName: string | null; createdAt: string;
 }
 const SELECT_SETTLEMENT = sql`
   SELECT id, branch_id AS "branchId", book, settled_on::text AS "settledOn", from_day::text AS "fromDay", to_day::text AS "toDay",
-         received_amount AS "receivedAmount", hospital_share AS "hospitalShare", sent_in_range AS "sentInRange", pct, note,
+         received_amount AS "receivedAmount", hospital_share AS "hospitalShare",
+         refund_share_received AS "refundShareReceived", sent_in_range AS "sentInRange", pct, note,
          return_entry_id AS "returnEntryId", share_expense_id AS "shareExpenseId", delivery_id AS "deliveryId",
          created_by AS "createdBy", created_by_name AS "createdByName", created_at AS "createdAt"
     FROM hospital_custody_settlements`;
 
+//  تسويةُ مستحقّ الاسترجاع وحده لا تمسّ الذمّة — فلا تنبيهَ نسبةٍ ولا فرقٍ عمّا أُرسل.
 const withWarnings = (s: SettlementRow) => ({
-  ...s, warnings: settlementWarnings({ received: s.receivedAmount, share: s.hospitalShare, pct: s.pct, sentInRange: s.sentInRange }),
+  ...s, warnings: s.receivedAmount + s.hospitalShare > 0
+    ? settlementWarnings({ received: s.receivedAmount, share: s.hospitalShare, pct: s.pct, sentInRange: s.sentInRange }) : [],
 });
 
 export async function listSettlements(branchId: number, book: CashBook, limit = 200) {
@@ -118,6 +121,7 @@ async function sentByDay(branchId: number, book: CashBook, from: string, to: str
 async function overlapping(branchId: number, book: CashBook, from: string, to: string, ex: Tx = db as any) {
   return (await rows<SettlementRow>(ex, sql`${SELECT_SETTLEMENT}
     WHERE branch_id = ${branchId} AND book = ${book} AND deleted_at IS NULL AND from_day <= ${to} AND ${from} <= to_day
+      AND received_amount + hospital_share > 0
     ORDER BY from_day LIMIT 1`))[0] ?? null;
 }
 
@@ -129,8 +133,42 @@ async function unsettledDays(branchId: number, book: CashBook, upTo: string) {
        AND e.entry_date >= ${HOSPITAL_CUSTODY_START} AND e.entry_date <= ${upTo}
        AND NOT EXISTS (SELECT 1 FROM hospital_custody_settlements s
                         WHERE s.branch_id = e.branch_id AND s.book = e.book AND s.deleted_at IS NULL
+                          AND s.received_amount + s.hospital_share > 0
                           AND e.entry_date BETWEEN s.from_day AND s.to_day)
      GROUP BY e.entry_date ORDER BY e.entry_date`)).map((r) => ({ day: r.day, sent: Number(r.sent) }));
+}
+
+/**
+ * **استرجاعاتُ الدفتر التي على المستشفى نسبتُها** (ترحيل ٢٤٠): طلبٌ معتمَد بـ«يُطالَب المستشفى بنسبته»، دفعتُه في هذا الفرع
+ * من يوم بدء الذمّة حتى نهاية `upTo`، وحالتُه في هذا الدفتر. والمريضُ في السلّة يبقى — المالُ خرج فعلاً.
+ */
+async function refundOwedItems(branchId: number, cfg: BranchCashConfig, book: CashBook, upTo: string, ex: Tx = db as any): Promise<RefundOwedItem[]> {
+  const { start } = baghdadDayBounds(HOSPITAL_CUSTODY_START, HOSPITAL_CUSTODY_START);
+  const { endExclusive } = baghdadDayBounds(upTo, upTo);
+  const list = await rows<{ id: number; day: string; patient_id: number; name: string | null; code: string | null; amount: number }>(ex, sql`
+    SELECT r.id, to_char(p.date AT TIME ZONE 'Asia/Baghdad', 'YYYY-MM-DD') AS day, r.patient_id, pt.name, pt.patient_code AS code, r.amount
+      FROM patient_refund_requests r
+      JOIN payments p ON p.id = r.payment_id
+      JOIN patients pt ON pt.id = r.patient_id
+      LEFT JOIN patient_cases pc ON pc.id = r.case_id
+     WHERE r.status = 'approved' AND r.deduct_hospital IS TRUE AND p.branch_id = ${branchId}
+       AND p.date >= ${start!.toISOString()} AND p.date < ${endExclusive!.toISOString()} AND ${bookSql(cfg, book)}`);
+  return list.map((r) => ({
+    refundId: Number(r.id), day: r.day, patientId: Number(r.patient_id), patientName: r.name ?? "", patientCode: r.code ?? "",
+    amount: Number(r.amount), share: refundHospitalShare(Number(r.amount), cfg.hospitalRatioPct),
+  }));
+}
+
+async function refundCollectedSum(branchId: number, book: CashBook, upTo: string, ex: Tx = db as any): Promise<number> {
+  const [r] = await rows<{ t: string }>(ex, sql`
+    SELECT COALESCE(SUM(refund_share_received), 0)::bigint AS t FROM hospital_custody_settlements
+     WHERE branch_id = ${branchId} AND book = ${book} AND deleted_at IS NULL AND settled_on <= ${upTo}`);
+  return Number(r?.t ?? 0);
+}
+
+/** **«مستحقّ على المستشفى عن الاسترجاع»** حتى نهاية يوم — المجموعُ وما حُصّل وما بقي، واسمُ كلِّ مريضٍ بقي عليه شيء. */
+export async function refundOwedAt(branchId: number, cfg: BranchCashConfig, book: CashBook, upTo: string, ex: Tx = db as any) {
+  return refundOwed(await refundOwedItems(branchId, cfg, book, upTo, ex), await refundCollectedSum(branchId, book, upTo, ex));
 }
 
 /**
@@ -149,6 +187,7 @@ export async function custodyBoxFor(branchId: number, cfg: BranchCashConfig, boo
   return {
     start: HOSPITAL_CUSTODY_START, pct: cfg.hospitalRatioPct, ...custodyBox(prev, sent, settled),
     dayIncome, sendable: custodySendable(dayIncome, sent), settlements, unsettled: await unsettledDays(branchId, book, day),
+    refundOwed: await refundOwedAt(branchId, cfg, book, day),
   };
 }
 
@@ -171,9 +210,10 @@ export async function sendToCustody(p: { branchId: number; book: CashBook; day: 
 }
 
 /** معاينةُ التسوية قبل الحفظ: ما أُرسل في الأيّام المؤشَّرة يوماً يوماً، والتسويةُ المتداخلة إن وُجدت، ورصيدُ الذمّة. */
-export async function previewSettlement(branchId: number, book: CashBook, from: string, to: string, settledOn: string) {
+export async function previewSettlement(branchId: number, cfg: BranchCashConfig, book: CashBook, from: string, to: string, settledOn: string) {
   const days = await sentByDay(branchId, book, from, to);
   return {
+    refundOutstanding: (await refundOwedAt(branchId, cfg, book, settledOn)).outstanding,
     days, sentInRange: days.reduce((t, d) => t + d.sent, 0),
     overlap: await overlapping(branchId, book, from, to),
     balance: await custodyBalanceAt(branchId, book, settledOn),
@@ -186,20 +226,22 @@ export async function previewSettlement(branchId: number, book: CashBook, from: 
  */
 export async function createSettlement(p: {
   branchId: number; book: CashBook; settledOn: string; fromDay: string; toDay: string;
-  received: number; share: number; note: string | null; userId: number | null; userName: string | null;
+  received: number; share: number; refundShare?: number; note: string | null; userId: number | null; userName: string | null;
 }) {
+  const refundShare = p.refundShare ?? 0;
   const b = await branchConfigOf(p.branchId);
   if (!b || !custodyApplies(b.config, p.settledOn)) throw new CashBookError(400, `قاصة ذمة المستشفى لفرع ذي قار من ${HOSPITAL_CUSTODY_START}`);
   if (p.fromDay < HOSPITAL_CUSTODY_START) throw new CashBookError(400, `أيّامُ التسوية من ${HOSPITAL_CUSTODY_START} فما بعد — وما قبله بالطريقة القديمة («تسليم للمستشفى»)`);
   if (p.fromDay > p.toDay) throw new CashBookError(400, "يومُ «من» بعد يوم «إلى»");
   if (p.toDay > p.settledOn) throw new CashBookError(400, "لا تُسوّى أيّامٌ بعد يوم التسوية");
-  if (p.received + p.share <= 0) throw new CashBookError(400, "اكتب المبلغ المستلم أو نسبة المستشفى");
+  if (p.received + p.share + refundShare <= 0) throw new CashBookError(400, "اكتب المبلغ المستلم أو نسبة المستشفى أو مستحقّ الاسترجاع");
   const cfg = b.config;
   const section = BOOK_EXPENSE_SECTION[p.book];
   const out = await db.transaction(async (tx: any) => {
     await lockCustody(tx, p.branchId, p.book);
     await lockDay(tx, p.branchId, p.book, p.settledOn);
-    const clash = await overlapping(p.branchId, p.book, p.fromDay, p.toDay, tx);
+    //  تسويةٌ بمستحقّ الاسترجاع وحده لا تحجز أيّاماً — فلا تتعارض مع تسويةٍ للذمّة في أيّامها.
+    const clash = p.received + p.share > 0 ? await overlapping(p.branchId, p.book, p.fromDay, p.toDay, tx) : null;
     if (clash) {
       throw new CashBookError(409, `هذه الأيّام أو بعضُها في التسوية رقم ${clash.id} (${clash.fromDay} إلى ${clash.toDay}) — لا تُسوّى مرّتين`);
     }
@@ -208,16 +250,21 @@ export async function createSettlement(p: {
     if (total > balance) {
       throw new CashBookError(409, `مجموع التسوية ${total.toLocaleString("en-US")} أكبر من رصيد قاصة ذمة المستشفى (${balance.toLocaleString("en-US")})`);
     }
+    if (refundShare > 0) {
+      const owed = await refundOwedAt(p.branchId, cfg, p.book, p.settledOn, tx);
+      if (refundShare > owed.outstanding) throw new CashBookError(409, refundShareExceeds(owed.outstanding));
+    }
     const sentInRange = (await sentByDay(p.branchId, p.book, p.fromDay, p.toDay, tx)).reduce((t, d) => t + d.sent, 0);
     const [s] = await rows<{ id: number }>(tx, sql`
       INSERT INTO hospital_custody_settlements
-        (branch_id, book, settled_on, from_day, to_day, received_amount, hospital_share, sent_in_range, pct, note, created_by, created_by_name)
-      VALUES (${p.branchId}, ${p.book}, ${p.settledOn}, ${p.fromDay}, ${p.toDay}, ${p.received}, ${p.share}, ${sentInRange},
+        (branch_id, book, settled_on, from_day, to_day, received_amount, hospital_share, refund_share_received, sent_in_range, pct, note,
+         created_by, created_by_name)
+      VALUES (${p.branchId}, ${p.book}, ${p.settledOn}, ${p.fromDay}, ${p.toDay}, ${p.received}, ${p.share}, ${refundShare}, ${sentInRange},
               ${cfg.hospitalRatioPct}, ${p.note}, ${p.userId}, ${p.userName}) RETURNING id`);
     const [entry] = await rows<{ id: number }>(tx, sql`
       INSERT INTO cash_book_entries (branch_id, book, entry_date, kind, amount, note, created_by)
-      VALUES (${p.branchId}, ${p.book}, ${p.settledOn}, 'custody_return', ${total},
-              ${custodySettlementNote(s.id, p.fromDay, p.toDay, p.received, p.share)}, ${p.userId}) RETURNING id`);
+      VALUES (${p.branchId}, ${p.book}, ${p.settledOn}, 'custody_return', ${total + refundShare},
+              ${custodySettlementNote(s.id, p.fromDay, p.toDay, p.received, p.share, refundShare)}, ${p.userId}) RETURNING id`);
     let expenseId: number | null = null;
     let deliveryId: number | null = null;
     if (p.share > 0) {

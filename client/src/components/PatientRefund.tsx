@@ -32,7 +32,7 @@ export interface RefundRow {
   status: "pending" | "approved" | "rejected"; statusLabel: string;
   netPaid: number | null; refundedBefore: number | null; netAfter: number | null; exceeds: boolean;
   otherPendingCount: number; otherPendingAmount: number; caseCost: number | null;
-  askHospital: boolean; suggestDeductHospital: boolean | null; suggestReduceCost: boolean;
+  askHospital: boolean; hospitalCustody?: boolean; suggestDeductHospital: boolean | null; suggestReduceCost: boolean;
   deductHospital: boolean | null; reduceCost: boolean | null; costBefore: number | null; costAfter: number | null;
   requestedBy: number | null; requestedByName: string | null; requestedAt: string;
   decidedByName: string | null; decidedAt: string | null; decisionNote: string | null; paymentId: number | null;
@@ -83,18 +83,20 @@ export function openRefundVoucher(id: number) {
 }
 
 /** قرارا المسؤول — في نافذة الاعتماد وفي استرجاعه المباشر. */
-function DecisionChoices({ askHospital, amount, deduct, setDeduct, reduce, setReduce, caseCost, caseType }: {
-  askHospital: boolean; amount: number; deduct: boolean | null; setDeduct: (v: boolean) => void;
+function DecisionChoices({ askHospital, custody, amount, deduct, setDeduct, reduce, setReduce, caseCost, caseType }: {
+  askHospital: boolean; custody?: boolean; amount: number; deduct: boolean | null; setDeduct: (v: boolean) => void;
   reduce: boolean; setReduce: (v: boolean) => void; caseCost: number | null; caseType: string;
 }) {
   return (
     <div className="space-y-2">
       {askHospital && (
         <div className="rounded-lg border-2 border-teal-500 bg-teal-50 p-2 space-y-1.5" data-testid="refund-hospital-choice">
-          <p className="font-bold">هل يُخصم من نسبة مستشفى العين؟</p>
+          <p className="font-bold">{custody ? "هل يُطالَب المستشفى بنسبته من هذا الاسترجاع؟" : "هل يُخصم من نسبة مستشفى العين؟"}</p>
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="radio" name="refund-hospital" checked={deduct === true} onChange={() => setDeduct(true)} data-testid="refund-hospital-yes" />
-            نعم — تنقص النسبة <b><Num n={Math.round(amount / 10)} /></b>
+            {custody
+              ? <span>نعم — تُضاف <b><Num n={Math.round(amount / 10)} /></b> إلى «مستحقّ على المستشفى عن الاسترجاع» في قاصة الذمّة</span>
+              : <>نعم — تنقص النسبة <b><Num n={Math.round(amount / 10)} /></b></>}
           </label>
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="radio" name="refund-hospital" checked={deduct === false} onChange={() => setDeduct(false)} data-testid="refund-hospital-no" />
@@ -134,7 +136,7 @@ export function RequestRefundDialog({ patientId, patientName, open, onClose }: {
   const qc = useQueryClient();
   const { toast } = useToast();
   const opts = useQuery<{
-    cases: CaseOption[]; isAdmin: boolean; branchName: string; askHospital: boolean; mustChooseBranch: boolean;
+    cases: CaseOption[]; isAdmin: boolean; branchName: string; askHospital: boolean; hospitalCustody?: boolean; mustChooseBranch: boolean;
     patientName?: string; patientCode?: string;
   }>({
     queryKey: ["/api/patient-refunds", "options", patientId],
@@ -317,7 +319,7 @@ export function RequestRefundDialog({ patientId, patientName, open, onClose }: {
                   <div className="rounded-lg border border-dashed border-blue-800/40 p-2">توقيع المريض أو وليّ أمره — على الورقة المطبوعة</div>
                 </div>
                 {isAdmin && c && n > 0 && (
-                  <DecisionChoices askHospital={Boolean(opts.data?.askHospital)} amount={n} deduct={deduct} setDeduct={setDeduct}
+                  <DecisionChoices askHospital={Boolean(opts.data?.askHospital)} custody={Boolean(opts.data?.hospitalCustody)} amount={n} deduct={deduct} setDeduct={setDeduct}
                     reduce={reduce} setReduce={setReduce} caseCost={c.cost} caseType={c.caseType} />
                 )}
                 {!isAdmin && (
@@ -470,7 +472,7 @@ export function RefundCard({ r, isAdmin }: { r: RefundRow; isAdmin: boolean }) {
             </DialogDescription>
           </DialogHeader>
           {dialog === "approve" && (
-            <DecisionChoices askHospital={r.askHospital} amount={r.amount} deduct={deduct} setDeduct={setDeduct}
+            <DecisionChoices askHospital={r.askHospital} custody={Boolean(r.hospitalCustody)} amount={r.amount} deduct={deduct} setDeduct={setDeduct}
               reduce={reduce} setReduce={setReduce} caseCost={r.caseCost} caseType={r.caseType} />
           )}
           <label className="grid gap-1 text-sm">{dialog === "approve" ? "ملاحظة (اختيارية)" : "سبب الرفض"}
