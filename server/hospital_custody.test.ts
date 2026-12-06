@@ -1,0 +1,271 @@
+// **قاصة ذمة المستشفى — ذي قار** (طلبُ المالك ٢٠٢٦-١٢-٠٦، ترحيل ٢٣٩، §4.jd) — حيّاً على Postgres وعلى النقاط الحقيقية.
+// قاعدة محلّية: `npm run test:hospital-custody`.
+//
+//   • **أ**: القواعدُ الخالصة — التنبيهان الأحمران (النسبة، والفرقُ عمّا أُرسل) لا يمنعان، والحدُّ وتداخلُ الأيّام.
+//   • **ب**: «نهاية الوارد» — لا يتجاوز واردَ اليوم الذي لم يُرسَل، للمحاسب والمدير والمسؤول لا الاستقبال، والماضي للمسؤول، وما قبل البدء ولا فرعٌ بلا مستشفى.
+//   • **ج**: الورقة — الإرسالُ في الصادر والباقي ينقص، ومربّعُ الذمّة بأرقامه، والعزلُ التلقائيّ يقف من يوم البدء وما قبله باقٍ.
+//   • **د**: التسوية — سطرُ عودةٍ بالمجموع ومصروفُ نسبةٍ وتسليمٌ معتمَد (مربّعُ «نسبة مستشفى العين» لا يتحرّك)، والتنبيهُ لا يمنع،
+//     والتداخلُ والتجاوزُ يمنعان، وما قبل البدء يُردّ، والمطابِقُ لا يمسّ مصروفَ التسوية.
+//   • **هـ**: الحذفُ — سطرُ العودة لا يُعدَّل ولا يُحذف، والتسويةُ للمسؤول وحده وتعيد المبلغ، والإرسالُ لا يُحذف إن أنزل الذمّةَ تحت الصفر.
+//   • **و**: دفترُ الأطراف بالإجراء نفسِه.
+
+export {};
+
+const DBURL = process.env.DATABASE_URL || "";
+if (!/test|localhost|127\.0\.0\.1/.test(DBURL)) {
+  console.error("Refusing to run: point DATABASE_URL at a LOCAL TEST database.");
+  process.exit(1);
+}
+
+function ymdShift(ymd: string, n: number): string {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+const TODAY = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+const OPEN = ymdShift(TODAY, -8), AUTO = ymdShift(TODAY, -6), PRE = ymdShift(TODAY, -4);
+const C1 = ymdShift(TODAY, -3), C2 = ymdShift(TODAY, -2), C3 = ymdShift(TODAY, -1);
+//  يوما البدء قبل اليوم في الاختبار وحده — قبل أيّ استيراد.
+process.env.HOSPITAL_AUTO_START_TEST = AUTO;
+process.env.HOSPITAL_CUSTODY_START_TEST = C1;
+
+let failures = 0;
+function check(cond: boolean, msg: string, detail = "") {
+  if (!cond) failures++;
+  console.log(`${cond ? "✅" : "❌ FAIL"}  ${msg}${cond ? "" : `\n      ${detail}`}`);
+}
+function same(msg: string, got: unknown, expected: unknown) {
+  check(JSON.stringify(got) === JSON.stringify(expected), msg,
+    `expected: ${JSON.stringify(expected)}\n      got:      ${JSON.stringify(got)}`);
+}
+
+const PORT = 6893;
+const BASE = `http://127.0.0.1:${PORT}`;
+const MARK = "اختبار-قاصة-الذمة";
+const DQ = 9716, BG = 9717;
+const ADMIN = 9724, ACC = 9725, MGR = 9726, RECV = 9727;
+const USERS = [ADMIN, ACC, MGR, RECV];
+const BRANCHES = [DQ, BG];
+
+const S = {
+  admin: { userId: ADMIN, role: "admin", isAdmin: true, branchId: DQ, accessibleBranches: BRANCHES, displayName: "المسؤول", permissions: {} },
+  acc: { userId: ACC, role: "accountant", isAdmin: false, branchId: DQ, accessibleBranches: [DQ], displayName: "منتظر", permissions: {} },
+  mgr: { userId: MGR, role: "branch_manager", isAdmin: false, branchId: DQ, accessibleBranches: [DQ], displayName: "مدير ذي قار", permissions: {} },
+  recv: { userId: RECV, role: "reception", isAdmin: false, branchId: DQ, accessibleBranches: [DQ], displayName: "زينب", permissions: {} },
+};
+
+async function main() {
+  const express = (await import("express")).default;
+  const { createServer } = await import("http");
+  const { pool } = await import("./db");
+  const { registerRoutes } = await import("./routes");
+  const { storage } = await import("./storage");
+  const hospital = await import("./hospital_ratio/store");
+  const { HOSPITAL_CUSTODY_START, HOSPITAL_CUSTODY_START_DEFAULT, settlementWarnings, rangesOverlap, custodySendable } = await import("@shared/hospital_custody");
+
+  const q = async <T = any>(text: string, params: any[] = []): Promise<T[]> => (await pool.query(text, params)).rows as T[];
+  const http = async (method: string, path: string, session: any, body?: any) => {
+    const res = await fetch(BASE + path, {
+      method,
+      headers: { "content-type": "application/json", "x-test-session": Buffer.from(JSON.stringify(session), "utf8").toString("base64") },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    let json: any = null;
+    try { json = await res.json(); } catch { /* empty */ }
+    return { status: res.status, body: json };
+  };
+  async function mkPatient(label: string, type: string, cost: number) {
+    const [p] = await q<{ id: number }>(
+      `INSERT INTO patients (name, phone, referral_source, age, height, weight, medical_condition, branch_id, total_cost, patient_classification)
+       VALUES ($1,'07709998866',$2,'40','172','78','حالة',$3,$4,'new') RETURNING id`, [`${MARK} ${label}`, MARK, DQ, cost]);
+    const [c] = await q<{ id: number }>(`INSERT INTO patient_cases (patient_id, branch_id, case_type, cost, cost_source, status)
+       VALUES ($1,$2,$3,$4,'manual','active') RETURNING id`, [p.id, DQ, type, cost]);
+    return { id: Number(p.id), caseId: Number(c.id) };
+  }
+  const payOn = (patientId: number, caseId: number, amount: number, day: string, tag: string) =>
+    q(`INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, notes, date)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::timestamp)`, [patientId, DQ, amount, caseId, tag, MARK, `${day} 09:00:00`]);
+  const hospitalRows = (section: string) => q<{ day: string; amount: number; sub: string | null }>(
+    `SELECT expense_date::text AS day, amount, subcategory AS sub FROM expenses
+      WHERE branch_id=$1 AND category='hospital_percentage' AND section=$2 ORDER BY expense_date, id`, [DQ, section]);
+  const sheet = async (book: string, day: string, s = S.admin) =>
+    (await http("GET", `/api/cash-book?branchId=${DQ}&book=${book}&date=${day}`, s)).body;
+  const send = (s: any, book: string, date: string, amount: number) =>
+    http("POST", "/api/cash-book/custody/send", s, { branchId: DQ, book, date, amount });
+  const settle = (s: any, book: string, date: string, from: string, to: string, received: number, share: number) =>
+    http("POST", "/api/cash-book/custody/settlements", s, { branchId: DQ, book, date, from, to, received, share });
+
+  async function cleanup() {
+    await q(`DELETE FROM hospital_custody_settlements WHERE branch_id = ANY($1::int[])`, [BRANCHES]);
+    await q(`DELETE FROM hospital_ratio_deliveries WHERE branch_id = ANY($1::int[])`, [BRANCHES]);
+    for (const id of (await q<{ id: number }>(`SELECT id FROM patients WHERE referral_source = $1`, [MARK])).map((r) => Number(r.id))) {
+      await storage.deletePatient(id).catch((e: any) => console.error("cleanup", id, e?.message));
+    }
+    await q(`DELETE FROM expenses WHERE branch_id = ANY($1::int[])`, [BRANCHES]);
+    await q(`DELETE FROM cash_book_prints WHERE branch_id = ANY($1::int[])`, [BRANCHES]).catch(() => undefined);
+    await q(`DELETE FROM cash_book_entries WHERE branch_id = ANY($1::int[])`, [BRANCHES]);
+    await q(`DELETE FROM cash_book_openings WHERE branch_id = ANY($1::int[])`, [BRANCHES]);
+    await q(`DELETE FROM audit_log WHERE branch_id = ANY($1::int[])`, [BRANCHES]);
+  }
+
+  await q(`INSERT INTO branches (id, name) VALUES ($1,$2),($3,$4) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name`,
+    [DQ, `${MARK} ذي قار`, BG, `${MARK} بغداد`]);
+  for (const [id, role, name] of [[ADMIN, "admin", "المسؤول"], [ACC, "accountant", "منتظر"], [MGR, "branch_manager", "مدير ذي قار"], [RECV, "reception", "زينب"]] as any[]) {
+    await q(`INSERT INTO system_users (id,username,password_hash,display_name,role,branch_id,branch_ids,is_active,can_view_payments)
+             VALUES ($1,$2,'x',$3,$4,$5,$6::jsonb,true,true)
+             ON CONFLICT (id) DO UPDATE SET role=EXCLUDED.role, branch_id=EXCLUDED.branch_id, branch_ids=EXCLUDED.branch_ids,
+               is_active=true, display_name=EXCLUDED.display_name`,
+      [id, `hc_u${id}`, name, role, DQ, JSON.stringify(role === "admin" ? BRANCHES : [DQ])]);
+  }
+  await cleanup();
+
+  const app = express();
+  app.use(express.json());
+  app.use((r: any, _res: any, next: any) => {
+    const h = r.headers["x-test-session"];
+    r.session = h ? { branchSession: JSON.parse(Buffer.from(String(h), "base64").toString("utf8")) } : {};
+    next();
+  });
+  const realUse = app.use.bind(app);
+  (app as any).use = (...args: any[]) => {
+    if (args.length === 1 && typeof args[0] === "function" && args[0].name === "session") return app;
+    return realUse(...(args as [any]));
+  };
+  const httpServer = createServer(app);
+  await registerRoutes(httpServer, app);
+  httpServer.listen(PORT);
+  await new Promise((r) => httpServer.once("listening", r));
+
+  try {
+    // ══ أ. القواعد ═════════════════════════════════════════════════════════════════════════════
+    console.log("\n── أ. القواعد ──");
+    same("أ١. يومُ البدء الحقيقيّ السبت ٢٠٢٦-١٢-٠٥، والاختبارُ وحده يقدّمه", [HOSPITAL_CUSTODY_START_DEFAULT, HOSPITAL_CUSTODY_START], ["2026-12-05", C1]);
+    same("أ٢. نسبةٌ ١٠٪ تماماً وما أُرسل يساوي المجموع ⟵ لا تنبيه",
+      settlementWarnings({ received: 630_000, share: 70_000, pct: 10, sentInRange: 700_000 }), []);
+    same("أ٣. فرقٌ حتى ألف دينار في النسبة مقبول",
+      settlementWarnings({ received: 630_500, share: 69_500, pct: 10, sentInRange: 700_000 }).map((w) => w.code), []);
+    same("أ٤. نسبةٌ تخالف ١٠٪ ومجموعٌ يخالف ما أُرسل ⟵ تنبيهان بسببهما",
+      settlementWarnings({ received: 600_000, share: 50_000, pct: 10, sentInRange: 700_000 }).map((w) => w.code), ["pct", "sent"]);
+    const w = settlementWarnings({ received: 600_000, share: 50_000, pct: 10, sentInRange: 700_000 });
+    check(w.every((x) => x.text.length > 10), "أ٥. كلُّ تنبيهٍ يذكر سببه نصّاً", JSON.stringify(w));
+    same("أ٦. تداخلُ الأيّام والحدّ", [rangesOverlap({ from: "a1", to: "a3" }, { from: "a3", to: "a4" }), rangesOverlap({ from: "a1", to: "a2" }, { from: "a3", to: "a4" }),
+      custodySendable(500, 200), custodySendable(100, 300)], [true, false, 300, 0]);
+
+    // ══ تمهيد ═════════════════════════════════════════════════════════════════════════════════
+    for (const book of ["devices", "physio"]) {
+      const r = await http("POST", "/api/cash-book/opening", S.admin, { branchId: DQ, book, openingDate: OPEN, cash: 1_000_000 });
+      if (r.status !== 200) console.log("opening", r.status, r.body);
+    }
+    const A = await mkPatient("أحمد", "physiotherapy", 3_000_000);
+    const B = await mkPatient("باقر", "prosthetic", 5_000_000);
+    await payOn(A.id, A.caseId, 500_000, PRE, "علاج طبيعي");
+    await payOn(A.id, A.caseId, 400_000, C1, "علاج طبيعي");
+    await payOn(A.id, A.caseId, 300_000, C2, "علاج طبيعي");
+    await payOn(A.id, A.caseId, 200_000, TODAY, "علاج طبيعي");
+    await payOn(B.id, B.caseId, 1_000_000, C1, "أطراف صناعية");
+    await hospital.reconcileBranch(DQ);
+
+    // ══ ب. نهاية الوارد ═══════════════════════════════════════════════════════════════════════
+    console.log("\n── ب. نهاية الوارد ──");
+    same("ب١. الاستقبالُ لا يرسل ⟵ ٤٠٣", (await send(S.recv, "physio", TODAY, 1000)).status, 403);
+    same("ب٢. المحاسبُ في يومٍ ماضٍ ⟵ ٤٠٣ (الماضي للمسؤول)", (await send(S.acc, "physio", C1, 1000)).status, 403);
+    const over = await send(S.acc, "physio", TODAY, 250_000);
+    same("ب٣. **فوق وارد اليوم ⟵ ٤٠٩** بالحدّ مكتوباً", [over.status, /200,000|200000/.test(String(over.body?.error))], [409, true]);
+    same("ب٤. المحاسبُ يرسل وارد اليوم كلَّه ⟵ ٢٠٠", (await send(S.acc, "physio", TODAY, 200_000)).status, 200);
+    same("ب٥. ثمّ ديناراً واحداً ⟵ ٤٠٩ (أُرسل كلُّه)", (await send(S.mgr, "physio", TODAY, 1)).status, 409);
+    same("ب٦. المسؤولُ يرسل أيّاماً ماضية", [(await send(S.admin, "physio", C1, 400_000)).status, (await send(S.admin, "physio", C2, 150_000)).status,
+      (await send(S.admin, "physio", C2, 150_000)).status], [200, 200, 200]);
+    same("ب٧. ما قبل يوم البدء ⟵ ٤٠٠", (await send(S.admin, "physio", PRE, 1000)).status, 400);
+    same("ب٨. فرعٌ بلا نسبة مستشفى ⟵ ٤٠٠", (await http("POST", "/api/cash-book/custody/send", S.admin, { branchId: BG, book: "devices", date: TODAY, amount: 1 })).status, 400);
+    same("ب٩. مديرُ الفرع يرسل (من مدخولٍ آخر في يومه)", await (async () => {
+      await http("POST", "/api/cash-book/rows", S.admin, { branchId: DQ, book: "physio", date: TODAY, kind: "income_other", amount: 10_000, note: "وارد آخر" });
+      return (await send(S.mgr, "physio", TODAY, 10_000)).status;
+    })(), 200);
+
+    // ══ ج. الورقة ═════════════════════════════════════════════════════════════════════════════
+    console.log("\n── ج. الورقة ──");
+    same("ج١. **العزلُ التلقائيّ يقف من يوم البدء**: صفُّ ما قبله وحده (٥٠ ألفاً)، وأيّامُ الذمّة بلا صفّ — والأطرافُ كذلك",
+      [(await hospitalRows("physio")).map((r) => [r.day, r.amount]), (await hospitalRows("prosthetic")).length], [[[PRE, 50_000]], 0]);
+    const sC2 = await sheet("physio", C2);
+    //  ١٬٠٠٠٬٠٠٠ + ٥٠٠ − ٥٠ (عزل PRE) + ٤٠٠ − ٤٠٠ + ٣٠٠ − ٣٠٠ = ١٬٤٥٠٬٠٠٠
+    same("ج٢. الإرسالُ في الصادر والباقي ينقص به: نهايةُ C2 = ١٬٤٥٠٬٠٠٠", sC2?.totals?.remaining, 1_450_000);
+    check((sC2?.rows ?? []).some((r: any) => r.kind === "custody_out" && r.column === "expense" && r.amount === 150_000),
+      "ج٣. سطرُ «نهاية الوارد» في عمود الصادر", JSON.stringify(sC2?.rows));
+    const sT = await sheet("physio", TODAY, S.acc);
+    same("ج٤. مربّعُ الذمّة اليوم: من أمس ٧٠٠ + اليوم ٢١٠ = ٩١٠، ولا يُرسَل شيءٌ بعد",
+      [sT?.custodyBox?.prev, sT?.custodyBox?.sent, sT?.custodyBox?.remaining, sT?.custodyBox?.dayIncome, sT?.custodyBox?.sendable], [700_000, 210_000, 910_000, 210_000, 0]);
+    same("ج٥. الأيّامُ التي لم يُتحاسب عليها", (sT?.custodyBox?.unsettled ?? []).map((d: any) => [d.day, d.sent]), [[C1, 400_000], [C2, 300_000], [TODAY, 210_000]]);
+    same("ج٦. نهايةُ اليوم: ١٬٤٥٠٬٠٠٠ + ٢١٠ − ٢١٠", sT?.totals?.remaining, 1_450_000);
+    same("ج٧. ما قبل يوم البدء بلا مربّع", (await sheet("physio", PRE))?.custodyBox, null);
+    const hospBefore = sT?.hospitalBox?.remaining;
+
+    // ══ د. التسوية ════════════════════════════════════════════════════════════════════════════
+    console.log("\n── د. التسوية ──");
+    same("د١. الاستقبالُ لا يسوّي ⟵ ٤٠٣", (await settle(S.recv, "physio", TODAY, C1, C2, 630_000, 70_000)).status, 403);
+    same("د٢. أيّامٌ قبل البدء ⟵ ٤٠٠", (await settle(S.admin, "physio", TODAY, PRE, C1, 1000, 0)).status, 400);
+    const prev = await http("GET", `/api/cash-book/custody/preview?branchId=${DQ}&book=physio&date=${TODAY}&from=${C1}&to=${C2}`, S.acc);
+    same("د٣. المعاينةُ: ما أُرسل في C1–C2 = ٧٠٠ ألف", [prev.status, prev.body?.sentInRange ?? prev.body?.sent], [200, 700_000]);
+    const s1 = await settle(S.acc, "physio", TODAY, C1, C2, 630_000, 70_000);
+    same("د٤. **منتظر يسوّي C1–C2 بالرقمين** ⟵ ٢٠٠ بلا تنبيه", [s1.status, s1.body?.warnings?.length], [200, 0]);
+    const ret = await q(`SELECT amount, entry_date::text AS day, deleted_at FROM cash_book_entries WHERE id=$1`, [s1.body?.returnEntryId]);
+    same("د٥. سطرُ عودةٍ إلى قاصة المركز بالمجموع (٧٠٠ ألف) في يوم التسوية", ret.map((r) => [r.amount, r.day, r.deleted_at]), [[700_000, TODAY, null]]);
+    same("د٦. مصروفُ نسبة المستشفى بالرقم الثاني موسوماً", (await hospitalRows("physio")).filter((r) => r.day === TODAY).map((r) => [r.amount, r.sub]), [[70_000, "custody_settlement"]]);
+    const del = await q(`SELECT amount, status, delivered_on::text AS day FROM hospital_ratio_deliveries WHERE id=$1`, [s1.body?.deliveryId]);
+    same("د٧. وتسليمٌ معتمَد بالمبلغ نفسِه", del.map((r) => [r.amount, r.status, r.day]), [[70_000, "approved", TODAY]]);
+    const sT2 = await sheet("physio", TODAY, S.acc);
+    same("د٨. الذمّةُ ٩١٠ − ٧٠٠ = ٢١٠، والقاصةُ + ٧٠٠ − ٧٠ = ٢٬٠٨٠٬٠٠٠", [sT2?.custodyBox?.remaining, sT2?.totals?.remaining], [210_000, 2_080_000]);
+    same("د٩. **مربّعُ «نسبة مستشفى العين» لا يتحرّك** بالتسوية", sT2?.hospitalBox?.remaining, hospBefore);
+    same("د١٠. أيّامُ C1–C2 خرجت من «لم يُتحاسب عليها»", (sT2?.custodyBox?.unsettled ?? []).map((d: any) => d.day), [TODAY]);
+    const ov = await settle(S.acc, "physio", TODAY, C2, TODAY, 100_000, 0);
+    same("د١١. **أيّامٌ سُوّيت ⟵ ٤٠٩**", [ov.status, /لا تُسوّى مرّتين/.test(String(ov.body?.error))], [409, true]);
+    same("د١٢. **فوق رصيد الذمّة ⟵ ٤٠٩**", (await settle(S.acc, "physio", TODAY, TODAY, TODAY, 300_000, 0)).status, 409);
+    const s2 = await settle(S.mgr, "physio", TODAY, TODAY, TODAY, 190_000, 5_000);
+    same("د١٣. **التنبيهُ الأحمر لا يمنع**: نسبةٌ ومجموعٌ يخالفان ⟵ ٢٠٠ بتنبيهين", [s2.status, (s2.body?.warnings ?? []).map((x: any) => x.code)], [200, ["pct", "sent"]]);
+    const aud = await q(`SELECT notes FROM audit_log WHERE entity_type='hospital_custody_settlement' AND entity_id=$1`, [s2.body?.id]);
+    check(aud.length === 1 && /تنبيه/.test(String(aud[0].notes)), "د١٤. التنبيهُ في سطر التدقيق", JSON.stringify(aud));
+    await hospital.reconcileBranch(DQ);
+    same("د١٥. **المطابِقُ لا يمسّ مصروفَ التسوية**", (await hospitalRows("physio")).filter((r) => r.day === TODAY).map((r) => r.amount), [70_000, 5_000]);
+    same("د١٦. القائمة", (await http("GET", `/api/cash-book/custody/settlements?branchId=${DQ}&book=physio`, S.acc)).body?.length, 2);
+
+    // ══ هـ. الحذف ═════════════════════════════════════════════════════════════════════════════
+    console.log("\n── هـ. الحذف ──");
+    same("هـ١. سطرُ العودة لا يُعدَّل ولا يُحذف من الدفتر",
+      [(await http("PATCH", `/api/cash-book/rows/entry/${s1.body.returnEntryId}`, S.admin, { amount: 1 })).status,
+       (await http("DELETE", `/api/cash-book/rows/entry/${s1.body.returnEntryId}`, S.admin)).status], [400, 400]);
+    same("هـ٢. حذفُ التسوية لغير المسؤول ⟵ ٤٠٣", (await http("DELETE", `/api/cash-book/custody/settlements/${s1.body.id}`, S.acc)).status, 403);
+    const outC1 = (await q(`SELECT id FROM cash_book_entries WHERE branch_id=$1 AND book='physio' AND kind='custody_out' AND entry_date=$2`, [DQ, C1]))[0];
+    //  الذمّةُ الآن ٩١٠ − ٧٠٠ − ١٩٥ = ١٥ ألفاً: حذفُ إرسال C1 (٤٠٠) ينزلها تحت الصفر.
+    same("هـ٣. **حذفُ إرسالٍ يُنزل الذمّةَ تحت الصفر ⟵ ٤٠٩**", (await http("DELETE", `/api/cash-book/rows/entry/${outC1.id}`, S.admin)).status, 409);
+    same("هـ٤. المسؤولُ يحذف التسوية", (await http("DELETE", `/api/cash-book/custody/settlements/${s1.body.id}`, S.admin)).status, 200);
+    same("هـ٥. سطرُ العودة محذوفٌ ناعماً، والمصروفُ والتسليمُ زالا",
+      [(await q(`SELECT deleted_at IS NOT NULL AS d FROM cash_book_entries WHERE id=$1`, [s1.body.returnEntryId]))[0]?.d,
+       (await q(`SELECT 1 FROM expenses WHERE id=$1`, [s1.body.shareExpenseId])).length,
+       (await q(`SELECT 1 FROM hospital_ratio_deliveries WHERE id=$1`, [s1.body.deliveryId])).length], [true, 0, 0]);
+    const sT3 = await sheet("physio", TODAY, S.acc);
+    same("هـ٦. عاد المبلغُ إلى الذمّة (٩١٠ − ١٩٥ = ٧١٥)", sT3?.custodyBox?.remaining, 715_000);
+    same("هـ٧. وحذفُ إرسال C1 يمرّ الآن", (await http("DELETE", `/api/cash-book/rows/entry/${outC1.id}`, S.admin)).status, 200);
+    same("هـ٨. مبلغُ الإرسال لا يُعدَّل (يُحذف ويُكتب)",
+      (await http("PATCH", `/api/cash-book/rows/entry/${(await q(`SELECT id FROM cash_book_entries WHERE branch_id=$1 AND book='physio' AND kind='custody_out' AND entry_date=$2 AND deleted_at IS NULL LIMIT 1`, [DQ, C2]))[0].id}`, S.admin, { amount: 1 })).status, 400);
+
+    // ══ و. دفتر الأطراف ═══════════════════════════════════════════════════════════════════════
+    console.log("\n── و. دفتر الأطراف ──");
+    same("و١. نهايةُ الوارد في دفتر الأطراف", [(await send(S.admin, "devices", C1, 1_000_001)).status, (await send(S.admin, "devices", C1, 1_000_000)).status], [409, 200]);
+    const sd = await settle(S.acc, "devices", TODAY, C1, C3, 900_000, 100_000);
+    same("و٢. التسويةُ في دفتر الأطراف بلا تنبيه", [sd.status, sd.body?.warnings?.length], [200, 0]);
+    same("و٣. مصروفُها في قسم الأطراف", (await hospitalRows("prosthetic")).map((r) => [r.day, r.amount, r.sub]), [[TODAY, 100_000, "custody_settlement"]]);
+    const sdv = await sheet("devices", TODAY, S.acc);
+    same("و٤. ذمّةُ الأطراف صفر، وقاصتُها ١٬٠٠٠٬٠٠٠ + ١٬٠٠٠ − ١٬٠٠٠ + ١٬٠٠٠ − ١٠٠ = ١٬٩٠٠٬٠٠٠",
+      [sdv?.custodyBox?.remaining, sdv?.totals?.remaining], [0, 1_900_000]);
+    same("و٥. ودفترُ العلاج الطبيعي لم يتأثّر بها", (await sheet("physio", TODAY, S.acc))?.custodyBox?.remaining, 715_000 - 400_000);
+  } finally {
+    await cleanup();
+    await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [USERS]).catch(() => undefined);
+    await q(`DELETE FROM branches WHERE id = ANY($1::int[])`, [BRANCHES]).catch(() => undefined);
+    httpServer.close();
+  }
+  console.log(failures ? `\n❌ ${failures} failure(s)` : "\n✅ all passed");
+  await pool.end().catch(() => undefined);
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

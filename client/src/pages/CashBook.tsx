@@ -22,6 +22,7 @@ import { RequestCorrectionDialog, CorrectionRequestsPanel, type CorrectionTarget
 import { RequestWithdrawalDialog, ReserveWithdrawalsPanel } from "@/components/ReserveWithdrawal";
 import { HospitalBox, type HospitalBoxState } from "@/components/HospitalRatio";
 import { hospitalAutoApplies } from "@shared/hospital_ratio";
+import { CustodyBox, type CustodyBoxState } from "@/components/HospitalCustody";
 
 interface Row {
   source: "payment" | "entry" | "expense" | "auto"; id: number; column: "income" | "expense" | "transfer";
@@ -55,6 +56,8 @@ interface Sheet {
   refundTotal?: number;
   /** «نسبة مستشفى العين» (§4.fz) — في دفتر «علاج طبيعي» لذي قار من يوم البدء، والمعلَّقُ من طلبات التسليم. */
   hospitalBox?: HospitalBoxState | null;
+  /** «قاصة ذمة المستشفى» (§4.jd) — لكلّ دفترٍ في ذي قار من يوم البدء. */
+  custodyBox?: CustodyBoxState | null;
   pendingHospitalDeliveries?: { id: number; amount: number; amountWords: string; note: string | null; requestedByName: string | null; mine: boolean }[];
 }
 
@@ -293,7 +296,9 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
   //  تصحيحُ سطرٍ مكتوب للمسؤول وحده (قرارُ المالك ٢٠٢٦-١٠-٠٧) — والموظّفُ يطلبه منه قبل الطباعة.
   const editable = (r: Row) => sheet.isAdmin && sheet.canWrite && r.source !== "payment" && r.source !== "auto"
     //  صفُّ «نسبة مستشفى العين» في يومٍ تلقائيّ يكتبه الخادمُ ويحدّثه وحده (§4.fz) — لا قلمَ ولا حذف.
-    && !(r.kind === "hospital_ratio" && hospitalAutoApplies(day));
+    && !(r.kind === "hospital_ratio" && hospitalAutoApplies(day))
+    //  سطرُ التسوية مع المستشفى (§4.jd) لا يُعدَّل — تُحذف التسويةُ نفسُها من سجلّ قاصة الذمّة.
+    && r.kind !== "custody_return";
   const noteOf = (r: Row) => cashRowNote(r);
   //  وغيرُ المسؤول يطلب التصحيحَ فيعتمده (§4.ce) — على المصروف (غير النسب) و«وارد آخر» والتحويل إلى قاصة الدكتور.
   const [requesting, setRequesting] = useState<CorrectionTarget | null>(null);
@@ -412,7 +417,9 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
       )}
 
       {/* المربّعات — كأسفل الورقة: القاصة، ومن يوم القطع قاصةُ المواد وبجانبها قاصةُ الرواتب والإيجار أصغر (§4.dj)، وقبله مربّعُ النسبة */}
-      <div className={`grid gap-4 pt-2 ${sheet.reserves
+      <div className={`grid gap-4 pt-2 ${sheet.custodyBox
+        ? "md:grid-cols-2 xl:grid-cols-3"
+        : sheet.reserves
         ? (sheet.hospitalBox ? "md:grid-cols-2 2xl:grid-cols-[1.1fr_1fr_0.9fr_1fr]" : "md:grid-cols-[1.1fr_1fr_0.9fr]")
         : "md:grid-cols-2"}`} data-testid="cash-boxes">
         <div className="border-2 border-slate-600 rounded-sm p-3 space-y-2 text-sm" data-testid="cash-box">
@@ -430,6 +437,10 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
         {sheet.hospitalBox && (
           <HospitalBox box={sheet.hospitalBox} branchId={branchId} isAdmin={sheet.isAdmin} canWrite={sheet.canWrite && day === sheet.today}
             canRequest={!sheet.isAdmin} pending={sheet.pendingHospitalDeliveries ?? []} />
+        )}
+        {/*  «قاصة ذمة المستشفى» (§4.jd) — الزرّان في اليوم الذي يكتب فيه صاحبُ الجلسة. */}
+        {sheet.custodyBox && (
+          <CustodyBox box={sheet.custodyBox} branchId={branchId} book={book} day={day} canWrite={sheet.canWrite} isAdmin={sheet.isAdmin} />
         )}
         {!sheet.reserves && <div className="border-4 border-double border-emerald-700 rounded-sm p-3 space-y-2 text-sm" data-testid="ratio-box">
           <h3 className="font-bold text-base text-emerald-800">نسبة العزل للدكتور</h3>

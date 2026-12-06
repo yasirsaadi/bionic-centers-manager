@@ -28,6 +28,8 @@ import { pendingForBook } from "../reserve_withdrawals/store";
 import { amountInArabicWords, canRequestReserveWithdrawal } from "@shared/reserve_withdrawals";
 import * as hospital from "../hospital_ratio/store";
 import { HOSPITAL_AUTO_ERROR, hospitalAutoApplies, isAutoHospitalRow } from "@shared/hospital_ratio";
+import * as custody from "../hospital_custody/store";
+import { HOSPITAL_CUSTODY_START, custodyApplies, parseNonNegativeAmount } from "@shared/hospital_custody";
 
 type Req = any;
 
@@ -43,6 +45,8 @@ async function fullSheet(branchId: number, book: CashBook, day: string) {
   }
   const sheet: any = await store.getSheet(branchId, book, day);
   sheet.hospitalBox = hospitalBranch && book === "physio" ? await hospital.boxFor(branchId, day) : null;
+  //  «قاصة ذمة المستشفى» (§4.jd) — لكلّ دفترٍ في ذي قار من يوم البدء.
+  sheet.custodyBox = b ? await custody.custodyBoxFor(branchId, b.config, book, day) : null;
   return sheet;
 }
 
@@ -368,6 +372,11 @@ export function registerCashBookRoutes(app: Express, isAuthenticated: any) {
         if (rawDate !== undefined && rawDate !== String(l.entry.entryDate)) {
           return res.status(400).json({ error: "لا يُنقل هذا السطر إلى يومٍ آخر — احذفه واكتبه في يومه" });
         }
+        //  سطرا قاصة الذمّة (§4.jd): العودةُ تكتبها التسويةُ ولا تُعدَّل إلّا بحذفها، والإرسالُ مبلغُه بقاعدة وارد يومه — يُحذف ويُكتب.
+        if (l.entry.kind === "custody_return") return res.status(400).json({ error: "سطرُ تسويةٍ مع المستشفى — احذف التسوية من «قاصة ذمة المستشفى» واكتبها من جديد" });
+        if (l.entry.kind === "custody_out" && amount !== undefined && amount !== l.entry.amount) {
+          return res.status(400).json({ error: "مبلغُ الإرسال إلى قاصة الذمّة لا يُعدَّل — احذفه واكتبه من جديد" });
+        }
         if (l.entry.kind === "dr_ratio" && amount !== undefined) {
           return res.status(400).json({ error: "نسبة الدكتور تُحسب من وارد اليوم — استعمل «تحديث النسبة»" });
         }
@@ -426,7 +435,10 @@ export function registerCashBookRoutes(app: Express, isAuthenticated: any) {
     if (!l) return;
     try {
       if (l.source === "entry") {
-        const row = await store.deleteEntry(l.entry.id, l.g.s.userId ?? null);
+        if (l.entry.kind === "custody_return") return res.status(400).json({ error: "سطرُ تسويةٍ مع المستشفى — احذف التسوية من «قاصة ذمة المستشفى»" });
+        const row = l.entry.kind === "custody_out"
+          ? await custody.deleteCustodyOut(l.entry, l.g.s.userId ?? null)
+          : await store.deleteEntry(l.entry.id, l.g.s.userId ?? null);
         await audit(req, l.g.s, { entityType: "cash_book_entry", entityId: l.entry.id, action: "delete", branchId: l.g.branchId,
           oldValues: l.entry, newValues: row });
         return res.json({ success: true });
@@ -435,6 +447,89 @@ export function registerCashBookRoutes(app: Express, isAuthenticated: any) {
       await audit(req, l.g.s, { entityType: "expense", entityId: l.expense.id, action: "delete", branchId: l.g.branchId,
         oldValues: l.expense, notes: "من دفتر القاصة" });
       await store.deleteExpenseRow(l.expense.id, l.g.s.userId ?? null);
+      res.json({ success: true });
+    } catch (e) { fail(res, e); }
+  });
+
+  // ---- قاصةُ ذمّة المستشفى — ذي قار (طلبُ المالك ٢٠٢٦-١٢-٠٦، §4.jd) -------------------------------------
+  //  للمحاسب والمسؤول ومدير الفرع (بوّابة الدفتر نفسُها)، واليومُ بقاعدة الكتابة نفسِها (اليومُ نفسُه، والماضي للمسؤول).
+  async function custodyGate(req: Req, res: any, branchRaw: unknown, bookRaw: unknown, day: unknown) {
+    const g = await gate(req, res, branchRaw, bookRaw);
+    if (!g) return null;
+    if (!isYmd(day)) { res.status(400).json({ error: "التاريخ غير صالح" }); return null; }
+    if (!custodyApplies(g.config, day)) { res.status(400).json({ error: `قاصة ذمة المستشفى لفرع ذي قار من ${HOSPITAL_CUSTODY_START}` }); return null; }
+    return g;
+  }
+
+  /** «نهاية الوارد» — من قاصة المركز إلى قاصة الذمّة، لا يتجاوز وارد اليوم الذي لم يُرسَل. */
+  app.post("/api/cash-book/custody/send", isAuthenticated, async (req: Req, res) => {
+    const day = req.body?.date;
+    const g = await custodyGate(req, res, req.body?.branchId, req.body?.book, day);
+    if (!g) return;
+    const amount = parseAmount(req.body?.amount);
+    if (amount === null) return res.status(400).json({ error: "اكتب المبلغ رقماً صحيحاً أكبر من صفر" });
+    const note = typeof req.body?.note === "string" && req.body.note.trim() ? req.body.note.trim().slice(0, 500) : null;
+    if (!(await dayOpen(res, g.s, g.branchId, g.book, day))) return;
+    try {
+      const row: any = await custody.sendToCustody({ branchId: g.branchId, book: g.book, day, amount, note, userId: g.s.userId ?? null });
+      await audit(req, g.s, { entityType: "cash_book_entry", entityId: row.id, action: "create", branchId: g.branchId, newValues: row,
+        notes: "نهاية الوارد — إرسال إلى قاصة ذمة المستشفى" });
+      res.json(row);
+    } catch (e) { fail(res, e); }
+  });
+
+  /** معاينةُ التسوية: ما أُرسل في الأيّام المؤشَّرة، والتسويةُ المتداخلة، ورصيدُ الذمّة. */
+  app.get("/api/cash-book/custody/preview", isAuthenticated, async (req: Req, res) => {
+    const day = req.query.date;
+    const g = await custodyGate(req, res, req.query.branchId, req.query.book, day);
+    if (!g) return;
+    const from = req.query.from, to = req.query.to;
+    if (!isYmd(from) || !isYmd(to) || from > to) return res.status(400).json({ error: "اختر أيّام التسوية" });
+    try { res.json(await custody.previewSettlement(g.branchId, g.book, from, to, String(day))); } catch (e) { fail(res, e); }
+  });
+
+  app.get("/api/cash-book/custody/settlements", isAuthenticated, async (req: Req, res) => {
+    const g = await gate(req, res, req.query.branchId, req.query.book);
+    if (!g) return;
+    try { res.json(await custody.listSettlements(g.branchId, g.book)); } catch (e) { fail(res, e); }
+  });
+
+  /** **التسوية مع المستشفى** — الرقمان والأيّامُ المؤشَّرة، ويومُها يومُ الورقة. والتنبيهاتُ الحمراء في الردّ لا تمنع. */
+  app.post("/api/cash-book/custody/settlements", isAuthenticated, async (req: Req, res) => {
+    const day = req.body?.date;
+    const g = await custodyGate(req, res, req.body?.branchId, req.body?.book, day);
+    if (!g) return;
+    const from = req.body?.from, to = req.body?.to;
+    if (!isYmd(from) || !isYmd(to)) return res.status(400).json({ error: "اختر أيّام التسوية (من — إلى)" });
+    const received = parseNonNegativeAmount(req.body?.received);
+    const share = parseNonNegativeAmount(req.body?.share);
+    if (received === null || share === null) return res.status(400).json({ error: "اكتب المبلغين أرقاماً صحيحة (الصفرُ مقبول)" });
+    const note = typeof req.body?.note === "string" && req.body.note.trim() ? req.body.note.trim().slice(0, 500) : null;
+    if (!(await dayOpen(res, g.s, g.branchId, g.book, day))) return;
+    try {
+      const row = await custody.createSettlement({
+        branchId: g.branchId, book: g.book, settledOn: day, fromDay: from, toDay: to, received, share, note,
+        userId: g.s.userId ?? null, userName: g.s.displayName ?? null,
+      });
+      await audit(req, g.s, { entityType: "hospital_custody_settlement", entityId: row.id, action: "create", branchId: g.branchId, newValues: row,
+        notes: row.warnings.length ? `تسوية مع المستشفى — تنبيه: ${row.warnings.map((w) => w.text).join(" · ")}` : "تسوية مع المستشفى" });
+      res.json(row);
+    } catch (e) { fail(res, e); }
+  });
+
+  /** حذفُ تسوية — للمسؤول وحده، كتصحيح أيّ سطرٍ في الدفتر. يعود مبلغُها إلى الذمّة. */
+  app.delete("/api/cash-book/custody/settlements/:id", isAuthenticated, async (req: Req, res) => {
+    const id = parseInt(req.params.id);
+    if (Number.isNaN(id)) return res.status(400).json({ error: "تسوية غير صالحة" });
+    if (!sessionOf(req)?.isAdmin) return res.status(403).json({ error: "حذفُ التسوية للمسؤول وحده" });
+    const cur = await custody.getSettlement(id);
+    if (!cur) return res.status(404).json({ error: "التسوية غير موجودة" });
+    const g = await gate(req, res, cur.branchId, cur.book);
+    if (!g) return;
+    try {
+      await custody.deleteSettlement(id, g.s.userId ?? null);
+      await audit(req, g.s, { entityType: "hospital_custody_settlement", entityId: id, action: "delete", branchId: g.branchId, oldValues: cur,
+        notes: "حذف تسوية مع المستشفى — عاد مبلغُها إلى قاصة الذمّة" });
       res.json({ success: true });
     } catch (e) { fail(res, e); }
   });

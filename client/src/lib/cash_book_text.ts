@@ -10,6 +10,9 @@ export function cashRowNote(r: { kind: string; source: string; note: string; cat
   //  الاسترجاعُ لمريض (§4.fz) — ملاحظتُه «استرجاع: الاسم (الرمز) — سند …» كما يكتبها الخادم.
   if (r.kind === "refund") return `↩ ${r.note}`;
   if (r.kind === "income_other") return `${INCOME_OTHER_LABEL}${r.note ? ` — ${r.note}` : ""}`;
+  //  قاصةُ ذمّة المستشفى (§4.jd): «نهاية الوارد» صادرٌ إليها، والتسويةُ تعيد إلى قاصة المركز (ملاحظتُها من الخادم بالرقمين والأيّام).
+  if (r.kind === "custody_out") return `نهاية الوارد — إرسال إلى قاصة ذمة المستشفى${r.note ? ` (${r.note})` : ""}`;
+  if (r.kind === "custody_return") return `↪ ${r.note}`;
   if (r.kind === "dr_transfer") return `${OUTFLOW_LABELS.dr_transfer}${r.note ? ` (${r.note})` : ""}`;
   //  نسبةُ الدكتور محسوبةٌ تلقائياً، وملاحظتُها نسبتُها («٢٠٪ من وارد اليوم»).
   if (r.kind === "dr_ratio") return `${OUTFLOW_LABELS.dr_ratio}${r.note ? ` (${r.note})` : ""}`;

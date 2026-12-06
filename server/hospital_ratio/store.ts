@@ -18,6 +18,7 @@ import {
   HOSPITAL_AUTO_START, hospitalAutoApplies, hospitalBox, hospitalSeries, type HospitalDayInput, type HospitalDayRow,
 } from "@shared/hospital_ratio";
 import { baghdadTodayYmd } from "@shared/visit_date";
+import { CUSTODY_SHARE_SUBCATEGORY, custodyApplies } from "@shared/hospital_custody";
 import { addDays, branchConfigOf, lockDay, paymentBookFilter } from "../cash_book/store";
 
 export class HospitalError extends Error {
@@ -112,10 +113,13 @@ async function reconcileBranchNow(branchId: number, today: string): Promise<numb
     for (const book of cfg.books) {
       const section = BOOK_EXPENSE_SECTION[book];
       const series = hospitalSeries(await dayInputs(branchId, cfg, book, HOSPITAL_AUTO_START, today, tx), cfg.hospitalRatioPct);
-      const want = new Map(series.filter((r) => r.amount > 0).map((r) => [r.day, r.amount]));
+      //  **ومن يوم قاصة الذمّة لا عزلَ تلقائيّاً** (§4.jd — «يتوقّف الخصمُ التلقائيّ، منتظر يخصم كلَّ اثنين عند التسوية»):
+      //  لا يُكتب لتلك الأيّام شيء، وما كُتب لها قبل النشر يُحذف. وحصّةُ التسوية (`custody_settlement`) ليست من صفوفه فلا تُمسّ.
+      const want = new Map(series.filter((r) => r.amount > 0 && !custodyApplies(cfg, r.day)).map((r) => [r.day, r.amount]));
       const have = await rows<{ id: number; day: string; amount: number }>(tx, sql`
         SELECT id, expense_date::text AS day, amount FROM expenses
          WHERE branch_id = ${branchId} AND category = ${HOSPITAL_RATIO_CATEGORY} AND section = ${section}
+           AND subcategory IS DISTINCT FROM ${CUSTODY_SHARE_SUBCATEGORY}
            AND expense_date >= ${HOSPITAL_AUTO_START} AND expense_date <= ${today}
          ORDER BY expense_date, id`);
       const byDay = new Map<string, { id: number; amount: number }[]>();
@@ -221,7 +225,8 @@ export async function boxFor(branchId: number, day: string) {
   const books = [];
   for (const book of cfg.books) {
     const section = BOOK_EXPENSE_SECTION[book];
-    const s = (await seriesFor(branchId, cfg, book, day)).find((r) => r.day === day);
+    //  أيّامُ قاصة الذمّة (§4.jd) بلا عزلٍ تلقائيّ — ما في المربّع حصّةُ التسوية وحدها، مسلَّمةً في يومها.
+    const s = custodyApplies(cfg, day) ? undefined : (await seriesFor(branchId, cfg, book, day)).find((r) => r.day === day);
     books.push({
       book, amount: await isolatedSum(branchId, day, next, section),
       gross: s?.gross ?? 0, deduction: s?.deduction ?? 0, carriedIn: s?.carriedIn ?? 0, carriedOut: s?.carriedOut ?? 0,

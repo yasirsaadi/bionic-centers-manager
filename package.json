@@ -71,6 +71,7 @@
     "test:money-corrections": "tsx server/money_corrections.test.ts",
     "test:reserve-withdrawals": "tsx server/reserve_withdrawals.test.ts",
     "test:patient-refunds": "tsx server/patient_refunds.test.ts",
+    "test:hospital-custody": "tsx server/hospital_custody.test.ts",
     "test:document-files": "tsx server/document_files.test.ts",
     "test:registry-assignment": "tsx client/src/pages/patient_registry_assignment.test.ts",
     "test:registry-assignment-api": "tsx server/registry_assignment_api.test.ts",

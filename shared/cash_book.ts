@@ -50,9 +50,11 @@ export const BOOK_EXPENSE_SECTION: Record<CashBook, "prosthetic" | "physio"> = {
 };
 
 /** ما يُكتب في جدول الدفتر نفسِه — ما ليس مصروفاً. والسحبُ من القاصتين (١٢٧) سحبُ المالك، لا مصروفٌ ثانٍ. */
-export type CashEntryKind = "income_other" | "dr_transfer" | "dr_ratio" | "ratio_received" | "materials_withdrawn" | "payroll_withdrawn";
+export type CashEntryKind = "income_other" | "dr_transfer" | "dr_ratio" | "ratio_received" | "materials_withdrawn" | "payroll_withdrawn"
+  //  قاصةُ ذمّة المستشفى (ترحيل ٢٣٩، §4.jd)
+  | "custody_out" | "custody_return";
 export const CASH_ENTRY_KINDS: readonly CashEntryKind[] = [
-  "income_other", "dr_transfer", "dr_ratio", "ratio_received", "materials_withdrawn", "payroll_withdrawn",
+  "income_other", "dr_transfer", "dr_ratio", "ratio_received", "materials_withdrawn", "payroll_withdrawn", "custody_out", "custody_return",
 ];
 
 //  ══ قاصةُ المواد وقاصةُ الرواتب والإيجار بدل «نسبة الدكتور» (قرارُ المالك ٢٠٢٦-١٠-١١، ترحيل ١٢٧، §4.dj) ══════════════
