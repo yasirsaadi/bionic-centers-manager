@@ -914,12 +914,13 @@ async function main() {
       const c = await mkCase(p);
       const ep = await mkDeliveredEpisode(p, c);
       await mkExam(p, c, ep);
-      await http("POST", `/api/patients/${p}/device-episodes`, S.reception,
-        { servicePath: "exam", serviceType: "prosthetic", requestedItem: "knee" });
+      //  **الصيانةُ قبل طلب المعاينة** — لا صيانةَ مدفوعة لمريضٍ في «معايناتي» (§4.jc)، والحالُ النهائيّ كما كان.
       const mv = await http("POST", "/api/no-exam/maintenance", S.reception,
         { submissionToken: maintTok(), patientId: p, expertUserId: EXPERT, originalPrice: 30000, discountAmount: 0,
           paidNow: 0, maintenanceComponent: "adapter", deviceEpisodeId: ep });
       check(mv.status === 201, "(الصيانةُ فُتحت قبل اختبار الحذف)", JSON.stringify(mv.body));
+      await http("POST", `/api/patients/${p}/device-episodes`, S.reception,
+        { servicePath: "exam", serviceType: "prosthetic", requestedItem: "knee" });
       const before = await moneyOf(p);
       check(before.orders === 1 && before.cost_entries === 1,
         "(مريضٌ بحلقتين وجزءٍ مطلوب وأمرِ صيانةٍ بجزئه)", JSON.stringify(before));

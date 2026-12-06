@@ -484,6 +484,27 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
     }
   });
 
+  // ── **هل ينتظر المريضُ معاينةً تحجب البيع؟** (§4.jc) ─────────────────────
+  //  تقرؤه نوافذُ البيع لتقول السببَ قبل الضغط وتعطّل الحفظ — والحارسُ الحقيقيّ في أبواب البيع نفسِها.
+  app.get("/api/medical/patients/:patientId/pending-sale-block", isAuthenticated, async (req: Req, res) => {
+    try {
+      const patientId = Number(req.params.patientId);
+      if (!Number.isFinite(patientId)) return res.status(400).json({ error: "معرّف مريض غير صالح" });
+      const patient = await store.getPatientScope(patientId);
+      if (!patient) return res.status(404).json({ error: "المريض غير موجود" });
+      if (!(await scopeReachesPatient(branchScope(req), patient))) {
+        return res.status(403).json({ error: "لا يمكنك الاطّلاع على مرضى فرع آخر" });
+      }
+      const { pendingDeviceExamsFor } = await import("./pending_exam_sale_block");
+      const { pendingExamSaleMessage } = await import("@shared/pending_exam_sale");
+      const items = await pendingDeviceExamsFor(patientId);
+      res.json({ blocked: items.length > 0, items, message: items.length > 0 ? pendingExamSaleMessage(items) : null });
+    } catch (err: any) {
+      console.error("[medical] GET pending-sale-block failed:", err);
+      res.status(500).json({ error: "تعذّر قراءة حالة المعاينة" });
+    }
+  });
+
   // ── One patient's clinical thread ────────────────────────────────────────
   app.get("/api/medical/patients/:patientId/exams", isAuthenticated, async (req: Req, res) => {
     try {
