@@ -8,6 +8,7 @@
 //     والتداخلُ والتجاوزُ يمنعان، وما قبل البدء يُردّ، والمطابِقُ لا يمسّ مصروفَ التسوية.
 //   • **هـ**: الحذفُ — سطرُ العودة لا يُعدَّل ولا يُحذف، والتسويةُ للمسؤول وحده وتعيد المبلغ، والإرسالُ لا يُحذف إن أنزل الذمّةَ تحت الصفر.
 //   • **و**: دفترُ الأطراف بالإجراء نفسِه.
+//   • **ز** (ترحيل ٢٤٠): مستحقّ على المستشفى عن الاسترجاع — ١٠٪ من كلّ استرجاعٍ «نعم» بأسماء المرضى، والخانةُ الثالثة تحصّله جزئياً والباقي يبقى.
 
 export {};
 
@@ -257,6 +258,69 @@ async function main() {
     same("و٤. ذمّةُ الأطراف صفر، وقاصتُها ١٬٠٠٠٬٠٠٠ + ١٬٠٠٠ − ١٬٠٠٠ + ١٬٠٠٠ − ١٠٠ = ١٬٩٠٠٬٠٠٠",
       [sdv?.custodyBox?.remaining, sdv?.totals?.remaining], [0, 1_900_000]);
     same("و٥. ودفترُ العلاج الطبيعي لم يتأثّر بها", (await sheet("physio", TODAY, S.acc))?.custodyBox?.remaining, 715_000 - 400_000);
+
+    // ══ ز. مستحقّ على المستشفى عن الاسترجاع (ترحيل ٢٤٠) ═══════════════════════════════════════════
+    console.log("\n── ز. مستحقّ الاسترجاع ──");
+    const refund = (patientId: number, caseId: number, amount: number, deductHospital: boolean) =>
+      http("POST", "/api/patient-refunds", S.admin, { patientId, caseId, amount, reason: "overpaid", detail: "زيادة في الدفع",
+        sessionsReturned: [], deductHospital, reduceCost: false });
+    const opts = await http("GET", `/api/patients/${B.id}/refund-options`, S.admin);
+    //  مريضٌ دفع قبل بدء العزل وحده — كان الاقتراحُ له «لا» (§4.fz)، ومن يوم الذمّة «نعم».
+    const Dd = await mkPatient("داود", "prosthetic", 1_000_000);
+    await payOn(Dd.id, Dd.caseId, 500_000, OPEN, "أطراف صناعية");
+    const optsD = await http("GET", `/api/patients/${Dd.id}/refund-options`, S.admin);
+    same("ز١. **في أيّام الذمّة سؤالُ المستشفى قائمٌ واقتراحُه «نعم»** — ولو لم يدفع بعد بدء العزل",
+      [opts.status, opts.body?.askHospital, opts.body?.hospitalCustody, opts.body?.cases?.[0]?.suggestDeductHospital,
+       optsD.body?.cases?.[0]?.suggestDeductHospital], [200, true, true, true, true]);
+    const Cc = await mkPatient("جعفر", "prosthetic", 4_000_000);
+    await payOn(Cc.id, Cc.caseId, 2_000_000, TODAY, "أطراف صناعية");
+    const devBefore = (await sheet("devices", TODAY, S.acc))?.totals?.remaining;
+    const r1 = await refund(B.id, B.caseId, 200_000, true);
+    const r2 = await refund(Cc.id, Cc.caseId, 300_000, true);
+    const r3 = await refund(B.id, B.caseId, 100_000, false);
+    same("ز٢. ثلاثةُ استرجاعاتٍ في يومٍ واحد (اثنان «نعم» وواحدٌ «لا»)", [r1.status, r2.status, r3.status], [201, 201, 201]);
+    const sz = await sheet("devices", TODAY, S.acc);
+    same("ز٣. **الاسترجاعُ يخرج من قاصة المركز كاملاً** (٦٠٠ ألف)", sz?.totals?.remaining, devBefore - 600_000);
+    same("ز٤. **مستحقّ الاسترجاع ١٠٪ من كلّ استرجاعٍ «نعم»**: ٢٠ + ٣٠ = ٥٠ ألفاً، و«لا» خارجَه",
+      [sz?.custodyBox?.refundOwed?.owedTotal, sz?.custodyBox?.refundOwed?.outstanding], [50_000, 50_000]);
+    same("ز٥. **اسمُ كلّ مريضٍ ومبلغُ استرجاعه ونسبتُه**",
+      (sz?.custodyBox?.refundOwed?.open ?? []).map((i: any) => [i.patientName, i.amount, i.share, i.remaining, i.day]),
+      [[`${MARK} باقر`, 200_000, 20_000, 20_000, TODAY], [`${MARK} جعفر`, 300_000, 30_000, 30_000, TODAY]]);
+    same("ز٦. ورصيدُ الذمّة لا يتغيّر بالاسترجاع", sz?.custodyBox?.remaining, 0);
+    same("ز٧. ودفترُ العلاج الطبيعي بلا مستحقّ", (await sheet("physio", TODAY, S.acc))?.custodyBox?.refundOwed?.owedTotal, 0);
+    const pz = await http("GET", `/api/cash-book/custody/preview?branchId=${DQ}&book=devices&date=${TODAY}&from=${TODAY}&to=${TODAY}`, S.acc);
+    same("ز٨. المعاينةُ تحمل ما بقي (لتُملأ الخانةُ الثالثة)", pz.body?.refundOutstanding, 50_000);
+    const settle3 = (s: any, received: number, share: number, refundShare: number) =>
+      http("POST", "/api/cash-book/custody/settlements", s, { branchId: DQ, book: "devices", date: TODAY, from: TODAY, to: TODAY, received, share, refundShare });
+    const tooMuch = await settle3(S.acc, 0, 0, 50_001);
+    same("ز٩. **أكثرُ ممّا بقي على المستشفى ⟵ ٤٠٩**", [tooMuch.status, /50,000/.test(String(tooMuch.body?.error))], [409, true]);
+    //  أيّامُها أيّامُ تسويةٍ قائمة (و٢) أُرسل فيها مليون — والاسترجاعُ وحده لا يتعارض معها ولا ينبّه بفرقٍ عمّا أُرسل.
+    const part = await http("POST", "/api/cash-book/custody/settlements", S.acc,
+      { branchId: DQ, book: "devices", date: TODAY, from: C1, to: C3, received: 0, share: 0, refundShare: 20_000 });
+    same("ز١٠. **منتظر يحصّل جزءاً (٢٠ ألفاً) وحده** — في أيّامٍ سُوّيت — ⟵ ٢٠٠ بلا تنبيه", [part.status, part.body?.refundShareReceived, part.body?.warnings], [200, 20_000, []]);
+    //  ثمّ خمسةُ آلافٍ أخرى في يوم اليوم — ولا تحجزه عن تسوية الذمّة بعدها (ز١٤ب).
+    same("ز١٠ب. وخمسةُ آلافٍ أخرى في يومها", (await settle3(S.acc, 0, 0, 5_000)).status, 200);
+    same("ز١١. سطرُ العودة بالمحصَّل يدخل قاصة المركز",
+      (await q(`SELECT amount FROM cash_book_entries WHERE id=$1`, [part.body?.returnEntryId])).map((r) => r.amount), [20_000]);
+    const sz2 = await sheet("devices", TODAY, S.acc);
+    same("ز١٢. **الباقي يبقى للتسوية التالية**: ٢٥ ألفاً، والأقدمُ يُطفأ أوّلاً (باقر حُصّل كلُّه وجعفر بقي منه ٢٥)",
+      [sz2?.custodyBox?.refundOwed?.outstanding, sz2?.custodyBox?.refundOwed?.collected,
+       (sz2?.custodyBox?.refundOwed?.open ?? []).map((i: any) => [i.patientName, i.remaining])],
+      [25_000, 25_000, [[`${MARK} جعفر`, 25_000]]]);
+    same("ز١٣. القاصةُ +٢٥ ألفاً والذمّةُ صفرٌ كما كانت", [sz2?.totals?.remaining, sz2?.custodyBox?.remaining], [devBefore - 600_000 + 25_000, 0]);
+    //  تسويةُ الاسترجاع وحده لا تحجز يومها — فتسويةُ الذمّة في اليوم نفسِه تمرّ.
+    same("ز١٤. إرسالٌ اليوم فيبقى اليومُ «لم يُتحاسب عليه» (تسويةُ الاسترجاع لا تحجزه)",
+      [(await send(S.acc, "devices", TODAY, 100_000)).status, ((await sheet("devices", TODAY, S.acc))?.custodyBox?.unsettled ?? []).map((d: any) => d.day)],
+      [200, [TODAY]]);
+    same("ز١٤ب. ثمّ **تسويةٌ في اليوم نفسِه بالخانات الثلاث** ⟵ ٢٠٠", (await settle3(S.acc, 90_000, 10_000, 25_000)).status, 200);
+    const sz3 = await sheet("devices", TODAY, S.acc);
+    same("ز١٥. لا مستحقّ ولا ذمّة، والقاصةُ: −١٠٠ + ٩٠ + ٢٥",
+      [sz3?.custodyBox?.refundOwed?.outstanding, sz3?.custodyBox?.refundOwed?.open?.length, sz3?.custodyBox?.remaining, sz3?.totals?.remaining],
+      [0, 0, 0, devBefore - 600_000 + 25_000 - 100_000 + 90_000 + 25_000]);
+    const last = (await http("GET", `/api/cash-book/custody/settlements?branchId=${DQ}&book=devices`, S.acc)).body?.[0];
+    same("ز١٦. حذفُ التسوية يعيد المستحقّ (٢٥ ألفاً)",
+      [(await http("DELETE", `/api/cash-book/custody/settlements/${last?.id}`, S.admin)).status,
+       (await sheet("devices", TODAY, S.acc))?.custodyBox?.refundOwed?.outstanding], [200, 25_000]);
   } finally {
     await cleanup();
     await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [USERS]).catch(() => undefined);

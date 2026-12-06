@@ -485,7 +485,7 @@ export function registerCashBookRoutes(app: Express, isAuthenticated: any) {
     if (!g) return;
     const from = req.query.from, to = req.query.to;
     if (!isYmd(from) || !isYmd(to) || from > to) return res.status(400).json({ error: "اختر أيّام التسوية" });
-    try { res.json(await custody.previewSettlement(g.branchId, g.book, from, to, String(day))); } catch (e) { fail(res, e); }
+    try { res.json(await custody.previewSettlement(g.branchId, g.config, g.book, from, to, String(day))); } catch (e) { fail(res, e); }
   });
 
   app.get("/api/cash-book/custody/settlements", isAuthenticated, async (req: Req, res) => {
@@ -503,12 +503,13 @@ export function registerCashBookRoutes(app: Express, isAuthenticated: any) {
     if (!isYmd(from) || !isYmd(to)) return res.status(400).json({ error: "اختر أيّام التسوية (من — إلى)" });
     const received = parseNonNegativeAmount(req.body?.received);
     const share = parseNonNegativeAmount(req.body?.share);
-    if (received === null || share === null) return res.status(400).json({ error: "اكتب المبلغين أرقاماً صحيحة (الصفرُ مقبول)" });
+    const refundShare = parseNonNegativeAmount(req.body?.refundShare);
+    if (received === null || share === null || refundShare === null) return res.status(400).json({ error: "اكتب المبالغ أرقاماً صحيحة (الصفرُ مقبول)" });
     const note = typeof req.body?.note === "string" && req.body.note.trim() ? req.body.note.trim().slice(0, 500) : null;
     if (!(await dayOpen(res, g.s, g.branchId, g.book, day))) return;
     try {
       const row = await custody.createSettlement({
-        branchId: g.branchId, book: g.book, settledOn: day, fromDay: from, toDay: to, received, share, note,
+        branchId: g.branchId, book: g.book, settledOn: day, fromDay: from, toDay: to, received, share, refundShare, note,
         userId: g.s.userId ?? null, userName: g.s.displayName ?? null,
       });
       await audit(req, g.s, { entityType: "hospital_custody_settlement", entityId: row.id, action: "create", branchId: g.branchId, newValues: row,
