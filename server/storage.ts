@@ -3,6 +3,7 @@ import { sortBranchesForDisplay } from "@shared/branch_order";
 import { db } from "./db";
 import { notePaymentAmount } from "./payments/big_payment_notice";
 import { currentPaymentActorId } from "./payments/payment_actor";
+import { qiCardForNewPayment } from "./qi_cards/store";
 import { noteSessionSeries } from "./patient_portal/series_notice";
 import { armingStatesTx, rearmAppointmentsTx } from "./patient_portal/reminder_arms";
 import { portalNow } from "./patient_portal/store";
@@ -4219,6 +4220,8 @@ export class DatabaseStorage implements IStorage {
     };
     //  مَن سجّلها (ترحيل ٢٢٥): المُمرَّرُ صراحةً، وإلّا موظّفُ الطلب الجاري.
     if (paymentData.createdBy == null) paymentData.createdBy = currentPaymentActorId();
+    //  والبطاقةُ التي وصلها المبلغ حوالةً (§4.je): ما اختارته نافذةُ الدفع لهذا الطلب، ولصفٍّ بمالٍ موجب وحده؛ وغيرُ ذلك نقد.
+    paymentData.qiCardId = await qiCardForNewPayment(paymentData.qiCardId, Number(paymentData.amount), paymentData.isFreeSessions === true, tx);
     // Attribute the payment to a case (Phase 3) unless one was already provided,
     // resolved from its treatment tag (أطراف/مساند/نوع العلاج).
     //  ══ **وكلُّ دفعةٍ لها قسم** (§4.hh — طلبُ المالك ٢٠٢٦-١١-٢٩) ══════════════════════════════════════

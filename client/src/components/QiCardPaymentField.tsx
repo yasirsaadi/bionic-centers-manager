@@ -1,0 +1,59 @@
+// **الدفعُ بالكي كارت** (طلبُ المالك ٢٠٢٦-١٢-٠٦، §4.je): علامةٌ في كلّ نافذةٍ تقبض مالاً — الافتراضُ نقد، والموظّفُ يعلّمها إن حوّل
+// المريضُ على الكي كارت ويختار البطاقة (بطاقةُ الفرع الواحدة تُختار وحدها). يُرسَل `qiCardId` في جسم الطلب نفسِه.
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { CreditCard } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useBranchSession } from "@/components/BranchGate";
+import { QI_CARD_CHECKBOX_LABEL, QI_CARD_HINT, QI_CARD_PICK_ERROR, qiCardsForBranch, type QiCardOption } from "@shared/qi_card";
+
+export type QiChoice = { on: boolean; cardId: number | null };
+export const emptyQiChoice = (): QiChoice => ({ on: false, cardId: null });
+
+/** ما يُضاف إلى جسم الطلب: `{}` للنقد، و`{ qiCardId }` للكي كارت — أو خطأٌ حين عُلّمت بلا بطاقة. */
+export function qiChoicePayload(c: QiChoice): { ok: true; body: { qiCardId?: number } } | { ok: false; error: string } {
+  if (!c.on) return { ok: true, body: {} };
+  if (!c.cardId) return { ok: false, error: QI_CARD_PICK_ERROR };
+  return { ok: true, body: { qiCardId: c.cardId } };
+}
+
+/** الحالةُ والحقلُ معاً — للنوافذ التي لا تحمل حالتَها في نموذج. */
+export function useQiChoice() {
+  const [choice, setChoice] = useState<QiChoice>(emptyQiChoice);
+  return { choice, setChoice, reset: () => setChoice(emptyQiChoice()) };
+}
+
+export function QiCardPaymentField({ value, onChange, branchId, testIdPrefix = "qi-card" }: {
+  value: QiChoice; onChange: (c: QiChoice) => void; branchId?: number | null; testIdPrefix?: string;
+}) {
+  const session = useBranchSession();
+  const { data: allCards = [] } = useQuery<QiCardOption[]>({ queryKey: ["/api/qi-cards"], staleTime: 5 * 60 * 1000 });
+  const cards = qiCardsForBranch(allCards, branchId ?? session?.branchId ?? null);
+  //  بطاقةُ الفرع الواحدة تُختار وحدها حين تُعلَّم الإشارة.
+  useEffect(() => {
+    if (value.on && value.cardId == null && cards.length === 1) onChange({ on: true, cardId: cards[0].id });
+  }, [value.on, value.cardId, cards.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (allCards.length === 0) return null;
+  return (
+    <div className={`rounded-md border p-3 space-y-2 ${value.on ? "border-violet-400 bg-violet-50 dark:bg-violet-950/30" : "border-dashed"}`}
+      data-testid={`${testIdPrefix}-field`}>
+      <label className="flex items-center gap-2 cursor-pointer select-none">
+        <Checkbox checked={value.on} data-testid={`${testIdPrefix}-toggle`}
+          onCheckedChange={(v) => onChange({ on: v === true, cardId: v === true ? value.cardId : null })} />
+        <CreditCard className="h-4 w-4 text-violet-600" />
+        <span className="font-medium text-sm">{QI_CARD_CHECKBOX_LABEL}</span>
+      </label>
+      <p className="text-xs text-muted-foreground">{QI_CARD_HINT}</p>
+      {value.on && (
+        <Select value={value.cardId ? String(value.cardId) : ""} onValueChange={(v) => onChange({ on: true, cardId: Number(v) })}>
+          <SelectTrigger data-testid={`${testIdPrefix}-select`}><SelectValue placeholder="أيّ بطاقة وصلها المبلغ؟" /></SelectTrigger>
+          <SelectContent>
+            {cards.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      )}
+    </div>
+  );
+}

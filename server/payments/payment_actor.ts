@@ -16,3 +16,8 @@ export function currentPaymentActorId(): number | null {
 export function paymentActorMiddleware(req: Request, _res: Response, next: NextFunction): void {
   store.run({ req }, () => next());
 }
+
+/** جسمُ الطلب الجاري — لقراءة ما تختاره نافذةُ الدفع لكلّ صفٍّ تكتبه (بطاقةُ الكي كارت، §4.je). */
+export function currentRequestBody(): any {
+  return store.getStore()?.req.body ?? null;
+}

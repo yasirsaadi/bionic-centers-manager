@@ -12,7 +12,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useBranchSession } from "@/components/BranchGate";
 import { writableExpenseCategories } from "@/lib/expense_categories";
 import { cashRowNote, cashCategoryLabel, drBoxLineText } from "@/lib/cash_book_text";
-import { ChevronRight, ChevronLeft, Pencil, Trash2, RefreshCw, Printer, MessageSquareWarning, Settings2 } from "lucide-react";
+import { ChevronRight, ChevronLeft, Pencil, Trash2, RefreshCw, Printer, MessageSquareWarning, Settings2, CreditCard } from "lucide-react";
 import {
   type CashBook as Book, CASH_BOOK_LABELS, OUTFLOW_LABELS, INCOME_OTHER_LABEL, dayNameOf, branchCashConfig,
   RESERVE_LABELS, RESERVE_WITHDRAW_KIND, type ReserveKey, DR_BOX_WITHDRAWAL_LABEL, drRatioApplies, pickCashBook,
@@ -27,6 +27,8 @@ import { CustodyBox, type CustodyBoxState } from "@/components/HospitalCustody";
 interface Row {
   source: "payment" | "entry" | "expense" | "auto"; id: number; column: "income" | "expense" | "transfer";
   kind: string; amount: number; note: string; category: string | null; unsectioned: boolean; createdBy: number | null;
+  /** دفعةٌ وصلت حوالةً على كي كارت: اسمُ البطاقة (§4.je). */
+  qiCard?: string;
 }
 interface Sheet {
   branch: { id: number; name: string; config: { books: Book[]; drRatioPct: number | null; hospitalRatioPct: number | null; hasAtabahRatio: boolean } };
@@ -54,6 +56,8 @@ interface Sheet {
   pendingReserveWithdrawals?: { id: number; reserve: ReserveKey; amount: number; amountWords: string; purpose: string; requestedByName: string | null; mine: boolean }[];
   /** مجموعُ الاسترجاع في الصادر (§4.fz) — والنسبُ من الوارد ناقصاً إيّاه. */
   refundTotal?: number;
+  /** الوارد نقداً وبالكي كارت (§4.je). */
+  incomeByMethod?: { cash: number; qi: number; byCard: { label: string; amount: number }[] };
   /** «نسبة مستشفى العين» (§4.fz) — في دفتر «علاج طبيعي» لذي قار من يوم البدء، والمعلَّقُ من طلبات التسليم. */
   hospitalBox?: HospitalBoxState | null;
   /** «قاصة ذمة المستشفى» (§4.jd) — لكلّ دفترٍ في ذي قار من يوم البدء. */
@@ -343,12 +347,16 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
             {[...income, ...outflow].map((r) => (
               <tr key={`${r.source}-${r.id}`} data-testid={`cash-row-${r.source}-${r.id}`}
                 className={r.kind === "refund" ? "bg-rose-50 text-rose-800 font-semibold" : undefined}>
-                <td className="border px-2 py-1.5 text-left" dir="ltr">{r.column === "income" ? fmt(r.amount) : ""}</td>
+                <td className={`border px-2 py-1.5 text-left ${r.qiCard ? "bg-violet-100 text-violet-900 font-bold" : ""}`} dir="ltr"
+                  data-testid={r.qiCard ? `cash-qi-amount-${r.id}` : undefined}>
+                  {r.column === "income" ? fmt(r.amount) : ""}
+                </td>
                 <td className="border px-2 py-1.5 text-left" dir="ltr">{r.column === "expense" ? fmt(r.amount) : ""}</td>
                 <td className="border px-2 py-1.5 text-left bg-blue-50/60" dir="ltr">{r.column === "transfer" ? fmt(r.amount) : ""}</td>
                 <td className="border px-2 py-1.5">
                   {noteOf(r)}
                   {r.unsectioned && <Badge variant="outline" className="ms-2 text-[10px] text-amber-700 border-amber-400">بلا قسم</Badge>}
+                  {r.qiCard && <QiCardBadge label={r.qiCard} testid={`cash-qi-${r.id}`} />}
                 </td>
                 <td className="border px-1 py-1 text-center whitespace-nowrap">
                   {correctable(r) && (isPending(r)
@@ -387,6 +395,7 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
               <td className="border px-2 py-2">المجموع</td>
               <td className="border" />
             </tr>
+            {(sheet.incomeByMethod?.qi ?? 0) > 0 && <QiSplitRow split={sheet.incomeByMethod!} />}
           </tbody>
         </table>
       </div>
@@ -429,6 +438,11 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
             valueHint={`${fmt(sheet.totals.income)} − ${fmt(sheet.totals.outflow)}`} testid="cash-day-net" />
           <BoxLine label="الباقي من أمس" value={sheet.totals.prevRemaining} />
           <BoxLine label="المتبقي في القاصة" hint="(مجموع اليوم + الباقي من أمس)" value={sheet.totals.remaining} strong testid="cash-remaining" />
+          {(sheet.incomeByMethod?.qi ?? 0) > 0 && (
+            <p className="text-xs text-violet-800 bg-violet-50 border border-violet-200 rounded px-2 py-1" data-testid="cash-box-qi-note">
+              منه {fmt(sheet.incomeByMethod!.qi)} وصل اليوم على الكي كارت — ليس نقداً في الدرج.
+            </p>
+          )}
         </div>
         {sheet.reserves && (["materials", "payroll"] as ReserveKey[]).map((k) => (
           <ReserveBox key={k} k={k} box={sheet.reserves![k]} sheet={sheet} branchId={branchId} book={book} day={day} write={write} />
@@ -829,5 +843,32 @@ function PrintBar({ sheet, branchId, book, day }: { sheet: Sheet; branchId: numb
         </Badge>
       )}
     </div>
+  );
+}
+
+/** وسمُ دفعة الكي كارت في الدفتر (§4.je) — ظاهرٌ بجانب الملاحظة وبلون خانة مبلغها. */
+function QiCardBadge({ label, testid }: { label: string; testid?: string }) {
+  return (
+    <Badge className="ms-2 gap-1 bg-violet-600 hover:bg-violet-600 text-white text-[11px]" data-testid={testid}>
+      <CreditCard className="w-3 h-3" />كي كارت — {label}
+    </Badge>
+  );
+}
+
+/** تحت المجموع: ما في الدرج نقداً، وما وصل على كلّ بطاقة (قرارُ المالك: يبقى وارداً والنقدُ منفصل). */
+function QiSplitRow({ split }: { split: { cash: number; qi: number; byCard: { label: string; amount: number }[] } }) {
+  return (
+    <tr className="bg-violet-50 text-sm" data-testid="cash-qi-split">
+      <td colSpan={5} className="border px-2 py-1.5">
+        <span className="font-semibold">منه نقد في الدرج: </span>
+        <span dir="ltr" className="font-mono" data-testid="cash-split-cash">{fmt(split.cash)}</span>
+        <span className="mx-3 text-slate-400">|</span>
+        <span className="font-semibold text-violet-800">منه كي كارت: </span>
+        <span dir="ltr" className="font-mono text-violet-800" data-testid="cash-split-qi">{fmt(split.qi)}</span>
+        {split.byCard.length > 0 && (
+          <span className="text-violet-800"> ({split.byCard.map((c) => `${c.label}: ${fmt(c.amount)}`).join("، ")})</span>
+        )}
+      </td>
+    </tr>
   );
 }

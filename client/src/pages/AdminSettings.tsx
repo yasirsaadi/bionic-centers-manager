@@ -85,6 +85,7 @@ import { userEditPatch } from "./user_edit_patch";
 import StaffNotificationsTab from "@/components/admin/StaffNotificationsTab";
 import StaffGreetingsCard from "@/components/admin/StaffGreetingsCard";
 import SeasonalDecorCard from "@/components/admin/SeasonalDecorCard";
+import QiCardsCard from "@/components/admin/QiCardsCard";
 import { coveredBy, normalizeRoles, rolesOf, type UserRoleValue } from "@shared/user_roles";
 import { paymentCorrectionSwitchAfterRoleToggle } from "@shared/payment_correction_access";
 
@@ -3585,6 +3586,7 @@ export default function AdminSettings() {
             كلُّ موظّفٍ يدخل بحسابه الشخصيّ من تبويب «المستخدمون». */}
 
         <TabsContent value="management" className="space-y-6">
+          <QiCardsCard />
           <Card className="p-6">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-2">

@@ -1,3 +1,4 @@
+import { QiCardPaymentField, emptyQiChoice, qiChoicePayload, type QiChoice } from "@/components/QiCardPaymentField";
 import { digitText, toEnglishDigits } from "@shared/digits";
 import { patientPrintFileBase } from "@shared/print_file_name";
 import { useState, useCallback, useEffect, useMemo, Fragment } from "react";
@@ -1271,6 +1272,8 @@ export default function Accounting() {
   // وتتحدّث حالة الفاتورة معاً في عملية واحدة.
   const [collectInvoice, setCollectInvoice] = useState<Invoice | null>(null);
   const [collectAmount, setCollectAmount] = useState<number>(0);
+  //  «الدفع كي كارت» للقبض (§4.je) — الافتراضُ نقد.
+  const [collectQi, setCollectQi] = useState<QiChoice>(emptyQiChoice);
   const [invoiceItems, setInvoiceItems] = useState<{description: string; serviceType: string; quantity: number; unitPrice: number}[]>([
     { description: "", serviceType: "", quantity: 1, unitPrice: 0 }
   ]);
@@ -5256,16 +5259,19 @@ export default function Accounting() {
                 <label className="text-sm font-semibold">المبلغ المقبوض <span className="text-red-500">*</span></label>
                 <MoneyInput value={collectAmount} onValueChange={setCollectAmount} placeholder="0" data-testid="input-collect-amount" />
               </div>
+              <QiCardPaymentField value={collectQi} onChange={setCollectQi} branchId={collectInvoice?.branchId ?? null} testIdPrefix="collect-qi-card" />
             </div>
             <DialogFooter className="gap-2">
               <Button variant="outline" onClick={() => setCollectInvoice(null)}>إلغاء</Button>
               <Button
                 disabled={!collectAmount || collectAmount <= 0}
                 onClick={async () => {
+                  const qi = qiChoicePayload(collectQi);
+                  if (!qi.ok) { toast({ title: qi.error, variant: "destructive" }); return; }
                   try {
                     const res = await fetch(`/api/invoices/${collectInvoice!.id}/collect`, {
                       method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
-                      body: JSON.stringify({ amount: collectAmount }),
+                      body: JSON.stringify({ amount: collectAmount, ...qi.body }),
                     });
                     const body = await res.json().catch(() => ({}));
                     if (!res.ok) throw new Error(body?.error || "تعذّر تسجيل القبض");
@@ -5274,6 +5280,7 @@ export default function Accounting() {
                     queryClient.invalidateQueries({ queryKey: ["/api/accounting/daily-summary"] });
                     toast({ title: "تم القبض", description: "سُجِّلت الدفعة وتحدّثت حالة الفاتورة." });
                     setCollectInvoice(null);
+                    setCollectQi(emptyQiChoice());
                   } catch (e: any) {
                     toast({ title: "خطأ", description: e.message, variant: "destructive" });
                   }

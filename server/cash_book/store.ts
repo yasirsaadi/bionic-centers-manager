@@ -12,12 +12,13 @@ import { sortBranchesForDisplay } from "@shared/branch_order";
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
-  payments, patients, patientCases, expenses, branches, cashBookEntries, cashBookOpenings, cashBookReserves, type Expense,
+  payments, patients, patientCases, expenses, branches, cashBookEntries, qiCards, cashBookOpenings, cashBookReserves, type Expense,
 } from "@shared/schema";
 import { drRatioAutoNote, drRatioEntryNote, hospitalRatioManualNote } from "@shared/cash_book";
 import { activePatientDrizzle } from "../patients/active_patient";
 import { HOSPITAL_AUTO_START, hospitalAutoApplies } from "@shared/hospital_ratio";
 import { custodyApplies } from "@shared/hospital_custody";
+import { splitIncomeByMethod } from "@shared/qi_card";
 import { baghdadDayBounds } from "../storage";
 import { createJournalForExpense, reverseJournalForSource } from "../accounting/auto_journal";
 import {
@@ -227,6 +228,8 @@ export interface SheetRow {
   at: string | null;
   /** للاسترجاع وحده: ملاحظتُه كما كانت سطرَ وارد — لبصمة ما طُبع قبل أن ينتقل إلى الصادر. */
   legacyNote?: string;
+  /** دفعةٌ وصلت حوالةً على كي كارت: اسمُ البطاقة (§4.je). غائبٌ للنقد. */
+  qiCard?: string;
 }
 
 function expenseKind(category: string): OutflowKind {
@@ -248,10 +251,12 @@ export async function getSheet(branchId: number, book: CashBook, day: string) {
   const payRows = await db.select({
     id: payments.id, amount: payments.amount, notes: payments.notes, date: payments.date,
     patientName: patients.name, patientCode: patients.patientCode, caseType: patientCases.caseType,
+    qiCard: qiCards.label,
   })
     .from(payments)
     .innerJoin(patients, eq(patients.id, payments.patientId))
     .leftJoin(patientCases, eq(patientCases.id, payments.caseId))
+    .leftJoin(qiCards, eq(qiCards.id, payments.qiCardId))
     .where(and(eq(payments.branchId, branchId), gte(payments.date, start!), lt(payments.date, endExclusive!),
       activePatientDrizzle(), paymentBookFilter(cfg, book)))
     .orderBy(payments.date, payments.id);
@@ -284,7 +289,7 @@ export async function getSheet(branchId: number, book: CashBook, day: string) {
         note: [`استرجاع: ${who}`, p.notes?.trim()].filter(Boolean).join(" — ") });
       continue;
     }
-    rows.push({ ...base, column: "income", kind: "payment", amount, note: legacyNote });
+    rows.push({ ...base, column: "income", kind: "payment", amount, note: legacyNote, ...(p.qiCard ? { qiCard: p.qiCard } : {}) });
   }
   for (const e of entRows.filter((x) => x.kind === "income_other")) {
     rows.push({ source: "entry", id: e.id, column: "income", kind: "income_other", amount: e.amount, note: e.note ?? "",
@@ -370,6 +375,11 @@ export async function getSheet(branchId: number, book: CashBook, day: string) {
     opening: opening ? { date: opening.openingDate, cash: opening.cashBalance, ratio: opening.ratioBalance } : null,
     rows,
     totals: dayTotals(grossIncome, out, prevRemaining),
+    //  **الوارد نقداً وبالكي كارت** (§4.je — قرارُ المالك: يبقى وارداً، والنقدُ منفصل): ما في الدرج من وارد اليوم = الوارد − الكي كارت.
+    incomeByMethod: (() => {
+      const split = splitIncomeByMethod(rows.filter((r) => r.column === "income" && r.kind === "payment"));
+      return { cash: grossIncome - split.qi, qi: split.qi, byCard: split.byCard };
+    })(),
     //  مجموعُ الاسترجاع في الصادر — لبصمة الطباعة (ورقةٌ طُبعت قبل أن ينتقل لا تُعلَّم «عُدّلت»).
     refundTotal,
     ratio: {
