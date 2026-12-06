@@ -33,6 +33,7 @@
  * باقيةٌ في القاعدة كما هي.
  */
 
+import { refuseSaleIfExamPending } from "../medical/pending_exam_sale_block";
 import { notePortalInvite } from "../patient_portal/invite_notice";
 import { baghdadMomentOn, baghdadTodayYmd, checkVisitDate, mayBackdateVisits } from "@shared/visit_date";
 import { MAINTENANCE_PAID_ON_REQUIRED_MESSAGE } from "@shared/maintenance";
@@ -344,6 +345,8 @@ export function registerPendingChargeRoutes(app: Express, isAuthenticated: any) 
         { id: patientId, branchId: patient.branch_id ?? null }))) {
         return res.status(403).json({ error: "غير مصرح لك بهذا الفرع" });
       }
+      //  ══ **لا بيعَ لمريضٍ ينتظر معاينةَ الطبيب** (§4.jc — واقعةُ السليكون المكرَّر ٢٠٢٦-١٢-٠٦) ══
+      if (await refuseSaleIfExamPending(res, patientId)) return;
       //  **وفرعُ الحركة**: فرعُ الموظّف إن كان يصل هذا الملفّ، وإلّا فرعُ
       //  التسجيل — فعمليةُ ذي قار تُفتَح وتُقيَّد في ذي قار.
       const patientBranchIds = await patientBranchIdsOf(
@@ -714,6 +717,10 @@ export function registerPendingChargeRoutes(app: Express, isAuthenticated: any) 
           underWarranty: req.body?.underWarranty,
         });
       if (!offer.ok) return res.status(400).json({ error: offer.error });
+
+      //  ══ **لا صيانةَ مدفوعةً لمريضٍ ينتظر معاينةَ الطبيب** (§4.jc) — الصيانةُ قد تبدّل جزءاً (السليكون مثلاً)
+      //  فتكرّر ما ستبيعه المعاينة. و«متابعة» والضمانُ بلا مال فلا بيعَ فيهما فيمرّان.
+      if (!isFollowup && !offer.underWarranty && await refuseSaleIfExamPending(res, patientId as number)) return;
 
       //  ══ **«المبلغ المدفوع الآن» — إلزاميٌّ صراحةً، لا يُخمَّن من السعر**
       //  (نفسُ قاعدة بيع الجزء بحرفها) ═══════════════════════════════════════

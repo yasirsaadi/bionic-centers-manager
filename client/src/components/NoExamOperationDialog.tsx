@@ -54,6 +54,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { PendingExamSaleBanner, usePendingExamSaleBlock } from "@/components/PendingExamSaleBanner";
 import { apiRequest, invalidatePatientData } from "@/lib/queryClient";
 import { Loader2, Wallet, AlertTriangle } from "lucide-react";
 import { PROSTHETIC_COMPONENTS, COMPONENT_LABELS } from "@shared/prosthetic_parts";
@@ -530,7 +531,11 @@ export function NoExamOperationDialog({
   //  المُرشَّحون** (`attachUnpicked`) — لا يُختار أحدُهم صامتاً. **والمبلغُ
   //  المدفوعُ الآن لازمٌ كذلك** — فراغُه على سعرٍ موجب يمنع الحفظ تماماً
   //  كسعرٍ ناقص.
+  //  ══ **لا بيعَ لمريضٍ ينتظر معاينةَ الطبيب** (§4.jc) — يعطّل `ready` والصيانةُ بلا مال («متابعة» والضمان) تمرّ كالخادم. ══
+  const examBlock = usePendingExamSaleBlock(patientId, open);
+  const saleBlockedByExam = examBlock.blocked && !followupOn && !warrantyOn;
   const ready = (attaching || saleReadyMade || Boolean(expertId)) && !missingItem && !missingComponent
+    && !saleBlockedByExam
     && !maintenanceDeviceUnready && !submissionTokenUnready
     && !attachUnanswered && !attachUnpicked && !resumeUnpicked
     && Boolean(offer.ok) && paidNowCheck.ok
@@ -546,6 +551,7 @@ export function NoExamOperationDialog({
         </DialogHeader>
 
         <div className="space-y-3">
+          {saleBlockedByExam && <PendingExamSaleBanner message={examBlock.message} />}
           {kind === "maintenance" ? (
             <p className="text-sm bg-sky-50 border border-sky-200 rounded-md px-3 py-2"
               data-testid="no-exam-op-rule">

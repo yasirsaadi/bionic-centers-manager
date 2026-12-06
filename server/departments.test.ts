@@ -294,6 +294,9 @@ async function main() {
     //  ⚠ (المرحلة الثالثة) — البابُ الحيّ صار `/api/no-exam/maintenance`
     //  بعقدها الجديد؛ والتبويبُ محلُّ هذا الفحص لم يتغيّر بحرف.
     console.log("\n── ٣. الصيانة ──");
+    //  **طلبُ معاينة الأطراف المفتوح منذ التفعيل يُلغى أوّلاً** — الصيانةُ المدفوعة لا تُفتح لمريضٍ في «معايناتي» (§4.jc).
+    same("   (الإعداد) إلغاءُ طلب المعاينة المفتوح", (await http("POST", "/api/medical/worklist/cancel-request", S.doc,
+      { patientId: pPro, caseType: "prosthetic", deviceEpisodeId: null, reason: "لا يحتاج معاينة — صيانةٌ وحدها" })).status, 200);
     const mv = await http("POST", "/api/no-exam/maintenance", S.recv, {
       submissionToken: maintTok(),
       maintenanceComponent: "knee",

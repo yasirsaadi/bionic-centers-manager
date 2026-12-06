@@ -1934,8 +1934,15 @@ export interface WorklistRow {
 export async function getWorklist(
   specialties: MedicalSpecialty[],
   branchIds: number[] | null,
+  /**
+   * **مريضٌ واحد** (٢٠٢٦-١٢-٠٦، §4.jc): «هل هذا المريضُ في «معايناتي» الآن؟» — بالقاعدة نفسِها حرفاً لا بنسخةٍ ثانية،
+   * فحارسُ البيع أثناء انتظار المعاينة (`server/medical/pending_exam_sale_block.ts`) لا يختلف عن القائمة أبداً.
+   */
+  opts: { patientId?: number } = {},
 ): Promise<WorklistRow[]> {
   if (specialties.length === 0) return [];
+  const onePatient = typeof opts.patientId === "number"
+    ? sql`pc.patient_id = ${opts.patientId}` : sql`TRUE`;
 
   //  ══ **ونطاقُ الفرع بفرع الحلقة حين توجد** (٢٠٢٦-٠٩-١٤) ═══════════════
   //  الجهازُ عملٌ له فرعُه: نقلُ مسؤولية العملية إلى فرعٍ آخر (ترحيل ٠٨٠)
@@ -2039,6 +2046,7 @@ export async function getWorklist(
     LEFT JOIN branches b ON b.id = COALESCE(ep.branch_id, rq.branch_id, pc.branch_id, p.branch_id)
     WHERE pc.status = 'active'
       AND p.deleted_at IS NULL
+      AND ${onePatient}
       AND ${scoped}
       AND pc.case_type IN (${sql.join(
         specialties.map((s) => sql`${s}`),
