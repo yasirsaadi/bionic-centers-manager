@@ -149,8 +149,9 @@ async function pushOnce(opts: { force?: boolean; onlyUser?: number }): Promise<n
       if (!opts.force && last?.sig === sig) return 0;
       //  **لا أساسَ بعد** (أوّلُ نشرٍ لهذا الإصلاح — مراجعةُ Codex على #853): كلُّ ما قُبض اليوم كان سيُقرأ «وارداً جديداً» مع أوّل كتابة. فيُحفظ أساساً ولا يُرسل.
       if (!opts.force && !last) { await claimLast(raw, { sig, date: snap.date, amounts }); return 0; }
-      change = liveIncomeChange(last, snap);
-      //  يومٌ جديد بلا وارد (الأصفارُ وحدها تغيّرت بتاريخها) — يُحفظ ولا يُرسل: لا إشعارَ بلا مال.
+      //  **لا إشعارَ إلّا بمبلغٍ دخل** (طلبُ المالك ٢٠٢٦-١٢-٠٦ «اريده ان ياتي فقط حين يتم تحديث بدخول مبلغ»): فرعٌ زاد واردُه وحده يُرسل.
+      //  النقصُ (حذفُ دفعةٍ أو تصحيحُها أو استرجاعٌ أو مريضٌ إلى «المحذوفات») ويومٌ جديد بأصفاره يُحفظان أساساً بلا إشعار — وأوّلُ مبلغٍ بعدهما يحمل المجموعَ الصحيح.
+      change = liveIncomeChange(last, snap).filter((c) => c.delta > 0);
       if (!opts.force && !change.length) { await claimLast(raw, { sig, date: snap.date, amounts }); return 0; }
       if (!(await claimLast(raw, { sig, date: snap.date, amounts })) && !opts.force) return 0;
       clearRetry();
@@ -167,14 +168,9 @@ async function pushOnce(opts: { force?: boolean; onlyUser?: number }): Promise<n
   }
 }
 
-/** **جهازٌ فُعّل لإشعارات الهاتف لمسؤولٍ شغّله** يأخذ الأرقامَ الآن — لا ينتظر أوّلَ دفعة (المراجعةُ المستقلّة). */
-export async function pushLiveIncomeToNewDevice(userId: number): Promise<void> {
-  try {
-    if ((await liveIncomeRecipients()).includes(userId)) await pushLiveIncome({ force: true, onlyUser: userId });
-  } catch (e) {
-    console.error("[live-income] new device push failed:", e);
-  }
-}
+//  **ولا إشعارَ عند فتح التطبيق** (طلبُ المالك ٢٠٢٦-١٢-٠٦): كان «جهازٌ فُعّل للتوّ يأخذ الأرقامَ الآن» يُطلَق من `POST /api/push/subscribe`، وكلُّ فتحٍ
+//  للتطبيق وكلُّ إعادة تحميل (ومنها إعادةُ التحميل بعد كلّ نشر — §4.cy) تستدعيه (`syncPushOnLoad`) — فيرنّ الهاتفُ بلا مبلغ، **وعلى أجهزة صاحبه كلِّها**:
+//  فتحُ التطبيق على الحاسوب كان يرنّ الآيفونَ المقفول. أُزيل؛ والجهازُ الجديد يأخذ الأرقامَ مع أوّل مبلغٍ يدخل.
 
 export function startLiveIncomePush(): void {
   if (started) return;
