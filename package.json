@@ -123,6 +123,7 @@
     "test:patient-required": "tsx shared/patient_required.test.ts",
     "test:pay-attribution": "tsx client/src/components/payment_attribution.test.ts",
     "test:patient-activity": "tsx server/patient_activity.test.ts",
+    "test:registry-branch-activity": "tsx server/registry_branch_activity.test.ts",
     "test:returning-patient": "tsx server/returning_patient.test.ts",
     "test:second-device-assign": "tsx server/second_device_assign.test.ts",
     "test:returned-from-doctor": "tsx server/returned_from_doctor.test.ts",

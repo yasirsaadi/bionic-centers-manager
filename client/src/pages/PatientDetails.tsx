@@ -1617,6 +1617,13 @@ export default function PatientDetails() {
                           <td className="border border-slate-300 px-3 py-2 text-center text-slate-600">
                             <div>{formatDateTimeIraq(visit.visitDate)}</div>
                             <div className="text-xs text-slate-400">{formatTimeIraq(visit.visitDate)}</div>
+                            {/*  **فرعُ الزيارة لملفٍّ مشترك** (طلبُ المالك ٢٠٢٦-١٢-٠٦): الملفُّ مُتاحٌ لأكثر من فرع فيرى كلٌّ زياراتِ الآخر —
+                                فتقول كلُّ زيارةٍ أين وقعت، كي لا تُقرأ جلسةُ الناصرية جلسةً في كربلاء. */}
+                            {headerBranches.shared.length > 0 && visit.branchId != null && (
+                              <div className="text-[11px] mt-0.5 text-indigo-700" data-testid={`visit-branch-${visit.id}`}>
+                                {getBranchName(visit.branchId)}
+                              </div>
+                            )}
                           </td>
                           {sessionsContext && (
                             <td className="border border-slate-300 px-3 py-2 text-center text-slate-700">{translateTreatmentType(visit.treatmentType)}</td>

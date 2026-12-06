@@ -2204,6 +2204,13 @@ export async function registerRoutes(
     //  **والمحذوفُ لا يظهر في السجلّ** (ترحيل ٠٦٨) — لا في الصفحة ولا في
     //  العدّاد ولا في نتيجة بحثٍ باسمٍ أو رمز. وبابُه «المحذوفات» وحدها.
     const conditions: any[] = [activePatientDrizzle()];
+    //  **نطاقُ النشاط** (طلبُ المالك ٢٠٢٦-١٢-٠٦): «حسب التاريخ» والفترةُ وآخرُ سبب حضور تُعدّ ما وقع **في هذا الفرع** —
+    //  فجلسةُ الناصرية لمريضٍ مُتاحٍ لكربلاء لا تُدخله «مرضى اليوم» في كربلاء. فرعُ جلسة الموظّف، أو فرعُ المسؤول المختار؛
+    //  و`null` للمسؤول على «كل الفروع» (كلُّ نشاطٍ كما كان). **والظهورُ في السجلّ بلا تاريخ لم يتغيّر** — الملفُّ مُتاحٌ كاملاً.
+    const adminBranch = isAdmin && req.query.branchId && req.query.branchId !== "all" ? parseInt(String(req.query.branchId)) : NaN;
+    const activityScope: number[] | null = !isAdmin
+      ? [branchSession?.branchId ?? -1]
+      : (Number.isFinite(adminBranch) ? [adminBranch] : null);
     if (!isAdmin) {
       //  Non-admins are pinned to their own branch — **وإلى كلّ ملفٍّ أُتيح
       //  لفرعهم صراحةً** (ترحيل ٠٨٠). فمريضُ كربلاء المُتاحُ لذي قار يظهر
@@ -2245,8 +2252,8 @@ export async function registerRoutes(
       searchTie = searchTieBreaker(search, { trigram });
     } else if (activeRange) {
       conditions.push(services.length
-        ? or(...services.map((sv) => patientActiveBetweenForService(activeRange.from, activeRange.to, sv)))!
-        : patientActiveBetween(activeRange.from, activeRange.to));
+        ? or(...services.map((sv) => patientActiveBetweenForService(activeRange.from, activeRange.to, sv, activityScope)))!
+        : patientActiveBetween(activeRange.from, activeRange.to, activityScope));
     } else if (visitDate) {
       // ══ **«مرضى اليوم» تعني نشاطاً حقيقياً لا صفَّ زيارة** ═══════════
       //  كان الشرط يسأل جدول الزيارات وحده، والزيارةُ صفٌّ يُنشئه الموظّف
@@ -2258,8 +2265,8 @@ export async function registerRoutes(
       //  والصفوفُ معاً** لأنه شرطٌ واحد على `patients` نفسها، فلا يفترقان.
       //  وبقسمٍ: نشاطُ اليوم **من ذلك القسم** — لا نشاطٌ ما لمريضٍ يحمل القسمَ في ملفّه.
       conditions.push(services.length
-        ? or(...services.map((sv) => patientActiveOnDateForService(visitDate, sv)))!
-        : patientActiveOnDate(visitDate));
+        ? or(...services.map((sv) => patientActiveOnDateForService(visitDate, sv, activityScope)))!
+        : patientActiveOnDate(visitDate, activityScope));
     }
     if (services.length && !((visitDate || activeRange) && !search)) {
       conditions.push(or(...services.map((sv) => patientHasService(sv)))!);
@@ -2342,6 +2349,7 @@ export async function registerRoutes(
            AND v.deleted_at IS NULL
            AND COALESCE(v.details, '') <> ALL(string_to_array(${NON_ATTENDANCE_VISIT_DETAILS.join(",")}::text, ','))
            ${inServices} ${inPeriod}
+           ${activityScope ? sql`AND v.branch_id IN (${sql.join(activityScope.map((b) => sql`${b}`), sql`, `)})` : sql``}
          ORDER BY v.patient_id, v.visit_date DESC, v.id DESC
       `);
       for (const r of last.rows as any[]) {
@@ -2437,7 +2445,7 @@ export async function registerRoutes(
             //  **وعدُّ «حسب التاريخ» بتعريف قائمته** (§4.ar البند ١١): كان زياراتٍ وحدها، والقائمةُ تعدّ
             //  المصادرَ الستّة (تسجيل · زيارة · دفعة · معاينة · طلب جهاز · أمر تصنيع) — فمَن دفع يومَها ولم يزُر
             //  كان في القائمة لا في الرقم.
-            patientActiveOnDate(visitDate),
+            patientActiveOnDate(visitDate, activityScope),
           ))
         : Promise.resolve([{ count: 0 }]),
     ]);
