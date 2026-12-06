@@ -62,6 +62,8 @@ export const LIVE_WRITE_RULES: readonly LiveWriteRule[] = [
   },
   //  ── المالُ وحده: المصروفُ وسطرُ الدفتر (مصدرُه «entry» أو «expense» لا دفعة) والمشترياتُ والقاصات والتصحيحُ الماليّ والمحاسبة.
   { id: "money", re: /^\/api\/(accounting|cash-book|expenses|expense-categories|purchases|vendors|dr-box|reserve-withdrawals|money-corrections|hospital-ratio|anomalies)(\/|$)/, topics: MONEY },
+  //  §4.je — بطاقاتُ الكي كارت: تُقرأ في نوافذ الدفع ولوحة المسؤول.
+  { id: "qi-cards", re: /^\/api\/qi-cards(\/|$)/, topics: ["money", "admin"] },
   { id: "custom-stats", re: /^\/api\/custom-stats(\/|$)/, topics: ["reports"] },
   { id: "sessions", re: /^\/api\/session-tracking(\/|$)/, topics: ["sessions", "reports"] },
   { id: "surveys", re: /^\/api\/survey-responses(\/|$)/, topics: ["surveys", "patients", "reports"] },
@@ -109,7 +111,7 @@ export const TOPIC_KEY_PREFIXES: Readonly<Record<LiveTopic, readonly string[]>> 
   money: [
     "/api/accounting", "/api/cash-book", "/api/expenses", "/api/expense-categories", "/api/invoices", "/api/invoice-items", "/api/purchases",
     "/api/vendors", "/api/dr-box", "/api/reserve-withdrawals", "/api/money-corrections", "/api/hospital-ratio", "/api/dashboard",
-    "/api/anomalies", "/api/guidance",
+    "/api/anomalies", "/api/guidance", "/api/qi-cards",
   ],
   reports: ["/api/reports", "/api/statistics", "/api/custom-stats", "/api/daily-review", "/api/admin/employee-accuracy"],
   medical: ["/api/medical", "/api/medical-review"],

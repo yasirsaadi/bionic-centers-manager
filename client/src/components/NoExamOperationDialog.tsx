@@ -39,6 +39,7 @@
 // فتبيع بلا معاينةٍ **أشدَّ** ما يحتاج الطبيب. فصار استعمالُها للمساند
 // **الصيانةَ وحدها**: جهازٌ قائمٌ يُصلَح، لا جهازٌ يُوصَف.
 
+import { QiCardPaymentField, emptyQiChoice, qiChoicePayload, type QiChoice } from "@/components/QiCardPaymentField";
 import { PatientVisibleBadge } from "@/components/patient/PatientVisibleBadge";
 import { useState, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -215,6 +216,8 @@ export function NoExamOperationDialog({
   //  يُستنتَج أحدُهما من الآخر أبداً**، فالحالةُ تبدأ `null` (`MoneyInput`
   //  بـ`allowEmpty` تعرضه فراغاً حقيقياً لا صفراً معروضاً).
   const [paidNow, setPaidNow] = useState<number | null>(null);
+  //  «الدفع كي كارت» للمبلغ المدفوع الآن (§4.je) — الافتراضُ نقد.
+  const [qiChoice, setQiChoice] = useState<QiChoice>(emptyQiChoice);
   //  ══ **صيانةٌ حدثت في يومٍ سابق** (طلبُ المالك ٢٠٢٦-٠٩-٣٠) ══════════════════
   //  تاريخُها بقاعدة «تسجيل زيارة» نفسِها، و«متى دُفع المبلغ؟» يُسأل حين يوجد مبلغٌ مقبوض — والمجّانيُّ والضمانُ
   //  والدَّينُ بلا مقبوضٍ فلا سؤال.
@@ -380,6 +383,10 @@ export function NoExamOperationDialog({
     ? checkVisitDate(maintDate || null, mayBackdate)
     : { ok: true as const };
 
+  const paidNowPositive = paidNowCheck.ok && paidNowCheck.amount > 0 && !followupOn;
+  const qiPayload = paidNowPositive ? qiChoicePayload(qiChoice) : { ok: true as const, body: {} };
+  const qiBody = qiPayload.ok ? qiPayload.body : {};
+
   const save = useMutation({
     mutationFn: async () => {
       if (kind === "maintenance") {
@@ -396,6 +403,7 @@ export function NoExamOperationDialog({
           ...(followupOn ? { followup: true } : warrantyOn ? { underWarranty: true } : { originalPrice, discountAmount }),
           //  **المُتحقَّقُ لا الخام** — نفسُ ما اعتمده الخادمُ في `ready` أعلاه.
           paidNow: followupOn ? 0 : paidNowCheck.amount,
+          ...qiBody,
           visitDate: maintDate,
           ...(askPaidOn ? { paidOn } : {}),
           note: note.trim() || null,
@@ -434,6 +442,7 @@ export function NoExamOperationDialog({
         //  **المُتحقَّقُ لا الخام** — يشمل الإلحاقَ أيضاً؛ نفسُ الحدّ الأعلى
         //  الذي سيُطبَّق خادميّاً حرفاً بحرف.
         paidNow: paidNowCheck.amount,
+        ...qiBody,
         note: note.trim() || null,
         //  **وتذكرةُ الإرسال — كالصيانة** (§4.bx): إعادةُ الإرسال بالرمز عينه تُقرأ «مسجَّل سابقاً» بلا قيدٍ ثانٍ.
         submissionToken,
@@ -442,6 +451,7 @@ export function NoExamOperationDialog({
     },
     onSuccess: (data: any) => {
       invalidate();
+      setQiChoice(emptyQiChoice());
       onOpenChange(false);
       //  **الرمزُ نفسُه وصل مرّتين** — العمليةُ مسجَّلةٌ سلفاً ولم يُكتب شيءٌ الآن: يُقال ذلك بنصّ الخادم، لا «تمّ» ثانية.
       if (data?.duplicate) {
@@ -538,7 +548,7 @@ export function NoExamOperationDialog({
     && !saleBlockedByExam
     && !maintenanceDeviceUnready && !submissionTokenUnready
     && !attachUnanswered && !attachUnpicked && !resumeUnpicked
-    && Boolean(offer.ok) && paidNowCheck.ok
+    && Boolean(offer.ok) && paidNowCheck.ok && qiPayload.ok
     && maintDateVerdict.ok && !(askPaidOn && !paidOn);
 
   return (
@@ -972,6 +982,9 @@ export function NoExamOperationDialog({
                   <p className="text-xs text-muted-foreground" data-testid="no-exam-op-remaining">
                     المتبقّي: <b>{((offer.finalPrice ?? 0) - paidNowCheck.amount).toLocaleString("en-US")} د.ع</b>
                   </p>
+                )}
+                {paidNowPositive && (
+                  <QiCardPaymentField value={qiChoice} onChange={setQiChoice} testIdPrefix="no-exam-op-qi-card" />
                 )}
               </>
             )}

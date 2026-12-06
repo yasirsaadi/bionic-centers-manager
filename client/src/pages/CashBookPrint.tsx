@@ -16,7 +16,7 @@ import {
   type CashBook as Book, CASH_BOOK_LABELS, cashBookFileBase, dayNameOf, isYmd, isCashBook, packSheetPages, RESERVE_LABELS, type ReserveKey,
 } from "@shared/cash_book";
 
-interface Row { source: string; id: number; column: "income" | "expense" | "transfer"; kind: string; amount: number; note: string; category: string | null }
+interface Row { source: string; id: number; column: "income" | "expense" | "transfer"; kind: string; amount: number; note: string; category: string | null; qiCard?: string }
 interface Sheet {
   branch: { id: number; name: string; config: { drRatioPct: number | null } };
   book: Book; day: string;
@@ -33,9 +33,11 @@ interface Sheet {
   hospitalBox?: { pct: number; books: { book: string; amount: number }[]; today: number; prev: number; delivered: number; remaining: number; deductionToday: number } | null;
   /** «قاصة ذمة المستشفى» (§4.jd) — لكلّ دفترٍ في ذي قار من يوم البدء. */
   custodyBox?: { prev: number; sent: number; settled: number; remaining: number } | null;
+  /** الوارد نقداً وبالكي كارت (§4.je). */
+  incomeByMethod?: { cash: number; qi: number; byCard: { label: string; amount: number }[] };
 }
 interface ReserveState { today: number; prev: number; withdrawn: number; remaining: number; month: { target: number; setAside: number; left: number } | null }
-type Line = { income?: number; expense?: number; transfer?: number; note: string; muted?: boolean };
+type Line = { income?: number; expense?: number; transfer?: number; note: string; muted?: boolean; qiCard?: string };
 
 /** سطورُ الورقة الفارغة (للطوارئ) — تتّسع لها صفحةٌ واحدة مع المربّعين. */
 const BLANK_ROWS = 19;
@@ -57,6 +59,7 @@ function linesOf(s: Sheet): Line[] {
     expense: r.column === "expense" ? r.amount : undefined,
     transfer: r.column === "transfer" ? r.amount : undefined,
     note: cashRowNote(r),
+    ...(r.qiCard ? { qiCard: r.qiCard } : {}),
   }));
   for (const l of s.drBoxLines ?? []) out.push({ note: drBoxLineText(l), muted: true });
   return out;
@@ -253,10 +256,10 @@ function Page({ branchName, book, day, lines, sheet, stamp, blank, last, pad, pa
           <tbody>
             {lines.map((l, j) => (
               <tr key={j} className={blank ? "line blank" : l.muted ? "line muted" : "line"}>
-                <td className="num">{fmt(l.income)}</td>
+                <td className={l.qiCard ? "num qi" : "num"}>{fmt(l.income)}</td>
                 <td className="num">{fmt(l.expense)}</td>
                 <td className="num dr">{fmt(l.transfer)}</td>
-                <td className="note"><span>{l.note}</span></td>
+                <td className="note"><span>{l.qiCard && <b className="qitag">كي كارت — {l.qiCard} · </b>}{l.note}</span></td>
               </tr>
             ))}
             {Array.from({ length: pad }).map((_, j) => (
@@ -285,6 +288,11 @@ function Page({ branchName, book, day, lines, sheet, stamp, blank, last, pad, pa
                 <div>{sheet ? fmt(sheet.totals.dayNet) : " "}{sheet && <span className="valhint">{fmt(sheet.totals.income)} − {fmt(sheet.totals.outflow)}</span>}</div>
                 <div>الباقي من أمس</div><div>{sheet ? fmt(sheet.totals.prevRemaining) : " "}</div>
                 <div className="eq">المتبقي في القاصة<span className="colhint">(مجموع اليوم + الباقي من أمس)</span></div><div>{sheet ? fmt(sheet.totals.remaining) : " "}</div>
+                {sheet && (sheet.incomeByMethod?.qi ?? 0) > 0 && (<>
+                  <div>منه نقد من وارد اليوم</div><div>{fmt(sheet.incomeByMethod!.cash)}</div>
+                  <div className="qitxt">منه كي كارت<span className="colhint">{sheet.incomeByMethod!.byCard.map((c) => `${c.label}: ${fmt(c.amount)}`).join("، ")}</span></div>
+                  <div className="qitxt">{fmt(sheet.incomeByMethod!.qi)}</div>
+                </>)}
               </div>
             </div>
             {/*  من يوم القطع (§4.dj): قاصةُ المواد وبجانبها قاصةُ الرواتب والإيجار أصغر — والورقةُ الفارغة بهما كذلك. */}
@@ -384,6 +392,9 @@ const PRINT_CSS = `
 .cb-print td.dr { background:var(--tint-dr); }
 .cb-print td.note span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; line-height:1.35; font-size:12.5px; }
 .cb-print tr.blank td { height:8mm; padding:0 2mm; }
+.cb-print td.num.qi { background:#ede9fe; font-weight:700; outline:1.5px solid #6d28d9; outline-offset:-2px; }
+.cb-print .qitag { color:#5b21b6; }
+.cb-print .qitxt { color:#5b21b6; font-weight:700; }
 .cb-print tr.muted td { color:#6b7280; font-style:italic; background:#f8f9fa; }
 .cb-print tr.total td { font-weight:700; border-top:2px solid var(--rule-strong); background:#f3f4f1; }
 .cb-print tr.cont td { text-align:center; color:var(--muted); font-size:12px; }

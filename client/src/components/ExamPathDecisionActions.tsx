@@ -12,6 +12,7 @@
 // **ولا حقيقةً ماليةً جديدة هنا**: هذا المكوّنُ لا يكتب شيئاً بنفسه — ينادي
 // البابين القانونيَّين القائمين حرفياً كما كانت البطاقةُ تنادِيهما.
 
+import { QiCardPaymentField, emptyQiChoice, qiChoicePayload, type QiChoice } from "@/components/QiCardPaymentField";
 import { PatientVisibleBadge } from "@/components/patient/PatientVisibleBadge";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -256,6 +257,9 @@ export function ExamPathDecisionActions({
   //  **قراءةٌ فقط من حقل القبض نفسِه** — ليست جزءاً من اشتقاق العرض
   //  التجاريّ، فالحارسُ الحقيقيّ في الخادم لا هنا (راجع `parsePaidNow`).
   const paidNowValue = cPaidNow === "" ? 0 : Number(cPaidNow);
+  //  «الدفع كي كارت» للمبلغ المدفوع الآن (§4.je) — الافتراضُ نقد.
+  const [qiChoice, setQiChoice] = useState<QiChoice>(emptyQiChoice);
+  const qiPayload = paidNowValue > 0 ? qiChoicePayload(qiChoice) : { ok: true as const, body: {} };
   const paidNowExceeds = csOffer.ok && csOffer.finalPrice !== null
     && paidNowValue > csOffer.finalPrice;
 
@@ -491,6 +495,9 @@ export function ExamPathDecisionActions({
                   </p>
                 )
               )}
+              {paidNowValue > 0 && (
+                <QiCardPaymentField value={qiChoice} onChange={setQiChoice} testIdPrefix="complete-sale-qi-card" />
+              )}
             </div>
             {saleSpecs && saleSpecs.fields.length > 0 && (
               <div className="space-y-2 rounded-md border bg-slate-50/60 p-2" data-testid="complete-sale-specs">
@@ -556,7 +563,7 @@ export function ExamPathDecisionActions({
             </div>
           </div>
           <DialogFooter>
-            <Button disabled={busy || (expertNeeded && !cExpert) || !csOffer.ok || paidNowExceeds || specsIncomplete}
+            <Button disabled={busy || (expertNeeded && !cExpert) || !csOffer.ok || paidNowExceeds || specsIncomplete || !qiPayload.ok}
               data-testid="button-save-complete-sale"
               onClick={() => submit(`/api/followups/${followupId}/complete-sale`, {
                 ...(byLines ? { lines: saleLinesPayload(saleUnits, cLines) } : {
@@ -565,6 +572,7 @@ export function ExamPathDecisionActions({
                 }),
                 ...(expertNeeded ? { expertUserId: Number(cExpert) } : {}),
                 paidNow: cPaidNow === "" ? undefined : Number(cPaidNow),
+                ...(qiPayload.ok ? qiPayload.body : {}),
                 note: note || undefined,
                 deviceSpecs: Object.fromEntries(specsToFill.flatMap((f) => [
                   [f.key, (cSpecs[f.key] ?? "").trim()],

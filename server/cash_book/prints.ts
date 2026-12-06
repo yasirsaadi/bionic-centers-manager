@@ -16,7 +16,8 @@ export function sheetFingerprint(sheet: any, drBoxLines: DrBoxLine[]): string {
     opening: sheet.opening ?? null,
     rows: legacyRows(sheet.rows ?? []).map((r: any) => r.kind === "refund"
       ? [r.source, r.id, "income", -r.amount, r.legacyNote ?? r.note, r.category ?? null]
-      : [r.source, r.id, r.column, r.amount, r.note, r.category ?? null]),
+      //  وبطاقةُ الكي كارت للدفعة التي لها بطاقة وحدها (§4.je) — فبصمةُ ما طُبع قبلها تبقى.
+      : r.qiCard ? [r.source, r.id, r.column, r.amount, r.note, r.category ?? null, r.qiCard] : [r.source, r.id, r.column, r.amount, r.note, r.category ?? null]),
     //  **والاسترجاعُ في الصادر لا يغيّر البصمة** (§4.fz): السطورُ والمجاميعُ تُقرأ كما كانت والاسترجاعُ رقمٌ سالبٌ في الوارد —
     //  فورقةٌ طُبعت قبل الانتقال لا تُعلَّم «عُدّلت بعد الطباعة» وما تغيّر فيها شيء.
     totals: sheet.refundTotal ? { ...sheet.totals, income: sheet.totals.income - sheet.refundTotal, outflow: sheet.totals.outflow - sheet.refundTotal } : sheet.totals,

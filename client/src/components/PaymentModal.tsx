@@ -4,6 +4,7 @@ import { PatientVisibleBadge } from "@/components/patient/PatientVisibleBadge";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { insertPaymentSchema } from "@shared/schema";
 import { useAddPayment } from "@/hooks/use-patients";
+import { QiCardPaymentField, emptyQiChoice, qiChoicePayload, type QiChoice } from "@/components/QiCardPaymentField";
 import { useTranslation } from "@/i18n/LanguageContext";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -214,6 +215,8 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
   const [manualCostOverride, setManualCostOverride] = useState(false);
   //  «هذا المريض أقساط» (§4.ea) — الخطّةُ تُرسَل مع الدفعة وتُفتح في معاملتها نفسِها.
   const [installment, setInstallment] = useState<InstallmentDraft>(emptyInstallmentDraft);
+  //  «الدفع كي كارت» (§4.je) — الافتراضُ نقد.
+  const [qiChoice, setQiChoice] = useState<QiChoice>(emptyQiChoice);
   const queryClient = useQueryClient();
   const { mutate, isPending } = useAddPayment();
   const { toast } = useToast();
@@ -375,6 +378,8 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
       toast({ title: "اكتب القسط الشهري", variant: "destructive" });
       return;
     }
+    const qi = qiChoicePayload(qiChoice);
+    if (!qi.ok) { toast({ title: qi.error, variant: "destructive" }); return; }
 
     const afterSuccess = () => {
       setOpen(false);
@@ -384,6 +389,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
       setDeviceTarget(""); setAskedCase("");
       if (installment.enabled) queryClient.invalidateQueries({ queryKey: ["/api/installments"] });
       setInstallment(emptyInstallmentDraft());
+      setQiChoice(emptyQiChoice());
     };
     if (settleMode && physioCase) {
       const err = settleAmountError(values.amount, physioRemaining, (n) => formatMoney(n));
@@ -394,6 +400,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
         paymentTreatmentType: SETTLE_PHYSIO_TAG,
         sessionCount: null,
         settleCaseId: physioCase.id,
+        ...qi.body,
         ...(installment.enabled ? { installmentPlan: draftToPayload(installment) } : {}),
       } as any, { onSuccess: afterSuccess });
       return;
@@ -406,6 +413,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
       sessionCount,
       ...deviceIdentity,
       treatmentEntries: sendEntries ? validEntries : undefined,
+      ...qi.body,
       ...(installment.enabled ? { installmentPlan: draftToPayload(installment) } : {}),
     } as any, { onSuccess: afterSuccess });
   }
@@ -417,6 +425,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
       setManualCostOverride(false);
       setDeviceTarget("");
       setInstallment(emptyInstallmentDraft());
+      setQiChoice(emptyQiChoice());
       form.reset();
     }
   };
@@ -710,6 +719,8 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
                 </FormItem>
               )}
             />
+
+            <QiCardPaymentField value={qiChoice} onChange={setQiChoice} testIdPrefix="payment-qi-card" />
 
             <InstallmentFields patientId={patientId} caseType={installmentCase} amount={watchedAmount}
               draft={installment} onChange={setInstallment} />

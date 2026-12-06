@@ -785,6 +785,8 @@ export const payments = pgTable("payments", {
   giftOfPaymentId: integer("gift_of_payment_id"),
   /** مَن سجّلها — موظّفُ الطلب الذي كتبها (ترحيل ٢٢٥ — §4.ic التكملة). معرّفٌ صرف بلا مفتاحٍ أجنبيّ، و`null` لما سبقه أو خارج طلب. */
   createdBy: integer("created_by"),
+  /** البطاقةُ التي وصلها المبلغ حوالةً (ترحيل ٢٤٠ — §4.je): `null` نقد. يكتبها `insertPaymentRow` من نافذة الدفع وحدها. */
+  qiCardId: integer("qi_card_id"),
   /**
    * حلقة الجهاز التي يخصّها هذا الصفّ (migration 049). فارغة لكل صفٍّ قائم،
    * ولا يكتبها أحد بعد — هذه المرحلة أساسٌ بلا سلوك.
@@ -984,6 +986,17 @@ export const expenses = pgTable("expenses", {
 // ══ دفترُ القاصة اليوميّ (ترحيل ٠٩٨، §4.ca) ══════════════════════════════════
 //  ما ليس مصروفاً من صفحة الدفتر: «وارد آخر» · التحويلُ إلى قاصة الدكتور · نسبةُ الدكتور · استلامُ النسبة.
 //  والمصاريفُ ونسبتا المستشفى والعتبة صفوفٌ في `expenses` نفسِها — لا تُكتب مرّتين.
+/** **بطاقاتُ الكي كارت** (ترحيل ٢٤٠ — §4.je): ما يحوّل عليه المرضى، والفروعُ التي تستلم عليها. يعدّلها المالكُ، وتُطفأ لا تُحذف. */
+export const qiCards = pgTable("qi_cards", {
+  id: serial("id").primaryKey(),
+  label: text("label").notNull(),
+  branchIds: integer("branch_ids").array().notNull().default(sql`'{}'::integer[]`),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export type QiCard = typeof qiCards.$inferSelect;
+
 export const cashBookEntries = pgTable("cash_book_entries", {
   id: serial("id").primaryKey(),
   branchId: integer("branch_id").references(() => branches.id).notNull(),
@@ -1839,7 +1852,7 @@ export const insertVisitSchema = createInsertSchema(visits).omit({ id: true, vis
   shift: z.string().optional().nullable(),
   customDate: z.string().optional().nullable(),
 });
-export const insertPaymentSchema = createInsertSchema(payments).omit({ id: true }).extend({
+export const insertPaymentSchema = createInsertSchema(payments).omit({ id: true, qiCardId: true }).extend({
   date: z.string().optional().nullable(),
   paymentTreatmentType: z.string().optional().nullable(),
 });

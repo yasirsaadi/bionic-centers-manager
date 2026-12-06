@@ -1,3 +1,4 @@
+import { QiCardPaymentField, emptyQiChoice, qiChoicePayload, type QiChoice } from "@/components/QiCardPaymentField";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -122,6 +123,8 @@ export function NewServiceModal({
   //  الاتفاقَ لاحقاً**. والسعرُ الكامل يمضي فوراً كما كان — الطابورُ
   //  للاستثناء وحده.
   const [discount, setDiscount] = useState<DiscountDraft>(EMPTY_DISCOUNT);
+  //  «الدفع كي كارت» للمبلغ المدفوع الآن (§4.je) — الافتراضُ نقد.
+  const [qiChoice, setQiChoice] = useState<QiChoice>(emptyQiChoice);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { t } = useTranslation();
@@ -156,6 +159,7 @@ export function NewServiceModal({
       });
       setOpen(false);
       form.reset();
+      setQiChoice(emptyQiChoice());
       setTreatmentEntries([{ treatmentType: "", sessionCount: 0, cost: 0 }]);
       setManualCostOverride(false);
       setDiscount(EMPTY_DISCOUNT);
@@ -363,7 +367,11 @@ export function NewServiceModal({
       return;
     }
 
+    const qi = paidNow > 0 ? qiChoicePayload(qiChoice) : { ok: true as const, body: {} };
+    if (!qi.ok) { toast({ title: qi.error, variant: "destructive" }); return; }
+
     mutate({
+      ...qi.body,
       ...(wantsDiscount ? { discount: discountPayload(discount) } : {}),
       // الموجَّه يسود على حالة النموذج: القفل في الواجهة يمنع الالتباس،
       // وهذا يمنع أن يُرسَل غيرُه مهما جرى للحالة بينهما.
@@ -638,6 +646,10 @@ export function NewServiceModal({
                 </FormItem>
               )}
             />
+
+            {paidNowValue > 0 && (
+              <QiCardPaymentField value={qiChoice} onChange={setQiChoice} testIdPrefix="service-qi-card" />
+            )}
 
             <div className="bg-slate-50 p-3 rounded-lg text-sm">
               <div className="flex justify-between gap-2 text-amber-700 font-semibold mb-1">

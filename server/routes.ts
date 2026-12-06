@@ -84,6 +84,8 @@ import { parseSharedPhone } from "@shared/shared_phone";
 import { registerFollowupRoutes } from "./followup/routes";
 import { registerPendingChargeRoutes } from "./pending_charges/routes";
 import { registerCashBookRoutes } from "./cash_book/routes";
+import { registerQiCardRoutes } from "./qi_cards/routes";
+import { qiCardRequestGuard } from "./qi_cards/store";
 import { registerMoneyCorrectionRoutes } from "./money_corrections/routes";
 import { registerReserveWithdrawalRoutes, enableDecidedNotice } from "./reserve_withdrawals/routes";
 import { registerPatientRefundRoutes, enableRefundDecidedNotice } from "./patient_refunds/routes";
@@ -489,6 +491,8 @@ export async function registerRoutes(
   //  ودفعةٌ من ٣٥٠ ألفاً فما فوق تطلق شرائطَ ملوّنة عند مَن سجّلها — بالطريقة نفسِها (§4.ga).
   app.use("/api", bigPaymentNoticeMiddleware);
   app.use("/api", paymentActorMiddleware);
+  //  وبطاقةُ الكي كارت المختارة في نافذة الدفع تُفحص قبل أن يبدأ شيء (§4.je).
+  app.use("/api", qiCardRequestGuard);
   app.use("/api", sessionSeriesMiddleware);
   //  وبعد كلّ شراءٍ لمريضٍ مؤهَّلٍ بلا جهاز: «نزّل التطبيق للمريض» — بالطريقة نفسِها (بوابةُ المريض، ترحيل ٢٢٤).
   app.use("/api", portalInviteMiddleware);
@@ -9633,6 +9637,7 @@ export async function registerRoutes(
   registerPendingChargeRoutes(app, isAuthenticated);
   //  دفترُ القاصة اليوميّ (§4.ca).
   registerCashBookRoutes(app, isAuthenticated);
+  registerQiCardRoutes(app, isAuthenticated);
   registerMoneyCorrectionRoutes(app, isAuthenticated);
   registerReserveWithdrawalRoutes(app, isAuthenticated);
   registerPatientRefundRoutes(app, isAuthenticated);
