@@ -989,7 +989,7 @@ export const cashBookEntries = pgTable("cash_book_entries", {
   branchId: integer("branch_id").references(() => branches.id).notNull(),
   book: text("book").notNull(), // 'devices' | 'physio'
   entryDate: date("entry_date").notNull(),
-  kind: text("kind").notNull(), // 'income_other' | 'dr_transfer' | 'dr_ratio' | 'ratio_received' | 'materials_withdrawn' | 'payroll_withdrawn' (١٢٧)
+  kind: text("kind").notNull(), // 'income_other' | 'dr_transfer' | 'dr_ratio' | 'ratio_received' | 'materials_withdrawn' | 'payroll_withdrawn' (١٢٧) | 'custody_out' | 'custody_return' (٢٣٩)
   amount: integer("amount").notNull(),
   note: text("note"),
   createdBy: integer("created_by").references(() => systemUsers.id),
@@ -1001,6 +1001,31 @@ export const cashBookEntries = pgTable("cash_book_entries", {
   index("ix_cash_book_entries_day").on(t.branchId, t.book, t.entryDate).where(sql`deleted_at IS NULL`),
   uniqueIndex("uq_cash_book_dr_ratio_day").on(t.branchId, t.book, t.entryDate)
     .where(sql`kind = 'dr_ratio' AND deleted_at IS NULL`),
+]);
+
+/** **تسويةُ قاصة ذمّة المستشفى** (ترحيل ٢٣٩، §4.jd) — ذي قار: الرقمان والأيّامُ المؤشَّرة وما كُتب معها. */
+export const hospitalCustodySettlements = pgTable("hospital_custody_settlements", {
+  id: serial("id").primaryKey(),
+  branchId: integer("branch_id").references(() => branches.id).notNull(),
+  book: text("book").notNull(),
+  settledOn: date("settled_on").notNull(),
+  fromDay: date("from_day").notNull(),
+  toDay: date("to_day").notNull(),
+  receivedAmount: integer("received_amount").notNull(),
+  hospitalShare: integer("hospital_share").notNull(),
+  sentInRange: integer("sent_in_range").notNull().default(0),
+  pct: integer("pct"),
+  note: text("note"),
+  returnEntryId: integer("return_entry_id").references(() => cashBookEntries.id),
+  shareExpenseId: integer("share_expense_id"),
+  deliveryId: integer("delivery_id"),
+  createdBy: integer("created_by").references(() => systemUsers.id),
+  createdByName: text("created_by_name"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  deletedBy: integer("deleted_by").references(() => systemUsers.id),
+}, (t) => [
+  index("ix_hcs_branch_book").on(t.branchId, t.book, t.settledOn).where(sql`deleted_at IS NULL`),
 ]);
 
 /** الرصيدُ الافتتاحيّ لكلّ دفتر — من يومه يبدأ حسابُ «الباقي من أمس» و«المتبقي من نسبة أمس». */

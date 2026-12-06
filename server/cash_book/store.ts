@@ -17,6 +17,7 @@ import {
 import { drRatioAutoNote, drRatioEntryNote, hospitalRatioManualNote } from "@shared/cash_book";
 import { activePatientDrizzle } from "../patients/active_patient";
 import { HOSPITAL_AUTO_START, hospitalAutoApplies } from "@shared/hospital_ratio";
+import { custodyApplies } from "@shared/hospital_custody";
 import { baghdadDayBounds } from "../storage";
 import { createJournalForExpense, reverseJournalForSource } from "../accounting/auto_journal";
 import {
@@ -216,7 +217,7 @@ export interface SheetRow {
   source: "payment" | "entry" | "expense" | "auto";
   id: number;
   column: "income" | "expense" | "transfer";
-  kind: "payment" | "income_other" | "refund" | OutflowKind;
+  kind: "payment" | "income_other" | "refund" | "custody_return" | "custody_out" | OutflowKind;
   amount: number;
   note: string;
   category: string | null;
@@ -289,6 +290,11 @@ export async function getSheet(branchId: number, book: CashBook, day: string) {
     rows.push({ source: "entry", id: e.id, column: "income", kind: "income_other", amount: e.amount, note: e.note ?? "",
       category: null, unsectioned: false, createdBy: e.createdBy, at: e.createdAt.toISOString() });
   }
+  //  **قاصةُ ذمّة المستشفى** (§4.jd): ما أعادته التسويةُ إلى قاصة المركز وارد، وما أُرسل بـ«نهاية الوارد» صادر — لا مصروفٌ ولا دفعة.
+  for (const e of entRows.filter((x) => x.kind === "custody_return")) {
+    rows.push({ source: "entry", id: e.id, column: "income", kind: "custody_return", amount: e.amount, note: e.note ?? "",
+      category: null, unsectioned: false, createdBy: e.createdBy, at: e.createdAt.toISOString() });
+  }
   const outflow: SheetRow[] = [...refundRows];
   for (const x of expRows) {
     const kind = expenseKind(x.category);
@@ -301,6 +307,10 @@ export async function getSheet(branchId: number, book: CashBook, day: string) {
       at: x.createdAt ? new Date(x.createdAt).toISOString() : null,
     });
   }
+  for (const e of entRows.filter((x) => x.kind === "custody_out")) {
+    outflow.push({ source: "entry", id: e.id, column: "expense", kind: "custody_out", amount: e.amount, note: e.note ?? "",
+      category: null, unsectioned: false, createdBy: e.createdBy, at: e.createdAt.toISOString() });
+  }
   for (const e of entRows.filter((x) => x.kind === "dr_transfer")) {
     outflow.push({ source: "entry", id: e.id, column: "transfer", kind: e.kind as OutflowKind, amount: e.amount, note: e.note ?? "",
       category: null, unsectioned: false, createdBy: e.createdBy, at: e.createdAt.toISOString() });
@@ -309,7 +319,8 @@ export async function getSheet(branchId: number, book: CashBook, day: string) {
   const refundTotal = refundRows.reduce((s, r) => s + r.amount, 0);
   const grossIncome = rows.filter((r) => r.column === "income").reduce((s, r) => s + r.amount, 0);
   //  **صافي الوارد** (الوارد − الاسترجاع) — منه تُحسب النسبُ كما كانت قبل أن ينتقل الاسترجاعُ إلى الصادر.
-  const income = grossIncome - refundTotal;
+  const custodyIn = rows.filter((r) => r.kind === "custody_return").reduce((s, r) => s + r.amount, 0);
+  const income = grossIncome - refundTotal - custodyIn;
   //  نسبةُ الدكتور سطرٌ محسوبٌ من وارد اليوم — آخرَ الصادر في عمود «مصاريف»، بلا زرٍّ ولا كتابةٍ ولا تعديلٍ بيد.
   //  **لا في عمود «تحويل إلى قاصة الدكتور»** (قرارُ المالك ٢٠٢٦-١٠-٠٦): النسبةُ تُعزَل في مربّعها ويستلمها المالكُ متى شاء،
   //  ولا تذهب إلى قاصته يومَها — والصادرُ رقمٌ واحد، فلا يتغيّر مجموعٌ ولا متبقٍّ بموضعها. ولا تدخل جدولَ `expenses`.
@@ -334,7 +345,9 @@ export async function getSheet(branchId: number, book: CashBook, day: string) {
     const prevTransfer = await entrySum(branchId, book, "dr_transfer", from, day);
     const prevDrRatio = Array.from(days.entries()).reduce((s, [d, v]) => s + (drRatioApplies(d) ? ratioAmount(v, cfg.drRatioPct) : 0), 0);
     const prevReceived = await entrySum(branchId, book, "ratio_received", from, day);
-    prevRemaining = opening.cashBalance + prevIncome - prevExp - prevTransfer - prevDrRatio;
+    //  قاصةُ الذمّة (§4.jd): ما أُرسل إليها خرج من القاصة، وما أعادته التسويةُ دخلها.
+    const prevCustody = (await entrySum(branchId, book, "custody_return", from, day)) - (await entrySum(branchId, book, "custody_out", from, day));
+    prevRemaining = opening.cashBalance + prevIncome - prevExp - prevTransfer - prevDrRatio + prevCustody;
     prevRatio = opening.ratioBalance + prevDrRatio - prevReceived;
   } else if (opening && day === opening.openingDate) {
     prevRemaining = opening.cashBalance;
@@ -564,6 +577,7 @@ export async function cashBookPeriod(branchId: number, book: CashBook, from: str
   const hospital = new Map<string, number>();
   const transfer = new Map<string, number>();
   const received = new Map<string, number>();
+  const custody = new Map<string, number>();
   const add = (m: Map<string, number>, d: string, n: number) => m.set(d, (m.get(d) ?? 0) + n);
   const expRows = await db.select({ day: expenses.expenseDate, amount: expenses.amount, category: expenses.category }).from(expenses)
     .where(and(eq(expenses.branchId, branchId), sql`${expenses.expenseDate} >= ${first}`, sql`${expenses.expenseDate} < ${next}`,
@@ -579,6 +593,8 @@ export async function cashBookPeriod(branchId: number, book: CashBook, from: str
     if (e.kind === "dr_transfer") add(transfer, String(e.day), e.amount);
     else if (e.kind === "ratio_received") add(received, String(e.day), e.amount);
     else if (e.kind === "income_other") add(otherIncome, String(e.day), e.amount);
+    else if (e.kind === "custody_out") add(custody, String(e.day), -e.amount);
+    else if (e.kind === "custody_return") add(custody, String(e.day), e.amount);
   }
 
   let cash = opening.cashBalance;
@@ -602,14 +618,15 @@ export async function cashBookPeriod(branchId: number, book: CashBook, from: str
     const inc = income.get(d) ?? 0;
     const dr = ratioOpen ? ratioAmount(inc, cfg.drRatioPct) : 0;
     const rec = ratioOpen ? (received.get(d) ?? 0) : 0;
-    cash = cash + inc - (exp.get(d) ?? 0) - (transfer.get(d) ?? 0) - dr;
+    cash = cash + inc - (exp.get(d) ?? 0) - (transfer.get(d) ?? 0) - dr + (custody.get(d) ?? 0);
     ratio = ratioOpen ? ratio + dr - rec : 0;
     if (d < from) continue;
     period.income += inc; period.otherIncome += otherIncome.get(d) ?? 0; period.expenses += exp.get(d) ?? 0;
     period.drTransfers += transfer.get(d) ?? 0; period.drRatio += dr; period.ratioReceived += rec;
     if (cash < 0) negativeDays.push({ date: d, remaining: cash });
     if (!lowest || cash < lowest.remaining) lowest = { date: d, remaining: cash };
-    if (cfg.hospitalRatioPct) {
+    //  أيّامُ قاصة الذمّة (§4.jd) بلا عزلٍ يوميّ — النسبةُ حصّةُ التسوية، فلا «فرقَ» يُحسب لها.
+    if (cfg.hospitalRatioPct && !custodyApplies(cfg, d)) {
       const expected = hospitalAutoApplies(d) ? (autoHospital.get(d) ?? 0) : ratioAmount(inc, cfg.hospitalRatioPct);
       const recorded = hospital.get(d) ?? 0;
       if (expected !== recorded) hospitalMismatches.push({ date: d, expected, recorded });

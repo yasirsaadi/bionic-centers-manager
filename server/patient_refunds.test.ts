@@ -27,6 +27,8 @@ const TODAY = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
 const START = ymdShift(TODAY, -3), D1 = ymdShift(TODAY, -2), D2 = ymdShift(TODAY, -1), PRE = ymdShift(TODAY, -4);
 //  **يومُ البدء قبل اليوم في الاختبار وحده** — قبل أيّ استيرادٍ يقرأ `@shared/hospital_ratio`.
 process.env.HOSPITAL_AUTO_START_TEST = START;
+//  قاصةُ ذمّة المستشفى (§4.jd) تُوقف العزلَ التلقائيّ من يوم بدئها — وهذه الحزمةُ تختبر العزلَ نفسَه، فيومُ بدء الذمّة بعيدٌ هنا.
+process.env.HOSPITAL_CUSTODY_START_TEST = "2099-01-01";
 
 let failures = 0;
 function check(cond: boolean, msg: string, detail = "") {

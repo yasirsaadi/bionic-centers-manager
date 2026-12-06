@@ -31,6 +31,8 @@ interface Sheet {
   refundTotal?: number;
   /** «نسبة مستشفى العين» (§4.fz) — في ورقة «علاج طبيعي» لذي قار من يوم البدء. */
   hospitalBox?: { pct: number; books: { book: string; amount: number }[]; today: number; prev: number; delivered: number; remaining: number; deductionToday: number } | null;
+  /** «قاصة ذمة المستشفى» (§4.jd) — لكلّ دفترٍ في ذي قار من يوم البدء. */
+  custodyBox?: { prev: number; sent: number; settled: number; remaining: number } | null;
 }
 interface ReserveState { today: number; prev: number; withdrawn: number; remaining: number; month: { target: number; setAside: number; left: number } | null }
 type Line = { income?: number; expense?: number; transfer?: number; note: string; muted?: boolean };
@@ -274,7 +276,8 @@ function Page({ branchName, book, day, lines, sheet, stamp, blank, last, pad, pa
           </tbody>
         </table>
         {last && (
-          <div className={sheet?.hospitalBox ? "boxes three four" : blank || sheet?.reserves ? "boxes three" : "boxes"}>
+          <div className={sheet?.custodyBox ? (sheet?.hospitalBox ? "boxes three five" : "boxes three four")
+            : sheet?.hospitalBox ? "boxes three four" : blank || sheet?.reserves ? "boxes three" : "boxes"}>
             <div className="box">
               <h3>القاصة</h3>
               <div className="sum">
@@ -312,6 +315,17 @@ function Page({ branchName, book, day, lines, sheet, stamp, blank, last, pad, pa
                   <div>المتبقي من أمس</div><div>{fmt(sheet.hospitalBox.prev)}</div>
                   {sheet.hospitalBox.delivered > 0 && (<><div>سُلّم اليوم</div><div>{fmt(sheet.hospitalBox.delivered)}</div></>)}
                   <div className="eq">المتبقي للمستشفى</div><div>{fmt(sheet.hospitalBox.remaining)}</div>
+                </div>
+              </div>
+            )}
+            {sheet?.custodyBox && (
+              <div className="box reserve hospital">
+                <h3>قاصة ذمة المستشفى</h3>
+                <div className="sum">
+                  <div>المتبقي من أمس</div><div>{fmt(sheet.custodyBox.prev)}</div>
+                  <div>أُرسل اليوم</div><div>{fmt(sheet.custodyBox.sent)}</div>
+                  {sheet.custodyBox.settled > 0 && (<><div>سُوّي اليوم</div><div>{fmt(sheet.custodyBox.settled)}</div></>)}
+                  <div className="eq">المتبقي في الذمّة</div><div>{fmt(sheet.custodyBox.remaining)}</div>
                 </div>
               </div>
             )}
@@ -384,6 +398,8 @@ const PRINT_CSS = `
 .cb-print .boxes.three .sum div:nth-child(even) { min-width:6.2em; }
 .cb-print .boxes.four { grid-template-columns:1.05fr 1fr 0.95fr 1fr; gap:2.5mm; }
 .cb-print .boxes.four .sum div:nth-child(even) { min-width:5.4em; }
+.cb-print .boxes.five { grid-template-columns:repeat(3, 1fr); gap:2.5mm; }
+.cb-print .boxes.five .sum div:nth-child(even) { min-width:5.4em; }
 .cb-print .box.reserve { border-style:double; border-width:3px; font-size:12.5px; }
 .cb-print .box.reserve.materials { border-color:#0f766e; }
 .cb-print .box.reserve.materials h3 { color:#0f766e; }

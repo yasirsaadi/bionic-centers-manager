@@ -29,6 +29,8 @@ export function sheetFingerprint(sheet: any, drBoxLines: DrBoxLine[]): string {
     ...(sheet.hospitalBox ? {
       hospital: [sheet.hospitalBox.books.map((b: any) => [b.book, b.amount]), sheet.hospitalBox.prev, sheet.hospitalBox.delivered, sheet.hospitalBox.remaining],
     } : {}),
+    //  **وقاصةُ ذمّة المستشفى** (§4.jd) لا تُضاف ليومٍ بلا مربّعها — فبصمةُ ما طُبع قبلها تبقى.
+    ...(sheet.custodyBox ? { custody: [sheet.custodyBox.prev, sheet.custodyBox.sent, sheet.custodyBox.settled, sheet.custodyBox.remaining] } : {}),
     ...(sheet.reserves ? {
       reserves: ["materials", "payroll"].map((k) => {
         const r = sheet.reserves[k];
