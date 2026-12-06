@@ -22,6 +22,7 @@ import { notifyRefundDecided, notifyRefundPending } from "../staff_telegram/noti
 import { branchCashConfig, parseAmount } from "@shared/cash_book";
 import { amountInArabicWords } from "@shared/reserve_withdrawals";
 import { HOSPITAL_AUTO_START, hospitalAutoApplies } from "@shared/hospital_ratio";
+import { custodyApplies } from "@shared/hospital_custody";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { PATIENT_IN_TRASH_ERROR } from "@shared/patient_trash";
 import {
@@ -58,13 +59,24 @@ function hospitalBranch(branchName: string | null | undefined): boolean {
   return Boolean(branchCashConfig(branchName ?? "").hospitalRatioPct);
 }
 
+/**
+ * **من يوم قاصة الذمّة** (§4.jd التكملة، طلبُ المالك ٢٠٢٦-١٢-٠٦): «نعم» تضيف نسبةَ المستشفى من الاسترجاع إلى «مستحقّ على المستشفى
+ * عن الاسترجاع» فيحصّلها منتظر — فالاقتراحُ «نعم» دائماً، ولا يُقرأ «هل دفع بعد بدء العزل».
+ */
+function custodyBranchToday(branchName: string | null | undefined): boolean {
+  return custodyApplies(branchCashConfig(branchName ?? ""), baghdadTodayYmd());
+}
+async function suggestDeductFor(branchName: string | null | undefined, caseId: number): Promise<boolean> {
+  return custodyBranchToday(branchName) ? true : await store.caseHasPaymentSince(caseId, HOSPITAL_AUTO_START);
+}
+
 /** البطاقةُ كما يقرؤها المسؤول والسند — كلُّ ما يحتاجه القرارُ مقروءاً. */
 async function present(row: store.RequestRow) {
   const pending = row.status === "pending";
   const money_ = pending ? await store.caseMoneyTx(db as any, row.caseId) : null;
   const others = pending ? await store.otherPendingOnCase(row.caseId, row.id) : null;
   const askHospital = hospitalBranch(row.branchName) && (pending ? hospitalAutoApplies(baghdadTodayYmd()) : row.deductHospital !== null);
-  const suggestDeduct = pending && askHospital ? await store.caseHasPaymentSince(row.caseId, HOSPITAL_AUTO_START) : null;
+  const suggestDeduct = pending && askHospital ? await suggestDeductFor(row.branchName, row.caseId) : null;
   const [kase] = pending
     ? ((await db.execute(sql`SELECT cost FROM patient_cases WHERE id = ${row.caseId}`)).rows as any[])
     : [];
@@ -90,7 +102,7 @@ async function present(row: store.RequestRow) {
     netAfter: netNow == null ? null : netNow - row.amount, exceeds: netNow != null && row.amount > netNow,
     otherPendingCount: others?.count ?? 0, otherPendingAmount: others?.amount ?? 0,
     caseCost: kase ? Number(kase.cost ?? 0) : row.costBefore,
-    askHospital, suggestDeductHospital: suggestDeduct, suggestReduceCost: defaultReduceCost(row.reason),
+    askHospital, hospitalCustody: askHospital && custodyBranchToday(row.branchName), suggestDeductHospital: suggestDeduct, suggestReduceCost: defaultReduceCost(row.reason),
     deductHospital: row.deductHospital, reduceCost: row.reduceCost, costBefore: row.costBefore, costAfter: row.costAfter,
     requestedBy: row.requestedBy, requestedByName: row.requestedByName, requestedAt: row.requestedAt,
     decidedByName: row.decidedByName, decidedAt: row.decidedAt, decisionNote: row.decisionNote, paymentId: row.paymentId,
@@ -150,10 +162,11 @@ export function registerPatientRefundRoutes(app: Express, isAuthenticated: any) 
       const cases = await store.refundOptions(patient.id);
       const withSuggest = [];
       for (const c of cases) {
-        withSuggest.push({ ...c, suggestDeductHospital: askHospital ? await store.caseHasPaymentSince(c.caseId, HOSPITAL_AUTO_START) : null });
+        withSuggest.push({ ...c, suggestDeductHospital: askHospital ? await suggestDeductFor(branchName, c.caseId) : null });
       }
       res.json({
         cases: withSuggest, isAdmin: Boolean(s.isAdmin), branchName, askHospital,
+        hospitalCustody: askHospital && custodyBranchToday(branchName),
         //  رأسُ الاستمارة (§4.gi): اسمُ المريض ورقمُ ملفّه من الملفّ نفسِه — لا يُكتبان باليد.
         patientName: (patient as any).name ?? "", patientCode: (patient as any).patientCode ?? "",
         mustChooseBranch: adminMustChooseBranch({ isAdmin: Boolean(s.isAdmin), sessionBranchId: s.branchId ?? null, patientBranchIds }),

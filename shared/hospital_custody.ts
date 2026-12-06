@@ -91,7 +91,44 @@ export function parseNonNegativeAmount(v: unknown): number | null {
   return Number.isInteger(n) && n >= 0 && n <= 10_000_000_000 ? n : null;
 }
 
-export const custodySettlementNote = (id: number, from: string, to: string, received: number, share: number) =>
-  `تسوية مع المستشفى رقم ${id} (${from} إلى ${to}) — المستلم ${received.toLocaleString("en-US")} + نسبة المستشفى ${share.toLocaleString("en-US")}`;
+export const custodySettlementNote = (id: number, from: string, to: string, received: number, share: number, refundShare = 0) =>
+  `تسوية مع المستشفى رقم ${id} (${from} إلى ${to}) — المستلم ${received.toLocaleString("en-US")} + نسبة المستشفى ${share.toLocaleString("en-US")}`
+  + (refundShare > 0 ? ` + مستحقّ الاسترجاع ${refundShare.toLocaleString("en-US")}` : "");
 export const custodyShareNote = (id: number, from: string, to: string) =>
   `نسبة مستشفى العين — خصمها المستشفى في التسوية رقم ${id} (${from} إلى ${to})`;
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// **مستحقّ على المستشفى عن الاسترجاع** (طلبُ المالك ٢٠٢٦-١٢-٠٦، ترحيل ٢٤٠): الاسترجاعُ يخرج من قاصة المركز ١٠٠٪،
+// ونسبةُ المستشفى منه دَينٌ عليه — لكلّ استرجاعٍ معتمَدٍ بـ«يُطالَب المستشفى بنسبته» من يوم بدء الذمّة، استرجاعاً استرجاعاً.
+// ويُحصَّل في التسوية بخانةٍ ثالثة تدخل قاصةَ المركز وتنقص المستحقّ؛ والباقي يبقى للتسوية التالية.
+
+export const CUSTODY_REFUND_OWED_LABEL = "مستحقّ على المستشفى عن الاسترجاع";
+export const CUSTODY_REFUND_FIELD_LABEL = "٣- مستحقّ الاسترجاع المستلم من المستشفى (يدخل قاصة المركز)";
+
+/** نسبةُ المستشفى من استرجاعٍ واحد — بالتقريب نفسِه لنسبة الدفتر. */
+export function refundHospitalShare(amount: number, pct: number | null): number {
+  if (!pct || !Number.isFinite(amount) || amount <= 0) return 0;
+  return Math.round((amount * pct) / 100);
+}
+
+export interface RefundOwedItem { refundId: number; day: string; patientId: number; patientName: string; patientCode: string; amount: number; share: number }
+
+/**
+ * **ما بقي على المستشفى استرجاعاً استرجاعاً** — ما حُصّل يُطفئ الأقدمَ أوّلاً، فيبقى ظاهراً اسمُ كلِّ مريضٍ لم تُحصَّل نسبتُه كاملةً
+ * وما بقي منها. والمجموعُ = مجموعُ النسب − ما حُصّل (ولا يقلّ عن صفر).
+ */
+export function refundOwed(items: RefundOwedItem[], collected: number) {
+  const sorted = [...items].sort((a, b) => a.day.localeCompare(b.day) || a.refundId - b.refundId);
+  const owedTotal = sorted.reduce((t, i) => t + i.share, 0);
+  let left = Math.max(0, collected);
+  const open: (RefundOwedItem & { remaining: number })[] = [];
+  for (const i of sorted) {
+    const paid = Math.min(left, i.share);
+    left -= paid;
+    if (i.share - paid > 0) open.push({ ...i, remaining: i.share - paid });
+  }
+  return { owedTotal, collected, outstanding: Math.max(0, owedTotal - collected), open };
+}
+
+export const refundShareExceeds = (outstanding: number) =>
+  `مستحقّ الاسترجاع المكتوب أكبر ممّا بقي على المستشفى (${outstanding.toLocaleString("en-US")})`;

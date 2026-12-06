@@ -1013,6 +1013,7 @@ export const hospitalCustodySettlements = pgTable("hospital_custody_settlements"
   toDay: date("to_day").notNull(),
   receivedAmount: integer("received_amount").notNull(),
   hospitalShare: integer("hospital_share").notNull(),
+  refundShareReceived: integer("refund_share_received").notNull().default(0), // ترحيل ٢٤٠ — ما استُلم عن نسبة الاسترجاع
   sentInRange: integer("sent_in_range").notNull().default(0),
   pct: integer("pct"),
   note: text("note"),
