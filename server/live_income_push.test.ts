@@ -127,10 +127,10 @@ async function main() {
       shared.baghdadStamp("2026-12-02T10:12:00Z"), "1:12 م · 2026-12-02");
     calls.length = 0;
     await http("POST", "/api/push/subscribe", sess(ADMIN, true), { endpoint: "https://web.push.apple.com/owner-ipad", keys: { p256dh: P256, auth: AUTH } });
+    await http("POST", "/api/push/subscribe", sess(ADMIN, true), { endpoint: "https://web.push.apple.com/owner-iphone", keys: { p256dh: P256, auth: AUTH } });
     await new Promise((r) => setTimeout(r, 300));
-    same("ب٧. **جهازٌ يُفعَّل بعد التشغيل يأخذ الأرقامَ في الحال** (لا ينتظر أوّلَ دفعة) — لأجهزة صاحبه وحده",
-      calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint).sort(),
-      ["https://web.push.apple.com/owner-ipad", "https://web.push.apple.com/owner-iphone"]);
+    same("ب٧. **فتحُ التطبيق لا يرسل شيئاً** (طلبُ المالك ٢٠٢٦-١٢-٠٦): ربطُ الجهاز مع كلّ فتح (`syncPushOnLoad`) وجهازٌ جديد ⟵ لا «الوارد المباشر» على أيّ جهاز",
+      calls.filter((c) => c.payload.tag === "live-income").map((c) => c.endpoint), []);
     await http("POST", "/api/push/unsubscribe", sess(ADMIN, true), { endpoint: "https://web.push.apple.com/owner-ipad" });
 
     // ══ ج ══
@@ -169,6 +169,19 @@ async function main() {
     await q(`UPDATE system_settings SET setting_value=$1 WHERE setting_key='live_income_push_last'`, [JSON.stringify({ ...lastObj, sig: "صيغة-قديمة" })]);
     await live.pushLiveIncome();
     same("ج١د. **والمبالغُ نفسُها ببصمةٍ أخرى ⟵ لا إشعار** (لا يُرسل ما لا فرقَ فيه بالدينار)", calls.length, 0);
+    //  **النقصُ لا يُرسل، والمبلغُ التالي بمقداره وحده** (طلبُ المالك ٢٠٢٦-١٢-٠٦ «فقط حين يتم تحديث بدخول مبلغ»).
+    const dec = await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 6000, paymentMethod: "cash" });
+    await settle();
+    calls.length = 0;
+    await q(`UPDATE payments SET amount = 0 WHERE id = $1`, [dec.body?.id]);
+    await live.pushLiveIncome();
+    const afterDecrease = calls.length;
+    await http("POST", "/api/payments", sess(ADMIN, true), { patientId: pid, branchId: BR, amount: 2500, paymentMethod: "cash" });
+    await settle();
+    const incTitles = calls.filter((c) => c.payload.tag === "live-income").map((c) => String(c.payload.title));
+    same("ج١هـ. **نقصُ الوارد (تصحيحٌ أو حذف) ⟵ لا إشعار**، والمبلغُ التالي «وارد جديد» بمقداره وحده",
+      [!!dec.body?.id, afterDecrease, incTitles.length, /^وارد جديد: \+2,500 د\.ع · /.test(incTitles[0] ?? "")], [true, 0, 1, true]);
+    calls.length = 0;
     calls.length = 0;
     await http("PUT", "/api/live-income-push", sess(RECV, false), { enabled: true }); //  كتابةٌ ناجحة؟ لا — ٤٠٣. فكتابةٌ ناجحةٌ لا تمسّ المال:
     await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
