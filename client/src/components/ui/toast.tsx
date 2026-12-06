@@ -77,12 +77,17 @@ const Toast = React.forwardRef<
   React.ElementRef<typeof ToastPrimitives.Root>,
   React.ComponentPropsWithoutRef<typeof ToastPrimitives.Root> &
     VariantProps<typeof toastVariants>
->(({ className, variant, ...props }, ref) => {
+>(({ className, variant, style, ...props }, ref) => {
   return (
     <ToastPrimitives.Root
       ref={ref}
       className={cn(toastVariants({ variant }), className)}
       {...props}
+      //  **✕ يعمل ولو ظهر الإشعارُ قبل فتح النافذة** (المالك ٢٠٢٦-١٢-٠٦: «كل إشعار على ورقة المعاينة لا أستطيع أن أطفئه»):
+      //  الإشعارُ طبقةٌ من طبقات Radix (`DismissableLayer`)، والنافذةُ التي تُفتح بعده تصير فوقه في ترتيب الطبقات، فيكتب Radix
+      //  على الإشعار `style="pointer-events: none"` — والأسلوبُ المكتوب يغلب `pointer-events-auto` في الصنف، فلا ✕ ولا «فتح».
+      //  وأسلوبُ العنصر نفسِه يُدمج بعد أسلوب الطبقة (`Slot`: الابنُ يغلب) فيعيد الضغطَ للإشعار وحده.
+      style={{ ...style, pointerEvents: "auto" }}
     />
   )
 })
