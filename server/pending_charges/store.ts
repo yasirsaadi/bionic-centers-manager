@@ -768,10 +768,30 @@ async function attachComponentToDeviceInManufacturing(
   //  وحده. حلقةٌ باتت غيرَ `in_manufacturing`، أو ليست لهذا المريض، أو
   //  ليست جهازاً كاملاً ⟶ ٤٠٩ بصفر كتابة (الشرحُ الكامل في
   //  `storage.ts: loadInManufacturingDeviceOperationTx`). ═══════════════════
+  //  ══ **فرعُ أمر التصنيع لا يُشترط أن يكون فرعَ البائع** (واقعةُ موسى لعيوس داوود ٢٠٢٦-١٢-٠٧) ══
+  //  ملفٌّ متاحٌ لفرعين (ذي قار وبغداد): الطرفُ يُصنع بأمرٍ في ذي قار، ومديرُ بغداد يبيع له سليكوناً يُلحَق به.
+  //  كانت المقارنةُ هنا بفرع البائع تردّه ٤٠٩ «تغيّر فرع هذه العملية» — والفرعُ لم يتغيّر، هو فرعٌ آخر يصل الملفّ.
+  //  فالأمرُ والجهازُ وكلفتُه تبقى في فرع الأمر (حيث يُعكَس كلُّ شيءٍ إن أُلغيت العملية)، **والقبضُ والحضورُ في فرع
+  //  البائع** — كأيّ دفعةٍ من فرعٍ آخر (§4.ax). والوصولُ إلى الملفّ يُتحقَّق منه تحت القفل هنا كالحلقة الجديدة.
   const op = await store.loadInManufacturingDeviceOperationTx(tx, {
     patientId: params.patientId, serviceType: "prosthetic",
-    episodeId, branchId: params.branchId,
+    episodeId, branchId: null,
   });
+  let cashBranchId: number | null = op.branchId;
+  if (params.branchId !== null && params.branchId !== op.branchId) {
+    const reach = await tx.execute(sql`
+      SELECT 1 FROM patients p
+       WHERE p.id = ${params.patientId}
+         AND (p.branch_id = ${params.branchId}
+              OR EXISTS (SELECT 1 FROM patient_branch_access a
+                          WHERE a.patient_id = p.id AND a.branch_id = ${params.branchId}))
+    `);
+    if ((reach.rows ?? []).length === 0) {
+      throw new ChargeError(
+        "الفرع المطلوب لا يصل ملفّ هذا المريض — أتِح الملفّ له أولاً", 409);
+    }
+    cashBranchId = params.branchId;
+  }
 
   //  ══ **السعرُ دلتا لا كتابةٌ مطلقة** — المجموعُ الجديد لا سعرُ الجزء وحده
   //  (الشرحُ الكامل في تعليق `loadInManufacturingDeviceOperationTx`). ═══════
@@ -807,7 +827,7 @@ async function attachComponentToDeviceInManufacturing(
   //  ══ **القبضُ الفوريّ للإلحاق أيضاً — نفسُ الكاتب المشترك** (المرحلة
   //  الخامسة) ══════════════════════════════════════════════════════════
   const payment = await createPaidNowPaymentTx(tx, {
-    patientId: op.patientId, branchId: op.branchId ?? 0,
+    patientId: op.patientId, branchId: cashBranchId ?? 0,
     caseId: op.caseId, deviceEpisodeId: episodeId, visitId: null,
     serviceType: "prosthetic", paidNow: params.paidNow,
     //  ══ نصٌّ غنيّ لحظةَ الكتابة — بسعر الإلحاق **بعينه** لا كلفة الجهاز
@@ -820,7 +840,7 @@ async function attachComponentToDeviceInManufacturing(
 
   //  وزيارةُ الحضور — الإلحاقُ شراءُ جزءٍ كذلك (§4.aw).
   await recordAttendanceVisitTx(tx, {
-    patientId: op.patientId, caseId: op.caseId, branchId: op.branchId,
+    patientId: op.patientId, caseId: op.caseId, branchId: cashBranchId,
     deviceEpisodeId: episodeId, reason: partPurchaseReason(label),
     notes: params.note, createdBy: params.actor.userId,
   });
