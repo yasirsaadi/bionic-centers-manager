@@ -8,6 +8,7 @@ import { freeDeviceRows, sheetVisitPaidLine } from "@shared/intake_sheet_view";
 import { attachPaymentsToVisits, visitDevicesFromSheets } from "@shared/visit_payments";
 import { openPatientRecordPrint, useIntakeSheets } from "@/components/intake/DeviceSheetsBox";
 import { compressImageForUpload } from "@/lib/compress_image";
+import { AdministrativeReversalDialog } from "@/components/AdministrativeReversalDialog";
 import { usePatient, useUploadDocument, useDeleteVisit, useDeletePayment, useDeleteDocument, useUpdateVisit } from "@/hooks/use-patients";
 import { useTranslation } from "@/i18n/LanguageContext";
 import { useBranchSession } from "@/components/BranchGate";
@@ -257,6 +258,10 @@ export default function PatientDetails() {
   const [editPaymentReason, setEditPaymentReason] = useState<string>("");
   // تأكيدُ حذف دفعة — بسببٍ إلزاميّ دائماً، محميٌّ كان الحذفُ أم مباشراً.
   const [deletingPayment, setDeletingPayment] = useState<{ id: number; deviceEpisodeId: number | null } | null>(null);
+  //  **«هل البيعُ نفسُه خطأ؟»** (قرارُ المالك ٢٠٢٦-١٢-٠٧، §4.jg التكملة): سؤالٌ إلزاميّ للمسؤول حين تُحذف دفعةُ بيع جهاز.
+  //  «نعم» تحذف الدفعةَ ثمّ تفتح «تصحيح / إلغاء العملية» على جهازها، و«لا» تحذفها وحدها ويبقى البيعُ ديناً.
+  const [saleIsWrong, setSaleIsWrong] = useState<"yes" | "no" | null>(null);
+  const [reverseAfterDeleteEpisodeId, setReverseAfterDeleteEpisodeId] = useState<number | null>(null);
   const [deletePaymentReason, setDeletePaymentReason] = useState<string>("");
 
   // Independent cases (Phase 2, relocated): chips in the header + a full panel
@@ -2700,7 +2705,7 @@ export default function PatientDetails() {
 
       {/* تأكيدُ حذف دفعة — سببٌ إلزاميّ دائماً؛ حذفٌ مباشر للمسؤول العام،
           وطلبٌ معلَّق (٢٠٢) لغيره (تحكّمُ تصحيح الدفعات، القسم ب). */}
-      <AlertDialog open={!!deletingPayment} onOpenChange={(open) => { if (!open) setDeletingPayment(null); }}>
+      <AlertDialog open={!!deletingPayment} onOpenChange={(open) => { if (!open) { setDeletingPayment(null); setSaleIsWrong(null); } }}>
         <AlertDialogContent dir={dir}>
           <AlertDialogHeader>
             <AlertDialogTitle>{isAdmin ? "حذف الدفعة؟" : "إرسال طلب حذف الدفعة؟"}</AlertDialogTitle>
@@ -2712,7 +2717,22 @@ export default function PatientDetails() {
           </AlertDialogHeader>
           {/*  ══ **دفعةُ بيع جهاز: حذفُها لا يلغي البيع** (واقعةُ زهراء أركان عباس — ٢٠٢٦-١٢-٠٧، §4.jg) — بيعٌ مكرَّر حُذفت دفعتاه
               فنزل «المدفوع» وبقيت كلفةُ الأجهزة الثلاثة، فظهر متبقٍّ. فالنافذةُ تقول ذلك قبل الحذف وتدلّ على البابِ الذي يلغي البيعَ ومالَه معاً. ══ */}
-          {deletingPayment?.deviceEpisodeId != null && (
+          {deletingPayment?.deviceEpisodeId != null && isAdmin && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 leading-6 space-y-2" data-testid="delete-payment-sale-question">
+              <p className="font-semibold">هذه الدفعة مرتبطة ببيع جهاز. هل البيعُ نفسُه خطأ (مكرّر أو لم يحدث)؟</p>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input type="radio" name="sale-is-wrong" className="mt-1.5" checked={saleIsWrong === "no"}
+                  onChange={() => setSaleIsWrong("no")} data-testid="radio-sale-is-wrong-no" />
+                <span>لا، البيعُ صحيح — احذف الدفعة وحدها، ويبقى الجهاز وكلفتُه فيظهر مبلغٌ متبقٍّ على المريض.</span>
+              </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input type="radio" name="sale-is-wrong" className="mt-1.5" checked={saleIsWrong === "yes"}
+                  onChange={() => setSaleIsWrong("yes")} data-testid="radio-sale-is-wrong-yes" />
+                <span>نعم، البيعُ خطأ — احذف الدفعة ثمّ تُفتح نافذة «تصحيح / إلغاء العملية» لهذا الجهاز لإلغائه وإلغاء كلفته.</span>
+              </label>
+            </div>
+          )}
+          {deletingPayment?.deviceEpisodeId != null && !isAdmin && (
             <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 leading-6" data-testid="delete-payment-sale-warning">
               هذه الدفعة مرتبطة ببيع جهاز. حذفُها يُنقص «المدفوع» وحده، ويبقى الجهاز وكلفتُه على المريض فيظهر مبلغٌ متبقٍّ.
               إن كان البيعُ نفسُه مكرّراً أو خاطئاً فلا تحذف الدفعة، بل استعمل «تصحيح / إلغاء العملية» على بطاقة الجهاز: يلغي الجهازَ وكلفتَه ويردّ دفعتَه معاً.
@@ -2735,12 +2755,19 @@ export default function PatientDetails() {
             <AlertDialogAction
               onClick={() => {
                 if (deletingPayment) {
-                  deletePayment({ paymentId: deletingPayment.id, patientId: patient.id, reason: deletePaymentReason });
+                  const episodeId = deletingPayment.deviceEpisodeId;
+                  const thenReverse = isAdmin && episodeId != null && saleIsWrong === "yes";
+                  deletePayment(
+                    { paymentId: deletingPayment.id, patientId: patient.id, reason: deletePaymentReason },
+                    thenReverse ? { onSuccess: () => setReverseAfterDeleteEpisodeId(episodeId) } : undefined,
+                  );
                   setDeletingPayment(null);
+                  setSaleIsWrong(null);
                 }
               }}
               className="bg-red-600 hover:bg-red-700"
-              disabled={isDeletingPayment || !deletePaymentReason.trim()}
+              disabled={isDeletingPayment || !deletePaymentReason.trim()
+                || (isAdmin && deletingPayment?.deviceEpisodeId != null && saleIsWrong === null)}
               data-testid="confirm-delete-payment"
             >
               {isAdmin ? "نعم، احذف" : "إرسال الطلب"}
@@ -2748,6 +2775,14 @@ export default function PatientDetails() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/*  بعد حذف دفعةٍ قال المسؤولُ إنّ بيعَها خطأ: نافذةُ الإلغاء نفسُها على جهازها — البابُ المدقَّق الوحيد الذي يلغي الجهازَ وكلفتَه. */}
+      <AdministrativeReversalDialog
+        open={reverseAfterDeleteEpisodeId !== null}
+        onOpenChange={(v) => { if (!v) setReverseAfterDeleteEpisodeId(null); }}
+        patientId={patient.id}
+        target={{ episodeId: reverseAfterDeleteEpisodeId }}
+      />
 
       {/* Session-count correction — counts only, never money. */}
       <PhysioPlanDialog
