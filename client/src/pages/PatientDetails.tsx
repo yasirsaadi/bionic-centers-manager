@@ -256,7 +256,7 @@ export default function PatientDetails() {
   // (تحكّمُ تصحيح الدفعات، القسم ب، 2026-08-29).
   const [editPaymentReason, setEditPaymentReason] = useState<string>("");
   // تأكيدُ حذف دفعة — بسببٍ إلزاميّ دائماً، محميٌّ كان الحذفُ أم مباشراً.
-  const [deletingPayment, setDeletingPayment] = useState<{ id: number } | null>(null);
+  const [deletingPayment, setDeletingPayment] = useState<{ id: number; deviceEpisodeId: number | null } | null>(null);
   const [deletePaymentReason, setDeletePaymentReason] = useState<string>("");
 
   // Independent cases (Phase 2, relocated): chips in the header + a full panel
@@ -1911,7 +1911,7 @@ export default function PatientDetails() {
                                   variant="ghost"
                                   size="icon"
                                   className="text-red-500 hover:text-red-700 hover:bg-red-50"
-                                  onClick={() => { setDeletePaymentReason(""); setDeletingPayment({ id: payment.id }); }}
+                                  onClick={() => { setDeletePaymentReason(""); setDeletingPayment({ id: payment.id, deviceEpisodeId: (payment as any).deviceEpisodeId ?? null }); }}
                                   disabled={isDeletingPayment || (paymentRequestsAll && Boolean(payment.pendingCorrection))}
                                   title={paymentRequestsAll && payment.pendingCorrection ? "على هذه الدفعة طلبٌ ينتظر اعتماد المسؤول — لا يُقدَّم طلبٌ ثانٍ حتى يُعتمد أو يُرفض" : undefined}
                                   data-testid={`button-delete-payment-${payment.id}`}
@@ -2710,6 +2710,14 @@ export default function PatientDetails() {
                 : "لن تُحذَف الدفعة الآن — سيُرسَل طلبٌ إلى المسؤول العام، ويبقى صفّ الدفعة كما هو حتى يُعتمد الطلب."}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {/*  ══ **دفعةُ بيع جهاز: حذفُها لا يلغي البيع** (واقعةُ زهراء أركان عباس — ٢٠٢٦-١٢-٠٧، §4.jg) — بيعٌ مكرَّر حُذفت دفعتاه
+              فنزل «المدفوع» وبقيت كلفةُ الأجهزة الثلاثة، فظهر متبقٍّ. فالنافذةُ تقول ذلك قبل الحذف وتدلّ على البابِ الذي يلغي البيعَ ومالَه معاً. ══ */}
+          {deletingPayment?.deviceEpisodeId != null && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 leading-6" data-testid="delete-payment-sale-warning">
+              هذه الدفعة مرتبطة ببيع جهاز. حذفُها يُنقص «المدفوع» وحده، ويبقى الجهاز وكلفتُه على المريض فيظهر مبلغٌ متبقٍّ.
+              إن كان البيعُ نفسُه مكرّراً أو خاطئاً فلا تحذف الدفعة، بل استعمل «تصحيح / إلغاء العملية» على بطاقة الجهاز: يلغي الجهازَ وكلفتَه ويردّ دفعتَه معاً.
+            </div>
+          )}
           <div className="space-y-2 py-2">
             <label className="text-sm font-medium flex items-center gap-1">
               سبب الحذف <span className="text-red-500">*</span>
