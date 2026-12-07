@@ -252,6 +252,7 @@ async function cleanup() {
   await q(`DELETE FROM patient_cases WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM patient_contacts WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM patient_code_aliases WHERE patient_id IN (${ids})`);
+  await q(`DELETE FROM patient_branch_access WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM patients WHERE referral_source = '${MARK}'`);
   await q(`DELETE FROM patient_code_aliases a
             WHERE NOT EXISTS (SELECT 1 FROM patients p WHERE p.id = a.patient_id)`);
@@ -1363,6 +1364,78 @@ async function main() {
         originalPrice: 50_000, discountAmount: 0 });
       check(r.status === 409, "ص٢٧. هدفٌ **جزءٌ لا جهازٌ كامل** ⟶ ٤٠٩ — الإلحاقُ للجهاز الكامل وحده",
         String(r.status));
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    console.log("\n── ص. الإلحاقُ من فرعٍ آخر يصل الملفّ (واقعةُ موسى لعيوس داوود ٢٠٢٦-١٢-٠٧) ──");
+    // ══════════════════════════════════════════════════════════════════
+    {
+      //  ══ ملفٌّ مسجَّلٌ في فرع ٢ ومُتاحٌ لفرع ١، والطرفُ يُصنع بأمرٍ في فرع ٢،
+      //  ومديرُ فرع ١ يُلحق به سليكوناً ويقبض جزءاً. كان ٤٠٩ «تغيّر فرع هذه العملية». ══
+      const pid = await mkPatient("ص-إلحاق-فرعٌ-آخر", { branch: 2 });
+      const caseId = await mkCase(pid, "prosthetic", 2);
+      await q(`INSERT INTO patient_branch_access (patient_id, branch_id, granted_by_name) VALUES ($1,1,'اختبار')`, [pid]);
+      const DEVICE_COST = 1_500_000;
+      const [ep] = await q<{ id: number }>(
+        `INSERT INTO patient_device_episodes (patient_id, case_id, branch_id, sequence_number,
+           status, agreed_cost, requested_item, component, service_path, created_by)
+         VALUES ($1,$2,2,1,'in_manufacturing',$3,'full_device',NULL,'exam',$4) RETURNING id`,
+        [pid, caseId, DEVICE_COST, RECV_BRANCH2]);
+      const [wo] = await q<{ id: number }>(
+        `INSERT INTO prosthetic_work_orders (patient_id, branch_id, service_type, expert_user_id,
+           status, current_stage, purpose, device_episode_id, assigned_by)
+         VALUES ($1,2,'prosthetic',$2,'active','mold','initial_build',$3,$4) RETURNING id`,
+        [pid, EXPERT, ep.id, RECV_BRANCH2]);
+      await q(
+        `INSERT INTO cost_entries (patient_id, branch_id, amount, source, case_id, device_episode_id, notes)
+         VALUES ($1,2,$2,'assign_manufacturing',$3,$4,'تخصيص طرف صناعي')`,
+        [pid, DEVICE_COST, caseId, ep.id]);
+      await q(`UPDATE patients SET total_cost=$2 WHERE id=$1`, [pid, DEVICE_COST]);
+      await q(`UPDATE patient_cases SET cost=$2 WHERE id=$1`, [caseId, DEVICE_COST]);
+
+      const r = await sale({
+        patientId: pid, components: ["silicone"], attachToDeviceEpisodeId: ep.id,
+        lines: [{ item: "silicone", originalPrice: 500_000, discountAmount: 150_000 }],
+        paidNow: 150_000,
+      }, S.manager);
+      check(r.status === 201, "ص٣٠. **مديرُ فرعٍ يصل الملفّ يُلحق الجزءَ بأمرٍ في فرعٍ آخر** ⟶ ٢٠١ لا ٤٠٩",
+        JSON.stringify(r.body));
+      same("ص٣١. نفسُ الحلقة والأمر", [r.body.deviceEpisodeId, r.body.workOrderId], [ep.id, wo.id]);
+      const orderAfter = await orderOf(wo.id);
+      same("ص٣٢. **والأمرُ باقٍ في فرعه**", orderAfter.b, 2);
+      const led = await q<{ b: number; amount: number }>(
+        `SELECT branch_id::int b, amount::int FROM cost_entries WHERE patient_id=$1 ORDER BY id`, [pid]);
+      same("ص٣٣. **وقيدُ الكلفة مع الجهاز في فرع أمره** (حيث يُعكَس إن أُلغيت العملية)",
+        led.map((x) => [x.b, x.amount]), [[2, DEVICE_COST], [2, 350_000]]);
+      const pay = await q<{ b: number; amount: number }>(
+        `SELECT branch_id::int b, amount::int FROM payments WHERE patient_id=$1`, [pid]);
+      same("ص٣٤. **والقبضُ في فرع البائع** — حيث دخل المالُ الدرج", pay.map((x) => [x.b, x.amount]), [[1, 150_000]]);
+      const vis = await q<{ b: number }>(
+        `SELECT branch_id::int b FROM visits WHERE patient_id=$1 AND deleted_at IS NULL`, [pid]);
+      same("ص٣٥. **وزيارةُ الحضور في فرع البائع**", vis.map((x) => x.b), [1]);
+      const m = await moneyOf(pid);
+      same("ص٣٦. والمجموعُ جهازٌ + جزء، وحلقةٌ وأمرٌ واحد", [m.total, m.case_cost, m.episodes, m.orders],
+        [DEVICE_COST + 350_000, DEVICE_COST + 350_000, 1, 1]);
+    }
+    {
+      //  ══ والحارسُ باقٍ: فرعٌ لا يصل الملفّ لا يُلحق شيئاً. ══
+      const pid = await mkPatient("ص-إلحاق-فرعٌ-لا-يصل", { branch: 2 });
+      const caseId = await mkCase(pid, "prosthetic", 2);
+      const [ep] = await q<{ id: number }>(
+        `INSERT INTO patient_device_episodes (patient_id, case_id, branch_id, sequence_number,
+           status, agreed_cost, requested_item, component, service_path, created_by)
+         VALUES ($1,$2,2,1,'in_manufacturing',1000000,'full_device',NULL,'exam',$3) RETURNING id`,
+        [pid, caseId, RECV_BRANCH2]);
+      await q(
+        `INSERT INTO prosthetic_work_orders (patient_id, branch_id, service_type, expert_user_id,
+           status, current_stage, purpose, device_episode_id, assigned_by)
+         VALUES ($1,2,'prosthetic',$2,'active','mold','initial_build',$3,$4)`,
+        [pid, EXPERT, ep.id, RECV_BRANCH2]);
+      const r = await sale({ patientId: pid, component: "adapter", attachToDeviceEpisodeId: ep.id,
+        originalPrice: 50_000, discountAmount: 0 }, S.manager);
+      check(r.status === 403, "ص٣٧. فرعٌ لا يصل الملفّ ⟶ ٤٠٣، وصفرُ كتابة", JSON.stringify(r.body));
+      const m = await moneyOf(pid);
+      same("     لا قيدَ ولا دفعة", [m.ledger_rows], [0]);
     }
 
     // ══════════════════════════════════════════════════════════════════
