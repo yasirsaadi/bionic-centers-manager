@@ -24,6 +24,8 @@ type Greeting =
       show: true; kind: "greeting"; period: "morning" | "evening"; text: string; day?: string; weatherFx?: boolean;
       /** إنجازُ الأمس (§4.gw) — بنودٌ بلا صفر؛ فارغةٌ ⟵ `text` عبارةٌ متناوبة. */
       salutation?: string; achievements?: string[]; intro?: string; closing?: string;
+      /** أثرُ الفريق (§4.jf) — المراكزُ كلُّها في آخر ٣٠ يوماً، بلا صفر. */
+      team?: string[]; teamIntro?: string; teamClosing?: string;
       /** سطرُ المالك تحت الإنجاز — والفارغُ لا شيء. */
       note?: string | null;
     };
@@ -134,12 +136,36 @@ export function DailyGreeting() {
           <DialogDescription asChild>
             <div className="space-y-2 text-slate-800" data-testid="daily-greeting-text" aria-label={body.label}>
               <p className="text-lg font-medium">{body.salutation}،</p>
-              <p className="text-sm text-muted-foreground">{body.intro}</p>
-              <ul className="mx-auto w-fit space-y-1 text-[15px] font-semibold text-start" data-testid="daily-greeting-achievements">
-                {body.items.map((a, i) => (
-                  <li key={i} className="flex items-center gap-2"><span className={`w-1.5 h-1.5 rounded-full shrink-0 ${morning ? "bg-amber-500" : "bg-indigo-500"}`} />{a}</li>
-                ))}
-              </ul>
+              {body.items.length > 0 && (
+                <>
+                  <p className="text-sm text-muted-foreground">{body.intro}</p>
+                  <ul className="mx-auto w-fit space-y-1 text-[15px] font-semibold text-start" data-testid="daily-greeting-achievements">
+                    {body.items.map((a, i) => (
+                      <li key={i} className="flex items-center gap-2"><span className={`w-1.5 h-1.5 rounded-full shrink-0 ${morning ? "bg-amber-500" : "bg-indigo-500"}`} />{a}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {body.team && (
+                //  **أثرُ الفريق** (§4.jf): بطاقةٌ بأرقامٍ بارزة — العنوانُ ثمّ «رقم · ما هو» لكلّ بند، ثمّ سطرُها.
+                <div className={`rounded-xl border px-3 py-3 space-y-2 ${morning ? "bg-amber-50/70 border-amber-200" : "bg-indigo-50/70 border-indigo-200"}`}
+                  data-testid="daily-greeting-team">
+                  <p className="text-sm font-semibold text-slate-700">{body.team.intro}</p>
+                  <ul className="grid grid-cols-1 gap-1.5 text-start">
+                    {body.team.items.map((line, i) => {
+                      const cut = line.lastIndexOf(": ");
+                      const label = cut > 0 ? line.slice(0, cut) : line, num = cut > 0 ? line.slice(cut + 2) : "";
+                      return (
+                        <li key={i} className="flex items-center justify-between gap-3 rounded-lg bg-white/80 px-3 py-1.5" data-testid="daily-greeting-team-item">
+                          <span className="text-[14px] text-slate-700">{label}</span>
+                          <span className={`text-lg font-bold tabular-nums ${morning ? "text-amber-700" : "text-indigo-700"}`}>{num}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className="text-[14px] text-slate-700">{body.team.closing}</p>
+                </div>
+              )}
               <p className="text-[15px] leading-7">{body.closing}</p>
             </div>
           </DialogDescription>

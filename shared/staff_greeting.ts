@@ -261,19 +261,79 @@ export function refreshesOnBroadcast(queryKey: readonly unknown[], status: strin
 /** ما يحمله جوابُ التحيّة للعرض (`GET /api/greeting`). */
 export interface GreetingPayload {
   text: string; salutation?: string; achievements?: readonly string[]; intro?: string; closing?: string; note?: string | null;
+  /** **أثرُ الفريق** (§4.jf): بنودُ المراكز كلِّها في آخر ٣٠ يوماً بلا صفر — فارغةٌ أو غائبةٌ ⟵ لا قسمَ للفريق. */
+  team?: readonly string[]; teamIntro?: string; teamClosing?: string;
 }
+export interface TeamBlock { intro: string; items: readonly string[]; closing: string }
 export type GreetingBody =
-  | { mode: "achievements"; salutation: string; intro: string; items: readonly string[]; closing: string; label: string; note: string | null }
+  | { mode: "achievements"; salutation: string; intro: string; items: readonly string[]; team: TeamBlock | null; closing: string; label: string; note: string | null }
   | { mode: "phrase"; text: string; note: string | null };
 
 /**
- * **ما تعرضه النافذة** (`DailyGreeting.tsx`): بنودُ الأمس ⟵ التحيّةُ ثمّ «إنجازك أمس:» ثمّ البنودُ ثمّ الشكر (و`text` كاملاً للقارئ الآليّ وحده — لا يُعرض فتتكرّر التحيّة)؛
+* **ما تعرضه النافذة** (`DailyGreeting.tsx`) — ومن ٢٠٢٦-١٢-٠٧ (§4.jf) قسمُ «أثر فريقنا» بعد بنود الأمس أو وحدَه، والعبارةُ لمن لا هذا ولا ذاك:
+ * بنودُ الأمس ⟵ التحيّةُ ثمّ «إنجازك أمس:» ثمّ البنودُ ثمّ الشكر (و`text` كاملاً للقارئ الآليّ وحده — لا يُعرض فتتكرّر التحيّة)؛
  * وبلا بنود ⟵ `text` العبارةُ المتناوبة. وسطرُ المالك في الحالين، والفارغُ لا شيء.
  */
 export function greetingBody(g: GreetingPayload): GreetingBody {
   const note = (g.note ?? "").trim() ? (g.note as string) : null;
   const items = g.achievements ?? [];
-  if (!items.length) return { mode: "phrase", text: g.text, note };
-  return { mode: "achievements", salutation: g.salutation ?? "", intro: g.intro ?? ACHIEVEMENTS_INTRO, items,
+  const teamItems = g.team ?? [];
+  const team: TeamBlock | null = teamItems.length
+    ? { intro: g.teamIntro ?? TEAM_IMPACT_INTRO, items: teamItems, closing: g.teamClosing ?? TEAM_IMPACT_CLOSING } : null;
+  if (!items.length && !team) return { mode: "phrase", text: g.text, note };
+  return { mode: "achievements", salutation: g.salutation ?? "", intro: g.intro ?? ACHIEVEMENTS_INTRO, items, team,
     closing: g.closing ?? ACHIEVEMENTS_CLOSING, label: g.text, note };
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// **أثرُ الفريق بالأرقام** (§4.jf — اختيارُ المالك ٢٠٢٦-١٢-٠٧ بدلَ تجديد العبارات: «أثر الفريق بالأرقام»)
+//   • ما أنجزته المراكزُ كلُّها في آخر ٣٠ يوماً بيوم بغداد (حتى نهاية أمس) — للجميع نفسُ الأرقام، **بلا مقارنةٍ بين الموظّفين ولا فروع**.
+//   • لا صفرَ يُعرض، وبلا أيّ بندٍ ⟵ لا قسم (والعبارةُ المتناوبة لمن لا إنجازَ له أمس كما كانت).
+//   • الصيغةُ «عنوان: رقم» — فلا يتغيّر المعدودُ بالعدد ولا بجنس المخاطَب.
+// ════════════════════════════════════════════════════════════════════════════
+
+export const TEAM_IMPACT_DAYS = 30;
+export const TEAM_IMPACT_INTRO = `أثر فريقنا في آخر ${TEAM_IMPACT_DAYS} يوماً:`;
+export const TEAM_IMPACT_CLOSING = "وراء كلّ رقمٍ إنسانٌ عاد إلى حياته بجهودكم 💙";
+
+export interface TeamImpact {
+  /** أوامرُ تصنيعٍ سُلّمت (أطرافٌ ومساند) — الأمرُ غيرُ ملغى ولا مُبطَل. */
+  deliveries: number;
+  /** جلساتُ علاجٍ طبيعيّ حُضرت — بقاعدة تبويب الزيارات (`isNonSessionVisit`). */
+  physioSessions: number;
+  /** معايناتٌ وُقّعت ولم تُلغَ — الأقسامُ الثلاثة. */
+  exams: number;
+  /** مرضى جددٌ سُجّلوا وما زالوا خارجَ السلّة. */
+  newPatients: number;
+  /** أوامرُ صيانةٍ أُنجزت. */
+  maintenanceDone: number;
+}
+export const EMPTY_TEAM_IMPACT: TeamImpact = { deliveries: 0, physioSessions: 0, exams: 0, newPatients: 0, maintenanceDone: 0 };
+
+const TEAM_LINES: readonly [keyof TeamImpact, string][] = [
+  ["deliveries", "🦿 أطراف ومساند سُلّمت لأصحابها"],
+  ["physioSessions", "💪 جلسات علاج طبيعي"],
+  ["exams", "🩺 معاينات"],
+  ["newPatients", "🤝 مرضى جدد وثقوا بنا"],
+  ["maintenanceDone", "🔧 أوامر صيانة أُنجزت"],
+];
+
+/** **بنودُ أثر الفريق** بترتيبها، بلا صفر: «🦿 أطراف ومساند سُلّمت لأصحابها: 37». */
+export function teamImpactLines(t: TeamImpact): string[] {
+  return TEAM_LINES.filter(([k]) => t[k] > 0).map(([k, label]) => `${label}: ${formatCount(t[k])}`);
+}
+
+/** **مدى الأيّام** — من بداية اليوم الثلاثين قبل اليوم حتى بداية اليوم (يوما بغداد): فالأرقامُ ثابتةٌ يومَها كلَّه. */
+export function teamImpactRange(todayYmd: string): { fromYmd: string; toYmd: string } {
+  let from = todayYmd;
+  for (let i = 0; i < TEAM_IMPACT_DAYS; i++) from = previousYmd(from);
+  return { fromYmd: from, toYmd: todayYmd };
+}
+
+/** النصُّ الكاملُ للقارئ الآليّ: التحيّةُ، ثمّ الإنجازُ إن وُجد، ثمّ أثرُ الفريق، ثمّ الشكر. */
+export function richGreetingText(salutation: string, name: string | null | undefined, mine: readonly string[], team: readonly string[]): string {
+  const parts: string[] = [];
+  if (mine.length) parts.push(`${ACHIEVEMENTS_INTRO} ${mine.join(" · ")}`);
+  if (team.length) parts.push(`${TEAM_IMPACT_INTRO} ${team.join(" · ")} — ${TEAM_IMPACT_CLOSING}`);
+  return greetingText(salutation, name, `${parts.join(" — ")} — ${ACHIEVEMENTS_CLOSING}`);
 }
