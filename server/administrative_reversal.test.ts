@@ -258,6 +258,7 @@ async function execute(body: any, session: any = S.admin) {
 
 async function cleanup() {
   const ids = `SELECT id FROM patients WHERE referral_source = '${MARK}'`;
+  await q(`DELETE FROM financial_correction_requests WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM administrative_operation_reversals WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM medical_review_requests WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM post_exam_followup_events WHERE patient_id IN (${ids})`);
@@ -845,7 +846,44 @@ async function main() {
       const s = await shape(d.patientId);
       same("٦٥. **ولا شيءَ تحرّك بأيٍّ منها**",
         [s.revs.length, s.total], [0, 450_000]);
-      same("٦٦. **ومديرُ الفرع نفسِه يمرّ**", (await execute(body, S.mgr)).status, 200);
+      //  **ومديرُ الفرع نفسِه يطلب ولا ينفّذ** (§4.jh — طلبُ المالك ٢٠٢٦-١٢-٠٧): ٢٠٢ بطلبٍ في «طلبات التصحيح»، ولا شيءَ يتحرّك قبل الاعتماد.
+      const stale = await executeRaw({ ...body, stateStamp: "ختمٌ قديم" }, S.mgr);
+      same("٦٦أ. **ختمٌ تغيّر يُردّ على المدير قبل أن يصل المسؤولَ طلب**", stale.status, 409);
+      same("   (ولا صفَّ طلبٍ يُحفظ)", (await q(
+        `SELECT count(*)::int AS n FROM financial_correction_requests WHERE patient_id=$1`, [d.patientId]))[0].n, 0);
+      const asked = await execute(body, S.mgr);
+      same("٦٦. **ومديرُ الفرع نفسِه يطلب — ٢٠٢**", [asked.status, asked.body?.status], [202, "pending"]);
+      const reqId = Number(asked.body?.request?.id);
+      const s2 = await shape(d.patientId);
+      same("٦٦ب. **ولا شيءَ تحرّك قبل الاعتماد** (لا إلغاءَ ولا كلفةَ معكوسة)", [s2.revs.length, s2.total], [0, 450_000]);
+      same("٦٦ج. **وطلبٌ ثانٍ على العملية نفسِها يُردّ**", (await execute(body, S.mgr)).status, 409);
+      same("٦٦د. **ومديرُ الفرع لا يعتمد طلبَه**",
+        (await http("POST", `/api/admin/payment-corrections/${reqId}/approve`, S.mgr, {})).status, 403);
+      const ok = await http("POST", `/api/admin/payment-corrections/${reqId}/approve`, S.admin, { decisionNote: "موافق" });
+      same("٦٦هـ. **واعتمادُ المسؤول ينفّذه بالكاتب نفسِه**", ok.status, 200);
+      const s3 = await shape(d.patientId);
+      same("   (أُلغيت العمليةُ وعُكست كلفتُها)", [s3.revs.length, s3.total], [1, 0]);
+      same("   (والطلبُ معتمَدٌ مطبَّق)", (await q(
+        `SELECT status, applied_at IS NOT NULL AS applied FROM financial_correction_requests WHERE id=$1`, [reqId]))[0],
+        { status: "approved", applied: true });
+      same("٦٦و. **واعتمادٌ ثانٍ يُردّ**",
+        (await http("POST", `/api/admin/payment-corrections/${reqId}/approve`, S.admin, {})).status, 409);
+    }
+    {
+      //  **وتغيّرٌ بعد الطلب يردّ الاعتماد ولا يكتب شيئاً** (§4.jh).
+      const d = await soldOperation("تغيّرٌ بعد طلب المدير", 300_000);
+      const asked = await execute({
+        followupId: d.followupId, mode: "full_operation", reasonCode: "other", reasonNote: "طلبٌ ثمّ تغيّر",
+      }, S.mgr);
+      same("٦٦ز. (طلبُ المدير)", asked.status, 202);
+      await q(`UPDATE patients SET total_cost = total_cost - 50000 WHERE id=$1`, [d.patientId]);
+      await q(`UPDATE patient_cases SET cost = cost - 50000 WHERE patient_id=$1`, [d.patientId]);
+      const r = await http("POST", `/api/admin/payment-corrections/${asked.body?.request?.id}/approve`, S.admin, {});
+      same("٦٦ح. **الاعتمادُ يُردّ ٤٠٩ ولا يُنفَّذ شيء**", [r.status, (await shape(d.patientId)).revs.length], [409, 0]);
+      same("   (والطلبُ باقٍ معلَّقاً للرفض)", (await q(
+        `SELECT status FROM financial_correction_requests WHERE id=$1`, [asked.body?.request?.id]))[0].status, "pending");
+      same("٦٦ط. **والرفضُ يغلقه**",
+        (await http("POST", `/api/admin/payment-corrections/${asked.body?.request?.id}/reject`, S.admin, { decisionNote: "تغيّر" })).status, 200);
     }
     {
       //  والمسؤولُ يصحّح في كلّ الفروع.

@@ -39,6 +39,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { invalidatePatientData } from "@/lib/queryClient";
 import { useBranchSession } from "@/components/BranchGate";
+import { isManagerApprovalTarget, managerApprovalLines, MANAGER_APPROVAL_TITLES } from "@shared/manager_approval";
 import { MoneyCorrectionsSection } from "@/components/MoneyCorrection";
 import { ReserveWithdrawalsSection } from "@/components/ReserveWithdrawal";
 import { RefundsSection } from "@/components/PatientRefund";
@@ -89,6 +90,20 @@ export interface CorrectionRow {
 
 /** هل الطلبُ طلبُ تعديل تكلفة قسم؟ */
 export const isCaseCostRequest = (r: Pick<CorrectionRow, "targetType">) => r.targetType === "case_cost";
+/** **أمرُ مدير الفرع باعتماد المسؤول** (§4.jh): «تصحيح سعر البيع» أو «تصحيح / إلغاء العملية». */
+export const isManagerRequest = (r: Pick<CorrectionRow, "targetType">) => isManagerApprovalTarget(r.targetType);
+
+/** ما يطلبه مديرُ الفرع — سطورٌ من المصدر الواحد (`managerApprovalLines`) للصفحة و«طلباتي» وتلغرام. */
+function ManagerRequestPatch({ r, readOnly = false }: { r: CorrectionRow; readOnly?: boolean }) {
+  if (!isManagerApprovalTarget(r.targetType)) return null;
+  const lines = managerApprovalLines(r.targetType, r.beforeSnapshot as any, r.requestedPatch as any);
+  return (
+    <div className="space-y-1 rounded-md border border-amber-200 bg-amber-50/50 px-3 py-2" data-testid={`correction-${r.id}-manager-lines`}>
+      <p className="font-medium text-muted-foreground text-xs">{readOnly ? "ما يُنفَّذ عند اعتماد المسؤول" : "ما يُنفَّذ عند اعتمادك"}</p>
+      {lines.map((l, i) => <p key={i} dir="auto" style={{ unicodeBidi: "plaintext" }}>{l}</p>)}
+    </div>
+  );
+}
 
 
 // ══ تسمياتٌ عربيّة صديقة وترتيبٌ ثابت — من مصدرٍ واحد مع رسالة تلغرام (`shared/payment_correction_access.ts`، §4.hh) ══
@@ -253,7 +268,8 @@ export function CorrectionCard({
   readOnly?: boolean;
 }) {
   const caseCost = isCaseCostRequest(r);
-  const patchKeys = r.requestedPatch && !caseCost
+  const manager = isManagerRequest(r);
+  const patchKeys = r.requestedPatch && !caseCost && !manager
     ? FIELD_ORDER.filter((k) => Object.prototype.hasOwnProperty.call(r.requestedPatch as object, k))
     : [];
 
@@ -270,7 +286,11 @@ export function CorrectionCard({
             <Badge variant="secondary" data-testid={`correction-${r.id}-branch`}>{r.branchName}</Badge>
           )}
           <span className="text-xs font-mono text-muted-foreground" data-testid={`correction-${r.id}-number`}>#{r.id}</span>
-          {caseCost ? (
+          {manager ? (
+            <Badge className="bg-amber-100 text-amber-900 hover:bg-amber-100 gap-1" data-testid={`correction-${r.id}-kind-${r.targetType}`}>
+              <Pencil className="w-3 h-3" /> {MANAGER_APPROVAL_TITLES[r.targetType as keyof typeof MANAGER_APPROVAL_TITLES]}
+            </Badge>
+          ) : caseCost ? (
             <Badge className="bg-violet-100 text-violet-800 hover:bg-violet-100 gap-1" data-testid={`correction-${r.id}-kind-case-cost`}>
               <Pencil className="w-3 h-3" /> طلبُ تعديل تكلفة قسم
             </Badge>
@@ -300,7 +320,9 @@ export function CorrectionCard({
           <span className="text-muted-foreground">السبب: </span>{r.reason}
         </p>
 
-        {r.action === "delete" && !caseCost && <DeletedPaymentSnapshot r={r} />}
+        {r.action === "delete" && !caseCost && !manager && <DeletedPaymentSnapshot r={r} />}
+
+        {manager && <ManagerRequestPatch r={r} readOnly={readOnly} />}
 
         {caseCost && <CaseCostPatch r={r} />}
 
@@ -320,18 +342,21 @@ export function CorrectionCard({
           </div>
         )}
 
-        {r.status === "pending" && !readOnly && (caseCost ? <CurrentCaseSummary r={r} /> : <CurrentPaymentSummary r={r} />)}
+        {r.status === "pending" && !readOnly && !manager && (caseCost ? <CurrentCaseSummary r={r} /> : <CurrentPaymentSummary r={r} />)}
 
         {readOnly && r.status === "pending" ? (
           <div className="rounded-md border border-amber-300 bg-amber-50/70 px-3 py-2 text-sm text-amber-900"
             data-testid={`correction-${r.id}-awaiting`}>
-            {caseCost ? "بانتظار اعتماد المسؤول — لم تتغيّر التكلفة بعد." : "بانتظار اعتماد المسؤول — لم تتغيّر الدفعة بعد."}
+            {manager ? "بانتظار اعتماد المسؤول — لم يُنفَّذ شيءٌ بعد."
+              : caseCost ? "بانتظار اعتماد المسؤول — لم تتغيّر التكلفة بعد." : "بانتظار اعتماد المسؤول — لم تتغيّر الدفعة بعد."}
           </div>
         ) : r.status !== "pending" ? (
           <div className={`rounded-md border px-3 py-2 text-sm space-y-0.5 ${r.status === "approved" ? "border-emerald-300 bg-emerald-50/60" : "border-red-300 bg-red-50/60"}`}
             data-testid={`correction-${r.id}-decision`}>
             <p className="font-medium">
-              {caseCost
+              {manager
+                ? (r.status === "approved" ? "اعتُمد ونُفِّذ" : "رُفض — لم يتغيّر شيء")
+                : caseCost
                 ? (r.status === "approved" ? "اعتُمد وطُبِّق على تكلفة القسم" : "رُفض — لم تتغيّر التكلفة")
                 : (r.status === "approved" ? "اعتُمد وطُبِّق على الدفعة" : "رُفض — لم تتغيّر الدفعة")}
             </p>
@@ -412,7 +437,7 @@ export default function PaymentCorrections() {
   // نداءٌ واحدٌ يخدم الاثنين معاً (`kind` يختار المسار)، فلا منطقَ مكرَّراً.
   const decide = useMutation({
     mutationFn: async (
-      v: { id: number; kind: "approve" | "reject"; decisionNote: string; patientId: number; caseCost?: boolean },
+      v: { id: number; kind: "approve" | "reject"; decisionNote: string; patientId: number; caseCost?: boolean; manager?: boolean },
     ) => {
       const res = await fetch(`/api/admin/payment-corrections/${v.id}/${v.kind}`, {
         method: "POST",
@@ -442,7 +467,9 @@ export default function PaymentCorrections() {
       }
       toast({
         title: v.kind === "approve" ? "تمّ اعتماد الطلب" : "تمّ رفض الطلب",
-        description: v.caseCost
+        description: v.manager
+          ? (v.kind === "approve" ? "نُفِّذ ما طلبه مديرُ الفرع." : "لم يتغيّر شيء — أُغلق الطلبُ دون تنفيذه.")
+          : v.caseCost
           ? (v.kind === "approve"
             ? "طُبِّقت التكلفةُ الجديدة على القسم، وتحرّك إجماليُّ حساب المريض بالفرق."
             : "لم تتغيّر تكلفةُ القسم — أُغلق الطلبُ دون تنفيذه.")
@@ -513,7 +540,7 @@ export default function PaymentCorrections() {
         المبلغ · التاريخ الماليّ · نوع العلاج · الجلسات المجانية — ومن أشعلتَ له
         «طلب تصحيح المدفوعات وتكلفة الأقسام» الملاحظةُ وعددُ الجلسات أيضاً، وتكلفةُ القسم
         من قلم «التكلفة». لكلّ طلبٍ قيمتُه قبل وبعد. الاعتمادُ يُطبِّق التغييرَ فوراً
-        (على الدفعة بقيدها، أو على تكلفة القسم وإجماليّ المريض)؛ والرفضُ يُغلق الطلبَ بلا أثرٍ مالي.
+        (على الدفعة بقيدها، أو على تكلفة القسم وإجماليّ المريض)؛ والرفضُ يُغلق الطلبَ بلا أثرٍ مالي. وفيه طلباتُ مدير الفرع: «تصحيح سعر البيع» و«تصحيح / إلغاء العملية» — تُنفَّذ عند اعتمادك كما لو نفّذتَها أنت.
       </p>
 
       {isLoading ? (
@@ -538,7 +565,7 @@ export default function PaymentCorrections() {
             <CorrectionCard
               key={r.id}
               r={r}
-              approveDisabled={!(isCaseCostRequest(r) ? r.currentCaseExists : r.currentPaymentExists) || (decide.isPending && decide.variables?.id === r.id)}
+              approveDisabled={!(isManagerRequest(r) || (isCaseCostRequest(r) ? r.currentCaseExists : r.currentPaymentExists)) || (decide.isPending && decide.variables?.id === r.id)}
               rejectDisabled={decide.isPending && decide.variables?.id === r.id}
               onApprove={() => { setNote(""); setConfirm({ row: r, kind: "approve" }); }}
               onReject={() => { setNote(""); setConfirm({ row: r, kind: "reject" }); }}
@@ -564,18 +591,23 @@ export default function PaymentCorrections() {
           <AlertDialogHeader>
             <AlertDialogTitle data-testid="text-decision-dialog-title">
               {confirm?.kind === "approve"
-                ? (isCaseCostRequest(confirm.row) ? "اعتماد تعديل تكلفة القسم؟"
+                ? (isManagerRequest(confirm.row) ? `اعتماد ${MANAGER_APPROVAL_TITLES[confirm.row.targetType as keyof typeof MANAGER_APPROVAL_TITLES].replace("طلبُ ", "")}؟`
+                  : isCaseCostRequest(confirm.row) ? "اعتماد تعديل تكلفة القسم؟"
                   : confirm.row.action === "delete" ? "اعتماد حذف الدفعة؟" : "اعتماد تعديل الدفعة؟")
                 : "رفض طلب التصحيح؟"}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm?.kind === "approve"
-                ? (isCaseCostRequest(confirm.row)
+                ? (isManagerRequest(confirm.row)
+                  ? "سيُنفَّذ ما طلبه مديرُ الفرع الآن كما لو نفّذتَه أنت من نافذته، بقيوده المالية. وإن تغيّر شيءٌ في العملية بعد الطلب يُردّ الاعتماد ولا يُنفَّذ شيء."
+                  : isCaseCostRequest(confirm.row)
                   ? "ستُكتب التكلفةُ الجديدة على القسم فوراً كما يكتبها قلمُك، ويتحرّك إجماليُّ حساب المريض بالفرق ويُقيَّد."
                   : confirm.row.action === "delete"
                   ? "سيُحذَف صفّ الدفعة نهائياً ويُعكَس قيدُها المحاسبي فوراً — هذا الإجراء لا رجعة فيه."
                   : "سيُطبَّق التغييرُ المطلوب على الدفعة فوراً، ويُعاد بناء قيدها المحاسبي إن لزم.")
-                : (confirm && isCaseCostRequest(confirm.row)
+                : (confirm && isManagerRequest(confirm.row)
+                  ? "لن يتغيّر شيء — يُغلَق الطلبُ دون تنفيذه، ويبقى بإمكان مقدّمه إرسالَ طلبٍ آخر."
+                  : confirm && isCaseCostRequest(confirm.row)
                   ? "لن تتغيّر تكلفةُ القسم — يُغلَق الطلبُ دون تنفيذه، ويبقى بإمكان مقدّمه إرسالَ طلبٍ آخر."
                   : "لن يتغيّر شيءٌ في الدفعة — يُغلَق الطلبُ دون تنفيذه، ويبقى بإمكان مقدّمه إرسالَ طلبٍ آخر.")}
             </AlertDialogDescription>
@@ -597,7 +629,7 @@ export default function PaymentCorrections() {
                 if (!confirm) return;
                 decide.mutate({
                   id: confirm.row.id, kind: confirm.kind, decisionNote: note,
-                  patientId: confirm.row.patientId, caseCost: isCaseCostRequest(confirm.row),
+                  patientId: confirm.row.patientId, caseCost: isCaseCostRequest(confirm.row), manager: isManagerRequest(confirm.row),
                 });
               }}
               className={confirm?.kind === "approve" ? "bg-emerald-600 hover:bg-emerald-700" : "bg-red-600 hover:bg-red-700"}

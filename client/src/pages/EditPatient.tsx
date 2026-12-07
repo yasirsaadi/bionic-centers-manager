@@ -139,8 +139,8 @@ export default function EditPatient() {
   const branchParam = fromBranch ? `?branch=${fromBranch}` : "";
   const { t, dir } = useTranslation();
   const branchSession = useBranchSession();
-  //  الكلفةُ بمفتاح «تعديل مرضى» لا بالدور (قرارُ المالك ٢٠٢٦-٠٩-٣٠) — كالخادم.
-  const canEditCost = !!branchSession?.isAdmin || (branchSession as any)?.permissions?.canEditPatients === true;
+  //  **الكلفةُ من هنا للمسؤول وحده** (§4.jh — طلبُ المالك ٢٠٢٦-١٢-٠٧): غيرُه يطلبها من قلم «التكلفة» في بطاقة القسم فيعتمدها المسؤول — كالخادم.
+  const canEditCost = !!branchSession?.isAdmin;
   const patientId = Number(id);
   
   const { data: patient, isLoading: isLoadingPatient } = usePatient(patientId);
@@ -420,6 +420,8 @@ export default function EditPatient() {
     //  **الحقلُ لا يُرسَل إلّا إن لمسه الموظّف** — فحفظُ تعديلٍ لا علاقةَ له
     //  بالسؤال يترك الفراغَ فراغاً. (والخادمُ يُسقط ما ليس بولياناً كذلك.)
     const data: any = { ...values };
+    //  **الكلفةُ لا تُرسَل لغير المسؤول** (§4.jh) — الخادمُ يردّ تغييرَها، فلا يُرسَل ما لا يُعرض.
+    if (!canEditCost) delete data.totalCost;
     if (priorTouched) data.hadPriorCenterHistory = priorHistory === true;
     //  الخانتان الجديدتان (§4.db) فارغتين على ملفٍّ لم يحملهما — لا تُرسَلان، فلا يصير `NULL` نصّاً فارغاً.
     for (const k of ["referralSubSource", "presentingComplaint"] as const) {

@@ -63,6 +63,7 @@ import { rehomePaymentCaseTx, paymentHomeTx, type RehomeResult } from "./case_ho
 import { snapshotPlanOpeningSumsTx, rebaseFrozenPlansTx, type PlanRebase } from "../installments/store";
 import { CorrectionError, notifyCorrectionDecidedTx, lockRequestPatientTx, PATIENT_IN_TRASH_APPROVAL_MESSAGE } from "./correction_common";
 import { approveCaseCostRequestTx } from "./case_cost_request";
+import { isManagerApprovalTarget } from "@shared/manager_approval";
 import { isPatientInTrash } from "../patients/active_patient";
 
 //  خطأُ العمل في ملفٍّ مشترك مع طلب تكلفة القسم (`correction_common.ts`) — ويُصدَّر من هنا كما كان لكلّ مستورِدٍ قائم.
@@ -725,7 +726,17 @@ export async function approveCorrection(params: {
   actor: CorrectionActor;
   decisionNote?: string | null;
   tx?: any;
-}): Promise<{ request: any; payment: Payment | null; case?: any; totalCost?: number }> {
+}): Promise<{ request: any; payment: Payment | null; case?: any; totalCost?: number; outcome?: unknown }> {
+  //  ══ **أوامرُ مدير الفرع باعتماد المسؤول** (§4.jh): «تصحيح سعر البيع» و«تصحيح / إلغاء العملية» — كاتبُ كلٍّ منهما يفتح معاملتَه
+  //  بأقفاله، فيُعتمد الطلبُ في خطّافها (`approveManagerRequest`) لا هنا.
+  if (!params.tx) {
+    const [peek] = await db.select({ targetType: financialCorrectionRequests.targetType }).from(financialCorrectionRequests)
+      .where(eq(financialCorrectionRequests.id, params.requestId));
+    if (peek && isManagerApprovalTarget(peek.targetType)) {
+      const { approveManagerRequest } = await import("../manager_approvals/store");
+      return await approveManagerRequest({ requestId: params.requestId, actor: params.actor, decisionNote: params.decisionNote ?? null });
+    }
+  }
   const body = async (tx: any) => {
     //  **مريضُ الطلب أوّلاً ثمّ صفُّ الطلب** (`lockRequestPatientTx` — ترتيبُ الطلب الجديد الذي يُسقط المتقادم، فلا جمودَ بينهما).
     const requestPatientId = await lockRequestPatientTx(tx, params.requestId);

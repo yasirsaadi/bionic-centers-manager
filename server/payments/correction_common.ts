@@ -30,7 +30,7 @@ export async function notifyCorrectionDecidedTx(tx: any, reqRow: any, approved: 
     kind: reqRow.action === "delete" ? "حذف" : "تعديل",
     changes: correctionChangeLines(targetType, reqRow.action, reqRow.beforeSnapshot, reqRow.requestedPatch),
     note: note && String(note).trim() ? String(note).trim() : null,
-    subject: targetType === "case_cost" ? "case_cost" : "payment",
+    subject: targetType === "case_cost" || targetType === "sale_price" || targetType === "operation_reversal" ? targetType : "payment",
   });
 }
 

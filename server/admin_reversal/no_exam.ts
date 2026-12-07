@@ -400,6 +400,8 @@ export async function executeNoExamReversal(params: {
   actor: { userId: number | null; userName: string | null };
   audit?: { ipAddress: string | null; userAgent: string | null };
   refundAnswer?: unknown;
+  /** خطّافٌ في آخر المعاملة — اعتمادُ طلب مدير الفرع (§4.jh). */
+  onCommitTx?: (tx: any, outcome: ReversalOutcome) => Promise<void>;
 }): Promise<ReversalOutcome> {
   const reasonNote = params.reasonNote.trim();
   if (!reasonNote) throw new ReversalError("اكتب سبب التصحيح", 400);
@@ -546,10 +548,13 @@ export async function executeNoExamReversal(params: {
       tx,
     });
 
-    return {
+    const outcome: ReversalOutcome = {
       reversalId, mode: "full_operation", patientId: op.patientId,
       financialDelta: -op.cost, refundedAmount: refundAmount, refundPaymentId, refundJournalPosted,
       workOrderVoided: op.orderId, episodeId: op.ownEpisodeId, examCancelled: null, replacementEpisodeId: null,
     };
+    //  **اعتمادُ طلب مدير الفرع في المعاملة نفسِها** (§4.jh).
+    if (params.onCommitTx) await params.onCommitTx(tx, outcome);
+    return outcome;
   });
 }

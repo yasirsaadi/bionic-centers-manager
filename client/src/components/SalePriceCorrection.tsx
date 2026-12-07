@@ -16,6 +16,8 @@ import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { useBranchSession } from "@/components/BranchGate";
+import { managerActionMode, MANAGER_REQUEST_SENT_TEXT } from "@shared/manager_approval";
 import { invalidatePatientData } from "@/lib/queryClient";
 import { deriveOfferFromDiscount } from "@shared/commercial";
 import { formatDateIraq } from "@/lib/utils";
@@ -86,6 +88,8 @@ export function SalePriceCorrection(props: {
   const unchanged = offer.ok && finalPrice === props.approvedPrice
     && offer.originalPrice === (props.originalPrice ?? props.approvedPrice);
 
+  //  **مديرُ الفرع يطلب** (§4.jh) — القاعدةُ نفسُها التي يقرؤها الخادم.
+  const asRequest = managerActionMode(useBranchSession() as any) === "request";
   const save = useMutation({
     mutationFn: async () => {
       //  **الرسالةُ مقروءةً لا «409: {…}»** — والرمزُ يفتح سؤالَ الطيّ داخل النافذة.
@@ -107,6 +111,13 @@ export function SalePriceCorrection(props: {
       return body;
     },
     onSuccess: async (out: any) => {
+      //  **مديرُ الفرع أرسل طلباً** (§4.jh): لم يتغيّر شيء — يُقال ذلك وتُغلق النافذة.
+      if (out?.status === "pending") {
+        setOpen(false);
+        qc.invalidateQueries({ queryKey: ["/api/payment-corrections/mine"] }).catch(() => {});
+        toast({ title: `أُرسل طلب تصحيح سعر البيع إلى المسؤول (#${out?.request?.id ?? ""})`, description: MANAGER_REQUEST_SENT_TEXT });
+        return;
+      }
       //  **تُغلق النافذةُ بعد أن تصل الأرقامُ الجديدة** (المراجعةُ الثانية): فتحُها ثانيةً قبل ذلك كان يعرض الانحرافَ المطويَّ والسعرَ القديم.
       await Promise.all([
         qc.invalidateQueries({ queryKey: [`/api/followups/patient/${props.patientId}`] }),
@@ -220,7 +231,8 @@ export function SalePriceCorrection(props: {
             <Button type="button" disabled={!canSave} onClick={() => save.mutate()}
               data-testid="button-correct-sale-save">
               {save.isPending && <Loader2 className="ml-1 h-4 w-4 animate-spin" />}
-              {absorb !== null ? (unchanged ? "مطابقة الكلفة لسعر البيع" : "تأكيد وحفظ") : "حفظ التصحيح"}
+              {asRequest ? "إرسال الطلب للمسؤول"
+                : absorb !== null ? (unchanged ? "مطابقة الكلفة لسعر البيع" : "تأكيد وحفظ") : "حفظ التصحيح"}
             </Button>
           </DialogFooter>
         </DialogContent>

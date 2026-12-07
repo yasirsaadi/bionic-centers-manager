@@ -78,6 +78,7 @@ import * as returnToPurchase from "./return_to_purchase_store";
 import { canCreateReview } from "@shared/medical_review";
 import { specialtyLabel } from "@shared/medical";
 import { rolesOf } from "@shared/user_roles";
+import { managerActionMode } from "@shared/manager_approval";
 
 type Req = any;
 
@@ -1117,6 +1118,22 @@ export function registerFollowupRoutes(app: Express, isAuthenticated: any) {
     }
     const f = await loadInScope(req, res);
     if (!f) return;
+    //  **مديرُ الفرع يطلب ولا ينفّذ** (§4.jh — طلبُ المالك ٢٠٢٦-١٢-٠٧): النافذةُ نفسُها، فيُجرَّب التصحيحُ كاملاً ثمّ يُرجَع ويُحفظ طلباً
+    //  يعتمده المسؤولُ من «طلبات التصحيح» فيُنفَّذ بالكاتب نفسِه.
+    if (managerActionMode(s) === "request") {
+      try {
+        const { requestSalePriceCorrection } = await import("../manager_approvals/store");
+        const out = await requestSalePriceCorrection({
+          followupId: f.id, body: req.body ?? {}, actor: { ...actorOf(req), role: (s as any).role ?? null },
+          audit: { ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null },
+        });
+        return res.status(202).json({ status: "pending", request: out.request });
+      } catch (e: any) {
+        if (e?.name === "CorrectionError") return res.status(e.status ?? 409).json({ error: e.message });
+        if (!fail(res, e)) throw e;
+        return;
+      }
+    }
     try {
       const out = await store.correctSalePriceAfterConversion({
         followupId: f.id,

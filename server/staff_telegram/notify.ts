@@ -255,7 +255,7 @@ export function notifyPaymentCorrection(ex: Executor | null | undefined, p: {
    * **ما يُطلب تصحيحُه** — الدفعةُ (الافتراض) أو **تكلفةُ القسم** (§4.hh التكملة ٣): النوعُ نفسُه (`payment_correction_pending`) فيصل المسؤولَ
    * الذي يتابعه بلا تفعيلٍ جديد، والسطرُ الأوّل يقول أيُّهما، والقسمُ وقبل ← بعد في `changes`.
    */
-  subject?: "payment" | "case_cost";
+  subject?: "payment" | "case_cost" | "sale_price" | "operation_reversal";
 }) {
   return safe(ex, async () => {
     const c = await ctx(ex, p.patientId, p.branchId);
@@ -263,7 +263,11 @@ export function notifyPaymentCorrection(ex: Executor | null | undefined, p: {
     await enqueueStaffEvent(ex, {
       event: "payment_correction_pending", excludeUserId: p.actorUserId ?? null,
       text: [
-        p.subject === "case_cost" ? `🧾 طلب تعديل تكلفة قسم ينتظر قرارك${num}` : `💳 طلب ${p.kind} دفعة ينتظر قرارك${num}`,
+        p.subject === "case_cost" ? `🧾 طلب تعديل تكلفة قسم ينتظر قرارك${num}`
+          //  أوامرُ مدير الفرع باعتماد المسؤول (§4.jh) — النوعُ نفسُه فيصل المسؤولَ بلا تفعيلٍ جديد.
+          : p.subject === "sale_price" ? `🏷️ طلب تصحيح سعر البيع ينتظر قرارك${num}`
+          : p.subject === "operation_reversal" ? `⚠️ طلب تصحيح / إلغاء عملية ينتظر قرارك${num}`
+          : `💳 طلب ${p.kind} دفعة ينتظر قرارك${num}`,
         `المريض: ${c.who}${c.branch}`,
         p.actorName ? `الطالب: ${p.actorName}` : "",
         ...(p.changes ?? []),
@@ -279,12 +283,16 @@ export function notifyPaymentCorrectionDecided(ex: Executor | null | undefined, 
   requesterUserId: number; approved: boolean; patientId: number; branchId: number | null; kind: string;
   changes?: readonly string[]; note?: string | null; requestId: number;
   /** الدفعةُ (الافتراض) أو تكلفةُ القسم (§4.hh التكملة ٣) — بالنوع نفسِه `payment_correction_decided`. */
-  subject?: "payment" | "case_cost";
+  subject?: "payment" | "case_cost" | "sale_price" | "operation_reversal";
 }) {
   return safe(ex, async () => {
     const c = await ctx(ex, p.patientId, p.branchId);
     const what = p.kind === "حذف" ? "لحذف" : "لتعديل";
-    const head = p.subject === "case_cost"
+    const head = p.subject === "sale_price"
+      ? (p.approved ? `✅ اعتُمد طلبُك لتصحيح سعر البيع (#${p.requestId}) — وطُبّق` : `❌ رُفض طلبُك لتصحيح سعر البيع (#${p.requestId}) — لم يتغيّر السعر`)
+      : p.subject === "operation_reversal"
+      ? (p.approved ? `✅ اعتُمد طلبُك لتصحيح / إلغاء العملية (#${p.requestId}) — ونُفّذ` : `❌ رُفض طلبُك لتصحيح / إلغاء العملية (#${p.requestId}) — لم يتغيّر شيء`)
+      : p.subject === "case_cost"
       ? (p.approved
         ? `✅ اعتُمد طلبُك لتعديل تكلفة قسم (#${p.requestId}) — وطُبّق على القسم`
         : `❌ رُفض طلبُك لتعديل تكلفة قسم (#${p.requestId}) — لم تتغيّر التكلفة`)

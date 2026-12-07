@@ -693,6 +693,8 @@ export async function executeReversal(params: {
    *  بلقطةٍ قد تكون بائتة. ولا يُخزَّن ولا يحرّك ديناراً في هذه المرحلة.
    */
   refundAnswer?: unknown;
+  /** خطّافٌ في آخر المعاملة قبل الالتزام — اعتمادُ طلب مدير الفرع (§4.jh). رميُه يُرجع التصحيحَ كلَّه. */
+  onCommitTx?: (tx: any, outcome: ReversalOutcome) => Promise<void>;
 }): Promise<ReversalOutcome> {
   const reasonNote = String(params.reasonNote ?? "").trim();
   if (!reasonNote) throw new ReversalError("اكتب سبب التصحيح", 400);
@@ -1106,11 +1108,14 @@ export async function executeReversal(params: {
       tx,
     });
 
-    return {
+    const outcome: ReversalOutcome = {
       reversalId, mode: params.mode, patientId: op.patientId,
       financialDelta: -reversedCost,
       refundedAmount: refundAmount, refundPaymentId, refundJournalPosted,
       workOrderVoided, episodeId: op.deviceEpisodeId, examCancelled, replacementEpisodeId,
     };
+    //  **اعتمادُ طلب مدير الفرع في المعاملة نفسِها** (§4.jh): التصحيحُ وحالةُ الطلب يقعان معاً أو لا يقع شيء.
+    if (params.onCommitTx) await params.onCommitTx(tx, outcome);
+    return outcome;
   });
 }

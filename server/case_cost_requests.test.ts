@@ -208,15 +208,15 @@ async function main() {
   const runner = src("server/migrations/runner.ts");
   check(/import \* as migration207 from "\.\/207_case_cost_correction_requests"/.test(runner) && /migration206, migration207[,\]]/.test(runner),
     "أ٢. **والترحيلُ مسجَّلٌ في المشغّل** — استيراداً وفي المصفوفة معاً");
-  check(/IN \('payment', 'case_cost'\)/.test(src("shared/schema.ts")),
+  check(/IN \('payment', 'case_cost'[,)]/.test(src("shared/schema.ts")),
     "أ٣. **وقيدُ المخطّط يعرف النوعين** — فقالبُ `db:push` لا يرفض ما يقبله الإنتاج");
-  same("أ٤. **`caseCostEditMode`**: المسؤولُ مباشرةً (ولو حمل المفتاح) · «تعديل مرضى» مباشرةً (ولو حمل المفتاح) · المفتاحُ ومعه «عرض المدفوعات» ⟵ طلب · المفتاحُ بلا العرض ⟵ لا شيء · بلا شيءٍ لا شيء",
+  same("أ٤. **`caseCostEditMode`**: المسؤولُ مباشرةً (ولو حمل المفتاح) · «تعديل مرضى» ⟵ طلب (§4.jh — مديرُ الفرع يحمله) · المفتاحُ ومعه «عرض المدفوعات» ⟵ طلب · المفتاحُ بلا العرض ⟵ لا شيء · بلا شيءٍ لا شيء",
     [caseCostEditMode({ isAdmin: true, permissions: { canRequestPaymentCorrection: true, canViewPayments: true } }),
      caseCostEditMode({ permissions: { canEditPatients: true, canRequestPaymentCorrection: true, canViewPayments: true } }),
      caseCostEditMode({ permissions: { canRequestPaymentCorrection: true, canViewPayments: true } }),
      caseCostEditMode({ permissions: { canRequestPaymentCorrection: true, canViewPayments: false } }),
      caseCostEditMode({ permissions: {} })],
-    ["direct", "direct", "request", null, null]);
+    ["direct", "request", "request", null, null]);
 
   //  الصلاحياتُ تُقرأ حيّاً من صفّ الحساب في كلّ طلب.
   for (const [id, role, edit, viewPay, sw] of [
@@ -408,14 +408,19 @@ async function main() {
        audD[0]?.notes, audD[0]?.user_id, await reqCount(cD)],
       [200, 320000, 320000, [20000, "case_cost_edit", cD], 1,
        `تعديل كلفة الحالة #${cD} إلى 320,000 د.ع — والإجماليّ إلى 320,000 د.ع`, ADMIN, 0]);
-    const dE = await patchCost(pidD, cD, S.editor, { cost: 310000 });
-    same("ز٢. **و«تعديل مرضى» مباشرةً كما كان** ولو حمل المفتاح — بلا سببٍ ولا طلب",
-      [dE.status, await caseCost(cD), await totalOf(pidD), await reqCount(cD)], [200, 310000, 310000, 0]);
+    //  §4.jh (طلبُ المالك ٢٠٢٦-١٢-٠٧): «تعديل مرضى» لم يعد مباشراً — مديرُ الفرع يحمله فكان يغيّر التكلفةَ بلا اعتماد.
+    const dE0 = await patchCost(pidD, cD, S.editor, { cost: 310000 });
+    const dE = await patchCost(pidD, cD, S.editor, { cost: 310000, reason: "تصحيح" });
+    const reqE = await pendingReq(cD);
+    same("ز٢. **و«تعديل مرضى» طلبٌ للمسؤول** (§4.jh): بلا سببٍ ٤٠٠، وبسببٍ ٢٠٢ — والتكلفةُ والإجماليُّ كما هما حتى الاعتماد",
+      [dE0.status, dE.status, await caseCost(cD), await totalOf(pidD), await reqCount(cD), Number(reqE?.requested_patch?.cost ?? NaN)],
+      [400, 202, 320000, 320000, 1, 310000]);
+    if (reqE?.id) await reject(reqE.id, "تنظيف");
     const nv = await patchCost(pidD, cD, S.recvNv, { cost: 1, reason: "x" });
     same("ز٣. **المفتاحُ بلا «عرض المدفوعات» لا يفعل شيئاً** (٤٠٣ كما كان) — ولا طلب ولا لقطة",
-      [nv.status, nv.body?.request ?? null, await reqCount(cD), await caseCost(cD)], [403, null, 0, 310000]);
+      [nv.status, nv.body?.request ?? null, await reqCount(cD), await caseCost(cD)], [403, null, 1, 320000]);
     const cardNv = await card(pidD, cD, S.recvNv);
-    same("ز٣ب. وبطاقتُه بلا مدفوعٍ ولا متبقٍّ كما كانت", [cardNv?.cost, "paid" in (cardNv ?? {}), "remaining" in (cardNv ?? {})], [310000, false, false]);
+    same("ز٣ب. وبطاقتُه بلا مدفوعٍ ولا متبقٍّ كما كانت", [cardNv?.cost, "paid" in (cardNv ?? {}), "remaining" in (cardNv ?? {})], [320000, false, false]);
     //  مراجعةُ Codex على #816 — علامةُ الدين بلا مبلغ لمن لا يرى المدفوعات (نافذةُ الدفعة تسأل بها عن قسم الجهاز).
     const paidD = Number((await q(`SELECT COALESCE(sum(amount), 0) AS s FROM payments WHERE case_id = $1`, [cD]))[0].s);
     same("ز٣ج. **وعليها `hasBalance` وحدها** (دينٌ أم لا) — بقاعدة البطاقة", [cardNv?.hasBalance, typeof cardNv?.hasBalance], [310000 - paidD > 0, "boolean"]);
@@ -518,7 +523,7 @@ async function main() {
       "ح٤. **وحفظُ الطالب نافذةُ «طلب تعديل التكلفة» بسببٍ إلزاميّ** — لا حفظَ مباشراً");
     const pc = src("client/src/pages/PaymentCorrections.tsx");
     check(/function CaseCostPatch/.test(pc) && /correction-\$\{r\.id\}-field-cost/.test(pc) && /correction-\$\{r\.id\}-field-total/.test(pc)
-      && /approveDisabled=\{!\(isCaseCostRequest\(r\) \? r\.currentCaseExists : r\.currentPaymentExists\)/.test(pc) && /طلبُ تعديل تكلفة قسم/.test(pc),
+      && /approveDisabled=\{!\(isManagerRequest\(r\) \|\| \(isCaseCostRequest\(r\) \? r\.currentCaseExists : r\.currentPaymentExists\)\)/.test(pc) && /طلبُ تعديل تكلفة قسم/.test(pc),
       "ح٥. **وصفحةُ المسؤول تعرض التكلفةَ والإجماليَّ قبل → بعد** والقسمَ الآن، والاعتمادُ بوجود القسم");
     check(/طلب تصحيح المدفوعات وتكلفة الأقسام \(بموافقة المسؤول\)/.test(src("client/src/pages/AdminSettings.tsx"))
       && /switch-canRequestPaymentCorrection/.test(src("client/src/pages/AdminSettings.tsx")),

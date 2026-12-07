@@ -40,8 +40,8 @@ const PORT = 6997;
 const BASE = `http://127.0.0.1:${PORT}`;
 const MARK = "اختبار-أجزاء-جاهزة";
 const B1 = 9856;
-const RECV = 9857, DOC = 9858, EXPERT = 9859, MANAGER = 9877;
-const IDS = [RECV, DOC, EXPERT, MANAGER];
+const RECV = 9857, DOC = 9858, EXPERT = 9859, MANAGER = 9877, ADMIN = 9878;
+const IDS = [RECV, DOC, EXPERT, MANAGER, ADMIN];
 
 const q = (t: string, p: any[] = []) => pool.query(t, p);
 const hdr = (s: Record<string, unknown>) => Buffer.from(JSON.stringify(s)).toString("base64");
@@ -86,7 +86,7 @@ async function main() {
 
   await cleanup();
   await q(`INSERT INTO branches (id, name) VALUES ($1, 'فرع الأجزاء الجاهزة')`, [B1]);
-  for (const [id, role] of [[RECV, "reception"], [DOC, "doctor"], [EXPERT, "prosthetics_expert"], [MANAGER, "branch_manager"]] as const) {
+  for (const [id, role] of [[RECV, "reception"], [DOC, "doctor"], [EXPERT, "prosthetics_expert"], [MANAGER, "branch_manager"], [ADMIN, "admin"]] as const) {
     await q(`INSERT INTO system_users (id, username, password_hash, display_name, role, branch_id, branch_ids, is_active)
              VALUES ($1, $2, 'x', $3, $4, $5, $6::jsonb, true)`, [id, `rps-${id}`, `مستخدم ${id}`, role, B1, JSON.stringify([B1])]);
   }
@@ -99,6 +99,9 @@ async function main() {
       permissions: { canViewPatients: true, canWriteMedicalExam: true } }),
     manager: hdr({ userId: MANAGER, displayName: "مدير الفرع", role: "branch_manager", roles: ["branch_manager"], branchId: B1,
       accessibleBranches: [B1], isAdmin: false, permissions: PAY }),
+    //  المسؤولُ يعتمد طلبَ مدير الفرع (§4.jh).
+    admin: hdr({ userId: ADMIN, displayName: "المسؤول", role: "admin", roles: ["admin"], branchId: B1,
+      accessibleBranches: [B1], isAdmin: true, permissions: PAY }),
   };
 
   const app = express();
@@ -123,6 +126,14 @@ async function main() {
     let json: any = null;
     try { json = await r.json(); } catch { /* */ }
     return { status: r.status, json };
+  };
+  //  §4.jh (طلبُ المالك ٢٠٢٦-١٢-٠٧): «تصحيح / إلغاء العملية» من مدير الفرع طلبٌ (٢٠٢) يُنفَّذ باعتماد المسؤول بالكاتب نفسِه.
+  const reverseByManager = async (body: unknown) => {
+    const r = await call("POST", "/api/admin/operation-reversal/execute", S.manager, body);
+    const id = r.json?.request?.id;
+    if (r.status !== 202 || !id) return { ...r, requested: r.status };
+    const ap = await call("POST", `/api/admin/payment-corrections/${id}/approve`, S.admin, { decisionNote: "موافق" });
+    return { status: ap.status, json: ap.json?.outcome ?? ap.json, requested: r.status };
   };
 
   let seq = 0;
@@ -307,7 +318,7 @@ async function main() {
     same("هـ.١ **بيعٌ جاهزٌ «بلا معاينة» يُفتح عليه التصحيح بجهازه** — إلغاءٌ كامل بماله ومقبوضه",
       [pv.status, pv.json?.availableModes, pv.json?.saleAmount, pv.json?.paidAmount, pv.json?.workOrderId ?? null, pv.json?.deviceEpisodeId],
       [200, ["full_operation"], 950_000, 500_000, null, aEp]);
-    const ex = await call("POST", "/api/admin/operation-reversal/execute", S.manager, {
+    const ex = await reverseByManager({
       episodeId: aEp, intent: "cancel_operation", reasonNote: "بيعٌ بالخطأ", stateStamp: pv.json?.stateStamp, refundAnswer: "yes",
     });
     const aAfter = await ep(aEp);
@@ -316,8 +327,9 @@ async function main() {
       [ex.status, ex.json?.refundedAmount, aAfter?.admin_void_reversal_id !== null, rev.length, rev[0]?.work_order_id, rev[0]?.followup_id,
         await money(a, aEp)],
       [200, 500_000, true, 1, null, null, [0, 0, 1_000_000 + 1_000_000]]);
+    same("هـ.٢أ **والإلغاءُ من مدير الفرع طلبٌ اعتمده المسؤول** (٢٠٢ ثمّ ٢٠٠)", ex.requested, 202);
     const after = await soldCounts();
-    const again = await call("POST", "/api/admin/operation-reversal/execute", S.manager, {
+    const again = await reverseByManager({
       episodeId: aEp, intent: "cancel_operation", reasonNote: "مرّةً ثانية", stateStamp: pv.json?.stateStamp, refundAnswer: "yes",
     });
     const sheetAfter = ((await call("GET", `/api/patients/${a}/intake-sheets`, S.recv)).json?.sheets ?? []).find((s: any) => s.episodeId === aEp);
@@ -328,7 +340,7 @@ async function main() {
     const pvB = await call("POST", "/api/admin/operation-reversal/preview", S.manager, { followupId: fid });
     same("هـ.٤ **وبيعٌ جاهزٌ بعد المعاينة يقبل «تراجع عن الشراء»** — الشراءُ وحده لا العملية، ونافذتُه تقول حالَه الصحيح",
       [pvB.status, (pvB.json?.availableIntents ?? []).includes("purchase_mistake"), pvB.json?.currentStatusText], [200, true, CONVERTED_READY_LABEL]);
-    const undo = await call("POST", "/api/admin/operation-reversal/execute", S.manager, {
+    const undo = await reverseByManager({
       followupId: fid, intent: "purchase_mistake", reasonNote: "اختار سعراً خطأ", stateStamp: pvB.json?.stateStamp, refundAnswer: "yes",
     });
     const bBack = await ep(bEp);

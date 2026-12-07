@@ -11,6 +11,8 @@ import {
 } from "@/components/ui/select";
 import { ShieldAlert, Check, AlertTriangle } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useBranchSession } from "@/components/BranchGate";
+import { managerActionMode, MANAGER_REQUEST_SENT_TEXT } from "@shared/manager_approval";
 import {
   CORRECTION_INTENT_LABELS, CORRECTION_INTENT_EFFECTS, CORRECTION_INTENT_MODE,
   replacementSummaryLine,
@@ -52,6 +54,8 @@ export function AdministrativeReversalDialog({
   open, onOpenChange, target, patientId,
 }: Props) {
   const { toast } = useToast();
+  //  **مديرُ الفرع يطلب** (§4.jh) — القاعدةُ نفسُها التي يقرؤها الخادم.
+  const asRequest = managerActionMode(useBranchSession() as any) === "request";
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<ReversalMode | "">("");
   const [intent, setIntent] = useState<CorrectionIntent | "">("");
@@ -132,6 +136,13 @@ export function AdministrativeReversalDialog({
       return res.json();
     },
     onSuccess: (out: any) => {
+      //  **مديرُ الفرع أرسل طلباً لا تصحيحاً** (§4.jh): لا شيءَ تغيّر، فلا يُبطَل شيءٌ ولا يُقال «تم».
+      if (out?.status === "pending") {
+        toast({ title: `أُرسل طلب التصحيح إلى المسؤول (#${out?.request?.id ?? ""})`, description: MANAGER_REQUEST_SENT_TEXT });
+        queryClient.invalidateQueries({ queryKey: ["/api/payment-corrections/mine"] });
+        onOpenChange(false);
+        return;
+      }
       toast({
         title: intent === "replace_requested_item"
           ? `تم تصحيح العملية وفتح طلب جديد: ${replacementLabel || "الطلب الصحيح"}`
@@ -410,7 +421,7 @@ export function AdministrativeReversalDialog({
             disabled={!canRun}
             data-testid="button-confirm-reversal"
           >
-            {run.isPending ? "جارٍ التصحيح…" : "تأكيد التصحيح"}
+            {run.isPending ? (asRequest ? "جارٍ الإرسال…" : "جارٍ التصحيح…") : (asRequest ? "إرسال الطلب للمسؤول" : "تأكيد التصحيح")}
           </Button>
         </DialogFooter>
       </DialogContent>
