@@ -16,9 +16,10 @@ import { logAudit } from "../accounting/ledger";
 import { storage } from "../storage";
 import { getSession } from "../sessions_module/permissions";
 import { notifyUser } from "../live/updates";
+import { loadTeamImpact } from "./team_impact";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import {
-  ACHIEVEMENTS_CLOSING, ACHIEVEMENTS_INTRO, DEFAULT_GREETINGS, GREETING_SETTING_KEY, achievementGreetingText, achievementKeysFor, achievementLines,
+  ACHIEVEMENTS_CLOSING, ACHIEVEMENTS_INTRO, TEAM_IMPACT_CLOSING, TEAM_IMPACT_INTRO, richGreetingText, teamImpactLines, DEFAULT_GREETINGS, GREETING_SETTING_KEY, achievementKeysFor, achievementLines,
   greetingText, parseGreetingNote, parseGreetings, phraseFor, previousYmd, readGreetingConfig, salutationAt, type GreetingConfig,
 } from "@shared/staff_greeting";
 import { rolesOf } from "@shared/user_roles";
@@ -104,14 +105,19 @@ export function registerStaffGreetingRoutes(app: Express, isAuthenticated: any) 
         canSupervisePhysio: u.canSupervisePhysio === true, canWriteMedicalExam: u.canWriteMedicalExam === true, canWorkAsExpert: u.canWorkAsExpert === true });
       const yesterday = previousYmd(today);
       const achievements = achievementLines(keys, await loadDayStats(Number(s.userId), keys, yesterday));
-      const text = achievements.length
-        ? achievementGreetingText(salutation, u.name, achievements)
+      //  **أثرُ الفريق بالأرقام** (§4.jf — اختيارُ المالك ٢٠٢٦-١٢-٠٧): المراكزُ كلُّها في آخر ٣٠ يوماً، بلا صفر — وفشلُه لا يُسقط التحيّة.
+      const team = teamImpactLines(await loadTeamImpact(today).catch((e) => { console.error("[greeting] team impact", e); return null; })
+        ?? { deliveries: 0, physioSessions: 0, exams: 0, newPatients: 0, maintenanceDone: 0 });
+      const text = achievements.length || team.length
+        ? richGreetingText(salutation, u.name, achievements, team)
         : greetingText(salutation, u.name, phraseFor(c.phrases, Number(s.userId), today));
       //  `weatherFx`: هل يُرافقها مؤثّرُ الطقس (§4.fw) — والطقسُ نفسُه تقرؤه الواجهةُ من شريحتها، فلا طلبَ جديد.
       return res.json({
         show: true, kind: "greeting", period: salutation === "صباح الخير" ? "morning" : "evening", day: today, text,
         salutation: `${salutation}${(u.name ?? "").trim() ? ` ${(u.name ?? "").trim()}` : ""}`,
-        achievements, ...(achievements.length ? { achievementsDay: yesterday, intro: ACHIEVEMENTS_INTRO, closing: ACHIEVEMENTS_CLOSING } : {}),
+        achievements, ...(achievements.length ? { achievementsDay: yesterday, intro: ACHIEVEMENTS_INTRO } : {}),
+        ...(achievements.length || team.length ? { closing: ACHIEVEMENTS_CLOSING } : {}),
+        team, ...(team.length ? { teamIntro: TEAM_IMPACT_INTRO, teamClosing: TEAM_IMPACT_CLOSING } : {}),
         note: c.note ?? null, weatherFx: await loadWeatherFxEnabled(),
       });
     } catch (e) {

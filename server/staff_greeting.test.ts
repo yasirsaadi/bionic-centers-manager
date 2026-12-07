@@ -23,6 +23,7 @@ import { createServer } from "http";
 import { pool } from "./db";
 import { registerRoutes } from "./routes";
 import { sql as MIGRATION_SQL } from "./migrations/133_staff_greeting";
+import { clearTeamImpactCache, computeTeamImpact } from "./staff_greeting/team_impact";
 import { isBroadcastWrite } from "./live/updates";
 import { storage } from "./storage";
 import { loadDayStats } from "./staff_greeting/yesterday";
@@ -31,6 +32,7 @@ import {
   ACHIEVEMENTS_CLOSING, DEFAULT_GREETINGS, EMPTY_YESTERDAY_STATS, GREETING_SETTING_KEY, achievementGreetingText, achievementKeysFor, achievementLines,
   arabicPluralCategory, baghdadDayBounds, countPhrase, greetingText, parseGreetingNote, parseGreetings, phraseFor, previousYmd, salutationAt,
   achievementLine, GREETING_QUERY_ROOT, refreshesOnBroadcast, greetingBody, ACHIEVEMENTS_INTRO, type AchievementKey,
+  EMPTY_TEAM_IMPACT, TEAM_IMPACT_CLOSING, TEAM_IMPACT_INTRO, richGreetingText, teamImpactLines, teamImpactRange,
 } from "@shared/staff_greeting";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { WEATHER_FX_SETTING_KEY, weatherFxEnabled, weatherFxFor, weatherGreetingLine, WEATHER_FX_KINDS } from "@shared/weather_greeting_fx";
@@ -157,7 +159,7 @@ async function main() {
   const phraseOnly = greetingBody({ text: "صباح الخير رنا، عبارة", achievements: [], note: "  " });
   same("ق.١٤ **جسمُ النافذة**: بالبنود ⟵ التحيّةُ والمقدّمةُ والبنودُ والشكر (والنصُّ الكاملُ للقارئ الآليّ وحده)، وبلاها ⟵ العبارة؛ وسطرُ المالك في الحالين والفارغُ لا شيء",
     [withItems, phraseOnly, greetingBody({ text: "x", note: "سطر" }).note],
-    [{ mode: "achievements", salutation: "صباح الخير زهراء", intro: ACHIEVEMENTS_INTRO, items: ["تسجيل مريضين"], closing: ACHIEVEMENTS_CLOSING,
+    [{ mode: "achievements", salutation: "صباح الخير زهراء", intro: ACHIEVEMENTS_INTRO, items: ["تسجيل مريضين"], team: null, closing: ACHIEVEMENTS_CLOSING,
       label: "صباح الخير زهراء، إنجازك أمس: تسجيل مريضين — …", note: "شكراً" }, { mode: "phrase", text: "صباح الخير رنا، عبارة", note: null }, "سطر"]);
   const liveSrc = readFileSync("client/src/components/LiveUpdates.tsx", "utf8"), dgSrc = readFileSync("client/src/components/DailyGreeting.tsx", "utf8");
   same("ق.١٥ **والواجهةُ تستعمل القاعدتين** — `refresh` بالمرشِّح، والنافذةُ بـ`greetingBody` ولا تعرض `g.text` ولا `g.achievements` بنفسها",
@@ -530,6 +532,68 @@ async function main() {
       AND entity_id = ANY($1::int[])`, [splitIds, `${Y} 11:00:00`]);
     same("د.١٤ **وعلى الباب الحقيقيّ**: دفعةٌ بنوعين صفّان وسطرا تدقيق، وتُعدّ لزهراء دفعةً واحدة ومجموعُها كاملاً",
       [splitPay.status, splitIds.length, (await greet(S.zahraa, ZAHRAA))?.achievements?.[1]], [201, 2, "استلام 4 دفعات بمجموع 450,000 د.ع"]);
+
+    // ══ هـ. أثرُ الفريق بالأرقام (§4.jf — اختيارُ المالك ٢٠٢٦-١٢-٠٧) ══
+    console.log("\n── هـ. أثرُ الفريق ──");
+    const base = await computeTeamImpact(today);
+    const old31 = `${teamImpactRange(today).fromYmd} 00:00:00`;   // ٠٣:٠٠ ببغداد في أوّل أيّام المدى
+    const before31 = new Date(new Date(`${teamImpactRange(today).fromYmd}T00:00:00+03:00`).getTime() - 60_000).toISOString();   // دقيقةٌ قبل المدى
+    const before31Naive = before31.slice(0, 19).replace("T", " ");
+    //  مرضى: جديدٌ أمس (+١)، وأوّلُ يومٍ في المدى (+١)، وقبل المدى بدقيقة (٠)، وفي السلّة (٠)، واليوم (٠ — mkPatient).
+    const tNew = await mkPatient("فريق"), tEdge = await mkPatient("فريق"), tOld = await mkPatient("فريق"), tDel = await mkPatient("فريق");
+    await q(`UPDATE patients SET created_at = $2::timestamp WHERE id = $1`, [tNew, yNaive]);
+    await q(`UPDATE patients SET created_at = $2::timestamp WHERE id = $1`, [tEdge, old31]);
+    await q(`UPDATE patients SET created_at = $2::timestamp WHERE id = $1`, [tOld, before31Naive]);
+    await q(`UPDATE patients SET created_at = $2::timestamp, deleted_at = now(), deleted_reason = 'اختبار', restore_until = now() + interval '30 days',
+      deleted_total_cost = 0, deleted_total_paid = 0, deleted_remaining = 0, deleted_needed_admin = false,
+      deleted_pending_json = '{"pendingCharges":[],"pendingDiscounts":[],"pendingPriceRequests":[],"openFollowups":[],"openSettlements":[]}'::jsonb
+      WHERE id = $1`, [tDel, yNaive]);
+    //  تسليم: أمرٌ سُلّم أمس بسطرين (+١ — مرّةً للأمر)، والملغى (٠)، وقبل المدى (٠). صيانةٌ أُنجزت أمس (+١).
+    const tO1 = await mkOrder("initial_build"), tOc = await mkOrder("initial_build", "cancelled"), tOo = await mkOrder("initial_build"), tOm = await mkOrder("maintenance");
+    await hist(tO1, "delivered", "fitting", "delivered", yTz); await hist(tO1, "delivered", "fitting", "delivered", yTz);
+    await hist(tOc, "delivered", "fitting", "delivered", yTz);
+    await hist(tOo, "delivered", "fitting", "delivered", before31);
+    await hist(tOm, "stage_change", "new_assignment", "maintenance_device_done", yTz);
+    //  جلسات: زيارةٌ على قسم العلاج الطبيعيّ أمس (+١)، و«خدمة جديدة» (٠)، ومحذوفة (٠)، وزيارةُ مريض أطرافٍ بلا قسم (٠).
+    const tP = await mkPatient("فريق"), tPros = await mkPatient("فريق");
+    const tCase = Number((await q(`INSERT INTO patient_cases (patient_id, case_type) VALUES ($1, 'physiotherapy') RETURNING id`, [tP])).rows[0].id);
+    await q(`INSERT INTO patient_cases (patient_id, case_type) VALUES ($1, 'prosthetic')`, [tPros]);
+    await q(`INSERT INTO visits (patient_id, branch_id, created_by, visit_date, details, case_id) VALUES
+               ($1, $3, $4, $5::timestamp, 'جلسة', $2), ($1, $3, $4, $5::timestamp, 'خدمة جديدة', $2)`, [tP, tCase, B1, ADMIN, yNaive]);
+    await q(`INSERT INTO visits (patient_id, branch_id, created_by, visit_date, details, case_id, deleted_at) VALUES ($1, $3, $4, $5::timestamp, 'جلسة', $2, now())`,
+      [tP, tCase, B1, ADMIN, yNaive]);
+    await q(`INSERT INTO visits (patient_id, branch_id, created_by, visit_date, details) VALUES ($1, $2, $3, $4::timestamp, 'جلسة')`, [tPros, B1, ADMIN, yNaive]);
+    //  معاينات: أمس (+١)، وملغاة (٠)، واليوم (٠).
+    await exam(tP, "physiotherapy", DOC, yTz);
+    const tCx = await exam(tP, "physiotherapy", DOC, yTz);
+    await q(`INSERT INTO medical_exam_cancellations (exam_id, patient_id, branch_id, reason, cancelled_by) VALUES ($1, $2, $3, 'خطأ', $4)`, [tCx, tP, B1, DOC]);
+    await exam(tP, "physiotherapy", DOC, new Date().toISOString());
+    const after = await computeTeamImpact(today);
+    same("هـ.١ **أثرُ الفريق يعدّ آخر ٣٠ يوماً حتى نهاية أمس للمراكز كلِّها** — بلا اليوم ولا ما قبل المدى ولا السلّة ولا الملغى ولا «خدمة جديدة» ولا المحذوف، والأمرُ مرّةً",
+      (Object.keys(after) as (keyof typeof after)[]).map((k) => [k, after[k] - base[k]]),
+      [["deliveries", 1], ["maintenanceDone", 1], ["physioSessions", 1], ["exams", 1], ["newPatients", 2]]);
+    same("هـ.٢ **البنودُ بلا صفر** بصيغة «عنوان: رقم»، والمدى ثلاثون يوماً",
+      [teamImpactLines({ ...EMPTY_TEAM_IMPACT, physioSessions: 1250, newPatients: 3 }), teamImpactLines(EMPTY_TEAM_IMPACT), teamImpactRange("2026-12-07")],
+      [["💪 جلسات علاج طبيعي: 1,250", "🤝 مرضى جدد وثقوا بنا: 3"], [], { fromYmd: "2026-11-07", toYmd: "2026-12-07" }]);
+    clearTeamImpactCache();
+    const gTeam = await greet(S.nobody, NOBODY);
+    const bTeam = greetingBody(gTeam);
+    same("هـ.٣ **مَن لا إنجازَ له أمس يرى أثرَ الفريق بدل العبارة** — ثمّ شكرُ دكتور ياسر، والنصُّ الكاملُ للقارئ الآليّ",
+      [gTeam?.achievements, gTeam?.team, bTeam.mode, bTeam.mode === "achievements" ? bTeam.team : null, gTeam?.closing,
+        gTeam?.text === richGreetingText(salutationAt(), "رنا", [], teamImpactLines(after))],
+      [[], teamImpactLines(after), "achievements", { intro: TEAM_IMPACT_INTRO, items: teamImpactLines(after), closing: TEAM_IMPACT_CLOSING }, ACHIEVEMENTS_CLOSING, true]);
+    const gBoth = await greet(S.saleem, SALEEM);
+    same("هـ.٤ **ومَن له إنجازٌ أمس يرى إنجازَه ثمّ أثرَ الفريق**",
+      [gBoth?.achievements?.length > 0, gBoth?.team, gBoth?.text === richGreetingText(salutationAt(), "سليم", gBoth?.achievements ?? [], teamImpactLines(after))],
+      [true, teamImpactLines(after), true]);
+    await q(`UPDATE patients SET created_at = $2::timestamp WHERE id = $1`, [await mkPatient("فريق"), yNaive]);
+    const cachedTeam = (await greet(S.nobody, NOBODY))?.team;
+    clearTeamImpactCache();
+    const freshTeam = (await greet(S.nobody, NOBODY))?.team;
+    same("هـ.٥ **الأرقامُ تُحسب مرّةً لليوم** — ما كُتب لأمس بعدها يظهر في اليوم التالي (أو بعد إعادة تشغيل الخادم)",
+      [cachedTeam, freshTeam?.includes(`🤝 مرضى جدد وثقوا بنا: ${after.newPatients + 1}`)], [teamImpactLines(after), true]);
+    same("هـ.٦ **والواجهةُ ترسم قسمَ الفريق** من `body.team`",
+      [/body\.team &&/.test(dgSrc), /data-testid="daily-greeting-team"/.test(dgSrc)], [true, true]);
 
     // ══ ط. مؤثّرُ الطقس مع التحيّة (§4.fw) ══
     console.log("\n── ط. مؤثّرُ الطقس مع التحيّة ──");
