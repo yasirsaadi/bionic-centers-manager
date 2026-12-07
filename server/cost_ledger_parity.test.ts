@@ -101,6 +101,7 @@ async function http(method: string, path: string, session: any, body?: any) {
 }
 
 async function cleanup() {
+  await q(`DELETE FROM financial_correction_requests WHERE patient_id IN (SELECT id FROM patients WHERE referral_source = $1)`, [MARK]);
   await q(`DELETE FROM cost_entries WHERE patient_id IN (SELECT id FROM patients WHERE referral_source = $1)`, [MARK]);
   await q(`DELETE FROM patient_cases WHERE patient_id IN (SELECT id FROM patients WHERE referral_source = $1)`, [MARK]);
   await q(`DELETE FROM patients WHERE referral_source = $1`, [MARK]);
@@ -208,8 +209,10 @@ async function main() {
     r = await http("PATCH", `/api/patients/${pA}/cases/${cA}`, S.managerOther, { cost: 100_000 });
     same("٢. مديرُ فرعٍ آخر مرفوض (٤٠٣)", r.status, 403);
 
-    r = await http("PATCH", `/api/patients/${pA}/cases/${cA}`, S.manager, { cost: 0 });
-    same("٣. مديرُ الفرع نفسه مقبول (٢٠٠)", r.status, 200);
+    //  §4.jh (طلبُ المالك ٢٠٢٦-١٢-٠٧): مديرُ الفرع نفسُه يطلب ولا يكتب — ٢٠٢ والكلفةُ كما هي حتى اعتماد المسؤول.
+    r = await http("PATCH", `/api/patients/${pA}/cases/${cA}`, S.manager, { cost: 100_000, reason: "تصحيح" });
+    same("٣. مديرُ الفرع نفسه مقبولٌ طلباً للمسؤول (٢٠٢)", r.status, 202);
+    await http("POST", `/api/admin/payment-corrections/${r.body?.request?.id}/reject`, S.admin, { decisionNote: "تنظيف" });
 
     // ══════════════════════════════════════════════════════════════════
     //  B. مدخلاتٌ غير صالحة — كما كانت

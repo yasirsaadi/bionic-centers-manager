@@ -71,10 +71,17 @@ const maint = (body: any, session: any = S.recv) =>
   });
 const preview = (workOrderId: number, session: any = S.mgr) =>
   http("POST", "/api/admin/operation-reversal/preview", session, { workOrderId });
-const execute = (workOrderId: number, stamp: string, extra: any = {}, session: any = S.mgr) =>
-  http("POST", "/api/admin/operation-reversal/execute", session, {
+//  §4.jh (طلبُ المالك ٢٠٢٦-١٢-٠٧): مديرُ الفرع يطلب (٢٠٢ ولا يتحرّك شيء) والمسؤولُ يعتمد فيُنفَّذ بالكاتب نفسِه —
+//  فـ`execute` بجلسة المدير تقدّم الطلبَ ثمّ يعتمده المسؤول، وتُرجع ردَّ الاعتماد (`outcome` كردّ المسؤول المباشر) و`requested`.
+const execute = async (workOrderId: number, stamp: string, extra: any = {}, session: any = S.mgr) => {
+  const r = await http("POST", "/api/admin/operation-reversal/execute", session, {
     workOrderId, intent: "cancel_operation", reasonNote: "سُجّلت مرّتين", stateStamp: stamp, ...extra,
   });
+  const reqId = r.body?.request?.id;
+  if (r.status !== 202 || !reqId) return { ...r, requested: r };
+  const ap = await http("POST", `/api/admin/payment-corrections/${reqId}/approve`, S.admin, { decisionNote: "موافق" });
+  return { status: ap.status, body: ap.body?.outcome ?? ap.body, requested: r, request: ap.body?.request };
+};
 
 async function mkPatient(label: string) {
   const r = await q<{ id: number }>(
@@ -103,6 +110,7 @@ const orderOf = async (id: number) =>
 
 async function cleanup() {
   const ids = `SELECT id FROM patients WHERE referral_source = '${MARK}'`;
+  await q(`DELETE FROM financial_correction_requests WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM administrative_operation_reversals WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM patient_events WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM prosthetic_work_history WHERE work_order_id IN (SELECT id FROM prosthetic_work_orders WHERE patient_id IN (${ids}))`);
@@ -182,7 +190,9 @@ async function main() {
     same("أ٧. وختمٌ بائتٌ يُردّ ٤٠٩ بصفر كتابة", [stale.status, (await snap(pA)).reversals], [409, 0]);
 
     const ok = await execute(woA, pv.body?.stateStamp, { refundAnswer: "yes" });
-    check(ok.status === 200, "أ٨. **مديرُ الفرع يُلغي الصيانة**", JSON.stringify(ok.body));
+    same("أ٨أ. **مديرُ الفرع يطلب الإلغاءَ (٢٠٢) بنوعه** — ويُنفَّذ باعتماد المسؤول (§4.jh)",
+      [ok.requested?.status, ok.requested?.body?.request?.targetType, ok.request?.status], [202, "operation_reversal", "approved"]);
+    check(ok.status === 200, "أ٨. **مديرُ الفرع يُلغي الصيانة** باعتماد المسؤول", JSON.stringify(ok.body));
     const after = await snap(pA);
     same("أ٩. **والمالُ يُعكَس**: الكلفةُ صفرٌ بقيدٍ معاكس، والمقبوضُ رُدّ بصفٍّ سالب",
       [after.total, after.case_cost, after.ledger, after.ledger_rows, after.paid, after.payment_rows, after.reversals],

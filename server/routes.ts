@@ -3439,7 +3439,16 @@ export async function registerRoutes(
       // and the admin may. Everyone else gets the field silently stripped.
       //  **المفتاحُ يحكم لا الدور** (قرارُ المالك ٢٠٢٦-٠٩-٣٠): مَن وصل هنا يحمل «تعديل مرضى»
       //  أصلاً (الفحصُ أعلاه) — فالكلفةُ معه، لا بدور «مدير فرع».
-      const mayEditCost = canEditThisPatient;
+      //  ══ **والمسؤولُ وحده يغيّر الكلفةَ من هنا** (§4.jh — طلبُ المالك ٢٠٢٦-١٢-٠٧: «أريد اعتماداً قبل أن يُنفَّذ أيُّ تغيير»): غيرُه يطلب
+      //  من قلم «التكلفة» في بطاقة القسم ويعتمده المسؤول. فالكلفةُ المرسَلة بلا تغيير تُسقَط، والمختلفةُ يُردّ الطلبُ بها.
+      const mayEditCost = Boolean(branchSession?.isAdmin);
+      if (!mayEditCost && req.body?.totalCost !== undefined && req.body?.totalCost !== null && req.body?.totalCost !== ""
+        && Math.round(Number(toEnglishDigits(String(req.body.totalCost)))) !== Math.round(Number(existingPatient.totalCost ?? 0))) {
+        return res.status(403).json({
+          code: "cost_requires_approval", field: "totalCost",
+          message: "تعديلُ الكلفة يحتاج اعتمادَ المسؤول — عدّلها من قلم «التكلفة» في بطاقة القسم فيُرسَل طلباً إليه.",
+        });
+      }
       const patch: any = { ...req.body };
       //  ══ **تأكيدُ الرقم المشترك** (§4.ef) — حين يتغيّر الرقمُ إلى رقمٍ يحمله قريبٌ له ملفّ. يُقرأ ويُنزع قبل أن يصل المخزن.
       const sharedPhone = parseSharedPhone(patch.sharedPhone);

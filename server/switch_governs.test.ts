@@ -183,17 +183,20 @@ async function main() {
     const c2 = await mkCase(p2, "medical_support");
     const ccOff = await http("PATCH", `/api/patients/${p2}/cases/${c2}`, S.mgrOff, { cost: 100000 });
     same("ج١. كلفةُ الحالة — مديرٌ مطفأ ⟵ ٤٠٣", ccOff.status, 403);
-    const ccOn = await http("PATCH", `/api/patients/${p2}/cases/${c2}`, S.recvOn, { cost: 100000 });
-    same("ج٢. كلفةُ الحالة — استقبالٌ مفعّل ⟵ ٢٠٠ والكلفةُ كُتبت",
-      [ccOn.status, Number((await q(`SELECT cost FROM patient_cases WHERE id=$1`, [c2]))[0].cost)], [200, 100000]);
+    //  §4.jh (طلبُ المالك ٢٠٢٦-١٢-٠٧): المفتاحُ يفتح القلمَ طلباً للمسؤول لا كتابةً مباشرة.
+    const ccOn = await http("PATCH", `/api/patients/${p2}/cases/${c2}`, S.recvOn, { cost: 100000, reason: "تصحيح" });
+    same("ج٢. كلفةُ الحالة — استقبالٌ مفعّل ⟵ ٢٠٢ طلبٌ للمسؤول والكلفةُ لم تُكتب بعد",
+      [ccOn.status, Number((await q(`SELECT cost FROM patient_cases WHERE id=$1`, [c2]))[0].cost),
+       (await q(`SELECT count(*)::int n FROM financial_correction_requests WHERE target_type='case_cost' AND target_id=$1 AND status='pending'`, [c2]))[0].n],
+      [202, 0, 1]);
     const caOff = await http("PUT", `/api/patients/${p2}/created-at`, S.mgrOff, { createdAt: "2026-09-01" });
     same("ج٣. تاريخُ الإضافة — مديرٌ مطفأ ⟵ ٤٠٣", caOff.status, 403);
     const caOn = await http("PUT", `/api/patients/${p2}/created-at`, S.recvOn, { createdAt: "2026-09-01" });
     same("ج٤. تاريخُ الإضافة — استقبالٌ مفعّل ⟵ ٢٠٠", caOn.status, 200);
     const p3 = await mkPatient("منار");
     const tcOn = await http("PUT", `/api/patients/${p3}`, S.recvOn, { totalCost: 70000 });
-    same("ج٥. الإجماليّ في «تعديل مريض» — استقبالٌ مفعّل ⟵ يُكتب لا يُسقَط",
-      [tcOn.status, Number((await q(`SELECT total_cost FROM patients WHERE id=$1`, [p3]))[0].total_cost)], [200, 70000]);
+    same("ج٥. الإجماليّ في «تعديل مريض» — استقبالٌ مفعّل ⟵ ٤٠٣ `cost_requires_approval` لا يُكتب ولا يُسقَط صامتاً (§4.jh)",
+      [tcOn.status, tcOn.body?.code, Number((await q(`SELECT total_cost FROM patients WHERE id=$1`, [p3]))[0].total_cost)], [403, "cost_requires_approval", 0]);
 
     console.log("\n── د. «اعتماد الخصم» — الجلسةُ المجّانية ──");
     const p4 = await mkPatient("رشا", { physio: true });

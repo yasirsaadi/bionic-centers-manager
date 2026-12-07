@@ -9,10 +9,11 @@
 //  • **«تعديل المدفوعات» و«حذف المدفوعات»** (`can_edit_payments` · `can_delete_payments`) **تقاعدا** — خرجا من نافذة المستخدم ولا يمنحان شيئاً
 //    في أيّ موضع (لا «المحميُّ طلبٌ والملاحظةُ مباشرة» بعد اليوم). والعمودان باقيان في القاعدة تاريخاً لا يُقرأ منحاً، وترحيلُ ٢٠٨
 //    أشعل المفتاحَ الواحد لكلّ مَن حمل أحدَهما (فالمديرُ يعدّل ويحذف كما كان — طلباً).
-//  • **وتكلفةُ القسم** («التكلفة» في بطاقة القسم — §4.hh التكملة ٣، ترحيل ٢٠٧): المسؤولُ و«تعديل مرضى» ⟵ مباشرةً **كما كان**، والمفتاحُ نفسُه
-//    بلا «تعديل مرضى» ⟵ **طلبٌ يعتمده المسؤول** (`caseCostEditMode`) — والقسمُ المُباع بابُه «تصحيح سعر البيع» للجميع (§4.gh) فيُردّ الطلبُ كما يُردّ القلم.
+//  • **وتكلفةُ القسم** («التكلفة» في بطاقة القسم — §4.hh التكملة ٣، ترحيل ٢٠٧): المسؤولُ وحده ⟵ مباشرةً، و«تعديل مرضى» أو المفتاحُ
+//    ⟵ **طلبٌ يعتمده المسؤول** (`caseCostEditMode` — §4.jh، ٢٠٢٦-١٢-٠٧؛ وكان «تعديل مرضى» مباشراً قبله) — والقسمُ المُباع بابُه «تصحيح سعر البيع» للجميع (§4.gh) فيُردّ الطلبُ كما يُردّ القلم.
 
 import { toEnglishDigits } from "./digits";
+import { isManagerApprovalTarget, managerApprovalLines } from "./manager_approval";
 
 export type PaymentEditMode = "direct" | "request_all";
 export type PaymentDeleteMode = "direct" | "request";
@@ -47,8 +48,10 @@ type CaseCostSessionLike = SessionLike & { permissions?: { canEditPatients?: unk
  * «عرض المدفوعات» بلا «تعديل مرضى» ⟵ `request`: يكتب الرقمَ كما يكتبه المسؤول، ويُحفظ طلباً لا يُطبَّق قبل اعتماده.
  */
 export function caseCostEditMode(s: CaseCostSessionLike): CaseCostEditMode | null {
-  if (s?.isAdmin === true || s?.permissions?.canEditPatients === true) return "direct";
-  if (canRequestPaymentCorrection(s)) return "request";
+  //  **المسؤولُ وحده مباشرةً** (§4.jh — طلبُ المالك ٢٠٢٦-١٢-٠٧: «عدّل مديرُ الفرع الكلفةَ ولم يأتني اعتماد؛ أريد اعتماداً قبل أن يُنفَّذ
+  //  أيُّ تغيير»): «تعديل مرضى» صار يطلب كالمفتاح — لا يُطبَّق شيءٌ قبل اعتماد المسؤول.
+  if (s?.isAdmin === true) return "direct";
+  if (s?.permissions?.canEditPatients === true || canRequestPaymentCorrection(s)) return "request";
   return null;
 }
 
@@ -143,7 +146,7 @@ export function paymentCorrectionChangeLines(
 // ══ طلبُ تعديل تكلفة القسم (§4.hh التكملة ٣ — ترحيل ٢٠٧) — ما تغيّر مقروءاً ═════════════════════════════════════════
 
 /** نوعُ الهدف في `financial_correction_requests` — الدفعةُ (٠٧١) وتكلفةُ القسم (٢٠٧). */
-export type CorrectionTargetType = "payment" | "case_cost";
+export type CorrectionTargetType = "payment" | "case_cost" | "sale_price" | "operation_reversal";
 
 export const CASE_COST_CASE_TYPE_LABELS: Record<string, string> = {
   prosthetic: "أطراف صناعية",
@@ -180,5 +183,6 @@ export function correctionChangeLines(
   before: Record<string, unknown> | null | undefined,
   patch: Record<string, unknown> | null | undefined,
 ): string[] {
+  if (isManagerApprovalTarget(targetType)) return managerApprovalLines(targetType, before, patch);
   return targetType === "case_cost" ? caseCostChangeLines(before, patch) : paymentCorrectionChangeLines(action, before, patch);
 }

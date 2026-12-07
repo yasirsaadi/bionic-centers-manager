@@ -1278,6 +1278,13 @@ export async function correctSalePriceAfterConversion(params: {
   actor: Actor;
   /** سطرُ التدقيق يُكتب **في المعاملة نفسِها** (مراجعة Codex على #717) — بعنوان الجهاز ومتصفّحه من الطلب. */
   audit?: { ipAddress: string | null; userAgent: string | null };
+  /**
+   * **سعرُ البيع كما رآه طالبُ التصحيح** (§4.jh — طلبُ مدير الفرع): يُقارَن تحت القفل عند الاعتماد، فبيعٌ تغيّر سعرُه بعد الطلب يُردّ ٤٠٩
+   * ولا يُكتب فوقه ما لم يره صاحبُه.
+   */
+  expected?: { approvedPrice: number; originalPrice: number | null } | null;
+  /** خطّافٌ في آخر المعاملة — اعتمادُ طلب مدير الفرع أو تجربتُه قبل حفظه (§4.jh). رميُه يُرجع كلَّ شيء. */
+  onCommitTx?: (tx: any) => Promise<void>;
 }): Promise<{
   followup: FollowupRow; delta: number; deviceEpisodeId: number;
   previous: { originalPrice: number | null; approvedPrice: number; priceKind: PriceKind | null };
@@ -1326,6 +1333,10 @@ export async function correctSalePriceAfterConversion(params: {
       throw new FollowupError("تصحيح سعر البيع لبيعٍ تمّ وحده — هذا الملفّ لم يُبَع بعد، فالسعرُ يُكتب عند «إتمام البيع».", 409);
     }
     if (cur.deviceEpisodeId === null) throw new FollowupError(DRIFT, 409);
+    if (params.expected && (Number(params.expected.approvedPrice) !== cur.approvedPrice
+      || (params.expected.originalPrice ?? null) !== (cur.originalPrice ?? null))) {
+      throw new FollowupError("تغيّر سعرُ البيع منذ تقديم الطلب — لم يُعدَّل شيء. راجِع الطلب أو ارفضه.", 409);
+    }
     //  **والسعرُ نفسُه يمرّ إن كان على القسم ما يُطوى** (§4.gh — مراجعةٌ مستقلّة): سعرُ البيع صحيحٌ والكلفةُ وحدها انحرفت بقلمٍ قديم —
     //  فالحفظُ «مطابقةُ الكلفة لسعر البيع» لا أكثر. ويُحكم عليه بعد قياس الانحراف (④أ).
     //  والأصليُّ الفارغ (بيعٌ موروث) هو النهائيُّ نفسُه — كما تفهمه النافذة (المراجعةُ الثانية)، فلا تُكتب «مطابقةُ الكلفة» تصحيحاً للسعر.
@@ -1548,6 +1559,7 @@ export async function correctSalePriceAfterConversion(params: {
         + ` — ${reason}`,
     });
 
+    if (params.onCommitTx) await params.onCommitTx(tx);
     return {
       followup: toRow(row), delta, deviceEpisodeId: ep.id,
       previous: { originalPrice: cur.originalPrice, approvedPrice: cur.approvedPrice, priceKind: cur.priceKind },

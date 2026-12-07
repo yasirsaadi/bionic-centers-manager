@@ -115,6 +115,16 @@ async function moneyOf(op: { patientId: number; caseId: number; episodeId: numbe
 }
 const correct = (fid: number, session: any, body: any) =>
   http("POST", `/api/followups/${fid}/correct-sale-price`, session, body);
+//  §4.jh (طلبُ المالك ٢٠٢٦-١٢-٠٧): تصحيحُ مدير الفرع طلبٌ للمسؤول — ٢٠٢ ولا يتحرّك شيء، ثمّ اعتمادُ المسؤول يُنفّذه بالكاتب نفسِه.
+//  `requested` ردُّ المدير، و`moneyBefore` المالُ بعد الطلب وقبل الاعتماد، و`status`/`body` ردُّ الاعتماد (`outcome` كردّ المسؤول المباشر).
+async function correctByManager(op: { patientId: number; caseId: number; episodeId: number; followupId: number }, body: any) {
+  const requested = await correct(op.followupId, S.mgr, body);
+  const moneyBefore = await moneyOf(op);
+  const reqId = requested.body?.request?.id;
+  if (requested.status !== 202 || !reqId) return { requested, moneyBefore, status: requested.status, body: requested.body };
+  const ap = await http("POST", `/api/admin/payment-corrections/${reqId}/approve`, S.admin, { decisionNote: "موافق" });
+  return { requested, moneyBefore, status: ap.status, body: ap.body?.outcome ?? ap.body, request: ap.body?.request };
+}
 
 async function pay(op: { patientId: number; caseId: number }, amount: number) {
   await q(`INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, notes)
@@ -125,6 +135,7 @@ async function cleanup() {
   const ids = `SELECT id FROM patients WHERE referral_source = '${MARK}'`;
   for (const stmt of [
     `DELETE FROM audit_log WHERE user_id = ANY(ARRAY[${ALL_USERS.join(",")}])`,
+    `DELETE FROM financial_correction_requests WHERE patient_id IN (${ids})`,
     `UPDATE patient_device_episodes SET admin_void_reversal_id = NULL WHERE patient_id IN (${ids})`,
     `DELETE FROM administrative_operation_reversals WHERE patient_id IN (${ids})`,
     `DELETE FROM medical_review_requests WHERE patient_id IN (${ids})`,
@@ -203,11 +214,14 @@ async function main() {
     const cardRecv = (await http("GET", `/api/followups/patient/${A.patientId}`, S.recv)).body?.[0];
     same("أ١. البطاقةُ تعرض الزرَّ لمدير الفرع ولا تعرضه للاستعلامات",
       [cardMgr?.mayCorrectSalePrice, cardRecv?.mayCorrectSalePrice], [true, false]);
-    const r = await correct(A.followupId, S.mgr, {
+    const r = await correctByManager(A, {
       originalPrice: 4_350_000, discountAmount: 350_000, reason: "سُجّل السعر خطأً عند إتمام البيع",
     });
-    same("أ٢. مديرُ الفرع يصحّح (٢٠٠) والفرقُ −٨ ملايين ولا رصيدَ زائد (دفع ٢ من ٤)",
-      [r.status, r.body?.delta, r.body?.creditBalance], [200, -8_000_000, 0]);
+    same("أ٢أ. **مديرُ الفرع يطلب (٢٠٢) ولا يتحرّك شيءٌ قبل اعتماد المسؤول** (§4.jh) — والطلبُ بنوعه وسعرَيه",
+      [r.requested.status, r.requested.body?.status, r.requested.body?.request?.targetType, r.moneyBefore.followup, r.moneyBefore.caseCost, r.moneyBefore.ledger],
+      [202, "pending", "sale_price", ["converted", 12_000_000, 19_000_000, "discount"], 12_000_000, 12_000_000]);
+    same("أ٢. واعتمادُ المسؤول يصحّح (٢٠٠) والفرقُ −٨ ملايين ولا رصيدَ زائد (دفع ٢ من ٤) — والطلبُ «معتمَد»",
+      [r.status, (r.body as any)?.delta, (r.body as any)?.creditBalance, r.request?.status], [200, -8_000_000, 0, "approved"]);
     const after = await moneyOf(A);
     same("أ٣. **المتابعةُ بأصليّها وخصمها الجديدين** — فتقول البطاقةُ ٤٬٣٥٠٬٠٠٠ و٣٥٠٬٠٠٠ و٤٬٠٠٠٬٠٠٠",
       after.followup, ["converted", 4_000_000, 4_350_000, "discount"]);
@@ -224,10 +238,10 @@ async function main() {
     const view = ev ? followupEventView(ev, () => null) : null;
     check(!!view && view.title === "تصحيح سعر البيع" && JSON.stringify(view.transition) === JSON.stringify({ from: 12_000_000, to: 4_000_000 })
       && view.facts.some((x) => /السعر الأصلي: 4,350,000/.test(x) && /الخصم: 350,000/.test(x))
-      && view.facts.some((x) => /سبب التصحيح: سُجّل السعر خطأً/.test(x)),
+      && view.facts.some((x) => /سبب التصحيح: اعتمادُ طلب مدير الفرع #\d+ \(من مدير الفرع\) — سُجّل السعر خطأً/.test(x)),
       "أ٨. والحدثُ في سجلّ البطاقة بعنوانه وانتقاله وأصليّه وخصمه وسببه", JSON.stringify(view));
     const [aud] = await q(`SELECT new_values FROM audit_log WHERE entity_type='post_exam_followup' AND entity_id=$1
-                             AND user_id=$2 ORDER BY id DESC LIMIT 1`, [A.followupId, MGR]);
+                             AND user_id=$2 ORDER BY id DESC LIMIT 1`, [A.followupId, ADMIN]);
     const nv = typeof aud?.new_values === "string" ? JSON.parse(aud.new_values) : aud?.new_values;
     same("أ٩. وسطرُ تدقيقٍ بالقديم والجديد", [nv?.approvedPrice, nv?.originalPrice], [4_000_000, 4_350_000]);
 
@@ -265,7 +279,7 @@ async function main() {
     const E = await operation("مسلَّم", { original: 3_000_000, discount: 0 });
     await q(`UPDATE prosthetic_work_orders SET status='completed', current_stage='delivered', completed_at=now() WHERE patient_id=$1`, [E.patientId]);
     await q(`UPDATE patient_device_episodes SET status='delivered', delivered_at=now() WHERE id=$1`, [E.episodeId]);
-    const re = await correct(E.followupId, S.mgr, { originalPrice: 3_000_000, discountAmount: 500_000, reason: "خصمٌ نُسي" });
+    const re = await correctByManager(E, { originalPrice: 3_000_000, discountAmount: 500_000, reason: "خصمٌ نُسي" });
     const me = await moneyOf(E);
     same("هـ١. يُصحَّح بعد التسليم والجهازُ يبقى مسلَّماً",
       [re.status, me.episode, me.followup[1], me.caseCost], [200, ["delivered", 2_500_000], 2_500_000, 2_500_000]);
@@ -430,7 +444,7 @@ async function main() {
     await q(`INSERT INTO cost_entries (patient_id, branch_id, amount, source, case_id, notes, created_at)
              VALUES ($1,1,-2000000,'case_cost_edit',$2,'قلم نزل', NOW() + interval '1 second'),
                     ($1,1, 2000000,'case_cost_edit',$2,'قلم رجع', NOW() + interval '2 seconds')`, [M.patientId, M.caseId]);
-    const rM = await correct(M.followupId, S.mgr, { originalPrice: 10_000_000, discountAmount: 2_000_000, reason: "تخفيض من الدكتور" });
+    const rM = await correctByManager(M, { originalPrice: 10_000_000, discountAmount: 2_000_000, reason: "تخفيض من الدكتور" });
     const mM = await moneyOf(M);
     same("ي١. **قلمٌ صافيه صفر بعد البيع لا يقفل التصحيح** — ١٠ ⟵ ٨ ملايين في كلّ موضع",
       [rM.status, mM.followup, mM.episode[1], mM.caseCost, mM.total, mM.ledger],
@@ -609,6 +623,23 @@ async function main() {
     const postMgr = await correct(Sh.followupId, S.mgr, { originalPrice: 1_000_000, discountAmount: 0, reason: "x" });
     same("ط٢. **بيعٌ من فرعٍ آخر يظهر لمدير الفرع بلا زرّ** (والخادمُ يردّه ٤٠٣)، وللمسؤول بزرّه",
       [asMgr?.status, asMgr?.mayCorrectSalePrice, postMgr.status, asAdmin?.mayCorrectSalePrice], ["converted", false, 403, true]);
+
+    // ══ ك) طلبُ مدير الفرع (§4.jh) — لا يُعتمد على سعرٍ تغيّر بعده، ولا مرّتين ═══════════════
+    console.log("\n── ك) طلبُ مدير الفرع ──");
+    const KQ = await operation("طلب مدير", { original: 5_000_000, discount: 0 });
+    const kReq = await correct(KQ.followupId, S.mgr, { originalPrice: 5_000_000, discountAmount: 1_000_000, reason: "خصمٌ نُسي" });
+    const kDup = await correct(KQ.followupId, S.mgr, { originalPrice: 5_000_000, discountAmount: 500_000, reason: "ثانية" });
+    const kMgrApprove = await http("POST", `/api/admin/payment-corrections/${kReq.body?.request?.id}/approve`, S.mgr, {});
+    same("ك١. **الطلبُ ٢٠٢ والمالُ كما هو، وطلبٌ ثانٍ للبيع نفسِه ٤٠٩، والمديرُ لا يعتمد (٤٠٣)**",
+      [kReq.status, (await moneyOf(KQ)).followup[1], kDup.status, kMgrApprove.status], [202, 5_000_000, 409, 403]);
+    //  المسؤولُ يصحّح مباشرةً بعد الطلب — فالطلبُ قام على سعرٍ لم يعد قائماً.
+    const kAdmin = await correct(KQ.followupId, S.admin, { originalPrice: 5_000_000, discountAmount: 200_000, reason: "تصحيحُ المسؤول" });
+    const kAp = await http("POST", `/api/admin/payment-corrections/${kReq.body?.request?.id}/approve`, S.admin, {});
+    const [kRow] = await q(`SELECT status FROM financial_correction_requests WHERE id=$1`, [kReq.body?.request?.id]);
+    same("ك٢. **اعتمادُ طلبٍ تغيّر سعرُه بعده ٤٠٩ ولا يتحرّك شيء** — والطلبُ باقٍ معلَّقاً يُرفض",
+      [kAdmin.status, kAp.status, (await moneyOf(KQ)).followup[1], kRow?.status], [200, 409, 4_800_000, "pending"]);
+    const kRej = await http("POST", `/api/admin/payment-corrections/${kReq.body?.request?.id}/reject`, S.admin, { decisionNote: "تغيّر السعر" });
+    same("ك٣. والرفضُ يُغلقه", kRej.status, 200);
   } finally {
     httpServer.close();
     await cleanup();

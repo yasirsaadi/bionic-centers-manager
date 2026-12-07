@@ -504,7 +504,8 @@ async function main() {
     const f2 = await followupOf(p2);
     same("(متابعةٌ حيّة بسعر ٩٠٠ ألف)", f2?.approvedPrice, 900_000);
 
-    const mgrCase = await http("PATCH", `/api/patients/${p2}/cases/${c2}`, S.mgr, { cost: 300_000 });
+    //  §4.jh: المديرُ يطلب بسبب — والحارسُ يردّه قبل أن يصير طلباً.
+    const mgrCase = await http("PATCH", `/api/patients/${p2}/cases/${c2}`, S.mgr, { cost: 300_000, reason: "تعديل" });
     same("٢٢. **مديرُ الفرع لا يعدّل كلفة الحالة بعد التوقيع**", mgrCase.status, 409);
     same("   والكلفة لم تتغيّر",
       Number((await q(`SELECT cost FROM patient_cases WHERE id = $1`, [c2]))[0].cost), 0);
@@ -513,8 +514,9 @@ async function main() {
       { name: `${MARK} الالتفاف`, totalCost: 250_000, branchId: 1 });
     same("   **ولا يعدّل `total_cost` من «تعديل مريض»**",
       Number((await q(`SELECT total_cost FROM patients WHERE id = $1`, [p2]))[0].total_cost), 0);
-    check(typeof mgrTotal.body?.costNote === "string",
-      "   ويُبلَّغ بأن الكلفة لم تُعدَّل — لا إسقاطٌ صامت", JSON.stringify(mgrTotal.body?.costNote));
+    //  §4.jh: الكلفةُ في «تعديل مريض» للمسؤول وحده — وغيرُه يُردّ صراحةً (٤٠٣ برمزه) لا يُسقَط صامتاً.
+    check(mgrTotal.status === 403 && mgrTotal.body?.code === "cost_requires_approval",
+      "   ويُبلَّغ بأن الكلفة لم تُعدَّل — لا إسقاطٌ صامت", JSON.stringify(mgrTotal.body));
 
     //  والمسؤولُ العام **ليس مستثنى**: صلاحيةُ الاعتماد لا تعني تخطّي التاريخ.
     const admCase = await http("PATCH", `/api/patients/${p2}/cases/${c2}`, S.admin, { cost: 400_000 });
