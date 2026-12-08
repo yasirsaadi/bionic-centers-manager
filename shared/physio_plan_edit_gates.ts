@@ -436,10 +436,11 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   // ── EG14 — خطّةٌ فارغة ──
   const exerciseCount = fixed.phases.reduce((n, p) => n + p.exercises.length, 0);
   if (!fixed.devices.length && !exerciseCount) always("empty_plan", null);
-  //  EG14b — **الأجهزةُ إلزامية** في كلّ نسخة (قاعدةُ سليم ٢٠٢٦-١٢-٠٣، `allowedPlanDevices`): مانعٌ في كلّ سياسة ما دام جهازٌ مسموح.
+  //  EG14b — **الأجهزةُ مطلوبة** في كلّ نسخة (قاعدةُ سليم ٢٠٢٦-١٢-٠٣، `allowedPlanDevices`) — §4.jj: **تنبيهٌ لا منع** في كلّ سياسة
+  //  (قرارُ المالك ٢٠٢٦-١٢-٠٨ «دعني اعتمد حتى وإن لم تكن أجهزة ونبّهني فقط»)، بالمسموح في `after`.
   if (planDeviceCount(fixed.devices) === 0) {
     const allowed = allowedPlanDevices({ ...ctx, constraintKeys: (ctx.constraints ?? []).map((c) => c.key) }, library);
-    if (allowed.length) log.push({ code: "no_device", kind: "blocking", target: "devices", reasonAr: GATE_REASONS.no_device, after: allowed, by: "gate" });
+    if (allowed.length) log.push({ code: "no_device", kind: "warning", target: "devices", reasonAr: GATE_REASONS.no_device, after: allowed, by: "gate" });
     else warn("no_device_allowed", "devices");
   }
   if (library && pr && !fixed.devices.some((d) => d.use === "core")) info("no_core_device", "devices");

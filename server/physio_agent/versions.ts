@@ -745,7 +745,7 @@ export function proposalHashOf(jobId: number, result: Record<string, any>): stri
   return sha256(canonicalJson({ jobId, gated: result?.final?.gated ?? null, regated: result?.final?.regated?.snapshot ?? null }));
 }
 
-export type ApproveOk = { ok: true; after: Record<string, any>; draftProtocolId: number | null; version: number };
+export type ApproveOk = { ok: true; after: Record<string, any>; draftProtocolId: number | null; version: number; warnings?: string[] };
 export async function approveOpusPlanVersioned(planId: number, body: any, actor: Actor, deps: {
   opusStaleness: (ex: any, plan: Record<string, any>) => Promise<string | null>;
   hasActivePlan: (ex: any, patientId: number) => Promise<boolean>;
@@ -834,7 +834,9 @@ export async function approveOpusPlanVersioned(planId: number, body: any, actor:
       await enqueueStaffEvent(tx, { event: "physio_plan_decided", targetUserIds: [Number(plan.created_by)], excludeUserId: actor.userId,
         text: `✅ اعتُمدت خطّة Bionic AI لـ${await patientLine(tx, plan)}: ${plan.title_ar} — ${actor.name ?? ""}`, linkPath: `/physio/plans/${planId}` });
     }
-    return { ok: true as const, after, draftProtocolId, version };
+    //  §4.jj — التنبيهاتُ تعود مع الاعتماد الناجح (منها «لا جهازَ في الخطّة») فيراها المعتمِد — تنبيهٌ لا منع.
+    const warnings = res.warnings.map((w) => w.reasonAr).filter((t, i, a) => t && a.indexOf(t) === i);
+    return { ok: true as const, after, draftProtocolId, version, warnings };
   });
 }
 

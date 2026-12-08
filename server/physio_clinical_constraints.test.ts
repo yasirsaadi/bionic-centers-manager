@@ -719,11 +719,11 @@ async function main() {
     let ap11 = await approve(Number(pl11.id));
     if (ap11.json?.code === "proposal_changed") ap11 = await approve(Number(pl11.id));
     const v11 = (await q(`SELECT snapshot FROM physio_plan_versions WHERE plan_id = $1 AND version = 1`, [pl11.id]))[0]?.snapshot;
-    //  **وقاعدةُ سليم ٢٠٢٦-١٢-٠٣** (الأجهزةُ إلزامية): إزالةُ الجهاز الوحيد تُقبل في الجدول، والاعتمادُ يُحجب «no_device» ما دام جهازٌ مسموح.
-    same("ك.١١ **«جدول الأجهزة» في الاقتراح** يحمل مانعَي التيكار (السببُ والشرط) وأجهزتَه، وإزالتُه من «deviceSchedule» تُقبل فلا مانعَ جدول، ولا تكتب «صُحِّح للقيود» بل «صُحِّح الجدول» — وبلا جهازٍ باقٍ يُحجب الاعتماد «no_device»",
+    //  **وقاعدةُ سليم ٢٠٢٦-١٢-٠٣** (الأجهزةُ مطلوبة): إزالةُ الجهاز الوحيد تُقبل في الجدول — و§4.jj (قرارُ المالك ٢٠٢٦-١٢-٠٨): **الاعتمادُ يمرّ بتنبيه** «لا جهاز».
+    same("ك.١١ **«جدول الأجهزة» في الاقتراح** يحمل مانعَي التيكار (السببُ والشرط) وأجهزتَه، وإزالتُه من «deviceSchedule» تُقبل فلا مانعَ جدول، ولا تكتب «صُحِّح للقيود» بل «صُحِّح الجدول» — وبلا جهازٍ باقٍ يُعتمد بتنبيه «لا جهازَ في الخطّة»",
       [(sc11?.issues ?? []).map((i: any) => i.code).sort(), (sc11?.devices ?? []).map((d: any) => d.deviceCode), rm11.status, (sc11b?.issues ?? []).length,
-        Boolean(res11?.final?.constraintFix), Boolean(res11?.final?.scheduleFix), ap11.status, (ap11.json?.blocking ?? []).map((b: any) => b.code), v11 ?? null],
-      [["adjunct_reason_missing", "adjunct_reassess_missing"], ["tecar"], 200, 0, false, true, 409, ["no_device"], null]);
+        Boolean(res11?.final?.constraintFix), Boolean(res11?.final?.scheduleFix), ap11.status, (ap11.json?.warnings ?? []).some((w: string) => w.includes("لا جهازَ في الخطّة")), v11 != null],
+      [["adjunct_reason_missing", "adjunct_reassess_missing"], ["tecar"], 200, 0, false, true, 200, true, true]);
     //  **التجربة ٣١** (طلبُ المالك): سببُ التيكار «في المرحلة الأولى» والجدولُ «كلّ جلسة» — الكاتبُ يُعاد إليه التعارضُ في كلّ جولة، والاعتمادُ يُحجب،
     //  ولا يُفترض نطاق؛ والتصحيحُ بنطاقٍ صريح يوافق المرحلة يُقبل، والصفُّ والورقةُ والتنفيذُ بالنطاق نفسِه. ونسخةُ الكاتب بالنطاق الموافق تُقبل كما هي.
     const R31 = "يُعطى التيكار قبل التمرين لتسهيل الحركة في المرحلة الأولى";

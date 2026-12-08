@@ -184,6 +184,10 @@ async function main() {
   same("G.4h **خارج المكتبة**: بلا جهاز ⟵ مانع، والمسموحُ ما في الفرع غيرُ ممنوع وليس التمرين", (() => {
     const r = gate(oolPlan({ devices: [] }), { protocol: null });
     return r.blocking.find((x) => x.code === "no_device")?.after; })(), ["electro", "megnatik", "shockwaves", "tecar", "ultrasound"]);
+  same("G.4f٢ **§4.jj — بعد آخر جولة وعند الحفظ تنبيهٌ لا منع** (قرارُ المالك ٢٠٢٦-١٢-٠٨): لا تفشل الوظيفةُ بلا جهاز", (() => {
+    const r = gate(lib({ devices: [dev("exercise")] }), { final: true });
+    return [r.blocking.some((x) => x.code === "no_device"), r.log.find((x) => x.code === "no_device")?.kind, r.log.find((x) => x.code === "no_device")?.after]; })(),
+    [false, "warning", ["electro", "shockwaves"]]);
   same("G.4i **وبجهازٍ واحد لا مانع**", gate(lib({ devices: [dev("electro")] })).blocking.some((x) => x.code === "no_device"), false);
   same("G.5 الدقائقُ فوق سطر البروتوكول تُقصّ", (() => { const r = gate(lib({ devices: [dev("electro", { minutes: 45 })] })); return [r.plan.devices[0].minutes, codes(r).includes("minutes_clamped")]; })(), [20, true]);
   same("G.7 **الموجاتُ بلا موديل ⟵ «راجِع» في الجولات، ثمّ تُحذف في النهائيّ**", [gate(lib({ devices: [dev("electro"), dev("shockwaves")] })).blocking.map((b) => b.code),

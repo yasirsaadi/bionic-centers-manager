@@ -529,7 +529,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
           const r = await opusPlans.approveOpusPlan(l.row.id, req.body, { userId: l.s.userId ?? null, name: l.s.displayName ?? null,
             ip: req.ip ?? null, userAgent: req.get("user-agent") ?? null });
           if (!r.ok) return res.status(r.status).json({ error: r.error, code: r.code, ...(r.extra ?? {}) });
-          return res.json({ ...r.after, draftProtocolId: r.draftProtocolId, opusVersion: r.version });
+          return res.json({ ...r.after, draftProtocolId: r.draftProtocolId, opusVersion: r.version, warnings: r.warnings ?? [] });
         }
         const r = await store.decidePlan(l.row.id, decision, note, actor(l.s));
         await audit(req, l.s, { entityId: l.row.id, action: decision, branchId: l.row.branchId,
