@@ -232,14 +232,15 @@ async function main() {
     const avail = new Set(["tecar"]);
     const a = dgate(edited((e) => { e.texts.precautionsAr = "x"; }), { branchAvailable: avail });
     const b = dgate(edited((e) => { e.devices[0].minutes = 10; }), { branchAvailable: avail });
-    //  وحذفُ الجهاز الوحيد يترك الخطّةَ بلا جهاز ⟵ «no_device» أيضاً (قاعدةُ سليم ٢٠٢٦-١٢-٠٣) — والتيكارُ متوفّرٌ مسموح.
-    return [a.blocking.length, a.warnings.map((w) => w.code), b.blocking.map((x) => x.code).sort()]; })(), [0, ["unavailable_kept"], ["no_device", "unavailable_in_branch"]]);
-  same("P.7d2 **الأجهزةُ إلزامية في كلّ نسخة** (EG14b): حذفُ الجهاز الوحيد ⟵ «no_device» مانعٌ والمسموحُ التيكار؛ وكلُّ المسموح ممنوعٌ ⟵ تنبيهٌ لا منع", (() => {
+    //  وحذفُ الجهاز الوحيد يترك الخطّةَ بلا جهاز ⟵ «no_device» **تنبيهاً** (قاعدةُ سليم ٢٠٢٦-١٢-٠٣، و§4.jj: تنبيهٌ لا منع) — والتيكارُ متوفّرٌ مسموح.
+    return [a.blocking.length, a.warnings.map((w) => w.code), b.blocking.map((x) => x.code).sort(), b.warnings.some((w) => w.code === "no_device")]; })(), [0, ["unavailable_kept"], ["unavailable_in_branch"], true]);
+  same("P.7d2 **الأجهزةُ مطلوبة في كلّ نسخة** (EG14b — §4.jj تنبيهٌ لا منع): حذفُ الجهاز الوحيد ⟵ «no_device» تنبيهٌ والمسموحُ التيكار، والاعتمادُ لا يُحجب؛ وكلُّ المسموح ممنوعٌ ⟵ «no_device_allowed»", (() => {
     const a = dgate(edited((e) => { e.devices = []; }));
     const b = dgate(edited((e) => { e.devices = []; }), { branchAvailable: new Set(["ultrasound", "shockwaves"]) });
     const ap = applyEditGates(edited((e) => { e.devices = []; }), ectx(), "approval", null);
-    return [a.blocking.find((x) => x.code === "no_device")?.after, b.blocking.length, b.warnings.map((w) => w.code), ap.blocking.some((x) => x.code === "no_device")]; })(),
-    [["electro", "tecar"], 0, ["no_device_allowed"], true]);
+    return [a.warnings.find((x) => x.code === "no_device")?.after, a.blocking.some((x) => x.code === "no_device"), b.blocking.length, b.warnings.map((w) => w.code),
+      ap.blocking.some((x) => x.code === "no_device"), ap.warnings.some((x) => x.code === "no_device")]; })(),
+    [["electro", "tecar"], false, 0, ["no_device_allowed"], false, true]);
   same("P.7d3 **الجهازُ الذي يخالف قيدَ المعاينة ليس مسموحاً** (مراجعةُ الفرع): «بلا تحميل» والروبوتُ وحده متوفّر ⟵ إزالتُه لا تحجب «no_device» بل تنبيه", (() => {
     const nwb = [{ key: "non_weight_bearing" as const, labelAr: "بلا تحميل", source: "exam_field" as const, evidenceAr: "x" }];
     const avail = new Set(["robotik"]);
@@ -247,7 +248,7 @@ async function main() {
     const pr = proto({ devices: [{ deviceCode: "robotik", centreUse: "core", evidence: "optional", minutes: 20, everyDays: null, times: null, params: {}, parameters: null, parametersEn: null, note: null, noteEn: null }] });
     const withC = dgate(edited((e) => { e.devices = []; }), { branchAvailable: avail, knownDeviceCodes: known, protocol: pr, constraints: nwb });
     const noC = dgate(edited((e) => { e.devices = []; }), { branchAvailable: avail, knownDeviceCodes: known, protocol: pr });
-    return [withC.blocking.some((b) => b.code === "no_device"), withC.warnings.some((w) => w.code === "no_device_allowed"), noC.blocking.find((b) => b.code === "no_device")?.after]; })(),
+    return [withC.blocking.some((b) => b.code === "no_device"), withC.warnings.some((w) => w.code === "no_device_allowed"), noC.warnings.find((b) => b.code === "no_device")?.after]; })(),
     [false, true, ["robotik"]]);
   //  §4.ir — **EG14c: الأجهزةُ بترتيب الدليل في كلّ نسخة** (قرارُ سليم ١): المغناطيسُ «غيرُ موصى به» في البروتوكول.
   {

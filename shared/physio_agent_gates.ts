@@ -248,7 +248,7 @@ export function allowedPlanDevices(ctx: AllowedDeviceContext, library: boolean):
 export const planDeviceCount = (devices: readonly { deviceCode: string }[]): number => devices.filter((d) => d.deviceCode !== EXERCISE_DEVICE_CODE).length;
 
 export const GATE_REASONS: Record<string, string> = {
-  no_device: "لا جهازَ في الخطّة — قاعدةُ المركز: كلُّ خطّةٍ تتضمّن أجهزةً لكلّ مريض، ولو كان أثرُها ضعيفاً، ما دام جهازٌ مسموحٌ متوفّراً",
+  no_device: "تنبيه: لا جهازَ في الخطّة — قاعدةُ المركز أن تتضمّن كلُّ خطّةٍ أجهزةً لكلّ مريض، ولو كان أثرُها ضعيفاً، ما دام جهازٌ مسموحٌ متوفّراً (والاعتمادُ ممكنٌ مع ذلك)",
   no_device_allowed: "لا جهازَ في الخطّة لأنّ كلَّ جهازٍ ممنوعٌ بالمعاينة أو غيرُ متوفّرٍ في الفرع أو «لا يُستخدم» في البروتوكول",
   individual_times: "عددُ مرّاتٍ فرديّ للمريض أقلُّ من البروتوكول — والتباعدُ كما هو",
   exam_precaution_added: "احتياطٌ إلزاميّ من المعاينة كُتب في الخطّة",
@@ -1002,10 +1002,11 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
   //  G14 — خطّةٌ بلا جهازٍ ولا تمرين.
   const exerciseCount = plan.phases.reduce((n, p) => n + p.exercises.length, 0);
   if (!plan.devices.length && !exerciseCount) add({ code: "empty_plan", kind: "blocking", target: null, reasonAr: GATE_REASONS.empty_plan });
-  //  G14b — **الأجهزةُ إلزامية** (قاعدةُ سليم ٢٠٢٦-١٢-٠٣): مانعٌ ما دام جهازٌ مسموح، وإلّا سطرٌ يقول لماذا.
+  //  G14b — **الأجهزةُ مطلوبة** (قاعدةُ سليم ٢٠٢٦-١٢-٠٣): «راجِع» للكاتب في جولاته ما دام جهازٌ مسموح، وإلّا سطرٌ يقول لماذا.
+  //  §4.jj — **تنبيهٌ لا منع** (قرارُ المالك ٢٠٢٦-١٢-٠٨ «نبّهني فقط»): بعد آخر جولة وعند الحفظ تنبيهٌ — لا تفشل الوظيفة بلا جهاز.
   if (planDeviceCount(plan.devices) === 0) {
     const allowed = allowedPlanDevices(ctx, library);
-    if (allowed.length) add({ code: "no_device", kind: "blocking", target: "devices", reasonAr: GATE_REASONS.no_device, after: allowed });
+    if (allowed.length) add({ code: "no_device", kind: ctx.final ? "warning" : "blocking", target: "devices", reasonAr: GATE_REASONS.no_device, after: allowed });
     else add({ code: "no_device_allowed", kind: "warning", target: "devices", reasonAr: GATE_REASONS.no_device_allowed });
   }
   //  G15 — **الاحتياطاتُ الإلزامية من المعاينة** (تقريرُ وكيل المتصفّح، قرارُ المالك ٢٠٢٦-١١-٣٠): تُكتب في الخطّة حتماً ولا يملك الكاتبُ حذفَها،

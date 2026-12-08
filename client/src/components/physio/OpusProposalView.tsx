@@ -76,11 +76,16 @@ export function OpusProposalView({ planId }: { planId: number }) {
   };
   const approve = useMutation({
     //  §4.hb D1 — **الاعتمادُ لما يُعرض**: رقمُ الوظيفة وبصمةُ الاقتراح الذي قرأه المعتمِد.
-    mutationFn: () => opusPost<{ draftProtocolId?: number | null; opusVersion?: number }>(`/api/physio/plans/${planId}/approve`, {
+    mutationFn: () => opusPost<{ draftProtocolId?: number | null; opusVersion?: number; warnings?: string[] }>(`/api/physio/plans/${planId}/approve`, {
       fromProposal: true, acknowledgedIssueIds: Array.from(acks), agentJobId: q.data?.agentJobId ?? null, proposalHash: q.data?.proposalHash ?? null }),
     onSuccess: (r) => {
       refresh(q.data?.plan.patientId);
-      toast({ title: "اعتُمدت خطّةُ Bionic AI — النسخة 1", description: r?.draftProtocolId ? "وحُفظت مسوّدةَ بروتوكولٍ جديد في المكتبة لحالاتٍ مشابهة — تعتمدها من «البروتوكولات». وأسنِدها الآن لمن ينفّذها." : "أسنِدها الآن — ينفّذ كلَّ جزءٍ مُسنَدُه أو بديلُه المعتمَد." });
+      const next = r?.draftProtocolId ? "وحُفظت مسوّدةَ بروتوكولٍ جديد في المكتبة لحالاتٍ مشابهة — تعتمدها من «البروتوكولات». وأسنِدها الآن لمن ينفّذها." : "أسنِدها الآن — ينفّذ كلَّ جزءٍ مُسنَدُه أو بديلُه المعتمَد.";
+      //  §4.jj — تنبيهاتُ الاعتماد (منها «لا جهازَ في الخطّة») في الإشعار نفسِه: اعتُمدت، وهذا للعلم لا منع (إشعارٌ واحدٌ يظهر في كلّ مرّة).
+      const warns = r?.warnings ?? [];
+      toast(warns.length
+        ? { title: "اعتُمدت خطّةُ Bionic AI — النسخة 1، مع تنبيه", description: `${warns.join("\n")}\n${next}`, className: "border-amber-300 bg-amber-50 text-amber-900 whitespace-pre-line" }
+        : { title: "اعتُمدت خطّةُ Bionic AI — النسخة 1", description: next });
       //  §4.hc — بعد الاعتماد «إسناد» في الحال (`?assign=1` تفتحه صفحةُ الخطّة).
       navigate(`/physio/plans/${planId}?assign=1`);
     },
