@@ -102,11 +102,14 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   if (!ctx.agentGate) always("no_live_exam", null);
   else if (!ctx.agentGate.allowed) always("gate_closed", null, `${reasonOf("gate_closed_edit")}: ${ctx.agentGate.reason}`);
   // ── EG0b — §4.hd (المراجعة): معاينةُ التشخيص الحرّ — جهازٌ يُضاف (الإبرُ ⟵ كبتُ المناعة) أو بروتوكولٌ شديد لا يُحفظ قبل أن تُسجَّل مدخلاتُه ──
+  let scopeForbidden: SnapForbidden[] = [];
   if (ctx.examConfirm) {
     for (const i of examConfirmIssues(ctx.examConfirm, { deviceCodes: candidate.devices.map((d) => d.deviceCode), library, protocolCode: library ? candidate.protocolCode ?? pr?.code ?? null : null })) {
       //  §4.iw — ما كان يُسأل تنبيهٌ قصير لا يمنع الحفظ؛ والباقي مانعٌ كما كان.
       if (EXAM_ALERT_ONLY_CODES.has(i.code)) warn(i.code, i.target, i.alertAr ?? i.reasonAr);
       else always(i.code, i.target, i.reasonAr);
+      //  §4.jl — موانعُ حالة البروتوكول حين تختلف مجموعةُ المعاينة: تُضمّ إلى الممنوع.
+      for (const f of i.forbidden ?? []) scopeForbidden.push({ ...f, nameAr: f.deviceCode, source: "exam" });
     }
   }
   // ── EG15 — البروتوكول ──
@@ -223,7 +226,7 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
 
   // ── EG1–EG9b — الأجهزة ──
   const forbidden = new Map<string, SnapForbidden[]>();
-  for (const f of ctx.forbidden) forbidden.set(f.deviceCode, [...(forbidden.get(f.deviceCode) ?? []), f]);
+  for (const f of [...ctx.forbidden, ...scopeForbidden]) forbidden.set(f.deviceCode, [...(forbidden.get(f.deviceCode) ?? []), f]);
   fixed.forbidden = ctx.forbidden.slice();
   const seen = new Set<string>();
   const kept: typeof fixed.devices = [];

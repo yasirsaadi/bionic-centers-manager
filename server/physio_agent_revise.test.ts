@@ -323,7 +323,7 @@ async function main() {
   //  §4.hd (المراجعة) — **تعديلُ الخطّة بعد اعتمادها على معاينة التشخيص الحرّ** يمرّ بما تمرّ به كتابتُها الأولى (`examConfirmIssues`).
   //  §4.iw — ومعلومةُ الحذر الناقصة صارت **تنبيهاً قصيراً لا مانعاً** (قرارُ المالك ٢٠٢٦-١٢-٠٥)، والبروتوكولُ من غير المجموعة مانعٌ كما كان.
   //  §4.iw (المراجعة) — **إلّا كبتَ المناعة مع الإبر**: لا موانعَ تقرؤه، فيبقى مانعاً (`exam_caution_safety_missing`) ولا يصير تنبيهاً.
-  same("P.7v3 **إضافةُ الإبر بتعديلٍ مباشر وكبتُ المناعة لم يُسجَّل ⟵ مانعٌ مسمّى** (§4.iw المراجعة)، وبتسجيله يمرّ، **وبروتوكولٌ من غير المجموعة ⟵ مانع**", (() => {
+  same("P.7v3 **إضافةُ الإبر بتعديلٍ مباشر وكبتُ المناعة لم يُسجَّل ⟵ مانعٌ مسمّى** (§4.iw المراجعة)، وبتسجيله يمرّ، **وبروتوكولٌ من غير المجموعة ⟵ تنبيه** (§4.jl)", (() => {
     const v3e = (core: Record<string, unknown> = {}) => minimalExamV3({ core: { group: "lumbar", side: "right", diabetes: "no", fasting: "no", ...core } as any,
       module: { condition: "nonspecific" } });
     const b = { ...baseSnap(), protocolCode: "lbp-chronic-adult" };
@@ -333,7 +333,17 @@ async function main() {
       .filter((x) => x.kind === "warning" && x.code === "exam_caution_inputs_missing").map((x) => x.reasonAr);
     return [ex(withNeedle, v3e()), warn(withNeedle, v3e()), warn(withNeedle, v3e({ immunosuppressed: "no" })),
       ex({ ...b, protocolCode: "stroke-chronic-adult" }, v3e({ betaBlocker: "no", atrialFibrillation: "no", weightKg: 70 })), ex(withNeedle, completeExamV2())];
-  })(), [["exam_caution_safety_missing"], [], [], ["library_protocol_outside_group"], []]);
+  })(), [["exam_caution_safety_missing"], [], [], [], []]); // §4.jl — البروتوكولُ من غير المجموعة تنبيهٌ لا مانع
+  //  §4.jl — **وفي التعديل والاعتماد تُطبَّق موانعُ حالة البروتوكول**: الجلطةُ على معاينة ظهرٍ بلا FAC ⟵ الروبوتُ يُحذف بسببها، وعلى معاينة الجلطة بـFAC ١ يبقى.
+  same("P.7v3ب §4.jl **بروتوكولُ الجلطة على معاينة ظهر ⟵ الروبوتُ ممنوعٌ «بحالة البروتوكول»**، وعلى الجلطة نفسِها بـFAC ١ لا", (() => {
+    const b = { ...baseSnap(), protocolCode: "stroke-chronic-adult" };
+    const withRobot = { ...b, devices: [...b.devices, { ...b.devices[0], deviceCode: "robotik", btl: null }] };
+    const core = { side: "right", diabetes: "no", fasting: "no", betaBlocker: "no", atrialFibrillation: "no", weightKg: 70, immunosuppressed: "no" };
+    const run = (exam: unknown) => applyEditGates(withRobot, ectx({ knownDeviceCodes: new Set(["electro", "robotik"]), branchAvailable: new Set(["electro", "robotik"]),
+      examConfirm: { exam, today: "2026-12-08" } }), "direct_edit", b).log.filter((x) => x.code === "forbidden" && x.target === "device:robotik").map((x) => /بحالة البروتوكول/.test(x.reasonAr));
+    return [run(minimalExamV3({ core: { group: "lumbar", ...core } as any, module: { condition: "nonspecific" } })),
+      run(minimalExamV3({ core: { group: "neuro_adult", fac: "1", botox: "no", fallsLastYear: "no", ...core } as any, module: { condition: "stroke" } }))];
+  })(), [[true], []]);
   //  §4.ib — **الجرعةُ المنظّمة لا ترفع مانعاً آخر**: في الاعتماد تُحجب الجرعةُ المختلطة بلا قرار، والقرارُ المنظّم يزيل مانعَها وحده —
   //  ومعلومةُ الحذر الناقصة (كبتُ المناعة مع الإبر) تبقى مانعةً معه. والتعديلُ المباشر لخطّةٍ قديمة لا يُحجب بنصّها الموروث.
   //  §4.iw — ونقصُ معلومة الحذر تنبيهٌ لا مانع في الاعتماد والتعديل كليهما.

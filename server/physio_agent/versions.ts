@@ -355,7 +355,7 @@ function examConfirmOf(live: ExamRow | null, planCode: string | null): EditGateC
   const a = readStoredAssessment(live.assessment);
   //  §4.iz — بروتوكولُ الخطّة نفسِها كتبه الكاتبُ على ما طابقه التشخيص (بوّابةُ الوظيفة) — فتعديلُها واعتمادُها لا يُردّان بمجموعته.
   return isExamV2(a) && examRuleset(a) === "v3" ? { exam: a, texts: [live.diagnosis, live.chiefComplaint, live.clinicalFindings, live.notes],
-    acceptedProtocolCodes: planCode ? [planCode] : [] } : null;
+    acceptedProtocolCodes: planCode ? [planCode] : [], today: baghdadTodayYmd() } : null;
 }
 async function planProtocolCode(ex: any, plan: Record<string, any>): Promise<string | null> {
   if (plan.protocol_id == null) return null;

@@ -138,12 +138,15 @@ async function main() {
   }
   //  تقريرُ وكيل كروم (D3) — **ما تردّه البوّابةُ لمجموعة المعاينة لا يدخل القائمة** (قبل أيّ نداءٍ للنموذج): بروتوكولُ مجموعةٍ على معاينة «غير ذلك»
   //  أو من غير مجموعتها المؤكَّدة — والثانيةُ (بلا «غير ذلك» ولا تأكيد) كما كانت.
-  same("ب.١١ D3 **معاينةٌ «غير ذلك» ⟵ لا بروتوكولَ مجموعة**، ومجموعةُ الظهر المؤكَّدة ⟵ لا بروتوكولَ جلطة، والثانيةُ كما كانت",
-    [await codesOf("ألم أسفل الظهر المزمن", minimalExamV3({ core: { group: "other" } })),
+  //  §4.jl (واقعةُ ٣٣٦٨) — **التشخيصُ يختار بروتوكولَ المكتبة ولو كانت مجموعةُ المعاينة «غير ذلك» أو غيرَها**: اختلافُ المجموعة صار تنبيهاً في البوّابة
+  //  (وموانعُ حالة البروتوكول تُطبَّق)، فلا يُسقط من القائمة. وكان D3 يُسقطه فيرفض الكاتبُ الكتابة.
+  same("ب.١١ §4.jl **«باركنسون» على «غير ذلك» ⟵ بروتوكولُ باركنسون أوّلاً**، والجلطةُ على مجموعة الظهر ⟵ في القائمة، والثانيةُ كما كانت",
+    [await first("باركنسون", minimalExamV3({ core: { group: "other" } })),
+      (await codesOf("ألم أسفل الظهر المزمن", minimalExamV3({ core: { group: "other" } }))).includes("lbp-chronic-adult"),
       (await codesOf("جلطة دماغية مزمنة مع شلل نصفي", minimalExamV3({ core: { group: "lumbar" }, module: { condition: "nonspecific" } }))).includes("stroke-chronic-adult"),
       (await codesOf("جلطة دماغية مزمنة مع شلل نصفي", minimalExamV3({ core: { group: "neuro_adult" }, module: { condition: "stroke" } }))).includes("stroke-chronic-adult"),
       await first("ألم أسفل الظهر المزمن", completeExamV2())],
-    [[], false, true, "lbp-chronic-adult"]);
+    ["parkinsons-geriatric", true, true, true, "lbp-chronic-adult"]);
   same("ب.٢ **ومجموعةُ المعاينة وحدها تكفي** بلا تشخيص: أسفلُ الظهر غيرُ النوعيّ ⟵ بروتوكولا الظهر (رمزا الحالة) أوّلاً",
     (await shortlistForExam(db, { diagnosis: null, chiefComplaint: null, assessment: completeExamV2() })).slice(0, 2).map((m) => [m.code, m.hint]).sort(),
     [["lbp-acute-adult", true], ["lbp-chronic-adult", true]]);

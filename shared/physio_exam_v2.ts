@@ -1256,6 +1256,49 @@ export function libraryProtocolGroupIssue(a: unknown, code: string | null | unde
   const allowed = protocolsOfExam(a);
   return examGroupConfirmed(a) && allowed.length && !allowed.includes(code!) ? "library_protocol_outside_group" : null;
 }
+/** مجموعةُ بروتوكول المجموعة وحالتُه من `V2_MODULES` — `null` لما ليس بروتوكولَ مجموعة. */
+export function protocolScopeOf(code: string | null | undefined): { group: string; condition: string | null } | null {
+  if (!isGroupTiedProtocol(code)) return null;
+  for (const m of V2_MODULES) {
+    const cd = (m.conditions ?? []).find((c) => c.protocols.includes(code!));
+    if (cd) return { group: m.group, condition: cd.code };
+  }
+  const m = V2_MODULES.find((x) => x.protocols.includes(code!));
+  return m ? { group: m.group, condition: null } : null;
+}
+/**
+ * **§4.jl — المجموعةُ من البروتوكول لا تمنع** (واقعةُ المريض ٣٣٦٨، قاعدةُ المالك «التنبيه بدل الحظر»): التشخيصُ «باركنسون» ومجموعةُ المعاينة «غير ذلك»
+ * كانت تردّ بروتوكولَ المكتبة المطابق. صارت تنبيهاً — **والأمانُ لا ينقص**: تُقرأ المعاينةُ كأنّ مجموعتَها وحالتَها مجموعةُ البروتوكول وحالتُه
+ * (`examScopedToProtocol` — وخاناتُ وحدةٍ أخرى لا تنطبق فتُترك)، وما تمنعه تلك القراءةُ زيادةً على المعاينة كما هي يُمنع في الخطّة
+ * (`protocolScopeExtraForbidden` — والمجهولُ من مدخلات تلك الحالة أسوأُ قيمه كما في `forbiddenDevices`).
+ */
+export function examScopedToProtocol(a: unknown, code: string | null | undefined): PhysioExamV2 | null {
+  if (!isExamV2(a)) return null;
+  const sc = protocolScopeOf(code);
+  if (!sc) return null;
+  const sameGroup = a.core?.group === sc.group;
+  const module: V2Values = sameGroup ? { ...(a.module ?? {}) } : {};
+  if (sc.condition) module.condition = sc.condition; else delete module.condition;
+  return { ...a, core: { ...(a.core ?? {}), group: sc.group }, module };
+}
+export function protocolScopeExtraForbidden(a: unknown, code: string | null | undefined, today: string): ForbiddenDevice[] {
+  if (!libraryProtocolGroupIssue(a, code)) return [];
+  const scoped = examScopedToProtocol(a, code);
+  if (!scoped) return [];
+  const own = new Set(forbiddenDevices(a, { today }).map((d) => d.deviceCode));
+  const sc = protocolScopeOf(code)!;
+  const label = conditionOf(sc.group, sc.condition)?.ar ?? moduleOf(sc.group)?.ar ?? sc.group;
+  return forbiddenDevices(scoped, { today }).filter((d) => !own.has(d.deviceCode))
+    .map((d) => ({ deviceCode: d.deviceCode, reasonAr: `بحالة البروتوكول («${label}») احتياطاً: ${d.reasonAr}` }));
+}
+/** نصُّ التنبيه حين تختلف مجموعةُ المعاينة عن مجموعة بروتوكول المكتبة (§4.jl). */
+export function protocolGroupMismatchAlert(a: unknown, code: string | null | undefined): string | null {
+  if (!libraryProtocolGroupIssue(a, code)) return null;
+  const sc = protocolScopeOf(code);
+  if (!sc) return "البروتوكول ليس من مجموعة التشخيص في المعاينة — اختاره Bionic AI بحسب التشخيص";
+  const label = conditionOf(sc.group, sc.condition)?.ar ?? moduleOf(sc.group)?.ar ?? sc.group;
+  return `مجموعة التشخيص في المعاينة لا تطابق «${label}» — اختير البروتوكول بحسب التشخيص وطُبّقت موانع حالته احتياطاً؛ صحّح المجموعة في المعاينة إن شئت`;
+}
 /** **ما يجوز أن يُسأل عنه الفاحصُ خانةً في المعاينة** (§4.hd ٥.٢): الفارغُ الآن من المجموعة والحالة وخاناتِ الوحدة والنواةِ الاختيارية —
  *  **لا ورقةَ السلامة ولا العلاماتِ الحمراء ولا الجنسَ والعمر** أبداً. */
 export interface AskableField { key: string; en: string; ar: string; kind: V2Kind; options: { code: string; en: string }[] | null; min?: number; max?: number }

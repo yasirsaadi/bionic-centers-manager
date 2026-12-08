@@ -17,7 +17,7 @@ import { WEIGHT_BEARING_DEVICES } from "./physio_constraint_gate";
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling, type AgentSource, type LibraryProtocolDraft, type PlanMeasure, type ProposedCard,
   type SubmittedPlan, mergePlanAlerts } from "./physio_agent";
 import { findAuthoredLeaks, type IdentifierSet } from "./physio_agent_privacy";
-import { examCautionInputsMissing, examCautionSafetyMissing, examHrInputsUnknown, examGateInputsMissing, examGroupConfirmed, examRuleset, examV2MissingLabel, isExamV2, libraryProtocolGroupIssue, onsetTextConflict, protocolsOfExam } from "./physio_exam_v2";
+import { examCautionInputsMissing, examCautionSafetyMissing, examHrInputsUnknown, examGateInputsMissing, examGroupConfirmed, examRuleset, examV2MissingLabel, isExamV2, libraryProtocolGroupIssue, onsetTextConflict, protocolGroupMismatchAlert, protocolScopeExtraForbidden, protocolsOfExam } from "./physio_exam_v2";
 import { textSafetyConflictsOf } from "./physio_exam_text_safety";
 
 // ══ السياق ══════════════════════════════════════════════════════════════════════════════════════════════
@@ -91,13 +91,17 @@ export interface GateContext {
 /** §4.hd — **معاينةُ الإصدار الثالث للبوّابات**: المخزَّنةُ، ونصوصُها الحرّة وأجوبةُ أسئلة Bionic AI النصّية (لتنبيهات النصّ ضدّ ورقة السلامة). */
 export interface ExamConfirmInput { exam: unknown; texts?: readonly (string | null | undefined)[];
   /** §4.iz — بروتوكولاتٌ بلا مجموعة طابقها التشخيص (القائمةُ القصيرة للوظيفة، أو بروتوكولُ الخطّة في تعديلها): تصحّ على أيّ مجموعةٍ ومع «غير ذلك». */
-  acceptedProtocolCodes?: readonly string[] }
+  acceptedProtocolCodes?: readonly string[];
+  /** §4.jl — يومُ بغداد لموانع حالة البروتوكول حين تختلف مجموعةُ المعاينة (`protocolScopeExtraForbidden`). */
+  today?: string }
 /** رموزُ ما يلزم الفاحصَ أن يكمله في المعاينة — بها يُعرف أنّ الوظيفةَ تنتهي `exam_confirmation_needed` لا «بوّاباتٌ مانعة». */
 export const EXAM_CONFIRM_CODES: ReadonlySet<string> = new Set([
   "exam_group_unconfirmed", "exam_gate_inputs_missing", "exam_caution_inputs_missing", "library_protocol_group_other", "library_protocol_outside_group",
   "exam_text_safety_conflict", "exam_caution_safety_missing",
 ]);
-export interface ExamConfirmIssue { code: string; target: string | null; reasonAr: string; keys: string[]; /** §4.iw — تنبيهٌ قصير أوّلَ الخطّة (لما لا يمنع). */ alertAr?: string }
+export interface ExamConfirmIssue { code: string; target: string | null; reasonAr: string; keys: string[]; /** §4.iw — تنبيهٌ قصير أوّلَ الخطّة (لما لا يمنع). */ alertAr?: string;
+  /** §4.jl — أجهزةٌ تمنعها حالةُ البروتوكول زيادةً على المعاينة: تُضمّ إلى الممنوع في البوّابة فتُحذف من الخطّة. */
+  forbidden?: { deviceCode: string; reasonAr: string }[] }
 /**
  * §4.iw — **ما كان يُسأل صار تنبيهاً** (قرارُ المالك ٢٠٢٦-١٢-٠٥: «بسّط لا تصعّب»): المجموعةُ غيرُ المؤكَّدة، ومدخلاتُ الموانع، ومدخلاتُ الحذر،
  * وبدايةُ الأعراض المتناقضة — لا تمنع الخطّةَ ولا اعتمادَها ولا تعديلَها، وتُكتب سطراً قصيراً أوّلَ الخطّة. والأمانُ لا ينقص: الموانعُ تحسب
@@ -108,6 +112,8 @@ export interface ExamConfirmIssue { code: string; target: string | null; reasonA
  */
 export const EXAM_ALERT_ONLY_CODES: ReadonlySet<string> = new Set([
   "exam_group_unconfirmed", "exam_gate_inputs_missing", "exam_caution_inputs_missing", "exam_onset_unconfirmed", "exam_hr_inputs_unknown",
+  //  §4.jl — مجموعةُ المعاينة لا تطابق بروتوكولَ المكتبة: تنبيهٌ، وموانعُ حالة البروتوكول تُطبَّق (`forbidden` في البند).
+  "library_protocol_group_other", "library_protocol_outside_group",
 ]);
 /** تنبيهاتُ الخطّة من المعاينة — بترتيب `examConfirmIssues`، بلا تكرار. */
 export function examConfirmAlerts(issues: readonly ExamConfirmIssue[]): string[] {
@@ -165,10 +171,13 @@ export function examConfirmIssues(c: ExamConfirmInput, plan: { deviceCodes: read
   //  D3 — **لبروتوكول المجموعة وحده** (`libraryProtocolGroupIssue`): مسوّدةُ Bionic AI لا مجموعةَ لها فتصحّ على أيّ مجموعةٍ ومع «غير ذلك».
   //  §4.iz — والإعفاءُ لما طابقه التشخيص وحده (`acceptedProtocolCodes`).
   const groupIssue = plan.library ? libraryProtocolGroupIssue(a, plan.protocolCode, (code) => (c.acceptedProtocolCodes ?? []).includes(code)) : null;
-  if (groupIssue === "library_protocol_group_other") out.push({ code: groupIssue, target: "core.group", reasonAr: GATE_REASONS.library_protocol_group_other, keys: ["core.group"] });
-  if (groupIssue === "library_protocol_outside_group") {
-    out.push({ code: groupIssue, target: `protocol:${plan.protocolCode}`,
-      reasonAr: `${GATE_REASONS.library_protocol_outside_group} (${protocolsOfExam(a).join("، ")})`, keys: ["core.group", "module.condition"] });
+  //  §4.jl — **تنبيهٌ لا مانع** (واقعةُ ٣٣٦٨: «باركنسون» على «غير ذلك»): موانعُ حالة البروتوكول تُضمّ إلى الممنوع (`forbidden`) فلا يسقط شيء.
+  if (groupIssue) {
+    const forbidden = protocolScopeExtraForbidden(a, plan.protocolCode, c.today ?? new Date().toISOString().slice(0, 10));
+    const alertAr = protocolGroupMismatchAlert(a, plan.protocolCode) ?? undefined;
+    if (groupIssue === "library_protocol_group_other") out.push({ code: groupIssue, target: "core.group", reasonAr: GATE_REASONS.library_protocol_group_other, keys: ["core.group"], alertAr, forbidden });
+    else out.push({ code: groupIssue, target: `protocol:${plan.protocolCode}`,
+      reasonAr: `${GATE_REASONS.library_protocol_outside_group} (${protocolsOfExam(a).join("، ")})`, keys: ["core.group", "module.condition"], alertAr, forbidden });
   }
   const hits = textSafetyConflictsOf(a, c.texts ?? []);
   if (hits.length) {
@@ -313,8 +322,8 @@ export const GATE_REASONS: Record<string, string> = {
   exam_caution_safety_missing: "لم يُسجَّل في المعاينة ما تحتاجه سلامةُ هذه الخطّة (الإبر الجافّة أو الشدّة العالية) — احذف ما يحتاجه أو سجّله في المعاينة",
   exam_hr_inputs_unknown: "غير معروف — يُعامَل بالأسوأ: الشدّةُ بمقياس الجهد لا بالنبض",
   exam_onset_unconfirmed: "بدايةُ الأعراض «غير معروف» والنصُّ يذكر مدّة — عوملت حادّة",
-  library_protocol_group_other: "بروتوكولُ المكتبة يحتاج مجموعةَ التشخيص الحقيقية",
-  library_protocol_outside_group: "بروتوكولُ المكتبة ليس من مجموعة المعاينة وحالتِها",
+  library_protocol_group_other: "مجموعةُ التشخيص في المعاينة «غير ذلك» — اختير بروتوكولُ المكتبة بحسب التشخيص وطُبّقت موانعُ حالته",
+  library_protocol_outside_group: "بروتوكولُ المكتبة ليس من مجموعة المعاينة وحالتِها — اختير بحسب التشخيص وطُبّقت موانعُ حالته",
   exam_text_safety_conflict: "في النصّ ما يخالف ورقةَ السلامة",
   device_minutes_from_plan: "مدّةُ الجهاز في الإعدادات من دقائق الخطّة",
   stale_visit_reference: "نصٌّ منسوخ من البروتوكول يذكر زيارةً بعد آخر زيارة في الخطّة",
@@ -715,12 +724,14 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
   //  G0 — البوّابة.
   if (!ctx.agentGate.allowed) { add({ code: "gate_closed", kind: "blocking", target: null, reasonAr: `${GATE_REASONS.gate_closed}: ${ctx.agentGate.reason}` }); return done(); }
   let examAlerts: string[] = [];
+  let scopeForbidden: GateForbidden[] = [];
   //  G0b — §4.hd: معاينةُ الإصدار الثالث — لا خطّةَ على مجموعةٍ لم تُؤكَّد أو مدخلٍ للموانع أو لسلامة التمرين لم يُسجَّل (الكاتبُ يُردّ قبلها؛ وهذه احتياط).
   if (ctx.examConfirm) {
     const issues = examConfirmIssues(ctx.examConfirm, { deviceCodes: s.devices.map((d) => d.deviceCode), library, protocolCode: library ? pr?.code ?? null : null });
     //  §4.iw — ما كان يُسأل تنبيهٌ لا مانع، والباقي مانعٌ كما كان.
     for (const i of issues) add({ code: i.code, kind: EXAM_ALERT_ONLY_CODES.has(i.code) ? "warning" : "blocking", target: i.target, reasonAr: i.reasonAr });
     examAlerts = examConfirmAlerts(issues);
+    scopeForbidden = issues.flatMap((i) => (i.forbidden ?? []).map((f) => ({ ...f, source: "exam" as const })));
   }
   //  G13c — §4.ix: **خطّةٌ على بروتوكولٍ لم يعتمده المشرف** (مسوّدةُ المكتبة، أو ما حفظه Bionic AI من حالةٍ سابقة) تُكتب وتُعتمد كما كانت
   //  لمسوّدات المكتبة — **وتحمل تنبيهاً أوّلَها** (الخادمُ أوّلاً) وسطراً في سجلّ البوّابات، فلا تُقرأ كأنّها على بروتوكولٍ معتمَد.
@@ -858,7 +869,7 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
   // ── الأجهزة (G1–G9b) ──
   for (const r of s.removedDevices) plan.removed.push({ deviceCode: r.deviceCode, reasonAr: r.reasonAr, by: "model", code: null });
   const forbidden = new Map<string, GateForbidden[]>();
-  for (const f of ctx.forbidden) forbidden.set(f.deviceCode, [...(forbidden.get(f.deviceCode) ?? []), f]);
+  for (const f of [...ctx.forbidden, ...scopeForbidden]) forbidden.set(f.deviceCode, [...(forbidden.get(f.deviceCode) ?? []), f]);
   const seen = new Set<string>();
   const drop = (code: string, deviceCode: string, reasonAr: string) => {
     add({ code, kind: "removed", target: `device:${deviceCode}`, reasonAr });
