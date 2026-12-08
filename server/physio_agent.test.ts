@@ -364,10 +364,15 @@ async function main() {
       (g1.plan.alerts ?? []).length >= 2, (g1.plan.alerts ?? [])[0], gate(lib(), { ...lbp, examConfirm: { exam: v3Ready } }).blocking.length,
       gate(lib(), { ...lbp, examConfirm: { exam: v3Ready } }).plan.alerts],
     [[], ["exam_group_unconfirmed", "exam_caution_inputs_missing"], true, "التشخيص لم يُؤكَّد في المعاينة — تأكّد أنّ البروتوكول يناسبه", 0, undefined]); }
-  same("س.ب٢ **«غير ذلك» تمرّ خارجَ المكتبة، وبروتوكولُ مكتبةٍ عليها مانع**",
-    [gate(lib(), { ...lbp, examConfirm: { exam: { ...v3Ready, core: { ...v3Ready.core, group: "other" }, module: {} } } }).blocking.map((b) => b.code).filter((c) => /^(exam_|library_)/.test(c)),
-      gate(oolPlan(), { protocol: null, examConfirm: { exam: { ...v3Ready, core: { ...v3Ready.core, group: "other" }, module: {} } } }).blocking.map((b) => b.code).filter((c) => /^(exam_|library_)/.test(c))],
-    [["library_protocol_group_other"], []]);
+  //  §4.jl (واقعةُ ٣٣٦٨ — «باركنسون» على «غير ذلك»): **بروتوكولُ المكتبة على «غير ذلك» تنبيهٌ لا مانع** (قاعدةُ المالك «التنبيه بدل الحظر»).
+  { const otherEx = { ...v3Ready, core: { ...v3Ready.core, group: "other" }, module: {} };
+    const g2 = gate(lib(), { ...lbp, examConfirm: { exam: otherEx } });
+  same("س.ب٢ **«غير ذلك» تمرّ خارجَ المكتبة، وبروتوكولُ مكتبةٍ عليها تنبيهٌ أوّلَ الخطّة لا مانع** (§4.jl)",
+    [g2.blocking.map((b) => b.code).filter((c) => /^(exam_|library_)/.test(c)),
+      g2.log.filter((e) => e.kind === "warning" && e.code.startsWith("library_")).map((e) => e.code),
+      (g2.plan.alerts ?? []).some((a) => a.includes("«ألمُ ظهرٍ غير نوعيّ»") && a.includes("احتياطاً")),
+      gate(oolPlan(), { protocol: null, examConfirm: { exam: otherEx } }).blocking.map((b) => b.code).filter((c) => /^(exam_|library_)/.test(c))],
+    [[], ["library_protocol_group_other"], true, []]); }
   //  §4.iw (المراجعة) — **ما لا تقرؤه الموانع يبقى مانعاً**: الإبرُ بلا كبت المناعة (فارغاً أو «غير معروف») ⟵ مانعٌ مسمّى، ومعه «لا» ⟵ يمرّ؛
   //  والسكّريُّ والاعتلالُ والصيامُ تنبيهٌ قصير.
   const ndl = (exam: unknown) => gate(lib({ devices: [dev("electro"), dev("needle")] }), { ...lbp, examConfirm: { exam } });
@@ -395,26 +400,40 @@ async function main() {
   same("س.ب٥ب **البروتوكولُ الشديد كذلك**: الجلطةُ المزمنة بلا حاصرات بيتا ⟵ مانع",
     [gate(lib(), { protocol: proto({ code: "stroke-chronic-adult" }), examConfirm: { exam: { ...noHigh, core: { ...noHigh.core, group: "neuro_adult" }, module: { condition: "stroke" } } } })
       .blocking.some((b) => b.code === "exam_caution_safety_missing")], [true]);
-  same("س.ب٦ **بروتوكولُ مكتبةٍ من غير مجموعة المعاينة وحالتِها ⟵ مانع** (الروبوتُ للجلطة وحدها لا يُفتح بظهر)",
-    [gate(lib(), { protocol: proto({ code: "stroke-chronic-adult" }), examConfirm: { exam: v3Ready } }).blocking.map((b) => b.code),
-      gate(lib(), { ...lbp, examConfirm: { exam: v3Ready } }).blocking.map((b) => b.code)], [["library_protocol_outside_group"], []]);
+  //  §4.jl — **من غير مجموعة المعاينة ⟵ تنبيه، وموانعُ حالة البروتوكول تُطبَّق**: الجلطةُ على معاينة ظهرٍ بلا «FAC» ⟵ أسوؤه (يمشي) فالروبوتُ يُحذف بسببه.
+  { const stroke = { protocol: proto({ code: "stroke-chronic-adult" }), knownDeviceCodes: new Set(["electro", "robotik"]), branchAvailable: new Set(["electro", "robotik"]) };
+    const g6 = gate(lib({ devices: [dev("electro"), dev("robotik")] }), { ...stroke, examConfirm: { exam: v3Ready } });
+  same("س.ب٦ **بروتوكولُ مكتبةٍ من غير مجموعة المعاينة وحالتِها ⟵ تنبيه** (§4.jl)، **وموانعُ حالته تُطبَّق** (الروبوتُ للجلطة بلا FAC يُحذف)، وبالحالة نفسِها لا تنبيه",
+    [g6.blocking.map((b) => b.code), g6.log.filter((e) => e.kind === "warning" && e.code.startsWith("library_")).map((e) => e.code),
+      g6.plan.removed.filter((r) => r.code === "forbidden").map((r) => [r.deviceCode, /^ممنوعٌ بالمعاينة: بحالة البروتوكول \(«الجلطةُ الدماغية»\) احتياطاً/.test(r.reasonAr)]),
+      dcodes(g6).includes("robotik"),
+      gate(lib(), { ...lbp, examConfirm: { exam: v3Ready } }).log.filter((e) => e.code.startsWith("library_")).length],
+    [[], ["library_protocol_outside_group"], [["robotik", true]], false, 0]);
+    //  المراجعةُ العكسية: بلا ضمّ موانع الحالة يبقى الروبوت — يحرسه هذا التأكيد.
+    same("س.ب٦د **والروبوتُ مسموحٌ على معاينة الجلطة نفسِها بـFAC أقلّ من ٣** — المنعُ من الحالة المجهولة لا من الجهاز",
+      dcodes(gate(lib({ devices: [dev("electro"), dev("robotik")] }), { ...stroke, protocol: proto({ code: "stroke-chronic-adult", devices: [...proto().devices,
+        { deviceCode: "robotik", centreUse: "core", evidence: "optional", minutes: 20, everyDays: null, times: null, params: {}, parameters: null, parametersEn: null, note: null, noteEn: null }] }),
+        examConfirm: { exam: { ...v3Ready, core: { ...v3Ready.core, group: "neuro_adult", fac: "1", botox: "no", fallsLastYear: "no" }, module: { condition: "stroke" } } } })).includes("robotik"), true); }
   //  D3 (تقريرُ وكيل كروم ٢٠٢٦-١٢-٠٥) — **مسوّدةُ Bionic AI (وكلُّ بروتوكولٍ لا تربطه المعاينةُ بمجموعة) لا تمنعها المجموعة**: رمزُها `opus-<id>`
   //  ليس في مجموعات المعاينة، فلا موانعَ مجموعةٍ أخرى تسقط باستعمالها — والموانعُ من المعاينة نفسِها كما كانت. والتشخيصُ الحَكَم (§4.ix).
   { const other = { ...v3Ready, core: { ...v3Ready.core, group: "other" }, module: {} };
     const opus = { protocol: proto({ code: "opus-901", origin: "opus", status: "draft" }) };
     const codes = (r: ReturnType<typeof gate>) => r.blocking.map((b) => b.code).filter((c) => /^(exam_|library_)/.test(c));
     const okd = ["opus-901"];
-    same("س.ب٦ب D3 **مسوّدةُ Bionic AI طابقها التشخيص على معاينةٍ بمجموعة «غير ذلك» ⟵ لا مانعَ للمجموعة**، وعلى مجموعةٍ مؤكَّدةٍ أخرى كذلك؛ **وبروتوكولُ مجموعةٍ يبقى مانعاً** (س.ب٢ · س.ب٦)",
+    same("س.ب٦ب D3 **مسوّدةُ Bionic AI طابقها التشخيص على معاينةٍ بمجموعة «غير ذلك» ⟵ لا مانعَ للمجموعة**، وعلى مجموعةٍ مؤكَّدةٍ أخرى كذلك؛ **وبروتوكولُ المجموعة تنبيهٌ لا مانع** (§4.jl)",
       [codes(gate(lib(), { ...opus, examConfirm: { exam: other, acceptedProtocolCodes: okd } })), codes(gate(lib(), { ...opus, examConfirm: { exam: v3Ready, acceptedProtocolCodes: okd } })),
         codes(gate(lib(), { ...lbp, examConfirm: { exam: other, acceptedProtocolCodes: ["lbp-chronic"] } }))],
-      [[], [], ["library_protocol_group_other"]]);
+      [[], [], []]);
     //  §4.iz (المراجعة) — **والإعفاءُ لما طابقه التشخيص وحده**: مسوّدةُ حالةٍ أخرى اختارها الكاتبُ من الفهرس (ليست في القائمة القصيرة)، أو بروتوكولٌ
     //  أنشأه المشرفُ بلا مجموعة ⟵ يُمنع على «غير ذلك» وعلى مجموعةٍ مؤكَّدة كما كان قبل D3؛ وعلى مجموعةٍ لم تُؤكَّد لا مانعَ (كما كان).
     const sup = { protocol: proto({ code: "custom-supervisor-1", origin: "library", status: "approved" }) };
-    same("س.ب٦ج **مسوّدةٌ أو بروتوكولٌ بلا مجموعة لم يطابقه التشخيص ⟵ مانعٌ للمجموعة كما كان** («غير ذلك» والمؤكَّدة)",
-      [codes(gate(lib(), { ...opus, examConfirm: { exam: other } })), codes(gate(lib(), { ...opus, examConfirm: { exam: v3Ready, acceptedProtocolCodes: ["opus-777"] } })),
-        codes(gate(lib(), { ...sup, examConfirm: { exam: other } })), codes(gate(lib(), { ...sup, examConfirm: { exam: v3Ready } }))],
-      [["library_protocol_group_other"], ["library_protocol_outside_group"], ["library_protocol_group_other"], ["library_protocol_outside_group"]]); }
+    const wcodes = (r: ReturnType<typeof gate>) => r.log.filter((e) => e.kind === "warning" && e.code.startsWith("library_")).map((e) => e.code);
+    same("س.ب٦ج **مسوّدةٌ أو بروتوكولٌ بلا مجموعة لم يطابقه التشخيص ⟵ تنبيهٌ للمجموعة** (§4.jl — كان مانعاً)، بلا موانعَ زائدة",
+      [codes(gate(lib(), { ...opus, examConfirm: { exam: other } })), wcodes(gate(lib(), { ...opus, examConfirm: { exam: other } })),
+        wcodes(gate(lib(), { ...opus, examConfirm: { exam: v3Ready, acceptedProtocolCodes: ["opus-777"] } })),
+        wcodes(gate(lib(), { ...sup, examConfirm: { exam: other } })), wcodes(gate(lib(), { ...sup, examConfirm: { exam: v3Ready } })),
+        gate(lib(), { ...sup, examConfirm: { exam: other } }).plan.removed.filter((r) => r.code === "forbidden").length],
+      [[], ["library_protocol_group_other"], ["library_protocol_outside_group"], ["library_protocol_group_other"], ["library_protocol_outside_group"], 0]); }
   const dxText = (t: string, ack?: string[]) => gate(lib(), { ...lbp, examConfirm: { exam: { ...v3Ready, ...(ack ? { textSafetyAck: ack } : {}) }, texts: [t] } })
     .blocking.filter((b) => b.code === "exam_text_safety_conflict").map((b) => b.target);
   same("س.ب٧ **النصُّ يخالف ورقةَ السلامة ⟵ مانع** (والإملاءُ العراقيّ «سيوله»، وجوابٌ نصّيّ)، **والنفيُ القريب لا**، **وتأكيدُ الفاحص يرفعه**",

@@ -499,7 +499,7 @@ export async function buildGateContext(ex: any, p: { patientId: number; examId: 
     protocol, exercises: await exerciseMap(ex, exIds), fetchedUrls: p.fetched, searchedUrls: p.searched,
     libraryIds: new Set((await libraryIndex(ex)).map((l) => l.id)), ids, final: p.final, at: p.at,
     examConfirm: exam && isExamV2(readStoredAssessment(exam.assessment)) && examRuleset(readStoredAssessment(exam.assessment)) === "v3"
-      ? { exam: readStoredAssessment(exam.assessment), texts: examSafetyTexts(exam, p.qa ?? []), acceptedProtocolCodes: p.acceptedProtocolCodes ?? [] } : null,
+      ? { exam: readStoredAssessment(exam.assessment), texts: examSafetyTexts(exam, p.qa ?? []), acceptedProtocolCodes: p.acceptedProtocolCodes ?? [], today } : null,
     examPrecautions: exam ? examPrecautions(readStoredAssessment(exam.assessment)) : [],
     //  §4.ix (المراجعة) — G13g: عملياتُ هذه المعاينة نفسِها (بلا رمز بروتوكول).
     examPostOp: exam ? postOpProcedures(readStoredAssessment(exam.assessment), null).procedures : [],

@@ -84,6 +84,8 @@ export async function shortlistForExam(ex: any, exam: Pick<ExamRow, "diagnosis" 
   //  (`libraryProtocolGroupIssue` — القاعدةُ نفسُها في `examConfirmIssues`) كان يدخل القائمةَ فيكتب الكاتبُ عليه ثمّ يُردّ بعد دقائق. يُقرَّر هنا قبل أيّ
   //  نداءٍ للنموذج؛ ومسوّدةُ Bionic AI لا مجموعةَ لها فتبقى — والتشخيصُ الحَكَم.
   //  §4.iz — والقائمةُ نفسُها هي ما طابقه التشخيص: ما لا مجموعةَ له مقبولٌ هنا، والبوّابةُ تقبله لأنّه فيها (`acceptedProtocolCodes`).
-  docs = docs.filter((d) => !libraryProtocolGroupIssue(a, d.code, () => true));
+  //  §4.jl (واقعةُ ٣٣٦٨ — «باركنسون» على «غير ذلك»): **صار اختلافُ المجموعة تنبيهاً** تطبّق معه البوّابةُ موانعَ حالة البروتوكول — فلا يُسقط
+  //  من القائمة: التشخيصُ يختار بروتوكولَ المكتبة أوّلاً.
+  void libraryProtocolGroupIssue;
   return shortlistProtocols(docs, primary, { contextTexts: context, hintCodes, ageYears });
 }
