@@ -629,10 +629,10 @@ async function main() {
     const plK = await planOfJob(Number(jK.id));
     same("ك.١ **«٢٩» حرفياً: الكاتبُ يُعاد إليه التعارضان في كلّ جولة** (الموجاتُ لا تتّسع، وزمنُ يوم الموجات ٥٥ > ٥٠)، والاقتراحُ يُحفظ للتصحيح",
       [roundsK, jK.status, Boolean(plK)], [[[true, true], [true, true]], "succeeded", true]);
-    const apK = await approve(Number(plK.id));
-    same("ك.٢ **الاعتمادُ يُحجب بالتعارضين وحدهما** (٤٠٩ بالرمزين ونصّ «تتّسع لـ٤ مرّات»)",
-      [apK.status, apK.json?.code, (apK.json?.blocking ?? []).map((b: any) => b.code).sort(), /تتّسع لـ4 مرّات/.test(apK.json?.error ?? "")],
-      [409, "proposal_gates_blocking", ["periodic_exceeds_block", "session_minutes_exceeded"], true]);
+    const scK = (await proposal(Number(plK.id))).constraintCheck?.schedule;
+    same("ك.٢ §4.jk — **التعارضان تنبيهان في «جدول الأجهزة» لا يحجبان الاعتماد** (بالرمزين ونصّ «تتّسع لـ٤ مرّات»)",
+      [(scK?.issues ?? []).map((b: any) => b.code).sort(), (scK?.issues ?? []).map((b: any) => b.blocking), (scK?.issues ?? []).some((b: any) => /تتّسع لـ4 مرّات/.test(b.reasonAr))],
+      [["periodic_exceeds_block", "session_minutes_exceeded"], [false, false], true]);
     const pvK = (await call("GET", `/api/physio/plans/${plK.id}/plan-view`, S.sup)).json;
     same("ك.٣ **الورقةُ تقول الحقيقةَ نفسَها**: «لا يبدأ التنفيذ» بالتعارضين، والتيكارُ والمغناطيسُ «أحدهما فقط» بالتناوب، والموجاتُ 4 في الخطّة ويبقى 6 — مرّةً واحدة في عمود العدد لا في التكرار أيضاً",
       [(pvK.exec?.diagnosis?.blockers ?? []).length >= 2, pvK.exec?.devices?.find((d: any) => d.deviceCode === "tecar")?.alternates?.length,
@@ -678,8 +678,9 @@ async function main() {
     await runAgentOnce({ skipReconcile: true });
     const pl28b = await planOfJob(Number((await jobsOf(p28b))[0].id));
     const ap28b = await approve(Number(pl28b.id));
-    same("ك.٦ **وجمعُ الجهازين في كلّ زيارة يتجاوز الدقائق** ⟵ ٤٠٩ «زمنُ الزيارة ٦٥ دقيقة»",
-      [ap28b.status, (ap28b.json?.blocking ?? []).map((b: any) => b.code), /65 دقيقة/.test(ap28b.json?.error ?? "")], [409, ["session_minutes_exceeded"], true]);
+    same("ك.٦ **وجمعُ الجهازين في كلّ زيارة يتجاوز الدقائق** ⟵ §4.jk: يُعتمد بتنبيه «زمنُ الزيارة ٦٥ دقيقة» والنسخةُ ١ تُكتب",
+      [ap28b.status, (ap28b.json?.warnings ?? []).some((w: string) => /65 دقيقة/.test(w)),
+        (await q(`SELECT 1 FROM physio_plan_versions WHERE plan_id = $1 AND version = 1`, [pl28b.id])).length], [200, true, 1]);
     await q(`UPDATE physio_protocol_devices SET centre_use = 'adjunct' WHERE protocol_id = $1 AND device_id IN ($2, $3)`, [P, devId.tecar, devId.megnatik]);
     //  «يُكمَل بعد الزيارات» صراحةً بدل العدد الفرديّ ⟵ يُقبل، والبرنامجُ أطولُ من الزيارات.
     const sch = planSchedule({ totalSessions: 18, sessionsPerWeek: 6, sessionMinutes: 50, devices: [
@@ -696,15 +697,15 @@ async function main() {
     resetModel(); for (let k = 0; k < 3; k++) queues.writer.push(msg([tu("submit_plan", K10)])); queues.reviewer.push(pass());
     await runAgentOnce({ skipReconcile: true });
     const pl10 = await planOfJob(Number((await jobsOf(p10))[0].id));
-    const ap10 = await approve(Number(pl10.id));
+    const sc10 = (await proposal(Number(pl10.id))).constraintCheck?.schedule;
     const ab10 = await fix(Number(pl10.id), { deviceSchedule: [{ deviceCode: "tecar", afterBlock: true }] });
     const fx10 = await fix(Number(pl10.id), { deviceSchedule: [{ deviceCode: "tecar", reassessAr: "يُعاد النظر بعد 6 جلسات: إن لم يخفّ التشنّج يُوقف" }] });
     let ap10b = await approve(Number(pl10.id));
     if (ap10b.json?.code === "proposal_changed") ap10b = await approve(Number(pl10.id));
     const v10 = (await q(`SELECT snapshot FROM physio_plan_versions WHERE plan_id = $1 AND version = 1`, [pl10.id]))[0]?.snapshot;
-    same("ك.١٠ **المساعدُ بلا شرط إعادة نظر يمنع الاعتماد** (٤٠٩ `adjunct_reassess_missing`) و«يُكمَل بعد الزيارات» للتيكار يُردّ ٤٠٠، وكتابةُ الشرط في التصحيح تُقبل والنسخةُ ١ تحمله",
-      [ap10.status, (ap10.json?.blocking ?? []).map((b: any) => b.code), ab10.status, fx10.status, ap10b.status, v10?.devices?.find((d: any) => d.deviceCode === "tecar")?.reassessAr],
-      [409, ["adjunct_reassess_missing"], 400, 200, 200, "يُعاد النظر بعد 6 جلسات: إن لم يخفّ التشنّج يُوقف"]);
+    same("ك.١٠ **المساعدُ بلا شرط إعادة نظر تنبيهٌ في «جدول الأجهزة»** (§4.jk — كان ٤٠٩) و«يُكمَل بعد الزيارات» للتيكار يُردّ ٤٠٠، وكتابةُ الشرط في التصحيح تُقبل والنسخةُ ١ تحمله",
+      [(sc10?.issues ?? []).map((b: any) => [b.code, b.blocking]), ab10.status, fx10.status, ap10b.status, v10?.devices?.find((d: any) => d.deviceCode === "tecar")?.reassessAr],
+      [[["adjunct_reassess_missing", false]], 400, 200, 200, "يُعاد النظر بعد 6 جلسات: إن لم يخفّ التشنّج يُوقف"]);
     //  مراجعةُ Codex على #867: المانعُ له بابُ تصحيحٍ في الواجهة — «جدول الأجهزة» يقرأ الموانعَ والأجهزةَ من الاقتراح، والإزالةُ منه لا ترفع «صُحِّح للقيود».
     const K11 = planK([devLine("exercise", "core", 35), devLine("tecar", "adjunct", 15, { reason_ar: "مساعد", reassess_ar: null })], { sessions_per_week: 6 });
     const p11 = await patient("رائد حميد");
@@ -735,16 +736,16 @@ async function main() {
     const j31 = (await jobsOf(p31))[0];
     const rounds31 = calls.filter((c) => c.role === "writer").slice(1).map((c) => JSON.stringify(c.body).includes("device_range_conflict"));
     const pl31 = await planOfJob(Number(j31.id));
-    const ap31 = await approve(Number(pl31.id));
     const sc31 = (await proposal(Number(pl31.id))).constraintCheck?.schedule;
     const ph1 = (sc31?.phases ?? []).find((x: any) => x.position === 1);
     const pv31 = (await call("GET", `/api/physio/plans/${pl31.id}/plan-view`, S.sup)).json;
     const tec31 = (pv31.exec?.devices ?? []).find((x: any) => x.deviceCode === "tecar");
-    same("ك.١٢ **«٣١» حرفياً: التعارضُ يُعاد إلى الكاتب في كلّ جولة ويحجب الاعتماد** (٤٠٩ `device_range_conflict` بنصّه)، والورقةُ تقوله «لا يبدأ التنفيذ» وتطبع ما في الجدول بلا افتراض، ولوحُ «جدول الأجهزة» يحمل التيكارَ ومراحلَ الخطّة",
-      [rounds31, ap31.status, (ap31.json?.blocking ?? []).map((b: any) => b.code), (pv31.exec?.diagnosis?.blockers ?? []).some((b: string) => /المرحلة الأولى/.test(b) && /يقصره على الزيارات/.test(b) && b.includes(`\u2066${ph1?.sessionFrom}–${ph1?.sessionTo}\u2069`)),
+    same("ك.١٢ **«٣١» حرفياً: التعارضُ يُعاد إلى الكاتب في كلّ جولة وتنبيهٌ للمعتمِد** (§4.jk — كان ٤٠٩ `device_range_conflict`)، والورقةُ تقوله «لا يبدأ التنفيذ» وتطبع ما في الجدول بلا افتراض، ولوحُ «جدول الأجهزة» يحمل التيكارَ ومراحلَ الخطّة",
+      [rounds31, (sc31?.issues ?? []).map((b: any) => b.blocking), (pv31.exec?.diagnosis?.blockers ?? []).some((b: string) => /المرحلة الأولى/.test(b) && /يقصره على الزيارات/.test(b) && b.includes(`\u2066${ph1?.sessionFrom}–${ph1?.sessionTo}\u2069`)),
         tec31?.frequency, (sc31?.issues ?? []).map((i: any) => i.code), Boolean(ph1?.sessionFrom && ph1?.sessionTo)],
-      [[true, true], 409, ["device_range_conflict"], true, "كلّ جلسة (المساعدُ الوحيد)", ["device_range_conflict"], true]);
+      [[true, true], [false], true, "كلّ جلسة (المساعدُ الوحيد)", ["device_range_conflict"], true]);
     const bad31 = await fix(Number(pl31.id), { deviceSchedule: [{ deviceCode: "tecar", visitsFrom: ph1.sessionFrom, visitsTo: ph1.sessionTo + 1 }] });
+    const scBad31 = (await proposal(Number(pl31.id))).constraintCheck?.schedule;
     const fx31 = await fix(Number(pl31.id), { deviceSchedule: [{ deviceCode: "tecar", visitsFrom: ph1.sessionFrom, visitsTo: ph1.sessionTo }] });
     let ap31b = await approve(Number(pl31.id));
     if (ap31b.json?.code === "proposal_changed") ap31b = await approve(Number(pl31.id));
@@ -752,10 +753,10 @@ async function main() {
     const row31 = (await q(`SELECT pd.visits_from, pd.visits_to FROM physio_plan_devices pd JOIN devices d ON d.id = pd.device_id WHERE pd.plan_id = $1 AND d.code = 'tecar'`, [pl31.id]))[0];
     const pv31b = (await call("GET", `/api/physio/plans/${pl31.id}/plan-view`, S.sup)).json;
     const span = `${ph1.sessionFrom}–${ph1.sessionTo}`;
-    same("ك.١٣ **والنطاقُ الصريح**: نطاقٌ لا يوافق المرحلة يبقى مانعاً، والموافقُ يُقبل والنسخةُ ١ وصفُّ الخطّة يحملانه، والورقةُ «كلّ جلسة في الزيارات …» بعددها",
-      [(bad31.json?.blocking ?? []).map((b: any) => b.code), fx31.status, (fx31.json?.blocking ?? []).length, ap31b.status, [v31?.devices?.find((x: any) => x.deviceCode === "tecar")?.visitsFrom, v31?.devices?.find((x: any) => x.deviceCode === "tecar")?.visitsTo],
+    same("ك.١٣ **والنطاقُ الصريح**: نطاقٌ لا يوافق المرحلة يبقى تنبيهاً (§4.jk)، والموافقُ يُقبل والنسخةُ ١ وصفُّ الخطّة يحملانه، والورقةُ «كلّ جلسة في الزيارات …» بعددها",
+      [[bad31.status, ...(scBad31?.issues ?? []).map((b: any) => b.code)], fx31.status, (fx31.json?.blocking ?? []).length, ap31b.status, [v31?.devices?.find((x: any) => x.deviceCode === "tecar")?.visitsFrom, v31?.devices?.find((x: any) => x.deviceCode === "tecar")?.visitsTo],
         [row31?.visits_from, row31?.visits_to], (pv31b.exec?.devices ?? []).find((x: any) => x.deviceCode === "tecar")?.frequency?.replace(/[\u2066\u2069]/g, ""), (pv31b.exec?.devices ?? []).find((x: any) => x.deviceCode === "tecar")?.count],
-      [["device_range_conflict"], 200, 0, 200, [ph1.sessionFrom, ph1.sessionTo], [ph1.sessionFrom, ph1.sessionTo], `كلّ جلسة في الزيارات ${span}`, `${ph1.sessionTo - ph1.sessionFrom + 1} زيارات`]);
+      [[200, "device_range_conflict"], 200, 0, 200, [ph1.sessionFrom, ph1.sessionTo], [ph1.sessionFrom, ph1.sessionTo], `كلّ جلسة في الزيارات ${span}`, `${ph1.sessionTo - ph1.sessionFrom + 1} زيارات`]);
     //  الكاتبُ نفسُه بنطاقٍ صريحٍ موافق ⟵ جولةٌ واحدة بلا إعادة، والاعتمادُ مباشرة.
     const p31c = await patient("مهند فلاح");
     await sign(p31c, "ألم أسفل الظهر المزمن غير النوعي", plain());

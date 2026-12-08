@@ -47,7 +47,7 @@ export function EvalDetails({ meta: m }: { meta: EvalMeta }) {
       </p>
       <div className="rounded border border-red-300 bg-red-50 text-red-900 p-2 space-y-0.5" data-testid="eval-not-executable">
         <b>غيرُ قابلٍ للتنفيذ</b> — مقترحُ تجربة محفوظٌ كما صدر.
-        {(m.scheduleIssues ?? []).filter((x) => x.kind === "blocking").length > 0 && <div>ولو كان خطّةً لمنع اعتمادَه:</div>}
+        {(m.scheduleIssues ?? []).filter((x) => x.kind === "blocking").length > 0 && <div>ولو كان خطّةً لنُبِّه المعتمِدُ إلى:</div>}
         {(m.scheduleIssues ?? []).filter((x) => x.kind === "blocking").map((x, i) => <div key={i} data-testid={`eval-issue-${x.code}`}>• {x.reasonAr}</div>)}
       </div>
       {m.examChangedSince && <p className="m-0 text-amber-800" data-testid="eval-exam-changed">تغيّرت المعاينةُ بعد هذه التجربة — الخلاصةُ تقرأ المعاينةَ كما هي الآن.</p>}

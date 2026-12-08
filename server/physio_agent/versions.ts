@@ -571,7 +571,9 @@ export const SCHEDULE_FIX_CODES = new Set(["periodic_exceeds_block", "session_mi
   "adjunct_reason_missing", "adjunct_reassess_missing", "device_range_invalid", "device_range_conflict", "device_range_unresolved",
   ...Array.from(EXERCISE_DOSE_CODES)]);
 function proposalScheduleCheck(res: EditGateResult) {
-  const issues = res.blocking.filter((b) => SCHEDULE_FIX_CODES.has(b.code)).map((b) => ({ code: b.code, target: b.target, reasonAr: b.reasonAr }));
+  //  §4.jk — موانعُ الجرعة (`blocking: true`) وتنبيهاتُ الجدول والجهاز المساعد (`blocking: false` — لا تحجب الاعتماد) في اللوح نفسِه.
+  const issues = [...res.blocking.map((b) => ({ b, blocking: true })), ...res.warnings.map((b) => ({ b, blocking: false }))]
+    .filter(({ b }) => SCHEDULE_FIX_CODES.has(b.code)).map(({ b, blocking }) => ({ code: b.code, target: b.target, reasonAr: b.reasonAr, blocking }));
   return {
     issues,
     devices: res.snapshot.devices.filter((d) => d.deviceCode !== "exercise").map((d) => ({ deviceCode: d.deviceCode, ...(d.variantKey ? { variantKey: d.variantKey } : {}), nameAr: d.nameAr, use: d.use,

@@ -659,13 +659,22 @@ async function main() {
     gate(oolPlan({ sources: [{ title: "g", url: "HTTPS://Example.org/guide/?utm_source=x#top", org: null, year: null, used_for: null }] }), { protocol: null }).blocking.map((b) => b.code),
     gate(oolPlan({ sources: [] }), { protocol: null }).blocking.map((b) => b.code)],
     [["source_not_fetched"], ["source_not_fetched"], [], ["sources_missing"]]);
+  same("G.13٢ §4.jk — **وفي الجولة الأخيرة بلا مصادر تنبيهٌ لا منع** (قاعدةُ المالك «التنبيه بدل الحظر»)", (() => {
+    const r = gate(oolPlan({ sources: [] }), { protocol: null, final: true });
+    return [r.blocking.map((b) => b.code), r.log.filter((e) => e.kind === "warning").map((e) => e.code).includes("sources_missing")]; })(),
+    [[], true]);
   same("G.13a بوضع المكتبة: المصدرُ الذي لم يظهر يسقط ولا يمنع", (() => { const r = gate(lib({ sources: [{ title: "n", url: NICE, org: null, year: null, used_for: null },
     { title: "x", url: "https://x.example", org: null, year: null, used_for: null }] })); return [r.plan.sources.map((s) => s.url), r.blocking.length]; })(), [[NICE], 0]);
   //  §4.ix — **مسوّدةُ Bionic AI لم تعد مانعة** (تدخل المكتبةَ ويُبنى عليها): تُكتب بتنبيهٍ أوّلَ الخطّة؛ والمؤرشفُ مانعٌ كما كان.
-  same("G.13b بروتوكولٌ مؤرشف ⟵ مانع، ومسوّدةُ Bionic AI ⟵ لا مانع وتنبيهٌ أوّلَ الخطّة وسطرٌ في السجلّ (§4.ix)", [gate(lib(), { protocol: proto({ isArchived: true }) }).blocking.map((b) => b.code),
+  same("G.13b بروتوكولٌ مؤرشف ⟵ مانعٌ في الجولات (يُعاد إلى الكاتب) وتنبيهٌ في الأخيرة (§4.jk)، ومسوّدةُ Bionic AI ⟵ لا مانع وتنبيهٌ أوّلَ الخطّة وسطرٌ في السجلّ (§4.ix)", [gate(lib(), { protocol: proto({ isArchived: true }) }).blocking.map((b) => b.code),
     (() => { const r = gate(lib(), { protocol: proto({ origin: "opus", status: "draft" }) });
       return [r.blocking.map((b) => b.code), r.plan.alerts?.[0], r.log.filter((e) => e.code === "protocol_unapproved").map((e) => e.kind)]; })()],
-    [["protocol_missing"], [[], "البروتوكولُ اقترحه Bionic AI من حالةٍ سابقة ولم يعتمده المشرفُ بعد — راجِعه قبل الاعتماد", ["warning"]]]);
+    [["protocol_archived"], [[], "البروتوكولُ اقترحه Bionic AI من حالةٍ سابقة ولم يعتمده المشرفُ بعد — راجِعه قبل الاعتماد", ["warning"]]]);
+  same("G.13b٢ §4.jk — **المؤرشفُ في الجولة الأخيرة تنبيهٌ والخطّةُ تُكتب**، والمحذوفُ مانعٌ في كلّ جولة", (() => {
+    const r = gate(lib(), { protocol: proto({ isArchived: true }), final: true });
+    const m = gate(lib(), { protocol: null, final: true });
+    return [r.blocking.map((b) => b.code), r.log.find((e) => e.code === "protocol_archived")?.kind, r.plan.devices.length > 0, m.blocking.map((b) => b.code)]; })(),
+    [[], "warning", true, ["protocol_missing"]]);
   same("G.13c **مسوّدةُ المكتبة سطرٌ في السجلّ بلا تنبيهٍ ظاهر (التبسيط)، والمعتمَدُ بلا شيء** (§4.ix)", [gate(lib(), { protocol: proto({ status: "draft" }) }).plan.alerts?.[0] ?? null,
     gate(lib(), { protocol: proto({ status: "draft" }) }).log.filter((e) => e.code === "protocol_unapproved").map((e) => e.kind),
     (gate(lib(), { protocol: proto() }).plan.alerts ?? []).some((a) => /المشرف/.test(a))],
@@ -2201,10 +2210,11 @@ async function main() {
     await q(`UPDATE physio_protocols SET is_archived = false WHERE id = $1`, [P]);
     const jg1 = (await jobsOf(pg1))[0];
     const og1 = await call("GET", `/api/physio/exams/${eg1}/opus-job`, S.spec);
-    same("N.1 **بوّابةٌ تغلق عند الحفظ ⟵ تفشل الوظيفة ويُنبَّه المعتمِدون والفاحص**، والرموزُ في `error_detail` وأسبابُها العربية على اللوح",
-      [jg1.status, jg1.error_code, jg1.error_detail, (await outbox("physio_opus_plan_ready", bg1)).length > 0,
-        (await outbox("physio_opus_questions", bg1)).some((r) => r.target_user_ids.includes(SPEC)), og1.json?.job?.blockingGates],
-      ["failed", "gates_blocking", "protocol_missing", true, true, [{ code: "protocol_missing", reasonAr: "البروتوكولُ غيرُ موجود أو مؤرشف" }]]);
+    //  §4.jk — المؤرشفُ عند الحفظ صار تنبيهاً (قاعدةُ المالك «التنبيه بدل الحظر»): الخطّةُ تُحفظ والتنبيهُ في سجلّ البوّابات، والمعتمِدون يُنبَّهون.
+    same("N.1 **بروتوكولٌ أُرشف عند الحفظ ⟵ تُحفظ الخطّةُ بتنبيه `protocol_archived`** (§4.jk — كان يُفشل الوظيفة)، ويُنبَّه المعتمِدون، ولا موانعَ على اللوح",
+      [jg1.status, jg1.error_code, (jg1.result?.gateLog ?? []).filter((e: any) => e.code === "protocol_archived").map((e: any) => e.kind).slice(-1)[0],
+        (await outbox("physio_opus_plan_ready", bg1)).length > 0, og1.json?.job?.blockingGates ?? []],
+      ["succeeded", null, "warning", true, []]);
     same("N.1ب **وأخذُ الوظيفة يُكتب في التدقيق** (`claim`)",
       Number((await q(`SELECT count(*) FROM audit_log WHERE entity_type = 'physio_agent_job' AND entity_id = $1 AND action = 'claim'`, [jg1.id]))[0].count) >= 1, true);
 
@@ -2830,7 +2840,7 @@ async function main() {
         same("PF.10هـ §4.iz **اعتمادُ الخطّة على المسوّدة مع «غير ذلك» ⟵ ينجح** (لا `library_protocol_*` في بوّابة الاعتماد)",
           [apO.status, /library_protocol/.test(JSON.stringify(apO.json ?? {}))], [200, false]);
       }
-      // (f) المؤرشفُ مانعٌ كما كان ولو طابق.
+      // (f) المؤرشفُ: يُعاد إلى الكاتب في الجولات وتنبيهٌ في الأخيرة (§4.jk).
       {
         const pf5 = await patient("مؤرشف");
         await sign(pf5, { diagnosis: "إبهام زنادي مع تيبّس" }); await waitJobs(pf5, 1); await onlyThis(pf5);
@@ -2839,9 +2849,9 @@ async function main() {
           msg([tu("submit_plan", onDraft())]), msg([tu("submit_plan", onDraft())]));
         try { await runAgentOnce({ skipReconcile: true }); } finally { await q(`UPDATE physio_protocols SET is_archived = false WHERE id = $1`, [draftId]); }
         const jf5 = (await jobsOf(pf5))[0];
-        same("PF.11 **بروتوكولٌ أُرشف ⟵ `protocol_missing` مانعٌ كما كان** (المسوّدةُ وحدها صارت تمرّ)", [jf5.status, jf5.error_detail], ["failed", "protocol_missing"]);
-        same("PF.11ب §4.iy **البوّابةُ المانعة في «matched» بلا مراجع**: تُعيد الكاتبَ في الجولتين الأوليين وتُفشل في الأخيرة `gates_blocking` — ولا مراجعَ ولا تخطٍّ مسجَّل",
-          [jf5.error_code, writerCalls().length, calls.filter((c) => c.role === "reviewer").length, jf5.result?.reviewSkipped ?? null], ["gates_blocking", 3, 0, null]);
+        same("PF.11 **بروتوكولٌ أُرشف ⟵ يُعاد إلى الكاتب في الجولتين وتنبيهٌ في الأخيرة** (§4.jk — كان `protocol_missing` مانعاً)", [jf5.status, jf5.error_detail ?? null], ["succeeded", null]);
+        same("PF.11ب §4.iy × §4.jk **البوّابةُ في «matched» بلا مراجع**: تُعيد الكاتبَ في الجولتين الأوليين وتمرّ بتنبيهٍ في الأخيرة — ولا مراجع، والتخطّي مسجَّل",
+          [jf5.error_code ?? null, writerCalls().length, calls.filter((c) => c.role === "reviewer").length, jf5.result?.reviewSkipped ?? null], [null, 3, 0, "matched"]);
       }
 
       // (h) §4.ix (المراجعة) — مسوّدةٌ حُذفت خطّتُها المصدر لا تُستعمل، ومسوّدةٌ لحالةٍ بعد عملية لا تُطابَق لمن لا تسجّل معاينتُه العملية.
@@ -3091,6 +3101,10 @@ async function sectionEvidenceProgramsGoals() {
   same("B.4l٢ **وسببٌ أقصرُ من ثلاثة أحرف لا يُعدّ سبباً**",
     gateB(libB({ devices: [devB("megnatik")], removed_devices: [{ device_code: "electro", reason_ar: "x", reason_en: null },
       { device_code: "tecar", reason_ar: "معدنٌ في المنطقة", reason_en: null }] })).blocking.find((x) => x.code === "against_device_preferred_exists")?.after, ["electro"]);
+  same("B.4k٢ §4.jk — **وفي الجولة الأخيرة تنبيهٌ لا منع** بالمسموح نفسِه",
+    (() => { const r = gateB(libB({ devices: [devB("megnatik")] }), { final: true });
+      return [r.blocking.map((x) => x.code), r.log.find((x) => x.code === "against_device_preferred_exists")?.kind, r.log.find((x) => x.code === "against_device_preferred_exists")?.after]; })(),
+    [[], "warning", ["electro", "tecar"]]);
   same("B.4m **ما يسنده الدليلُ ممنوعٌ بالمعاينة ⟵ غيرُ الموصى به وحده يمرّ، ويبقى إلزامياً**: `allowedPlanDevices` = [megnatik]، وخطّةٌ بالتمرين وحده ⟵ `no_device` بالمغناطيس",
     (() => {
       const forbidden = [{ deviceCode: "electro", reasonAr: "منظّم", source: "exam" as const }, { deviceCode: "tecar", reasonAr: "معدن", source: "exam" as const }];

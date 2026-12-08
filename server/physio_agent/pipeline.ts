@@ -335,7 +335,8 @@ async function runJobTimed(job: JobRecord, rt: Runtime, tm: Timer): Promise<Outc
       const entries = scheduleGateEntries(res.plan);
       if (entries.length) {
         if (!final) { res.blocking.push(...entries); res.log.push(...entries); }
-        else res.log.push(...entries.map((e) => ({ ...e, kind: "warning" as const, reasonAr: `يمنع الاعتمادَ حتى يُصحَّح: ${e.reasonAr}` })));
+        //  §4.jk — الاعتمادُ لا يُحجب بالجدول بعد اليوم: تنبيهٌ يراه المعتمِد.
+        else res.log.push(...entries.map((e) => ({ ...e, kind: "warning" as const, reasonAr: `تنبيه: ${e.reasonAr}` })));
       }
     }
     if (rev && rev.previousSnapshot) {
