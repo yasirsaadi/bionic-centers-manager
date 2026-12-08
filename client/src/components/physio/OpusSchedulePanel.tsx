@@ -14,7 +14,8 @@ import { opusPost } from "@/lib/opus_agent";
 import { snapLineKey } from "@shared/physio_device_variant";
 
 export interface ScheduleCheck {
-  issues: { code: string; target: string | null; reasonAr: string }[];
+  /** §4.jk — `blocking: false` تنبيهٌ لا يحجب الاعتماد (الجدولُ والجهازُ المساعد)؛ وجرعةُ التمرين مانعةٌ كما كانت. */
+  issues: { code: string; target: string | null; reasonAr: string; blocking?: boolean }[];
   devices: { deviceCode: string; variantKey?: string; nameAr: string; use: "core" | "adjunct"; minutes: number | null; everyDays: number | null; times: number | null;
     afterBlock: boolean; reasonAr: string | null; reassessAr: string | null; visitsFrom?: number | null; visitsTo?: number | null }[];
   /** §4.ia التكملة ٤ — عددُ الزيارات ونطاقُ كلّ مرحلة، ليكتب المعتمِدُ نطاقَ الجهاز بالزيارات. */
@@ -27,7 +28,7 @@ export interface ScheduleCheck {
 type ExDraft = { sets?: string; reps?: string; hold?: string; rest?: string; visitNote?: string; noHome?: boolean; times?: string; days?: string; homeNote?: string };
 const RANGE_CODES = ["device_range_conflict", "device_range_unresolved", "device_range_invalid"];
 
-export const scheduleBlocksApproval = (s: ScheduleCheck | null | undefined): boolean => Boolean(s && s.issues.length > 0);
+export const scheduleBlocksApproval = (s: ScheduleCheck | null | undefined): boolean => Boolean(s && s.issues.some((i) => i.blocking !== false));
 
 type Draft = { minutes?: string; times?: string; afterBlock?: boolean; reasonAr?: string; reassessAr?: string; remove?: boolean; visitsFrom?: string; visitsTo?: string };
 const SHOCKWAVE = "shockwaves";
@@ -88,10 +89,13 @@ export function OpusSchedulePanel({ planId, check, agentJobId, proposalHash, onC
   const shown = check.devices.filter((d) => byDevice.has(snapLineKey(d)) || minutesFor);
   const dirty = Object.values(draft).some((d) => Object.keys(d).length > 0) || Object.values(exDraft).some((d) => Object.keys(d).length > 0);
   const exercises = check.exercises ?? [];
+  const blocks = scheduleBlocksApproval(check);
 
   return (
-    <section className="rounded-md border-2 border-red-400 bg-red-50/60 p-2.5 space-y-2.5 min-w-0" data-testid="opus-schedule">
-      <h3 className="m-0 text-sm font-bold text-red-950 flex items-center gap-1.5"><CalendarClock className="w-4 h-4" /> جدول الأجهزة وجرعة التمارين — يمنع الاعتمادَ حتى يُصحَّح</h3>
+    <section className={`rounded-md border-2 ${blocks ? "border-red-400 bg-red-50/60" : "border-amber-300 bg-amber-50/60"} p-2.5 space-y-2.5 min-w-0`} data-testid="opus-schedule">
+      <h3 className="m-0 text-sm font-bold text-red-950 flex items-center gap-1.5" data-testid={blocks ? "opus-schedule-blocks" : "opus-schedule-warns"}><CalendarClock className="w-4 h-4" /> {blocks
+        ? "جدول الأجهزة وجرعة التمارين — يمنع الاعتمادَ حتى يُصحَّح"
+        : "جدول الأجهزة — تنبيه: يمكنك الاعتمادُ كما هو، أو صحّحه هنا"}</h3>
       <ul className="m-0 ps-4 text-sm text-red-950 space-y-0.5" data-testid="opus-schedule-issues">
         {check.issues.map((i, k) => <li key={k}>{i.reasonAr}</li>)}
       </ul>

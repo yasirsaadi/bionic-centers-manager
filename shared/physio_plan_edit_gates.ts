@@ -12,7 +12,7 @@ import { BTL_TO_PROTOCOL_KEY, allowedPlanDevices, allowedPlanDeviceTiers, isAgai
 import { arDigits, normalizeSourceUrl, protocolSessionCeiling } from "./physio_agent";
 import { TOTAL_SESSIONS_MAX, doseError, normalizeDose } from "./physio_protocols";
 import { btlLineText, protocolUnapprovedAlert } from "./physio_agent_gates";
-import { adjunctMetadataIssues, DEVICE_RANGE_TEXT_CODES, planSchedule } from "./physio_plan_schedule";
+import { adjunctMetadataIssues, planSchedule } from "./physio_plan_schedule";
 import { EXERCISE_DOSE_UNITS_MISSING, exerciseDoseIssues } from "./physio_exercise_dose";
 import { EXERCISE_DEVICE_CODE } from "./physio_plans";
 import { canonicalJson, clone, editFromSnapshot, type PlanEdit, type PlanSnapshot, type SnapForbidden } from "./physio_plan_versions";
@@ -111,7 +111,8 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   }
   // ── EG15 — البروتوكول ──
   if (library && candidate.protocolId && !pr) always("protocol_missing", `protocol:${candidate.protocolId}`);
-  else if (library && pr?.isArchived) (policy === "direct_edit" ? warn : always)("protocol_archived", `protocol:${pr.id}`);
+  //  §4.jk — المؤرشفُ تنبيهٌ في كلّ سياسة (قاعدةُ المالك «التنبيه بدل الحظر»)؛ والمحذوفُ يبقى مانعاً: لا صفَّ يُربط به.
+  else if (library && pr?.isArchived) warn("protocol_archived", `protocol:${pr.id}`);
   //  EG15b — §4.ix: **بروتوكولٌ لم يعتمده المشرف** — تنبيهٌ في سجلّ كلّ نسخة (لا يغيّر اللقطة: التنبيهُ في الخطّة من وقت كتابتها).
   else if (library && pr && pr.status !== "approved") warn("protocol_unapproved", `protocol:${pr.id}`, protocolUnapprovedAlert(pr.origin));
 
@@ -379,7 +380,7 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
         const explained = (code: string) => [...fixed.removed, ...(base?.removed ?? [])].some((r) => r.deviceCode === code && r.reasonAr.trim().length >= 3);
         const unexplained = tiers.preferred.filter((c) => !explained(c));
         if (unexplained.length) {
-          (policy === "direct_edit" ? warn : always)("against_device_preferred_exists", "devices");
+          warn("against_device_preferred_exists", "devices"); // §4.jk — تنبيهٌ في كلّ سياسة
           log[log.length - 1].after = unexplained;
         } else if (tiers.preferred.length) warn("against_device_only", "devices");
       }
@@ -388,10 +389,11 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   // ── EG17 — §4.ia: **الجدولُ الفعليّ** (التناوبُ والدوريُّ ويومُ الموجات): زمنُ الزيارة لا يتجاوز مدّةَ الجلسة، والدوريُّ يتّسع للزيارات أو يُكتب
   //    «يُكمَل بعدها»، والجرعةُ الفردية لا تتجاوز المرجعية — مانعٌ في كلّ سياسة، كقيود المعاينة.
   //  ونصُّ الجهاز ونطاقُه (التجربة ٣١): مانعٌ لاعتماد الاقتراح، وتنبيهٌ في تعديل نسخةٍ قديمة لم يكن فيها نطاقٌ يُكتب.
-  for (const i of planSchedule(fixed).issues) (i.kind === "blocking" && (policy === "approval" || !DEVICE_RANGE_TEXT_CODES.has(i.code)) ? always : warn)(i.code, i.target, i.reasonAr);
+  //  §4.jk — **تنبيهٌ لا منع** في كلّ سياسة (قرارُ المالك ٢٠٢٦-١٢-٠٨ على البند ٣): يظهر للمعتمِد في «جدول الأجهزة» وفي إشعار الاعتماد.
+  for (const i of planSchedule(fixed).issues) warn(i.code, i.target, i.reasonAr);
   //  ولاعتماد الاقتراح: الجهازُ المساعد بسببٍ خاصٍّ بالمريض وشرطِ إعادة نظر (مراجعةُ Codex على #863) — والتصحيحُ قبل الاعتماد
   //  (`deviceSchedule` بالسبب والشرط، أو إزالةُ الجهاز). لا يُطبَّق على تعديل نسخةٍ معتمَدة قديمة لم يكن فيها الحقلان.
-  if (policy === "approval") for (const i of adjunctMetadataIssues(fixed.devices)) always(i.code, i.target, i.reasonAr);
+  if (policy === "approval") for (const i of adjunctMetadataIssues(fixed.devices)) warn(i.code, i.target, i.reasonAr); // §4.jk
   //  §4.ib — **جرعةُ الزيارة وتكرارُ البيت قرارٌ منظّم**: نصٌّ يجمعهما بلا قرار، أو ملاحظةُ زيارةٍ فيها تكرار، يمنع اعتمادَ الاقتراح حتى يُكتب القرار.
   //  ولا يمسّ تعديلَ نسخةٍ معتمَدة قديمة (كانت تُقرأ بالنصّ).
   if (policy === "approval") for (const i of exerciseDoseIssues(fixed.phases)) always(i.code, i.target, i.reasonAr);
@@ -415,7 +417,7 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
 
   // ── EG13c — المقاييس ──
   //  خارجَ المكتبة لا بروتوكولَ تُقرأ منه المقاييس: ما كان للخطّة مقاييسُ لا تُمحى بتعديل (والخطّةُ بلاها من أوّلها تبقى كما اعتُمدت).
-  if (!library && base?.measuresOwn && base.measures.length && (!fixed.measuresOwn || !fixed.measures.length)) always("measures_required_ool", "measures");
+  if (!library && base?.measuresOwn && base.measures.length && (!fixed.measuresOwn || !fixed.measures.length)) warn("measures_required_ool", "measures"); // §4.jk
   const seenM = new Set<string>();
   fixed.measures = fixed.measures.filter((m) => {
     if (!m.code || !m.nameAr || !m.nameEn || !Number.isFinite(m.min) || !Number.isFinite(m.max) || m.min >= m.max || seenM.has(m.code)) {
@@ -432,7 +434,7 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
       return false;
     });
   }
-  if (!library && !fixed.sources.length) always("sources_missing", "sources");
+  if (!library && !fixed.sources.length) warn("sources_missing", "sources"); // §4.jk
   // ── EG14 — خطّةٌ فارغة ──
   const exerciseCount = fixed.phases.reduce((n, p) => n + p.exercises.length, 0);
   if (!fixed.devices.length && !exerciseCount) always("empty_plan", null);

@@ -104,7 +104,7 @@ export async function planViewPayload(ex: any, a: {
       surgAr ? `العملية: ${surgAr}${surgDays == null || surgDays < 0 ? "" : surgDays === 0 ? " (أُجريت اليوم)" : ` (منذ ${surgDays} ${surgDays === 1 ? "يوم" : surgDays <= 10 ? "أيّام" : "يوماً"})`}` : null].filter(Boolean).join(" — ") : null;
     checks = doseChecks(s, { irritability: core.irritability ?? null, painNow: core.painNow ?? null, painWorstWeek: core.painWorstWeek ?? null, fac: core.fac ?? null });
     //  §4.ia — ما يمنع الاعتمادَ من الجدول الفعليّ يصل خلاصةَ الطبيب بالنصّ نفسِه.
-    checks.unshift(...exec.schedule.issues.map((x) => ({ severity: "warning" as const, textAr: x.kind === "blocking" ? `يمنع الاعتماد: ${x.reasonAr}` : x.reasonAr })));
+    checks.unshift(...exec.schedule.issues.map((x) => ({ severity: "warning" as const, textAr: x.kind === "blocking" ? `تنبيه: ${x.reasonAr}` : x.reasonAr }))); // §4.jk — تنبيهٌ لا يمنع
     summary = doctorSummary({
       diagnosis: a.exam?.diagnosis ?? null, chiefComplaint: a.exam?.chiefComplaint ?? null, diagnosisStructured, measured, protocolTitle, mode: s.mode,
       agentAssumptions: a.assumptions ?? [], missing: Array.from(new Set([...mustAsk, ...unknown])), redFlags: redFlagsOf(assessment),

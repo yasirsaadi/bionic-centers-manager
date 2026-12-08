@@ -297,6 +297,7 @@ export const GATE_REASONS: Record<string, string> = {
   sources_missing: "خطّةٌ خارج المكتبة بلا مصادر",
   source_dropped: "مصدرٌ لم يظهر في البحث",
   protocol_missing: "البروتوكولُ غيرُ موجود أو مؤرشف",
+  protocol_archived: "البروتوكولُ مؤرشف",
   protocol_unapproved: "البروتوكولُ مسوّدةٌ لم يعتمدها المشرفُ بعد",
   protocol_postop_unrecorded: "هذا البروتوكولُ اقترحه Bionic AI لحالةٍ بعد عملية، ومعاينةُ المريض لا تسجّل العمليةَ فلا تُطبَّق قيودُها الافتراضية — اختر بروتوكولَ المكتبة لما بعد العملية أو اكتب الخطّةَ خارجَ المكتبة",
   measure_dropped: "مقياسٌ غيرُ صالح",
@@ -734,10 +735,12 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
   //  §4.iw — **تنبيهاتُ الخطّة**: الخادمُ أوّلاً ثمّ الكاتب، بلا تكرار (والمفتاحُ غائبٌ بلا تنبيه — فبصمةُ ما قبلها كما هي).
   { const al = mergePlanAlerts(protoAlerts, examAlerts, s.alertsAr); if (al.length) plan.alerts = al; }
   //  G13b — بروتوكولُ المكتبة موجودٌ حيٌّ (والمسوّدةُ — ومنها مسوّداتُ Bionic AI منذ §4.ix — تمرّ بتنبيه G13c).
-  if (library && (!pr || pr.id !== s.protocolId || pr.isArchived)) {
+  if (library && (!pr || pr.id !== s.protocolId)) {
     add({ code: "protocol_missing", kind: "blocking", target: `protocol:${s.protocolId}`, reasonAr: GATE_REASONS.protocol_missing });
     return done();
   }
+  //  §4.jk — المؤرشفُ موجود: يُعاد إلى الكاتب في جولاته، وفي الأخيرة تنبيهٌ لا منع (قاعدةُ المالك «التنبيه بدل الحظر»).
+  if (library && pr?.isArchived) add({ code: "protocol_archived", kind: ctx.final ? "warning" : "blocking", target: `protocol:${pr!.id}`, reasonAr: GATE_REASONS.protocol_archived });
   //  G13g — §4.ix (المراجعة): **مسوّدةُ Bionic AI لحالةٍ بعد عملية** على مريضٍ لا تسجّل معاينتُه العمليةَ نفسَها: القيودُ الافتراضية بعد العملية تُعرف
   //  برمز بروتوكول المكتبة (`PROTOCOL_PROCEDURE`) ورمزُ المسوّدة `opus-<id>` ليس منها — فلا تُكتب خطّةٌ عليها تسقط عنها تلك القيودُ بصمت.
   if (library && pr && pr.origin === "opus" && pr.sourcePostOp?.length
@@ -957,7 +960,7 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
         const tiers = allowedPlanDeviceTiers(ctx, true);
         const explained = (code: string) => plan.removed.some((r) => r.deviceCode === code && r.reasonAr.trim().length >= 3);
         const unexplained = tiers.preferred.filter((c) => !explained(c));
-        if (unexplained.length) add({ code: "against_device_preferred_exists", kind: "blocking", target: "devices", reasonAr: GATE_REASONS.against_device_preferred_exists, after: unexplained });
+        if (unexplained.length) add({ code: "against_device_preferred_exists", kind: ctx.final ? "warning" : "blocking", target: "devices", reasonAr: GATE_REASONS.against_device_preferred_exists, after: unexplained });
         else if (tiers.preferred.length) add({ code: "against_device_only", kind: "warning", target: "devices", reasonAr: GATE_REASONS.against_device_only, after: tiers.preferred });
       }
     }
@@ -973,7 +976,7 @@ export function applyPlanGates(s: SubmittedPlan, ctx: GateContext): GateResult {
       else add({ code: "source_dropped", kind: "removed", target: src.url || src.title, reasonAr: GATE_REASONS.source_dropped });
     }
   } else {
-    if (!s.sources.length) add({ code: "sources_missing", kind: "blocking", target: "sources", reasonAr: GATE_REASONS.sources_missing });
+    if (!s.sources.length) add({ code: "sources_missing", kind: ctx.final ? "warning" : "blocking", target: "sources", reasonAr: GATE_REASONS.sources_missing });
     for (const src of s.sources) {
       if (!src.url || !inFetched(src.url)) add({ code: "source_not_fetched", kind: "blocking", target: src.url || src.title, reasonAr: GATE_REASONS.source_not_fetched });
       else plan.sources.push(src);

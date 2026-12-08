@@ -273,17 +273,17 @@ async function main() {
       const amend = applyEditGates(withMg(), ev(), "opus_amend", withMg());
       return [kept.blocking.map((x) => x.code), kept.warnings.map((w) => w.code), amend.snapshot.devices.map((x) => x.deviceCode), amend.blocking.length]; })(),
       [[], ["against_evidence_kept"], ["electro", "megnatik"], 0]);
-    same("P.7ir3 **المغناطيسُ وحده والتحفيزُ والتيكارُ مسموحان بلا سبب ⟵ مانعٌ لاعتماد الاقتراح وتعديل Bionic AI**، وفي التعديل المباشر قرارُ المعتمِد تنبيه، "
+    same("P.7ir3 **المغناطيسُ وحده والتحفيزُ والتيكارُ مسموحان بلا سبب ⟵ تنبيهٌ في كلّ سياسة** (§4.jk — كان مانعاً لاعتماد الاقتراح وتعديل Bionic AI)، "
       + "وما يسنده الدليلُ ممنوعٌ كلُّه ⟵ لا شيء", (() => {
       const ap = applyEditGates(onlyMg(), ev(), "approval", null);
       const am = applyEditGates(onlyMg(), ev(), "opus_amend", baseSnap());
       const de = applyEditGates(onlyMg(), ev(), "direct_edit", baseSnap());
       const forb = applyEditGates(onlyMg(), ev({ forbidden: [...baseSnap().forbidden, { deviceCode: "electro", nameAr: "التحفيز", reasonAr: "منظّم", source: "exam" },
         { deviceCode: "tecar", nameAr: "التيكار", reasonAr: "معدن", source: "exam" }] }), "approval", null);
-      return [ap.blocking.find((x) => x.code === "against_device_preferred_exists")?.after, am.blocking.some((x) => x.code === "against_device_preferred_exists"),
-        de.blocking.some((x) => x.code.startsWith("against_")), de.warnings.some((w) => w.code === "against_device_preferred_exists"),
+      return [ap.warnings.find((x) => x.code === "against_device_preferred_exists")?.after, [ap, am, de].map((r) => r.blocking.some((x) => x.code.startsWith("against_"))),
+        am.warnings.some((w) => w.code === "against_device_preferred_exists"), de.warnings.some((w) => w.code === "against_device_preferred_exists"),
         [...forb.blocking, ...forb.warnings].filter((x) => x.code.startsWith("against_")).map((x) => x.code)]; })(),
-      [["electro", "tecar"], true, false, true, []]);
+      [["electro", "tecar"], [false, false, false], true, true, []]);
     //  §4.ir × §4.is (الدمج): EG14c **بالسطر** — استعمالُ التحفيز الذي ضدّه الدليلُ يُحذف وحده، ويبقى استعمالُه الذي يسنده الدليل.
     same("P.7irVK **EG14c بالسطر**: electro#tens «غيرُ موصى به» بجانب electro#fes الموصى به ⟵ يُحذف tens وحده", (() => {
       const el = proto().devices.find((d) => d.deviceCode === "electro")!;
