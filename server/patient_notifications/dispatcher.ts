@@ -22,6 +22,7 @@ import {
   patientWhatsappEnabled, patientWhatsappStatusLine, templateReady, type TemplateKind,
 } from "../patient_whatsapp/config";
 import { sendTemplate } from "../patient_whatsapp/client";
+import { whatsappLive } from "../patient_whatsapp/gate";
 import { patientCodeOf } from "../patient_code/store";
 import { isCanonicalPatientCode } from "@shared/patient_code";
 import {
@@ -81,10 +82,10 @@ function eligibleTypes(kinds: TemplateKind[]): TypeFilter {
  *  **دورةٌ واحدة = قناتان مستقلّتان** (§4.bl): واتساب كما كانت بحرفها، ثمّ تلغرام. كلٌّ تطالب بصفوف قناتها وحدها
  *  (`claimDue(..., [channel])`) فلا تلمس إحداهما صفَّ الأخرى، وتعطّلُ واحدة لا يوقف الثانية.
  */
+//  **وتلغرامُ المرضى تقاعد (§4.jm — قرارُ المالك ٢٠٢٦-١٢-٠٩)**: الدورةُ واتساب وحده. `dispatchTelegram` باقيةٌ للتاريخ
+//  ولا تطالب بصفّ (`patientBotEnabled()` = خطأ دائماً)، وصفوفُ تلغرام القديمة المعلَّقة تبقى كما هي — لا تُحذف ولا تُرسَل.
 export async function dispatchOnce(limit = BATCH): Promise<DispatchSummary> {
-  const w = await dispatchWhatsapp(limit);
-  const t = await dispatchTelegram(limit);
-  return { claimed: w.claimed + t.claimed, sent: w.sent + t.sent, failed: w.failed + t.failed, skipped: w.skipped + t.skipped };
+  return await dispatchWhatsapp(limit);
 }
 
 /**
@@ -146,6 +147,9 @@ export async function dispatchTelegram(limit = BATCH): Promise<DispatchSummary> 
 export async function dispatchWhatsapp(limit = BATCH): Promise<DispatchSummary> {
   const summary: DispatchSummary = { claimed: 0, sent: 0, failed: 0, skipped: 0 };
   if (!patientWhatsappEnabled()) return summary;
+  //  **بوّابةُ التفعيل (§4.jm)**: الإعدادُ وحده لا يكفي — تجربةٌ ناجحة إلى رقم المالك ومفتاحُه في Render. وقبلهما لا حجزَ
+  //  ولا نداء: الصفوفُ تبقى `pending` بـ٠ محاولات كما تبقى بلا قالب.
+  if (!(await whatsappLive())) return summary;
 
   // **ولا حجزَ لنوعٍ لا قالبَ له.** الحجزُ يعني نداءً ثم فشلاً ثم تباعدَ
   // إعادةٍ لا يعالج شيئاً — والمشغّلُ لم يخطئ، هو فقط لم ينتهِ بعد.
@@ -288,8 +292,8 @@ export function startNotificationDispatcher(): void {
   console.log(patientWhatsappStatusLine());
   console.log(patientBotStatusLine());
 
-  //  المؤقّتُ يعمل إن عملت **إحدى** القناتين — وكلُّ دورةٍ تتخطّى المعطَّلة منهما بنفسها.
-  if (!patientWhatsappEnabled() && !patientBotEnabled()) return;
+  //  المؤقّتُ لواتساب وحده (تلغرامُ المرضى تقاعد — §4.jm)، وكلُّ دورةٍ تسأل البوّابةَ قبل أن تحجز.
+  if (!patientWhatsappEnabled()) return;
   timer = setInterval(() => {
     if (running) return;
     running = true;

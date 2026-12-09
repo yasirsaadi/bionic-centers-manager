@@ -27,6 +27,13 @@ export const PATIENT_BOT_ENV = {
   webhookSecret: "PATIENT_TELEGRAM_WEBHOOK_SECRET",
 } as const;
 
+/**
+ * **تلغرامُ المرضى متقاعد — قرارُ المالك (٢٠٢٦-١٢-٠٩، §4.jm)**: «إيقاف تلغرام نهائياً كقناة لإشعارات المرضى، مو مجرد إخفاء زر».
+ * فلا إعدادَ يُقرأ ولو بقيت متغيّراتُ البيئة في Render: لا رسالةَ تخرج، ولا ربطَ يُصرف، ولا webhook يُسجَّل، ولا بطاقةَ تُفتح.
+ * **والسجلّاتُ كما هي**: جهاتُ تلغرام وصفوفُ صادرها وتذاكرُها لا تُمسّ. وبوتُ الإدارة وبوتُ الموظّفين مستقلّان ولا يقرآن هذا.
+ */
+export const PATIENT_TELEGRAM_RETIRED = true;
+
 export interface PatientBotConfig {
   token: string;
   username: string;
@@ -49,6 +56,7 @@ function readEnv(name: string): string {
  * يعيد التشغيل أصلاً، والقراءة الحيّة تجعل الاختبار يضبط البيئة ويقيس.
  */
 export function patientBotConfig(): PatientBotConfig | null {
+  if (PATIENT_TELEGRAM_RETIRED) return null;
   const token = readEnv(PATIENT_BOT_ENV.token);
   const username = readEnv(PATIENT_BOT_ENV.username).replace(/^@/, "");
   const webhookSecret = readEnv(PATIENT_BOT_ENV.webhookSecret);
@@ -85,6 +93,7 @@ export function patientBotDeepLink(rawToken: string): string | null {
  * فالتشخيص ممكن والسرّ باقٍ.
  */
 export function patientBotStatusLine(): string {
+  if (PATIENT_TELEGRAM_RETIRED) return "[patient-telegram] retired — patient notifications go to WhatsApp only";
   const missing = missingPatientBotEnv();
   return missing.length === 0
     ? "[patient-telegram] enabled"

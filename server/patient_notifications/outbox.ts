@@ -57,6 +57,17 @@ export function isDeliveryChannel(v: unknown): v is DeliveryChannel {
   return typeof v === "string" && (SUPPORTED_CHANNELS as readonly string[]).includes(v);
 }
 
+/**
+ *  **ما يُستحقّ له صفٌّ جديد ويُحجَز — واتساب وحده** (قرارُ المالك ٢٠٢٦-١٢-٠٩، §4.jm: تلغرامُ المرضى تقاعد نهائياً).
+ *  `SUPPORTED_CHANNELS` تبقى لقراءة الصفوف والجهات التاريخية كما هي — **لا يُحذف سجلٌّ ولا تُمسّ موافقة** — لكنّ
+ *  جهةَ تلغرامٍ نشِطة لا يُكتب لها صفٌّ بعد اليوم، وصفُّ تلغرامٍ قديمٌ معلَّق لا يُحجَز ولا يُرسَل.
+ */
+export const ENQUEUE_CHANNELS = ["whatsapp"] as const satisfies readonly DeliveryChannel[];
+
+export function isEnqueueChannel(v: unknown): v is DeliveryChannel {
+  return typeof v === "string" && (ENQUEUE_CHANNELS as readonly string[]).includes(v);
+}
+
 export type DeliveryStatus = "pending" | "processing" | "sent" | "failed" | "skipped";
 
 /**
@@ -140,7 +151,7 @@ export async function enqueueForActiveContacts(
     ));
 
   // وقناةٌ غيرُ مدعومة لا يُكتب لها صفٌّ لن يُرسَل أبداً.
-  const deliverable = contacts.filter((c) => isDeliveryChannel(c.channel));
+  const deliverable = contacts.filter((c) => isEnqueueChannel(c.channel));
   if (deliverable.length === 0) return 0;
 
   const rows = deliverable.map((c) => ({
@@ -174,7 +185,7 @@ export async function enqueueForContact(
     .from(patientContacts)
     .where(eq(patientContacts.id, input.patientContactId))
     .limit(1);
-  if (!contact || !isDeliveryChannel(contact.channel)) return null;
+  if (!contact || !isEnqueueChannel(contact.channel)) return null;
 
   const [row] = await (runner as any).insert(PND).values({
     patientId: input.patientId,
@@ -228,7 +239,7 @@ export type TypeFilter = { only: readonly string[] } | { except: readonly string
 
 export async function claimDue(
   limit = 20,
-  channels: readonly string[] = SUPPORTED_CHANNELS,
+  channels: readonly string[] = ENQUEUE_CHANNELS,
   types: TypeFilter = null,
 ): Promise<PatientNotificationDelivery[]> {
   if (channels.length === 0) return [];

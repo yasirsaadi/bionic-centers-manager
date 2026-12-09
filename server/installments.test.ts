@@ -19,7 +19,6 @@ import * as migration142 from "./migrations/142_installments";
 import { runInstallmentRemindersOnce } from "./installments/reminders";
 import { createPlanFromPaymentsTx, InstallmentError } from "./installments/store";
 import { resolveStaffRecipients } from "./staff_telegram/dispatcher";
-import { renderTelegramText } from "./patient_notifications/render";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import {
   addDaysYmd, addMonthsYmd, baghdadMoment, dueDates, installmentCount, parseInstallmentInput, planFigures, remindersDue,
@@ -340,12 +339,10 @@ async function main() {
       .map((r) => r.userId).filter((u) => USERS.includes(u)).sort();
     same("هـ٩. **المستلمون: استقبالُ فرع الخطّة ومديرُه** — لا ذي قار ولا الطبيب", recips, [MGR, RECV].sort());
     const deliveries = await q(`SELECT notification_type, channel, payload FROM patient_notification_deliveries WHERE patient_id=$1 ORDER BY id`, [A.p.id]);
-    same("هـ١٠. **والمريضُ في تلغرام: رسالتان للجهة نفسِها** (الفهرسُ لم يعد يردّ الثانية)",
-      deliveries.map((d) => [d.notification_type, d.channel, d.payload?.kind, d.payload?.amount, d.payload?.index, d.payload?.count]),
-      [["installment_due", "telegram", "before", 200_000, 1, 3], ["installment_due", "telegram", "due", 200_000, 1, 3]]);
-    const txt = renderTelegramText("installment_due", deliveries[0]?.payload, codeA);
-    check(Boolean(txt) && txt!.includes(String(codeA)) && /قسطكم الشهري 200,000 دينار مستحقّ غداً/.test(txt!) && /\(القسط 1 من 3\)/.test(txt!) && !txt!.includes(MARK),
-      "هـ١١. **ونصُّ المريض**: رمزُه والمبلغُ والموعدُ ورقمُ القسط — بلا اسم", String(txt));
+    //  **تلغرامُ المرضى تقاعد (§4.jm — قرارُ المالك ٢٠٢٦-١٢-٠٩)**: المريضُ مربوطٌ بتلغرام (جهةٌ نشِطة أعلاه) ولا صفَّ له.
+    same("هـ١٠. **ولا رسالةَ للمريض في تلغرام** — تقاعد، والجهةُ القديمة باقيةٌ نشِطةً كما هي", deliveries.length, 0);
+    same("هـ١١. **وجهتُه لم تُمسّ** (لا سحبَ ولا حذف)",
+      (await q(`SELECT COUNT(*)::int c FROM patient_contacts WHERE patient_id=$1 AND channel='telegram' AND revoked_at IS NULL`, [A.p.id]))[0].c, 1);
     same("هـ١٢. **وما فات بأكثر من يوم لا يُرسَل** (الخادمُ كان متوقّفاً)", await run(at("2027-04-15", 24 * 60 + 2)), []);
     same("هـ١٣. ومَن دفع قسطَه الأوّل يُذكَّر بالثاني في وقته",
       await run(at("2027-04-14", 1)), [{ planId: A.id, index: 1, kind: "before" }, { planId: PD.id, index: 1, kind: "before" }]);

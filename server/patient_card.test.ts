@@ -145,15 +145,17 @@ async function main() {
     await q(`INSERT INTO patient_contacts (patient_id, channel, external_id, relation) VALUES ($1,'telegram',$2,'self')`, [pid, TG]);
 
     console.log("\n── د. مَن يفتح ──");
-    same("د١. مربوطٌ والبطاقةُ مطفأة ⟵ لا بطاقة", (await card(good)).body?.cards, []);
+    //  **تلغرامُ المرضى تقاعد (§4.jm)**: بابُ البطاقة في تلغرام مغلقٌ لكلّ طالب — ولو بتوقيعٍ صحيح وبطاقةٍ مفعّلة.
+    same("د١. مربوطٌ والبطاقةُ مطفأة ⟵ ٥٠٣ بلا بطاقة", [(await card(good)).status, (await card(good)).body?.cards], [503, undefined]);
     await q(`UPDATE patients SET patient_card_enabled = true WHERE id = $1`, [pid]);
-    const r = await card(good);
-    same("د٢. ومفعّلة ⟵ بطاقةٌ واحدة", [r.status, r.body?.cards?.length], [200, 1]);
-    same("د٣. وحسابُ تلغرام آخر ⟵ لا شيء", (await card(initFor("555"))).body?.cards, []);
-    same("د٤. وتوقيعٌ مزوَّر ⟵ ٤٠١", (await card(good.replace(/hash=[0-9a-f]+/, "hash=" + "0".repeat(64)))).status, 401);
+    same("د٢. **ومفعّلة بتوقيعٍ صحيح ⟵ ٥٠٣ أيضاً** — تلغرامُ المرضى تقاعد", [(await card(good)).status, (await card(good)).body?.cards], [503, undefined]);
+    same("د٣. وحسابُ تلغرام آخر ⟵ ٥٠٣", (await card(initFor("555"))).status, 503);
+    same("د٤. وتوقيعٌ مزوَّر ⟵ ٥٠٣ (لا يُفحص أصلاً)", (await card(good.replace(/hash=[0-9a-f]+/, "hash=" + "0".repeat(64)))).status, 503);
+    //  **ومحتوى البطاقة باقٍ** (بوابةُ المريض تعرضه — `patient_portal/view.ts`): يُقاس من معاينة الموظّف.
+    const r = await http("GET", `/api/patients/${pid}/patient-card`, S.recv1);
 
     console.log("\n── هـ. ما يظهر ──");
-    const c = r.body?.cards?.[0] ?? {};
+    const c = r.body?.card ?? {};
     same("هـ١. الاسمُ والهاتفُ والعنوان", [c.name, c.phone, c.address], [`${MARK} أحمد`, "07701234567", "كربلاء — حيّ الحسين"]);
     same("هـ٢. الفروعُ: التسجيلُ أوّلاً ثمّ المُتاح", c.branches, ["بغداد", "كربلاء"]);
     same("هـ٣. الأقسامُ بالنوع وحالتِها كما في التطبيق — والمسندُ «فحصٌ فقط»", c.departments?.map((d: any) => [d.key, d.detail, d.status]),
@@ -170,7 +172,7 @@ async function main() {
       [["2026-10-02", [["تبديل الجورب", "13:00", null], ["دفعة", "13:10", 500000]]],
        ["2026-10-01", [["تدريب على الجهاز", "12:00", null], ["دفعة أولى من سعر الطرف", "12:05", 1000000]]]]);
     same("هـ٧. والمتبقّي = الكلفة − المدفوع", c.remaining, 1500000);
-    const raw = r.raw;
+    const raw = JSON.stringify(c);
     same("هـ٨. **ولا ملاحظةٌ ثانويّةٌ ولا عامّةٌ ولا اسمُ موظّفٍ ولا سببُ توقّف**",
       ["سرية", "سري", "materials", "خبير", "general", "notes"].filter((s) => raw.includes(s)), []);
     same("هـ٩. ولا مفاتيحَ خارجَ شكل البطاقة", Object.keys(c).sort(),
@@ -191,32 +193,31 @@ async function main() {
       (await http("POST", `/api/patients/${pid}/patient-card`, S.admin, { enabled: true, enabledBy: 1 })).status], [400, 400]);
     sent.length = 0;
     const on = await http("POST", `/api/patients/${pid}/patient-card`, S.admin, { enabled: true });
-    same("ز٦. المسؤولُ يفعّل ⟵ مفعّلة، ورسالةٌ واحدة", [on.status, on.body?.enabled, on.body?.changed, on.body?.notified], [200, true, true, 1]);
-    same("ز٧. والرسالةُ لحساب المريض بزرّ البطاقة",
-      [sent[0]?.chat_id, sent[0]?.reply_markup?.inline_keyboard?.[0]?.[0]?.web_app?.url], [TG, "https://bionic.example.com/card"]);
+    same("ز٦. المسؤولُ يفعّل ⟵ مفعّلة، **ولا رسالةَ تلغرام** (تقاعد — §4.jm)", [on.status, on.body?.enabled, on.body?.changed, on.body?.notified], [200, true, true, 0]);
+    same("ز٧. ولا نداءَ لتلغرام إطلاقاً", sent.length, 0);
     const row = (await q(`SELECT patient_card_enabled_at IS NOT NULL AS at, patient_card_enabled_by AS by FROM patients WHERE id=$1`, [pid]))[0];
     same("ز٨. ومتى ومَن على الصفّ", [row.at, row.by], [true, ADMIN]);
     same("ز٩. وسطرُ تدقيقٍ بالقديم والجديد", (await q(`SELECT action, old_values::jsonb->>'patientCardEnabled' AS o, new_values::jsonb->>'patientCardEnabled' AS n
              FROM audit_log WHERE entity_type='patient' AND entity_id=$1 AND action LIKE 'patient_card_%' ORDER BY id`, [pid])).map((a) => [a.action, a.o, a.n]),
       [["patient_card_enabled", "false", "true"]]);
-    same("ز١٠. والمريضُ يفتحها الآن", (await card(good)).body?.cards?.length, 1);
+    same("ز١٠. والمريضُ لا يفتحها في تلغرام (٥٠٣)", (await card(good)).status, 503);
     sent.length = 0;
     const again = await http("POST", `/api/patients/${pid}/patient-card`, S.admin, { enabled: true });
     same("ز١١. وتفعيلٌ ثانٍ لا يكتب ولا يرسل", [again.body?.changed, sent.length], [false, 0]);
     const off = await http("POST", `/api/patients/${pid}/patient-card`, S.admin, { enabled: false });
-    same("ز١٢. والإطفاءُ يُغلقها بلا رسالة", [off.body?.enabled, sent.length, (await card(good)).body?.cards], [false, 0, []]);
+    same("ز١٢. والإطفاءُ بلا رسالة", [off.body?.enabled, sent.length, (await card(good)).status], [false, 0, 503]);
     await q(`UPDATE patients SET patient_card_enabled = true WHERE id = $1`, [pid]);
 
     console.log("\n── و. الربطُ يُسحَب والمريضُ يُحذف ──");
     await q(`UPDATE patient_contacts SET revoked_at = NOW() WHERE patient_id = $1`, [pid]);
-    same("و١. ربطٌ مسحوب ⟵ لا بطاقة", (await card(good)).body?.cards, []);
+    same("و١. ربطٌ مسحوب ⟵ ٥٠٣", (await card(good)).status, 503);
     await q(`UPDATE patient_contacts SET revoked_at = NULL WHERE patient_id = $1`, [pid]);
     //  لقطةُ السلّة كما يكتبها بابُها (قيدُ ٠٦٨) — الحالةُ وحدها تُختبَر هنا.
     await q(`UPDATE patients SET deleted_at = NOW(), deleted_total_cost = 0, deleted_total_paid = 0, deleted_remaining = 0,
                deleted_needed_admin = false, deleted_reason = 'اختبار', restore_until = NOW() + INTERVAL '30 days',
                deleted_pending_json = '{"pendingCharges":0,"pendingDiscounts":0,"pendingPriceRequests":0,"openFollowups":0,"openSettlements":0}'::jsonb
              WHERE id = $1`, [pid]);
-    same("و٢. ومريضٌ في السلّة ⟵ لا بطاقة", (await card(good)).body?.cards, []);
+    same("و٢. ومريضٌ في السلّة ⟵ ٥٠٣", (await card(good)).status, 503);
   } finally {
     await cleanup();
     await q(`DELETE FROM audit_log WHERE user_id = ANY($1::int[])`, [USERS]);

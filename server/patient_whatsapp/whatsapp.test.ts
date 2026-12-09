@@ -65,6 +65,9 @@ process.env[PATIENT_WHATSAPP_ENV.phoneNumberId] = "111222333444555";
 process.env[PATIENT_WHATSAPP_ENV.welcomeTemplate] = WELCOME_TEMPLATE;
 process.env[PATIENT_WHATSAPP_ENV.updateTemplate] = UPDATE_TEMPLATE;
 process.env[PATIENT_WHATSAPP_ENV.templateLanguage] = "ar";
+//  **بوّابةُ التفعيل مفتوحة هنا** (§4.jm): هذه الحزمةُ تحرس الناقلَ بعد التفعيل — المفتاحُ وختمُ التجربة الناجحة (يُكتب بعد
+//  `registerRoutes`). وما قبل التفعيل تحرسه `test:whatsapp-gate`.
+process.env.PATIENT_WHATSAPP_SENDING_ENABLED = "true";
 
 const PORT = 6885;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -207,6 +210,8 @@ async function main() {
   };
   const httpServer = createServer(app);
   await registerRoutes(httpServer, app);
+  await pool.query(`INSERT INTO system_settings (setting_key, setting_value) VALUES ('patient_whatsapp_test_ok_at', '2026-12-09T00:00:00.000Z')
+    ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value`);
   //  **مثلُ الإنتاج**: `server/index.ts` يركّب معالجَ أخطاءٍ عامّاً يردّ ٥٠٠
   //  ولا يرمي (PR #71). وبدونه هنا كان خطأُ قاعدةٍ متعمَّد يُسقط العملية
   //  بدل أن يُقاس ردُّه — فيبدو الاختبارُ منهاراً وهو يقيس السلوك الصحيح.
@@ -476,9 +481,10 @@ async function main() {
       join(import.meta.dirname, "../../client/src/components/PatientCommunicationCard.tsx"), "utf8")
       .split("\n").filter((l) => !l.trim().startsWith("//") && !l.trim().startsWith("*")
         && !l.trim().startsWith("/*")).join("\n");
-    check(!/ربط واتساب|channel: "whatsapp"/i.test(cardSrc) && /channel: "telegram"/.test(cardSrc),
-      "ن.٤ **ورمزُ الربط في البطاقة لتلغرام وحده** — واتساب بلا ربط",
-      (cardSrc.match(/.*channel: .*/gi) ?? []).join(" | "));
+    //  **وتلغرامُ المرضى تقاعد (§4.jm)**: البطاقةُ بلا ربطٍ لأيّ قناة — لا رمزَ تلغرام ولا ربطَ واتساب.
+    check(!/ربط واتساب|channel: "whatsapp"|channel: "telegram"|link-tokens/i.test(cardSrc),
+      "ن.٤ **ولا رمزَ ربطٍ في البطاقة لأيّ قناة** — تلغرامُ المرضى تقاعد، وواتساب بلا ربط",
+      (cardSrc.match(/.*(channel: |link-tokens).*/gi) ?? []).join(" | "));
     //  ولا صفَّ تلغرامٍ **جديد** يُنشأ لأي مريضٍ من هذه الحزمة.
     same("ن.٥ **ولا جهةَ تلغرامٍ أُنشئت**",
       Number((await q(

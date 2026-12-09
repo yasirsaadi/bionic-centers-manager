@@ -41,6 +41,7 @@ import { registerStaffGreetingRoutes } from "./staff_greeting/routes";
 import { registerSidebarOrderRoutes } from "./sidebar_order/routes";
 import { registerWeatherRoutes } from "./weather/routes";
 import { registerPatientCardRoutes } from "./patient_card/routes";
+import { registerPatientWhatsappRoutes } from "./patient_whatsapp/routes";
 import { registerPatientPortalRoutes } from "./patient_portal/routes";
 import { registerPatientBroadcastRoutes } from "./patient_portal/broadcast";
 import { portalAppInstalledSql } from "./patient_portal/eligibility";
@@ -9710,6 +9711,7 @@ export async function registerRoutes(
   registerWeatherRoutes(app, isAuthenticated);
   //  بطاقةُ المريض في تلغرام (§4.bv) — عامّةٌ بتوقيع تلغرام لا بجلسة موظّف.
   registerPatientCardRoutes(app, isAuthenticated);
+  registerPatientWhatsappRoutes(app, isAuthenticated);
   //  بوابةُ المريض (ترحيل ٢٢٤) — مساراتُ المريض بملفّ `bc_portal` لا بجلسة موظّف، ومساراتُ الموظّف بالمواعيد والكود.
   registerPatientPortalRoutes(app, isAuthenticated);
   registerPatientBroadcastRoutes(app, isAuthenticated);

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { PatientWhatsappSettingsCard } from "@/components/admin/PatientWhatsappSettingsCard";
 import { sortByBranchDisplay } from "@shared/branch_order";
 import { useLocation, useSearch } from "wouter";
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -3831,6 +3832,8 @@ export default function AdminSettings() {
               </div>
             </div>
           </Card>
+
+          <PatientWhatsappSettingsCard />
 
           <Card className="p-6 bg-amber-50 border-amber-200">
             <div className="flex items-start gap-3">

@@ -29,7 +29,7 @@ import type { Express } from "express";
 import { logAudit } from "../accounting/ledger";
 import { storage } from "../storage";
 import { scopeReachesPatient } from "../patients/branch_access";
-import { patientBotDeepLink } from "../patient_telegram/config";
+import { patientBotDeepLink, PATIENT_TELEGRAM_RETIRED } from "../patient_telegram/config";
 import {
   createLinkToken, revokeLinkToken, revokeContact,
   listActiveContacts, listPendingTokens, getLinkToken, getContact,
@@ -170,6 +170,10 @@ export function registerPatientCommunicationRoutes(app: Express, isAuthenticated
   // (بصمته وحدها)، ولا في التدقيق، ولا في سجلّ الطلبات (محجوب بالاسم في
   // `log_redaction.ts`)، ولا في رسالة خطأ. مَن يفقده يُصدر غيره.
   app.post("/api/patients/:patientId/communication/link-tokens", isAuthenticated, async (req: Req, res) => {
+    //  **تلغرامُ المرضى تقاعد (§4.jm)** — ولا قناةَ غيرُه تُربط برابط، فلا تذكرةَ تُصدر بعد اليوم.
+    if (PATIENT_TELEGRAM_RETIRED) {
+      return res.status(410).json({ message: "أُوقف ربطُ تلغرام للمرضى نهائياً — الإشعاراتُ عبر واتساب وحده", code: "patient_telegram_retired" });
+    }
     try {
       const patient = await resolvePatient(req, res);
       if (!patient) return;

@@ -123,7 +123,7 @@ export function InstallmentFields({ patientId, caseType, amount, draft, onChange
             <p className="col-span-2 rounded bg-muted px-2 py-1.5 text-xs" data-testid="installment-preview">
               {count} {count === 1 ? "قسط" : "أقساط"} — الأوّل {dmy(dates[0])} والأخير {dmy(dates[dates.length - 1])}
               {after % draft.monthlyAmount !== 0 && count > 1 ? ` (الأخيرُ ${money(after - (count - 1) * draft.monthlyAmount)})` : ""}.
-              يصل التذكيرُ للاستقبال ومدير الفرع وللمريض في تلغرام قبل كلّ قسطٍ بيوم وفي يومه الساعة {draft.reminderTime}.
+              يصل التذكيرُ للاستقبال ومدير الفرع قبل كلّ قسطٍ بيوم وفي يومه الساعة {draft.reminderTime}.
             </p>
           )}
         </div>

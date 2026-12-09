@@ -91,7 +91,7 @@ interface Plan {
   /** §4.ha — مَن كتبها: يدويّاً أم «اقترح خطّة» أم Opus. */
   origin?: "manual" | "suggest" | "opus" | null;
   /** §4.ds — ورقةُ تمارين البيت: من خطّةٍ بدأت، وإرسالُها عبر تلغرام لفريق العلاج في فرعها لمريضٍ مربوط. */
-  homeSheet?: { allowed: boolean; botEnabled: boolean; telegramRecipients: number; canSend: boolean; canPrint?: boolean; blockedReason?: string | null };
+  homeSheet?: { allowed: boolean; telegramRetired?: boolean; botEnabled: boolean; telegramRecipients: number; canSend: boolean; canPrint?: boolean; blockedReason?: string | null };
   /** §4.hi (الثغرةُ ١) — خطّةٌ يدوية والمريضُ له خطّةُ Bionic AI معتمَدة: تقف بلا سماحٍ مكتوب، أو سماحُها ومَن كتبه. */
   parallelOpus?: ParallelOpusView | null;
   /** §4.hb — خطّةُ Opus بعد الاعتماد: النسخةُ النافذة، ومَن يعدّلها، والطلبُ الجاري، والممنوعُ الآن. */
