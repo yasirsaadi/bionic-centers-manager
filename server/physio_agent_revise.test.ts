@@ -1274,8 +1274,12 @@ async function main() {
           r4.ok ? r4.others.map((o) => [o.key, o.before, o.after]) : null],
         [[6, 6], 2, true, 4, [["megnatik", 6, 8]]]);
       const r7 = setDeviceSessions(baseAB, eAB, 0, 7);
-      same("تع.١١ **عددٌ لا يقع بالتناوب ⟵ رسالةٌ قصيرة بأقصى الممكن وسببِه** ولا تعديل (٧ من مساعدَين في ١٢ — أقصاه ٦)",
-        [r7.ok, r7.ok ? null : r7.max, r7.ok ? null : /^أقصى ما يقع لهذا الجهاز 6 جلسة لأنّه بالتناوب/.test(r7.messageAr)], [false, 6, true]);
+      const r20 = setDeviceSessions(baseAB, eAB, 0, 20);
+      //  §4.jm التكملة ٣ (قولُ المالك «لاتخلي اي قيود اطلاقا … مع تنبيه بسيط»): ما لا يقع بالتناوب يصير «كلَّ جلسة» بتنبيه، وما فوق الخطّة يرفع عددَها.
+      same("تع.١١ **عددٌ لا يقع بالتناوب ⟵ يقع بتنبيه لا بمنع**: ٧ من مساعدَين في ١٢ ⟵ «كلَّ جلسة» ويقع ٧؛ و٢٠ ⟵ الخطّةُ ٢٠ ويقع ٢٠",
+        [r7.ok, r7.ok ? draftDeviceSessions(baseAB, r7.edit).get("electro") : null, r7.ok && /كلَّ جلسة/.test(r7.warningAr ?? ""),
+          r20.ok, r20.ok ? r20.edit.totalSessions : null, r20.ok ? draftDeviceSessions(baseAB, r20.edit).get("electro") : null, r20.ok && /زاد عددُ جلسات الخطّة/.test(r20.warningAr ?? "")],
+        [true, 7, true, true, 20, 20, true]);
 
       //  §4.iw (المراجعة) — **بلا «جلسات في الأسبوع» لا جدولَ فعليّاً ⟵ لا عدد** (لا «0 جلسة»)، و«N جلسة» نطاقٌ بطوله كما كان.
       const noSpw = { ...baseAB, sessionsPerWeek: null } as PlanSnapshot;

@@ -155,8 +155,9 @@ export function OpusQuickEdit({ planId, patientId, branchId, opusVersion, onDone
                 const notes = new Map<string, string>();
                 if (!r.ok) { notes.set(lk, r.messageAr); setSessNotes(notes); return; }
                 for (const o of r.others) notes.set(o.key, `تغيّر عددُه بتعديل «${deviceName(d)}»: ${ar(o.before ?? 0)} ⟵ ${ar(o.after ?? 0)}`);
+                if (r.warningAr) notes.set(lk, `⚠ ${r.warningAr}`);
                 setSessNotes(notes);
-                set({ devices: r.edit.devices });
+                set({ devices: r.edit.devices, totalSessions: r.edit.totalSessions });
               }} />
               <Num label="دقيقة" value={d.minutes} onChange={(n) => setDev(i, { ...d, minutes: n })} testId={`quick-device-minutes-${lk}`} />
               <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="احذف الجهاز" onClick={() => set({ devices: draft.devices.filter((_, j) => j !== i) })}
