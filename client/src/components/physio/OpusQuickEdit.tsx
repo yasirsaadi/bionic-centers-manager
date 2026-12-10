@@ -16,7 +16,7 @@ import { toEnglishDigits } from "@shared/digits";
 import { normalizeSearchText } from "@shared/patient_search";
 import { btlModelsFor } from "@shared/btl_devices";
 import { editFromSnapshot, type PlanEdit, type PlanEditDevice, type PlanSnapshot } from "@shared/physio_plan_versions";
-import { addableDeviceLines, planLineName, snapLineKey, type ProtocolLineView } from "@shared/physio_device_variant";
+import { allAddableDeviceLines, planLineName, snapLineKey, type ProtocolLineView } from "@shared/physio_device_variant";
 import { briefText } from "@shared/physio_plan_view";
 import { draftDeviceSessions, QUICK_EDIT_DEFAULT_REASON, setDeviceSessions } from "@shared/physio_quick_edit";
 import type { GateLogEntry } from "@shared/physio_agent_gates";
@@ -117,8 +117,9 @@ export function OpusQuickEdit({ planId, patientId, branchId, opusVersion, onDone
   const set = (patch: Partial<PlanEdit>) => { setProblems(null); setDraft((d) => (d ? { ...d, ...patch } : d)); };
   const setDev = (i: number, next: PlanEditDevice) => set({ devices: draft.devices.map((x, j) => (j === i ? next : x)) });
   const forbidden = new Map(base.forbidden.map((f) => [f.deviceCode, f.reasonAr]));
-  const addable = addableDeviceLines((matrix.data?.devices ?? []).filter((d) => (matrix.data?.available ?? []).includes(`${d.id}:${branchId}`)), proto.data?.devices ?? [], draft.devices)
-    .filter((dv) => !forbidden.has(dv.code));
+  //  §4.jm التكملة — كلُّ الأجهزة بتنبيهها (قولُ المالك «ضيف كلشي حتى اذا ممنوعات واحنا نقرر»): الممنوعُ وغيرُ المتوفّر و«لا يُستخدم» تُعرض ولا تُخفى.
+  const addable = allAddableDeviceLines((matrix.data?.devices ?? []).map((d) => ({ code: d.code, nameAr: d.nameAr, available: (matrix.data?.available ?? []).includes(`${d.id}:${branchId}`) })),
+    proto.data?.devices ?? [], draft.devices, { library, forbidden });
   const inBasePhase = (pos: number, id: number) => Boolean(base.phases.find((p) => p.position === pos)?.exercises.some((x) => x.exerciseId === id));
   const reasonOf = (pos: number, id: number) => draft.exerciseReasons.find((r) => r.phase === pos && r.exerciseId === id)?.reasonAr ?? "";
   const setReasonOf = (pos: number, id: number, v: string) => set({ exerciseReasons: [...draft.exerciseReasons.filter((r) => !(r.phase === pos && r.exerciseId === id)),
@@ -160,6 +161,7 @@ export function OpusQuickEdit({ planId, patientId, branchId, opusVersion, onDone
               <Num label="دقيقة" value={d.minutes} onChange={(n) => setDev(i, { ...d, minutes: n })} testId={`quick-device-minutes-${lk}`} />
               <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="احذف الجهاز" onClick={() => set({ devices: draft.devices.filter((_, j) => j !== i) })}
                 data-testid={`quick-device-remove-${lk}`}><Trash2 className="w-4 h-4 text-destructive" /></Button>
+              {forbidden.has(d.deviceCode) && <span className="basis-full text-[11px] text-red-800" data-testid={`quick-device-forbidden-${lk}`}>⚠ ممنوع لهذا المريض: {forbidden.get(d.deviceCode)} — يبقى بقرارك.</span>}
               {d.use === "adjunct" && !d.everyDays && <span className="basis-full text-[11px] text-muted-foreground">بالتناوب مع غيره.</span>}
               {sessNotes.get(lk) && <span className="basis-full text-[11px] text-amber-900" data-testid={`quick-device-note-${lk}`}>{sessNotes.get(lk)}</span>}
             </div>
@@ -175,7 +177,7 @@ export function OpusQuickEdit({ planId, patientId, branchId, opusVersion, onDone
                 btlModelId: btlModelsFor(dv.code)[0]?.id ?? null, program: null, fallback: [], ...(dv.variantKey ? { variantKey: dv.variantKey } : {}) }] });
             }}>
             <option value="">+ أضف جهازاً</option>
-            {addable.map((dv) => <option key={dv.key} value={dv.key}>{dv.nameAr}</option>)}
+            {addable.map((dv) => <option key={dv.key} value={dv.key}>{dv.warnings.length ? `⚠ ${dv.nameAr} — ${dv.warnings.join(" · ")}` : dv.nameAr}</option>)}
           </select>
         )}
       </section>

@@ -65,3 +65,32 @@ export function planLineName(d: { deviceCode: string; variantKey?: string | null
   const pl = protocolLines.find((x) => deviceLineKey(x.code, x.variantKey) === lk);
   return pl ? deviceLineName(pl.nameAr || plainName, pl.variantAr) : plainName;
 }
+
+/** سطرٌ في قائمة «أضف جهازاً» بتنبيهه — لا شيءَ مخفيّ (§4.jm التكملة). */
+export interface AddableDeviceOption { code: string; variantKey: string; nameAr: string; key: string; warnings: string[] }
+
+/**
+ * **كلُّ الأجهزة في قائمة «أضف جهازاً»** — طلبُ المالك ٢٠٢٦-١٢-١٠: «ضيف كلشي حتى اذا ممنوعات واحنا نقرر». لا يُخفى جهازٌ لأنّه ممنوعٌ لهذا المريض،
+ * أو غيرُ معلَّمٍ متوفّراً في الفرع، أو «لا يُستخدم» في البروتوكول، أو ليس فيه — يُعرض بتنبيهٍ يقول ذلك، والقرارُ للمعتمِد.
+ * والسطرُ الذي في المسوّدة وحده لا يُعاد.
+ */
+export function allAddableDeviceLines(devices: readonly { code: string; nameAr: string; available: boolean }[], protocolLines: readonly ProtocolLineView[],
+  draft: readonly { deviceCode: string; variantKey?: string | null }[], opts: { library: boolean; forbidden: ReadonlyMap<string, string> }): AddableDeviceOption[] {
+  const inDraft = new Set(draft.map(snapLineKey));
+  return devices.flatMap((d) => {
+    const uses = protocolLines.filter((l) => l.code === d.code && variantOf(l.variantKey) !== NO_VARIANT);
+    const plain = protocolLines.find((l) => l.code === d.code && variantOf(l.variantKey) === NO_VARIANT) ?? null;
+    const lines = uses.length
+      ? uses.map((l) => ({ code: d.code, variantKey: variantOf(l.variantKey), nameAr: deviceLineName(d.nameAr, l.variantAr), notUsed: l.centreUse === "not_used", inProtocol: true }))
+      : [{ code: d.code, variantKey: NO_VARIANT, nameAr: d.nameAr, notUsed: plain?.centreUse === "not_used", inProtocol: Boolean(plain) }];
+    return lines.map((l) => {
+      const warnings: string[] = [];
+      const fb = opts.forbidden.get(d.code);
+      if (fb) warnings.push(`ممنوع: ${fb}`);
+      if (opts.library && !l.inProtocol) warnings.push("ليس في البروتوكول");
+      if (l.notUsed) warnings.push("البروتوكول: لا يُستخدم");
+      if (!d.available) warnings.push("غير معلَّم متوفّراً في الفرع");
+      return { code: l.code, variantKey: l.variantKey, nameAr: l.nameAr, key: deviceLineKey(l.code, l.variantKey), warnings };
+    }).filter((l) => !inDraft.has(l.key));
+  });
+}
