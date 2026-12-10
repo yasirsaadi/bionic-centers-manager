@@ -45,6 +45,9 @@ export const STAFF_EVENTS: readonly StaffEventDef[] = [
   //  طلبُ تسليمٍ لمستشفى العين من مربّع نسبته (§4.fz) — للمسؤول؛ وقرارُه لطالبه وحده.
   { key: "hospital_delivery_pending", label: "طلب تسليم مبلغ لمستشفى العين ينتظر القرار", group: "المسؤول", scope: "global" },
   { key: "hospital_delivery_decided", label: "طلبُه لتسليم مبلغ لمستشفى العين اعتُمد أو رُفض", group: "الاستقبال ومدير الفرع", scope: "targeted" },
+  //  «إعادة قالب» (§4.jq، ترحيل ٢٤٤) — الاستعلاماتُ يطلب والمسؤولُ وحده يعتمد؛ وقرارُه لطالبه، والخبيرُ يصله بعد الاعتماد بنوع «أمرٌ مُسند إليك».
+  { key: "socket_remake_pending", label: "طلب إعادة قالب ينتظر اعتمادك", group: "المسؤول", scope: "global" },
+  { key: "socket_remake_decided", label: "طلبُه لإعادة قالب اعتُمد أو رُفض", group: "الاستقبال ومدير الفرع", scope: "targeted" },
   { key: "order_hold_rework", label: "أمر تصنيع توقّف أو سُجّلت عليه إعادة عمل أو تغيّر موعد تسليمه أو طلب خبيرُه إلغاءه", group: "المسؤول", scope: "branch" },
   //  «مريض جديد» (قرارُ المالك ٢٠٢٦-١٢-١٠ «الغي كل تلغرام»): كان رسالةَ بوت المالك في تلغرام، فصار هنا — جرسُ التطبيق وإشعارُ الهاتف.
   { key: "new_patient", label: "مريض جديد سُجّل — الاسم والفرع والنوع ومَن سجّله", group: "المسؤول", scope: "global" },
@@ -112,9 +115,9 @@ const PHYSIO_DOCTOR_EVENTS = ["physio_exam_red_flag_decided", "physio_opus_quest
 const specialtiesOf = (u: StaffEligibilityUser): string[] =>
   Array.isArray(u.medicalSpecialties) ? u.medicalSpecialties.map(String) : [];
 const EXPERT_EVENTS = ["order_assigned", "order_reassigned", "expert_due_digest"];
-const FRONT_DESK_EVENTS = ["returned_from_doctor", "awaiting_decision", "ready_for_fitting", "delivered", "followups_digest", "installment_due"];
+const FRONT_DESK_EVENTS = ["returned_from_doctor", "awaiting_decision", "ready_for_fitting", "delivered", "followups_digest", "installment_due", "socket_remake_decided"];
 const MANAGER_EVENTS = ["order_hold_rework", "evening_summary"];
-const ADMIN_ONLY_EVENTS = ["payment_received", "payment_correction_pending", "money_correction_pending", "reserve_withdrawal_pending", "refund_request_pending", "hospital_delivery_pending", "ai_suggestion", "new_patient"];
+const ADMIN_ONLY_EVENTS = ["payment_received", "payment_correction_pending", "money_correction_pending", "reserve_withdrawal_pending", "refund_request_pending", "hospital_delivery_pending", "ai_suggestion", "new_patient", "socket_remake_pending"];
 //  قرارُ طلب السحب (§4.fy) — لمَن يكتب دفترَ القاصة (المحاسبُ ومديرُ الفرع)، وهو وحده يطلب.
 const CASH_BOOK_EVENTS = ["reserve_withdrawal_decided", "hospital_delivery_decided"];
 //  قرارُ طلب الاسترجاع (§4.fz) — لمن يقف أمام المريض (الاستقبالُ ومديرُ الفرع والمحاسب)؛ وحاملُ المفتاح يصله ولو كان دورُه غيرَها.
@@ -136,7 +139,9 @@ export const REQUESTER_REPLY_EVENTS: readonly string[] = ["reserve_withdrawal_de
   //  §4.hf — قرارُ طلب استعمال Bionic AI لصاحبه.
   "physio_ai_access_decided",
   //  §4.im التكملة — قرارُ مرفقه بعد التوقيع لصاحبه.
-  "physio_exam_attachment_decided"];
+  "physio_exam_attachment_decided",
+  //  §4.jq — قرارُ طلب «إعادة قالب» لطالبه.
+  "socket_remake_decided"];
 
 /** هل يُرسَل النوعُ لهذا الموظّف؟ — بالدور، أو ردّاً موجَّهاً على طلبه. */
 export function staffEventDeliverable(u: StaffEligibilityUser, event: string, targeted: boolean): boolean {

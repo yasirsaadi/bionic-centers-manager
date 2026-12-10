@@ -140,6 +140,10 @@ export function workHistoryMovementLabel(actionType: string, notes: string | nul
     case "assignment_date_change": return "تعديل تاريخ الإسناد";
     // الاستعلاماتُ سجّلت عودةَ المريض لأخذ القالب على أمره القائم (§4.cl).
     case "mold_return": return "حضر لأخذ القالب";
+    // «إعادة قالب» (§4.jq): طلبُ الاستعلامات، واعتمادُ المسؤول، ورفضُه.
+    case "socket_remake_request": return "طلب إعادة قالب";
+    case "socket_remake": return "إعادة قالب باعتماد المسؤول";
+    case "socket_remake_rejected": return "رفض طلب إعادة القالب";
     // جزءٌ أُلحق بجهازٍ قيد التصنيع من «بلا معاينة» (`server/pending_charges/store.ts`).
     case "component_added": return "إلحاق جزء بالجهاز";
     // القالبُ الاختباريّ واتّصالُ الاستعلامات والعودةُ للنهائي (§4.bz).

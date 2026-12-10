@@ -42,6 +42,7 @@ import { useBranchSession } from "@/components/BranchGate";
 import { isManagerApprovalTarget, managerApprovalLines, MANAGER_APPROVAL_TITLES } from "@shared/manager_approval";
 import { MoneyCorrectionsSection } from "@/components/MoneyCorrection";
 import { ReserveWithdrawalsSection } from "@/components/ReserveWithdrawal";
+import { SocketRemakesSection } from "@/components/SocketRemakeRequests";
 import { RefundsSection } from "@/components/PatientRefund";
 import { HospitalDeliveriesSection } from "@/components/HospitalRatio";
 import {
@@ -574,6 +575,9 @@ export default function PaymentCorrections() {
           ))}
         </div>
       )}
+
+      {/*  طلباتُ «إعادة قالب» (§4.jq) — بالفلتر نفسِه. */}
+      <SocketRemakesSection status={status} />
 
       {/*  القسمُ الثاني: المصاريف وسطورُ الدفتر — بالفلتر نفسِه (§4.ce التكملة). */}
       <MoneyCorrectionsSection status={status} />

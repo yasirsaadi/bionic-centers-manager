@@ -15,6 +15,7 @@ import { DeviceFollowupVisitDialog } from "./DeviceFollowupVisitDialog";
 import { ReturnToPurchaseRoutingChoice } from "./ReturnToPurchaseRoutingChoice";
 import { TrialReturnDialog, TrialReturnRoutingChoice, useTrialAwaiting, type TrialOrder } from "./trial/TrialSocketPieces";
 import { MoldReturnDialog, MoldReturnRoutingChoice, useMoldReturnOrders, type MoldOrder } from "./mold/MoldReturnPieces";
+import { SocketRemakeDialog, SocketRemakeRoutingChoice, useSocketRemakeOrders } from "./mold/SocketRemakePieces";
 import {
   launcherOptions, resumableNoExamSales, inManufacturingFullDeviceEpisodes, GROUP_LABELS,
   type LauncherGroup, type LauncherOption, type PatientEpisodeSummary,
@@ -184,6 +185,9 @@ export function PatientServiceLauncher({
   //  **«عاد لأخذ القالب»** (§4.cl) — أمرٌ قائمٌ لم يبلغ القالب؛ من قائمة الأوامر نفسِها.
   const moldOrders = useMoldReturnOrders(patient.id, routingOpen);
   const [moldReturnFor, setMoldReturnFor] = useState<MoldOrder | null>(null);
+  //  «إعادة قالب» (§4.jq) — من قائمة الأوامر نفسِها، بلا طلبٍ ثانٍ.
+  const remakeOrders = useSocketRemakeOrders(patient.id, routingOpen);
+  const [remakeOpen, setRemakeOpen] = useState(false);
 
   //  **وبيعُ الجزء لصاحب مفتاحه وحده** — القاعدةُ نفسُها التي تُظهره في «سبب الحضور» (`receptionRoutingChoices`).
   const options = launcherOptions({ ...patient, maySellComponent: canCompleteComponentSale(branchSession) });
@@ -318,6 +322,9 @@ export function PatientServiceLauncher({
                     <MoldReturnRoutingChoice key={`mold-${o.id}`} order={o}
                       onChoose={() => { setRoutingOpen(false); setMoldReturnFor(o); }} />
                   ))}
+                  {section.serviceType === "prosthetic" && remakeOrders.length > 0 && (
+                    <SocketRemakeRoutingChoice onChoose={() => { setRoutingOpen(false); setRemakeOpen(true); }} />
+                  )}
                   {returnToPurchaseVisible(returnQ, section.serviceType) && (
                     <ReturnToPurchaseRoutingChoice
                       serviceType={section.serviceType}
@@ -370,6 +377,7 @@ export function PatientServiceLauncher({
 
       <TrialReturnDialog order={trialReturnFor} patientId={patient.id} onClose={() => setTrialReturnFor(null)} />
       <MoldReturnDialog order={moldReturnFor} patientId={patient.id} onClose={() => setMoldReturnFor(null)} />
+      <SocketRemakeDialog open={remakeOpen} orders={remakeOrders} patientId={patient.id} onClose={() => setRemakeOpen(false)} />
 
       {/*  **بيعُ الجزء وحده** (§4.go) — الخيارُ نفسُه من القائمة بمساره بعينه، زرّاً واحداً لمن يبيع بلا «إضافة مرضى». */}
       {saleOnly ? (

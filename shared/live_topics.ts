@@ -59,7 +59,7 @@ export const LIVE_WRITE_RULES: readonly LiveWriteRule[] = [
   { id: "physio", re: /^\/api\/physio\//, topics: PATIENT_CLOSURE },
   {
     id: "patient",
-    re: /^\/api\/(patients|patient-trash|patient-refunds|payments|visits|installment-plans|installments|discounts|followups|follow-ups|price-requests|no-exam|medical|medical-review|manufacturing|appointments|documents|treatment-plans|invoices|payment-corrections)(\/|$)/,
+    re: /^\/api\/(patients|patient-trash|patient-refunds|payments|visits|installment-plans|installments|discounts|followups|follow-ups|price-requests|no-exam|medical|medical-review|manufacturing|socket-remakes|appointments|documents|treatment-plans|invoices|payment-corrections)(\/|$)/,
     topics: PATIENT_CLOSURE,
   },
   //  ── المالُ وحده: المصروفُ وسطرُ الدفتر (مصدرُه «entry» أو «expense» لا دفعة) والمشترياتُ والقاصات والتصحيحُ الماليّ والمحاسبة.
@@ -117,7 +117,7 @@ export const TOPIC_KEY_PREFIXES: Readonly<Record<LiveTopic, readonly string[]>> 
   ],
   reports: ["/api/reports", "/api/statistics", "/api/custom-stats", "/api/daily-review", "/api/admin/employee-accuracy"],
   medical: ["/api/medical", "/api/medical-review"],
-  manufacturing: ["/api/manufacturing"],
+  manufacturing: ["/api/manufacturing", "/api/socket-remakes"],
   physio: ["/api/physio"],
   appointments: ["/api/appointments"],
   sessions: ["/api/session-tracking"],

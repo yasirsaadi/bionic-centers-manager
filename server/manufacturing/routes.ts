@@ -27,7 +27,7 @@ import {
 } from "../device_episodes/store";
 import {
   isValidFinalResult, isValidStageFor, DELIVERED_STAGE, isAtOrBeyondMoldStage,
-  defaultNextStage, nextStages, reworkReturnStages, isHoldStatus, isValidHoldReason,
+  defaultNextStage, nextStages, reworkReturnStages, isHoldStatus, isValidHoldReason, STAGE_LABELS,
   MAINTENANCE_DONE_STAGES, REASON_CODE_LABELS, writtenHoldExcuse, countsAsRedAlert,
   MOLD_RETURN_NOT_ELIGIBLE_ERROR, moldReturnNote,
 } from "@shared/manufacturing";
@@ -43,6 +43,10 @@ import {
   adminMustChooseBranch, ADMIN_BRANCH_CHOICE_ERROR,
 } from "../patients/branch_access";
 import { hasRole, onlyRoles, rolesOf } from "@shared/user_roles";
+import {
+  SOCKET_REMAKE_NOT_ELIGIBLE_ERROR, SOCKET_REMAKE_REASON_ERROR, SOCKET_REMAKE_STATUS_LABELS, cleanSocketRemakeReason,
+} from "@shared/socket_remake";
+import { requestedItemLabel } from "@shared/prosthetic_parts";
 
 type Req = any;
 
@@ -109,6 +113,12 @@ export function trialAwaitingBranchIds(req: Req): number[] | null | "forbidden" 
   if (hasRole(s, "branch_manager")) return s.accessible.length ? s.accessible : (s.branchId ? [s.branchId] : []);
   if (s.branchId && (s.permissions?.canViewPatients || s.permissions?.canAddPatients)) return [s.branchId];
   return "forbidden";
+}
+
+/** **رقمُ «طلبات التصحيح»** لطلبات «إعادة قالب» (§4.jq) — للمسؤول وحده. `null` = ليس المسؤول. */
+export async function socketRemakesBadge(req: Req): Promise<number | null> {
+  if (!getSession(req).isAdmin) return null;
+  return await store.pendingSocketRemakeCount();
 }
 
 /** «اليوم» بتقويم بغداد كما تقرؤه «التنبيهات» منذ بُنيت — نصّ `YYYY-MM-DD`. */
@@ -1238,6 +1248,133 @@ export function registerManufacturingRoutes(app: Express, isAuthenticated: any) 
       if (e instanceof store.MoldReturnNotEligibleError) return res.status(409).json({ error: MOLD_RETURN_NOT_ELIGIBLE_ERROR });
       console.error("[manufacturing] mold-return failed:", e);
       res.status(500).json({ error: "تعذّر تسجيل الحضور — لم يتغيّر شيء. أعد المحاولة." });
+    }
+  });
+
+  // ---- «إعادة قالب» (§4.jq، ترحيل ٢٤٤): الاستعلاماتُ يطلب، والمسؤولُ وحده يعتمد أو يرفض ------------------------
+  //  قولُ المالك ٢٠٢٦-١٢-١٠: «لا يصل للخبير تنبيه من موظف الاستعلامات. أوّلاً يصلني اعتماد، وحين أضغط اعتماد يصل تنبيه للخبير … بشرط أن
+  //  يكتب الموظف السبب» و«إعادة تصنيع بدون مال». فالطلبُ سببٌ واحد إلزاميّ وخبيرٌ يختاره الطالب، والاعتمادُ يُلغي القالبَ الحاليّ داخل الأمر.
+  const socketRemakeFail = (res: any, e: unknown): boolean => {
+    if (e instanceof store.SocketRemakeError) {
+      res.status(e.status).json({ error: e.message === "NOT_ELIGIBLE" ? SOCKET_REMAKE_NOT_ELIGIBLE_ERROR : e.message });
+      return true;
+    }
+    return false;
+  };
+  const presentRemake = (r: any) => ({
+    id: Number(r.id), workOrderId: Number(r.work_order_id), patientId: Number(r.patient_id),
+    patientName: r.patient_name, patientCode: r.patient_code, branchName: r.branch_name ?? null,
+    deviceLabel: requestedItemLabel(r.requested_item, "prosthetic", r.extra_components)
+      + (r.sequence_number && Number(r.sequence_number) > 1 ? ` — الجهاز ${r.sequence_number}` : ""),
+    stageLabel: STAGE_LABELS[r.current_stage] ?? r.current_stage, orderStatus: r.order_status,
+    reason: r.reason, expertUserId: Number(r.expert_user_id), expertName: r.expert_name ?? null,
+    currentExpertName: r.current_expert_name ?? null,
+    changedExpert: r.current_expert_user_id != null && Number(r.current_expert_user_id) !== Number(r.expert_user_id),
+    status: r.status, statusLabel: SOCKET_REMAKE_STATUS_LABELS[r.status] ?? r.status,
+    requestedByName: r.requested_by_name ?? null, requestedAt: r.requested_at,
+    decidedByName: r.decided_by_name ?? null, decidedAt: r.decided_at ?? null, decisionNote: r.decision_note ?? null,
+  });
+  const loadRemake = async (id: number) => (await store.listSocketRemakeRequests({ status: null, requestedBy: null, workOrderId: null, limit: 1000 }))
+    .find((r) => Number(r.id) === id);
+
+  app.post("/api/manufacturing/orders/:id/socket-remake", isAuthenticated, async (req: Req, res) => {
+    const s = getSession(req);
+    if (isExpert(s)) return res.status(403).json({ error: "طلبُ إعادة القالب للاستعلامات والإدارة" });
+    if (!(s.isAdmin || isManager(s) || s.permissions?.canAddPatients)) return res.status(403).json({ error: "غير مصرح" });
+    const id = parseInt(req.params.id);
+    if (Number.isNaN(id)) return res.status(400).json({ error: "معرّف غير صالح" });
+    const raw = await store.getRawOrder(id);
+    if (!raw) return res.status(404).json({ error: "الأمر غير موجود" });
+    if (!(await reachesOrderPatient(s, raw))) return res.status(403).json({ error: "غير مصرح" });
+    const reason = cleanSocketRemakeReason(req.body?.reason);
+    if (!reason) return res.status(400).json({ error: SOCKET_REMAKE_REASON_ERROR });
+    const expertUserId = req.body?.expertUserId == null || req.body.expertUserId === "" ? raw.expertUserId : Number(req.body.expertUserId);
+    if (!Number.isInteger(expertUserId) || expertUserId <= 0) return res.status(400).json({ error: "اختر الخبير" });
+    const sess = (req.session as any)?.branchSession;
+    try {
+      const row = await store.createSocketRemakeRequest({
+        orderId: raw.id, reason, expertUserId,
+        actingBranchId: s.branchId && s.branchId > 0 ? s.branchId : null,
+        userId: s.userId ?? null, userName: sess?.displayName ?? null,
+      }, async () => {});
+      await audit(req, "socket_remake_request", row.id, "create", raw.branchId,
+        `طلب إعادة قالب لأمر التصنيع رقم ${raw.id} — ${reason}${expertUserId !== raw.expertUserId ? ` — خبير آخر #${expertUserId}` : ""}`);
+      res.json(presentRemake(await loadRemake(row.id)));
+    } catch (e) {
+      if (socketRemakeFail(res, e)) return;
+      console.error("[manufacturing] socket-remake failed:", e);
+      res.status(500).json({ error: "تعذّر إرسال الطلب — لم يتغيّر شيء. أعد المحاولة." });
+    }
+  });
+
+  //  المسؤولُ: كلُّ الطلبات (أو بحالة)؛ وغيرُه: طلباتُه هو.
+  app.get("/api/socket-remakes", isAuthenticated, async (req: Req, res) => {
+    const s = getSession(req);
+    if (isExpert(s)) return res.status(403).json({ error: "غير مصرح" });
+    const status = ["pending", "approved", "rejected"].includes(String(req.query.status)) ? String(req.query.status) : null;
+    try {
+      const rows = await store.listSocketRemakeRequests({ status, requestedBy: s.isAdmin ? null : (s.userId ?? -1), workOrderId: null, limit: 200 });
+      res.json(rows.map(presentRemake));
+    } catch (e) {
+      console.error("[socket-remakes] list failed:", e);
+      res.status(500).json({ error: "تعذّر تحميل طلبات إعادة القالب" });
+    }
+  });
+
+  app.get("/api/socket-remakes/pending-count", isAuthenticated, async (req: Req, res) => {
+    const n = await socketRemakesBadge(req).catch(() => null);
+    if (n === null) return res.status(403).json({ error: "للمسؤول وحده" });
+    res.json({ count: n });
+  });
+
+  //  طلباتُ المريض المعلَّقة — لنافذة «إعادة قالب» («على هذا الأمر طلبٌ ينتظر»).
+  app.get("/api/socket-remakes/patient/:patientId/pending", isAuthenticated, async (req: Req, res) => {
+    const s = getSession(req);
+    if (isExpert(s)) return res.status(403).json({ error: "غير مصرح" });
+    const patientId = parseInt(req.params.patientId);
+    if (Number.isNaN(patientId)) return res.status(400).json({ error: "معرّف غير صالح" });
+    const patient = await storage.getPatient(patientId);
+    if (!patient || !(await reachesPatient(s, patient))) return res.status(403).json({ error: "غير مصرح" });
+    res.json((await store.pendingSocketRemakesForPatient(patientId)).map((r) => ({
+      id: Number(r.id), workOrderId: Number(r.work_order_id), reason: r.reason, requestedAt: r.requested_at, requestedByName: r.requested_by_name ?? null,
+    })));
+  });
+
+  app.post("/api/socket-remakes/:id/approve", isAuthenticated, async (req: Req, res) => {
+    const s = getSession(req);
+    if (!s.isAdmin) return res.status(403).json({ error: "اعتمادُ إعادة القالب للمسؤول وحده" });
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "طلب غير صالح" });
+    const note = typeof req.body?.note === "string" && req.body.note.trim() ? req.body.note.trim().slice(0, 500) : null;
+    const sess = (req.session as any)?.branchSession;
+    try {
+      const r = await store.approveSocketRemake(id, { userId: s.userId ?? null, userName: sess?.displayName ?? null, note }, async () => {});
+      await audit(req, "socket_remake_request", id, "approve", r.order.branchId,
+        `اعتماد إعادة قالب لأمر التصنيع رقم ${r.order.id} — ${r.request.reason}`);
+      res.json(presentRemake(await loadRemake(id)));
+    } catch (e) {
+      if (socketRemakeFail(res, e)) return;
+      console.error("[socket-remakes] approve failed:", e);
+      res.status(500).json({ error: "تعذّر الاعتماد — لم يتغيّر شيء. أعد المحاولة." });
+    }
+  });
+
+  app.post("/api/socket-remakes/:id/reject", isAuthenticated, async (req: Req, res) => {
+    const s = getSession(req);
+    if (!s.isAdmin) return res.status(403).json({ error: "رفضُ إعادة القالب للمسؤول وحده" });
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "طلب غير صالح" });
+    const note = typeof req.body?.note === "string" && req.body.note.trim() ? req.body.note.trim().slice(0, 500) : null;
+    const sess = (req.session as any)?.branchSession;
+    try {
+      const r = await store.rejectSocketRemake(id, { userId: s.userId ?? null, userName: sess?.displayName ?? null, note }, async () => {});
+      await audit(req, "socket_remake_request", id, "reject", r.order.branchId,
+        `رفض طلب إعادة قالب لأمر التصنيع رقم ${r.order.id}${note ? ` — ${note}` : ""}`);
+      res.json(presentRemake(await loadRemake(id)));
+    } catch (e) {
+      if (socketRemakeFail(res, e)) return;
+      console.error("[socket-remakes] reject failed:", e);
+      res.status(500).json({ error: "تعذّر الرفض — لم يتغيّر شيء. أعد المحاولة." });
     }
   });
 
