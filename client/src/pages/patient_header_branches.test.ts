@@ -148,9 +148,10 @@ console.log("\n── و. عقدُ الشاشة ──");
   check(page.includes('from "./patient_header_branches"')
         && page.includes("patientHeaderBranches({"),
     "١٩. الصفحةُ تستورد الدالّةَ القانونية وتناديها — لا اشتقاقٌ ثانٍ فيها");
-  check(page.includes("فرع التسجيل: {headerBranches.home.label}"),
+  //  الاسمُ داخل شارة الفرع الملوّنة (§4.jn) — والنصُّ المعروضُ هو `label` نفسُه.
+  check(page.includes("فرع التسجيل: <BranchChip ") && page.includes(">{headerBranches.home.label}</BranchChip>"),
     "٢٠. **والرأسُ يقول «فرع التسجيل: …» صراحةً**");
-  check(page.includes("متاح أيضاً: {formatSharedBranches(headerBranches.shared)}"),
+  check(page.includes("متاح أيضاً: {headerBranches.shared.map((sb) => (") && page.includes(">{sb.label}</BranchChip>"),
     "٢١. **ويقول «متاح أيضاً: …»** بكلّ الفروع لا بأوّلها");
   check(page.includes("headerBranches.shared.length > 0 && ("),
     "٢٢. ولا شارةَ «متاح أيضاً» حين لا إتاحة");

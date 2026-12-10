@@ -11,6 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiRequest } from "@/lib/queryClient";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import type { OutcomeGroup } from "@shared/physio_assessments";
+import { BranchChip } from "@/components/BranchChip";
 
 interface Report {
   scope: "all" | "branches" | "own"; period: { from: string; to: string }; totals: OutcomeGroup;
@@ -110,7 +111,7 @@ export default function PhysioOutcomes() {
                 <div className="space-y-1">{r.overdue.map((o) => (
                   <Link key={o.planId} href={`/physio/plans/${o.planId}`} className="block rounded border bg-white px-3 py-2 text-sm hover:bg-slate-50">
                     <b>{o.patientName}</b>{o.patientCode ? ` (${o.patientCode})` : ""} — {protocolTitleBoth(o.titleAr, o.titleEn)}
-                    <span className="text-xs text-muted-foreground"> · {o.branchName} · {o.specialistName}</span>
+                    <span className="text-xs text-muted-foreground"> · <BranchChip name={o.branchName} size="xs" /> · {o.specialistName}</span>
                   </Link>
                 ))}</div>
               )}

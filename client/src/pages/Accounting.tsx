@@ -85,6 +85,7 @@ import {
 import { bigSliceLabel, groupSmallSlices, colorForName } from "@/lib/pie_labels";
 import { cashCategoryLabel } from "@/lib/cash_book_text";
 import { RequestCorrectionDialog, CorrectionRequestsPanel, type CorrectionTarget } from "@/components/MoneyCorrection";
+import { BranchChip } from "@/components/BranchChip";
 
 // Labels match the categories returned by the AI categorize endpoint exactly,
 // so the AI suggestion can be matched on either `label` or `value`.
@@ -4479,9 +4480,7 @@ export default function Accounting() {
                                 <h4 className="font-semibold">{a.title}</h4>
                                 <Badge variant={sev.color}>{sev.text}</Badge>
                                 {a.branchName && (
-                                  <Badge variant="outline" className="font-normal">
-                                    {a.branchName}
-                                  </Badge>
+                                  <BranchChip name={a.branchName} />
                                 )}
                               </div>
                               <p className="text-sm text-muted-foreground">{a.description}</p>
@@ -4906,7 +4905,7 @@ export default function Accounting() {
                               </div>
                               <div>
                                 <span className="text-muted-foreground">الفرع: </span>
-                                <span className="font-medium">{branchName || "—"}</span>
+                                {branchName ? <BranchChip name={branchName} /> : <span className="font-medium">—</span>}
                               </div>
                               {selected?.address && (
                                 <div className="col-span-2 md:col-span-3">

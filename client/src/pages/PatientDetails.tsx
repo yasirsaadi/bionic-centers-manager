@@ -17,7 +17,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { DeletePatientDialog } from "@/components/DeletePatientDialog";
 import { PatientBranchAccessDialog, usePatientBranchAccess }
   from "@/components/PatientBranchAccessDialog";
-import { patientHeaderBranches, formatSharedBranches } from "./patient_header_branches";
+import { patientHeaderBranches } from "./patient_header_branches";
 import { canTrashPatients } from "@shared/patient_trash";
 import { PatientWorkOrderCard } from "@/components/manufacturing/PatientWorkOrderCard";
 import { CaseDetailSections } from "@/components/patient/CaseDetailSections";
@@ -128,6 +128,7 @@ import { PhysioPlansSection } from "@/components/physio/PhysioPlansSection";
 const LEGACY_PLANS_ADDABLE = false;
 import { hasRole } from "@shared/user_roles";
 import { InstallmentsBox } from "@/components/installments/InstallmentParts";
+import { BranchChip } from "@/components/BranchChip";
 
 const TREATMENT_TYPE_OPTIONS = [
   { value: "استشارة طبية", label: "استشارة طبية" },
@@ -1134,7 +1135,7 @@ export default function PatientDetails() {
             <Badge variant="outline" className="text-xs md:text-sm px-2 md:px-3 py-1 md:py-1.5 h-auto gap-1"
               data-testid="badge-home-branch">
               <Building2 className="w-3 h-3" />
-              فرع التسجيل: {headerBranches.home.label}
+              فرع التسجيل: <BranchChip name={branches?.find((b) => b.id === headerBranches.home!.id)?.name ?? headerBranches.home.label}>{headerBranches.home.label}</BranchChip>
             </Badge>
           )}
           {/*  **وكلُّ فرعٍ أُتيح له** — لا الأوّلُ وحده. ولا تظهر الشارةُ
@@ -1144,7 +1145,9 @@ export default function PatientDetails() {
               className="text-xs md:text-sm px-2 md:px-3 py-1 md:py-1.5 h-auto gap-1 bg-sky-50 text-sky-700 border-sky-200"
               data-testid="badge-shared-branches">
               <Share2 className="w-3 h-3" />
-              متاح أيضاً: {formatSharedBranches(headerBranches.shared)}
+              متاح أيضاً: {headerBranches.shared.map((sb) => (
+                <BranchChip key={sb.id} name={branches?.find((b) => b.id === sb.id)?.name ?? sb.label}>{sb.label}</BranchChip>
+              ))}
             </Badge>
           )}
           {/* Case chips: one per specialty. Click → that case's page below.
@@ -1625,8 +1628,8 @@ export default function PatientDetails() {
                             {/*  **فرعُ الزيارة لملفٍّ مشترك** (طلبُ المالك ٢٠٢٦-١٢-٠٦): الملفُّ مُتاحٌ لأكثر من فرع فيرى كلٌّ زياراتِ الآخر —
                                 فتقول كلُّ زيارةٍ أين وقعت، كي لا تُقرأ جلسةُ الناصرية جلسةً في كربلاء. */}
                             {headerBranches.shared.length > 0 && visit.branchId != null && (
-                              <div className="text-[11px] mt-0.5 text-indigo-700" data-testid={`visit-branch-${visit.id}`}>
-                                {getBranchName(visit.branchId)}
+                              <div className="text-[11px] mt-0.5" data-testid={`visit-branch-${visit.id}`}>
+                                <BranchChip name={branches?.find((b) => b.id === visit.branchId)?.name} size="xs">{getBranchName(visit.branchId)}</BranchChip>
                               </div>
                             )}
                           </td>

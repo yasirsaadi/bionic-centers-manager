@@ -27,6 +27,7 @@ import {
   type DailyReviewRow, type DailyReviewFamily, type DailyReviewServiceFilter,
   type DailyReviewServiceType,
 } from "@shared/daily_review";
+import { BranchChip } from "@/components/BranchChip";
 
 interface Branch { id: number; name: string; }
 
@@ -133,7 +134,7 @@ function EventCard({ row }: { row: DailyReviewRow }) {
               </Badge>
             )}
           </div>
-          {row.branchName && <Badge variant="outline">{row.branchName}</Badge>}
+          {row.branchName && <BranchChip name={row.branchName} />}
         </div>
 
         <div className="flex flex-wrap items-baseline gap-x-2">

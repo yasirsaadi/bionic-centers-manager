@@ -11,6 +11,7 @@ import {
   NOTIFICATION_SECTIONS, sectionOf, isLateSection, type AlertKind, type SectionKey,
 } from "./notifications_sections";
 import { hasRole } from "@shared/user_roles";
+import { BranchChip } from "@/components/BranchChip";
 
 interface AlertItem {
   orderId: number;
@@ -180,7 +181,7 @@ export default function Notifications() {
                               <div className="text-xs text-muted-foreground mt-0.5 flex flex-wrap gap-x-3 gap-y-1">
                                 <span>{SERVICE_TYPE_LABELS[i.serviceType as "prosthetic"] ?? i.serviceType}</span>
                                 <span>الخبير: {i.expertName ?? "—"}</span>
-                                {i.branchName && <span>الفرع: {i.branchName}</span>}
+                                {i.branchName && <BranchChip name={i.branchName} size="xs" />}
                                 <span>المرحلة: {STAGE_LABELS[i.currentStage] ?? i.currentStage}</span>
                               </div>
                               {/* سببُ التأخير — في قسم «متأخرة بعذر» وحدَه، وهو ما وضعه فيه (لا استنتاج) */}

@@ -19,6 +19,7 @@ import {
   REVIEW_KIND_LABELS, reviewCardMode, otherBranchNotice,
   type ReviewDecision, type ReviewKind, type ReviewPath,
 } from "@shared/medical_review";
+import { BranchChip } from "@/components/BranchChip";
 
 interface ReviewCard {
   id: number;
@@ -317,9 +318,7 @@ export default function MedicalReview() {
                     <div className="flex items-center gap-2 mt-0.5 flex-wrap text-[11px] text-muted-foreground">
                       {r.patientCode && <span className="font-mono">{r.patientCode}</span>}
                       {r.branchName && (
-                        <span className="flex items-center gap-1">
-                          <Building2 className="w-3 h-3" />{r.branchName}
-                        </span>
+                        <BranchChip name={r.branchName} size="xs" />
                       )}
                       <span>{specialtyLabel(r.serviceType)}</span>
                       <span className="flex items-center gap-1">
@@ -381,9 +380,7 @@ export default function MedicalReview() {
                       <div className="flex items-center gap-2 mt-0.5 flex-wrap text-[11px] text-muted-foreground">
                         {r.patientCode && <span className="font-mono">{r.patientCode}</span>}
                         {r.branchName && (
-                          <span className="flex items-center gap-1">
-                            <Building2 className="w-3 h-3" />{r.branchName}
-                          </span>
+                          <BranchChip name={r.branchName} size="xs" />
                         )}
                         <span className="flex items-center gap-1">
                           <Clock className="w-3 h-3" />{formatDateTimeIraq(r.createdAt)}

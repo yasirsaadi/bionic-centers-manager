@@ -42,6 +42,7 @@ import {
 } from "@shared/discount";
 import { DEPARTMENT_LABELS, NEW_SERVICE_LABELS } from "@shared/service_taxonomy";
 import { PriceTransition } from "@/components/PriceTransition";
+import { BranchChip } from "@/components/BranchChip";
 
 interface Row {
   id: number; patientId: number; patientName: string; patientCode: string | null;
@@ -239,7 +240,7 @@ export default function DiscountApprovals() {
                   <Badge variant="outline">
                     {DEPARTMENT_LABELS[r.department as keyof typeof DEPARTMENT_LABELS] ?? r.department}
                   </Badge>
-                  {r.branchName && <Badge variant="secondary">{r.branchName}</Badge>}
+                  {r.branchName && <BranchChip name={r.branchName} />}
                   {r.isFree ? (
                     <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100 gap-1">
                       <HeartHandshake className="w-3 h-3" /> مجّاني

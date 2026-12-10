@@ -18,6 +18,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { CalendarClock } from "lucide-react";
 import { addMonthsYmd, dmy, installmentCount, dueDates, money } from "@shared/installments";
 import { DEPARTMENT_LABELS, isDepartment } from "@shared/service_taxonomy";
+import { BranchChip } from "@/components/BranchChip";
 
 export interface InstallmentDraft {
   enabled: boolean;
@@ -154,7 +155,7 @@ export function PlanSummary({ p, showPatient = false }: { p: PlanViewRow; showPa
       <p className="text-muted-foreground">
         المدفوع {f.paidCount} من {f.count} ({money(f.paidToward)} من {money(p.totalAmount)})
         {p.effectiveStatus === "active" && f.nextDueDate ? ` — القسطُ التالي ${dmy(f.nextDueDate)} بمبلغ ${money(f.nextAmount)}` : ""}
-        {showPatient && p.branchName ? ` — ${p.branchName}` : ""}
+        {showPatient && p.branchName ? <> — <BranchChip name={p.branchName} size="xs" /></> : null}
       </p>
       {(p.guarantorName || p.guarantorPhone || (showPatient && p.patientPhone)) && (
         <p className="text-xs text-muted-foreground">
