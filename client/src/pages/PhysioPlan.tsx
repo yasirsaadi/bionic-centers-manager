@@ -213,6 +213,13 @@ export default function PhysioPlanPage() {
   //  §4.iw الجزء ٣ — «تعديل سريع» افتراضاً، و«التعديل الكامل» للمراحل والنصوص.
   const [opusEditing, setOpusEditing] = useState<false | "quick" | "full">(false);
   const [amendOpen, setAmendOpen] = useState(false);
+  //  «تعديل» من بطاقة الاقتراح: بعد الاعتماد مباشرةً `?opusEdit=1` تفتح «تعديل سريع» مرّةً.
+  useEffect(() => {
+    if (q.data?.canOpusEdit && q.data?.opusVersion && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("opusEdit") === "1") {
+      setOpusEditing("quick");
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, [q.data?.id, Boolean(q.data?.canOpusEdit), q.data?.opusVersion, location, search]);
   //  «طباعة التقدّم» (§4.cp): تُخفى أقسامُ الخطّة في الطباعة ويظهر رأسُها وقسمُ التقدّم وحده، ثمّ تعود.
   const [printMode, setPrintMode] = useState<"plan" | "progress">("plan");
   //  §4.iw الجزء ٢ — **خطّةُ Bionic AI المعتمَدة مختصرةً أوّلاً** (قرارُ المالك ٢٠٢٦-١٢-٠٥): جهازاً جهازاً ثمّ التمارين ثمّ التنبيهات؛
