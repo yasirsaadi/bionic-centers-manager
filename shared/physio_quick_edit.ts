@@ -77,7 +77,7 @@ export function setDeviceSessions(base: PlanSnapshot, e: PlanEdit, index: number
   const key = deviceLineKey(d.deviceCode, d.variantKey);
   const before = draftDeviceSessions(base, e);
   const withDev = (nd: PlanEditDevice): PlanEdit => ({ ...e, devices: e.devices.map((x, j) => (j === index ? nd : x)) });
-  const done = (edit: PlanEdit): SetDeviceSessionsResult => {
+  const done = (edit: PlanEdit): Extract<SetDeviceSessionsResult, { ok: true }> => {
     const after = draftDeviceSessions(base, edit);
     const others: SessionsKnockOn[] = [];
     after.forEach((v, k) => { if (k !== key && before.has(k) && before.get(k) !== v) others.push({ key: k, before: before.get(k) ?? null, after: v }); });
@@ -102,14 +102,14 @@ export function setDeviceSessions(base: PlanSnapshot, e: PlanEdit, index: number
   const hit = tryFrom(from) ?? (from !== 1 ? tryFrom(1) : null);
   if (hit) return done(hit);
   //  §4.jm التكملة ٣ — **لا قيد** (قولُ المالك «لاتخلي اي قيود اطلاقا … فخليه براحتنا مع تنبيه بسيط»): ما لا يقع بالتناوب يصير الجهازُ
-  //  «كلَّ جلسة»، وما فوق جلسات الخطّة يرفع عددَها — بتنبيهٍ يقول ما تغيّر، لا بمنع.
+  //  «كلَّ جلسة»، وما فوق جلسات الخطّة يرفع عددَها — بتنبيهٍ يقول ما تغيّر، لا بمنع. وما تغيّر من غيره يُحسب على المسوّدة الأصلية (`done`).
   if (d.use === "adjunct") {
     const r = setDeviceSessions(base, { ...e, devices: e.devices.map((x, j) => (j === index ? { ...d, use: "core" } : x)) }, index, count);
-    if (r.ok) return { ...r, warningAr: [`صار «كلَّ جلسة» بدل التناوب ليقع له ${count} جلسة`, r.warningAr].filter(Boolean).join(" — ") };
+    if (r.ok) return { ...done(r.edit), warningAr: [`صار «كلَّ جلسة» بدل التناوب ليقع له ${count} جلسة`, r.warningAr].filter(Boolean).join(" — ") };
   }
   if (count > total) {
     const r = setDeviceSessions(base, { ...e, totalSessions: count }, index, count);
-    if (r.ok) return { ...r, warningAr: [`زاد عددُ جلسات الخطّة من ${total} إلى ${count}`, r.warningAr].filter(Boolean).join(" — ") };
+    if (r.ok) return { ...done(r.edit), warningAr: [`زاد عددُ جلسات الخطّة من ${total} إلى ${count}`, r.warningAr].filter(Boolean).join(" — ") };
   }
   return { ok: false, max, messageAr: max !== null && count > max
     ? `أقصى ما يقع لهذا الجهاز ${max} جلسة${d.use === "adjunct" ? " لأنّه بالتناوب مع غيره — اجعله كلَّ جلسة أو قلّل غيرَه" : " في هذه الخطّة"}`

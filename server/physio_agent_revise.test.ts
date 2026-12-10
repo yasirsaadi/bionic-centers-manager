@@ -1278,8 +1278,10 @@ async function main() {
       //  §4.jm التكملة ٣ (قولُ المالك «لاتخلي اي قيود اطلاقا … مع تنبيه بسيط»): ما لا يقع بالتناوب يصير «كلَّ جلسة» بتنبيه، وما فوق الخطّة يرفع عددَها.
       same("تع.١١ **عددٌ لا يقع بالتناوب ⟵ يقع بتنبيه لا بمنع**: ٧ من مساعدَين في ١٢ ⟵ «كلَّ جلسة» ويقع ٧؛ و٢٠ ⟵ الخطّةُ ٢٠ ويقع ٢٠",
         [r7.ok, r7.ok ? draftDeviceSessions(baseAB, r7.edit).get("electro") : null, r7.ok && /كلَّ جلسة/.test(r7.warningAr ?? ""),
-          r20.ok, r20.ok ? r20.edit.totalSessions : null, r20.ok ? draftDeviceSessions(baseAB, r20.edit).get("electro") : null, r20.ok && /زاد عددُ جلسات الخطّة/.test(r20.warningAr ?? "")],
-        [true, 7, true, true, 20, 20, true]);
+          r20.ok, r20.ok ? r20.edit.totalSessions : null, r20.ok ? draftDeviceSessions(baseAB, r20.edit).get("electro") : null, r20.ok && /زاد عددُ جلسات الخطّة/.test(r20.warningAr ?? ""),
+          //  مراجعةُ Codex على #934 — المغناطيسُ الذي تغيّر بالتحويل يُسمّى (قبلُه من المسوّدة الأصلية).
+          r7.ok ? r7.others.map((o) => [o.key, o.before]) : null, r20.ok ? r20.others.map((o) => [o.key, o.before]) : null],
+        [true, 7, true, true, 20, 20, true, [["megnatik", 6]], [["megnatik", 6]]]);
 
       //  §4.iw (المراجعة) — **بلا «جلسات في الأسبوع» لا جدولَ فعليّاً ⟵ لا عدد** (لا «0 جلسة»)، و«N جلسة» نطاقٌ بطوله كما كان.
       const noSpw = { ...baseAB, sessionsPerWeek: null } as PlanSnapshot;
