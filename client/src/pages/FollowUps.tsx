@@ -35,6 +35,7 @@ import {
   PhoneCall, Phone, History, Pencil, Trash2, Check, X, Search,
   ChevronRight, ChevronLeft, ArrowDownUp,
 } from "lucide-react";
+import { BranchChip } from "@/components/BranchChip";
 
 // Sort by the relevant date of each list: last visit for active reminders,
 // the logged-call date for history. "newest" = most recent first.
@@ -355,7 +356,7 @@ export default function FollowUps() {
                           <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-x-4 gap-y-1">
                             {r.phone && <span>📞 {r.phone}</span>}
                             <span>آخر زيارة: {formatDate(r.lastVisitDate)}</span>
-                            {r.branchName && <span>الفرع: {r.branchName}</span>}
+                            {r.branchName && <BranchChip name={r.branchName} size="xs" />}
                           </div>
                         </div>
                         <Badge
@@ -521,7 +522,7 @@ function HistoryRow({
             {row.patientName ?? `#${row.patientId}`}
           </Link>
           <div className="text-xs text-muted-foreground">
-            {branchName && <span>{branchName} • </span>}
+            {branchName && <span><BranchChip name={branchName} size="xs" /> • </span>}
             {row.createdByName ?? "—"} • {formatDate(row.createdAt)}
           </div>
         </div>

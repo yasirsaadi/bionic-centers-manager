@@ -18,6 +18,7 @@ import {
   TODAY_SUMMARY_API, TODAY_SUMMARY_TITLE, arabicDayLabel, exportRows, filterCards, totalsOf,
   type NewFilter, type TodayCard, type TodaySummaryTotals, type StatusTone,
 } from "@shared/today_summary";
+import { BranchChip } from "@/components/BranchChip";
 
 interface SummaryResponse {
   day: string; branchId: number | null; branchName: string | null; withMoney: boolean;
@@ -53,7 +54,7 @@ function PatientCard({ c, withMoney, showBranch }: { c: TodayCard; withMoney: bo
         {c.departments.map((d) => (
           <span key={d} className="text-xs rounded-full px-2 py-0.5 bg-teal-50 text-teal-700">{d}</span>
         ))}
-        {showBranch && c.branchName && <span className="text-xs rounded-full px-2 py-0.5 border">{c.branchName}</span>}
+        {showBranch && c.branchName && <BranchChip name={c.branchName} />}
         <span className="text-xs text-muted-foreground md:ms-auto w-full md:w-auto">
           {c.attended ? `وصل ${formatTimeIraq(first.at)}` : formatTimeIraq(first.at)}
           {c.registeredBy ? ` · سجّله ${c.registeredBy}` : ""}
@@ -182,7 +183,7 @@ tr:nth-child(even) td{background:#f8fafc}@page{size:A4 landscape;margin:10mm}@me
   const renderList = (list: TodayCard[]) => list.map((c, i) => (
     <div key={c.key}>
       {showBranch && (i === 0 || list[i - 1].branchId !== c.branchId) && (
-        <div className="text-sm font-bold text-muted-foreground mt-4 mb-2">{c.branchName ?? "بلا فرع"}</div>
+        <div className="text-sm font-bold text-muted-foreground mt-4 mb-2">{c.branchName ? <BranchChip name={c.branchName} /> : "بلا فرع"}</div>
       )}
       <PatientCard c={c} withMoney={withMoney} showBranch={false} />
     </div>

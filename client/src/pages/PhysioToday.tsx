@@ -21,6 +21,7 @@ import { useBranchSession } from "@/components/BranchGate";
 import { usePermissions } from "@/hooks/usePermissions";
 import { arText } from "@/lib/opus_agent";
 import { AI_BRAND } from "@shared/ai_brand";
+import { BranchChip } from "@/components/BranchChip";
 
 interface TodayPart { part: PlanPart; required: boolean; holderName: string | null; holderEligible: boolean; recordedToday: { byName: string | null; at: string | null } | null }
 interface TodayRow {
@@ -100,7 +101,7 @@ export default function PhysioToday() {
           {r.unseen && <Badge className="bg-sky-600 hover:bg-sky-600" data-testid={`today-unseen-${r.planId}`}>جديد</Badge>}
         </div>
         <div className="text-[11px] text-muted-foreground mt-0.5">
-          {r.branchName ?? "—"} · {arText(r.sessionCount)} جلسة{r.lastSession ? ` · آخرها ${r.lastSession}` : ""}
+          {r.branchName ? <BranchChip name={r.branchName} size="xs" /> : "—"} · {arText(r.sessionCount)} جلسة{r.lastSession ? ` · آخرها ${r.lastSession}` : ""}
           {r.origin !== "opus" && (r.assignees.length ? ` · المنفّذون: ${r.assignees.join("، ")}` : " · لم تُسنَد")}
         </div>
         {r.origin === "opus" && <PartChips r={r} />}

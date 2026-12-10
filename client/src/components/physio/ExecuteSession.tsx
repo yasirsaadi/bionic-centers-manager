@@ -25,6 +25,7 @@ import { DEVICE_FORBIDDEN_FIX_TEXT, deviceForbiddenNote } from "@shared/physio_p
 import { SAME_DAY_SAME_TYPE } from "@shared/same_day_session";
 import { deviceLineName } from "@shared/physio_device_variant";
 import { SameDayConfirmDialog, type SameDayPrompt } from "@/components/SameDayConfirmDialog";
+import { BranchChip } from "@/components/BranchChip";
 
 interface PlanDevice {
   deviceId: number; minutes: number | null; code?: string; nameAr?: string; parameters?: string | null; centreUse?: "core" | "adjunct";
@@ -622,7 +623,7 @@ export function DeviationsList() {
             <span className="font-semibold">{r.patientName}{r.patientCode ? ` (${r.patientCode})` : ""}</span>
             <span>— {protocolTitleBoth(r.titleAr, r.titleEn)}</span>
           </div>
-          <div className="text-[11px] text-muted-foreground">{r.sessionDate} · {r.branchName ?? "—"} · نفّذها {r.executedByName ?? "—"}</div>
+          <div className="text-[11px] text-muted-foreground">{r.sessionDate} · {r.branchName ? <BranchChip name={r.branchName} size="xs" /> : "—"} · نفّذها {r.executedByName ?? "—"}</div>
           <ul className="mt-1 text-sm">
             {r.differences.map((d, i) => (
               <li key={i} className={d.done ? "text-amber-800" : "text-red-700"}>

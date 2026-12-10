@@ -38,6 +38,7 @@ import {
 } from "@shared/pending_charge";
 import { requestedItemLabel, componentLabel } from "@shared/prosthetic_parts";
 import { DEVICE_ORIGIN_LABELS, isDeviceOrigin } from "@shared/device_origin";
+import { BranchChip } from "@/components/BranchChip";
 
 export interface ChargeCard {
   id: number; patientId: number; patientName: string | null;
@@ -195,7 +196,7 @@ export default function NoExamReview() {
                     <span className="text-xs font-mono text-muted-foreground">{r.patientCode}</span>
                   )}
                   <Badge variant="outline">{SERVICE_LABELS[r.serviceType] ?? r.serviceType}</Badge>
-                  {r.branchName && <Badge variant="secondary">{r.branchName}</Badge>}
+                  {r.branchName && <BranchChip name={r.branchName} />}
                   <Badge className="bg-sky-100 text-sky-900 hover:bg-sky-100 gap-1">
                     {r.operationKind === "maintenance"
                       ? <Wrench className="w-3 h-3" /> : <PackageOpen className="w-3 h-3" />}

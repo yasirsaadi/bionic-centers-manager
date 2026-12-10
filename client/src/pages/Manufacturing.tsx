@@ -28,6 +28,7 @@ import { STALE_NO_DATE_DAYS } from "@shared/expert_open_orders";
 import {
   STAGE_LABELS, STATUS_LABELS, STATUSES, SERVICE_TYPE_LABELS, REASON_CODE_LABELS, BUILD_STAGES,
 } from "@shared/manufacturing";
+import { BranchChip } from "@/components/BranchChip";
 
 interface OrderCard {
   id: number; patientId: number; patientName: string; branchId: number; branchName: string | null;
@@ -102,7 +103,7 @@ function OrderRow({ o }: { o: OrderCard }) {
                 )}
               </div>
               <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-x-4 gap-y-1">
-                <span>الفرع: {o.branchName ?? "—"}</span>
+                {o.branchName ? <BranchChip name={o.branchName} size="xs" /> : <span>الفرع: —</span>}
                 <span>الخبير: {o.expertName ?? "—"}</span>
                 <span>الإسناد: {fmtDate(o.assignedAt)}</span>
                 {/*  التحويلُ يقول لماذا صعد الأمرُ في «الأحدث أولاً» (§4.ee). */}
@@ -541,7 +542,7 @@ export default function Manufacturing() {
                   <ul className="space-y-1 text-xs">
                     {overview.branches.map((b: any) => (
                       <li key={b.branchId} className="flex justify-between border-b last:border-0 py-1">
-                        <span>{b.branchName}</span>
+                        <span><BranchChip name={b.branchName} size="xs" /></span>
                         <span className="text-muted-foreground">إجمالي {b.total} • مكتمل {b.completed} • متأخر بدون عذر {b.overdue} • متأخر بعذر {b.overdueExcused}</span>
                       </li>
                     ))}

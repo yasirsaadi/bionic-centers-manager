@@ -51,6 +51,7 @@ import {
 } from "@shared/physio_plans";
 import { lineKeyOf } from "@shared/physio_plans";
 import { deviceLineName } from "@shared/physio_device_variant";
+import { BranchChip } from "@/components/BranchChip";
 
 interface PlanDevice {
   deviceId: number; minutes: number | null; parameters: string | null; parametersEn: string | null; note: string | null; noteEn: string | null;
@@ -923,7 +924,7 @@ function PlansTable({ view }: { view: "pending" | "review" | "assigned" }) {
                 <Badge variant="outline" className="bg-yellow-50 text-yellow-800 border-yellow-300">{UNAPPROVED_PROTOCOL_BADGE}</Badge>
               )}
             </div>
-            <div className="text-[11px] text-muted-foreground mt-1">{r.branchName ?? "—"} · كتبها {r.createdByName ?? "—"}
+            <div className="text-[11px] text-muted-foreground mt-1">{r.branchName ? <BranchChip name={r.branchName} size="xs" /> : "—"} · كتبها {r.createdByName ?? "—"}
               {view === "review" && r.decidedByName ? ` · بدأها ${r.decidedByName}${r.decidedAt ? ` في ${new Date(r.decidedAt).toLocaleDateString("ar-IQ-u-nu-latn", { month: "short", day: "numeric" })}` : ""}` : ""}</div>
         </Link>
       ))}

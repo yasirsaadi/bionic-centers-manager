@@ -15,6 +15,7 @@ import { amountInArabicWords } from "@shared/reserve_withdrawals";
 import { DELIVERY_NOTE_MAX, HOSPITAL_BOX_LABEL } from "@shared/hospital_ratio";
 import { baghdadDateTime } from "@/components/ReserveWithdrawal";
 import { useHashScroll } from "@/components/PatientRefund";
+import { BranchChip } from "@/components/BranchChip";
 
 export interface HospitalBoxState {
   start: string; pct: number;
@@ -221,7 +222,7 @@ export function DeliveryCard({ r, isAdmin }: { r: DeliveryRow; isAdmin: boolean 
         </div>
       )}
       <div className="grid grid-cols-[7rem_1fr] gap-y-1.5">
-        <span className="text-muted-foreground">الفرع</span><span>{r.branchName ?? ""}</span>
+        <span className="text-muted-foreground">الفرع</span><span>{r.branchName ? <BranchChip name={r.branchName} /> : ""}</span>
         <span className="text-muted-foreground">المبلغ</span>
         <span><b className="text-lg"><Num n={r.amount} /></b> دينار<span className="block text-muted-foreground">{r.amountWords}</span></span>
         {pending && r.remainingNow != null && (<>

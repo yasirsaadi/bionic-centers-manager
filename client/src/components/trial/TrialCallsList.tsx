@@ -13,6 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { TRIAL_CALL_STATE_LABELS, type TrialCallState } from "@shared/trial_socket";
 import { baghdadTodayYmd } from "@shared/visit_date";
+import { BranchChip } from "@/components/BranchChip";
 
 export interface TrialAwaitingRow {
   orderId: number; patientId: number; patientName: string; patientCode: string | null; phone: string | null;
@@ -48,7 +49,7 @@ export function TrialCallsList() {
               {r.patientName}{r.patientCode ? ` (${r.patientCode})` : ""}
             </Link>
             {r.phone && <a href={`tel:${r.phone}`} className="font-mono" dir="ltr">{r.phone}</a>}
-            <span className="text-muted-foreground">{r.branchName ?? ""} · الخبير {r.expertName ?? "—"}</span>
+            <span className="text-muted-foreground">{r.branchName ? <BranchChip name={r.branchName} size="xs" /> : null} · الخبير {r.expertName ?? "—"}</span>
             <span>موعد القالب النهائي: <b>{fmtDate(r.trialFinalDate)}</b>{r.trialSocketCount > 1 ? ` · قالب اختباري (${r.trialSocketCount})` : ""}</span>
             {r.callState && (
               <Badge className={r.callState === "missed" ? "bg-red-600" : "bg-amber-500"}>{TRIAL_CALL_STATE_LABELS[r.callState]}</Badge>

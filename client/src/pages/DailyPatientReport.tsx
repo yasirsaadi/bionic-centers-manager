@@ -18,6 +18,7 @@ import {
   financialRows, expenseLines, dailyBreakdownTable, DAILY_TOTAL_LABEL, DAILY_PATIENTS_TOTAL_NOTE, PATIENTS_ATTENDED_LABEL,
   type DailyFinancial, type DailyBreakdown,
 } from "./daily_report_rows";
+import { BranchChip } from "@/components/BranchChip";
 
 interface DailyPatientRow {
   visitId: number;
@@ -671,7 +672,7 @@ export default function DailyPatientReport() {
                       </TableCell>
                       {showBranchColumn && (
                         <TableCell className="whitespace-nowrap" data-testid={`text-branch-${row.visitId}`}>
-                          {row.branchName || "-"}
+                          {row.branchName ? <BranchChip name={row.branchName} /> : "-"}
                         </TableCell>
                       )}
                       <TableCell className="whitespace-nowrap" data-testid={`text-date-${row.visitId}`}>
