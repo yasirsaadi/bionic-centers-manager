@@ -122,15 +122,15 @@ async function main() {
     same("أ٥. ولا شيءَ لفرع كربلاء ولا للفاعل ولا لغير النشط ولا لغير المختار",
       [(await inboxOf(RECV2)).length, (await inboxOf(MGR)).length, (await inboxOf(OFF)).length, (await inboxOf(NOPREF)).length], [0, 0, 0, 0]);
     await dispatchStaffOnce();
-    same("أ٦. **وتلغرامُ كما كان**: للمربوط وحده", sent.map((x) => x.chatId), ["7771"]);
+    same("أ٦. **وتلغرام أُوقف كلُّه** (قرارُ المالك ٢٠٢٦-١٢-١٠): ولا للمربوط — الصندوقُ وحده", sent.map((x) => x.chatId), []);
 
     await enqueueStaffEvent(null, { event: "returned_from_doctor", branchId: 1, text: "القناتان في دورةٍ واحدة", linkPath: null });
     sent.length = 0;
     await runStaffDeliveryOnce();
-    same("أ٧. **دورةٌ واحدة تسلّم القناتين على التوالي** — الصندوقُ ثمّ تلغرام، فلا تتخطّى إحداهما صفّاً حجزته الأخرى",
+    same("أ٧. **دورةٌ واحدة تسلّم الصندوقَ** وتلغرامُ موقوف — لا رسالة، والصفُّ «pending» لتلغرام لا يُعاد ولا يُسقط شيئاً",
       [(await inboxOf(RECV1)).some((r) => r.text === "القناتان في دورةٍ واحدة"), sent.map((x) => x.text).includes("القناتان في دورةٍ واحدة"),
        (await q(`SELECT status, inbox_at IS NOT NULL AS ib FROM staff_notification_outbox WHERE text='القناتان في دورةٍ واحدة'`)).map((r) => [r.status, r.ib])],
-      [true, true, [["sent", true]]]);
+      [true, false, [["pending", true]]]);
     await q(`DELETE FROM staff_inbox WHERE text='القناتان في دورةٍ واحدة'`);
     await q(`DELETE FROM staff_notification_outbox WHERE text='القناتان في دورةٍ واحدة'`);
 

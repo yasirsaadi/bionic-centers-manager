@@ -13,6 +13,7 @@ import { accessibleBranchesOf } from "../auth/session_refresh";
 import { STAFF_EVENTS, isStaffEventKey, eligibleStaffEvents, staffRoleRank } from "@shared/staff_notifications";
 import { staffBotConfig, staffBotStatusLine, staffBotDeepLink, STAFF_WEBHOOK_PATH, publicBaseUrl } from "./config";
 import { sendStaffMessage } from "./client";
+import { ALL_TELEGRAM_RETIRED, TELEGRAM_RETIRED_MESSAGE } from "../telegram_retired";
 import { startStaffDispatcher } from "./dispatcher";
 import { initStaffDigests } from "./digests";
 import { rolesOf } from "@shared/user_roles";
@@ -152,7 +153,7 @@ export function registerStaffTelegramRoutes(app: Express, isAuthenticated: Reque
         events: (u.events ?? []).map(String),
       };
     }).sort((a, b) => a.rank - b.rank || a.displayName.localeCompare(b.displayName, "ar"));
-    res.json({ botReady: staffBotConfig() !== null, events: STAFF_EVENTS, users: list });
+    res.json({ botReady: staffBotConfig() !== null, telegramRetired: ALL_TELEGRAM_RETIRED, events: STAFF_EVENTS, users: list });
   });
 
   app.put("/api/admin/staff-notifications/:userId", isAuthenticated, async (req: any, res) => {
@@ -184,13 +185,14 @@ export function registerStaffTelegramRoutes(app: Express, isAuthenticated: Reque
     await logAudit({
       entityType: "staff_notification_prefs", entityId: userId, action: "update",
       userId: bs.userId, userName: bs.displayName ?? null, ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
-      oldValues: { events: before }, newValues: { events: wanted }, notes: "تنبيهات الموظّف عبر تلغرام",
+      oldValues: { events: before }, newValues: { events: wanted }, notes: "تنبيهات الموظّف",
     });
     res.json({ ok: true, events: wanted });
   });
 
   app.post("/api/admin/staff-notifications/:userId/link", isAuthenticated, async (req: any, res) => {
     if (!isAdmin(req)) return res.status(403).json({ message: "غير مصرح" });
+    if (ALL_TELEGRAM_RETIRED) return res.status(410).json({ message: TELEGRAM_RETIRED_MESSAGE });
     if (!staffBotConfig()) return res.status(503).json({ message: "بوت الموظّفين غير مُعدّ بعد على الخادم" });
     const userId = Number(req.params.userId);
     const u = await db.execute(sql`SELECT id FROM system_users WHERE id = ${userId} AND COALESCE(is_active, true)`);
@@ -211,6 +213,7 @@ export function registerStaffTelegramRoutes(app: Express, isAuthenticated: Reque
 
   app.post("/api/admin/staff-notifications/:userId/test", isAuthenticated, async (req: any, res) => {
     if (!isAdmin(req)) return res.status(403).json({ message: "غير مصرح" });
+    if (ALL_TELEGRAM_RETIRED) return res.status(410).json({ message: TELEGRAM_RETIRED_MESSAGE });
     const userId = Number(req.params.userId);
     const l = await db.execute(sql`SELECT chat_id FROM staff_telegram_links WHERE user_id = ${userId}`);
     if (!l.rows.length) return res.status(404).json({ message: "الموظّف لم يربط حسابه بعد" });

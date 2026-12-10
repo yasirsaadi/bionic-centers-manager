@@ -16,11 +16,14 @@
 
 import { toEnglishDigits } from "@shared/digits";
 import { storage } from "../storage";
+import { ALL_TELEGRAM_RETIRED, TELEGRAM_RETIRED_MESSAGE } from "../telegram_retired";
 
 const SETTING_TOKEN = "telegram_bot_token";
 const SETTING_CHAT_ID = "telegram_chat_id";
 
 async function getConfig(): Promise<{ token: string; chatId: string } | null> {
+  //  **تلغرام أُوقف كلُّه** (قرارُ المالك ٢٠٢٦-١٢-١٠): لا إعدادَ يُقرأ فلا رسالةَ تخرج — والتوكنُ المحفوظ يبقى سجلّاً لا يُستعمل.
+  if (ALL_TELEGRAM_RETIRED) return null;
   const [token, chatId] = await Promise.all([
     storage.getSystemSetting(SETTING_TOKEN),
     storage.getSystemSetting(SETTING_CHAT_ID),
@@ -83,6 +86,7 @@ export async function notifyNewPatient(params: {
  * updates), persist it, and send a hello. Returns a user-facing Arabic status.
  */
 export async function testAndLink(): Promise<{ ok: boolean; message: string; chatId?: string }> {
+  if (ALL_TELEGRAM_RETIRED) return { ok: false, message: TELEGRAM_RETIRED_MESSAGE };
   const token = await storage.getSystemSetting(SETTING_TOKEN);
   if (!token) return { ok: false, message: "احفظ توكن البوت أولاً" };
 

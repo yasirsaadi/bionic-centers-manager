@@ -37,7 +37,7 @@ interface HomePlan {
   rotation?: { sessionsSoFar: number };
   /** رقمُ النسخة النافذة لخطّة Bionic AI — يُطبع في رأس الورقة (تقريرُ وكيل المتصفّح ٢٠٢٦-١٢-٠١، البند ٤). */
   opusVersion?: number | null;
-  homeSheet?: { allowed: boolean; botEnabled: boolean; telegramRecipients: number; canSend: boolean; canPrint?: boolean; blockedReason?: string | null };
+  homeSheet?: { allowed: boolean; telegramRetired?: boolean; botEnabled: boolean; telegramRecipients: number; canSend: boolean; canPrint?: boolean; blockedReason?: string | null };
 }
 
 const errText = (raw: string): string => {
@@ -145,7 +145,9 @@ export default function PhysioHomeSheetPrint() {
   //  ══ **إرسالٌ عبر تلغرام** — الصفحاتُ المعروضة نفسُها ملفَّ PDF، والخادمُ يفحص المرحلةَ وتمارينَها ويكتب نصَّ الرسالة. ══
   const [sending, setSending] = useState(false);
   const hs = data?.homeSheet;
-  const sendBlocker = !hs?.canSend ? null
+  //  **تلغرامُ المرضى تقاعد (§4.jm)**: لا زرَّ ولا سطرَ مانع — الورقةُ تُطبع وتُسلَّم باليد.
+  const telegramRetired = hs?.telegramRetired !== false;
+  const sendBlocker = !hs?.canSend || telegramRetired ? null
     : !hs.botEnabled ? "بوتُ تلغرام المرضى غيرُ مُعدّ"
       : hs.telegramRecipients === 0 ? "المريضُ غيرُ مربوطٍ بتلغرام — اربطه من ملفّه"
         : null;
@@ -271,7 +273,7 @@ export default function PhysioHomeSheetPrint() {
             <Button size="sm" className="h-9 gap-1" onClick={printer.run} disabled={printer.disabled} data-testid="button-hs-print">
               {printer.preparing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} {printer.label}
             </Button>
-            {allowed && hs?.canSend && (
+            {allowed && hs?.canSend && !telegramRetired && (
               <Button size="sm" className="h-9 gap-1 bg-sky-600 hover:bg-sky-700" onClick={sendTelegram}
                 disabled={sending || Boolean(sendBlocker) || !counts || lines.length === 0} data-testid="button-hs-telegram">
                 {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} إرسال عبر تلغرام

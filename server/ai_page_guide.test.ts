@@ -1412,8 +1412,8 @@ async function main() {
     && /لا يقرأ backup_email عند\s+الإرسال/.test(adg)
     && /لا يغير وجهة/.test(adg), "ظ.١٥ فجوة بريد النسخة الاحتياطية");
 
-  check(/آخر 6 أحرف/.test(adg) && /توكن جديد يمسح\s+chatId القديم/.test(adg)
-    && /testAndLink/.test(adg), "ظ.١٦ إعداد تلغرام");
+  //  تلغرام أُوقف كلُّه (قرارُ المالك ٢٠٢٦-١٢-١٠) — الدليلُ يقول ذلك وأين صار «مريض جديد».
+  check(/أُوقف كلُّه نهائياً/.test(adg) && /410/.test(adg) && /new_patient/.test(adg), "ظ.١٦ إعداد تلغرام (موقوف)");
 
   check(/ذاكرة الذكاء/.test(adg) && /Soft Delete/.test(adg)
     && /canManageAccounting/.test(adg) && /الكتابة\/التعديل\/الحذف.*مسؤول عام فقط/s.test(adg),

@@ -43,6 +43,8 @@ export const LIVE_WRITE_RULES: readonly LiveWriteRule[] = [
   { id: "admin-merge", re: /^\/api\/admin\/patients\/merge$/, topics: [LIVE_ALL] },
   { id: "admin-targets", re: /^\/api\/admin\/performance-targets$/, topics: ["reports", "admin"] },
   { id: "admin-backup", re: /^\/api\/admin\/send-backup$/, topics: ["admin"] },
+  //  §4.jm — تجربةُ واتساب المرضى تختم وقتَها فتتبدّل لوحةُ الإعدادات وعلامةُ «لم يُفعّل» في الملفّ.
+  { id: "admin-patient-whatsapp", re: /^\/api\/admin\/patient-whatsapp\/test-send$/, topics: ["admin"] },
   //  §4.il — زينةُ المواسم ورسائلُ المالك للمرضى: لوحةُ المسؤول وحدها (والزينةُ تُقرأ عند فتح الصفحة التالي).
   { id: "admin-seasonal", re: /^\/api\/admin\/seasonal-decor$/, topics: ["admin"] },
   { id: "admin-patient-broadcasts", re: /^\/api\/admin\/patient-broadcasts$/, topics: ["admin"] },
@@ -125,7 +127,7 @@ export const TOPIC_KEY_PREFIXES: Readonly<Record<LiveTopic, readonly string[]>> 
   admin: [
     "/api/admin/users", "/api/admin/settings", "/api/admin/branches", "/api/admin/greeting", "/api/admin/backup-status",
     "/api/admin/staff-notifications", "/api/admin/performance-targets", "/api/branches", "/api/branch-settings",
-    "/api/admin/patient-broadcasts",
+    "/api/admin/patient-broadcasts", "/api/admin/patient-whatsapp", "/api/patient-whatsapp",
   ],
 };
 

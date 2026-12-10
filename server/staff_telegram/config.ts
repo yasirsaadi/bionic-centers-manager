@@ -2,6 +2,7 @@
 // فرسالةُ موظّفٍ لا تصل مريضاً ولو أخطأ توجيه، وإيقافُ أحدهما لا يقطع الآخر. ومن البيئة وحدها (كبوت المرضى):
 // التوكنُ والسرُّ لا يدخلان القاعدة ولا نسختَها اليومية.
 import { publicBaseUrl } from "../patient_telegram/config";
+import { ALL_TELEGRAM_RETIRED } from "../telegram_retired";
 
 export const STAFF_WEBHOOK_PATH = "/api/integrations/telegram/staff/webhook";
 
@@ -20,6 +21,9 @@ function readEnv(name: string): string {
 
 /** الثلاثةُ معاً أو لا شيء — كبوت المرضى. ويُقرأ عند كلّ نداء. */
 export function staffBotConfig(): StaffBotConfig | null {
+  //  **تلغرام أُوقف كلُّه** (قرارُ المالك ٢٠٢٦-١٢-١٠): بوتٌ بلا إعداد ⟵ كلُّ حارسٍ قائم يقف — لا إرسالَ ولا ربطَ ولا تجربةَ ولا webhook،
+  //  والصندوقُ داخل التطبيق وإشعارُ الهاتف لا يحتاجانه (§4.hk).
+  if (ALL_TELEGRAM_RETIRED) return null;
   const token = readEnv(STAFF_BOT_ENV.token);
   const username = readEnv(STAFF_BOT_ENV.username).replace(/^@/, "");
   const webhookSecret = readEnv(STAFF_BOT_ENV.webhookSecret);
@@ -32,6 +36,7 @@ export function missingStaffBotEnv(): string[] {
 }
 
 export function staffBotStatusLine(): string {
+  if (ALL_TELEGRAM_RETIRED) return "[staff-telegram] retired — in-app inbox and phone push only";
   const missing = missingStaffBotEnv();
   return missing.length === 0
     ? "[staff-telegram] enabled"

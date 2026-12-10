@@ -178,107 +178,35 @@ async function main() {
     await call("POST", `/api/physio/plans/${plan}/activate`, S.spec);
     const g = (await call("GET", `/api/physio/plans/${plan}`, S.tech)).json;
     const gDoc = (await call("GET", `/api/physio/plans/${plan}`, S.doc)).json;
-    same("أ.١ **قراءةُ الخطّة تقول حالَ الورقة**: المسوّدةُ لا تُطبع، والمعتمَدةُ تُطبع والبوتُ مُعدّ ولا حسابَ مربوط، والمنفّذُ يرسل والطبيبُ المستشيرُ لا",
+    //  **تلغرامُ المرضى تقاعد (§4.jm)**: `telegramRetired` يُخفي زرَّ الإرسال، و`botEnabled` خطأٌ ولو كانت متغيّراتُ البوت في البيئة.
+    same("أ.١ **قراءةُ الخطّة تقول حالَ الورقة**: المسوّدةُ لا تُطبع، والمعتمَدةُ تُطبع، **وتلغرامُ متقاعد والبوتُ معطَّل** ولو كانت متغيّراتُه في البيئة",
       [draft.homeSheet?.allowed, g.homeSheet, gDoc.homeSheet?.canSend],
-      [false, { allowed: true, botEnabled: true, telegramRecipients: 0, canPrint: true, canSend: true, blockedReason: null }, false]);
+      [false, { allowed: true, telegramRetired: true, botEnabled: false, telegramRecipients: 0, canPrint: true, canSend: true, blockedReason: null }, false]);
 
     const phase = (pos: number) => g.phases.find((p: any) => p.position === pos);
     const homeIds1 = homeSheetDefaultExercises(phase(1).exercises);
     const only2 = phase(2).exercises.map((e: any) => e.exerciseId).filter((id: number) => !phase(1).exercises.some((x: any) => x.exerciseId === id));
     check(homeIds1.length >= 3 && only2.length > 0, "أ.١ب في المرحلة الأولى تمارينُ للبيت، وفي الثانية تمارينُ ليست في الأولى", JSON.stringify({ homeIds1, only2 }));
 
-    tg.length = 0;
-    const noLink = await send(plan, S.tech, { file: PDF(), phase: 1, ids: homeIds1.join(",") });
-    same("أ.٢ **مريضٌ غيرُ مربوطٍ بتلغرام** ⟵ ٤٠٩ ولا نداءَ لتلغرام", [noLink.status, /غيرُ مربوط/.test(noLink.json?.error ?? ""), tg.length], [409, true, 0]);
-
+    //  ══ **الإرسالُ عبر تلغرام متقاعد (§4.jm — قرارُ المالك ٢٠٢٦-١٢-٠٩)** ══
+    //  الطلبُ الصحيح كاملاً — مريضٌ مربوطٌ بحسابين، وملفٌّ PDF، والمنفّذُ في فرع الخطّة — يُردّ ٤١٠ **قبل أيّ فحصٍ أو نداء**،
+    //  ولا سطرَ تدقيقٍ لمحاولة، ولا تُمسّ جهاتُ تلغرام (لا سحبَ ولا حذف).
     await q(`INSERT INTO patient_contacts (patient_id, channel, external_id, relation) VALUES ($1,'telegram','5550001','self'), ($1,'telegram','5550002','guardian')`, [pt]);
-    await q(`INSERT INTO patient_contacts (patient_id, channel, external_id, relation, revoked_at) VALUES ($1,'telegram','5550003','family', now())`, [pt]);
-    same("أ.٣أ **عددُ الحسابات النشِطة** في قراءة الخطّة — المسحوبُ لا يُعدّ", (await call("GET", `/api/physio/plans/${plan}`, S.tech)).json.homeSheet.telegramRecipients, 2);
-
     tg.length = 0;
-    const file = PDF(4000);
-    const ok = await send(plan, S.tech, { file, phase: 1, ids: homeIds1.join(",") });
-    const h = intakeHeader(BRANCH_NAME);
-    same("أ.٣ **يصل كلَّ حسابٍ نشِط ملفّاً واحداً** — لا المسحوب — بحجمه واسمِه برمز الملفّ ونصٍّ من الخادم بالمركز والمرحلة",
-      [ok.status, ok.json?.recipients, ok.json?.sent, ok.json?.failed, tg.map((c) => c.method), tg.map((c) => c.chatId).sort(), tg.every((c) => c.size === file.length),
-        tg.every((c) => c.fileName === "home-exercises-WB-98711.pdf"),
-        tg.every((c) => (c.caption ?? "").includes(phase(1).nameAr) && (c.caption ?? "").includes(h.centerName) && (c.caption ?? "").includes(BRANCH_NAME))],
-      [200, 2, 2, 0, ["sendDocument", "sendDocument"], ["5550001", "5550002"], true, true, true]);
-    const auditRow = (await q(`SELECT new_values::jsonb AS new_values, branch_id FROM audit_log WHERE entity_type = 'physio_plan' AND entity_id = $1 AND action = 'home_sheet_telegram' ORDER BY id DESC LIMIT 1`, [plan])).rows[0];
-    same("أ.٣ب **سطرُ تدقيق** بالمرحلة والتمارين والحجم وبصمته وكم وصل",
-      [auditRow?.branch_id, auditRow?.new_values?.phasePosition, auditRow?.new_values?.exerciseIds, auditRow?.new_values?.bytes, String(auditRow?.new_values?.sha256 ?? "").length, auditRow?.new_values?.sent],
-      [B1, 1, homeIds1, file.length, 64, 2]);
-
-    tg.length = 0;
-    const html = await send(plan, S.tech, { file: Buffer.from("<html>not a pdf</html>"), phase: 1, ids: homeIds1.join(",") });
-    const noFile = await send(plan, S.tech, { file: null, phase: 1, ids: homeIds1.join(",") });
-    same("أ.٤ **ما ليس PDF** والطلبُ بلا ملفّ ⟵ ٤٠٠ ولا نداء", [html.status, noFile.status, tg.length], [400, 400, 0]);
-
-    tg.length = 0;
-    const other = await send(plan, S.tech, { file: PDF(), phase: 1, ids: [homeIds1[0], only2[0]].join(",") });
-    const dup = await send(plan, S.tech, { file: PDF(), phase: 1, ids: [homeIds1[0], homeIds1[0]].join(",") });
-    const none = await send(plan, S.tech, { file: PDF(), phase: 1, ids: "" });
-    const badPhase = await send(plan, S.tech, { file: PDF(), phase: 9, ids: homeIds1.join(",") });
-    const okPhase2 = await send(plan, S.tech, { file: PDF(), phase: 2, ids: String(only2[0]) });
-    same("أ.٥ **تمرينٌ من مرحلةٍ أخرى** والمكرّرُ والفارغُ والمرحلةُ المجهولة ⟵ ٤٠٠، **واختيارُ المرحلة الثانية بتمرينها** يمرّ",
-      [other.status, dup.status, none.status, badPhase.status, okPhase2.status, tg.length], [400, 400, 400, 400, 200, 2]);
-
-    const pt2 = await newPatient("هدى");
-    await q(`INSERT INTO patient_contacts (patient_id, channel, external_id, relation) VALUES ($1,'telegram','5550009','self')`, [pt2]);
-    const plan2 = (await call("POST", `/api/patients/${pt2}/physio-plans`, S.spec, { protocolId: kneeId })).json.id as number;
-    const g2 = (await call("GET", `/api/physio/plans/${plan2}`, S.spec)).json;
-    tg.length = 0;
-    const draftSend = await send(plan2, S.spec, { file: PDF(), phase: 1, ids: homeSheetDefaultExercises(g2.phases[0].exercises).join(",") });
-    same("أ.٦ **خطّةٌ لم يبدأ علاجُها** (مسوّدة) ⟵ ٤٠٩ برسالتها ولا نداء", [draftSend.status, draftSend.json?.error, tg.length], [409, HOME_SHEET_NOT_STARTED, 0]);
-
-    tg.length = 0;
-    const docSend = await send(plan, S.doc, { file: PDF(), phase: 1, ids: homeIds1.join(",") });
-    same("أ.٧ **الطبيبُ المستشير** يقرأ الخطّةَ ولا يرسل للمريض ⟵ ٤٠٣", [docSend.status, tg.length], [403, 0]);
-
-    tg.length = 0;
-    const savedToken = process.env.PATIENT_TELEGRAM_BOT_TOKEN;
-    delete process.env.PATIENT_TELEGRAM_BOT_TOKEN;
-    const noBot = await send(plan, S.tech, { file: PDF(), phase: 1, ids: homeIds1.join(",") });
-    process.env.PATIENT_TELEGRAM_BOT_TOKEN = savedToken;
-    same("أ.٨ **بوتُ المرضى غيرُ مُعدّ** ⟵ ٥٠٣ ولا نداء", [noBot.status, tg.length], [503, 0]);
-
-    tgFail = true;
-    const before = Number((await q(`SELECT count(*)::int AS n FROM audit_log WHERE entity_id = $1 AND action = 'home_sheet_telegram'`, [plan])).rows[0].n);
-    const down = await send(plan, S.tech, { file: PDF(), phase: 1, ids: homeIds1.join(",") });
-    tgFail = false;
-    const after = (await q(`SELECT count(*)::int AS n, (array_agg(new_values::jsonb ORDER BY id DESC))[1] AS last FROM audit_log WHERE entity_id = $1 AND action = 'home_sheet_telegram'`, [plan])).rows[0];
-    same("أ.٩ **تلغرامُ متعثّر** ⟵ ٥٠٢ بلا وصول، والمحاولةُ في سطر تدقيقٍ بما تعذّر", [down.status, down.json?.sent, after.n - before, after.last?.failed], [502, 0, 1, 2]);
-
-    //  ملاحظةُ المراجعة على #623: **سطرُ المحاولة يُكتب قبل أن يخرج شيء** — وتعذّرُه يمنع الإرسال؛ وتعذّرُ سطر النتيجة بعده لا يقلب النجاحَ فشلاً.
-    const blockAudit = async (action: string | null) => {
-      await q(`DROP TRIGGER IF EXISTS hs_block_audit ON audit_log`);
-      if (!action) return;
-      await q(`CREATE OR REPLACE FUNCTION hs_block_audit_fn() RETURNS trigger AS $$
-        BEGIN IF NEW.action = TG_ARGV[0] THEN RAISE EXCEPTION 'blocked by test'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
-      await q(`CREATE TRIGGER hs_block_audit BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION hs_block_audit_fn('${action}')`);
-    };
-    const attempts = async () => Number((await q(`SELECT count(*)::int AS n FROM audit_log WHERE entity_id = $1 AND action = 'home_sheet_telegram_attempt'`, [plan])).rows[0].n);
-    tg.length = 0;
-    await blockAudit("home_sheet_telegram_attempt");
-    const noAttempt = await send(plan, S.tech, { file: PDF(), phase: 1, ids: homeIds1.join(",") });
-    await blockAudit(null);
-    same("أ.١٢ **تعذّرُ سطر المحاولة يمنع الإرسال** — ٥٠٠ ولا ملفَّ يخرج للمريض", [noAttempt.status, tg.length], [500, 0]);
-    const a0 = await attempts();
-    tg.length = 0;
-    await blockAudit("home_sheet_telegram");
-    const noResultRow = await send(plan, S.tech, { file: PDF(), phase: 1, ids: homeIds1.join(",") });
-    await blockAudit(null);
-    same("أ.١٣ **وتعذّرُ سطر النتيجة بعد الإرسال لا يقلب النجاحَ فشلاً** — ٢٠٠ بما وصل، وسطرُ المحاولة قبله مكتوب",
-      [noResultRow.status, noResultRow.json?.sent, tg.length, (await attempts()) - a0], [200, 2, 2, 1]);
-
-    tg.length = 0;
-    const big = await send(plan, S.tech, { file: PDF(HOME_SHEET_MAX_BYTES + 10), phase: 1, ids: homeIds1.join(",") });
-    same("أ.١٠ **ملفٌّ أكبرُ من الحدّ** ⟵ ٤١٣ ولا نداء", [big.status, tg.length], [413, 0]);
-
+    const auditsBefore = Number((await q(`SELECT count(*)::int AS n FROM audit_log WHERE entity_id = $1 AND action LIKE 'home_sheet_telegram%'`, [plan])).rows[0].n);
+    const full = await send(plan, S.tech, { file: PDF(4000), phase: 1, ids: homeIds1.join(",") });
+    same("أ.٢ **طلبٌ صحيحٌ كاملاً لمريضٍ مربوط ⟵ ٤١٠ برمز التقاعد** ولا نداءَ لتلغرام",
+      [full.status, full.json?.code, tg.length], [410, "patient_telegram_retired", 0]);
+    same("أ.٣ ولا سطرَ تدقيقٍ لمحاولةٍ أو نتيجة",
+      Number((await q(`SELECT count(*)::int AS n FROM audit_log WHERE entity_id = $1 AND action LIKE 'home_sheet_telegram%'`, [plan])).rows[0].n) - auditsBefore, 0);
+    const byAdmin = await send(plan, S.admin, { file: PDF(), phase: 1, ids: homeIds1.join(",") });
+    const byDoc = await send(plan, S.doc, { file: PDF(), phase: 1, ids: homeIds1.join(",") });
+    same("أ.٤ **ولا لأحد** — المسؤولُ ٤١٠، والطبيبُ المستشيرُ ٤٠٣ كما كان، ولا نداء", [byAdmin.status, byDoc.status, tg.length], [410, 403, 0]);
+    same("أ.٥ **وجهتا المريض باقيتان نشِطتين كما هما** (لا تُمسّ الموافقة)",
+      Number((await q(`SELECT count(*)::int AS n FROM patient_contacts WHERE patient_id = $1 AND channel = 'telegram' AND revoked_at IS NULL`, [pt])).rows[0].n), 2);
     await call("POST", `/api/physio/plans/${plan}/stop`, S.spec, { reason: "انتهى العلاج" });
     const stopped = (await call("GET", `/api/physio/plans/${plan}`, S.tech)).json;
-    const afterStop = await send(plan, S.tech, { file: PDF(), phase: 1, ids: homeIds1.join(",") });
-    same("أ.١١ **الخطّةُ الموقوفة** (برنامجُ ما بعد العلاج) تُطبع ورقتُها وتُرسل", [stopped.status, stopped.homeSheet?.allowed, afterStop.status], ["stopped", true, 200]);
+    same("أ.٦ **الورقةُ تبقى تُطبع** (الخطّةُ الموقوفة كذلك) — الطباعةُ لم تُمسّ", [stopped.status, stopped.homeSheet?.allowed, stopped.homeSheet?.canPrint], ["stopped", true, true]);
   } finally {
     await new Promise<void>((r) => httpServer.close(() => r()));
     await cleanup();

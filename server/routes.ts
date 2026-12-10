@@ -41,11 +41,14 @@ import { registerStaffGreetingRoutes } from "./staff_greeting/routes";
 import { registerSidebarOrderRoutes } from "./sidebar_order/routes";
 import { registerWeatherRoutes } from "./weather/routes";
 import { registerPatientCardRoutes } from "./patient_card/routes";
+import { registerPatientWhatsappRoutes } from "./patient_whatsapp/routes";
 import { registerPatientPortalRoutes } from "./patient_portal/routes";
 import { registerPatientBroadcastRoutes } from "./patient_portal/broadcast";
 import { portalAppInstalledSql } from "./patient_portal/eligibility";
 import { notePortalInvite, portalInviteMiddleware } from "./patient_portal/invite_notice";
 import { notifyNewPatient, testAndLink, TELEGRAM_SETTINGS } from "./notifications/telegram";
+import { ALL_TELEGRAM_RETIRED, TELEGRAM_RETIRED_MESSAGE } from "./telegram_retired";
+import { notifyNewPatientRegistered } from "./staff_telegram/notify";
 import { z } from "zod";
 import { patients, branches, visits, payments, documents, patientCases, expenseCategories, EXPENSE_SECTIONS, insertCustomStatSchema, insertExpenseSchema, insertInstallmentPlanSchema, insertInvoiceSchema, insertInvoiceItemSchema, insertTreatmentPlanSchema, insertVendorSchema, insertPurchaseSchema, insertAiMemoryNoteSchema } from "@shared/schema";
 import type { Patient, Payment, SystemUser } from "@shared/schema";
@@ -1192,12 +1195,14 @@ export async function registerRoutes(
       hasToken: Boolean(token),
       tokenPreview: token ? `…${token.slice(-6)}` : "",
       chatId: chatId || "",
+      retired: ALL_TELEGRAM_RETIRED, //  تلغرام أُوقف كلُّه (قرارُ المالك ٢٠٢٦-١٢-١٠) — البطاقةُ لا تُعرض.
     });
   });
 
   app.post("/api/admin/settings/telegram", isAuthenticated, async (req, res) => {
     const branchSession = (req.session as any).branchSession;
     if (!branchSession?.isAdmin) return res.status(403).json({ message: "غير مصرح" });
+    if (ALL_TELEGRAM_RETIRED) return res.status(410).json({ message: TELEGRAM_RETIRED_MESSAGE });
     const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
     if (token) {
       await storage.setSystemSetting(TELEGRAM_SETTINGS.SETTING_TOKEN, token);
@@ -3288,7 +3293,13 @@ export async function registerRoutes(
           serviceLabel: services,
           registeredBy: branchSession?.displayName ?? "غير معروف",
         });
-      })().catch((err) => console.error("[telegram] new-patient notify failed:", err));
+        //  تلغرام أُوقف كلُّه (قرارُ المالك ٢٠٢٦-١٢-١٠) — فالسطرُ أعلاه لا يُرسل شيئاً، و«مريض جديد» يصل المسؤولَ
+        //  في جرس التطبيق وإشعار الهاتف من الصادر (`new_patient`).
+        await notifyNewPatientRegistered({
+          patientId: patient.id, branchId: patient.branchId, serviceLabel: services,
+          registeredBy: branchSession?.displayName ?? "غير معروف", actorUserId: branchSession?.userId ?? null,
+        });
+      })().catch((err) => console.error("[new-patient] notify failed:", err));
 
       diagPhase(req, "before_audit");
       await logAudit({
@@ -9710,6 +9721,7 @@ export async function registerRoutes(
   registerWeatherRoutes(app, isAuthenticated);
   //  بطاقةُ المريض في تلغرام (§4.bv) — عامّةٌ بتوقيع تلغرام لا بجلسة موظّف.
   registerPatientCardRoutes(app, isAuthenticated);
+  registerPatientWhatsappRoutes(app, isAuthenticated);
   //  بوابةُ المريض (ترحيل ٢٢٤) — مساراتُ المريض بملفّ `bc_portal` لا بجلسة موظّف، ومساراتُ الموظّف بالمواعيد والكود.
   registerPatientPortalRoutes(app, isAuthenticated);
   registerPatientBroadcastRoutes(app, isAuthenticated);

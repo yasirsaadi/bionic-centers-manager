@@ -56,13 +56,8 @@ export async function runInstallmentRemindersOnce(now: Date = new Date()): Promi
               + `القسط ${r.index + 1} من ${count}: ${money(amount)} دينار — موعده ${dmy(r.dueDate)}${guarantor}`,
             linkPath: `/patients/${pl.patient_id}`,
           });
-          //  والمريضُ عبر تلغرام إن كان مربوطاً (قرارُ المالك) — جهاتُه النشطة على قناة تلغرام وحدها؛ والطابورُ يعيد المحاولة إن تعثّر الإرسال.
-          await tx.execute(sql`
-            INSERT INTO patient_notification_deliveries (patient_id, patient_contact_id, channel, notification_type, payload)
-            SELECT ${pl.patient_id}, pc.id, pc.channel, ${INSTALLMENT_NOTIFICATION_TYPE},
-                   ${JSON.stringify({ amount, dueDate: r.dueDate, kind: r.kind, index: r.index + 1, count, branchName: pl.branch_name ?? null })}::jsonb
-              FROM patient_contacts pc
-             WHERE pc.patient_id = ${pl.patient_id} AND pc.revoked_at IS NULL AND pc.channel = 'telegram'`);
+          //  **والمريضُ لم يعد يُذكَّر عبر تلغرام** — تقاعد بقرار المالك (٢٠٢٦-١٢-٠٩، §4.jm). كان هنا صفٌّ في صادر المريض
+          //  لجهات تلغرام وحدها؛ والتذكيرُ للاستقبال ومدير الفرع كما هو.
           return true;
         });
         if (ok) sent.push({ planId: Number(pl.id), index: r.index, kind: r.kind });

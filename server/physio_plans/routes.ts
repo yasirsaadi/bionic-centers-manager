@@ -48,7 +48,7 @@ import { checkVisitDate, baghdadTodayYmd, mayBackdateVisits } from "@shared/visi
 import { DEVICE_TEXT_MAX, doseError, normalizeDose, TOTAL_SESSIONS_MAX } from "@shared/physio_protocols";
 import { parsePhasesBody } from "@shared/physio_exercises";
 import { HOME_SHEET_MAX_BYTES, homeSheetAllowed, parseIdList } from "@shared/physio_home_sheet";
-import { patientBotEnabled } from "../patient_telegram/config";
+import { patientBotEnabled, PATIENT_TELEGRAM_RETIRED } from "../patient_telegram/config";
 import * as homeSheet from "./home_sheet";
 import * as assignment from "./assignment";
 import { registerPhysioAssignmentRoutes } from "./assignment_routes";
@@ -172,7 +172,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
   }
   async function homeSheetFor(row: any, s: any, scope: number[] | null) {
     const a = await homeSheetAccessOf(row, s, scope);
-    return { allowed: homeSheetAllowed(row.status), botEnabled: patientBotEnabled(), telegramRecipients: await homeSheet.telegramRecipients(row.patientId),
+    return { allowed: homeSheetAllowed(row.status), telegramRetired: PATIENT_TELEGRAM_RETIRED, botEnabled: patientBotEnabled(), telegramRecipients: await homeSheet.telegramRecipients(row.patientId),
       canPrint: a.canPrint, canSend: a.canSend, blockedReason: a.reasonAr };
   }
   /** §4.hi (الثغرةُ ١) — حالُ «الخطّة اليدوية الموازية» لصفحتها: خطّةُ Bionic AI النافذة، والسماحُ إن كان، وهل تقف، ومَن يسمح. */
@@ -409,6 +409,8 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
         return res.status(403).json({ error: access.reasonAr ?? "إرسالُ الورقة للمريض لفريق العلاج الطبيعي في فرع الخطّة",
           ...(access.code ? { code: access.code } : {}) });
       }
+      //  تلغرامُ المرضى تقاعد (§4.jm) — بعد حارس الصلاحية (فغيرُ المخوَّل ٤٠٣ كما كان) وقبل أيّ فحصٍ أو تدقيقٍ أو نداء.
+      if (PATIENT_TELEGRAM_RETIRED) return res.status(410).json({ error: homeSheet.HOME_SHEET_TELEGRAM_RETIRED, code: "patient_telegram_retired" });
       const plan = await store.getPlan(l.row.id);
       const phase = intIn(req.body?.phasePosition, 1, 1000);
       const result = await homeSheet.sendHomeSheet(

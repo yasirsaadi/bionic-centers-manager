@@ -21,11 +21,14 @@ process.env.STAFF_TELEGRAM_BOT_TOKEN = "123:TEST";
 process.env.STAFF_TELEGRAM_BOT_USERNAME = "bionic_staff_test_bot";
 process.env.STAFF_TELEGRAM_WEBHOOK_SECRET = "s3cr3t-staff";
 
-//  تلغرامُ مُعترَض: كلُّ رسالةٍ تُسجَّل ولا تخرج.
+//  تلغرامُ مُعترَض: كلُّ رسالةٍ تُسجَّل ولا تخرج. **وتلغرام أُوقف كلُّه** (قرارُ المالك ٢٠٢٦-١٢-١٠): أيُّ نداءٍ له يُعدّ — والمتوقَّعُ صفر،
+//  ولو ضُبطت متغيّراتُ البوت أعلاه (كي يُثبت أنّ الإيقافَ لا يتبع غيابَ الإعداد).
 const sent: { chatId: string; text: string; markup?: any }[] = [];
+let telegramCalls = 0;
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (url: any, init?: any) => {
   if (String(url).startsWith("https://api.telegram.org/")) {
+    telegramCalls++;
     const b = JSON.parse(init?.body ?? "{}");
     if (String(url).endsWith("/sendMessage")) sent.push({ chatId: String(b.chat_id), text: String(b.text), markup: b.reply_markup });
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -120,7 +123,8 @@ async function main() {
   await registerRoutes(httpServer, app);
   httpServer.listen(PORT);
   await new Promise<void>((r) => httpServer.once("listening", r));
-  const { resolveStaffRecipients, dispatchStaffOnce } = await import("./staff_telegram/dispatcher");
+  const { resolveStaffRecipients, resolveInboxRecipients, dispatchStaffOnce, deliverInboxOnce } = await import("./staff_telegram/dispatcher");
+  const ownerBot = await import("./notifications/telegram");
   const notify = await import("./staff_telegram/notify");
   const mfg = await import("./manufacturing/store");
   const episodes = await import("./device_episodes/store");
@@ -133,8 +137,8 @@ async function main() {
     console.log("\n── أ. لوحة المسؤول ──");
     same("أ١. لغير المسؤول ⟵ ٤٠٣", (await http("GET", "/api/admin/staff-notifications", S.recv1)).status, 403);
     const g = await http("GET", "/api/admin/staff-notifications", S.admin);
-    same("أ٢. البوتُ جاهز والأنواعُ أربعون (ومنها «بروتوكولٌ جديد من Bionic AI في المكتبة» — §4.iy، ومرفقُ المعاينة بعد التوقيع وقرارُه — §4.im التكملة، ومنها خمسةُ خطط العلاج الطبيعي — §4.cp: «مستحقّ التقييم» الصباحيّ، و«طلبُ تصحيح صرف» — §4.ce التكملة، و«قسطٌ مستحقّ» — §4.ea، و«طلب سحب» وقرارُه — §4.fy، و«طلب استرجاع» و«طلب تسليم لمستشفى العين» وقراراهما — §4.fz، و«العلامةُ الحمراء» وقرارُها — §4.gz، وخطّةُ Bionic AI وأسئلتُه — §4.ha، و«طلبُ بديل» وقرارُه — §4.hc، و«طلبُ استعمال Bionic AI» وقرارُه — §4.hf، و«قرارُ طلب تصحيح الدفعة» لطالبه — §4.hh)، والموظّفُ غيرُ النشط لا يظهر",
-      [g.status, g.body?.botReady, g.body?.events?.length, g.body?.users?.some((u: any) => u.id === OFF)], [200, true, 40, false]);
+    same("أ٢. **تلغرام أُوقف كلُّه** (قرارُ المالك ٢٠٢٦-١٢-١٠): البوتُ غيرُ جاهز ولو ضُبطت متغيّراتُه، والأنواعُ واحدٌ وأربعون (ومنها «مريض جديد» `new_patient` — كان رسالةَ بوت المالك، و«بروتوكولٌ جديد من Bionic AI» — §4.iy)، والموظّفُ غيرُ النشط لا يظهر",
+      [g.status, g.body?.botReady, g.body?.telegramRetired, g.body?.events?.length, g.body?.users?.some((u: any) => u.id === OFF)], [200, false, true, 41, false]);
     same("أ٣. الأنواعُ الثلاثة التي لا تقع اليوم ليست فيها",
       ["charge_returned", "discount_pending", "discount_decided"].some((k) => g.body?.events?.some((e: any) => e.key === k)), false);
     same("أ٤. نوعٌ مجهول ⟵ ٤٠٠", (await http("PUT", `/api/admin/staff-notifications/${RECV1}`, S.admin, { events: ["nope"] })).status, 400);
@@ -155,10 +159,10 @@ async function main() {
     const el = (id: number) => g2.users.find((u: any) => u.id === id)?.eligible;
     same("أ٤ج. **الاستقبالُ يُعرض له ما يخصّه وحده** (لا معاينة ولا خبير ولا مسؤول — ومعه «قرارُ طلبه للاسترجاع»، §4.fz، و«قرارُ طلبه لتصحيح دفعة»، §4.hh)",
       el(RECV1), ["returned_from_doctor", "awaiting_decision", "ready_for_fitting", "delivered", "followups_digest", "installment_due", "payment_correction_decided", "refund_request_decided"]);
-    same("أ٤د. والطبيبُ معايناته — **وقرارُ العلامة الحمراء لطبيب العلاج الطبيعي وحده** (§4.gz) · والخبيرُ أوامرُه · والمديرُ ما يخصّه (ومنه «قسطٌ مستحقّ» — §4.ea، و«قرارُ طلبه للسحب» — §4.fy، وقرارا الاسترجاع والتسليم — §4.fz، و«قرارُ طلبه لتصحيح دفعة» — §4.hh) · والمسؤولُ الأربعون (§4.iy)",
+    same("أ٤د. والطبيبُ معايناته — **وقرارُ العلامة الحمراء لطبيب العلاج الطبيعي وحده** (§4.gz) · والخبيرُ أوامرُه · والمديرُ ما يخصّه (ومنه «قسطٌ مستحقّ» — §4.ea، و«قرارُ طلبه للسحب» — §4.fy، وقرارا الاسترجاع والتسليم — §4.fz، و«قرارُ طلبه لتصحيح دفعة» — §4.hh) · والمسؤولُ الواحدُ والأربعون (§4.iy، و«مريض جديد»)",
       [el(DOC_P), el(DOC_PH), el(EXP1), el(MGR1), el(ADMIN)?.length],
       [["exam_request"], ["exam_request", "physio_exam_red_flag_decided", "physio_opus_questions", "physio_opus_plan_versioned", "physio_ai_access_decided"], ["order_assigned", "order_reassigned", "expert_due_digest"],
-       ["returned_from_doctor", "awaiting_decision", "ready_for_fitting", "delivered", "followups_digest", "installment_due", "payment_correction_decided", "reserve_withdrawal_decided", "refund_request_decided", "hospital_delivery_decided", "order_hold_rework", "evening_summary"], 40]);
+       ["returned_from_doctor", "awaiting_decision", "ready_for_fitting", "delivered", "followups_digest", "installment_due", "payment_correction_decided", "reserve_withdrawal_decided", "refund_request_decided", "hospital_delivery_decided", "order_hold_rework", "evening_summary"], 41]);
     {
       const { eligibleStaffEvents } = await import("@shared/staff_notifications");
       same("أ٤د٢. **«خطّةُ Bionic AI عُدّلت» للمعالج والفنيّ والمدرّب والأخصائيّ وطبيب العلاج الطبيعي والمشرف** (§4.hb) — لا للاستقبال",
@@ -186,26 +190,22 @@ async function main() {
     const audit = await q(`SELECT new_values FROM audit_log WHERE entity_type='staff_notification_prefs' AND entity_id=$1 ORDER BY id DESC LIMIT 1`, [String(EXP1)]);
     same("أ٥. الحفظُ يُكتب في سجلّ التدقيق بالقديم والجديد",
       JSON.parse(audit[0]?.new_values ?? "{}").events, ["expert_due_digest", "order_assigned", "order_reassigned"]);
+    const tokensBefore = (await q(`SELECT count(*)::int n FROM staff_link_tokens`))[0].n;
     const lk = await http("POST", `/api/admin/staff-notifications/${RECV1}/link`, S.admin);
-    const token = String(lk.body?.deepLink ?? "").split("start=")[1] ?? "";
-    same("أ٦. رمزُ الربط رابطُ البوت بتذكرة", [lk.status, /^https:\/\/t\.me\/bionic_staff_test_bot\?start=.{20,}$/.test(lk.body?.deepLink ?? "")], [200, true]);
-    same("أ٧. والتذكرةُ بصمتُها وحدها في القاعدة",
-      (await q(`SELECT count(*)::int n FROM staff_link_tokens WHERE token_hash = $1`, [token])).length && (await q(`SELECT count(*)::int n FROM staff_link_tokens WHERE token_hash = $1`, [token]))[0].n, 0);
+    same("أ٦. **رمزُ الربط أُوقف** ⟵ ٤١٠ برسالة الإيقاف، ولا رابطَ بوت",
+      [lk.status, lk.body?.deepLink ?? null, /تلغرام أُوقف نهائياً/.test(lk.body?.message ?? "")], [410, null, true]);
+    same("أ٧. ولا تذكرةَ تُكتب في القاعدة", (await q(`SELECT count(*)::int n FROM staff_link_tokens`))[0].n, tokensBefore);
+    await q(`INSERT INTO staff_telegram_links (user_id, chat_id) VALUES ($1,'5551') ON CONFLICT (user_id) DO UPDATE SET chat_id=EXCLUDED.chat_id`, [RECV1]);
+    const tst = await http("POST", `/api/admin/staff-notifications/${RECV1}/test`, S.admin);
+    same("أ٨. و«تجربة» لموظّفٍ مربوطٍ قديماً ⟵ ٤١٠ ولا رسالة", [tst.status, telegramCalls], [410, 0]);
 
     // ══ ب. الـwebhook ═════════════════════════════════════════════════════════════════════════
-    console.log("\n── ب. الربط ──");
+    console.log("\n── ب. الربط (موقوف) ──");
     const hook = (text: string, secret = "s3cr3t-staff", chat = 5551) => http("POST", "/api/integrations/telegram/staff/webhook", null,
       { message: { chat: { id: chat, type: "private" }, from: { id: chat }, text } }, { "x-telegram-bot-api-secret-token": secret });
-    same("ب١. سرٌّ خاطئ ⟵ ٤٠١ ولا ربط", [(await hook(`/start ${token}`, "wrong")).status,
-      (await q(`SELECT count(*)::int n FROM staff_telegram_links WHERE user_id=$1`, [RECV1]))[0].n], [401, 0]);
-    sent.length = 0;
-    await hook(`/start ${token}`);
-    same("ب٢. التذكرةُ تربط الموظّفَ بمحادثته وتردّ باسمه",
-      [(await q(`SELECT chat_id FROM staff_telegram_links WHERE user_id=$1`, [RECV1]))[0]?.chat_id, /موظّف 9982/.test(sent[0]?.text ?? "")], ["5551", true]);
-    sent.length = 0;
-    await hook(`/start ${token}`, "s3cr3t-staff", 7777);
-    same("ب٣. والتذكرةُ لمرّةٍ واحدة — الثانيةُ «غير صالح» ولا يتغيّر الربط",
-      [/غير صالح/.test(sent[0]?.text ?? ""), (await q(`SELECT chat_id FROM staff_telegram_links WHERE user_id=$1`, [RECV1]))[0]?.chat_id], [true, "5551"]);
+    same("ب١. الـwebhook ⟵ ٥٠٣ بالسرّ الصحيح، ولا ربطَ جديد ولا ردّ", [(await hook(`/start anything`, "s3cr3t-staff", 7777)).status,
+      (await q(`SELECT count(*)::int n FROM staff_telegram_links WHERE chat_id='7777'`))[0].n, telegramCalls], [503, 0, 0]);
+    same("ب٢. **والربطُ القديم باقٍ سجلّاً** — لا يُحذف", (await q(`SELECT chat_id FROM staff_telegram_links WHERE user_id=$1`, [RECV1]))[0]?.chat_id, "5551");
     //  بقيّةُ الربط مباشرةً — المسارُ نفسُه مُختبَر أعلاه.
     for (const [u, chat] of [[ADMIN, 5550], [RECV2, 5552], [DOC_P, 5553], [DOC_PH, 5554], [EXP1, 5555], [EXP2, 5556], [OFF, 5559]] as const) {
       await q(`INSERT INTO staff_telegram_links (user_id, chat_id) VALUES ($1,$2) ON CONFLICT (user_id) DO UPDATE SET chat_id=EXCLUDED.chat_id`, [u, String(chat)]);
@@ -356,13 +356,32 @@ async function main() {
     m = await maxId();
     await episodes.startDeviceEpisode({ patientId: pA, serviceType: "prosthetic", createdBy: MGR1, servicePath: "exam", actingBranchId: 1 });
     sent.length = 0;
-    await dispatchStaffOnce();
-    same("هـ١. أُرسلت لمحادثات المستحقّين وحدهم",
-      sent.map((x) => x.chatId).sort(), ["5550", "5553"].sort());
-    same("هـ٢. والصفُّ خُتم «أُرسل»", (await q(`SELECT status FROM staff_notification_outbox WHERE id > $1`, [m])).map((r) => r.status), ["sent"]);
-    sent.length = 0;
-    await dispatchStaffOnce();
-    same("هـ٣. ودورةٌ ثانية لا تعيد الإرسال", sent.length, 0);
+    same("هـ١. **المُرسِلُ إلى تلغرام لا يعمل** — لا رسالةَ ولا نداء، والصفُّ لا يُختم «أُرسل»",
+      [await dispatchStaffOnce(), sent.length, telegramCalls, (await q(`SELECT status FROM staff_notification_outbox WHERE id > $1`, [m])).map((r) => r.status)],
+      [0, 0, 0, ["pending"]]);
+    await deliverInboxOnce();
+    same("هـ٢. **والصندوقُ داخل التطبيق يستلمه كما كان** — للمستحقّين أنفسهم (المسؤولُ وطبيبُ الأطراف)",
+      (await q(`SELECT user_id FROM staff_inbox WHERE outbox_id > $1 ORDER BY user_id`, [m])).map((r) => Number(r.user_id)), [ADMIN, DOC_P].sort((a, b) => a - b));
+    same("هـ٣. **بوتُ المالك موقوف** — توكنٌ ومحادثةٌ محفوظان ولا رسالة، والتجربةُ تقول الإيقاف، والحفظُ ٤١٠",
+      await (async () => {
+        await q(`INSERT INTO system_settings (setting_key, setting_value) VALUES ('telegram_bot_token','123:OWNER'),('telegram_chat_id','42')
+                 ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value`);
+        const r = [await ownerBot.sendTelegram("x"), (await ownerBot.testAndLink()).message,
+          (await http("POST", "/api/admin/settings/telegram", S.admin, { token: "9:NEW" })).status,
+          (await http("GET", "/api/admin/settings/telegram", S.admin)).body?.retired, telegramCalls];
+        await q(`DELETE FROM system_settings WHERE setting_key IN ('telegram_bot_token','telegram_chat_id')`);
+        return r;
+      })(),
+      [false, "تلغرام أُوقف نهائياً — التنبيهات تصل جرسَ التطبيق وإشعارَ الهاتف", 410, true, 0]);
+    await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1,'new_patient') ON CONFLICT DO NOTHING`, [ADMIN]);
+    m = await maxId();
+    await notify.notifyNewPatientRegistered({ patientId: pA, branchId: 1, serviceLabel: "أطراف صناعية", registeredBy: "موظّفة الاستقبال", actorUserId: RECV1 });
+    const np = (await q(`SELECT * FROM staff_notification_outbox WHERE id > $1`, [m]))[0];
+    same("هـ٤. **«مريض جديد» صار تنبيهاً في الصادر** — بالاسم والفرع والنوع ومَن سجّله ورابطِ الملفّ، والفاعلُ مستثنى",
+      [np?.event_type, /🆕 مريض جديد: .+ — فرع .+ · النوع: أطراف صناعية · سجّله: موظّفة الاستقبال/.test(np?.text ?? ""), np?.link_path, Number(np?.exclude_user_id)],
+      ["new_patient", true, `/patients/${pA}`, RECV1]);
+    same("هـ٥. ويصل المسؤولَ وحده (نوعٌ للمسؤول)",
+      (await resolveInboxRecipients({ event_type: "new_patient", branch_id: 1, target_user_ids: null, exclude_user_id: RECV1, specialty: null })).map((r) => r.userId), [ADMIN]);
 
     // ══ و. المجدولة ═════════════════════════════════════════════════════════════════════════
     console.log("\n── و. المجدولة ──");

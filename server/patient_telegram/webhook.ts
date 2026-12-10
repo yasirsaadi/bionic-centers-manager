@@ -29,7 +29,7 @@ import { createHash, timingSafeEqual } from "crypto";
 import { redeemLinkToken, LinkTokenError, patientsForExternalId } from "../patient_contacts/store";
 // الرمز وحده — هذه الوحدة لا تعرف الملفّ ولا تقرأ منه شيئاً آخر.
 import { patientCodesFor } from "../patient_code/store";
-import { patientBotConfig, patientBotStatusLine, PATIENT_WEBHOOK_PATH, publicBaseUrl } from "./config";
+import { patientBotConfig, patientBotStatusLine, PATIENT_TELEGRAM_RETIRED, PATIENT_WEBHOOK_PATH, publicBaseUrl } from "./config";
 import { cardPatientIdsForTelegram } from "../patient_card/store";
 import { sendMessage } from "./client";
 // الوسيط: هو مَن يعرف التصنيع، لا هذه الوحدة.
@@ -162,6 +162,8 @@ export function registerPatientTelegramWebhook(app: Express) {
   void ensurePatientWebhook();
 
   app.post(PATIENT_WEBHOOK_PATH, async (req: any, res) => {
+    //  **متقاعد (§4.jm)**: ٢٠٠ بلا قراءةٍ ولا ردّ — فلا يعيد تلغرامُ المحاولةَ إلى ما لا نهاية، ولا تخرج رسالةٌ لمريض، ولا ربط.
+    if (PATIENT_TELEGRAM_RETIRED) return res.json({ ok: true });
     const config = patientBotConfig();
     // معطَّل ⇒ لا يُقبل شيء. غياب السرّ لا يعني «بلا حارس».
     if (!config) return res.status(503).json({ ok: false });
