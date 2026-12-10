@@ -149,7 +149,7 @@ export function Sidebar() {
   //  والاسترجاعُ وتسليمُ مستشفى العين (§4.fz) — رقمٌ واحد يجمعها.
   const adminBadges = !!branchSession?.isAdmin;
   const paymentCorrectionsCount = badgeOf(adminBadges, "paymentCorrections") + badgeOf(adminBadges, "moneyCorrections")
-    + badgeOf(adminBadges, "reserveWithdrawals") + badgeOf(adminBadges, "refunds") + badgeOf(adminBadges, "hospitalDeliveries");
+    + badgeOf(adminBadges, "reserveWithdrawals") + badgeOf(adminBadges, "refunds") + badgeOf(adminBadges, "hospitalDeliveries") + badgeOf(adminBadges, "socketRemakes");
 
   //  ══ **«اعتمادات العلاج الطبيعي»** (ترحيل ١٩٨، §4.gz) — للمسؤول والمشرف العام كبوّابة الخادم.
   const physioApprover = canApproveProtocols(branchSession ? { ...branchSession, permissions } : null);

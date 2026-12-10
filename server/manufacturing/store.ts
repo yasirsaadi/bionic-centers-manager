@@ -7,7 +7,9 @@
 
 import { sortByBranchDisplay } from "@shared/branch_order";
 import { addToOpenSummary, emptyOpenSummary } from "@shared/expert_open_orders";
-import { notifyOrderAssigned, notifyOrderReassigned, notifyStage, notifyHoldRework, notifyTrialReturn, notifyMoldReturn, notifyDeliveryDateChanged, notifyCancelRequest } from "../staff_telegram/notify";
+import { notifyOrderAssigned, notifyOrderReassigned, notifyStage, notifyHoldRework, notifyTrialReturn, notifyMoldReturn, notifyDeliveryDateChanged, notifyCancelRequest,
+  notifySocketRemakePending, notifySocketRemakeApproved, notifySocketRemakeRejected } from "../staff_telegram/notify";
+import { SOCKET_REMAKE_ACTION, isSocketRemakeEligible, socketRemakeStage, type SocketRemakeOrderLike } from "@shared/socket_remake";
 import { TRIAL_SOCKET_REASON, canDeliverTrialSocket, isTrialAwaiting, trialCallState, type TrialCallState } from "@shared/trial_socket";
 import { baghdadTodayYmd, baghdadMomentOn } from "@shared/visit_date";
 import { recordAttendanceVisitTx } from "../visits/attendance";
@@ -19,6 +21,7 @@ import {
   prostheticWorkHistory as WH,
   prostheticReworkEvents as RW,
   patientDeviceEpisodes as PDE,
+  socketRemakeRequests as SRR,
   type InsertPatient, type Patient, type ProstheticWorkOrder,
 } from "@shared/schema";
 import { and, eq, or, inArray, notInArray, sql, desc, asc } from "drizzle-orm";
@@ -2292,6 +2295,8 @@ export async function getAllOrdersForPatient(
       startedAt: WO.startedAt, expectedDeliveryDate: WO.expectedDeliveryDate,
       completedAt: WO.completedAt, finalResult: WO.finalResult, createdAt: WO.createdAt,
       expertUserId: WO.expertUserId, expertName: systemUsers.displayName,
+      //  فرعُ الأمر — نافذةُ «إعادة قالب» (§4.jq) تطلب به خبراءَ فرعه.
+      branchId: WO.branchId,
       //  **مَن أعطى الأمر** (طلبُ المالك ٢٠٢٦-٠٩-٣٠): يُقرأ مع التاريخ والوقت على البطاقة، فيُعرَف في
       //  الأوامر المكرّرة مَن كرّرها ومتى. `assigned_by` مكتوبٌ على كلّ أمرٍ منذ إنشائه.
       createdByName: sql<string | null>`(SELECT su.display_name FROM system_users su WHERE su.id = ${WO.assignedBy})`,
@@ -2554,6 +2559,7 @@ const STAGE_EVENT_LABEL: Record<string, string> = {
   stage_change: "انتقال مرحلة", status_change: "تغيير حالة", reassigned: "تحويل خبير", rework: "إعادة عمل",
   delivered: "تسليم", date_change: "تحديد موعد التسليم", hold_reason: "كتابة سبب التوقّف", mold_return: "حضور لأخذ القالب", trial_socket: "تسليم قالب اختباري", trial_return: "عودة للقالب النهائي",
   cancel_request: "طلب إلغاء", cancel_request_rejected: "رفض طلب الإلغاء", cancel_request_withdrawn: "سحب طلب الإلغاء", cancel_request_lapsed: "سقوط طلب الإلغاء", reopened: "إعادة فتح الأمر",
+  socket_remake_request: "طلب إعادة قالب", socket_remake: "إعادة قالب باعتماد المسؤول", socket_remake_rejected: "رفض طلب إعادة القالب",
 };
 
 /**
@@ -2650,5 +2656,163 @@ export async function recordMoldReturn(params: {
       expertUserId: o.expertUserId, actorUserId: params.performedBy,
     });
     return updated;
+  });
+}
+
+
+// ══ «إعادة قالب» (§4.jq، ترحيل ٢٤٤) ══════════════════════════════════════════════════════════════════════════════
+//  الاستعلاماتُ يطلب بسببٍ واحد وخبيرٍ يختاره ⟵ المسؤولُ وحده يعتمد ⟵ يُلغى القالبُ الحاليّ **داخل الأمر نفسِه**: صفُّ إعادة عملٍ بسبب
+//  «إعادة تصنيع»، والمرحلةُ ترجع إلى القالب إن تجاوزها، والأمرُ نشطٌ عند الخبير المختار، وتنبيهُه بنصّ المالك. **بلا مالٍ إطلاقاً** (قولُ
+//  المالك: «اعادة تصنيع بدون مال … بسبب مشكلة بالتصنيع الاولي») — والأمرُ لا يُلغى كاملاً كي لا يسقط سعرُ الجهاز من حساب المريض.
+
+export class SocketRemakeError extends Error {
+  constructor(message: string, public readonly status = 409) { super(message); this.name = "SocketRemakeError"; }
+}
+
+export type SocketRemakeRow = typeof SRR.$inferSelect;
+
+/** طلبٌ جديد — وزيارةُ حضورٍ «طلب إعادة قالب» (المريضُ حضر فعلاً)، وتنبيهُ المسؤول. لا يصل الخبيرَ شيء. */
+export async function createSocketRemakeRequest(p: {
+  orderId: number; reason: string; expertUserId: number; actingBranchId: number | null;
+  userId: number | null; userName: string | null;
+}, after: (tx: any, row: SocketRemakeRow, order: ProstheticWorkOrder) => Promise<void>): Promise<SocketRemakeRow> {
+  return await db.transaction(async (tx) => {
+    const [o] = await tx.select().from(WO).where(eq(WO.id, p.orderId)).for("update");
+    if (!o || !isSocketRemakeEligible(o as SocketRemakeOrderLike)) throw new SocketRemakeError("NOT_ELIGIBLE");
+    const [dup] = await tx.select({ id: SRR.id }).from(SRR).where(and(eq(SRR.workOrderId, o.id), eq(SRR.status, "pending"))).limit(1);
+    if (dup) throw new SocketRemakeError("على هذا الأمر طلبُ إعادة قالب ينتظر اعتماد المسؤول — لا حاجةَ لإرساله ثانيةً");
+    const v = await validateExpertForBranchTx(tx, p.expertUserId, o.branchId);
+    if (!v.ok) throw new SocketRemakeError(v.reason, 400);
+    const [row] = await tx.insert(SRR).values({
+      workOrderId: o.id, branchId: o.branchId, reason: p.reason, expertUserId: p.expertUserId,
+      currentExpertUserId: o.expertUserId, requestedBy: p.userId, requestedByName: p.userName,
+    }).returning();
+    await tx.insert(WH).values({
+      workOrderId: o.id, actionType: "socket_remake_request",
+      fromStage: o.currentStage, toStage: o.currentStage,
+      notes: `طلب إعادة قالب — ${p.reason} (بانتظار اعتماد المسؤول)`,
+      performedBy: p.userId,
+    });
+    await recordAttendanceVisitTx(tx, {
+      patientId: o.patientId, serviceType: o.serviceType, branchId: p.actingBranchId ?? o.branchId,
+      deviceEpisodeId: o.deviceEpisodeId, reason: ATTENDANCE_REASONS.socketRemake, notes: p.reason,
+      createdBy: p.userId, at: null,
+    });
+    await notifySocketRemakePending(tx, {
+      requestId: row.id, orderId: o.id, patientId: o.patientId, branchId: o.branchId, reason: p.reason,
+      expertName: await expertNameOf(tx, p.expertUserId), changedExpert: p.expertUserId !== o.expertUserId,
+      actorName: p.userName, actorUserId: p.userId,
+    });
+    await after(tx, row, o);
+    return row;
+  });
+}
+
+/** الطلباتُ للعرض — مع المريض والأمر والخبيرين (المريضُ من الأمر دائماً). */
+export async function listSocketRemakeRequests(p: { status: string | null; requestedBy: number | null; workOrderId?: number | null; limit: number }) {
+  const r = await db.execute(sql`
+    SELECT r.*, wo.patient_id, wo.current_stage, wo.status AS order_status,
+           p.name AS patient_name, p.patient_code, b.name AS branch_name,
+           e.display_name AS expert_name, ce.display_name AS current_expert_name,
+           pde.requested_item, pde.extra_components, pde.sequence_number
+      FROM socket_remake_requests r
+      JOIN prosthetic_work_orders wo ON wo.id = r.work_order_id
+      JOIN patients p ON p.id = wo.patient_id
+      LEFT JOIN branches b ON b.id = wo.branch_id
+      LEFT JOIN system_users e ON e.id = r.expert_user_id
+      LEFT JOIN system_users ce ON ce.id = COALESCE(r.current_expert_user_id, wo.expert_user_id)
+      LEFT JOIN patient_device_episodes pde ON pde.id = wo.device_episode_id
+     WHERE (${p.status}::text IS NULL OR r.status = ${p.status}::text)
+       AND (${p.requestedBy}::int IS NULL OR r.requested_by = ${p.requestedBy}::int)
+       AND (${p.workOrderId ?? null}::int IS NULL OR r.work_order_id = ${p.workOrderId ?? null}::int)
+     ORDER BY r.requested_at DESC, r.id DESC
+     LIMIT ${p.limit}`);
+  return r.rows as any[];
+}
+
+export async function pendingSocketRemakeCount(): Promise<number> {
+  const r = await db.execute(sql`SELECT COUNT(*)::int AS n FROM socket_remake_requests r
+    JOIN prosthetic_work_orders wo ON wo.id = r.work_order_id WHERE r.status = 'pending'`);
+  return Number((r.rows[0] as any)?.n ?? 0);
+}
+
+/** طلبُ المريض المعلَّق لكلّ أمر — لبطاقة النافذة («بانتظار اعتماد المسؤول»). */
+export async function pendingSocketRemakesForPatient(patientId: number) {
+  const r = await db.execute(sql`SELECT r.id, r.work_order_id, r.reason, r.requested_at, r.requested_by_name
+      FROM socket_remake_requests r JOIN prosthetic_work_orders wo ON wo.id = r.work_order_id
+     WHERE r.status = 'pending' AND wo.patient_id = ${patientId}`);
+  return r.rows as any[];
+}
+
+/**
+ * **الاعتماد** — معاملةٌ واحدة: حجزُ الطلب المعلَّق ⟵ قفلُ الأمر (ولم يُسلَّم ولم يُلغَ بعد) ⟵ صفُّ إعادة العمل ⟵ الخبيرُ المختار ⟵ المرحلةُ
+ * والحالة ⟵ سطرُ السجلّ ⟵ التنبيهات. وأيُّ فشلٍ يُرجع كلَّ شيء والطلبُ يبقى معلَّقاً.
+ */
+export async function approveSocketRemake(id: number, p: { userId: number | null; userName: string | null; note: string | null },
+  after: (tx: any, row: SocketRemakeRow, order: ProstheticWorkOrder, before: { stage: string; expertUserId: number }) => Promise<void>) {
+  return await db.transaction(async (tx) => {
+    const [claimed] = await tx.update(SRR)
+      .set({ status: "approved", decidedBy: p.userId, decidedByName: p.userName, decidedAt: new Date(), decisionNote: p.note })
+      .where(and(eq(SRR.id, id), eq(SRR.status, "pending"))).returning();
+    if (!claimed) throw new SocketRemakeError("الطلب ليس معلَّقاً");
+    const live = await lockOrder(tx, claimed.workOrderId);
+    if (live.status === "completed" || live.status === "cancelled") {
+      throw new SocketRemakeError("الأمرُ سُلِّم أو أُلغي بعد الطلب — ارفض الطلب، وللجهاز المُسلَّم «صيانة»");
+    }
+    const [o] = await tx.select().from(WO).where(eq(WO.id, claimed.workOrderId));
+    if (o.adminVoidReversalId != null) throw new SocketRemakeError("الأمرُ أُبطل إدارياً — ارفض الطلب");
+    const v = await validateExpertForBranchTx(tx, claimed.expertUserId, o.branchId);
+    if (!v.ok) throw new SocketRemakeError(`${v.reason} — ارفض الطلب واطلب خبيراً آخر`, 400);
+    const toStage = socketRemakeStage(o.serviceType, o.purpose, live.currentStage);
+    const changedExpert = claimed.expertUserId !== live.expertUserId;
+    await tx.insert(RW).values({
+      workOrderId: o.id, reworkType: REWORK_TYPE, reasonCode: "remake",
+      reasonDetails: `إعادة قالب — ${claimed.reason}`, stageWhenDetected: live.currentStage, createdBy: p.userId,
+    });
+    const [updated] = await tx.update(WO).set({
+      currentStage: toStage, status: "active", holdReasonCode: null, holdNote: null,
+      expertUserId: claimed.expertUserId, updatedAt: new Date(),
+    }).where(eq(WO.id, o.id)).returning();
+    if (changedExpert) {
+      await tx.insert(WH).values({
+        workOrderId: o.id, actionType: "reassigned", fromStage: live.currentStage, toStage: live.currentStage,
+        notes: `تحويل من الخبير ${await expertNameOf(tx, live.expertUserId)} إلى ${await expertNameOf(tx, claimed.expertUserId)} — السبب: إعادة قالب`,
+        performedBy: p.userId,
+      });
+    }
+    const [h] = await tx.insert(WH).values({
+      workOrderId: o.id, actionType: SOCKET_REMAKE_ACTION, fromStage: live.currentStage, toStage,
+      notes: `إعادة قالب باعتماد ${p.userName ?? "المسؤول"} — أُلغي القالب الحالي — السبب: ${claimed.reason}`
+        + (claimed.requestedByName ? ` — طلبه ${claimed.requestedByName}` : "") + (p.note ? ` — ${p.note}` : ""),
+      performedBy: p.userId,
+    }).returning({ id: WH.id });
+    if (toStage !== live.currentStage) await recordStageEvent(tx, { order: updated, stage: toStage, historyId: h.id });
+    await notifySocketRemakeApproved(tx, {
+      orderId: o.id, patientId: o.patientId, branchId: o.branchId, reason: claimed.reason, approverName: p.userName,
+      expertUserId: claimed.expertUserId, oldExpertUserId: live.expertUserId, requesterUserId: claimed.requestedBy, actorUserId: p.userId,
+    });
+    await after(tx, claimed, updated, { stage: live.currentStage, expertUserId: live.expertUserId });
+    return { request: claimed, order: updated };
+  });
+}
+
+export async function rejectSocketRemake(id: number, p: { userId: number | null; userName: string | null; note: string | null },
+  after: (tx: any, row: SocketRemakeRow, order: ProstheticWorkOrder) => Promise<void>) {
+  return await db.transaction(async (tx) => {
+    const [claimed] = await tx.update(SRR)
+      .set({ status: "rejected", decidedBy: p.userId, decidedByName: p.userName, decidedAt: new Date(), decisionNote: p.note })
+      .where(and(eq(SRR.id, id), eq(SRR.status, "pending"))).returning();
+    if (!claimed) throw new SocketRemakeError("الطلب ليس معلَّقاً");
+    const [o] = await tx.select().from(WO).where(eq(WO.id, claimed.workOrderId));
+    await tx.insert(WH).values({
+      workOrderId: o.id, actionType: "socket_remake_rejected", fromStage: o.currentStage, toStage: o.currentStage,
+      notes: `رُفض طلب إعادة القالب — الأمر مستمرّ كما هو${p.note ? ` — ${p.note}` : ""}`,
+      performedBy: p.userId,
+    });
+    await notifySocketRemakeRejected(tx, {
+      orderId: o.id, patientId: o.patientId, branchId: o.branchId, note: p.note, requesterUserId: claimed.requestedBy, actorUserId: p.userId,
+    });
+    await after(tx, claimed, o);
+    return { request: claimed, order: o };
   });
 }

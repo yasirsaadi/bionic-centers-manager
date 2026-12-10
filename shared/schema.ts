@@ -1811,6 +1811,32 @@ export const prostheticReworkEvents = pgTable("prosthetic_rework_events", {
   resolvedAt: timestamp("resolved_at", { withTimezone: true }),
 });
 
+// **طلبُ «إعادة قالب»** (ترحيل ٢٤٤، §4.jq) — الاستعلاماتُ يطلب على أمر طرفٍ لم يُسلَّم، والمسؤولُ وحده يعتمد أو يرفض.
+// لا عمودَ مريض: المريضُ من الأمر دائماً (فدمجُ الملفّات لا يُبقي هنا رقماً قديماً). وطلبٌ معلَّقٌ واحد لكلّ أمر.
+export const socketRemakeRequests = pgTable("socket_remake_requests", {
+  id: serial("id").primaryKey(),
+  workOrderId: integer("work_order_id").references(() => prostheticWorkOrders.id).notNull(),
+  /** فرعُ الأمر لحظةَ الطلب — للعرض والتدقيق. */
+  branchId: integer("branch_id"),
+  reason: text("reason").notNull(),
+  /** الخبيرُ الذي اختاره الطالب — الحاليُّ أو غيرُه (قولُ المالك: «موشرط نفس الخبير»). */
+  expertUserId: integer("expert_user_id").notNull(),
+  /** خبيرُ الأمر لحظةَ الطلب. */
+  currentExpertUserId: integer("current_expert_user_id"),
+  status: text("status").notNull().default("pending"), // pending | approved | rejected
+  requestedBy: integer("requested_by"),
+  requestedByName: text("requested_by_name"),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+  decidedBy: integer("decided_by"),
+  decidedByName: text("decided_by_name"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  decisionNote: text("decision_note"),
+}, (t) => [
+  uniqueIndex("uq_srr_one_pending").on(t.workOrderId).where(sql`status = 'pending'`),
+  index("ix_srr_status").on(t.status),
+]);
+export type SocketRemakeRequest = typeof socketRemakeRequests.$inferSelect;
+
 // Custom statistics fields - allows creating custom metrics
 export const customStats = pgTable("custom_stats", {
   id: serial("id").primaryKey(),
