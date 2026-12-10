@@ -46,6 +46,8 @@ export const STAFF_EVENTS: readonly StaffEventDef[] = [
   { key: "hospital_delivery_pending", label: "طلب تسليم مبلغ لمستشفى العين ينتظر القرار", group: "المسؤول", scope: "global" },
   { key: "hospital_delivery_decided", label: "طلبُه لتسليم مبلغ لمستشفى العين اعتُمد أو رُفض", group: "الاستقبال ومدير الفرع", scope: "targeted" },
   { key: "order_hold_rework", label: "أمر تصنيع توقّف أو سُجّلت عليه إعادة عمل أو تغيّر موعد تسليمه أو طلب خبيرُه إلغاءه", group: "المسؤول", scope: "branch" },
+  //  «مريض جديد» (قرارُ المالك ٢٠٢٦-١٢-١٠ «الغي كل تلغرام»): كان رسالةَ بوت المالك في تلغرام، فصار هنا — جرسُ التطبيق وإشعارُ الهاتف.
+  { key: "new_patient", label: "مريض جديد سُجّل — الاسم والفرع والنوع ومَن سجّله", group: "المسؤول", scope: "global" },
   { key: "ai_suggestion", label: "اقتراح معرفة جديد للمساعد الذكي", group: "المسؤول", scope: "global" },
   { key: "evening_summary", label: "ملخّص يومي مسائي لكلّ فرع", group: "المسؤول", scope: "branch", digest: true },
   //  خطّةُ العلاج الطبيعي (§4.cm) — للمسؤول والمشرف العام، ولكاتبها، ولمنفّذيها.
@@ -112,7 +114,7 @@ const specialtiesOf = (u: StaffEligibilityUser): string[] =>
 const EXPERT_EVENTS = ["order_assigned", "order_reassigned", "expert_due_digest"];
 const FRONT_DESK_EVENTS = ["returned_from_doctor", "awaiting_decision", "ready_for_fitting", "delivered", "followups_digest", "installment_due"];
 const MANAGER_EVENTS = ["order_hold_rework", "evening_summary"];
-const ADMIN_ONLY_EVENTS = ["payment_received", "payment_correction_pending", "money_correction_pending", "reserve_withdrawal_pending", "refund_request_pending", "hospital_delivery_pending", "ai_suggestion"];
+const ADMIN_ONLY_EVENTS = ["payment_received", "payment_correction_pending", "money_correction_pending", "reserve_withdrawal_pending", "refund_request_pending", "hospital_delivery_pending", "ai_suggestion", "new_patient"];
 //  قرارُ طلب السحب (§4.fy) — لمَن يكتب دفترَ القاصة (المحاسبُ ومديرُ الفرع)، وهو وحده يطلب.
 const CASH_BOOK_EVENTS = ["reserve_withdrawal_decided", "hospital_delivery_decided"];
 //  قرارُ طلب الاسترجاع (§4.fz) — لمن يقف أمام المريض (الاستقبالُ ومديرُ الفرع والمحاسب)؛ وحاملُ المفتاح يصله ولو كان دورُه غيرَها.

@@ -318,7 +318,7 @@ export function AssignPartsDialog({ planId, branchName, assignment, open, onClos
       const left: PlanPart[] = r?.needsAssignment ?? [];
       //  تقريرُ وكيل المتصفّح — **جزءٌ بقي بلا إسناد لا يمرّ بإشعارٍ عابر**: النافذةُ تبقى مفتوحةً والإشعارُ أحمر.
       toast({ title: left.length ? "حُفظ الإسناد — وبقي جزءٌ بلا إسناد" : "حُفظ الإسناد",
-        description: left.length ? `ما زال ${partsText(left)} بلا إسناد — اختر له معالجاً ثمّ احفظ.` : "يصل كلَّ مُسنَدٍ تنبيهٌ في التطبيق، وفي تلغرام إن ربط حسابَه.",
+        description: left.length ? `ما زال ${partsText(left)} بلا إسناد — اختر له معالجاً ثمّ احفظ.` : "يصل كلَّ مُسنَدٍ تنبيهٌ في التطبيق.",
         ...(left.length ? { variant: "destructive" as const } : {}) });
       refresh(planId);
       if (!left.length) onClose(); else setSavedSig(JSON.stringify(changes));
@@ -342,7 +342,7 @@ export function AssignPartsDialog({ planId, branchName, assignment, open, onClos
       <DialogContent dir="rtl" className="max-w-lg max-h-[92vh] overflow-y-auto">
         <DialogHeader><DialogTitle>إسناد خطّة {AI_BRAND}</DialogTitle></DialogHeader>
         <p className="text-xs text-muted-foreground m-0">
-          التنفيذُ محصورٌ بمن تختاره من قسم العلاج الطبيعي في فرع {branchName ?? "الخطّة"}، ويمكن تقسيمُها: الأجهزةُ لواحد والتمارينُ لآخر. ويصل كلَّ مُسنَدٍ تنبيهٌ في التطبيق، وفي تلغرام إن ربط حسابَه.
+          التنفيذُ محصورٌ بمن تختاره من قسم العلاج الطبيعي في فرع {branchName ?? "الخطّة"}، ويمكن تقسيمُها: الأجهزةُ لواحد والتمارينُ لآخر. ويصل كلَّ مُسنَدٍ تنبيهٌ في التطبيق.
         </p>
         {c.isError && <p className="text-sm text-red-700">{errText(c.error)}</p>}
         {!c.isLoading && list.length === 0 && !c.isError && <p className="text-sm text-muted-foreground">لا حسابات علاج طبيعي في هذا الفرع.</p>}

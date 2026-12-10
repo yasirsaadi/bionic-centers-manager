@@ -492,3 +492,21 @@ export function notifyHospitalDeliveryDecided(ex: Executor | null | undefined, p
     });
   });
 }
+
+/**
+ * **«مريض جديد» للمسؤول في جرس التطبيق وإشعار الهاتف** (قرارُ المالك ٢٠٢٦-١٢-١٠ «الغي كل تلغرام»): كانت رسالةَ بوت المالك في تلغرام
+ * (`notifications/telegram.ts`) فصارت نوعاً في الصادر (`new_patient`، عامّ للمسؤول — ترحيل ٢٤٣ يشعله لمن كان بوتُه مربوطاً).
+ * النصُّ نفسُه: الاسمُ والفرعُ والنوعُ ومَن سجّله — بلا هاتف. بعد التزام التسجيل، فلا يُسقطه.
+ */
+export function notifyNewPatientRegistered(p: {
+  patientId: number; branchId: number | null; serviceLabel: string; registeredBy: string; actorUserId?: number | null;
+}) {
+  return safe(null, async () => {
+    const c = await ctx(null, p.patientId, p.branchId);
+    await enqueueStaffEvent(null, {
+      event: "new_patient", branchId: c.branchId, excludeUserId: p.actorUserId ?? null,
+      text: `🆕 مريض جديد: ${c.who}${c.branch} · النوع: ${p.serviceLabel} · سجّله: ${p.registeredBy}`,
+      linkPath: `/patients/${p.patientId}`,
+    });
+  });
+}

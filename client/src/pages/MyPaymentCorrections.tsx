@@ -44,7 +44,7 @@ export default function MyPaymentCorrections() {
       </div>
       <p className="text-sm text-muted-foreground">
         كلُّ تعديلٍ أو حذفٍ لدفعةٍ، وكلُّ تعديلٍ لتكلفة قسم، قدّمتَه يصل المسؤولَ العام طلباً، ولا يتغيّر شيءٌ حتى يعتمده. هنا طلباتُك وحدها
-        وحالُ كلٍّ منها، ويصلك قرارُه في تلغرام إن كان حسابُك مربوطاً.
+        وحالُ كلٍّ منها، ويصلك قرارُه في جرس التطبيق.
       </p>
 
       <div className="flex flex-wrap gap-2">
