@@ -244,6 +244,19 @@ async function main() {
     same("د٧. **سُلِّم قبل الاعتماد** ⟵ ٤٠٩ والطلبُ يبقى معلَّقاً", [(await approve(rd.body.id)).status,
       (await q(`SELECT status FROM socket_remake_requests WHERE id=$1`, [rd.body.id]))[0].status], [409, "pending"]);
 
+    console.log("\n── د++. طلبٌ قديم خلف أكثر من ألف أحدث منه (مراجعةُ Codex على #936) ──");
+    const E = await mkOrder("هـ");
+    const re = await ask(E.orderId, { reason: REASON });
+    await q(`UPDATE socket_remake_requests SET requested_at = NOW() - INTERVAL '30 days' WHERE id=$1`, [re.body.id]);
+    await q(`INSERT INTO socket_remake_requests (work_order_id, reason, expert_user_id, status, requested_at)
+             SELECT $1, 'ملء', $2, 'rejected', NOW() FROM generate_series(1, 1005)`, [C.orderId, EXPERT]);
+    const rjOld = await reject(re.body.id, S.admin, "قديم");
+    same("د٨. **رفضُ الطلب القديم يعيده بجسمه** لا ٥٠٠", [rjOld.status, rjOld.body?.id, rjOld.body?.status], [200, re.body.id, "rejected"]);
+    const re2 = await ask(E.orderId, { reason: REASON });
+    await q(`UPDATE socket_remake_requests SET requested_at = NOW() - INTERVAL '30 days' WHERE id=$1`, [re2.body.id]);
+    const apOld = await approve(re2.body.id);
+    same("د٩. **واعتمادُه كذلك**", [apOld.status, apOld.body?.id, apOld.body?.status], [200, re2.body.id, "approved"]);
+
     console.log("\n── و. الحذفُ النهائيّ ──");
     await storage.deletePatient(D.patientId);
     same("و١. **حذفُ مريضٍ عليه طلبٌ** يمرّ ويمحو الطلب", [

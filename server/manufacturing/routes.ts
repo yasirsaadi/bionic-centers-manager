@@ -1274,8 +1274,8 @@ export function registerManufacturingRoutes(app: Express, isAuthenticated: any) 
     requestedByName: r.requested_by_name ?? null, requestedAt: r.requested_at,
     decidedByName: r.decided_by_name ?? null, decidedAt: r.decided_at ?? null, decisionNote: r.decision_note ?? null,
   });
-  const loadRemake = async (id: number) => (await store.listSocketRemakeRequests({ status: null, requestedBy: null, workOrderId: null, limit: 1000 }))
-    .find((r) => Number(r.id) === id);
+  //  بمعرّفه لا بالأحدث — الطلبُ القديم يُعرض بعد اعتماده أو رفضه كالجديد.
+  const loadRemake = async (id: number) => (await store.listSocketRemakeRequests({ status: null, requestedBy: null, workOrderId: null, id, limit: 1 }))[0];
 
   app.post("/api/manufacturing/orders/:id/socket-remake", isAuthenticated, async (req: Req, res) => {
     const s = getSession(req);
