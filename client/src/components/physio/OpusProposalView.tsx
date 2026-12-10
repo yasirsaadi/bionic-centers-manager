@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Sparkles, CheckCircle2, Trash2, ShieldAlert, ExternalLink, Undo2 } from "lucide-react";
+import { Sparkles, CheckCircle2, Trash2, ShieldAlert, ExternalLink, Undo2, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -76,10 +76,17 @@ export function OpusProposalView({ planId }: { planId: number }) {
   };
   const approve = useMutation({
     //  §4.hb D1 — **الاعتمادُ لما يُعرض**: رقمُ الوظيفة وبصمةُ الاقتراح الذي قرأه المعتمِد.
-    mutationFn: () => opusPost<{ draftProtocolId?: number | null; opusVersion?: number; warnings?: string[] }>(`/api/physio/plans/${planId}/approve`, {
+    //  «تعديل» (طلبُ المالك ٢٠٢٦-١٢-١٠): الاعتمادُ نفسُه ثمّ «تعديل الخطّة» في الحال (`?opusEdit=1`) — النسخةُ ١ كما كتبها Bionic AI
+    //  والتعديلُ نسخةٌ ٢ باسم المعدِّل، ولا ينفّذ أحدٌ قبل «إسناد» الأجزاء. فلا بابَ خادمٍ جديد ولا بوّابةَ تُتجاوز.
+    mutationFn: (_v: { thenEdit?: boolean } = {}) => opusPost<{ draftProtocolId?: number | null; opusVersion?: number; warnings?: string[] }>(`/api/physio/plans/${planId}/approve`, {
       fromProposal: true, acknowledgedIssueIds: Array.from(acks), agentJobId: q.data?.agentJobId ?? null, proposalHash: q.data?.proposalHash ?? null }),
-    onSuccess: (r) => {
+    onSuccess: (r, v) => {
       refresh(q.data?.plan.patientId);
+      if (v?.thenEdit) {
+        toast({ title: "اعتُمدت النسخة 1 — عدّل الآن", description: "عدّل الأجهزة والتمارين واحفظ، فتصير نسختُك هي السارية. ثمّ أسنِد الأجزاء لمن ينفّذها." });
+        navigate(`/physio/plans/${planId}?opusEdit=1`);
+        return;
+      }
       const next = r?.draftProtocolId ? "وحُفظت مسوّدةَ بروتوكولٍ جديد في المكتبة لحالاتٍ مشابهة — تعتمدها من «البروتوكولات». وأسنِدها الآن لمن ينفّذها." : "أسنِدها الآن — ينفّذ كلَّ جزءٍ مُسنَدُه أو بديلُه المعتمَد.";
       //  §4.jj — تنبيهاتُ الاعتماد (منها «لا جهازَ في الخطّة») في الإشعار نفسِه: اعتُمدت، وهذا للعلم لا منع (إشعارٌ واحدٌ يظهر في كلّ مرّة).
       const warns = r?.warnings ?? [];
@@ -436,8 +443,12 @@ export function OpusProposalView({ planId }: { planId: number }) {
       )}
 
       <div className="flex flex-wrap items-center gap-2 pt-1 border-t">
-        <Button className="gap-1 bg-emerald-700 hover:bg-emerald-800" disabled={!canApprove || approve.isPending} onClick={() => approve.mutate()} data-testid="button-opus-approve">
+        <Button className="gap-1 bg-emerald-700 hover:bg-emerald-800" disabled={!canApprove || approve.isPending} onClick={() => approve.mutate({})} data-testid="button-opus-approve">
           <CheckCircle2 className="w-4 h-4" /> اعتماد
+        </Button>
+        <Button variant="outline" className="gap-1 border-emerald-400 text-emerald-800" disabled={!canApprove || approve.isPending} onClick={() => approve.mutate({ thenEdit: true })}
+          title="يعتمدها ثمّ يفتح تعديل الأجهزة والتمارين في الحال — لا ينفّذها أحدٌ قبل الإسناد" data-testid="button-opus-approve-edit">
+          <Pencil className="w-4 h-4" /> تعديل الأجهزة والتمارين
         </Button>
         {canReturn && (
           <Button variant="outline" className="gap-1 border-violet-300 text-violet-800" onClick={() => setReturnOpen(true)} data-testid="button-opus-return">
