@@ -30,6 +30,7 @@ import { APPROVE_LABEL, DECISION_NOTE_PLACEHOLDER, ForbiddenDevicePicker, REJECT
 import { AttachmentDecision, examAttachmentsKey, type ExamAttachmentView } from "@/components/physio/ExamAttachments";
 import { pagesText, sizeText } from "@/components/physio/AiAttachments";
 import { attachmentKindAr } from "@shared/physio_exam_attachments";
+import { BranchChip } from "@/components/BranchChip";
 
 interface ReviewRow extends RedFlagReviewSummary {
   examId: number; patientId: number; patientName: string | null; patientCode: string | null; branchName: string | null;
@@ -66,7 +67,7 @@ function ReviewCard({ r, decided }: { r: ReviewRow; decided: boolean }) {
     <Card className="p-3 space-y-2 min-w-0" data-testid={`approval-row-${r.id}`}>
       <div className="flex flex-wrap items-center gap-2">
         <Link href={`/patients/${r.patientId}`} className="font-semibold hover:underline">{r.patientName ?? "—"}{r.patientCode ? ` (${r.patientCode})` : ""}</Link>
-        <span className="text-xs text-muted-foreground">{r.branchName ?? "—"} · الفاحص: {r.examinerName ?? "—"}{r.signedAt ? ` · ${formatDateIraq(r.signedAt)} ${formatTimeIraq(r.signedAt)}` : ""}</span>
+        <span className="text-xs text-muted-foreground">{r.branchName ? <BranchChip name={r.branchName} size="xs" /> : "—"} · الفاحص: {r.examinerName ?? "—"}{r.signedAt ? ` · ${formatDateIraq(r.signedAt)} ${formatTimeIraq(r.signedAt)}` : ""}</span>
         <AiAssistedBadge assessment={{ aiAssisted: r.aiAssisted ?? undefined }} testId={`approval-ai-tag-${r.id}`} />
         {decided && (
           <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", r.status === "approved" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800")}>
@@ -119,7 +120,7 @@ function UnassignedCard({ r }: { r: UnassignedRow }) {
       </div>
       <div className="text-sm" dir="auto">{protocolTitleBoth(r.titleAr, (r as { titleEn?: string | null }).titleEn)}</div>
       <div className="text-xs text-muted-foreground">
-        {r.branchName ?? "—"} · {arText(r.sessionsDone)}{r.totalSessions ? ` من ${arText(r.totalSessions)}` : ""} جلسة نُفّذت
+        {r.branchName ? <BranchChip name={r.branchName} size="xs" /> : "—"} · {arText(r.sessionsDone)}{r.totalSessions ? ` من ${arText(r.totalSessions)}` : ""} جلسة نُفّذت
         {r.decidedByName ? ` · اعتمدها ${r.decidedByName}` : ""}{r.decidedAt ? ` ${arText(formatDateIraq(r.decidedAt))}` : ""}
       </div>
       <div>
@@ -144,7 +145,7 @@ function OpusPlanCard({ r, view }: { r: OpusPlanRow; view: Exclude<OpusView, "pr
         {view === "decided" && <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold bg-emerald-100 text-emerald-800">{r.status === "approved" ? "اعتُمدت" : "أُغلقت"}{r.decidedByName ? ` — ${r.decidedByName}` : ""}</span>}
       </div>
       <div className="text-sm" dir="auto">{protocolTitleBoth(r.titleAr, (r as { titleEn?: string | null }).titleEn)}</div>
-      <div className="text-xs text-muted-foreground">{r.branchName ?? "—"} · الفاحص: {r.examinerName ?? "—"} · كتبها Bionic AI {arText(formatDateIraq(r.createdAt))} {arText(formatTimeIraq(r.createdAt))}</div>
+      <div className="text-xs text-muted-foreground">{r.branchName ? <BranchChip name={r.branchName} size="xs" /> : "—"} · الفاحص: {r.examinerName ?? "—"} · كتبها Bionic AI {arText(formatDateIraq(r.createdAt))} {arText(formatTimeIraq(r.createdAt))}</div>
       {r.staleReason && <div className="text-xs text-amber-900">قدُمت: {JOB_ERROR_TEXTS[r.staleReason] ?? "تغيّرت المعاينةُ بعد كتابتها"}</div>}
       <div>
         <Link href={`/physio/plans/${r.id}`}>
@@ -169,7 +170,7 @@ function OpusProposalCard({ r }: { r: OpusProposalRow & { stale?: boolean } }) {
       <div className="text-sm" dir="auto">{protocolTitleBoth(r.titleAr, (r as { titleEn?: string | null }).titleEn)}</div>
       {r.request && <div className="text-xs" dir="auto"><span className="text-muted-foreground">الطلب: </span>«{r.request}»</div>}
       {r.diffSummaryAr && <div className="text-xs text-slate-700">ما يتغيّر: {r.diffSummaryAr}</div>}
-      <div className="text-xs text-muted-foreground">{r.branchName ?? "—"} · طلبه {r.requestedByName ?? "—"}{r.finishedAt ? ` · أنهاه Bionic AI ${arText(formatDateIraq(r.finishedAt))} ${arText(formatTimeIraq(r.finishedAt))}` : ""}</div>
+      <div className="text-xs text-muted-foreground">{r.branchName ? <BranchChip name={r.branchName} size="xs" /> : "—"} · طلبه {r.requestedByName ?? "—"}{r.finishedAt ? ` · أنهاه Bionic AI ${arText(formatDateIraq(r.finishedAt))} ${arText(formatTimeIraq(r.finishedAt))}` : ""}</div>
       <div>
         <Link href={`/physio/plans/${r.planId}`}>
           <Button size="sm" className="bg-violet-700 hover:bg-violet-800 gap-1" data-testid={`button-open-opus-proposal-${r.jobId}`}><Sparkles className="w-4 h-4" /> راجِع الفرق واحفظ</Button>
@@ -208,7 +209,7 @@ function AiAccessCard({ r, decided }: { r: AiAccessRow; decided: boolean }) {
         </span>
         <span className="text-[11px] text-muted-foreground">{r.draftId ? "معاينةٌ لم تُوقَّع" : "معاينةٌ موقَّعة — «اطلب خطّة»"}</span>
       </div>
-      <div className="text-xs text-muted-foreground">{r.branchName ?? "—"} · طلبه {r.requestedByName} {when(r.requestedAt)}</div>
+      <div className="text-xs text-muted-foreground">{r.branchName ? <BranchChip name={r.branchName} size="xs" /> : "—"} · طلبه {r.requestedByName} {when(r.requestedAt)}</div>
       {r.note && <div className="text-sm" dir="auto"><span className="text-muted-foreground">ملاحظتُه: </span>«{r.note}»</div>}
       {decided ? (
         <div className="text-xs text-slate-700">قرار {r.decidedByName ?? "—"} {when(r.decidedAt)}{r.decisionNote ? ` — «${r.decisionNote}»` : ""}
@@ -277,7 +278,7 @@ function AttachmentApprovalCard({ r }: { r: AttachmentApprovalRow }) {
     <Card className="p-3 space-y-2 min-w-0" data-testid={`attachment-approval-${r.id}`}>
       <div className="flex flex-wrap items-center gap-2">
         <Link href={`/patients/${r.patientId}`} className="font-semibold hover:underline">{r.patientName ?? "—"}{r.patientCode ? ` (${r.patientCode})` : ""}</Link>
-        <span className="text-xs text-muted-foreground">{r.branchName ?? "—"} · الفاحص: {r.examinerName ?? "—"}{r.signedAt ? ` · ${formatDateIraq(r.signedAt)}` : ""}</span>
+        <span className="text-xs text-muted-foreground">{r.branchName ? <BranchChip name={r.branchName} size="xs" /> : "—"} · الفاحص: {r.examinerName ?? "—"}{r.signedAt ? ` · ${formatDateIraq(r.signedAt)}` : ""}</span>
         {r.status !== "pending" && (
           <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", r.status === "approved" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800")}>
             {r.status === "approved" ? "اعتُمد" : "رُفض"} — {r.decidedByName ?? ""}

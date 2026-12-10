@@ -23,6 +23,7 @@ import {
 } from "@shared/physio_assessments";
 import { MeasureRange, directionLabel } from "@/components/physio/ProtocolMeasures";
 import { useLatestPhysioAssessment } from "@/components/physio/LatestAssessment";
+import { BranchChip } from "@/components/BranchChip";
 
 interface Assessment {
   id: number; kind: AssessmentKind; assessedOn: string; pain: number | null; scores: ScoreSnap[]; goals: GoalMark[];
@@ -301,7 +302,7 @@ export function DueAssessmentsList() {
             <span>— {protocolTitleBoth(r.titleAr, r.titleEn)}</span>
             <Badge variant="outline" className={r.due.overdueDays > 7 ? "bg-red-50 text-red-800 border-red-300" : "bg-amber-50 text-amber-900 border-amber-300"}>{dueText(r.due)}</Badge>
           </div>
-          <div className="text-[11px] text-muted-foreground mt-0.5">{r.branchName ?? "—"} · كتبها {r.createdByName ?? "—"}</div>
+          <div className="text-[11px] text-muted-foreground mt-0.5">{r.branchName ? <BranchChip name={r.branchName} size="xs" /> : "—"} · كتبها {r.createdByName ?? "—"}</div>
         </Link>
       ))}
     </div>

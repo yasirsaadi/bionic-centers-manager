@@ -48,6 +48,7 @@ import {
   resolvedSaleDiscount, sortWaitingRows, sortResolvedRows, defaultSortDirectionFor,
   type SortDirection,
 } from "./post_exam_followups_presentation";
+import { BranchChip } from "@/components/BranchChip";
 
 interface Branch { id: number; name: string; }
 
@@ -132,7 +133,7 @@ function BranchName({ patientId, patientCode, patientName, branchName }: {
         {patientName}
       </Link>
       <span className="font-mono text-xs text-muted-foreground">{patientCode ?? "—"}</span>
-      <span className="text-xs text-muted-foreground">{branchName ?? "—"}</span>
+      {branchName ? <span><BranchChip name={branchName} size="xs" /></span> : <span className="text-xs text-muted-foreground">—</span>}
     </div>
   );
 }

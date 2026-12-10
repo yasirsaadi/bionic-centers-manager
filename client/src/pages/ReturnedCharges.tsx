@@ -30,6 +30,7 @@ import { useBranchSession } from "@/components/BranchGate";
 import { Undo2, Loader2, Send, ShieldAlert, ExternalLink, AlertTriangle } from "lucide-react";
 import { RETURNED_QUEUE_TITLE, RETURN_REASON_LABEL, canCorrectReturned } from "@shared/pending_charge";
 import { type ChargeCard, operationLine, fmtStamp } from "./NoExamReview";
+import { BranchChip } from "@/components/BranchChip";
 
 const money = (n: number) => Number(n || 0).toLocaleString("en-US");
 
@@ -129,7 +130,7 @@ export default function ReturnedCharges() {
                     <span className="text-xs font-mono text-muted-foreground">{r.patientCode}</span>
                   )}
                   <Badge variant="outline">{SERVICE_LABELS[r.serviceType] ?? r.serviceType}</Badge>
-                  {r.branchName && <Badge variant="secondary">{r.branchName}</Badge>}
+                  {r.branchName && <BranchChip name={r.branchName} />}
                   {/*  **ومُنشئُه مُبرَزٌ في الصفّ** فيعرف صاحبُه أنه له —
                       ويعرف غيرُه ممّن يصحّح أنه ليس عمله وحده. */}
                   {session?.userId != null && r.createdByName

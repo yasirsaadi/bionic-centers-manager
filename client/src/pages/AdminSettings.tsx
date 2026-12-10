@@ -89,6 +89,7 @@ import SeasonalDecorCard from "@/components/admin/SeasonalDecorCard";
 import QiCardsCard from "@/components/admin/QiCardsCard";
 import { coveredBy, normalizeRoles, rolesOf, type UserRoleValue } from "@shared/user_roles";
 import { paymentCorrectionSwitchAfterRoleToggle } from "@shared/payment_correction_access";
+import { BranchChip } from "@/components/BranchChip";
 
 interface BranchWithDetails extends Branch {
   patientCount: number;
@@ -886,7 +887,7 @@ function AiConversationsTab() {
             <div className="flex items-center gap-2 flex-wrap text-xs text-muted-foreground mb-2">
               <span className="font-semibold text-slate-700">{r.userName}</span>
               {r.userRole && <span>· {r.userRole}</span>}
-              {r.branchName && <span>· {r.branchName}</span>}
+              {r.branchName && <span>· <BranchChip name={r.branchName} size="xs" /></span>}
               <span>· {new Date(r.createdAt).toLocaleString("ar-IQ-u-nu-latn")}</span>
               {r.mode === "financial" && (
                 <span className="rounded bg-amber-100 text-amber-800 px-1.5 py-0.5">مالي</span>
@@ -2437,7 +2438,7 @@ function TrainingAdminTab() {
               <div className="flex items-center justify-between flex-wrap gap-1">
                 <div>
                   <span className="font-semibold">{e.displayName}</span>
-                  {e.branchName ? <span className="text-xs text-muted-foreground mr-2">— {e.branchName}</span> : null}
+                  {e.branchName ? <span className="text-xs text-muted-foreground mr-2">— <BranchChip name={e.branchName} size="xs" /></span> : null}
                 </div>
                 <span className="text-[11px] text-muted-foreground">
                   {e.lastActivityAt ? `آخر نشاط: ${new Date(e.lastActivityAt).toLocaleDateString("ar-IQ-u-nu-latn")}` : "بلا نشاطٍ بعد"}

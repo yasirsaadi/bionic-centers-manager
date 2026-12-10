@@ -25,7 +25,7 @@ import { ar, opusGet, opusPost, versionKey, type EditPreviewResponse, type Versi
 import { GateLogList } from "@/components/physio/OpusProposalView";
 import { PlanDiffView } from "@/components/physio/OpusVersions";
 import { invalidateOpusPlan } from "@/components/physio/OpusAmend";
-import { addableDeviceLines, planLineName, snapLineKey, type ProtocolLineView } from "@shared/physio_device_variant";
+import { allAddableDeviceLines, planLineName, snapLineKey, type ProtocolLineView } from "@shared/physio_device_variant";
 
 interface Matrix { devices: { id: number; code: string; nameAr: string; nameEn: string }[]; available: string[] }
 type Lib = { id: number; nameAr: string; nameEn: string; status: string; isArchived?: boolean }[];
@@ -124,7 +124,9 @@ export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessi
   //  هدفُ سجلّ البوّابات `device:<الرمز>` أو `device:<الرمز>#<الاستعمال>` — الاسمُ بالسطر.
   const nameOfTarget = (key: string) => { const [code, v] = key.split("#"); return deviceName({ deviceCode: code, variantKey: v ?? null }); };
   //  ما يُضاف **سطراً سطراً** (`addableDeviceLines`): استعمالاتُ الجهاز المفصول كلٌّ وحده، والمستبعَدُ السطرُ الذي في المسوّدة.
-  const addable = addableDeviceLines((matrix.data?.devices ?? []).filter((d) => (matrix.data?.available ?? []).includes(`${d.id}:${branchId}`)), proto.data?.devices ?? [], draft.devices);
+  //  §4.jm التكملة — كلُّ الأجهزة بتنبيهها (الممنوعُ وغيرُ المتوفّر و«لا يُستخدم») — القرارُ للمعتمِد.
+  const addable = allAddableDeviceLines((matrix.data?.devices ?? []).map((d) => ({ code: d.code, nameAr: d.nameAr, available: (matrix.data?.available ?? []).includes(`${d.id}:${branchId}`) })),
+    proto.data?.devices ?? [], draft.devices, { library, forbidden: forbiddenCodes });
   const inBasePhase = (pos: number, id: number) => Boolean(base.phases.find((p) => p.position === pos)?.exercises.some((x) => x.exerciseId === id));
   const reasonOf = (pos: number, id: number) => draft.exerciseReasons.find((r) => r.phase === pos && r.exerciseId === id)?.reasonAr ?? "";
   const setReasonOf = (pos: number, id: number, v: string) => set({ exerciseReasons: [...draft.exerciseReasons.filter((r) => !(r.phase === pos && r.exerciseId === id)),
@@ -253,12 +255,12 @@ export function OpusPlanEditor({ planId, patientId, branchId, opusVersion, sessi
         <select className="w-full min-w-0 rounded-md border px-2 py-2 text-sm bg-white" value="" data-testid="select-opus-edit-add-device"
           onChange={(e) => {
             const dv = addable.find((x) => x.key === e.target.value);
-            if (dv && !forbiddenCodes.has(dv.code)) set({ devices: [...draft.devices, { deviceCode: dv.code, use: "adjunct", minutes: null, everyDays: null, times: null, noteAr: null,
+            if (dv) set({ devices: [...draft.devices, { deviceCode: dv.code, use: "adjunct", minutes: null, everyDays: null, times: null, noteAr: null,
               btlModelId: btlModelsFor(dv.code)[0]?.id ?? null, program: null, fallback: [], ...(dv.variantKey ? { variantKey: dv.variantKey } : {}) }] });
           }}>
-          <option value="">+ إضافة جهاز من أجهزة الفرع…</option>
-          {addable.map((dv) => <option key={dv.key} value={dv.key} disabled={forbiddenCodes.has(dv.code)}>
-            {dv.nameAr}{forbiddenCodes.has(dv.code) ? ` — ممنوع: ${forbiddenCodes.get(dv.code)}` : ""}</option>)}
+          <option value="">+ إضافة جهاز…</option>
+          {addable.map((dv) => <option key={dv.key} value={dv.key}>
+            {dv.warnings.length ? `⚠ ${dv.nameAr} — ${dv.warnings.join(" · ")}` : dv.nameAr}</option>)}
         </select>
       </Box>
 

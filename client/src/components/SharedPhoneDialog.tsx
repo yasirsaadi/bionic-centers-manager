@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { PHONE_RELATIONS, type PhoneHolder, type PhoneRelation, type SharedPhoneConfirm } from "@shared/shared_phone";
+import { BranchChip } from "@/components/BranchChip";
 
 /**
  * **«هذا الرقم مسجَّل باسم…: الشخص نفسه أم قريبٌ له؟»** (§4.ef — قرارُ المالك ٢٠٢٦-١٠-١٤). تظهر حين يردّ الخادمُ الرقمَ بأسماء حامليه:
@@ -45,7 +46,7 @@ export function SharedPhoneDialog({ holders, mode, pending, onCancel, onConfirm 
             <div key={h.id} className="flex items-center justify-between gap-2 rounded-lg border p-2.5 bg-slate-50" data-testid={`shared-phone-holder-${h.id}`}>
               <div className="min-w-0">
                 <div className="font-semibold text-sm truncate">{h.name}</div>
-                <div className="text-xs text-muted-foreground">{[h.patientCode, h.branchName].filter(Boolean).join(" · ")}</div>
+                <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-1.5">{h.patientCode && <span>{h.patientCode}</span>}{h.branchName && <BranchChip name={h.branchName} size="xs" />}</div>
               </div>
               {h.reachable ? (
                 <Button type="button" size="sm" variant="outline" className="shrink-0 gap-1"

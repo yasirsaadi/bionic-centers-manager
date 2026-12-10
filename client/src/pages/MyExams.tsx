@@ -20,6 +20,7 @@ import { formatDateTimeIraq } from "@/lib/utils";
 import { SPECIALTY_COLORS, isMedicalSpecialty, specialtyLabel, sortBySpecialty } from "@shared/medical";
 import { requestedItemLabel, isDeviceServiceKind } from "@shared/prosthetic_parts";
 import { rankWorklist } from "./my_exams_order";
+import { BranchChip, branchFilterStyle } from "@/components/BranchChip";
 
 interface WorklistRow {
   patientId: number;
@@ -389,8 +390,9 @@ export default function MyExams() {
             <Button
               key={b.id}
               size="sm"
-              variant={onlyBranch === b.id ? "default" : "outline"}
-              className="h-8 text-xs"
+              variant="outline"
+              className="h-8 text-xs font-bold border-[1.5px] hover:opacity-90"
+              style={branchFilterStyle(b.name, onlyBranch === b.id)}
               onClick={() => setOnlyBranch(onlyBranch === b.id ? null : b.id)}
               data-testid={`filter-branch-${b.id}`}
             >
@@ -506,7 +508,7 @@ export default function MyExams() {
                                     </span>
                                   )}
                                   {r.phone && <span dir="ltr">{r.phone}</span>}
-                                  {r.branchName && <span>{r.branchName}</span>}
+                                  {r.branchName && <BranchChip name={r.branchName} size="xs" />}
                                   {r.waitingSince && (
                                     <span className="flex items-center gap-1">
                                       <Clock className="w-3 h-3" />
@@ -779,7 +781,7 @@ function RecentPurchases() {
               </div>
               <div className="text-muted-foreground mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
                 <span>{specialtyLabel(r.caseType)}</span>
-                {r.branchName && <span>{r.branchName}</span>}
+                {r.branchName && <BranchChip name={r.branchName} size="xs" />}
                 {r.purchasedAt && <span>{formatDateTimeIraq(r.purchasedAt)}</span>}
                 {r.confirmedByName && <span>أكّد الشراء: {r.confirmedByName}</span>}
                 {/*  **ولا يُذكَر إلّا إن غُيِّر فعلاً**: بيعٌ بسعر المعاينة بلا

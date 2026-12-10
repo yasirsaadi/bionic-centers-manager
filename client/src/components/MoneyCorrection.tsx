@@ -14,6 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { writableExpenseCategories } from "@/lib/expense_categories";
 import { cashCategoryLabel } from "@/lib/cash_book_text";
+import { BranchChip } from "@/components/BranchChip";
 
 export interface CorrectionTarget {
   type: "expense" | "cash_book_entry";
@@ -160,7 +161,7 @@ function RequestItem({ r, isAdmin, decide }: { r: RequestRow; isAdmin: boolean; 
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-background px-3 py-2 border" data-testid={`correction-${r.id}`}>
       <span className="font-medium">{targetLabel(r)}</span>
       <span className="text-muted-foreground tabular-nums">{dmy(r.beforeSnapshot.date)}</span>
-      {isAdmin && <span className="text-muted-foreground">{r.branchName} · {r.requestedByName ?? "موظّف"}</span>}
+      {isAdmin && <span className="text-muted-foreground"><BranchChip name={r.branchName} size="xs" /> · {r.requestedByName ?? "موظّف"}</span>}
       <span className="basis-full">{changeText(r)}</span>
       <span className="basis-full text-muted-foreground">السبب: {r.reason}</span>
       {isAdmin && r.status === "pending" ? (

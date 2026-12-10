@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { arText } from "@/lib/opus_agent";
 import type { PlanSheet } from "@shared/physio_plan_sheets";
 import { AckStatusList, PlanSheetsRow, type HolderAckView, type PartNoticeView, type SheetPrintView } from "@/components/physio/PartVersionNotice";
+import { BranchChip } from "@/components/BranchChip";
 
 // ══ الأشكال ═════════════════════════════════════════════════════════════════════════════════════
 export type PartVerdictView = { ok: true; via: "approver" | "assignee" | "substitute" } | { ok: false; code: string; reasonAr: string };
@@ -135,7 +136,7 @@ export function SubstitutionItem({ s, viewerId, approver, showScope = true, test
       {showScope && (
         <div className="text-xs text-slate-700 break-words">
           {s.plan ? <Link href={`/physio/plans/${s.plan.id}`} className="hover:underline">{substitutionScopeText(s)}</Link> : substitutionScopeText(s)}
-          {s.plan?.branchName ? <span className="text-muted-foreground"> · {s.plan.branchName}</span> : null}
+          {s.plan?.branchName ? <span className="text-muted-foreground"> · <BranchChip name={s.plan.branchName} size="xs" /></span> : null}
         </div>
       )}
       <div className="text-xs text-muted-foreground">

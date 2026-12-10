@@ -703,7 +703,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       if (!l) return;
       if (!editorOnly(req, res, l.s, l.row)) return;
       if (!constraintReviewOk(res, l.s, req.body)) return;
-      const r = await versions.previewOpusEdit(l.row.id, req.body);
+      const r = await versions.previewOpusEdit(l.row.id, req.body, canApprovePlans(l.s));
       if (!r.ok) return sendRefused(res, r);
       res.json(r.preview);
     } catch (e) { fail(res, e); }
@@ -715,7 +715,7 @@ export function registerPhysioPlanRoutes(app: Express, isAuthenticated: any) {
       if (!l) return;
       if (!editorOnly(req, res, l.s, l.row)) return;
       if (!constraintReviewOk(res, l.s, req.body)) return;
-      const r = await versions.saveOpusEdit(l.row.id, req.body, vActor(req, l.s));
+      const r = await versions.saveOpusEdit(l.row.id, req.body, vActor(req, l.s), canApprovePlans(l.s));
       if (!r.ok) return sendRefused(res, r);
       //  §4.hc — جزءٌ أضافته النسخةُ بلا إسناد ⟵ تفتح الشاشةُ «إسناد».
       res.json({ version: r.version, plan: r.plan, needsAssignment: await assignment.unassignedPartsOf(db, l.row.id) });

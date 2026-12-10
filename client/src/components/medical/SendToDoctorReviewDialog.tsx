@@ -17,6 +17,7 @@ import {
   REVIEW_STATUS_LABELS, requiresFullPath, type ReviewKind, type ReviewPath,
 } from "@shared/medical_review";
 import { formatDateTimeIraq } from "@/lib/utils";
+import { BranchChip } from "@/components/BranchChip";
 
 interface Props {
   patientId: number;
@@ -212,7 +213,7 @@ export function SendToDoctorReviewDialog({ patientId, services, resend, triggerL
                   <span>{formatDateTimeIraq(h.createdAt)}</span>
                   {/*  التاريخُ صار يشمل فروعَ الإتاحة (§4.t)، فيُسمّى فرعُ كلّ
                       طلبٍ وإلّا قُرئ طلبُ فرعين سطراً واحداً. */}
-                  {h.branchName && <span>· {h.branchName}</span>}
+                  {h.branchName && <span>· <BranchChip name={h.branchName} size="xs" /></span>}
                   <span>· {specialtyLabel(h.serviceType)}</span>
                   <span>· {REVIEW_KIND_LABELS[h.reviewKind]}</span>
                   <span className="font-medium text-foreground">

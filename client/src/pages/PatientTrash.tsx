@@ -33,6 +33,7 @@ import {
   TRASH_TITLE, RESTORE_LABEL, PURGE_LABEL, PURGE_REASON_LABEL,
   RESTORE_EXPIRED_MESSAGE, canTrashPatients, canPurgePatients, trashBadgeSeenKey,
 } from "@shared/patient_trash";
+import { BranchChip } from "@/components/BranchChip";
 
 const money = (n: number) => Number(n || 0).toLocaleString("en-US");
 
@@ -229,7 +230,7 @@ export default function PatientTrash() {
                     {r.patientCode && (
                       <Badge variant="outline" className="font-mono">{r.patientCode}</Badge>
                     )}
-                    {r.branchName && <Badge variant="secondary">{r.branchName}</Badge>}
+                    {r.branchName && <BranchChip name={r.branchName} />}
                   </CardTitle>
                   <div className="flex items-center gap-2">
                     {r.restorable ? (

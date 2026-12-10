@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useBranchSession } from "@/components/BranchGate";
 import { useTranslation } from "@/i18n/LanguageContext";
 import { getTodayIraq } from "@/lib/utils";
+import { BranchChip } from "@/components/BranchChip";
 
 type Branch = { id: number; name: string };
 type Device = { id: number; nameAr: string; nameEn: string; displayOrder: number };
@@ -209,7 +210,7 @@ export default function SessionsList() {
               {pivot.rows.map((r) => (
                 <tr key={r.session.id} className="border-b hover:bg-slate-50">
                   <td className="p-2 whitespace-nowrap">{r.session.sessionDate}</td>
-                  <td className="p-2 whitespace-nowrap">{branchName(r.session.branchId)}</td>
+                  <td className="p-2 whitespace-nowrap"><BranchChip name={branchName(r.session.branchId)} size="xs" /></td>
                   <td className="p-2 whitespace-nowrap">
                     {r.session.shift === "morning"
                       ? (lang === "ar" ? "صباحية" : "Morning")

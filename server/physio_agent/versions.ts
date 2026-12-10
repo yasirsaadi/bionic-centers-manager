@@ -23,7 +23,7 @@ import {
   BACKFILL_DIVERGENT_REASON, VERSION_HOW_LABELS, applyPlanEdit, canonicalJson, clone, composePlanColumns, diffSnapshots, diffSummaryAr, EMPTY_PROTOCOL_TEXTS,
   parsePlanEdit, sameContent, snapshotHash, versionLabel, type PlanSnapshot, type SnapCard, type SnapForbidden, type SnapLookups, type SnapSource, type VersionHow,
 } from "@shared/physio_plan_versions";
-import { applyEditGates, reasonOf, type EditGateContext, type EditGatePolicy, type EditGateResult } from "@shared/physio_plan_edit_gates";
+import { applyEditGates, reasonOf, softenForApprover, type EditGateContext, type EditGatePolicy, type EditGateResult } from "@shared/physio_plan_edit_gates";
 import {
   approverConstraints, branchDeviceCodes, exerciseMap, fingerprintOf, knownDeviceCodes, loadExam, loadGateProtocol, newestAgentExamId, newestPhysioExamId, newestV2ExamId, patientIds, type ExamRow,
 } from "./context";
@@ -847,7 +847,7 @@ export interface EditPreview {
   baseVersion: number; snapshot: PlanSnapshot; gateLog: unknown[]; blocking: unknown[]; warnings: unknown[]; suggestedEdit: unknown; diff: unknown; diffSummaryAr: string;
   gateHash: string; noChange: boolean;
 }
-async function editCandidate(ex: any, plan: Record<string, any>, raw: any, actorName: string | null = null): Promise<{ base: VersionRow; preview: EditPreview } | Refused> {
+async function editCandidate(ex: any, plan: Record<string, any>, raw: any, actorName: string | null = null, approver = false): Promise<{ base: VersionRow; preview: EditPreview } | Refused> {
   if (plan.origin !== "opus" || isOpusAwaiting({ origin: plan.origin, status: plan.status })) return refused(409, "plan_not_amendable", "تُعدَّل من هنا خطّةُ Bionic AI المعتمَدة وحدها");
   if (plan.status !== "approved") return refused(409, "plan_closed", "الخطّةُ منتهية — موقوفةٌ أو متخرّجة");
   const base = await currentVersionTx(ex, plan);
@@ -863,7 +863,12 @@ async function editCandidate(ex: any, plan: Record<string, any>, raw: any, actor
   const reviewedE = withConstraintReviews(serverDerived(candidate0, g, await protocolRowOf(ex, candidate0)), g.ctx, parsed.value.constraintReviewTargets, actorName);
   if (!reviewedE.ok) return reviewedE;
   const candidate = reviewedE.snapshot;
-  const res = applyEditGates(candidate, g.ctx, "direct_edit", base.snapshot);
+  //  §4.jm التكملة — ما أبقاه المعتمِدُ من الأجهزة الممنوعة يُكتب في النسخة بسبب منعه (`forbiddenKept`) فلا يقف تنفيذُه بالسبب نفسِه.
+  const kept = g.ctx.forbidden.filter((f) => candidate.devices.some((d) => d.deviceCode === f.deviceCode)).map((f) => ({ deviceCode: f.deviceCode, reasonAr: f.reasonAr }));
+  if (kept.length) candidate.forbiddenKept = kept; else delete candidate.forbiddenKept;
+  //  §4.jm التكملة ٢ — حفظُ المعتمِد (المسؤولُ والمشرفُ العام) تحذيرٌ لا منع (`softenForApprover`)؛ والأخصائيُّ بالبوّابات كما كانت.
+  const gated = applyEditGates(candidate, g.ctx, "direct_edit", base.snapshot);
+  const res = approver ? softenForApprover(gated) : gated;
   const diff = diffSnapshots(base.snapshot, candidate, res.log, "approver");
   const noChange = sameContent(base.snapshot, candidate);
   return { base, preview: { baseVersion: base.version, snapshot: candidate, gateLog: res.log, blocking: res.blocking, warnings: res.warnings, suggestedEdit: res.suggestedEdit,
@@ -873,21 +878,21 @@ async function editCandidate(ex: any, plan: Record<string, any>, raw: any, actor
 }
 
 /** **معاينةُ التعديل** — قراءةٌ وحدها: لا كتابة ولا تدقيق ولا إشارةٌ حيّة. */
-export async function previewOpusEdit(planId: number, body: any): Promise<{ ok: true; preview: EditPreview } | Refused> {
+export async function previewOpusEdit(planId: number, body: any, approver = false): Promise<{ ok: true; preview: EditPreview } | Refused> {
   const plan = rows(await db.execute(sql`SELECT * FROM physio_plans WHERE id = ${planId}`))[0];
   if (!plan) return refused(404, "plan_not_found", "الخطّة غير موجودة");
-  const r = await editCandidate(db, plan, body);
+  const r = await editCandidate(db, plan, body, null, approver);
   return "ok" in r ? r : { ok: true, preview: r.preview };
 }
 
 /** **حفظُ التعديل المباشر** — نسخةٌ ن+١ بسببٍ إلزاميّ، والبوّاباتُ في المعاملة، وبصمةُ المعاينة (`gateHash`) كما رآها المعتمِد. */
-export async function saveOpusEdit(planId: number, body: any, actor: Actor): Promise<{ ok: true; version: number; plan: Record<string, any> } | Refused> {
+export async function saveOpusEdit(planId: number, body: any, actor: Actor, approver = false): Promise<{ ok: true; version: number; plan: Record<string, any> } | Refused> {
   const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
   if (reason.length < 3 || reason.length > 2000) return refused(400, "reason_required", "اكتب سببَ التعديل (ثلاثةُ أحرفٍ على الأقلّ)");
   return db.transaction(async (tx) => {
     const plan = await lockPlanForOpus(tx, planId);
     if (plan.origin === "opus" && plan.status === "approved") await ensureVersionOneTx(tx, plan, actor);
-    const r = await editCandidate(tx, plan, body, actor.name);
+    const r = await editCandidate(tx, plan, body, actor.name, approver);
     if ("ok" in r) return r;
     const { base, preview } = r;
     if ((preview.blocking as unknown[]).length) return refused(409, "edit_gates_blocking", "لم يمرّ التعديلُ من البوّابات — راجِع الموانع وتصحيحاتها", { preview });
@@ -1202,7 +1207,9 @@ export async function forbiddenNowOf(plan: Record<string, any>, ex: any = db, op
   const current = await currentVersionTx(ex, plan);
   const forbidden = await forbiddenForPatientTx(ex, Number(plan.patient_id), exam, current?.snapshot ?? null);
   const codes = rows(await ex.execute(sql`SELECT d.code FROM physio_plan_devices l JOIN devices d ON d.id = l.device_id WHERE l.plan_id = ${plan.id}`)).map((r) => String(r.code));
-  return forbidden.filter((f) => codes.includes(f.deviceCode)).map((f) => ({ deviceCode: f.deviceCode, nameAr: f.nameAr, reasonAr: f.reasonAr, examDay }));
+  //  §4.jm التكملة — ما أبقاه المعتمِدُ بقراره في النسخة النافذة بالسبب نفسِه لا يقف تنفيذُه.
+  const kept = current?.snapshot?.forbiddenKept ?? [];
+  return forbidden.filter((f) => codes.includes(f.deviceCode) && !kept.some((k) => k.deviceCode === f.deviceCode && k.reasonAr === f.reasonAr)).map((f) => ({ deviceCode: f.deviceCode, nameAr: f.nameAr, reasonAr: f.reasonAr, examDay }));
 }
 
 export const _private = { reasonOf, writeVersionTx, proofOf, notifyVersionedTx };

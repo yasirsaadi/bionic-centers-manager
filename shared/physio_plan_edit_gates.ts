@@ -498,3 +498,14 @@ export function applyEditGates(candidate: PlanSnapshot, ctx: EditGateContext, po
   }
   return { snapshot: fixed, log: out, blocking, warnings, suggestedEdit: null, changed: fixes.length > 0 };
 }
+
+// ══ §4.jm التكملة ٢ — التعديلُ المباشر للمعتمِد تحذيرٌ لا منع ═══════════════════════════════════════════
+//  قولُ المالك ٢٠٢٦-١٢-١٠: «ضيف كلشي حتى اذا ممنوعات واحنا نقرر» و«لاتجعله يمنع وانما يحذر ونحن نقرر. خفف القيود تماما».
+//  البوّاباتُ تحكم كما هي (وحزمُ اختبارها كما هي)، ثمّ يُليَّن حكمُها في حفظ المعتمِد وحده: كلُّ مانعٍ تنبيهٌ يُحفظ معه ما كتبه حرفاً —
+//  إلّا ما يكسر البيانات نفسَها. والاعتمادُ وكتابةُ Bionic AI وتعديلُه كما كانت.
+/** ما يبقى مانعاً: جهازٌ غيرُ معروف أو مكرّر، وبروتوكولٌ محذوف، وعددُ جلساتٍ مفقود أو غيرُ صالح أو أقلُّ ممّا نُفّذ، وخطّةٌ فارغة. */
+export const DIRECT_EDIT_HARD: ReadonlySet<string> = new Set(["unknown_device", "duplicate_device", "protocol_missing", "dose_missing", "dose_invalid", "total_below_done", "empty_plan"]);
+export function softenForApprover(r: EditGateResult): EditGateResult {
+  const log = r.log.map((e) => (e.kind === "blocking" && !DIRECT_EDIT_HARD.has(e.code) ? { ...e, kind: "warning" as const, reasonAr: `${e.reasonAr} — حُفظ بقرار المعتمِد` } : e));
+  return { ...r, log, blocking: log.filter((e) => e.kind === "blocking"), warnings: log.filter((e) => e.kind === "warning") };
+}

@@ -41,6 +41,7 @@ import {
   canCreateReview, canDecideReview, REVIEW_KIND_LABELS, RETURNED_FROM_DOCTOR_TITLE,
   type ReviewKind, type ReviewPath,
 } from "@shared/medical_review";
+import { BranchChip } from "@/components/BranchChip";
 
 interface Row {
   requestId: number;
@@ -155,7 +156,7 @@ export default function ReturnedFromDoctor() {
                   <span className="text-xs text-muted-foreground">
                     {returnedKindLabel(r.serviceType, r.reviewKind, REVIEW_KIND_LABELS)}
                     {/* **الفرعُ في عنصر النوع نفسِه و«·» ملتصقةٌ بطرفيها** — كانت عنصراً مستقلّاً في الصفّ الملتفّ، فيبدأ به سطرٌ على الهاتف. */}
-                    {r.branchName && <span className="whitespace-nowrap">{"\u00a0·\u00a0"}{r.branchName}</span>}
+                    {r.branchName && <span className="whitespace-nowrap">{"\u00a0·\u00a0"}<BranchChip name={r.branchName} size="xs" /></span>}
                   </span>
                 </div>
                 <div className="text-sm rounded border border-red-200 bg-red-50 text-red-800 px-3 py-2 leading-relaxed"

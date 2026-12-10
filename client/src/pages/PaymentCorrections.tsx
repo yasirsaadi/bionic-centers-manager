@@ -50,6 +50,7 @@ import {
 import {
   PAYMENT_CORRECTION_FIELD_LABELS, PAYMENT_CORRECTION_FIELD_ORDER, paymentCorrectionValueText, caseCostCaseLabel,
 } from "@shared/payment_correction_access";
+import { BranchChip } from "@/components/BranchChip";
 
 export interface CorrectionRow {
   id: number;
@@ -283,7 +284,7 @@ export function CorrectionCard({
               data-testid={`correction-${r.id}-patient-code`}>{r.patientCode}</span>
           )}
           {r.branchName && (
-            <Badge variant="secondary" data-testid={`correction-${r.id}-branch`}>{r.branchName}</Badge>
+            <BranchChip name={r.branchName} testId={`correction-${r.id}-branch`} />
           )}
           <span className="text-xs font-mono text-muted-foreground" data-testid={`correction-${r.id}-number`}>#{r.id}</span>
           {manager ? (

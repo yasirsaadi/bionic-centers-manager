@@ -30,6 +30,7 @@ import {
   HOLD_STATUSES, HOLD_REASONS, isHoldStatus, toPatientStageView, baghdadDay,
 } from "@shared/manufacturing";
 import { hasRole } from "@shared/user_roles";
+import { BranchChip } from "@/components/BranchChip";
 
 function fmt(iso: string | null): string {
   if (!iso) return "—";
@@ -139,7 +140,7 @@ export default function ManufacturingOrder() {
             {(order as any).isFollowup === true && (
               <span className="font-medium text-blue-700" data-testid="order-followup-badge">متابعة — بلا أجور</span>
             )}
-            <span>الفرع: {patient?.branchName ?? "—"}</span>
+            {patient?.branchName ? <BranchChip name={patient.branchName} size="xs" /> : <span>الفرع: —</span>}
             <span>الخبير: {order.expertName ?? "—"}</span>
           </div>
         </div>

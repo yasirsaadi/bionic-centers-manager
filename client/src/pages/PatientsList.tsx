@@ -65,6 +65,7 @@ import { useTranslation, useLanguage } from "@/i18n/LanguageContext";
 import { onlyRoles } from "@shared/user_roles";
 import { patientHeaderBranches } from "./patient_header_branches";
 import { amputationSiteWithEnglish, problemTextWithEnglish } from "@shared/medical_terms_en";
+import { BranchChip } from "@/components/BranchChip";
 
 function isSameDay(date1: Date, date2: Date): boolean {
   return date1.getFullYear() === date2.getFullYear() &&
@@ -846,13 +847,12 @@ export default function PatientsList() {
                             return (
                               <div className="text-slate-600" data-testid={`patient-branches-${patient.id}`}>
                                 <div className="flex items-center gap-1 whitespace-nowrap">
-                                  <Building2 className="w-3 h-3" />
-                                  <span className="text-sm">{home?.label ?? "-"}</span>
+                                  {home ? <BranchChip name={branches?.find((b) => b.id === home.id)?.name ?? home.label}>{home.label}</BranchChip> : <span className="text-sm">-</span>}
                                 </div>
                                 {shared.map((b) => (
-                                  <div key={b.id} className="mt-1 text-xs leading-snug text-sky-700"
+                                  <div key={b.id} className="mt-1 text-xs leading-snug"
                                     title="الملفُّ متاحٌ لهذا الفرع أيضاً" data-testid={`patient-shared-branch-${patient.id}-${b.id}`}>
-                                    + {b.label}
+                                    <BranchChip name={branches?.find((x) => x.id === b.id)?.name ?? b.label} size="xs">+ {b.label}</BranchChip>
                                   </div>
                                 ))}
                               </div>
