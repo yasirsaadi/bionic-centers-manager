@@ -592,12 +592,12 @@ async function main() {
         "م٦. ومع ذلك سُحب الطلبُ فعلاً", JSON.stringify(reqs));
     }
 
-    // ══ س. العلاجُ الطبيعي معزولٌ — ولا زرَّ له أصلاً ═══════════════════
+    // ══ س. العلاجُ الطبيعي بلا طلب — يُلغى بضغطةٍ واحدة (قرارُ المالك ٢٠٢٦-١٢-١٠، وكان «لا ما يُلغى») ══
     console.log(`\n── س. العلاجُ الطبيعي ──`);
     {
-      //  **لا حلقاتِ أجهزةٍ له ولا طلباتِ مراجعة**: `reviewServiceOfCaseType`
-      //  تُرجع `null` للعلاج الطبيعي، فصفُّه يقف على القاعدة القديمة وحدها.
-      //  فالخادمُ لا يجد ما يُلغى، **والشاشةُ لا تعرض الزرَّ أصلاً**.
+      //  **لا حلقاتِ أجهزةٍ له**: `reviewServiceOfCaseType` تُرجع `null` للعلاج الطبيعي، فصفُّه يقف على القاعدة ③.
+      //  **وقُلب س٢–س٦ بقرار المالك** («اظهر زرّ الإلغاء أفضل»): الإلغاءُ يكتب طلبَه المُرجَع ويسحبه ويغلق القسمَ الفارغ في معاملةٍ واحدة
+      //  (`cancelImplicitPhysioExam` — التفصيلُ في `test:new-exam-request` قسم «ط»).
       const p = await mkPatient("س-فيزيو", "prosthetic");
       await q(`UPDATE patients SET is_amputee=false, is_physiotherapy=true,
                  amputation_site=NULL WHERE id=$1`, [p]);
@@ -605,13 +605,13 @@ async function main() {
       const rows = await myRows(p, S.doc2);
       check(rows.length === 1 && rows[0].caseType === "physiotherapy",
         "س١. صفُّ علاجٍ طبيعي في قائمة طبيبه", JSON.stringify(rows));
-      const before = await writable(p);
       const res = await cancelRequest(p, "physiotherapy", null, S.doc2);
-      same("س٢. والإلغاءُ لا يجد ما يُلغى", res.status, 409);
-      same("س٣. برمزه", res.body?.code, "nothing_to_cancel");
-      same("س٤. وبصفر كتابة", await writable(p), before);
+      same("س٢. والإلغاءُ يمرّ بضغطةٍ واحدة", res.status, 200);
+      same("س٣. بلا طلبٍ سابق", res.body?.implicit, true);
+      same("س٤. ويخرج من قائمة طبيبه", (await myRows(p, S.doc2)).length, 0);
       same("س٥. ولا حلقةَ أجهزةٍ له إطلاقاً", (await epRows(p)).length, 0);
-      same("س٦. ولا طلبَ مراجعة", (await reqRows(p)).length, 0);
+      same("س٦. وطلبٌ واحد مُلغى — لا معاينةَ تُكتب",
+        (await reqRows(p)).map((r: any) => r.status), ["cancelled"]);
     }
 
     // ══ ع. إتاحةٌ بلا نقل · ثمّ نقلُ المسؤولية فعلاً ═══════════════════

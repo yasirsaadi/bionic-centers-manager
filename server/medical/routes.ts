@@ -1626,8 +1626,12 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
             : r.caseType === "physiotherapy" ? mayReturnPhysio : false;
           if (hit && hit.createdBy !== userId && mayReturnRow) return { ...withKind, returnableRequestId: hit.requestId };
           //  **وصفُّ العلاج الطبيعيّ بلا طلبٍ قطّ** (القاعدةُ ③ — مريضٌ جديد لم يُعايَن) يُرجَع ببابه: يُكتب الطلبُ مُرجَعاً عند الإرجاع.
-          if (!hit && r.episodeId === null && r.caseType === "physiotherapy" && mayReturnPhysio) {
-            return { ...withKind, returnableImplicit: true };
+          //  **و«إلغاء المعاينة» له بضغطةٍ واحدة** (قرارُ المالك ٢٠٢٦-١٢-١٠): لكلّ مَن يرى الصفّ — الطابورُ نفسُه صلاحيتُه
+          //  (`doctorSpecialties`)، كزرّ الإلغاء لطلبٍ صريح.
+          if (!hit && r.episodeId === null && r.caseType === "physiotherapy") {
+            return mayReturnPhysio
+              ? { ...withKind, returnableImplicit: true, cancellableImplicit: true }
+              : { ...withKind, cancellableImplicit: true };
           }
           return withKind;
         }),
@@ -1677,6 +1681,35 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
       const specialties = await store.doctorSpecialties(session.userId);
       if (!specialties.includes(caseType)) {
         return res.status(403).json({ error: "هذا الاختصاص ليس من اختصاصاتك" });
+      }
+
+      //  **وصفُّ العلاج الطبيعيّ بلا طلبٍ قطّ** (القاعدةُ ③ — قرارُ المالك ٢٠٢٦-١٢-١٠ «اظهر زرّ الإلغاء أفضل»): لا طلبَ يُسحَب، فيُكتب
+      //  طلبُه المُرجَع ويُسحَب ويُغلَق القسمُ الفارغ **في معاملةٍ واحدة** (`cancelImplicitPhysioExam`) — بدل الإرجاع ثمّ «إلغاء الطلب».
+      //  والطلبُ الصريح يبقى على بابه أدناه بحرفه. وقسمٌ عليه مالٌ أو جلسةٌ يبقى مفتوحاً بسببه في الردّ — تنبيهٌ لا منع.
+      if (caseType === "physiotherapy" && deviceEpisodeId === null) {
+        const { cancelImplicitPhysioExam } = await import("../medical_review/returned_actions");
+        //  الطلبُ الصريح يُفحص تحت القفل داخلها (`explicit_request_exists`) ⟵ فيُكمل إلى بابه أدناه.
+        const out = await cancelImplicitPhysioExam({
+          patientId, reason, actor: { userId: session.userId, userName: session.userName ?? null },
+          branchIds: branchScope(req), ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
+        }).catch((e: any) => {
+          if (e instanceof CancelExamRequestError && (e as any).code === "explicit_request_exists") return null;
+          throw e;
+        });
+        if (out) {
+          let stillListed = false;
+          try {
+            const after = await store.getWorklist(specialties, branchScope(req));
+            stillListed = after.some((r) => r.patientId === patientId && r.caseType === caseType);
+          } catch (probeErr) {
+            console.error("[medical] worklist re-check after implicit cancel failed:", probeErr);
+          }
+          return res.json({
+            ...out, implicit: true, stillListed,
+            caseClosed: out.caseClosure.closed,
+            caseKeptBecause: out.caseClosure.closed ? null : out.caseClosure.keptBecause,
+          });
+        }
       }
 
       const done = await cancelExamRequest({
