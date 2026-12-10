@@ -2709,7 +2709,7 @@ export async function createSocketRemakeRequest(p: {
 }
 
 /** الطلباتُ للعرض — مع المريض والأمر والخبيرين (المريضُ من الأمر دائماً). */
-export async function listSocketRemakeRequests(p: { status: string | null; requestedBy: number | null; workOrderId?: number | null; limit: number }) {
+export async function listSocketRemakeRequests(p: { status: string | null; requestedBy: number | null; workOrderId?: number | null; id?: number | null; limit: number }) {
   const r = await db.execute(sql`
     SELECT r.*, wo.patient_id, wo.current_stage, wo.status AS order_status,
            p.name AS patient_name, p.patient_code, b.name AS branch_name,
@@ -2725,6 +2725,7 @@ export async function listSocketRemakeRequests(p: { status: string | null; reque
      WHERE (${p.status}::text IS NULL OR r.status = ${p.status}::text)
        AND (${p.requestedBy}::int IS NULL OR r.requested_by = ${p.requestedBy}::int)
        AND (${p.workOrderId ?? null}::int IS NULL OR r.work_order_id = ${p.workOrderId ?? null}::int)
+       AND (${p.id ?? null}::int IS NULL OR r.id = ${p.id ?? null}::int)
      ORDER BY r.requested_at DESC, r.id DESC
      LIMIT ${p.limit}`);
   return r.rows as any[];

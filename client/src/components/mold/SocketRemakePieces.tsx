@@ -61,7 +61,8 @@ export function SocketRemakeDialog({ open, orders, patientId, onClose }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const order = orders.find((o) => o.id === orderId) ?? null;
-  useEffect(() => { setExpertId(order ? order.expertUserId : null); }, [order?.id]);
+  //  يتبع الأمرَ المختار وكلَّ فتحٍ للنافذة — فإعادةُ فتحها على الأمر نفسِه لا تترك الخبيرَ فارغاً والزرَّ معطّلاً.
+  useEffect(() => { if (open) setExpertId(order ? order.expertUserId : null); }, [open, order?.id]);
 
   const pending = useQuery<{ workOrderId: number; requestedByName: string | null }[]>({ queryKey: pendingKey(patientId), enabled: open });
   const pendingOnOrder = order ? (pending.data ?? []).find((p) => p.workOrderId === order.id) : undefined;
