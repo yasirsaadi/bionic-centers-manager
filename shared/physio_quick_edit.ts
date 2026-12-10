@@ -62,7 +62,7 @@ export function withDeviceSessions(d: PlanEditDevice, n: number, total: number |
 /** ما تغيّر عددُه من الأجهزة الأخرى بتعديل جهاز — يُقال تحت كلٍّ منها. */
 export interface SessionsKnockOn { key: string; before: number | null; after: number | null }
 export type SetDeviceSessionsResult =
-  | { ok: true; edit: PlanEdit; others: SessionsKnockOn[] }
+  | { ok: true; edit: PlanEdit; others: SessionsKnockOn[]; warningAr?: string }
   | { ok: false; messageAr: string; max: number | null };
 
 /**
@@ -101,6 +101,16 @@ export function setDeviceSessions(base: PlanSnapshot, e: PlanEdit, index: number
   const from = d.visitsFrom ?? 1;
   const hit = tryFrom(from) ?? (from !== 1 ? tryFrom(1) : null);
   if (hit) return done(hit);
+  //  §4.jm التكملة ٣ — **لا قيد** (قولُ المالك «لاتخلي اي قيود اطلاقا … فخليه براحتنا مع تنبيه بسيط»): ما لا يقع بالتناوب يصير الجهازُ
+  //  «كلَّ جلسة»، وما فوق جلسات الخطّة يرفع عددَها — بتنبيهٍ يقول ما تغيّر، لا بمنع.
+  if (d.use === "adjunct") {
+    const r = setDeviceSessions(base, { ...e, devices: e.devices.map((x, j) => (j === index ? { ...d, use: "core" } : x)) }, index, count);
+    if (r.ok) return { ...r, warningAr: [`صار «كلَّ جلسة» بدل التناوب ليقع له ${count} جلسة`, r.warningAr].filter(Boolean).join(" — ") };
+  }
+  if (count > total) {
+    const r = setDeviceSessions(base, { ...e, totalSessions: count }, index, count);
+    if (r.ok) return { ...r, warningAr: [`زاد عددُ جلسات الخطّة من ${total} إلى ${count}`, r.warningAr].filter(Boolean).join(" — ") };
+  }
   return { ok: false, max, messageAr: max !== null && count > max
     ? `أقصى ما يقع لهذا الجهاز ${max} جلسة${d.use === "adjunct" ? " لأنّه بالتناوب مع غيره — اجعله كلَّ جلسة أو قلّل غيرَه" : " في هذه الخطّة"}`
     : `لا يقع لهذا الجهاز ${count} جلسة بالتناوب — جرّب رقماً قريباً` };
