@@ -483,6 +483,61 @@ async function main() {
     same("ز.١١ب **وصفٌّ له طلبٌ صريح لا يُرجَع ببابِ «بلا طلب»** — ٤٠٩ برمزه ولا طلبٌ يُكتب",
       [h2Implicit.status, h2Implicit.json?.code, (await physioReqs(H2.pid)).length], [409, "explicit_request_exists", 2]);
 
+    // ══ ط. «إلغاء المعاينة» بضغطةٍ واحدة لصفّ العلاج الطبيعيّ بلا طلب (قرارُ المالك ٢٠٢٦-١٢-١٠) ══
+    console.log("\n── ط. «إلغاء المعاينة» لصفّ العلاج الطبيعي بلا طلب ──");
+    const cancelRow = (pid: number, sx: string, reason: unknown) =>
+      call("POST", "/api/medical/worklist/cancel-request", sx, { patientId: pid, caseType: "physiotherapy", deviceEpisodeId: null, reason });
+    //  كواقعة زينب مهدي نعمة: مريضةُ مساند فُتح لها قسمُ علاجٍ طبيعيّ بالخطأ ⟵ صفٌّ بلا طلب في «معايناتي».
+    const Z = await mkPatient("زينب-مساند", "medical_support");
+    await q(`UPDATE patients SET is_physiotherapy = true WHERE id = $1`, [Z.pid]);
+    await storage.syncPatientCases(Z.pid);
+    const zWlSpec = await worklistRow(S.spec, Z.pid, "physiotherapy");
+    const zWlAdmin = await worklistRow(S.admin, Z.pid, "physiotherapy");
+    same("ط.١ **الصفُّ بلا طلب يحمل `cancellableImplicit`** للأخصائيّ وللمسؤول — بلا رقم طلب",
+      [zWlSpec?.cancellableImplicit, zWlAdmin?.cancellableImplicit, zWlSpec?.reviewKind ?? null, "returnableRequestId" in (zWlSpec ?? {})],
+      [true, true, null, false]);
+    same("ط.٢ **بلا صلاحية ⟵ ٤٠٣ · بلا سبب ⟵ ٤٠٠** — ولا طلبَ يُكتب ولا يتغيّر القسم",
+      [(await cancelRow(Z.pid, S.recv, "x")).status, (await cancelRow(Z.pid, S.admin, "  ")).status,
+        (await physioReqs(Z.pid)).length, (await caseOf(Z.pid, "physiotherapy"))?.status],
+      [403, 400, 0, "active"]);
+    const zCancel = await cancelRow(Z.pid, S.admin, "فُتح قسم العلاج الطبيعي بالخطأ — مريضة مساند");
+    const zReqs = await physioReqs(Z.pid);
+    const zReq = zReqs[0] ? await reqOf(Number(zReqs[0].id)) : null;
+    same("ط.٣ **ضغطةٌ واحدة**: طلبٌ عارٍ مُلغى بقرار الإرجاع وسببِه، **والقسمُ الفارغ أُغلق**، وقسمُ المساند لم يُمسّ",
+      [zCancel.status, zCancel.json?.implicit, zCancel.json?.caseClosed, zCancel.json?.stillListed, zReqs.length,
+        zReq?.status, zReq?.decision, /بالخطأ/.test(zReq?.note ?? ""),
+        (await caseOf(Z.pid, "physiotherapy"))?.status, (await caseOf(Z.pid, "medical_support"))?.status],
+      [200, true, true, false, 1, "cancelled", "return_to_reception", true, "closed", "active"]);
+    same("ط.٤ ⟵ **خارجَ المواضع الثلاثة وخارجَ «المُرجَعون»** — لا عملَ ينتظر الاستعلامات",
+      [await worklistRow(S.spec, Z.pid, "physiotherapy"), await worklistRow(S.admin, Z.pid, "physiotherapy"),
+        await registryPending(Z.pid), (await pendingOf(Z.pid))?.includes("physiotherapy"), (await returnedRows(Z.pid)).length,
+        (await returnedRows(Z.pid, S.spec)).length],
+      [null, null, false, false, 0, 0]);
+    same("ط.٥ **وسطورُ التدقيق**: كتابةُ الطلب وإلغاؤه وإغلاقُ القسم، باسم المسؤول",
+      [Number((await q(`SELECT COUNT(*)::int n FROM audit_log WHERE entity_type = 'medical_review_request' AND entity_id = $1 AND user_id = $2`,
+          [zReqs[0]?.id, ADMIN])).rows[0].n),
+        Number((await q(`SELECT COUNT(*)::int n FROM audit_log WHERE entity_type = 'patient_case' AND entity_id = $1 AND user_id = $2
+          AND notes LIKE 'إغلاق تلقائي لقسم%'`, [(await caseOf(Z.pid, "physiotherapy"))?.id, ADMIN])).rows[0].n)],
+      [2, 1]);
+    same("ط.٦ ومرّةً ثانية ⟵ ٤٠٩ ولا طلبٌ ثانٍ", [(await cancelRow(Z.pid, S.admin, "x")).status, (await physioReqs(Z.pid)).length], [409, 1]);
+
+    //  **تنبيهٌ لا منع**: قسمٌ عليه جلسة ⟵ يخرج المريضُ من القائمة ويبقى القسمُ مفتوحاً بسببه.
+    const W = await mkPatient("وداد", "physiotherapy");
+    await q(`INSERT INTO visits (patient_id, branch_id, case_id, details) VALUES ($1, $2, $3, 'جلسة علاج طبيعي')`,
+      [W.pid, B1, (await caseOf(W.pid, "physiotherapy"))?.id]);
+    const wCancel = await cancelRow(W.pid, S.spec, "المريض لا يريد المعاينة");
+    same("ط.٧ **وقسمٌ فيه جلسة ⟵ يبقى مفتوحاً بسببه** ويخرج المريضُ من «معايناتي»",
+      [wCancel.status, wCancel.json?.caseClosed, /زيارات|جلسات/.test(wCancel.json?.caseKeptBecause ?? ""),
+        (await caseOf(W.pid, "physiotherapy"))?.status, await worklistRow(S.spec, W.pid, "physiotherapy"), await registryPending(W.pid)],
+      [200, false, true, "active", null, false]);
+
+    //  **والطلبُ الصريح على بابه كما كان** (H2 أُعيد بطلبٍ صريح في ز.١١).
+    const h2Cancel2 = await cancelRow(H2.pid, S.spec, "أُرسل مرّتين");
+    same("ط.٨ **صفٌّ بطلبٍ صريح يُلغى ببابه القديم** — بلا `implicit` ولا طلبٌ جديد يُكتب",
+      [h2Cancel2.status, h2Cancel2.json?.implicit ?? null, (await physioReqs(H2.pid)).length,
+        await worklistRow(S.spec, H2.pid, "physiotherapy")],
+      [200, null, 2, null]);
+
     //  ز.ج — التحويل: علاجٌ طبيعيّ ⟵ أطراف، والقسمُ القديم فارغ.
     const T = await mkPatient("تماضر", "physiotherapy");
     const tRid = Number((await returnImplicit(T.pid, S.spec, "مريضة أطراف لا علاج طبيعي")).json?.requestId);

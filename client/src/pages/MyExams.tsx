@@ -45,6 +45,11 @@ interface WorklistRow {
    */
   returnableImplicit?: boolean;
   /**
+   * **«إلغاء المعاينة» لصفّ العلاج الطبيعيّ بلا طلب** (قرارُ المالك ٢٠٢٦-١٢-١٠): الخادمُ يكتب الطلبَ ويسحبه ويغلق القسمَ الفارغ في
+   * معاملةٍ واحدة — وقسمٌ عليه مالٌ أو جلسة يبقى مفتوحاً بسببه في الردّ.
+   */
+  cancellableImplicit?: boolean;
+  /**
    * **سببُ الزيارة** حين وضعه طلبُ مراجعةٍ في القائمة (ترحيل ٠٧٢) — يظهر
    * دائماً لمن له طلبٌ حاكم، بصرف النظر عن مالك الإرجاع. القيمةُ الوحيدة
    * التي تُعرَض بادجاً صريحاً هي `return_to_purchase`: الطبيبُ يحتاج أن
@@ -212,6 +217,18 @@ export default function MyExams() {
       setCancelReason("");
       //  **ويُقال ما جرى لا ما وُعد به**: صفٌّ يقف على قاعدةٍ أخرى (خيطُ
       //  خدمةٍ قديم) يبقى بعد سحب طلبه — والخادمُ وحده يعرف ذلك.
+      if (body?.implicit) {
+        //  صفُّ العلاج الطبيعيّ بلا طلب — يُقال أأُغلق القسمُ أم بقي ولماذا (تنبيهٌ لا منع).
+        notify({
+          title: "أُلغيت معاينة العلاج الطبيعي",
+          description: body?.stillListed
+            ? "أُلغيت — وما زال المريض في قائمتك لسببٍ آخر: بابُه الإدارة."
+            : body?.caseClosed
+              ? "خرج من قائمتك، وأُغلق قسم العلاج الطبيعي لأنه كان فارغاً."
+              : `خرج من قائمتك، وبقي قسم العلاج الطبيعي مفتوحاً${body?.caseKeptBecause ? ` — ${body.caseKeptBecause}` : ""}.`,
+        });
+        return;
+      }
       notify({
         title: "أُلغي طلب المعاينة",
         description: body?.stillListed
@@ -548,7 +565,8 @@ export default function MyExams() {
                                 {/*  **وللأجهزة، ولطلب معاينة العلاج الطبيعي** (ترحيل ١٥٤، §4.el): صفُّ العلاج الطبيعي
                                     بلا طلبٍ يقف على القاعدة القديمة («لم يُعايَن قطّ») ولا شيءَ فيه يُلغى — وزرٌّ يردّه
                                     الخادمُ دائماً ليس زرّاً؛ أمّا ما أرسلته الاستعلاماتُ بـ«طلب معاينة جديدة» فطلبٌ يُلغى. */}
-                                {(isDeviceServiceKind(r.caseType) || (r.caseType === "physiotherapy" && !!r.reviewKind)) && (
+                                {(isDeviceServiceKind(r.caseType)
+                                  || (r.caseType === "physiotherapy" && (!!r.reviewKind || r.cancellableImplicit === true))) && (
                                   <Button
                                     size="sm" variant="outline"
                                     className="h-8 text-xs gap-1 text-destructive hover:text-destructive"
@@ -682,6 +700,12 @@ export default function MyExams() {
           </DialogHeader>
           <div className="rounded-md border bg-muted/40 p-2.5 text-[11px] leading-5 space-y-0.5">
             <div>يُسحب طلبُ المعاينة{cancelling?.episodeId != null ? " ويُلغى طلبُ الجهاز غير المستعمَل" : ""}، ويخرج من قائمتك.</div>
+            {cancelling?.cancellableImplicit && !cancelling?.reviewKind && (
+              <div className="text-amber-800" data-testid="cancel-exam-implicit-note">
+                ويُغلق <b>قسم العلاج الطبيعي</b> إن كان فارغاً. <b>وإن كان عليه مبلغٌ أو جلسةٌ أو خطّة يبقى مفتوحاً</b> كما هو
+                — صحّحه بعدها من ملف المريض («سجل المدفوعات» ثمّ «سحب نوع الحالة»).
+              </div>
+            )}
             <div><b>ولا تُكتب معاينةٌ ولا تُلغى معاينة</b> — لا سجلَّ سريرياً يُنشأ ولا يُمحى.</div>
             <div>ويبقى المريضُ في سجل المرضى بملفه كاملاً — <b>ولا يتحرّك دينار</b>.</div>
             <div>ويستطيع الاستعلامات إرسالَ طلبٍ جديد متى لزم.</div>
