@@ -102,6 +102,8 @@ export interface PlanSnapshot {
   droppedGoals?: DroppedGoal[];
   /** §4.iw — **تنبيهاتٌ قصيرة أوّلَ الخطّة** بدل أسئلة Bionic AI (قرارُ المالك ٢٠٢٦-١٢-٠٥). غائبٌ في النسخ الأقدم وحين لا تنبيه — فبصمتُها كما هي. */
   alerts?: string[];
+  /** §4.jm التكملة — **أجهزةٌ ممنوعة أبقاها المعتمِدُ بقراره** في تعديلٍ مباشر، بسبب المنع يومَها. لا يقف تنفيذُها بالسبب نفسِه؛ وسببٌ جديد يمنع كما كان. */
+  forbiddenKept?: { deviceCode: string; reasonAr: string }[];
 }
 
 export const EMPTY_PROTOCOL_TEXTS: SnapProtocolTexts = { goals: null, goalsEn: null, exercises: null, exercisesEn: null, contraindications: null,

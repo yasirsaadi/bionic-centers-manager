@@ -745,10 +745,14 @@ async function main() {
       e.devices.push({ deviceCode: "shockwaves", use: "adjunct", minutes: 10, everyDays: null, times: null, noteAr: null, btlModelId: "rswt-elite", program: null, fallback: [] });
       e.devices[0].minutes = 45;
       const bad = await call("POST", `/api/physio/plans/${planA}/opus-edit/preview`, S.sup, { baseVersion: 1, edit: e });
-      const saveBad = await call("POST", `/api/physio/plans/${planA}/opus-edit`, S.sup, { baseVersion: 1, edit: e, reason: "إضافة الموجات", gateHash: bad.json.gateHash });
       const fix = await call("POST", `/api/physio/plans/${planA}/opus-edit/preview`, S.sup, { baseVersion: 1, edit: { ...bad.json.suggestedEdit, texts: editPrec().texts } });
-      same("DE.4 **الممنوعُ (الوارفارين) والدقائقُ فوق الحدّ ⟵ مانعٌ وتصحيحٌ مقترح**، والحفظُ يُردّ، والتصحيحُ يمرّ",
-        [bad.json?.blocking?.map((b: any) => b.code).sort(), saveBad.json?.code, fix.json?.blocking?.length, fix.json?.suggestedEdit], [["forbidden", "minutes_clamped"], "edit_gates_blocking", 0, null]);
+      //  §4.jm التكملة ٢ (قولُ المالك «لاتجعله يمنع وانما يحذر ونحن نقرر»): في حفظ المعتمِد تنبيهٌ لا مانع — الجهازُ الممنوع يبقى كما كتبه
+      //  ويُكتب في `forbiddenKept` بسببه، والتصحيحُ المقترح باقٍ لمن شاء.
+      same("DE.4 **الممنوعُ (الوارفارين) والدقائقُ فوق الحدّ ⟵ تنبيهٌ لا مانع** في حفظ المعتمِد، والممنوعُ يبقى بسببه، والتصحيحُ المقترح بلا تنبيه",
+        [bad.json?.blocking?.length, bad.json?.warnings?.map((b: any) => b.code).filter((c: string) => c === "forbidden" || c === "minutes_clamped").sort(),
+          bad.json?.snapshot?.devices?.some((d: any) => d.deviceCode === "shockwaves"), bad.json?.snapshot?.forbiddenKept?.map((f: any) => f.deviceCode),
+          fix.json?.blocking?.length, fix.json?.warnings?.some((w: any) => w.code === "forbidden")],
+        [0, ["forbidden", "minutes_clamped"], true, ["shockwaves"], 0, false]);
     }
     const b2 = await maxOutbox();
     const pv2 = await call("POST", `/api/physio/plans/${planA}/opus-edit/preview`, S.sup, { baseVersion: 1, edit: editPrec() });
@@ -779,8 +783,9 @@ async function main() {
     {
       const e = editPrec(); e.texts.stopRulesAr = "توقّف إذا ارتفع الضغط";
       const p = (await call("POST", `/api/physio/plans/${planA}/opus-edit/preview`, S.sup, { baseVersion: 2, edit: e })).json;
-      same("DE.4f **السقفُ نزل منذ النسخة ⟵ مانعٌ «تغيّر حدٌّ منذ النسخة 2»** وإن لم يُمسّ العدد", [p.blocking?.map((b: any) => b.code)[0], /تغيّر حدٌّ منذ النسخة 2/.test(p.blocking?.[0]?.reasonAr ?? "")],
-        ["sessions_clamped", true]);
+      const w = (p.warnings ?? []).find((x: any) => x.code === "sessions_clamped");
+      same("DE.4f **السقفُ نزل منذ النسخة ⟵ تنبيهٌ «تغيّر حدٌّ منذ النسخة 2»** (§4.jm التكملة ٢ — لا مانع في حفظ المعتمِد)", [p.blocking?.length, /تغيّر حدٌّ منذ النسخة 2/.test(w?.reasonAr ?? "")],
+        [0, true]);
     }
     await q(`UPDATE physio_protocols SET total_sessions = 12, max_total_sessions = 18 WHERE id = $1`, [P]);
 
