@@ -145,6 +145,7 @@ async function legacyBadges(rawSession: any, since: string | null): Promise<Reco
   await viaStatus("installmentsOverdue", "/api/installments/overdue-count", (b) => b.count);
   await viaStatus("trialCalls", "/api/manufacturing/trial-awaiting",
     (b) => (b as any[]).filter((r) => r.callState !== null).length);
+  await viaStatus("socketRemakes", "/api/socket-remakes/pending-count", (b) => b.count);
   return out;
 }
 
@@ -288,7 +289,7 @@ async function main() {
     const expectedKeys: Record<string, string[]> = {
       admin: ["alertCount", "returned", "trash", "worklist", "returnedFromDoctor", "decisionQueue", "legacyReview",
         "discountHistory", "paymentCorrections", "moneyCorrections", "reserveWithdrawals", "refunds", "hospitalDeliveries",
-        "redFlags", "installmentsOverdue", "trialCalls"],
+        "redFlags", "installmentsOverdue", "trialCalls", "socketRemakes"],
       reception: ["alertCount", "returned", "trash", "returnedFromDoctor", "decisionQueue", "legacyReview",
         "installmentsOverdue", "trialCalls"],
       reception2: ["alertCount", "returned", "returnedFromDoctor", "legacyReview", "installmentsOverdue", "trialCalls"],

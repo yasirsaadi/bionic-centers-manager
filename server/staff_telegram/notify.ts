@@ -7,6 +7,7 @@ import { PURPOSE_LABELS, REASON_CODE_LABELS } from "@shared/manufacturing";
 import { enqueueStaffEvent, type Executor } from "./outbox";
 import { db } from "../db";
 import { noteExamQueued } from "../medical/exam_queued_notice";
+import { socketRemakeApprovedText } from "@shared/socket_remake";
 
 async function ctx(ex: Executor | null | undefined, patientId: number, branchId: number | null | undefined) {
   //  فرعُ الحدث، وإن غاب ففرعُ تسجيل المريض — للنصّ وللتوجيه معاً.
@@ -506,6 +507,74 @@ export function notifyNewPatientRegistered(p: {
     await enqueueStaffEvent(null, {
       event: "new_patient", branchId: c.branchId, excludeUserId: p.actorUserId ?? null,
       text: `🆕 مريض جديد: ${c.who}${c.branch} · النوع: ${p.serviceLabel} · سجّله: ${p.registeredBy}`,
+      linkPath: `/patients/${p.patientId}`,
+    });
+  });
+}
+
+
+// ══ «إعادة قالب» (§4.jq) ══════════════════════════════════════════════════════════════════════════════════════════
+/** طلبٌ جديد — للمسؤول وحده. والخبيرُ لا يصله شيءٌ قبل الاعتماد (قولُ المالك: «كلا لايصل للخبير تنبيه من موظف الاستعلامات»). */
+export function notifySocketRemakePending(ex: Executor | null | undefined, p: {
+  requestId: number; orderId: number; patientId: number; branchId: number | null; reason: string;
+  expertName: string | null; changedExpert: boolean; actorName: string | null; actorUserId: number | null;
+}) {
+  return safe(ex, async () => {
+    const c = await ctx(ex, p.patientId, p.branchId);
+    await enqueueStaffEvent(ex, {
+      event: "socket_remake_pending", excludeUserId: p.actorUserId ?? null,
+      text: [
+        `🦿 طلب إعادة قالب ينتظر اعتمادك (أمر رقم ${p.orderId})`,
+        `${c.who}${c.branch}`,
+        `السبب: ${p.reason}`,
+        `الخبير: ${p.expertName ?? "—"}${p.changedExpert ? " (خبير آخر غير الحالي)" : ""}`,
+        "القالب الحالي يُلغى بعد اعتمادك",
+        p.actorName ? `طلبه: ${p.actorName}` : "",
+      ].filter(Boolean).join("\n"),
+      linkPath: "/payment-corrections#socket-remakes",
+    });
+  });
+}
+
+/** بعد الاعتماد: الخبيرُ المختار بنصّ المالك، والخبيرُ السابق إن تبدّل، وطالبُ الطلب. */
+export function notifySocketRemakeApproved(ex: Executor | null | undefined, p: {
+  orderId: number; patientId: number; branchId: number | null; reason: string; approverName: string | null;
+  expertUserId: number; oldExpertUserId: number | null; requesterUserId: number | null; actorUserId: number | null;
+}) {
+  return safe(ex, async () => {
+    const c = await ctx(ex, p.patientId, p.branchId);
+    const patientLine = `المريض: ${c.who}${c.branch}`;
+    await enqueueStaffEvent(ex, {
+      event: "order_assigned", targetUserIds: [p.expertUserId],
+      text: socketRemakeApprovedText({ approverName: p.approverName, orderId: p.orderId, patientLine, reason: p.reason }),
+      linkPath: `/manufacturing/orders/${p.orderId}`,
+    });
+    if (p.oldExpertUserId && p.oldExpertUserId !== p.expertUserId) {
+      await enqueueStaffEvent(ex, {
+        event: "order_reassigned", targetUserIds: [p.oldExpertUserId],
+        text: `↩️ سُحب منك أمر التصنيع رقم ${p.orderId} لإعادة القالب عند خبير آخر: ${c.who}${c.branch}\nالسبب: ${p.reason}`,
+        linkPath: null,
+      });
+    }
+    if (p.requesterUserId && p.requesterUserId !== p.actorUserId) {
+      await enqueueStaffEvent(ex, {
+        event: "socket_remake_decided", targetUserIds: [p.requesterUserId],
+        text: `✅ اعتُمد طلبك لإعادة القالب (أمر رقم ${p.orderId}): ${c.who} — وصل التنبيه للخبير`,
+        linkPath: `/patients/${p.patientId}`,
+      });
+    }
+  });
+}
+
+export function notifySocketRemakeRejected(ex: Executor | null | undefined, p: {
+  orderId: number; patientId: number; branchId: number | null; note: string | null; requesterUserId: number | null; actorUserId: number | null;
+}) {
+  return safe(ex, async () => {
+    if (!p.requesterUserId || p.requesterUserId === p.actorUserId) return;
+    const c = await ctx(ex, p.patientId, p.branchId);
+    await enqueueStaffEvent(ex, {
+      event: "socket_remake_decided", targetUserIds: [p.requesterUserId],
+      text: `❌ رُفض طلبك لإعادة القالب (أمر رقم ${p.orderId}): ${c.who}${p.note ? `\nالسبب: ${p.note}` : ""} — الأمر مستمرّ كما هو`,
       linkPath: `/patients/${p.patientId}`,
     });
   });

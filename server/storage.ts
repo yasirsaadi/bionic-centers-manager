@@ -15,7 +15,7 @@ import { devicePurchaseReason } from "@shared/attendance";
 import {
   patients, payments, documents, visits, branches, users, customStats, expenses, installmentPlans, invoices, invoiceItems, vendors, purchases,
   anomalyDecisions, aiMemoryNotes, followUpCalls, auditLog, journalLines,
-  prostheticWorkOrders, prostheticWorkHistory, prostheticReworkEvents,
+  prostheticWorkOrders, prostheticWorkHistory, prostheticReworkEvents, socketRemakeRequests,
   patientCases,
   patientDeviceEpisodes, type PatientCase,
   systemSettings, branchPasswords, branchSettings, systemUsers, treatmentPlans, physioPlans, physioPlanSessions, physioPlanSuggestions, physioAssessments,
@@ -2904,6 +2904,8 @@ export class DatabaseStorage implements IStorage {
         const woIds = woRows.map((w: { id: number }) => w.id);
         await tx.delete(prostheticWorkHistory).where(inArray(prostheticWorkHistory.workOrderId, woIds));
         await tx.delete(prostheticReworkEvents).where(inArray(prostheticReworkEvents.workOrderId, woIds));
+        //  طلباتُ «إعادة قالب» (ترحيل ٢٤٤، §4.jq) تشير إلى الأمر — تُحذف قبله.
+        await tx.delete(socketRemakeRequests).where(inArray(socketRemakeRequests.workOrderId, woIds));
         await tx.delete(prostheticWorkOrders).where(eq(prostheticWorkOrders.patientId, id));
       }
       // Cost-ledger rows FK the patient (migration 033) and their money
