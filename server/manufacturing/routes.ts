@@ -116,6 +116,12 @@ export function trialAwaitingBranchIds(req: Req): number[] | null | "forbidden" 
 }
 
 /** **رقمُ «طلبات التصحيح»** لطلبات «إعادة قالب» (§4.jq) — للمسؤول وحده. `null` = ليس المسؤول. */
+/** شارةُ طلبات إلغاء أوامر التصنيع المعلَّقة — للمسؤول وحده، في رقم «طلبات التصحيح» (§4.gd التكملة). */
+export async function orderCancelRequestsBadge(req: Req): Promise<number | null> {
+  if (!getSession(req).isAdmin) return null;
+  return await store.pendingCancelRequestCount();
+}
+
 export async function socketRemakesBadge(req: Req): Promise<number | null> {
   if (!getSession(req).isAdmin) return null;
   return await store.pendingSocketRemakeCount();
@@ -1419,6 +1425,30 @@ export function registerManufacturingRoutes(app: Express, isAuthenticated: any) 
     if (e instanceof store.CancelRequestError) { res.status(e.status).json({ error: e.message }); return true; }
     return handledConflict(res, e);
   };
+  //  القائمةُ في «طلبات التصحيح» للمسؤول — والقرارُ في صفحة الأمر.
+  app.get("/api/manufacturing/cancel-requests", isAuthenticated, async (req: Req, res) => {
+    if (!getSession(req).isAdmin) return res.status(403).json({ error: "للمسؤول وحده" });
+    try {
+      const rows = await store.listPendingCancelRequests();
+      res.json(rows.map((r: any) => ({
+        workOrderId: Number(r.work_order_id), patientId: Number(r.patient_id),
+        patientName: r.patient_name, patientCode: r.patient_code ?? null, branchName: r.branch_name ?? null,
+        deviceLabel: requestedItemLabel(r.requested_item, "prosthetic", r.extra_components)
+          + (r.sequence_number && Number(r.sequence_number) > 1 ? ` — الجهاز ${r.sequence_number}` : ""),
+        stageLabel: STAGE_LABELS[r.current_stage] ?? r.current_stage,
+        expertName: r.expert_name ?? null, requestedByName: r.requested_by_name ?? null,
+        requestedAt: r.cancel_requested_at, note: r.cancel_request_note ?? "",
+      })));
+    } catch (e) {
+      console.error("[manufacturing] cancel-requests list failed:", e);
+      res.status(500).json({ error: "تعذّر تحميل طلبات الإلغاء" });
+    }
+  });
+  app.get("/api/manufacturing/cancel-requests/pending-count", isAuthenticated, async (req: Req, res) => {
+    const n = await orderCancelRequestsBadge(req).catch(() => null);
+    if (n === null) return res.status(403).json({ error: "للمسؤول وحده" });
+    res.json({ count: n });
+  });
   app.post("/api/manufacturing/orders/:id/cancel-request", isAuthenticated, async (req: Req, res) => {
     const s = getSession(req);
     if (s.isAdmin || isManager(s)) return res.status(400).json({ error: "للمدير والمسؤول «إلغاء الأمر» مباشرةً — الطلبُ للخبير" });

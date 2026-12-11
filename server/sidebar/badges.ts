@@ -5,7 +5,7 @@
 // المفتاحُ يحضر لمن يحرسه بابُه وحده (ما كان يردّ ٤٠٣ أو صفراً لغير الأهل يغيب هنا)، وكلُّ رقمٍ مستقلّ: فشلُ واحدٍ يُسجَّل ويغيب
 // مفتاحُه ولا يُسقط الباقي. والأبوابُ القديمة باقيةٌ كما هي لمن يقرؤها.
 import type { Express } from "express";
-import { deliveryAlertBadge, socketRemakesBadge, trialCallsBadge } from "../manufacturing/routes";
+import { deliveryAlertBadge, orderCancelRequestsBadge, socketRemakesBadge, trialCallsBadge } from "../manufacturing/routes";
 import { legacyReviewBadge, returnedBadge } from "../pending_charges/routes";
 import { trashBadge } from "../patients/trash_routes";
 import { worklistBadge } from "../medical/routes";
@@ -24,7 +24,7 @@ import { installmentsOverdueBadge } from "../installments/routes";
 export type SidebarBadges = Partial<Record<
   | "alertCount" | "returned" | "trash" | "worklist" | "returnedFromDoctor" | "decisionQueue" | "legacyReview"
   | "discountHistory" | "paymentCorrections" | "moneyCorrections" | "reserveWithdrawals" | "refunds"
-  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls" | "socketRemakes",
+  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls" | "socketRemakes" | "orderCancelRequests",
   number
 >>;
 
@@ -52,6 +52,7 @@ export function badgeSources(since: string | null): Record<keyof SidebarBadges, 
     installmentsOverdue: installmentsOverdueBadge,
     trialCalls: trialCallsBadge,
     socketRemakes: socketRemakesBadge,
+    orderCancelRequests: orderCancelRequestsBadge,
   };
 }
 

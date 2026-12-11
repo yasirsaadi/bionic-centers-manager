@@ -43,6 +43,7 @@ import { isManagerApprovalTarget, managerApprovalLines, MANAGER_APPROVAL_TITLES 
 import { MoneyCorrectionsSection } from "@/components/MoneyCorrection";
 import { ReserveWithdrawalsSection } from "@/components/ReserveWithdrawal";
 import { SocketRemakesSection } from "@/components/SocketRemakeRequests";
+import { OrderCancelRequestsSection } from "@/components/OrderCancelRequests";
 import { RefundsSection } from "@/components/PatientRefund";
 import { HospitalDeliveriesSection } from "@/components/HospitalRatio";
 import {
@@ -578,6 +579,9 @@ export default function PaymentCorrections() {
 
       {/*  طلباتُ «إعادة قالب» (§4.jq) — بالفلتر نفسِه. */}
       <SocketRemakesSection status={status} />
+
+      {/*  طلباتُ الخبراء لإلغاء أوامر التصنيع (§4.gd التكملة) — المعلَّقةُ وحدها؛ والقرارُ في صفحة الأمر. */}
+      {status === "pending" && isAdmin && <OrderCancelRequestsSection />}
 
       {/*  القسمُ الثاني: المصاريف وسطورُ الدفتر — بالفلتر نفسِه (§4.ce التكملة). */}
       <MoneyCorrectionsSection status={status} />

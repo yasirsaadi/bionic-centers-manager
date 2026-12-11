@@ -2737,6 +2737,33 @@ export async function pendingSocketRemakeCount(): Promise<number> {
   return Number((r.rows[0] as any)?.n ?? 0);
 }
 
+/**
+ * **طلباتُ إلغاء أوامر التصنيع المعلَّقة** (§4.gd التكملة — طلبُ المالك ٢٠٢٦-١٢-١١: «لا يصل للطلبات التي بانتظار الاعتماد») — تُعرض في
+ * «طلبات التصحيح» وتُعدّ في شارتها. القرارُ نفسُه في صفحة الأمر كما كان (موافقة وإلغاء الأمر · رفض الطلب).
+ */
+export async function listPendingCancelRequests(limit = 200) {
+  const r = await db.execute(sql`
+    SELECT wo.id AS work_order_id, wo.patient_id, wo.current_stage, wo.cancel_requested_at, wo.cancel_request_note,
+           p.name AS patient_name, p.patient_code, b.name AS branch_name,
+           e.display_name AS expert_name, u.display_name AS requested_by_name,
+           pde.requested_item, pde.extra_components, pde.sequence_number
+      FROM prosthetic_work_orders wo
+      JOIN patients p ON p.id = wo.patient_id
+      LEFT JOIN branches b ON b.id = wo.branch_id
+      LEFT JOIN system_users e ON e.id = wo.expert_user_id
+      LEFT JOIN system_users u ON u.id = wo.cancel_requested_by
+      LEFT JOIN patient_device_episodes pde ON pde.id = wo.device_episode_id
+     WHERE wo.cancel_requested_at IS NOT NULL
+     ORDER BY wo.cancel_requested_at DESC, wo.id DESC
+     LIMIT ${limit}`);
+  return r.rows as any[];
+}
+
+export async function pendingCancelRequestCount(): Promise<number> {
+  const r = await db.execute(sql`SELECT COUNT(*)::int AS n FROM prosthetic_work_orders WHERE cancel_requested_at IS NOT NULL`);
+  return Number((r.rows[0] as any)?.n ?? 0);
+}
+
 /** طلبُ المريض المعلَّق لكلّ أمر — لبطاقة النافذة («بانتظار اعتماد المسؤول»). */
 export async function pendingSocketRemakesForPatient(patientId: number) {
   const r = await db.execute(sql`SELECT r.id, r.work_order_id, r.reason, r.requested_at, r.requested_by_name

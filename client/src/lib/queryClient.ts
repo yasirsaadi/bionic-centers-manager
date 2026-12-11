@@ -344,7 +344,7 @@ export const SIDEBAR_BADGES_KEY = "/api/sidebar/badges";
 export type SidebarBadgesResponse = Partial<Record<
   | "alertCount" | "returned" | "trash" | "worklist" | "returnedFromDoctor" | "decisionQueue" | "legacyReview"
   | "discountHistory" | "paymentCorrections" | "moneyCorrections" | "reserveWithdrawals" | "refunds"
-  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls" | "socketRemakes",
+  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls" | "socketRemakes" | "orderCancelRequests",
   number
 >>;
 
@@ -368,6 +368,7 @@ export const LEGACY_SIDEBAR_BADGE_KEYS: readonly (readonly unknown[])[] = [
   ["/api/installments", "overdue-count"],
   ["/api/manufacturing/trial-awaiting"],
   ["/api/socket-remakes", "pending-count"],
+  ["/api/manufacturing/cancel-requests", "pending-count"],
 ];
 
 /**
