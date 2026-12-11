@@ -16,6 +16,9 @@ import { FINAL_RESULTS } from "@shared/manufacturing";
 import { workHistoryMovementLabel } from "@shared/daily_review";
 import { readFileSync, readdirSync } from "fs";
 import * as manufacturing from "@shared/manufacturing";
+import * as socketRemake from "@shared/socket_remake";
+import { resolveInboxRecipients } from "../staff_telegram/dispatcher";
+import * as migration245 from "../migrations/245_order_cancel_request_notify";
 
 const PORT = 6051 + (Date.now() % 7);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -85,7 +88,7 @@ async function main() {
         const expr = m[1];
         for (const lit of expr.matchAll(/"([a-z_]+)"/g)) written.add(lit[1]);
         for (const id of expr.matchAll(/\b([A-Z][A-Z_]*_ACTION)\b/g)) {
-          const v = (manufacturing as any)[id[1]];
+          const v = (manufacturing as any)[id[1]] ?? (socketRemake as any)[id[1]];
           if (typeof v === "string") written.add(v); else unresolved.push(`${f}: ${id[1]}`);
         }
       }
@@ -173,13 +176,30 @@ async function main() {
       "أ٥. **الطلبُ لا يلغي**: الأمرُ نشطٌ في مرحلته، والطلبُ بسببه وصاحبه");
     eq((await epRow(A.ep!)).status, "in_manufacturing", "أ٦. والجهازُ «قيد التصنيع» كما هو");
     const ob = (await db.execute(sql`SELECT event_type, text, link_path FROM staff_notification_outbox WHERE id > ${m0}`)).rows as any[];
-    ok(ob.length === 1 && ob[0].event_type === "order_hold_rework" && /طلب إلغاء أمر التصنيع رقم/.test(ob[0].text) && /المريض سافر/.test(ob[0].text)
+    ok(ob.length === 1 && ob[0].event_type === "order_cancel_request" && /طلب إلغاء أمر التصنيع رقم/.test(ob[0].text) && /المريض سافر/.test(ob[0].text)
       && ob[0].link_path === `/manufacturing/orders/${A.id}`, "أ٧. وتنبيهٌ للمدير والمسؤول بالسبب ورابطِ الأمر", JSON.stringify(ob));
     eq((await post(`/api/manufacturing/orders/${A.id}/cancel-request`, expert, { note: "ثانٍ" })).status, 409, "أ٨. ولا طلبان على أمرٍ واحد (٤٠٩)");
     const d = await get(`/api/manufacturing/orders/${A.id}`, expert);
     eq([d.body?.order?.cancelRequestNote, typeof d.body?.order?.cancelRequestedByName], ["المريض سافر", "string"], "أ٩. وصفحةُ الأمر تحمل الطلبَ واسمَ صاحبه");
     const list = await get(`/api/manufacturing/orders?branchId=${bA}`, mgr);
     ok(Boolean((list.body ?? []).find((o: any) => o.id === A.id)?.cancelRequestedAt), "أ١٠. وقائمةُ التصنيع تحمل شارةَ الطلب");
+
+    console.log("\nأب — الطلبُ يصل المالك ويظهر في «طلبات التصحيح» (طلبُ المالك ٢٠٢٦-١٢-١١)");
+    {
+      //  مديرٌ كان يتابع «توقّف أو إعادة عمل» قبل الفصل — يبقى يصله الطلب.
+      await db.execute(sql`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES (${M}, 'order_hold_rework') ON CONFLICT DO NOTHING`);
+      await db.execute(sql.raw(migration245.sql));
+      const rc = (await resolveInboxRecipients({ event_type: "order_cancel_request", branch_id: bA, target_user_ids: null, exclude_user_id: X, specialty: null } as any))
+        .map((r) => r.userId).filter((id) => userIds.includes(id)).sort((a, b) => a - b);
+      eq(rc, [M, AD].sort((a, b) => a - b), "أب١. ترحيلُ ٢٤٥ يُشعل النوعَ للمسؤول ولمن كان يتابع النوعَ القديم — فيصل جرسَهما");
+      const lst = await get(`/api/manufacturing/cancel-requests`, admin);
+      const mine = (lst.body ?? []).find((r: any) => r.workOrderId === A.id);
+      eq([lst.status, mine?.note, mine?.patientId], [200, "المريض سافر", A.patient], "أب٢. والطلبُ في قائمة «طلبات التصحيح» للمسؤول بسببه");
+      eq((await get(`/api/manufacturing/cancel-requests`, mgr)).status, 403, "أب٣. والقائمةُ للمسؤول وحده");
+      const bd = await get(`/api/sidebar/badges`, admin);
+      ok(Number(bd.body?.orderCancelRequests) >= 1, "أب٤. وتُعدّ في شارة «طلبات التصحيح»", JSON.stringify(bd.body));
+      eq((await get(`/api/sidebar/badges`, mgr)).body?.orderCancelRequests, undefined, "أب٥. ولا شارةَ لغير المسؤول");
+    }
 
     console.log("\nب — الرفضُ للمدير، والسحبُ لصاحبه");
     eq((await post(`/api/manufacturing/orders/${A.id}/cancel-request/reject`, expert, {})).status, 403, "ب١. الخبيرُ لا يرفض (٤٠٣)");
