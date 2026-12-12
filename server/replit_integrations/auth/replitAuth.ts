@@ -47,12 +47,18 @@ sessionPool.on("error", (err) => {
 /** أقلُّ ما بين كتابتَي تمديدٍ للجلسة نفسِها (§4.if). */
 export const SESSION_TOUCH_EVERY_MS = 5 * 60 * 1000;
 
+/**
+ * مدّةُ جلسة الموظّف من آخر نشاط — ٣٠ يوماً (طلبُ المالك ٢٠٢٦-١٢-١٢: «خليها على الأقل أسبوع»).
+ * كانت يوماً واحداً من آخر نشاط، فكلُّ مَن لم يفتح التطبيقَ يوماً (الجمعةُ والعطلةُ والدوامُ المتباعد)
+ * يُخرَج ويُطلب منه الدخول ثانيةً. والجلسةُ ما تزال منزلقة: كلُّ استعمالٍ يمدّها ٣٠ يوماً أخرى،
+ * والخروجُ اليدويّ وتعطيلُ الحساب وسحبُ الفروع يُنهيها في الحال كما كان.
+ */
+export const STAFF_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
 export function getSession() {
-  // Sliding (rolling) session: expires 1 day after the LAST activity, and the
-  // expiry is refreshed on every request while the user is active. So an
-  // active user is never logged out mid-work, and an idle session dies after
-  // a day instead of lingering as a stale, half-working session.
-  const sessionTtl = 24 * 60 * 60 * 1000; // 1 day
+  // Sliding (rolling) session: expires 30 days after the LAST activity, and the
+  // expiry is refreshed while the user is active (store write throttled — §4.if).
+  const sessionTtl = STAFF_SESSION_TTL_MS;
   const pgStore = connectPg(session);
 
   // ══ لا يُسمَّم فحصُ الجدول بأوّل فشل ═══════════════════════════════════
@@ -82,7 +88,7 @@ export function getSession() {
     }
     //  ══ تمديدُ الصلاحية مرّةً كلَّ خمس دقائق لا مع كلّ طلب (فحصُ البطء ٢٠٢٦-١٢-٠٣، §4.if) ══
     //  `rolling` مع `resave: false` يجعل المكتبةَ تكتب `UPDATE sessions SET expire` بعد **كلّ** طلبٍ لم يغيّر الجلسة —
-    //  فكلُّ فتحِ صفحةٍ بعشرة استعلامات كان عشرَ كتاباتٍ في القاعدة. والجلسةُ يومٌ من آخر نشاط، فتأخيرُ تمديدها خمسَ دقائق
+    //  فكلُّ فتحِ صفحةٍ بعشرة استعلامات كان عشرَ كتاباتٍ في القاعدة. والجلسةُ ٣٠ يوماً من آخر نشاط، فتأخيرُ تمديدها خمسَ دقائق
     //  لا يُخرج نشِطاً؛ والكتابةُ التي تغيّر الجلسة (`set`) لا تمرّ من هنا فتبقى فورية. والخريطةُ في ذاكرة النسخة وحدها.
     private touchedAt = new Map<string, number>();
     touch(sid: string, sess: any, fn?: (err?: unknown) => void): void {
@@ -105,7 +111,7 @@ export function getSession() {
   const sessionStore = new ResilientPgStore({
     pool: sessionPool,
     createTableIfMissing: true,
-    ttl: sessionTtl,
+    ttl: Math.floor(sessionTtl / 1000), // `connect-pg-simple` يقرأ ttl بالثواني (احتياطٌ لجلسةٍ بلا تاريخ انتهاء في الكعكة)
     tableName: "sessions",
   });
 

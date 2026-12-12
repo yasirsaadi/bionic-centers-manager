@@ -311,6 +311,16 @@ async function main() {
     const r3 = await boundedFetch(`${BASE}/api/admin/users`, { headers: { ...https, cookie: realCookie } }, 10_000);
     same("هـ.٣.ج طلبٌ مصادَق بالكوكي الحقيقيّ يُردّ ٢٠٠ — الجلسةُ تُقرأ من المخزن فعلاً", r3.status, 200);
 
+    // ── هـ.٣.د الجلسةُ ٣٠ يوماً من آخر نشاط (طلبُ المالك ٢٠٢٦-١٢-١٢ «خليها على الأقل أسبوع» — كانت يوماً) ──
+    const loginCookie = setCookies.find((c) => c.startsWith("connect.sid=")) ?? "";
+    //  `express-session` يكتب `Expires` لا `Max-Age`.
+    const cookieDays = (Date.parse(/Expires=([^;]+)/i.exec(loginCookie)?.[1] ?? "") - Date.now()) / 86_400_000;
+    const sid3 = decodeURIComponent(realCookie.slice("connect.sid=".length)).replace(/^s:/, "").split(".")[0];
+    const exp3 = await sessionPool.query(`SELECT extract(epoch FROM expire - now())::bigint AS left FROM sessions WHERE sid = $1`, [sid3]);
+    const daysLeft = Number(exp3.rows[0]?.left) / 86400;
+    check(cookieDays > 29.9 && cookieDays <= 30.01, "هـ.٣.د **الكعكةُ تعيش ٣٠ يوماً** (Expires) لا يوماً", `days=${cookieDays}`);
+    check(daysLeft > 29.9 && daysLeft <= 30.01, "هـ.٣.هـ **والمخزنُ ينهيها بعد ٣٠ يوماً** — فلا يُخرَج مَن غاب يوماً أو أسبوعاً", `days=${daysLeft}`);
+
     // ── هـ.٤ التشبّعُ في منتصف العمل — الجلسةُ الحقيقية لا تُعلَّق أبداً ───
     console.log("\n── هـ.٤ المِجمَعُ مشبَعٌ وجلسةٌ حقيقية — ردٌّ خلال المهلة، ثم تعافٍ ──");
     for (let i = 0; i < poolMax; i++) held.push(await sessionPool.connect());
