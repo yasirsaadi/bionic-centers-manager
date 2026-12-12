@@ -130,10 +130,22 @@ export function getSession() {
   });
 }
 
+/**
+ * **الجلساتُ القائمة تأخذ المدّةَ الجديدة** (§4.js — مراجعةُ Codex على #940): `express-session` يُعيد من المخزن `originalMaxAge`
+ * الذي وُلدت به الجلسة، والتمديدُ المنزلق يستعمله — فجلسةٌ وُلدت بيومٍ تبقى يوماً حتى يخرج صاحبُها ويدخل. فتُرفع هنا مرّةً
+ * في كلّ طلب إلى `STAFF_SESSION_TTL_MS` (ضبطُ `maxAge` يكتب `originalMaxAge` معه)، وتُرسَل الكعكةُ بتاريخها الجديد ويمدّ التمديدُ الصفَّ في المخزن.
+ */
+export const upgradeSessionLifetime: RequestHandler = (req, _res, next) => {
+  const cookie = (req.session as any)?.cookie;
+  if (cookie && cookie.originalMaxAge !== STAFF_SESSION_TTL_MS) cookie.maxAge = STAFF_SESSION_TTL_MS;
+  next();
+};
+
 export async function setupAuth(app: Express) {
   //  بالشبكات لا بعدد القفزات — فيصير `req.ip` جهازَ الموظّف لا حافّةَ Cloudflare (§4.bq).
   app.set("trust proxy", TRUST_PROXY);
   app.use(getSession());
+  app.use(upgradeSessionLifetime);
 }
 
 export const isAuthenticated: RequestHandler = async (req, res, next) => {
