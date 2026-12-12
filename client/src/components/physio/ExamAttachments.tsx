@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { compressImageForUpload } from "@/lib/compress_image";
-import { ATTACHMENT_KINDS, ATTACHMENT_LIMITS, ATTACHMENT_MIME, ATTACHMENT_PRIVACY_NOTE, attachmentKindAr } from "@shared/physio_exam_attachments";
+import { ATTACHMENT_KINDS, ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, ATTACHMENT_PRIVACY_NOTE, attachmentKindAr } from "@shared/physio_exam_attachments";
 import { ar } from "@/lib/opus_agent";
 import { pagesText, sizeText } from "@/components/physio/AiAttachments";
 
@@ -166,7 +166,7 @@ export function ExamAttachments({ examId }: { examId: number }) {
                 <option value="">نوعُ المرفق…</option>
                 {ATTACHMENT_KINDS.map((k) => <option key={k.code} value={k.code}>{k.ar}</option>)}
               </select>
-              <input ref={inputRef} type="file" accept={ATTACHMENT_MIME.join(",")} className="hidden" data-testid={`input-exam-attachment-file-${examId}`}
+              <input ref={inputRef} type="file" accept={ATTACHMENT_ACCEPT} className="hidden" data-testid={`input-exam-attachment-file-${examId}`}
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
                   if (inputRef.current) inputRef.current.value = "";

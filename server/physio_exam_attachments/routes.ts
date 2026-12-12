@@ -15,7 +15,7 @@ import { doctorSpecialties } from "../medical/store";
 import { db } from "../db";
 import * as store from "./after_sign";
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: ATTACHMENT_LIMITS.maxPdfBytes, files: 1 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: ATTACHMENT_LIMITS.maxUploadBytes, files: 1 } });
 
 export function registerPhysioExamAttachmentRoutes(app: Express, isAuthenticated: any) {
   const sess = (req: any) => getSession(req) ?? ({} as any);
@@ -65,7 +65,7 @@ export function registerPhysioExamAttachmentRoutes(app: Express, isAuthenticated
 
   app.post("/api/physio/exams/:examId/attachments", isAuthenticated, (req: any, res: any, next: any) => {
     upload.single("file")(req, res, (err: any) => {
-      if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: `الملفُّ أكبرُ من ${Math.round(ATTACHMENT_LIMITS.maxPdfBytes / 1024 / 1024)} ميغابايت`, code: "attachment_size" });
+      if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: `الملفُّ أكبرُ من ${Math.round(ATTACHMENT_LIMITS.maxUploadBytes / 1024 / 1024)} ميغابايت`, code: "attachment_size" });
       if (err) return res.status(400).json({ error: "تعذّر قراءة الملفّ", code: "attachment_unreadable" });
       next();
     });

@@ -1000,6 +1000,15 @@ async function main() {
       same("L.5د الوكيلُ يعمل ⟵ ٤٠٩، وينتظر الأجوبة ⟵ يُرفق", [busyC.json?.code, askingC.status], ["job_active", 201]);
       await park();
 
+      //  ٢٠٢٦-١٢-١٢ — **صورةُ الآيفون HEIC** من الباب الحقيقيّ تُحفظ JPEG باسمٍ ينتهي بـ.jpg (العيّنةُ ٦٤×٦٤ من مستودع libheif).
+      const pH = await patient("مرفق آيفون");
+      const dH = await openDraft(pH);
+      const HEIC = Buffer.from("AAAAGGZ0eXBoZWljAAAAAG1pZjFoZWljAAABLm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAADnBpdG0AAAAAAAEAAAAiaWxvYwAAAABEQAABAAEAAAAAAU4AAQAAAAAAAAClAAAAI2lpbmYAAAAAAAEAAAAVaW5mZQIAAAAAAQAAaHZjMQAAAACuaXBycAAAAJFpcGNvAAAAdWh2Y0MBA3AAAAAAAAAAAAAe8AD8/fj4AAAPAyAAAQAYQAEMAf//A3AAAAMAkAAAAwAAAwAeugJAIQABAChCAQEDcAAAAwCQAAADAAADAB6gIIEFlupJKa5sCAAAAwAIAAADAAhAIgABAAdEAcFysCJAAAAAFGlzcGUAAAAAAAAAQAAAAEAAAAAVaXBtYQAAAAAAAAABAAECgQIAAACtbWRhdAAAAKEmAa8TgIGSEXXAGM2sfMMD8HKXsBNBYjkEW6//QKl1HfLCc/SN/bWOG2ARaa8rk4JsxRuKJFz/vIlnrSBv0Pk7pYMv503LniUfVt0RGOMyTBZVcbnDhlXs0nsTVObq7679Fh7MfXPARYndCrwpKWSNTQcCjNVYWPVOenDxU81lLBnE070xnN107IoLiTNywdiNWzedf/q6zzV3iwZflrO94A==", "base64");
+      const heic = await upload(dH.id, HEIC, "image/heic", "xray", S.spec, "IMG_0001.HEIC");
+      const heicDoc = heic.json?.attachment ? (await q(`SELECT d.file_name, f.mime_type FROM documents d JOIN document_files f ON f.document_id = d.id WHERE d.id = $1`, [heic.json.attachment.documentId]))[0] : null;
+      same("L.5هـ **صورةُ الآيفون (HEIC)** تُقبل وتُحفظ JPEG باسمها الجديد",
+        [heic.status, heic.json?.attachment?.mime, heicDoc?.mime_type, heicDoc?.file_name], [201, "image/jpeg", "image/jpeg", "IMG_0001.jpg"]);
+
       //  معاينةٌ بلا مرفقٍ بصمتُها كما كانت حرفاً — فلا تصير الوظائفُ والخططُ القائمة «قديمة» بالنشر.
       const e0 = { assessment: completeExamV2(), diagnosis: "س", chiefComplaint: null, clinicalFindings: null, plan: null, notes: null };
       same("L.6 **البصمةُ القديمة كما هي** بلا مرفقٍ أو بقائمةٍ فارغة (الصفُّ والمحتوى)",

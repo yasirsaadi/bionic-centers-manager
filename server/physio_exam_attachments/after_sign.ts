@@ -13,6 +13,7 @@ import { isExamCancelled } from "../medical/active_exam";
 import { lockPatientAgent } from "../physio_agent/store";
 import { attachmentKindAr, checkNewAttachment, isAttachmentKind } from "@shared/physio_exam_attachments";
 import { countPdfPages, insertDraftAttachmentTx, sniffAttachment, type AttachmentRow } from "./store";
+import { jpgName, normalizeAttachmentUpload } from "./normalize";
 import { fileUrlOf } from "../documents/files";
 
 export class AttachmentError extends Error {
@@ -80,8 +81,11 @@ export async function addExamAttachment(examId: number, file: { buffer: Buffer; 
   if (!pre) throw new AttachmentError(404, "المعاينة غير موجودة", "exam_missing");
   if (pre.caseType !== "physiotherapy") throw new AttachmentError(400, "المرفقاتُ لمعاينات العلاج الطبيعي", "not_physio_exam");
   if (!(await branchScopeOk(pre))) throw new AttachmentError(403, "المعاينةُ خارج فروعك", "branch_forbidden");
+  //  ٢٠٢٦-١٢-١٢ — صورةُ الآيفون (HEIC) وكلُّ صيغةٍ معروفة تُحوَّل JPEG قبل الفحص، والصورةُ الكبيرة تُصغَّر (`normalizeAttachmentUpload`).
+  const norm = await normalizeAttachmentUpload(file.buffer);
+  file = { ...file, buffer: norm.buffer, originalname: norm.converted ? jpgName(file.originalname) : file.originalname };
   const sniff = sniffAttachment(file.buffer);
-  if (!sniff) throw new AttachmentError(400, "نوعُ الملفّ غيرُ مقبول — صورةٌ (JPEG أو PNG أو WebP) أو PDF", "attachment_type");
+  if (!sniff) throw new AttachmentError(400, "نوعُ الملفّ غيرُ مقبول — صورةٌ (JPEG أو PNG أو HEIC أو WebP …) أو PDF", "attachment_type");
   const pages = sniff.mime === "application/pdf" ? await countPdfPages(file.buffer) : null;
   const fileName = Buffer.from(file.originalname || "مرفق", "latin1").toString("utf8");
   const status: AttachmentStatus = actor.isApprover ? "approved" : "pending";
