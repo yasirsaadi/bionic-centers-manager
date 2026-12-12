@@ -321,6 +321,28 @@ async function main() {
     check(cookieDays > 29.9 && cookieDays <= 30.01, "هـ.٣.د **الكعكةُ تعيش ٣٠ يوماً** (Expires) لا يوماً", `days=${cookieDays}`);
     check(daysLeft > 29.9 && daysLeft <= 30.01, "هـ.٣.هـ **والمخزنُ ينهيها بعد ٣٠ يوماً** — فلا يُخرَج مَن غاب يوماً أو أسبوعاً", `days=${daysLeft}`);
 
+    // ── هـ.٣.و جلسةٌ وُلدت بيومٍ قبل النشر تأخذ الثلاثين مع أوّل طلب (مراجعةُ Codex على #940) ──
+    {
+      const login2 = await boundedFetch(`${BASE}/api/verify-branch`, {
+        method: "POST", headers: { ...https, "content-type": "application/json" },
+        body: JSON.stringify({ branchKey: ADMIN_USERNAME, username: ADMIN_USERNAME, password: PLAINTEXT_PASSWORD }),
+      }, 15_000);
+      const sc2: string[] = typeof (login2.headers as any)?.getSetCookie === "function" ? (login2.headers as any).getSetCookie() : [login2.headers?.get("set-cookie") ?? ""];
+      const oldCookie = sc2.map((c) => c.split(";")[0]).find((c) => c.startsWith("connect.sid=")) ?? "";
+      const oldSid = decodeURIComponent(oldCookie.slice("connect.sid=".length)).replace(/^s:/, "").split(".")[0];
+      //  صفٌّ كما كتبه الخادمُ القديم: الكعكةُ بيومٍ والانتهاءُ بعد يوم.
+      await sessionPool.query(
+        `UPDATE sessions SET sess = jsonb_set(jsonb_set(sess::jsonb, '{cookie,originalMaxAge}', '86400000'), '{cookie,expires}', to_jsonb(to_char((now() + interval '1 day') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))::json,
+           expire = now() + interval '1 day' WHERE sid = $1`, [oldSid]);
+      const rOld = await boundedFetch(`${BASE}/api/admin/users`, { headers: { ...https, cookie: oldCookie } }, 10_000);
+      const scOld: string[] = typeof (rOld.headers as any)?.getSetCookie === "function" ? (rOld.headers as any).getSetCookie() : [rOld.headers?.get("set-cookie") ?? ""];
+      const expOld = (Date.parse(/Expires=([^;]+)/i.exec(scOld.find((c) => c.startsWith("connect.sid=")) ?? "")?.[1] ?? "") - Date.now()) / 86_400_000;
+      const rowOld = await sessionPool.query(`SELECT extract(epoch FROM expire - now())::bigint AS left FROM sessions WHERE sid = $1`, [oldSid]);
+      same("هـ.٣.و الجلسةُ القديمة تعمل", rOld.status, 200);
+      check(expOld > 29.9 && expOld <= 30.01, "هـ.٣.ز **وكعكتُها صارت ٣٠ يوماً** بلا خروجٍ ودخول", `days=${expOld}`);
+      check(Number(rowOld.rows[0]?.left) / 86400 > 29.9, "هـ.٣.ح **وصفُّها في المخزن مُدّ ٣٠ يوماً**", `days=${Number(rowOld.rows[0]?.left) / 86400}`);
+    }
+
     // ── هـ.٤ التشبّعُ في منتصف العمل — الجلسةُ الحقيقية لا تُعلَّق أبداً ───
     console.log("\n── هـ.٤ المِجمَعُ مشبَعٌ وجلسةٌ حقيقية — ردٌّ خلال المهلة، ثم تعافٍ ──");
     for (let i = 0; i < poolMax; i++) held.push(await sessionPool.connect());
