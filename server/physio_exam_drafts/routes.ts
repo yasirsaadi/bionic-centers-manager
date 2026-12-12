@@ -30,7 +30,7 @@ import { draftAttachments } from "../physio_exam_attachments/store";
 import { ATTACHMENT_LIMITS } from "@shared/physio_exam_attachments";
 
 //  §4.im — الملفُّ في الذاكرة بحدّ أكبر الأنواع (PDF)؛ والحدُّ الأدقّ لكلّ نوعٍ في `checkNewAttachment`.
-const attachmentUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: ATTACHMENT_LIMITS.maxPdfBytes, files: 1 } });
+const attachmentUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: ATTACHMENT_LIMITS.maxUploadBytes, files: 1 } });
 
 export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any) {
   const sess = (req: any) => getSession(req) ?? ({} as any);
@@ -186,7 +186,7 @@ export function registerPhysioExamDraftRoutes(app: Express, isAuthenticated: any
 
   app.post("/api/physio/exam-drafts/:id/attachments", isAuthenticated, (req: any, res: any, next: any) => {
     attachmentUpload.single("file")(req, res, (err: any) => {
-      if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: `الملفُّ أكبرُ من ${Math.round(ATTACHMENT_LIMITS.maxPdfBytes / 1024 / 1024)} ميغابايت`, code: "attachment_size" });
+      if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: `الملفُّ أكبرُ من ${Math.round(ATTACHMENT_LIMITS.maxUploadBytes / 1024 / 1024)} ميغابايت`, code: "attachment_size" });
       if (err) return res.status(400).json({ error: "تعذّر قراءة الملفّ", code: "attachment_unreadable" });
       next();
     });

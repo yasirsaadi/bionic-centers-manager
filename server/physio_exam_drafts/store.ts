@@ -25,6 +25,7 @@ import { loadExam, subjectFromSnapshot } from "../physio_agent/context";
 import { draftAgentGate } from "../physio_exam_reviews/store";
 import { draftSubjectOf } from "../medical/physio_assessment_input";
 import { bareRef, countPdfPages, sniffAttachment, draftAttachments, insertDraftAttachmentTx, relinkDraftAttachmentsTx, removeDraftAttachmentTx } from "../physio_exam_attachments/store";
+import { jpgName, normalizeAttachmentUpload } from "../physio_exam_attachments/normalize";
 import { checkNewAttachment, isAttachmentKind } from "@shared/physio_exam_attachments";
 import { physioOfferingBranchIds } from "../physio_plans/store";
 import { EXAM_UNKNOWN_VALUE, examUnknownSet, examV2Missing, examV2MissingLabel, isExamV2, redFlagUnknownBlocksPlan, redFlagsUnknownOf } from "@shared/physio_exam_v2";
@@ -577,8 +578,11 @@ export async function addDraftAttachment(draftId: number, file: { buffer: Buffer
   if (!pre) throw new DraftError(404, "المسوّدة غير موجودة", "draft_missing");
   if (!(await mayEdit(pre))) throw new DraftError(403, "يرفعه كاتبُ معاينة العلاج الطبيعي في فرع المريض أو المعتمِد", "draft_forbidden");
   //  §4.im (المراجعة) — **النوعُ من البايتات** لا من المتصفّح، والأبعادُ وعددُ الصفحات بقارئٍ حقيقيّ.
+  //  ٢٠٢٦-١٢-١٢ — صورةُ الآيفون (HEIC) وكلُّ صيغةٍ معروفة تُحوَّل JPEG قبل الفحص، والصورةُ الكبيرة تُصغَّر (`normalizeAttachmentUpload`).
+  const norm = await normalizeAttachmentUpload(file.buffer);
+  file = { ...file, buffer: norm.buffer, originalname: norm.converted ? jpgName(file.originalname) : file.originalname };
   const sniff = sniffAttachment(file.buffer);
-  if (!sniff) throw new DraftError(400, "نوعُ الملفّ غيرُ مقبول — صورةٌ (JPEG أو PNG أو WebP) أو PDF", "attachment_type");
+  if (!sniff) throw new DraftError(400, "نوعُ الملفّ غيرُ مقبول — صورةٌ (JPEG أو PNG أو HEIC أو WebP …) أو PDF", "attachment_type");
   const pages = sniff.mime === "application/pdf" ? await countPdfPages(file.buffer) : null;
   return db.transaction(async (tx) => {
     await lockPatientAgent(tx, pre.patientId);

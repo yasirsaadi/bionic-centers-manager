@@ -4,7 +4,7 @@
 import { useRef, useState } from "react";
 import { FileText, ImageIcon, Paperclip, Trash2, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ATTACHMENT_KINDS, ATTACHMENT_LIMITS, ATTACHMENT_MIME, ATTACHMENT_PRIVACY_NOTE, attachmentKindAr } from "@shared/physio_exam_attachments";
+import { ATTACHMENT_KINDS, ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, ATTACHMENT_PRIVACY_NOTE, attachmentKindAr } from "@shared/physio_exam_attachments";
 import type { DraftAttachment } from "@/lib/exam_draft";
 import { ar } from "@/lib/opus_agent";
 
@@ -65,7 +65,7 @@ export function AiAttachments({ items, busy, lockedReason, onUpload, onRemove }:
             <option value="">نوعُ المرفق…</option>
             {ATTACHMENT_KINDS.map((k) => <option key={k.code} value={k.code}>{k.ar}</option>)}
           </select>
-          <input ref={inputRef} type="file" accept={ATTACHMENT_MIME.join(",")} className="hidden" data-testid="input-ai-attachment-file"
+          <input ref={inputRef} type="file" accept={ATTACHMENT_ACCEPT} className="hidden" data-testid="input-ai-attachment-file"
             onChange={async (e) => {
               const f = e.target.files?.[0];
               if (inputRef.current) inputRef.current.value = "";
@@ -75,7 +75,7 @@ export function AiAttachments({ items, busy, lockedReason, onUpload, onRemove }:
             onClick={() => inputRef.current?.click()} data-testid="button-ai-attachment-add">
             <Paperclip className="w-4 h-4" /> {kind ? "اختر الملفّ" : "اختر النوعَ أوّلاً"}
           </Button>
-          <span className="text-[11px] text-slate-600">حتى {ar(ATTACHMENT_LIMITS.maxCount)} ملفّات · الصورة حتى {ar(ATTACHMENT_LIMITS.maxImageBytes / 1024 / 1024)} ميغابايت · PDF حتى {ar(ATTACHMENT_LIMITS.maxPdfBytes / 1024 / 1024)} ميغابايت و{ar(ATTACHMENT_LIMITS.maxPdfPages)} صفحة</span>
+          <span className="text-[11px] text-slate-600">حتى {ar(ATTACHMENT_LIMITS.maxCount)} ملفّات · الصورة بأيّ صيغة (ومنها صور الآيفون) حتى {ar(ATTACHMENT_LIMITS.maxUploadBytes / 1024 / 1024)} ميغابايت وتُصغَّر تلقائياً · PDF حتى {ar(ATTACHMENT_LIMITS.maxPdfBytes / 1024 / 1024)} ميغابايت و{ar(ATTACHMENT_LIMITS.maxPdfPages)} صفحة</span>
         </div>
       )}
     </section>

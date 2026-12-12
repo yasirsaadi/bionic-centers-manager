@@ -19,9 +19,16 @@ export const attachmentKindEn = (k: unknown): string => ATTACHMENT_KINDS.find((x
 export const ATTACHMENT_IMAGE_MIME = ["image/jpeg", "image/png", "image/webp"] as const;
 export const ATTACHMENT_PDF_MIME = "application/pdf";
 export const ATTACHMENT_MIME: readonly string[] = [...ATTACHMENT_IMAGE_MIME, ATTACHMENT_PDF_MIME];
+/**
+ * **ما يعرضه منتقي الملفّات** (طلبُ المالك ٢٠٢٦-١٢-١٢): كلُّ صورة — وصورةُ الآيفون HEIC صراحةً لأنّ بعض المتصفّحات لا تعدّها «image/*» — وPDF.
+ * الخادمُ يحوّل ما ليس JPEG/PNG/WebP إلى JPEG قبل الحفظ (`server/physio_exam_attachments/normalize.ts`)، فـ`ATTACHMENT_MIME` يبقى ما يُحفَظ.
+ */
+export const ATTACHMENT_ACCEPT = "image/*,.heic,.heif,.avif,.tif,.tiff,.gif,.jpg,.jpeg,.png,.webp,application/pdf,.pdf";
 
 /** حدودٌ تبقي الطلبَ تحت حدود واجهة النموذج وكلفتَه معقولة — فلا تفشل الوظيفةُ في منتصفها بعد أن صرفت. */
 export const ATTACHMENT_LIMITS = {
+  /** **حدُّ الرفع** قبل التحويل — صورةُ الكاميرا الحديثة (٤٨ ميغابكسل) تتجاوز حدَّ النموذج فيصغّرها الخادم (٢٠٢٦-١٢-١٢). */
+  maxUploadBytes: 25 * 1024 * 1024,
   /** مرفقاتٌ لكلّ معاينة. */
   maxCount: 5,
   /** الصورةُ — حدُّ واجهة النموذج ٥ ميغابايت **بعد base64** (×٤/٣) ⟵ ٣٫٧٥ خاماً. */
@@ -52,7 +59,7 @@ export type AttachmentRefusal = { ok: false; code: string; error: string };
 /** فحصُ ملفٍّ جديد قبل حفظه — النوعُ والحجمُ والصفحاتُ والعددُ والمجموع. */
 export function checkNewAttachment(f: { mime: string; sizeBytes: number; pages: number | null; width?: number | null; height?: number | null },
   existing: readonly { sizeBytes: number }[]): { ok: true } | AttachmentRefusal {
-  if (!ATTACHMENT_MIME.includes(f.mime)) return { ok: false, code: "attachment_type", error: "نوعُ الملفّ غيرُ مقبول — صورةٌ (JPEG أو PNG أو WebP) أو PDF" };
+  if (!ATTACHMENT_MIME.includes(f.mime)) return { ok: false, code: "attachment_type", error: "نوعُ الملفّ غيرُ مقبول — صورةٌ (JPEG أو PNG أو HEIC أو WebP …) أو PDF" };
   if (existing.length >= ATTACHMENT_LIMITS.maxCount) return { ok: false, code: "attachment_count", error: `بلغت المرفقاتُ حدَّها (${ATTACHMENT_LIMITS.maxCount}) — احذف واحداً أوّلاً` };
   const isPdf = f.mime === ATTACHMENT_PDF_MIME;
   const max = isPdf ? ATTACHMENT_LIMITS.maxPdfBytes : ATTACHMENT_LIMITS.maxImageBytes;
