@@ -85,6 +85,7 @@ import {
 import { bigSliceLabel, groupSmallSlices, colorForName } from "@/lib/pie_labels";
 import { cashCategoryLabel } from "@/lib/cash_book_text";
 import { RequestCorrectionDialog, CorrectionRequestsPanel, type CorrectionTarget } from "@/components/MoneyCorrection";
+import { correctionScopeFor } from "@shared/money_correction_scope";
 import { BranchChip } from "@/components/BranchChip";
 
 // Labels match the categories returned by the AI categorize endpoint exactly,
@@ -3745,15 +3746,28 @@ export default function Accounting() {
                           </TableCell>
                           <TableCell>
                             {/* تعديلُ المصروف وحذفُه للمسؤول وحده؛ وغيرُه — مَن يكتب المصاريف — يطلب تصحيحاً يعتمده (§4.ce). */}
-                            {!isAdmin && canAddExpenses ? (
-                              <Button variant="ghost" size="sm" className="text-amber-700"
-                                onClick={() => setRequestingExpense({ type: "expense", id: expense.id, amount: expense.amount,
-                                  label: `${cashCategoryLabel(expense.category)}${expense.description ? ` — ${expense.description}` : ""}`,
-                                  note: expense.description ?? null, category: expense.category })}
-                                data-testid={`button-request-expense-${expense.id}`}>
-                                طلب تصحيح
-                              </Button>
-                            ) : isAdmin ? (
+                            {!isAdmin && canAddExpenses ? (() => {
+                              //  القلمُ والسلّةُ كالمسؤول — ويُرسَلان طلباً يُنفَّذ بعد اعتماده (§4.ce التكملة ٢).
+                              const scope = correctionScopeFor({ type: "expense", category: expense.category, date: String(expense.expenseDate) });
+                              if (!scope) return null;
+                              const ask = (initialAction: "update" | "delete") => setRequestingExpense({ type: "expense", id: expense.id, amount: expense.amount,
+                                label: `${cashCategoryLabel(expense.category)}${expense.description ? ` — ${expense.description}` : ""}`,
+                                note: expense.description ?? null, category: expense.category, scope, initialAction });
+                              return (
+                                <div className="flex items-center gap-2">
+                                  <Button variant="ghost" size="icon" title="تعديل — يُنفَّذ بعد اعتماد المسؤول" aria-label="تعديل"
+                                    onClick={() => ask("update")} data-testid={`button-request-expense-${expense.id}`}>
+                                    <Pencil className="h-4 w-4" />
+                                  </Button>
+                                  {scope.delete && (
+                                    <Button variant="ghost" size="icon" title="حذف — يُنفَّذ بعد اعتماد المسؤول" aria-label="حذف"
+                                      onClick={() => ask("delete")} data-testid={`button-request-delete-expense-${expense.id}`}>
+                                      <Trash2 className="h-4 w-4 text-red-500" />
+                                    </Button>
+                                  )}
+                                </div>
+                              );
+                            })() : isAdmin ? (
                             <div className="flex items-center gap-2">
                               <Button
                                 variant="ghost"

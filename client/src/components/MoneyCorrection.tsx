@@ -15,6 +15,9 @@ import { apiRequest } from "@/lib/queryClient";
 import { writableExpenseCategories } from "@/lib/expense_categories";
 import { cashCategoryLabel } from "@/lib/cash_book_text";
 import { BranchChip } from "@/components/BranchChip";
+import type { CorrectionScope } from "@shared/money_correction_scope";
+
+const FULL_SCOPE: CorrectionScope = { amount: true, category: true, note: true, delete: true };
 
 export interface CorrectionTarget {
   type: "expense" | "cash_book_entry";
@@ -25,6 +28,10 @@ export interface CorrectionTarget {
   /** الوصفُ الحاليّ كما هو في الصفّ — يُرسَل الجديدُ وحده إن تغيّر. */
   note: string | null;
   category?: string | null;
+  /** ما يُطلب على هذا السطر (`correctionScopeFor`) — بلا قيمةٍ: المبلغُ والبابُ والوصفُ والحذف. */
+  scope?: CorrectionScope;
+  /** القلمُ يفتح النافذةَ على «تعديل» والسلّةُ على «حذف السطر». */
+  initialAction?: "update" | "delete";
 }
 
 const money = (n: number) => n.toLocaleString("en-US");
@@ -50,15 +57,15 @@ export function RequestCorrectionDialog({ target, onClose }: { target: Correctio
   const [reason, setReason] = useState("");
   useEffect(() => {
     if (!target) return;
-    setAction("update"); setAmount(String(target.amount)); setNote(target.note ?? ""); setCategory(target.category ?? ""); setReason("");
+    setAction(target.initialAction ?? "update"); setAmount(String(target.amount)); setNote(target.note ?? ""); setCategory(target.category ?? ""); setReason("");
   }, [target]);
   const send = useMutation({
     mutationFn: async () => (await apiRequest("POST", "/api/money-corrections", {
       targetType: target!.type, targetId: target!.id, action, reason,
       ...(action === "update" ? {
-        amount: amount.replace(/[,\s]/g, ""),
+        ...(scope.amount ? { amount: amount.replace(/[,\s]/g, "") } : {}),
         ...(note !== (target!.note ?? "") ? { note } : {}),
-        ...(target!.type === "expense" && category && category !== target!.category ? { category } : {}),
+        ...(scope.category && target!.type === "expense" && category && category !== target!.category ? { category } : {}),
       } : {}),
     })).json(),
     onSuccess: () => {
@@ -70,24 +77,31 @@ export function RequestCorrectionDialog({ target, onClose }: { target: Correctio
   });
   //  البابُ المتقاعد يظهر لسطرٍ قديمٍ مكتوبٍ به وحده — ولا يُنقَل إليه سطر (§4.dj).
   const manual = writableExpenseCategories({ current: target?.category ?? null });
+  const scope = target?.scope ?? FULL_SCOPE;
+  const canUpdate = scope.amount || scope.category || scope.note;
   return (
     <Dialog open={target !== null} onOpenChange={(v) => { if (!v) onClose(); }}>
       <DialogContent dir="rtl" className="max-w-md">
-        <DialogHeader><DialogTitle>طلب تصحيح — يعتمده المسؤول</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{action === "delete" ? "طلب حذف" : "طلب تعديل"} — يُنفَّذ بعد اعتماد المسؤول</DialogTitle></DialogHeader>
         {target && (
           <div className="space-y-3 text-sm" data-testid="correction-dialog">
             <p className="rounded-md bg-muted px-3 py-2">{target.label} — <b className="tabular-nums">{money(target.amount)}</b></p>
             <div className="flex gap-2">
-              <Button type="button" size="sm" variant={action === "update" ? "default" : "outline"} onClick={() => setAction("update")}>تعديل</Button>
-              <Button type="button" size="sm" variant={action === "delete" ? "destructive" : "outline"} onClick={() => setAction("delete")}
-                data-testid="correction-delete">حذف السطر</Button>
+              {canUpdate && <Button type="button" size="sm" variant={action === "update" ? "default" : "outline"} onClick={() => setAction("update")}
+                data-testid="correction-update">تعديل</Button>}
+              {scope.delete && <Button type="button" size="sm" variant={action === "delete" ? "destructive" : "outline"} onClick={() => setAction("delete")}
+                data-testid="correction-delete">حذف السطر</Button>}
             </div>
             {action === "update" && (
               <>
-                <label className="grid gap-1">المبلغ الصحيح
-                  <Input inputMode="numeric" dir="ltr" value={amount} onChange={(e) => setAmount(e.target.value)} data-testid="correction-amount" />
-                </label>
-                {target.type === "expense" && (
+                {scope.amount ? (
+                  <label className="grid gap-1">المبلغ الصحيح
+                    <Input inputMode="numeric" dir="ltr" value={amount} onChange={(e) => setAmount(e.target.value)} data-testid="correction-amount" />
+                  </label>
+                ) : (
+                  <p className="text-xs text-muted-foreground" data-testid="correction-amount-locked">مبلغُ هذا السطر لا يُعدَّل — اطلب حذفَه ويُكتب من جديد.</p>
+                )}
+                {scope.category && target.type === "expense" && (
                   <label className="grid gap-1">الباب
                     <Select value={category} onValueChange={setCategory}>
                       <SelectTrigger><SelectValue placeholder="الباب" /></SelectTrigger>
@@ -108,7 +122,7 @@ export function RequestCorrectionDialog({ target, onClose }: { target: Correctio
         )}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>إلغاء</Button>
-          <Button disabled={send.isPending || reason.trim().length < 3 || (action === "update" && !amount)}
+          <Button disabled={send.isPending || reason.trim().length < 3 || (action === "update" && scope.amount && !amount)}
             onClick={() => send.mutate()} data-testid="correction-send">أرسل الطلب</Button>
         </DialogFooter>
       </DialogContent>
