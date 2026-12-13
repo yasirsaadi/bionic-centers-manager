@@ -70,7 +70,7 @@ export async function computeLivePhysioIncome(branchIds: readonly number[], now:
 /**
  * **تفصيلُ فرعٍ واحد** (§4.ic): كلُّ صفٍّ يدخل رقمَ الفرع — ساعتُه ببغداد، ومبلغُه (والاسترجاعُ سالب)، وقسمُه ونوعُ علاجه، ومريضُه، ومَن سجّله
  * (`payments.created_by` — ترحيل ٢٢٥ — ثمّ أوّلُ سطر تدقيق `payment`/`create` ثمّ كاتبُ الزيارة التي أنشأته، وإلّا `null` ⟵ «غير معروف»). الأحدثُ أوّلاً.
- * `physio` ⟵ مالُ العلاج الطبيعيّ وحده كلوحته. والمُنادي يحرس النطاق (أيُّ فرعٍ يحقّ للسائل).
+ * `physio` ⟵ مالُ العلاج الطبيعيّ وحده كلوحته. والصفُّ بمبلغ صفر (الجلساتُ المُهداة) لا يُعرض. والمُنادي يحرس النطاق (أيُّ فرعٍ يحقّ للسائل).
  */
 export async function computeLiveIncomeDetail(branchId: number, opts: { physio: boolean }, now: Date = new Date()): Promise<LiveIncomeDetail | null> {
   const { today, dayStart, dayEnd } = baghdadDay(now);
@@ -91,7 +91,9 @@ export async function computeLiveIncomeDetail(branchId: number, opts: { physio: 
     .innerJoin(patients, eq(patients.id, payments.patientId))
     .where(liveIncomeWhere({ dayStart, dayEnd, physio: opts.physio, branchIds: [branchId] }))
     .orderBy(desc(payments.date), desc(payments.id));
-  const rows = list.map((r) => {
+  // **الصفُّ الصفريّ لا يُعرض** (طلبُ المالك ٢٠٢٦-١٢-١٣ «لا تعرض الجلسات الصفرية بكل حالاتها»): جلساتُ الباكيت المُهداة وأيُّ صفٍّ بلا مبلغ
+  // ليست وارداً — والمجموعُ لا يتغيّر بحذفها. والاسترجاعُ (سالب) يبقى.
+  const rows = list.filter((r) => (Number(r.amount) || 0) !== 0).map((r) => {
     const at = r.date ? new Date(r.date) : null;
     return {
       id: r.id, at: at ? at.toISOString() : "", time: at ? baghdadClock(at) ?? "" : "", amount: Number(r.amount) || 0,

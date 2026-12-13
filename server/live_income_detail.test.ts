@@ -119,7 +119,7 @@ async function main() {
       [dB.status, sum(dB.body?.rows), fig(B), dB.body?.total], [200, 594000, 594000, 594000]);
     same("أ٢. **المريضُ نفسُه في ذي قار** يُعدّ في ذي قار وحدها، وكربلاء كذلك — كلٌّ يساوي بطاقتَه",
       [sum(dZ.body?.rows), fig(Z), sum(dK.body?.rows), fig(K)], [25000, 25000, 40000, 40000]);
-    same("أ٣. سطورُ بغداد هي الصفوفُ الستّة بعينها، والأحدثُ أوّلاً", (dB.body?.rows ?? []).map((r: any) => r.id), [y6, y5, y4, y3, y2, y1]);
+    same("أ٣. سطورُ بغداد هي الصفوفُ بمبلغٍ وحدها والأحدثُ أوّلاً — **وصفُّ الجلسات المُهداة (صفر) لا يُعرض** (طلبُ المالك ٢٠٢٦-١٢-١٣)", (dB.body?.rows ?? []).map((r: any) => r.id), [y5, y4, y3, y2, y1]);
 
     console.log("\n── ب. ما في السطر ──");
     const row = (id: number) => (dB.body?.rows ?? []).find((r: any) => r.id === id);
@@ -127,7 +127,7 @@ async function main() {
       [row(y1)?.staff, row(y2)?.staff, row(y4)?.staff, staffText(row(y4)?.staff)], ["زينب الاستقبال", "علي المحاسب", null, UNKNOWN_STAFF]);
     same("ب٢. **المريضُ** باسمه ورمزه ورقمه (رابطُ ملفّه)", [row(y1)?.patientName, row(y1)?.patientCode, row(y1)?.patientId], ["أحمد تفصيل", p1.patient_code, p1.id]);
     same("ب٣. **الخدمة** بتسميات الأقسام القائمة: علاج طبيعي بنوعه وجلساته · أطراف · «بلا قسم» · استرجاعٌ سالب · جلساتٌ مهداة",
-      [liveIncomeServiceText(row(y1)), liveIncomeServiceText(row(y3)), liveIncomeServiceText(row(y4)), [row(y5)?.amount, liveIncomeServiceText(row(y5))], liveIncomeServiceText(row(y6))],
+      [liveIncomeServiceText(row(y1)), liveIncomeServiceText(row(y3)), liveIncomeServiceText(row(y4)), [row(y5)?.amount, liveIncomeServiceText(row(y5))], liveIncomeServiceText({ caseType: "physiotherapy", treatmentType: "تمارين", sessionCount: 2, isFree: true, amount: 0 })],
       ["علاج طبيعي · تمارين · 1 جلسة", "أطراف صناعية", "بلا قسم", [-20000, "علاج طبيعي · استرجاع"], "علاج طبيعي · تمارين · 2 جلسة · جلسات مهداة"]);
     same("ب٤. **الساعةُ ببغداد** بنظام ١٢ ساعة وأرقامٍ إنكليزية، من لحظة الصفّ نفسِها",
       [row(y1)?.time === baghdadClock(row(y1)?.at), /^\d{1,2}:\d{2} [صم]$/.test(row(y1)?.time ?? ""), baghdadClock("2026-12-03T10:07:00Z"), baghdadClock("2026-12-03T22:30:00Z")],
@@ -142,7 +142,7 @@ async function main() {
     const pFig = (id: number) => (pBoard?.branches ?? []).find((b: any) => b.id === id)?.today;
     same("ج٢. **لوحُ العلاج الطبيعيّ**: مالُه وحده (لا الطرف ولا ما بلا قسم) ومجموعُه = بطاقتُه: ٣٥٬٠٠٠ + ٧٠٬٠٠٠ − ٢٠٬٠٠٠ + ٠",
       [pB.status, sum(pB.body?.rows), pFig(B), (pB.body?.rows ?? []).every((r: any) => r.caseType === "physiotherapy"), (pB.body?.rows ?? []).map((r: any) => r.id)],
-      [200, 85000, 85000, true, [y6, y5, y2, y1]]);
+      [200, 85000, 85000, true, [y5, y2, y1]]);
     same("ج٣. **ذي قار** في لوحه = بطاقتُها", [sum((await as(SAL, `/api/dashboard/live-physio-revenue/${Z}/details`)).body?.rows), pFig(Z)], [25000, 25000]);
     same("ج٤. **فرعٌ لا يعرضه لوحُه ⟵ ٤٠٣**: كربلاء (في حسابه بلا علاجٍ طبيعيّ)، وذي قار لمن حسابُه بغداد وحدها",
       [(await as(SAL, `/api/dashboard/live-physio-revenue/${K}/details`)).status,
