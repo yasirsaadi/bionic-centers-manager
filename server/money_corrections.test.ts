@@ -77,9 +77,9 @@ async function cleanup() {
   await q(`DELETE FROM cash_book_openings WHERE branch_id = ANY($1::int[])`, [BRANCHES]);
   await q(`DELETE FROM audit_log WHERE branch_id = ANY($1::int[])`, [BRANCHES]);
 }
-async function expense(branchId: number, category: string, amount: number, description: string | null, by: number) {
+async function expense(branchId: number, category: string, amount: number, description: string | null, by: number, day = TODAY) {
   const [r] = await q(`INSERT INTO expenses (branch_id, category, section, amount, expense_date, description, created_by)
-     VALUES ($1,$2,'prosthetic',$3,$4,$5,$6) RETURNING id`, [branchId, category, amount, TODAY, description, String(by)]);
+     VALUES ($1,$2,'prosthetic',$3,$4,$5,$6) RETURNING id`, [branchId, category, amount, day, description, String(by)]);
   return Number(r.id);
 }
 async function entry(kind: string, amount: number, note: string | null) {
@@ -206,6 +206,32 @@ async function main() {
     const rec = await entry("ratio_received", 1_000, null);
     same("هـ٣. **واستلامُ النسبة للمسؤول وحده — لا طلبَ عليه** (٤٠٣)",
       (await ask(S.acc, { targetType: "cash_book_entry", targetId: rec, action: "delete", reason: "خطأ" })).status, 403);
+
+    console.log("\n── ح. ما يعدّله المسؤولُ يطلبه المحاسب (§4.ce التكملة ٢) ──");
+    const shr = await expense(BG, "shrine_percentage", 20_000, "نسبة العتبة", ACC);
+    const rShr = await ask(S.acc, { targetType: "expense", targetId: shr, action: "update", amount: 2_000, category: "shrine_percentage", reason: "صفرٌ زائد" });
+    same("ح١. **نسبةُ العتبة: مبلغُها يُطلب** (والبابُ نفسُه يُرسَل فلا يُردّ) — **وتغييرُ بابها ⟵ ٤٠٠**",
+      [rShr.status, rShr.body?.requestedPatch,
+        (await ask(S.racc, { targetType: "expense", targetId: shr, action: "update", category: "transport", reason: "باب خطأ" })).status], [200, { amount: 2_000 }, 400]);
+    await http("POST", `/api/money-corrections/${rShr.body.id}/approve`, S.admin);
+    same("ح٢. **واعتمادُه يطبّقه**", await amountOf(shr), 2_000);
+    const oldHosp = await expense(BG, "hospital_percentage", 15_000, "نسبة يدوية", ACC, "2026-01-15");
+    const rH0 = await ask(S.acc, { targetType: "expense", targetId: oldHosp, action: "update", amount: 1_500, reason: "خطأ" });
+    const rH1 = await ask(S.acc, { targetType: "expense", targetId: oldHosp, action: "delete", reason: "سُجّلت مرّتين" });
+    same("ح٣. **نسبةُ المستشفى اليدوية: المبلغُ ⟵ ٤٠٠ والحذفُ يُطلب**", [rH0.status, rH1.status], [400, 200]);
+    await http("POST", `/api/money-corrections/${rH1.body.id}/approve`, S.admin);
+    same("ح٤. **والحذفُ لا يقع قبل الاعتماد ثمّ يقع به**", await amountOf(oldHosp), -1);
+    const cOut = await entry("custody_out", 300_000, "نهاية الوارد");
+    const rC0 = await ask(S.acc, { targetType: "cash_book_entry", targetId: cOut, action: "update", amount: 30_000, reason: "خطأ" });
+    const rC1 = await ask(S.acc, { targetType: "cash_book_entry", targetId: cOut, action: "delete", reason: "أُرسل خطأً" });
+    const delBefore = (await q(`SELECT deleted_at IS NOT NULL d FROM cash_book_entries WHERE id=$1`, [cOut]))[0].d;
+    const apC = await http("POST", `/api/money-corrections/${rC1.body.id}/approve`, S.admin);
+    same("ح٥. **«نهاية الوارد»: مبلغُها ⟵ ٤٠٠، وحذفُها طلبٌ يُنفَّذ بكاتب قاصة الذمّة عند الاعتماد**",
+      [rC0.status, rC1.status, delBefore, apC.status, (await q(`SELECT deleted_at IS NOT NULL d FROM cash_book_entries WHERE id=$1`, [cOut]))[0].d],
+      [400, 200, false, 200, true]);
+    const ret = await entry("custody_return", 5_000, "تسوية");
+    same("ح٦. **وعودةُ التسوية لا طلبَ عليها** (٤٠٣ — تُحذف التسويةُ نفسُها)",
+      (await ask(S.acc, { targetType: "cash_book_entry", targetId: ret, action: "delete", reason: "خطأ" })).status, 403);
 
     console.log("\n── و. «طلبات التصحيح» ──");
     const dbPending = async () => Number((await q(`SELECT count(*)::int n FROM money_correction_requests WHERE status = 'pending'`))[0].n);

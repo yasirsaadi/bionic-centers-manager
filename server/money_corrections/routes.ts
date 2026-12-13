@@ -16,6 +16,8 @@ import {
   INCOME_OTHER_LABEL, OUTFLOW_LABELS,
 } from "@shared/cash_book";
 import * as store from "./store";
+import { correctionScopeFor } from "@shared/money_correction_scope";
+import { HOSPITAL_AUTO_ERROR } from "@shared/hospital_ratio";
 
 const RATIO_CATEGORIES = [HOSPITAL_RATIO_CATEGORY, ATABAH_RATIO_CATEGORY];
 
@@ -24,7 +26,10 @@ const dmy = (ymd: string) => `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}/${ymd.slice
 
 /** نصُّ تنبيه المسؤول: ما الهدف، وما المطلوب منه — من لقطة السطر والمطلوب، كما يقرؤهما في «طلبات التصحيح». */
 function describeRequest(type: string, kind: string | undefined, action: string, snap: store.Snapshot, patch: Record<string, unknown> | null) {
-  const what = type === "expense" ? "مصروف" : `سطر «${kind === "income_other" ? INCOME_OTHER_LABEL : OUTFLOW_LABELS.dr_transfer}» في دفتر القاصة`;
+  const entryLabel = kind === "income_other" ? INCOME_OTHER_LABEL : kind === "custody_out" ? "نهاية الوارد إلى قاصة ذمة المستشفى" : OUTFLOW_LABELS.dr_transfer;
+  const what = type === "expense"
+    ? (snap.category === HOSPITAL_RATIO_CATEGORY ? `مصروف «${OUTFLOW_LABELS.hospital_ratio}»` : snap.category === ATABAH_RATIO_CATEGORY ? `مصروف «${OUTFLOW_LABELS.atabah_ratio}»` : "مصروف")
+    : `سطر «${entryLabel}» في دفتر القاصة`;
   const day = `بتاريخ ${dmy(snap.date)}`;
   if (action === "delete") return { what, change: `المطلوب: حذفُ السطر (${money(snap.amount)} ${day})` };
   const parts: string[] = [];
@@ -67,12 +72,13 @@ export function registerMoneyCorrectionRoutes(app: Express, isAuthenticated: any
       if (!s.branchId || target.branchId !== s.branchId) return res.status(403).json({ error: "تصحيحُ سطور فرعك النشط وحده" });
       const canExpenses = Boolean(s.permissions?.canManageAccounting || s.permissions?.canAddExpenses) || canWriteCashBook(s);
       if (type === "expense" ? !canExpenses : !canWriteCashBook(s)) return res.status(403).json({ error: "لا صلاحيةَ لك على هذا السطر" });
-      if (type === "cash_book_entry" && !["income_other", "dr_transfer"].includes(target.entry.kind)) {
+      //  ما يعدّله المسؤولُ مباشرةً من الدفتر يطلبه غيرُه — لا أقلّ ولا أكثر (§4.ce التكملة ٢، `shared/money_correction_scope.ts`).
+      const scope = correctionScopeFor({ type, kind: target.entry?.kind, category: target.snapshot.category, date: target.snapshot.date });
+      if (!scope) {
+        if (type === "expense") return res.status(400).json({ error: HOSPITAL_AUTO_ERROR });
         return res.status(403).json({ error: "هذا السطرُ للمسؤول وحده" });
       }
-      if (type === "expense" && RATIO_CATEGORIES.includes(target.expense.category)) {
-        return res.status(400).json({ error: "النسبُ تُحسب من وارد اليوم — لا طلبَ عليها" });
-      }
+      if (action === "delete" && !scope.delete) return res.status(400).json({ error: "هذا السطرُ لا يُحذف" });
 
       let patch: Record<string, unknown> | null = null;
       if (action === "update") {
@@ -80,7 +86,10 @@ export function registerMoneyCorrectionRoutes(app: Express, isAuthenticated: any
         if (req.body?.amount !== undefined && req.body.amount !== null && req.body.amount !== "") {
           const amount = parseAmount(req.body.amount);
           if (amount === null) return res.status(400).json({ error: "اكتب المبلغ رقماً صحيحاً أكبر من صفر" });
-          if (amount !== target.snapshot.amount) patch.amount = amount;
+          if (amount !== target.snapshot.amount) {
+            if (!scope.amount) return res.status(400).json({ error: "مبلغُ هذا السطر لا يُعدَّل — اطلب حذفَه ويُكتب من جديد" });
+            patch.amount = amount;
+          }
         }
         if (typeof req.body?.note === "string") {
           const note = req.body.note.trim().slice(0, 500) || null;
@@ -89,11 +98,14 @@ export function registerMoneyCorrectionRoutes(app: Express, isAuthenticated: any
         }
         if (type === "expense" && typeof req.body?.category === "string" && req.body.category.trim()) {
           const category = req.body.category.trim();
-          if (RATIO_CATEGORIES.includes(category)) return res.status(400).json({ error: "لا يُختار بابُ النسب" });
+          if (category !== target.snapshot.category && RATIO_CATEGORIES.includes(category)) return res.status(400).json({ error: "لا يُختار بابُ النسب" });
           if (category !== target.snapshot.category && RETIRED_EXPENSE_CATEGORIES.includes(category)) {
             return res.status(400).json({ error: RETIRED_CATEGORY_ERROR });
           }
-          if (category !== target.snapshot.category) patch.category = category;
+          if (category !== target.snapshot.category) {
+            if (!scope.category) return res.status(400).json({ error: "لا يُغيَّر باب النسب" });
+            patch.category = category;
+          }
         }
         if (Object.keys(patch).length === 0) return res.status(400).json({ error: "لم يتغيّر شيء — اكتب القيمة الصحيحة" });
         const nextCategory = (patch.category as string | undefined) ?? target.snapshot.category;

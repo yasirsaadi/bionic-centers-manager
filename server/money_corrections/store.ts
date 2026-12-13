@@ -9,6 +9,8 @@ import { db } from "../db";
 import { branches, moneyCorrectionRequests, type Expense } from "@shared/schema";
 import { storage } from "../storage";
 import * as cashStore from "../cash_book/store";
+import * as custody from "../hospital_custody/store";
+import { correctionScopeFor } from "@shared/money_correction_scope";
 
 export type TargetType = "expense" | "cash_book_entry";
 export type CorrectionAction = "update" | "delete";
@@ -118,6 +120,10 @@ export async function approve(id: number, by: number | null, byName: string | nu
   if (!sameSnapshot(target.snapshot, req.beforeSnapshot as Snapshot)) {
     throw new CorrectionError(409, "تغيّر السطرُ بعد الطلب — ارفضه، ويقدّم الموظّفُ طلباً جديداً على قيمته الحالية");
   }
+  //  ونسبةُ المستشفى التي صار يومُها تلقائياً لا يمسّها طلبٌ قديم (`correctionScopeFor`).
+  if (!correctionScopeFor({ type: req.targetType as TargetType, kind: target.entry?.kind, category: target.snapshot.category, date: target.snapshot.date })) {
+    throw new CorrectionError(409, "هذا السطرُ لم يعد يُصحَّح بطلب — ارفض الطلب");
+  }
   const claimed = await claim(id, "approved", by, byName, note);
   if (!claimed) throw new CorrectionError(409, "الطلب ليس معلَّقاً");
   try {
@@ -133,7 +139,12 @@ export async function approve(id: number, by: number | null, byName: string | nu
           ...(patch.category ? { category: patch.category } : {}),
         }, by);
       }
-    } else if (req.action === "delete") after = await cashStore.deleteEntry(req.targetId, by);
+    } else if (req.action === "delete") {
+      //  «نهاية الوارد» تُحذف بكاتبها الذي يحرس رصيدَ قاصة الذمّة (§4.jd) — كما يحذفها المسؤولُ من الدفتر.
+      after = target.entry.kind === "custody_out"
+        ? await custody.deleteCustodyOut(target.entry, by)
+        : await cashStore.deleteEntry(req.targetId, by);
+    }
     else {
       after = await cashStore.updateEntry(req.targetId, {
         ...(patch.amount !== undefined ? { amount: patch.amount } : {}),
@@ -143,6 +154,8 @@ export async function approve(id: number, by: number | null, byName: string | nu
     return { request: claimed, before: target.expense ?? target.entry, after };
   } catch (e) {
     await unclaim(id);
+    //  رفضُ كاتب الدفتر (رصيدُ قاصة الذمّة مثلاً) يصل المسؤولَ بنصّه — والطلبُ باقٍ معلَّقاً.
+    if (e instanceof cashStore.CashBookError) throw new CorrectionError(e.status, e.message);
     throw e;
   }
 }

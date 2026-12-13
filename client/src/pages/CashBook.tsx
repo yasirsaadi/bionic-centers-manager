@@ -12,13 +12,14 @@ import { apiRequest } from "@/lib/queryClient";
 import { useBranchSession } from "@/components/BranchGate";
 import { writableExpenseCategories } from "@/lib/expense_categories";
 import { cashRowNote, cashCategoryLabel, drBoxLineText } from "@/lib/cash_book_text";
-import { ChevronRight, ChevronLeft, Pencil, Trash2, RefreshCw, Printer, MessageSquareWarning, Settings2, CreditCard } from "lucide-react";
+import { ChevronRight, ChevronLeft, Pencil, Trash2, RefreshCw, Printer, Settings2, CreditCard } from "lucide-react";
 import {
   type CashBook as Book, CASH_BOOK_LABELS, OUTFLOW_LABELS, INCOME_OTHER_LABEL, dayNameOf, branchCashConfig,
   RESERVE_LABELS, RESERVE_WITHDRAW_KIND, type ReserveKey, DR_BOX_WITHDRAWAL_LABEL, drRatioApplies, pickCashBook,
 } from "@shared/cash_book";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { RequestCorrectionDialog, CorrectionRequestsPanel, type CorrectionTarget } from "@/components/MoneyCorrection";
+import { correctionScopeFor } from "@shared/money_correction_scope";
 import { RequestWithdrawalDialog, ReserveWithdrawalsPanel } from "@/components/ReserveWithdrawal";
 import { HospitalBox, type HospitalBoxState } from "@/components/HospitalRatio";
 import { hospitalAutoApplies } from "@shared/hospital_ratio";
@@ -306,9 +307,12 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
   const noteOf = (r: Row) => cashRowNote(r);
   //  وغيرُ المسؤول يطلب التصحيحَ فيعتمده (§4.ce) — على المصروف (غير النسب) و«وارد آخر» والتحويل إلى قاصة الدكتور.
   const [requesting, setRequesting] = useState<CorrectionTarget | null>(null);
-  const correctable = (r: Row) => !sheet.isAdmin && (
-    (r.source === "expense" && r.kind !== "hospital_ratio" && r.kind !== "atabah_ratio")
-    || (r.source === "entry" && (r.kind === "income_other" || r.kind === "dr_transfer")));
+  //  وتكملتُه (٢٠٢٦-١٢-١٣): ما يعدّله المسؤولُ من الدفتر يطلبه غيرُه بالقلم والسلّة نفسَيهما، ويُنفَّذ بعد اعتماده (`correctionScopeFor`).
+  const scopeOf = (r: Row) => sheet.isAdmin || (r.source !== "expense" && r.source !== "entry") ? null
+    : correctionScopeFor({ type: r.source === "entry" ? "cash_book_entry" : "expense", kind: r.kind, category: r.category, date: day });
+  const correctable = (r: Row) => scopeOf(r) !== null;
+  const ask = (r: Row, initialAction: "update" | "delete") => setRequesting({ type: r.source === "entry" ? "cash_book_entry" : "expense", id: r.id,
+    amount: r.amount, label: noteOf(r), note: r.note || null, category: r.category, scope: scopeOf(r)!, initialAction });
   const pendingKey = (r: Row) => `${r.source === "entry" ? "cash_book_entry" : "expense"}:${r.id}`;
   const isPending = (r: Row) => (sheet.pendingCorrections ?? []).includes(pendingKey(r));
   const stale = (x: { amount: number; recorded: number | null } | null) => x && x.recorded !== null && x.recorded !== x.amount;
@@ -361,12 +365,20 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
                 <td className="border px-1 py-1 text-center whitespace-nowrap">
                   {correctable(r) && (isPending(r)
                     ? <Badge variant="outline" className="text-[10px] text-amber-700 border-amber-400" data-testid={`cash-pending-${r.source}-${r.id}`}>طلب تصحيح معلّق</Badge>
-                    : <button className="p-1 text-amber-700 hover:text-amber-900" aria-label="طلب تصحيح" title="طلب تصحيح يعتمده المسؤول"
-                        data-testid={`cash-request-${r.source}-${r.id}`}
-                        onClick={() => setRequesting({ type: r.source === "entry" ? "cash_book_entry" : "expense", id: r.id, amount: r.amount,
-                          label: noteOf(r), note: r.note || null, category: r.category })}>
-                        <MessageSquareWarning className="w-3.5 h-3.5" />
-                      </button>)}
+                    : <>
+                        {(scopeOf(r)!.amount || scopeOf(r)!.note || scopeOf(r)!.category) && (
+                          <button className="p-1 text-slate-500 hover:text-slate-900" aria-label="تعديل" title="تعديل — يُنفَّذ بعد اعتماد المسؤول"
+                            data-testid={`cash-request-${r.source}-${r.id}`} onClick={() => ask(r, "update")}>
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {scopeOf(r)!.delete && (
+                          <button className="p-1 text-slate-500 hover:text-red-700" aria-label="حذف" title="حذف — يُنفَّذ بعد اعتماد المسؤول"
+                            data-testid={`cash-request-delete-${r.source}-${r.id}`} onClick={() => ask(r, "delete")}>
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </>)}
                   {editable(r) && (
                     <>
                       <button className="p-1 text-slate-500 hover:text-slate-900" onClick={() => setEditing(r)} aria-label="تعديل"><Pencil className="w-3.5 h-3.5" /></button>
@@ -403,7 +415,7 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
       {sheet.canWrite && <AddRow sheet={sheet} branchId={branchId} book={book} day={day} write={write} />}
       {sheet.canWrite && !sheet.isAdmin && (
         <p className="text-xs text-muted-foreground" data-testid="cash-fix-hint">
-          كتبتَ رقماً غلطاً؟ اضغط «طلب تصحيح» على السطر واكتب الصحيحَ وسببه — يعتمده المسؤولُ قبل الطباعة.
+          كتبتَ رقماً غلطاً؟ اضغط القلمَ على السطر للتعديل أو السلّةَ للحذف واكتب السبب — يُنفَّذ بعد اعتماد المسؤول.
         </p>
       )}
 
