@@ -298,6 +298,13 @@ export function DraftAiCard({ state, assessment, busy, onStart, onContinue, onCa
                 <><div><b>يرى Bionic AI ألّا تُكتب خطّةٌ الآن:</b> {job.decline.reasonAr}</div>
                   {job.decline.recommendedActionAr && <div><b>المقترح:</b> {job.decline.recommendedActionAr}</div>}</>
               ) : <div><b>لم يكتب Bionic AI الخطّة:</b> {errorText(job)}</div>}
+              {/* طلبُ المالك ٢٠٢٦-١٢-١٤ (المريض ٣٣٩١): «بقيت ملاحظةٌ حرجة» بلا نصّها لا يفيد — نصُّ كلّ ملاحظةٍ حرجة كما في لوح المعاينة الموقَّعة. */}
+              {(job.unresolvedCritical ?? []).length > 0 && (
+                <div data-testid="draft-ai-unresolved-critical">
+                  <b>الملاحظة الحرجة:</b>
+                  <ul className="m-0 ps-4 list-disc">{job.unresolvedCritical.map((i) => <li key={i.id}>{i.problemAr}</li>)}</ul>
+                </div>
+              )}
               {(job.blockingGates ?? []).length > 0 && (
                 <ul className="m-0 ps-4 list-disc">{job.blockingGates!.map((g) => <li key={g.code}>{g.reasonAr}</li>)}</ul>
               )}
