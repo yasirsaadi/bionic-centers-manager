@@ -6,7 +6,7 @@ import { CreditCard } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useBranchSession } from "@/components/BranchGate";
-import { QI_CARD_CHECKBOX_LABEL, QI_CARD_HINT, QI_CARD_PICK_ERROR, qiCardsForBranch, type QiCardOption } from "@shared/qi_card";
+import { QI_CARD_CHECKBOX_LABEL, QI_CARD_HINT, QI_CARD_DISABLED_HINT, QI_CARD_PICK_ERROR, qiCardsForBranch, type QiCardOption } from "@shared/qi_card";
 
 export type QiChoice = { on: boolean; cardId: number | null };
 export const emptyQiChoice = (): QiChoice => ({ on: false, cardId: null });
@@ -24,8 +24,12 @@ export function useQiChoice() {
   return { choice, setChoice, reset: () => setChoice(emptyQiChoice()) };
 }
 
-export function QiCardPaymentField({ value, onChange, branchId, testIdPrefix = "qi-card" }: {
-  value: QiChoice; onChange: (c: QiChoice) => void; branchId?: number | null; testIdPrefix?: string;
+/**
+ * `disabled` (طلبُ المالك ٢٠٢٦-١٢-١٦): الخيارُ ظاهرٌ دائماً في النافذة ومطفأٌ رمادياً حتى يُكتب مبلغٌ مدفوع، فلا يفوت الموظّف.
+ * الاختيارُ لا يُمحى وهو مطفأ — النوافذُ لا ترسل `qiCardId` بلا مبلغ — فيعود كما كان حين يُكتب المبلغ ثانيةً.
+ */
+export function QiCardPaymentField({ value, onChange, branchId, testIdPrefix = "qi-card", disabled = false }: {
+  value: QiChoice; onChange: (c: QiChoice) => void; branchId?: number | null; testIdPrefix?: string; disabled?: boolean;
 }) {
   const session = useBranchSession();
   const { data: allCards = [] } = useQuery<QiCardOption[]>({ queryKey: ["/api/qi-cards"], staleTime: 5 * 60 * 1000 });
@@ -36,17 +40,18 @@ export function QiCardPaymentField({ value, onChange, branchId, testIdPrefix = "
   }, [value.on, value.cardId, cards.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (allCards.length === 0) return null;
+  const on = value.on && !disabled;
   return (
-    <div className={`rounded-md border p-3 space-y-2 ${value.on ? "border-violet-400 bg-violet-50 dark:bg-violet-950/30" : "border-dashed"}`}
-      data-testid={`${testIdPrefix}-field`}>
-      <label className="flex items-center gap-2 cursor-pointer select-none">
-        <Checkbox checked={value.on} data-testid={`${testIdPrefix}-toggle`}
+    <div className={`rounded-md border p-3 space-y-2 ${on ? "border-violet-400 bg-violet-50 dark:bg-violet-950/30" : "border-dashed"} ${disabled ? "opacity-60" : ""}`}
+      data-testid={`${testIdPrefix}-field`} data-disabled={disabled ? "true" : undefined} aria-disabled={disabled || undefined}>
+      <label className={`flex items-center gap-2 select-none ${disabled ? "cursor-not-allowed" : "cursor-pointer"}`}>
+        <Checkbox checked={on} disabled={disabled} data-testid={`${testIdPrefix}-toggle`}
           onCheckedChange={(v) => onChange({ on: v === true, cardId: v === true ? value.cardId : null })} />
         <CreditCard className="h-4 w-4 text-violet-600" />
         <span className="font-medium text-sm">{QI_CARD_CHECKBOX_LABEL}</span>
       </label>
-      <p className="text-xs text-muted-foreground">{QI_CARD_HINT}</p>
-      {value.on && (
+      <p className="text-xs text-muted-foreground" data-testid={`${testIdPrefix}-hint`}>{disabled ? QI_CARD_DISABLED_HINT : QI_CARD_HINT}</p>
+      {on && (
         <Select value={value.cardId ? String(value.cardId) : ""} onValueChange={(v) => onChange({ on: true, cardId: Number(v) })}>
           <SelectTrigger data-testid={`${testIdPrefix}-select`}><SelectValue placeholder="أيّ بطاقة وصلها المبلغ؟" /></SelectTrigger>
           <SelectContent>

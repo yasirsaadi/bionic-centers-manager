@@ -720,7 +720,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
               )}
             />
 
-            <QiCardPaymentField value={qiChoice} onChange={setQiChoice} testIdPrefix="payment-qi-card" />
+            <QiCardPaymentField value={qiChoice} onChange={setQiChoice} testIdPrefix="payment-qi-card" disabled={!(watchedAmount > 0)} />
 
             <InstallmentFields patientId={patientId} caseType={installmentCase} amount={watchedAmount}
               draft={installment} onChange={setInstallment} />
