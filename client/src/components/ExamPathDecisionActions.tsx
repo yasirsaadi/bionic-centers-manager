@@ -495,9 +495,7 @@ export function ExamPathDecisionActions({
                   </p>
                 )
               )}
-              {paidNowValue > 0 && (
-                <QiCardPaymentField value={qiChoice} onChange={setQiChoice} testIdPrefix="complete-sale-qi-card" />
-              )}
+              <QiCardPaymentField value={qiChoice} onChange={setQiChoice} testIdPrefix="complete-sale-qi-card" disabled={!(paidNowValue > 0)} />
             </div>
             {saleSpecs && saleSpecs.fields.length > 0 && (
               <div className="space-y-2 rounded-md border bg-slate-50/60 p-2" data-testid="complete-sale-specs">

@@ -647,9 +647,7 @@ export function NewServiceModal({
               )}
             />
 
-            {paidNowValue > 0 && (
-              <QiCardPaymentField value={qiChoice} onChange={setQiChoice} testIdPrefix="service-qi-card" />
-            )}
+            <QiCardPaymentField value={qiChoice} onChange={setQiChoice} testIdPrefix="service-qi-card" disabled={!(paidNowValue > 0)} />
 
             <div className="bg-slate-50 p-3 rounded-lg text-sm">
               <div className="flex justify-between gap-2 text-amber-700 font-semibold mb-1">

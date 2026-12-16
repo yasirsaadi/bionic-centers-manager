@@ -983,9 +983,7 @@ export function NoExamOperationDialog({
                     المتبقّي: <b>{((offer.finalPrice ?? 0) - paidNowCheck.amount).toLocaleString("en-US")} د.ع</b>
                   </p>
                 )}
-                {paidNowPositive && (
-                  <QiCardPaymentField value={qiChoice} onChange={setQiChoice} testIdPrefix="no-exam-op-qi-card" />
-                )}
+                <QiCardPaymentField value={qiChoice} onChange={setQiChoice} testIdPrefix="no-exam-op-qi-card" disabled={!paidNowPositive} />
               </>
             )}
           </div>

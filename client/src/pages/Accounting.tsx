@@ -5272,7 +5272,7 @@ export default function Accounting() {
                 <label className="text-sm font-semibold">المبلغ المقبوض <span className="text-red-500">*</span></label>
                 <MoneyInput value={collectAmount} onValueChange={setCollectAmount} placeholder="0" data-testid="input-collect-amount" />
               </div>
-              <QiCardPaymentField value={collectQi} onChange={setCollectQi} branchId={collectInvoice?.branchId ?? null} testIdPrefix="collect-qi-card" />
+              <QiCardPaymentField value={collectQi} onChange={setCollectQi} branchId={collectInvoice?.branchId ?? null} testIdPrefix="collect-qi-card" disabled={!(collectAmount && collectAmount > 0)} />
             </div>
             <DialogFooter className="gap-2">
               <Button variant="outline" onClick={() => setCollectInvoice(null)}>إلغاء</Button>
