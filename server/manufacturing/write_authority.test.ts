@@ -386,6 +386,9 @@ async function main() {
     await db.execute(sql`DELETE FROM patient_events WHERE patient_id IN (${pList})`);
     await db.execute(sql`DELETE FROM prosthetic_rework_events WHERE work_order_id IN (${idList})`);
     await db.execute(sql`DELETE FROM prosthetic_work_history WHERE work_order_id IN (${idList})`);
+    //  طلباتُ سقف المتأخّرين (§4.jt) تشير إلى الأمر — التحويلُ إلى خبيرٍ فوق الحدّ يكتبها.
+    await db.execute(sql`DELETE FROM expert_late_exclusion_acks WHERE request_id IN (SELECT id FROM expert_late_cap_requests WHERE work_order_id IN (${idList}))`);
+    await db.execute(sql`DELETE FROM expert_late_cap_requests WHERE work_order_id IN (${idList})`);
     await db.execute(sql`DELETE FROM prosthetic_work_orders WHERE id IN (${idList})`);
     await db.execute(sql`DELETE FROM patients WHERE id IN (${pList})`);
     await db.execute(sql`DELETE FROM audit_log WHERE user_id IN (${uList})

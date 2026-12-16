@@ -13,6 +13,7 @@ import { useBranchSession } from "@/components/BranchGate";
 import { usePermissions } from "@/hooks/usePermissions";
 import { Hammer, Loader2 } from "lucide-react";
 import { onlyRoles } from "@shared/user_roles";
+import { ExpertOptionLabel, ExpertCapNotice } from "@/components/manufacturing/ExpertCapNotice";
 
 // "Start manufacturing" for a prosthetic/medical-support patient who was
 // registered as examination-only (no cost → no expert → no work order) and
@@ -161,16 +162,17 @@ export function StartManufacturingDialog({ patient }: {
                 لا يوجد خبير متاح لهذا الفرع.
               </div>
             ) : (
-              <Select value={expertUserId} onValueChange={setExpertUserId}>
+              <><Select value={expertUserId} onValueChange={setExpertUserId}>
                 <SelectTrigger className="mt-1" data-testid="select-start-expert">
                   <SelectValue placeholder="اختر الخبير" />
                 </SelectTrigger>
                 <SelectContent>
                   {experts.map((e) => (
-                    <SelectItem key={e.id} value={String(e.id)}>{e.displayName}</SelectItem>
+                    <SelectItem key={e.id} value={String(e.id)}><ExpertOptionLabel expert={e} /></SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              <ExpertCapNotice experts={experts as any} selectedId={expertUserId} /></>
             )}
           </div>
         </div>

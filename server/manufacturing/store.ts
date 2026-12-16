@@ -9,6 +9,8 @@ import { sortByBranchDisplay } from "@shared/branch_order";
 import { addToOpenSummary, emptyOpenSummary } from "@shared/expert_open_orders";
 import { notifyOrderAssigned, notifyOrderReassigned, notifyStage, notifyHoldRework, notifyTrialReturn, notifyMoldReturn, notifyDeliveryDateChanged, notifyCancelRequest,
   notifySocketRemakePending, notifySocketRemakeApproved, notifySocketRemakeRejected } from "../staff_telegram/notify";
+import { LATE_CAP_HISTORY_LABELS } from "@shared/late_cap";
+import { holdAssignmentIfOverCapTx } from "./late_cap";
 import { SOCKET_REMAKE_ACTION, isSocketRemakeEligible, socketRemakeStage, type SocketRemakeOrderLike } from "@shared/socket_remake";
 import { TRIAL_SOCKET_REASON, canDeliverTrialSocket, isTrialAwaiting, trialCallState, type TrialCallState } from "@shared/trial_socket";
 import { baghdadTodayYmd, baghdadMomentOn } from "@shared/visit_date";
@@ -376,6 +378,8 @@ export async function createPatientWithWorkOrder(
     await recordOrderCreatedEvent(tx, {
       order: workOrder, stage: FIRST_STAGE, historyId: created.id,
     });
+    //  §4.jt — خبيرٌ فوق حدّ المتأخرين ⟵ الأمرُ ينتظر اعتمادَ المالك.
+    await holdAssignmentIfOverCapTx(tx, { orderId: workOrder.id, expertUserId: wo.expertUserId, previousExpertUserId: null, actorUserId: wo.assignedBy });
     return { patient, workOrder };
   });
 }
@@ -431,10 +435,6 @@ export async function createWorkOrderForExisting(params: {
       expectedDeliveryDate: params.expectedDeliveryDate ?? null,
       assignedBy: params.assignedBy,
     }).returning();
-    await notifyOrderAssigned(tx as any, {
-      orderId: workOrder.id, patientId: params.patientId, branchId: params.branchId, expertUserId: params.expertUserId,
-      purpose, serviceType: params.serviceType, actorUserId: params.assignedBy,
-    });
     const [created] = await tx.insert(WH).values({
       workOrderId: workOrder.id,
       actionType: "created",
@@ -447,6 +447,12 @@ export async function createWorkOrderForExisting(params: {
     await recordOrderCreatedEvent(tx, {
       order: workOrder, stage: firstStageFor(params.serviceType, purpose),
       historyId: created.id,
+    });
+    //  §4.jt — قبل التنبيه: الأمرُ المحجوز (خبيرٌ فوق حدّ المتأخرين) لا يُنبِّه خبيرَه.
+    await holdAssignmentIfOverCapTx(tx, { orderId: workOrder.id, expertUserId: params.expertUserId, previousExpertUserId: null, actorUserId: params.assignedBy });
+    await notifyOrderAssigned(tx as any, {
+      orderId: workOrder.id, patientId: params.patientId, branchId: params.branchId, expertUserId: params.expertUserId,
+      purpose, serviceType: params.serviceType, actorUserId: params.assignedBy,
     });
     return workOrder;
   });
@@ -615,12 +621,6 @@ export async function createMaintenanceOrderWithVisit(params: {
       maintenanceIsFollowup: params.isFollowup === true,
     }).returning();
     const opWord = params.isFollowup ? "متابعة" : "صيانة";
-    //  **تنبيهُ الخبير** (§4.by) — أمرُ صيانةٍ أُسند إليه.
-    await notifyOrderAssigned(tx as any, {
-      orderId: workOrder.id, patientId: params.patientId, branchId: params.branchId, expertUserId: params.expertUserId,
-      purpose: "maintenance", serviceType: params.serviceType, actorUserId: params.assignedBy,
-      kindLabel: params.isFollowup ? "متابعة" : undefined,
-    });
     await tx.insert(WH).values({
       workOrderId: workOrder.id,
       actionType: "created",
@@ -629,6 +629,14 @@ export async function createMaintenanceOrderWithVisit(params: {
       notes: `إنشاء أمر ${opWord}${component ? ` — ${componentLabel(component)}` : ""}`
         + ` لمريض موجود — الخبير المسؤول: ${await expertNameOf(tx, params.expertUserId)}`,
       performedBy: params.assignedBy,
+    });
+    //  §4.jt — خبيرٌ فوق حدّ المتأخرين ⟵ الأمرُ ينتظر المالك، ولا تنبيهَ قبله.
+    await holdAssignmentIfOverCapTx(tx, { orderId: workOrder.id, expertUserId: params.expertUserId, previousExpertUserId: null, actorUserId: params.assignedBy });
+    //  **تنبيهُ الخبير** (§4.by) — أمرُ صيانةٍ أُسند إليه.
+    await notifyOrderAssigned(tx as any, {
+      orderId: workOrder.id, patientId: params.patientId, branchId: params.branchId, expertUserId: params.expertUserId,
+      purpose: "maintenance", serviceType: params.serviceType, actorUserId: params.assignedBy,
+      kindLabel: params.isFollowup ? "متابعة" : undefined,
     });
     // Attribute the visit to the matching case so it shows in the patient's
     // per-case tabs (case-filtered views hide caseId-null rows by default).
@@ -738,6 +746,8 @@ export interface OrderFilters {
   status?: string;
   completed?: boolean;      // true = completed only, false = not completed
   expertUserId?: number;    // filter by expert (managers/admin), or forced for experts
+  /** **قائمةُ الخبير نفسِه** (§4.jt): أمرٌ أُسند إليه فوق حدّ المتأخرين لا يراه حتى يعتمده المالك. */
+  hideLateCapHeld?: boolean;
   search?: string;          // patient name contains
 }
 
@@ -749,6 +759,10 @@ export interface OrderCard {
   patientCode: string | null;
   /** طلبُ إلغاءٍ معلَّق ينتظر المديرَ أو المسؤول (§4.gd) — شارةٌ على البطاقة. */
   cancelRequestedAt: Date | string | null;
+  /** §4.jt — أُسند فوق حدّ المتأخرين وينتظر اعتمادَ المالك (الخبيرُ لا يراه). */
+  lateCapHeld: boolean;
+  /** §4.jt — طلبُ إخراجها من عدّاد الخبير معلَّق (`pending`) أو معتمَد (`approved`). */
+  lateExclusion: "pending" | "approved" | null;
   branchId: number;
   branchName: string | null;
   serviceType: string;
@@ -797,6 +811,8 @@ function orderConditions(f: OrderFilters) {
   //  على الصفّ المنضَمّ نفسِه.
   const c: any[] = [activePatientDrizzle()];
   if (f.expertUserId !== undefined) c.push(eq(WO.expertUserId, f.expertUserId));
+  if (f.hideLateCapHeld) c.push(sql`NOT EXISTS (SELECT 1 FROM expert_late_cap_requests lch
+    WHERE lch.work_order_id = ${WO.id} AND lch.kind = 'assign' AND lch.status = 'pending')`);
   //  ══ **الفرعُ المُتاحُ له الملفّ يرى عملَ صاحبه** (ترحيل ٠٨٠) ══════════
   //  كان الشرطُ فرعَ الأمر وحده، فمريضٌ أُتيح ملفُّه لكربلاء يظهر في سجلّها
   //  ولا يظهر أمرُ تصنيعه في لوحتها — ويراه خبيرُه لأن قائمته ترشّح برقم
@@ -865,6 +881,12 @@ export async function listOrders(f: OrderFilters): Promise<OrderCard[]> {
          LIMIT 1)`,
       //  وما ملأه الاستعلاماتُ عند «اشترى» (§4.cq) — فالاسمُ المبنيّ (§4.dw) يقول السوكيتَ الذي اختاره البيع كما تقوله الاستمارة.
       episodeDeviceSpecs: sql<unknown>`(SELECT e.device_specs FROM patient_device_episodes e WHERE e.id = ${WO.deviceEpisodeId})`,
+      //  سقفُ المتأخّرين (§4.jt): الإسنادُ ينتظر المالك · والحالةُ خارج العدّاد أو طلبُ إخراجها معلَّق.
+      lateCapHeld: sql<boolean>`EXISTS (SELECT 1 FROM expert_late_cap_requests lc
+        WHERE lc.work_order_id = ${WO.id} AND lc.kind = 'assign' AND lc.status = 'pending')`,
+      lateExclusion: sql<string | null>`(SELECT lc.status FROM expert_late_cap_requests lc
+        WHERE lc.work_order_id = ${WO.id} AND lc.kind = 'exclude' AND lc.status IN ('pending', 'approved')
+        ORDER BY lc.id DESC LIMIT 1)`,
     })
     .from(WO)
     .innerJoin(patients, eq(patients.id, WO.patientId))
@@ -991,6 +1013,8 @@ async function enrichOrders(rows: any[]): Promise<OrderCard[]> {
       patientName: r.patientName,
       patientCode: r.patientCode ?? null,
       cancelRequestedAt: r.cancelRequestedAt ?? null,
+      lateCapHeld: r.lateCapHeld === true,
+      lateExclusion: r.lateExclusion === "pending" || r.lateExclusion === "approved" ? r.lateExclusion : null,
       branchId: r.branchId,
       branchName: r.branchName ?? null,
       serviceType: r.serviceType,
@@ -2194,6 +2218,8 @@ export async function reassignExpertTx(
     notes: `تحويل من الخبير ${await expertNameOf(tx, live.expertUserId)} إلى ${await expertNameOf(tx, params.newExpertUserId)} — السبب: ${params.reason}`,
     performedBy: params.performedBy,
   });
+  //  §4.jt — التحويلُ إلى خبيرٍ فوق حدّ المتأخرين ينتظر المالك (وتحويلٌ جديد يُسقط طلباً معلَّقاً قبله).
+  await holdAssignmentIfOverCapTx(tx, { orderId: params.orderId, expertUserId: params.newExpertUserId, previousExpertUserId: live.expertUserId, actorUserId: params.performedBy });
   //  **تنبيهُ الخبيرين** (§4.by، وقرارُ المالك): الجديدُ «حُوِّل إليك»، والسابقُ «سُحب منك».
   await notifyOrderReassigned(tx, {
     orderId: params.orderId, patientId: updated.patientId, branchId: updated.branchId,
@@ -2560,6 +2586,7 @@ const STAGE_EVENT_LABEL: Record<string, string> = {
   delivered: "تسليم", date_change: "تحديد موعد التسليم", hold_reason: "كتابة سبب التوقّف", mold_return: "حضور لأخذ القالب", trial_socket: "تسليم قالب اختباري", trial_return: "عودة للقالب النهائي",
   cancel_request: "طلب إلغاء", cancel_request_rejected: "رفض طلب الإلغاء", cancel_request_withdrawn: "سحب طلب الإلغاء", cancel_request_lapsed: "سقوط طلب الإلغاء", reopened: "إعادة فتح الأمر",
   socket_remake_request: "طلب إعادة قالب", socket_remake: "إعادة قالب باعتماد المسؤول", socket_remake_rejected: "رفض طلب إعادة القالب",
+  ...LATE_CAP_HISTORY_LABELS,
 };
 
 /**

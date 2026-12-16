@@ -344,7 +344,7 @@ export const SIDEBAR_BADGES_KEY = "/api/sidebar/badges";
 export type SidebarBadgesResponse = Partial<Record<
   | "alertCount" | "returned" | "trash" | "worklist" | "returnedFromDoctor" | "decisionQueue" | "legacyReview"
   | "discountHistory" | "paymentCorrections" | "moneyCorrections" | "reserveWithdrawals" | "refunds"
-  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls" | "socketRemakes" | "orderCancelRequests",
+  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls" | "socketRemakes" | "orderCancelRequests" | "lateCap",
   number
 >>;
 

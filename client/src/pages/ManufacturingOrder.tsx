@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { LATE_CAP_HISTORY_LABELS } from "@shared/late_cap";
 import { PatientVisibleBadge } from "@/components/patient/PatientVisibleBadge";
 import { useParams, Link } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -31,6 +32,7 @@ import {
 } from "@shared/manufacturing";
 import { hasRole } from "@shared/user_roles";
 import { BranchChip } from "@/components/BranchChip";
+import { ExpertOptionLabel, ExpertCapNotice } from "@/components/manufacturing/ExpertCapNotice";
 
 function fmt(iso: string | null): string {
   if (!iso) return "—";
@@ -496,6 +498,7 @@ export default function ManufacturingOrder() {
                     : h.actionType === "cancel_request_withdrawn" ? "سحب طلب الإلغاء"
                     : h.actionType === "cancel_request_lapsed" ? "سقوط طلب الإلغاء"
                     : h.actionType === "reopened" ? "إعادة فتح الأمر"
+                    : LATE_CAP_HISTORY_LABELS[h.actionType] ? LATE_CAP_HISTORY_LABELS[h.actionType]
                     : `${STAGE_LABELS[h.fromStage] ?? h.fromStage ?? ""} ← ${STAGE_LABELS[h.toStage] ?? h.toStage ?? ""}`}
                 </div>
                 {h.notes && <div className="text-xs text-muted-foreground">{timelineNote(h.notes)}</div>}
@@ -1122,9 +1125,10 @@ function ReassignDialog({ open, onOpenChange, orderId, branchId, currentExpert, 
           <Select value={newExpertUserId} onValueChange={setNewExpertUserId}>
             <SelectTrigger><SelectValue placeholder="اختر الخبير الجديد" /></SelectTrigger>
             <SelectContent>
-              {experts.filter((e) => e.id !== currentExpert).map((e) => <SelectItem key={e.id} value={String(e.id)}>{e.displayName}</SelectItem>)}
+              {experts.filter((e) => e.id !== currentExpert).map((e) => <SelectItem key={e.id} value={String(e.id)}><ExpertOptionLabel expert={e} /></SelectItem>)}
             </SelectContent>
           </Select>
+          <ExpertCapNotice experts={experts as any} selectedId={newExpertUserId} />
           <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} placeholder="سبب التحويل (إلزامي)" />
         </div>
         <DialogFooter>

@@ -13,6 +13,7 @@ import {
 } from "@shared/daily_report_scope";
 import { caseReopenNoticeMiddleware } from "./patient_cases/reopen_notice";
 import { examQueuedNoticeMiddleware } from "./medical/exam_queued_notice";
+import { lateCapNoticeMiddleware } from "./manufacturing/late_cap";
 import { bigPaymentNoticeMiddleware } from "./payments/big_payment_notice";
 import { paymentActorMiddleware } from "./payments/payment_actor";
 import { noteSessionSeries, sessionSeriesMiddleware } from "./patient_portal/series_notice";
@@ -69,6 +70,7 @@ import bcrypt from "bcryptjs";
 import { registerAccountingV2Routes } from "./accounting/routes";
 import { registerSessionTrackingRoutes } from "./sessions_module/routes";
 import { registerManufacturingRoutes } from "./manufacturing/routes";
+import { registerLateCapRoutes } from "./manufacturing/late_cap_routes";
 import { registerMedicalRoutes } from "./medical/routes";
 import { caseDeviceSpecs } from "./medical/episode_prescription";
 import { registerMedicalReviewRoutes } from "./medical_review/routes";
@@ -491,6 +493,7 @@ export async function registerRoutes(
   app.use("/api", caseReopenNoticeMiddleware);
   //  ومريضٌ دخل «معايناتي» يُعلَن لمَن أدخله بالطريقة نفسِها — نافذةٌ لا تُغلق إلّا بـ«حسناً» (§4.em).
   app.use("/api", examQueuedNoticeMiddleware);
+  app.use("/api", lateCapNoticeMiddleware);
   //  ودفعةٌ من ٣٥٠ ألفاً فما فوق تطلق شرائطَ ملوّنة عند مَن سجّلها — بالطريقة نفسِها (§4.ga).
   app.use("/api", bigPaymentNoticeMiddleware);
   app.use("/api", paymentActorMiddleware);
@@ -9629,6 +9632,7 @@ export async function registerRoutes(
 
   // Register prosthetic/medical-support manufacturing routes
   registerManufacturingRoutes(app, isAuthenticated);
+  registerLateCapRoutes(app, isAuthenticated);
 
   // Register doctor medical-examination routes (معاينة الطبيب)
   registerMedicalRoutes(app, isAuthenticated);

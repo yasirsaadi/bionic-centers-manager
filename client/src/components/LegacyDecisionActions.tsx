@@ -57,6 +57,7 @@ import {
 import {
   FOLLOWUP_REASONS, FOLLOWUP_REASON_LABELS, type FollowupReason,
 } from "@shared/followup";
+import { ExpertOptionLabel, ExpertCapNotice } from "@/components/manufacturing/ExpertCapNotice";
 
 export interface LegacyDecisionActionsFollowup extends PurchaseFollowupLike {
   /** اسمُ الخبير المحفوظ للعرض — لا يُشترَط، `#الرقم` يكفي حين يغيب. */
@@ -243,10 +244,11 @@ export function LegacyDecisionActions({
                   </SelectTrigger>
                   <SelectContent>
                     {(experts ?? []).map((e: any) => (
-                      <SelectItem key={e.id} value={String(e.id)}>{e.displayName}</SelectItem>
+                      <SelectItem key={e.id} value={String(e.id)}><ExpertOptionLabel expert={e} /></SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
+                <ExpertCapNotice experts={experts as any} selectedId={expertId} />
               </div>
             ) : (
               <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm"

@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { filterAndRank } from "@shared/patient_search";
+import { ExpertOptionLabel, ExpertCapNotice } from "@/components/manufacturing/ExpertCapNotice";
 
 interface Branch { id: number; name: string; }
 interface PatientLite {
@@ -126,12 +127,13 @@ export function CreateOrderDialog({
               {experts.length === 0 ? (
                 <div className="text-sm text-red-600 mt-1">لا يوجد خبير متاح لفرع هذا المريض.</div>
               ) : (
-                <Select value={expertUserId} onValueChange={setExpertUserId}>
+                <><Select value={expertUserId} onValueChange={setExpertUserId}>
                   <SelectTrigger className="mt-1"><SelectValue placeholder="اختر الخبير" /></SelectTrigger>
                   <SelectContent>
-                    {experts.map((e) => <SelectItem key={e.id} value={String(e.id)}>{e.displayName}</SelectItem>)}
+                    {experts.map((e) => <SelectItem key={e.id} value={String(e.id)}><ExpertOptionLabel expert={e} /></SelectItem>)}
                   </SelectContent>
                 </Select>
+                <ExpertCapNotice experts={experts as any} selectedId={expertUserId} /></>
               )}
             </div>
           )}

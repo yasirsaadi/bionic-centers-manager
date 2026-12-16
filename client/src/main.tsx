@@ -11,6 +11,7 @@ import { pushPortalInvite } from "./components/PortalInviteNotice";
 import { pushSessionSeries } from "./components/appointments/SessionSeriesDialog";
 import { SESSION_SERIES_HEADER } from "@shared/appointment_series";
 import { PORTAL_INVITE_HEADER } from "@shared/patient_portal";
+import { LATE_CAP_HELD_HEADER, decodeLateCapHeld, lateCapHeldText } from "@shared/late_cap";
 
 // Deploy-safety: after a new release, an app that was ALREADY OPEN still holds
 // references to the PREVIOUS build's hashed lazy-chunk URLs. Navigating then
@@ -77,6 +78,15 @@ window.addEventListener("vite:preloadError", (event) => {
       pushPortalInvite(res.headers.get(PORTAL_INVITE_HEADER));
       //  **وجلساتُ علاجٍ طبيعيّ سُجّلت ⟵ «ترتيب مواعيد الجلسات»** بجدولٍ مقترح يصادق عليه الموظّف (مواعيدُ البكج).
       pushSessionSeries(res.headers.get(SESSION_SERIES_HEADER));
+      //  **وخبيرٌ فوق حدّ المتأخّرين** (§4.jt): الحفظُ تمّ، والأمرُ ينتظر اعتماد د. ياسر — يُقال لمَن أسند، من أيّ بابٍ كان.
+      //  بعد إشعار «تم» الذي تكتبه الشاشةُ عند النجاح — الإشعارُ واحدٌ في كلّ مرّة (`TOAST_LIMIT`)، فهذا يأتي آخِراً ويبقى.
+      const held = decodeLateCapHeld(res.headers.get(LATE_CAP_HELD_HEADER));
+      if (held.length > 0) {
+        setTimeout(() => toast({
+          title: "بانتظار اعتماد د. ياسر",
+          description: held.map((n) => lateCapHeldText(n)).join("\n"),
+        }), 700);
+      }
     } catch {
       /* never let the guard break a request */
     }

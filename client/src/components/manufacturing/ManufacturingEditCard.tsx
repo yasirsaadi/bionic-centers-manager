@@ -13,6 +13,7 @@ import { Wrench, Loader2 } from "lucide-react";
 import { STAGE_LABELS, STATUS_LABELS, SERVICE_TYPE_LABELS } from "@shared/manufacturing";
 import { requestedItemLabel } from "@shared/prosthetic_parts";
 import { onlyRoles } from "@shared/user_roles";
+import { ExpertOptionLabel, ExpertCapNotice } from "@/components/manufacturing/ExpertCapNotice";
 
 /** أمرٌ كما تُعيده `/api/manufacturing/patient/:id/orders` — الحقولُ التي تحتاجها البطاقة وحدها. */
 interface OpenOrder {
@@ -186,10 +187,11 @@ function OrderEditBlock({ order, patientId, experts }: {
             <SelectTrigger data-testid={`select-edit-expert-${order.id}`}><SelectValue placeholder="اختر الخبير الجديد" /></SelectTrigger>
             <SelectContent>
               {experts.filter((e) => e.id !== summary!.expertUserId).map((e) => (
-                <SelectItem key={e.id} value={String(e.id)}>{e.displayName}</SelectItem>
+                <SelectItem key={e.id} value={String(e.id)}><ExpertOptionLabel expert={e} /></SelectItem>
               ))}
             </SelectContent>
           </Select>
+          <ExpertCapNotice experts={experts as any} selectedId={newExpertId} />
           <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} placeholder="سبب التحويل (إلزامي)" />
           <Button type="button" size="sm" className="w-full" disabled={!newExpertId || !reason.trim() || reassign.isPending}
             onClick={() => reassign.mutate()} data-testid={`button-edit-reassign-${order.id}`}>

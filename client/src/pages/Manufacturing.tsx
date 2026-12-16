@@ -29,6 +29,7 @@ import {
   STAGE_LABELS, STATUS_LABELS, STATUSES, SERVICE_TYPE_LABELS, REASON_CODE_LABELS, BUILD_STAGES,
 } from "@shared/manufacturing";
 import { BranchChip } from "@/components/BranchChip";
+import { LateCapHeldBadge, LateExclusionBadge } from "@/components/manufacturing/LateCapPieces";
 
 interface OrderCard {
   id: number; patientId: number; patientName: string; branchId: number; branchName: string | null;
@@ -45,6 +46,9 @@ interface OrderCard {
   trialAwaiting?: boolean; trialFinalDate?: string | null; trialSocketCount?: number; trialCallState?: TrialCallState;
   //  طلبُ إلغاءٍ معلَّق ينتظر المديرَ أو المسؤول (§4.gd).
   cancelRequestedAt?: string | null;
+  //  §4.jt — إسنادٌ فوق حدّ المتأخرين ينتظر اعتماد المالك، وحالُ طلب الإخراج من العدّاد.
+  lateCapHeld?: boolean;
+  lateExclusion?: "pending" | "approved" | null;
 }
 
 interface Branch { id: number; name: string; }
@@ -133,6 +137,8 @@ function OrderRow({ o }: { o: OrderCard }) {
               {o.cancelRequestedAt && o.status !== "cancelled" && o.status !== "completed" && (
                 <Badge variant="outline" className="text-xs border-rose-300 bg-rose-50 text-rose-800" data-testid={`badge-cancel-request-${o.id}`}>طلب إلغاء — بانتظار المدير</Badge>
               )}
+              {o.lateCapHeld && o.status !== "cancelled" && o.status !== "completed" && <LateCapHeldBadge />}
+              {o.status !== "cancelled" && o.status !== "completed" && <LateExclusionBadge state={o.lateExclusion} />}
               <span className="text-xs font-medium text-slate-700">{STAGE_LABELS[o.currentStage] ?? o.currentStage}</span>
             </div>
           </div>
