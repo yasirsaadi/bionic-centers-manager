@@ -66,6 +66,7 @@ import {
   type FollowupReason, type FollowupStatus,
 } from "@shared/followup";
 import { hasRole } from "@shared/user_roles";
+import { ExpertOptionLabel, ExpertCapNotice } from "@/components/manufacturing/ExpertCapNotice";
 
 interface Followup {
   id: number;
@@ -1011,10 +1012,11 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
                 </SelectTrigger>
                 <SelectContent>
                   {(experts ?? []).map((e: any) => (
-                    <SelectItem key={e.id} value={String(e.id)}>{e.displayName}</SelectItem>
+                    <SelectItem key={e.id} value={String(e.id)}><ExpertOptionLabel expert={e} /></SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              <ExpertCapNotice experts={experts as any} selectedId={expertId} />
             </div>
           </div>
           <DialogFooter>

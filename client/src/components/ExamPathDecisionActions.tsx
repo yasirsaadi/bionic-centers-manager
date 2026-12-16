@@ -39,6 +39,7 @@ import { cn } from "@/lib/utils";
 import { requestedItemsOf, type RequestedItem } from "@shared/prosthetic_parts";
 import { READY_PARTS_HINT } from "@shared/part_sale";
 import { SaleLinesEditor, saleLinesPayload, saleLinesPreview, saleUnitsOf, type SaleLineInputs } from "@/components/sale/SaleLinesEditor";
+import { ExpertOptionLabel, ExpertCapNotice } from "@/components/manufacturing/ExpertCapNotice";
 
 export interface ExamPathDecisionActionsPrefill {
   originalPrice?: number | null;
@@ -390,10 +391,11 @@ export function ExamPathDecisionActions({
                 </SelectTrigger>
                 <SelectContent>
                   {(experts ?? []).map((e: any) => (
-                    <SelectItem key={e.id} value={String(e.id)}>{e.displayName}</SelectItem>
+                    <SelectItem key={e.id} value={String(e.id)}><ExpertOptionLabel expert={e} /></SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              <ExpertCapNotice experts={experts as any} selectedId={cExpert} />
             </div>}
             {/*  **أجزاءٌ عدّة: سطرٌ لكلّ جزء ثمّ المجموع** (§4.cu) — بدل السعر الواحد والخصم و«مجاني». */}
             {/*  **أطرافٌ عدّة: سعرٌ لكلّ طرف أو سعرٌ واحد** (§4.de (ب)) — اختيارٌ لا قيد، والمجموعُ هو النهائيّ. */}

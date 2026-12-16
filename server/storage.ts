@@ -9,6 +9,7 @@ import { armingStatesTx, rearmAppointmentsTx } from "./patient_portal/reminder_a
 import { portalNow } from "./patient_portal/store";
 import { notePortalInvite } from "./patient_portal/invite_notice";
 import { notifyOrderAssigned, notifyPaymentReceived, notifyPaymentCorrectionDecided } from "./staff_telegram/notify";
+import { holdAssignmentIfOverCapTx } from "./manufacturing/late_cap";
 import { correctionChangeLines } from "@shared/payment_correction_access";
 import { recordAttendanceVisitTx } from "./visits/attendance";
 import { devicePurchaseReason } from "@shared/attendance";
@@ -808,6 +809,8 @@ export async function startDeviceSaleOperationallyTx(tx: any, params: {
   await recordOrderCreatedEvent(tx, {
     order: wo, stage: FIRST_STAGE, historyId: created.id,
   });
+  //  §4.jt — خبيرٌ فوق حدّ المتأخرين ⟵ الأمرُ ينتظر اعتمادَ المالك (والبيعُ والدفعةُ محفوظان)، ولا تنبيهَ قبله.
+  await holdAssignmentIfOverCapTx(tx, { orderId: wo.id, expertUserId, previousExpertUserId: null, actorUserId: assignedBy });
   //  **تنبيهُ الخبير** (§4.by) — بيعٌ على مسار المعاينة، أو بيعُ جزءٍ بلا معاينة، أو خصمٌ اعتُمد.
   await notifyOrderAssigned(tx as any, {
     orderId: wo.id, patientId, branchId: opBranchId, expertUserId, purpose: "initial_build", serviceType, actorUserId: assignedBy,
@@ -2906,6 +2909,10 @@ export class DatabaseStorage implements IStorage {
         await tx.delete(prostheticReworkEvents).where(inArray(prostheticReworkEvents.workOrderId, woIds));
         //  طلباتُ «إعادة قالب» (ترحيل ٢٤٤، §4.jq) تشير إلى الأمر — تُحذف قبله.
         await tx.delete(socketRemakeRequests).where(inArray(socketRemakeRequests.workOrderId, woIds));
+        //  طلباتُ سقف المتأخّرين وإشاراتُ مدير الفرع عليها (ترحيل ٢٤٦، §4.jt) — الإشاراتُ ثمّ الطلباتُ ثمّ الأمر.
+        await tx.execute(sql`DELETE FROM expert_late_exclusion_acks WHERE request_id IN
+          (SELECT id FROM expert_late_cap_requests WHERE work_order_id = ANY(${`{${woIds.join(",")}}`}::int[]))`);
+        await tx.execute(sql`DELETE FROM expert_late_cap_requests WHERE work_order_id = ANY(${`{${woIds.join(",")}}`}::int[])`);
         await tx.delete(prostheticWorkOrders).where(eq(prostheticWorkOrders.patientId, id));
       }
       // Cost-ledger rows FK the patient (migration 033) and their money
@@ -3136,6 +3143,8 @@ export class DatabaseStorage implements IStorage {
         await recordOrderCreatedEvent(tx, {
           order: wo, stage: FIRST_STAGE, historyId: created.id,
         });
+        //  §4.jt — خبيرٌ فوق حدّ المتأخرين ⟵ الأمرُ ينتظر اعتمادَ المالك.
+        await holdAssignmentIfOverCapTx(tx, { orderId: wo.id, expertUserId: params.expertUserId, previousExpertUserId: null, actorUserId: params.performedBy ?? null });
         workOrderId = wo.id;
       }
 

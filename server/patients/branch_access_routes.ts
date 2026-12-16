@@ -8,6 +8,7 @@
 //
 // **والقراءةُ لمن يصل الملفَّ أصلاً** — ليرى الموظّفُ أن ملفَّه متاحٌ لفرعٍ آخر.
 
+import { withLateCounts } from "../manufacturing/late_cap";
 import type { Express } from "express";
 import { closedBranchIds, BRANCH_CLOSED_MESSAGE } from "../branches/closure";
 import { sql } from "drizzle-orm";
@@ -207,9 +208,10 @@ export function registerPatientBranchAccessRoutes(app: Express, isAuthenticated:
                 OR branch_ids @> ${JSON.stringify([branchId])}::jsonb)
          ORDER BY display_name
       `);
-      res.json((r.rows ?? []).map((x: any) => ({
+      //  §4.jt — عدّادُ المتأخّرين بجانب كلّ اسم (المسؤولُ لا يُحجَز، والعدّادُ للعلم).
+      res.json(await withLateCounts((r.rows ?? []).map((x: any) => ({
         id: Number(x.id), displayName: x.display_name,
-      })));
+      }))));
     });
 }
 

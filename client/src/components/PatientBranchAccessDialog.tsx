@@ -24,6 +24,7 @@ import {
   openOperationKey, resolveOperationDecisions, expertTargetBranchId,
   operationHasExpertChoice, type OperationDecisionInput,
 } from "@shared/branch_access_operations";
+import { ExpertOptionLabel, ExpertCapNotice } from "@/components/manufacturing/ExpertCapNotice";
 
 export interface AccessRow {
   id: number; branchId: number; branchName: string | null;
@@ -340,7 +341,7 @@ export function PatientBranchAccessDialog({ patientId }: { patientId: number }) 
                                     {o.expertName ? ` (${o.expertName})` : ""}
                                   </SelectItem>
                                   {expertsOf(target).map((e) => (
-                                    <SelectItem key={e.id} value={String(e.id)}>{e.displayName}</SelectItem>
+                                    <SelectItem key={e.id} value={String(e.id)}><ExpertOptionLabel expert={e} /></SelectItem>
                                   ))}
                                 </SelectContent>
                               </Select>

@@ -356,7 +356,8 @@
     "test:new-exam-request": "tsx server/new_exam_request.test.ts",
     "test:cross-department-exam": "tsx server/cross_department_exam.test.ts",
     "test:exam-queued-notice": "tsx server/exam_queued_notice.test.ts",
-    "test:big-payment": "tsx server/big_payment.test.ts"
+    "test:big-payment": "tsx server/big_payment.test.ts",
+    "test:late-cap": "tsx server/late_cap.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.91.1",

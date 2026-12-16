@@ -146,6 +146,7 @@ async function legacyBadges(rawSession: any, since: string | null): Promise<Reco
   await viaStatus("trialCalls", "/api/manufacturing/trial-awaiting",
     (b) => (b as any[]).filter((r) => r.callState !== null).length);
   await viaStatus("socketRemakes", "/api/socket-remakes/pending-count", (b) => b.count);
+  await viaStatus("lateCap", "/api/late-cap/pending-count", (b) => b.count);
   await viaStatus("orderCancelRequests", "/api/manufacturing/cancel-requests/pending-count", (b) => b.count);
   return out;
 }
@@ -281,7 +282,7 @@ async function main() {
     //  والحارسُ نفسُه: نطاقُ النقطة من الدالّة المصدَّرة.
     same("نطاق الاستقبال", deliveryAlertFilters(fakeReq(S.reception)), { branchId: 1 });
     same("نطاق المدير", deliveryAlertFilters(fakeReq(S.manager)), { branchIds: [1, 2] });
-    same("نطاق الخبير", deliveryAlertFilters(fakeReq(S.expert)), { expertUserId: EXPERT });
+    same("نطاق الخبير", deliveryAlertFilters(fakeReq(S.expert)), { expertUserId: EXPERT, hideLateCapHeld: true });
     same("بلا صلاحية ⟵ ٤٠٣", deliveryAlertFilters(fakeReq(S.nobody)), null);
 
     // ══ ٢. الجامعُ = الأبوابُ القديمة لكلّ جلسة ════════════════════════
@@ -290,7 +291,7 @@ async function main() {
     const expectedKeys: Record<string, string[]> = {
       admin: ["alertCount", "returned", "trash", "worklist", "returnedFromDoctor", "decisionQueue", "legacyReview",
         "discountHistory", "paymentCorrections", "moneyCorrections", "reserveWithdrawals", "refunds", "hospitalDeliveries",
-        "redFlags", "installmentsOverdue", "trialCalls", "socketRemakes", "orderCancelRequests"],
+        "redFlags", "installmentsOverdue", "trialCalls", "socketRemakes", "orderCancelRequests", "lateCap"],
       reception: ["alertCount", "returned", "trash", "returnedFromDoctor", "decisionQueue", "legacyReview",
         "installmentsOverdue", "trialCalls"],
       reception2: ["alertCount", "returned", "returnedFromDoctor", "legacyReview", "installmentsOverdue", "trialCalls"],

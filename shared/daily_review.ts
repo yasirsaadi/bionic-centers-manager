@@ -17,6 +17,7 @@
 // والعلاجُ الطبيعي **خارج النطاق كلياً**: لا `servicePath` له، ولا حضور له
 // في أيّ أسرةٍ من أسر هذا الملفّ.
 
+import { LATE_CAP_HISTORY_LABELS } from "./late_cap";
 export type DailyReviewServiceType = "prosthetic" | "medical_support";
 
 export const DAILY_REVIEW_SERVICE_TYPES: DailyReviewServiceType[] = ["prosthetic", "medical_support"];
@@ -156,6 +157,10 @@ export function workHistoryMovementLabel(actionType: string, notes: string | nul
     case "cancel_request_withdrawn": return "سحب طلب الإلغاء";
     case "cancel_request_lapsed": return "سقوط طلب الإلغاء";
     case "reopened": return "إعادة فتح الأمر";
+    // سقفُ المتأخّرين (§4.jt).
+    case "late_cap_hold": case "late_cap_approved": case "late_cap_rejected":
+    case "late_exclusion_request": case "late_exclusion_approved": case "late_exclusion_rejected":
+      return LATE_CAP_HISTORY_LABELS[actionType];
     case "status_change": {
       const n = (notes ?? "").trim();
       const hit = STATUS_CHANGE_PREFIXES.find((x) => n.startsWith(x.prefix));

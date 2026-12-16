@@ -75,6 +75,13 @@ export function notifyExamRequest(ex: Executor | null | undefined, p: {
   });
 }
 
+/** §4.jt — أمرٌ أُسند فوق حدّ المتأخرين ينتظر المالك: لا يصل خبيرَه شيءٌ قبل الاعتماد. */
+async function heldForLateCap(ex: Executor | null | undefined, orderId: number): Promise<boolean> {
+  const r = await (ex ?? db).execute(sql`SELECT 1 FROM expert_late_cap_requests
+     WHERE work_order_id = ${orderId} AND kind = 'assign' AND status = 'pending' LIMIT 1`);
+  return r.rows.length > 0;
+}
+
 export function notifyOrderAssigned(ex: Executor | null | undefined, p: {
   orderId: number; patientId: number; branchId: number | null; expertUserId: number; purpose?: string | null;
   serviceType?: string | null; actorUserId?: number | null;
@@ -83,6 +90,7 @@ export function notifyOrderAssigned(ex: Executor | null | undefined, p: {
 }) {
   return safe(ex, async () => {
     if (p.actorUserId && p.actorUserId === p.expertUserId) return;
+    if (await heldForLateCap(ex, p.orderId)) return;
     const c = await ctx(ex, p.patientId, p.branchId);
     const kind = p.kindLabel ?? PURPOSE_LABELS[p.purpose ?? "initial_build"] ?? "";
     await enqueueStaffEvent(ex, {
@@ -131,7 +139,7 @@ export function notifyOrderReassigned(ex: Executor | null | undefined, p: {
     if (p.oldExpertUserId === p.newExpertUserId) return;
     const c = await ctx(ex, p.patientId, p.branchId);
     const why = p.reason ? `\nالسبب: ${p.reason}` : "";
-    if (p.newExpertUserId !== p.actorUserId) {
+    if (p.newExpertUserId !== p.actorUserId && !(await heldForLateCap(ex, p.orderId))) {
       await enqueueStaffEvent(ex, {
         event: "order_reassigned", targetUserIds: [p.newExpertUserId],
         text: `🔁 حُوِّل إليك أمر التصنيع رقم ${p.orderId}: ${c.who}${c.branch}${why}`,
@@ -576,6 +584,59 @@ export function notifySocketRemakeRejected(ex: Executor | null | undefined, p: {
       event: "socket_remake_decided", targetUserIds: [p.requesterUserId],
       text: `❌ رُفض طلبك لإعادة القالب (أمر رقم ${p.orderId}): ${c.who}${p.note ? `\nالسبب: ${p.note}` : ""} — الأمر مستمرّ كما هو`,
       linkPath: `/patients/${p.patientId}`,
+    });
+  });
+}
+
+// ══ سقفُ المتأخّرين (§4.jt، ترحيل ٢٤٦) ═════════════════════════════════════════════════════════
+/** للمسؤول: إسنادٌ فوق الحدّ أو طلبُ إخراج حالةٍ من العدّاد ينتظر قراره. */
+export function notifyLateCapPending(ex: Executor | null | undefined, p: {
+  kind: "assign" | "exclude"; orderId: number; patientId: number; branchId: number | null;
+  expertName: string; lateCount: number; reason?: string | null; actorName: string | null; actorUserId: number | null;
+}) {
+  return safe(ex, async () => {
+    const c = await ctx(ex, p.patientId, p.branchId);
+    const lines = p.kind === "assign"
+      ? [
+        `⏳ إسنادٌ لخبيرٍ عنده ${p.lateCount} مرضى متأخرين ينتظر اعتمادك (أمر رقم ${p.orderId})`,
+        `${c.who}${c.branch}`,
+        `الخبير: ${p.expertName}`,
+        "الأمرُ لا يصل الخبيرَ قبل اعتمادك — وإن رفضت تختار خبيراً بديلاً",
+        p.actorName ? `أسنده: ${p.actorName}` : "",
+      ]
+      : [
+        `⏳ ${p.expertName} يطلب إخراج حالةٍ متأخرة من عدّاده (أمر رقم ${p.orderId})`,
+        `${c.who}${c.branch}`,
+        p.reason ? `السبب: ${p.reason}` : "",
+        `متأخروه الآن: ${p.lateCount}`,
+      ];
+    await enqueueStaffEvent(ex, {
+      event: "late_cap_pending", excludeUserId: p.actorUserId ?? null,
+      text: lines.filter(Boolean).join("\n"),
+      linkPath: "/payment-corrections#late-cap",
+    });
+  });
+}
+
+/** لطالبه: قرارُ المالك على الإسناد أو الإخراج. */
+export function notifyLateCapDecided(ex: Executor | null | undefined, p: {
+  kind: "assign" | "exclude"; approved: boolean; orderId: number; patientId: number; branchId: number | null;
+  requesterUserId: number | null; actorUserId: number | null; note?: string | null; replacementName?: string | null;
+}) {
+  return safe(ex, async () => {
+    if (!p.requesterUserId || p.requesterUserId === p.actorUserId) return;
+    const c = await ctx(ex, p.patientId, p.branchId);
+    const note = p.note ? `\nملاحظة: ${p.note}` : "";
+    const text = p.kind === "assign"
+      ? (p.approved
+        ? `✅ اعتمد د. ياسر الإسناد (أمر رقم ${p.orderId}): ${c.who} — وصل الأمرُ الخبير${note}`
+        : `↪️ رفض د. ياسر الإسناد (أمر رقم ${p.orderId}): ${c.who} — أُسند إلى ${p.replacementName ?? "خبير آخر"}${note}`)
+      : (p.approved
+        ? `✅ اعتمد د. ياسر إخراج الحالة من عدّادك (أمر رقم ${p.orderId}): ${c.who} — تبقى بموعدها وتذكيرها${note}`
+        : `❌ رفض د. ياسر إخراج الحالة من عدّادك (أمر رقم ${p.orderId}): ${c.who}${note}`);
+    await enqueueStaffEvent(ex, {
+      event: "late_cap_decided", targetUserIds: [p.requesterUserId], text,
+      linkPath: p.kind === "assign" ? `/patients/${p.patientId}` : `/manufacturing/orders/${p.orderId}`,
     });
   });
 }

@@ -88,6 +88,7 @@ import {
   devicePhaseOf, maintenanceDeviceBlocksSave, resolveMaintenanceDeviceTarget,
   UNREGISTERED_DEVICE,
 } from "./maintenance_device_target";
+import { ExpertOptionLabel, ExpertCapNotice } from "@/components/manufacturing/ExpertCapNotice";
 
 type Service = "prosthetic" | "medical_support";
 /** نفسُ نوعِ العملية القانونيّ — بلا نسخةٍ محلّية منه. */
@@ -875,16 +876,17 @@ export function NoExamOperationDialog({
                   لا يوجد خبير متاح لهذا الفرع
                 </p>
               ) : (
-                <Select value={expertId} onValueChange={setExpertId}>
+                <><Select value={expertId} onValueChange={setExpertId}>
                   <SelectTrigger data-testid="no-exam-op-expert">
                     <SelectValue placeholder="اختر الخبير" />
                   </SelectTrigger>
                   <SelectContent>
                     {experts.map((e) => (
-                      <SelectItem key={e.id} value={String(e.id)}>{e.displayName}</SelectItem>
+                      <SelectItem key={e.id} value={String(e.id)}><ExpertOptionLabel expert={e} /></SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
+                <ExpertCapNotice experts={experts as any} selectedId={expertId} /></>
               )}
             </div>
           )}

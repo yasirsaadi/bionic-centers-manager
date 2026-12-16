@@ -6,6 +6,7 @@
 // مفتاحُه ولا يُسقط الباقي. والأبوابُ القديمة باقيةٌ كما هي لمن يقرؤها.
 import type { Express } from "express";
 import { deliveryAlertBadge, orderCancelRequestsBadge, socketRemakesBadge, trialCallsBadge } from "../manufacturing/routes";
+import { lateCapBadge } from "../manufacturing/late_cap_routes";
 import { legacyReviewBadge, returnedBadge } from "../pending_charges/routes";
 import { trashBadge } from "../patients/trash_routes";
 import { worklistBadge } from "../medical/routes";
@@ -24,7 +25,7 @@ import { installmentsOverdueBadge } from "../installments/routes";
 export type SidebarBadges = Partial<Record<
   | "alertCount" | "returned" | "trash" | "worklist" | "returnedFromDoctor" | "decisionQueue" | "legacyReview"
   | "discountHistory" | "paymentCorrections" | "moneyCorrections" | "reserveWithdrawals" | "refunds"
-  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls" | "socketRemakes" | "orderCancelRequests",
+  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls" | "socketRemakes" | "orderCancelRequests" | "lateCap",
   number
 >>;
 
@@ -53,6 +54,7 @@ export function badgeSources(since: string | null): Record<keyof SidebarBadges, 
     trialCalls: trialCallsBadge,
     socketRemakes: socketRemakesBadge,
     orderCancelRequests: orderCancelRequestsBadge,
+    lateCap: lateCapBadge,
   };
 }
 

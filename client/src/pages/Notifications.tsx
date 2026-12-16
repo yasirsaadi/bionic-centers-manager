@@ -12,6 +12,7 @@ import {
 } from "./notifications_sections";
 import { hasRole } from "@shared/user_roles";
 import { BranchChip } from "@/components/BranchChip";
+import { ExpertLateCounter, LateExclusionButton, LateExclusionBadge, type LateExclusionState } from "@/components/manufacturing/LateCapPieces";
 
 interface AlertItem {
   orderId: number;
@@ -35,6 +36,8 @@ interface AlertItem {
   holdReasonCode: string | null;
   holdReasonLabel: string | null;
   holdNote: string | null;
+  /** §4.jt — حالُ طلب الإخراج من عدّاد المتأخرين. */
+  lateExclusion?: LateExclusionState;
 }
 
 const ALL_BRANCHES = "__all__";
@@ -61,6 +64,9 @@ function fmtDate(d: string): string {
 export default function Notifications() {
   const session = useBranchSession();
   const canOpenOrder = session?.isAdmin || hasRole(session, "branch_manager") || hasRole(session, "prosthetics_expert");
+  //  §4.jt — مَن يعمل خبيراً يرى عدّادَه، وبجانب كلّ حالةٍ متأخرةٍ له زرُّ «إخراج من العدّاد».
+  const worksAsExpert = hasRole(session, "prosthetics_expert") || Boolean((session as any)?.permissions?.canWorkAsExpert);
+  const myId = (session as any)?.userId as number | undefined;
 
   const { data, isLoading } = useQuery<{ alertCount: number; items: AlertItem[] }>({
     queryKey: ["/api/manufacturing/notifications"],
@@ -113,6 +119,8 @@ export default function Notifications() {
           مواعيد تسليم الأطراف والمساند: تنبيه قبل يومين، وقبل يوم، وفي يوم التسليم — ويتحوّل أخضر عند اكتمال التصنيع.
         </p>
       </div>
+
+      {worksAsExpert && <ExpertLateCounter />}
 
       {(branchOptions.length > 0 || expertOptions.length > 0) && (
         <div className="flex flex-wrap gap-3 mb-4">
@@ -200,6 +208,13 @@ export default function Notifications() {
                                 >
                                   متأخر {Math.abs(i.days)} يوم
                                 </Badge>
+                              )}
+                              {late && (
+                                <div>
+                                  {worksAsExpert && myId != null && i.expertUserId === myId
+                                    ? <LateExclusionButton orderId={i.orderId} patientName={i.patientName} state={i.lateExclusion} />
+                                    : <LateExclusionBadge state={i.lateExclusion} />}
+                                </div>
                               )}
                               {key === "completed" && (
                                 <Badge className="mt-1 text-xs bg-green-100 text-green-800 border-green-200">

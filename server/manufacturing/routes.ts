@@ -12,6 +12,7 @@ import type { Express } from "express";
 import { storage } from "../storage";
 import { logAudit } from "../accounting/ledger";
 import * as store from "./store";
+import { withLateCounts, isHeldForLateCap } from "./late_cap";
 import {
   TRIAL_ALREADY_AWAITING_ERROR, TRIAL_NOT_ELIGIBLE_ERROR, TRIAL_DATE_ERROR, TRIAL_NOT_AWAITING_ERROR, TRIAL_CALL_NOTE_ERROR,
   canDeliverTrialSocket, isTrialAwaiting, isValidTrialDate,
@@ -93,6 +94,7 @@ export function deliveryAlertFilters(req: Req): store.OrderFilters | null {
   if (onlyRoles(s, [store.EXPERT_ROLE])) {
     if (!s.userId) return null;
     filters.expertUserId = s.userId;
+    filters.hideLateCapHeld = true;   // §4.jt — الأمرُ المحجوز للاعتماد لا يصل خبيرَه
   } else if (s.isAdmin) {
     // all branches
   } else if (hasRole(s, "branch_manager")) {
@@ -164,6 +166,8 @@ export function buildDeliveryAlertItems(orders: store.OrderCard[], today: string
       holdReasonCode: o.holdReasonCode ?? null,
       holdReasonLabel: excuse === null ? null : (REASON_CODE_LABELS[excuse] ?? excuse),
       holdNote: o.holdNote ?? null,
+      //  §4.jt — حالُ طلب الإخراج من عدّاد المتأخرين: `pending` بانتظار المالك، `approved` خارج العدّاد.
+      lateExclusion: o.lateExclusion ?? null,
     };
     if (o.status === "completed") {
       // "Show it as completed on the scheduled date" — green info inside
@@ -278,7 +282,7 @@ export function registerManufacturingRoutes(app: Express, isAuthenticated: any) 
       if (Number.isFinite(orderId)) {
         const raw = await store.getRawOrder(orderId);
         if (raw && (isManager(s) || raw.branchId === s.branchId) && await reachesOrderPatient(s, raw)) {
-          return res.json(await store.getExpertsForBranch(raw.branchId));
+          return res.json(await withLateCounts(await store.getExpertsForBranch(raw.branchId)));
         }
       }
       if (branchId === undefined || !branchInScope(s, branchId)) branchId = s.branchId;
@@ -287,7 +291,8 @@ export function registerManufacturingRoutes(app: Express, isAuthenticated: any) 
       }
     }
     const experts = await store.getExpertsForBranch(branchId);
-    res.json(experts);
+    //  §4.jt — عدّادُ المتأخّرين بجانب كلّ اسم، و`overCap` لمن تجاوز الحدّ (يُسنَد باعتماد المالك).
+    res.json(await withLateCounts(experts));
   });
 
   // ---- expert's own orders ---------------------------------------------------
@@ -304,6 +309,7 @@ export function registerManufacturingRoutes(app: Express, isAuthenticated: any) 
     }
     const orders = await store.listOrders({
       expertUserId: s.userId,        // HARD isolation — never trust a client id
+      hideLateCapHeld: true,         // §4.jt — المحجوزُ لاعتماد المالك لا يظهر لخبيره
       branchId,
       serviceType: strOrU(req.query.serviceType),
       purpose: purposeOrU(req.query.purpose),
@@ -359,7 +365,8 @@ export function registerManufacturingRoutes(app: Express, isAuthenticated: any) 
     // works as an expert may open an order ASSIGNED to them. This lets a
     // manager-expert keep branch-wide access and an accountant-expert reach
     // their own assigned orders.
-    const assignedToMe = worksAsExpert(s) && raw.expertUserId === s.userId;
+    //  §4.jt — الأمرُ المحجوز لاعتماد المالك (خبيرٌ فوق حدّ المتأخّرين) ليس للخبير بعد.
+    const assignedToMe = worksAsExpert(s) && raw.expertUserId === s.userId && !(await isHeldForLateCap(raw.id));
     if (s.isAdmin) {
       // all
     } else if (isManager(s) && await reachesOrderPatient(s, raw)) {
@@ -899,7 +906,8 @@ export function registerManufacturingRoutes(app: Express, isAuthenticated: any) 
     if (!raw) { res.status(404).json({ error: "الأمر غير موجود" }); return null; }
     // Same union model as the read path: admin, manager-in-branch, or anyone
     // working as the assigned expert may WRITE to the order.
-    const assignedToMe = worksAsExpert(s) && raw.expertUserId === s.userId;
+    //  §4.jt — الأمرُ المحجوز لاعتماد المالك (خبيرٌ فوق حدّ المتأخّرين) ليس للخبير بعد.
+    const assignedToMe = worksAsExpert(s) && raw.expertUserId === s.userId && !(await isHeldForLateCap(raw.id));
     let authority: store.WriteAuthority;
     if (s.isAdmin) {
       // all

@@ -1837,6 +1837,49 @@ export const socketRemakeRequests = pgTable("socket_remake_requests", {
 ]);
 export type SocketRemakeRequest = typeof socketRemakeRequests.$inferSelect;
 
+// **سقفُ المتأخّرين لخبراء الأطراف** (§4.jt، ترحيل ٢٤٦) — طلبان يعتمدهما المالك:
+//  `assign` إسنادُ أمرٍ لخبيرٍ عنده أكثرُ من خمسة متأخرين (الأمرُ ينتظر والخبيرُ لا يراه)،
+//  و`exclude` إخراجُ حالةٍ متأخرة من عدّاد الخبير (تبقى بحالها وتذكيرها وموعدها).
+export const expertLateCapRequests = pgTable("expert_late_cap_requests", {
+  id: serial("id").primaryKey(),
+  kind: text("kind").notNull(), // assign | exclude
+  workOrderId: integer("work_order_id").references(() => prostheticWorkOrders.id).notNull(),
+  branchId: integer("branch_id"),
+  /** الخبيرُ المُسنَد إليه (`assign`) أو صاحبُ الأمر (`exclude`). */
+  expertUserId: integer("expert_user_id").notNull(),
+  /** خبيرُ الأمر قبل التحويل — `NULL` لأمرٍ جديد. */
+  previousExpertUserId: integer("previous_expert_user_id"),
+  /** عددُ المتأخرين لحظةَ الطلب. */
+  lateCount: integer("late_count").notNull().default(0),
+  reason: text("reason"),
+  status: text("status").notNull().default("pending"), // pending | approved | rejected | lapsed
+  requestedBy: integer("requested_by"),
+  requestedByName: text("requested_by_name"),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+  decidedBy: integer("decided_by"),
+  decidedByName: text("decided_by_name"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  decisionNote: text("decision_note"),
+  /** الخبيرُ البديل الذي اختاره المالكُ عند رفض الإسناد. */
+  replacementExpertUserId: integer("replacement_expert_user_id"),
+}, (t) => [
+  uniqueIndex("uq_elcr_one_pending").on(t.workOrderId, t.kind).where(sql`status = 'pending'`),
+  index("ix_elcr_status").on(t.status, t.kind),
+  index("ix_elcr_order").on(t.workOrderId),
+]);
+export type ExpertLateCapRequest = typeof expertLateCapRequests.$inferSelect;
+
+/** إشارةُ مدير الفرع «سأحلّ الأمر» على حالةٍ مستثناة — صفٌّ لكلّ إشارة. */
+export const expertLateExclusionAcks = pgTable("expert_late_exclusion_acks", {
+  id: serial("id").primaryKey(),
+  requestId: integer("request_id").references(() => expertLateCapRequests.id).notNull(),
+  userId: integer("user_id").notNull(),
+  userName: text("user_name"),
+  ackedAt: timestamp("acked_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("ix_elea_req_user").on(t.requestId, t.userId, t.ackedAt),
+]);
+
 // Custom statistics fields - allows creating custom metrics
 export const customStats = pgTable("custom_stats", {
   id: serial("id").primaryKey(),

@@ -18,6 +18,7 @@ import {
   discountBlocked, type DiscountDraft,
 } from "@/components/ServiceDiscountFields";
 import { hasRole } from "@shared/user_roles";
+import { ExpertOptionLabel, ExpertCapNotice } from "@/components/manufacturing/ExpertCapNotice";
 
 // Post-exam "تخصيص الطرف/المسند": the doctor decided the device specs and the
 // patient agreed to buy, so reception records the specs + the agreed price and
@@ -416,12 +417,13 @@ export function AssignExpertDialog({ patient, open, onOpenChange }: {
                 لا يوجد خبير متاح لهذا الفرع — أسنِد خبيراً لهذا الفرع من إدارة المستخدمين أولاً.
               </div>
             ) : (
-              <Select value={expertUserId ? String(expertUserId) : ""} onValueChange={(v) => setExpertUserId(Number(v))}>
+              <><Select value={expertUserId ? String(expertUserId) : ""} onValueChange={(v) => setExpertUserId(Number(v))}>
                 <SelectTrigger data-testid="select-assign-expert"><SelectValue placeholder="اختر الخبير" /></SelectTrigger>
                 <SelectContent>
-                  {experts.map((e) => (<SelectItem key={e.id} value={String(e.id)}>{e.displayName}</SelectItem>))}
+                  {experts.map((e) => (<SelectItem key={e.id} value={String(e.id)}><ExpertOptionLabel expert={e} /></SelectItem>))}
                 </SelectContent>
               </Select>
+              <ExpertCapNotice experts={experts as any} selectedId={expertUserId} /></>
             )}
             {proposedExpertName && (
               <p className="text-xs text-teal-800" data-testid="text-proposed-expert">
