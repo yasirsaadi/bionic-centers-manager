@@ -55,6 +55,9 @@ import { NewServiceModal } from "@/components/NewServiceModal";
 import { useQuery } from "@tanstack/react-query";
 import { formatMoney } from "@shared/digits";
 import {
+  RESTORE_MODE_LABEL, countText as sessionsCountText, restoreAmountWarning, restoreExplainText, restoreHintText, type RestorableDeletedPayment,
+} from "@shared/payment_restore_sessions";
+import {
   SETTLE_PHYSIO_TAG, SETTLE_MODE_LABEL, BUY_SESSIONS_LABEL, caseRemaining, settleAmountError,
 } from "@shared/payment_settle";
 
@@ -183,6 +186,23 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
   //  الافتراضُ حين عليه دين: السداد (هذا ما يحدث عند الشبّاك غالباً). `null` = لم يختر الموظّف بعد.
   //  عليه دين ⟵ السداد؛ والشراءُ بابُه «إضافة خدمة جديدة» (أدناه).
   const settleMode = canSettle;
+  //  ══ **«إعادة جلسات الدفعة المحذوفة»** (§4.jx — طلبُ المالك ٢٠٢٦-١٢-١٧) ══════════════════════════════════════════════
+  //  متبقٍّ سببُه حذفُ صفّ جلساتٍ مدفوعة ليس ديناً: الاختيارُ الأوّل (افتراضاً) يُطرح من المتبقي كالسداد ويعيد جلساتِ المحذوفة بنوعها
+  //  وعددها (يقرؤهما الخادم من لقطة الحذف)، و«سداد من المتبقي» بلا جلسات يبقى اختياراً.
+  const { data: restorable = [] } = useQuery<RestorableDeletedPayment[]>({
+    queryKey: ["/api/patients/:id", patientId, "restorable-deleted-sessions", physioCase?.id ?? null],
+    enabled: open && canSettle && physioCase != null,
+    queryFn: async () => {
+      const res = await fetch(`/api/patients/${patientId}/restorable-deleted-sessions?caseId=${physioCase!.id}`, { credentials: "include" });
+      if (!res.ok) return [];
+      return res.json();
+    },
+  });
+  //  `undefined` = الافتراض (أحدثُ محذوفة) · `null` = «سداد من المتبقي» بلا جلسات · رقمٌ = المحذوفةُ المختارة.
+  const [restorePick, setRestorePick] = useState<number | null | undefined>(undefined);
+  const restoreTarget: RestorableDeletedPayment | null = !settleMode || restorable.length === 0 ? null
+    : restorePick === null ? null
+      : restorable.find((r) => r.paymentId === restorePick) ?? restorable[0];
   //  ══ **«شراء جلسات جديدة» بابُه «إضافة خدمة جديدة»** (قرارُ المالك ٢٠٢٦-١١-٣٠) ══════════════════════════════════════════
   //  الشراءُ يرفع كلفةَ القسم بسعر الجلسات ثمّ يُدفع؛ و«تسجيل دفعة» يسدّد ما بقي وحده — فمريضٌ دفع كلَّ ما عليه كان يختار جلسةً هنا
   //  فيردّه الخادم («لا مبلغ متبقٍّ»). فلمريض العلاج الطبيعيّ (قسمُه معروفٌ بمتبقّيه) لا قائمةَ جلسات في هذه النافذة: زرُّ الشراء يفتح
@@ -390,6 +410,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
       if (installment.enabled) queryClient.invalidateQueries({ queryKey: ["/api/installments"] });
       setInstallment(emptyInstallmentDraft());
       setQiChoice(emptyQiChoice());
+      setRestorePick(undefined);
     };
     if (settleMode && physioCase) {
       const err = settleAmountError(values.amount, physioRemaining, (n) => formatMoney(n));
@@ -400,6 +421,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
         paymentTreatmentType: SETTLE_PHYSIO_TAG,
         sessionCount: null,
         settleCaseId: physioCase.id,
+        ...(restoreTarget ? { restoresPaymentId: restoreTarget.paymentId } : {}),
         ...qi.body,
         ...(installment.enabled ? { installmentPlan: draftToPayload(installment) } : {}),
       } as any, { onSuccess: afterSuccess });
@@ -426,6 +448,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
       setDeviceTarget("");
       setInstallment(emptyInstallmentDraft());
       setQiChoice(emptyQiChoice());
+      setRestorePick(undefined);
       form.reset();
     }
   };
@@ -521,7 +544,30 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
 
             {physioBuyRedirect && (
               <div className="space-y-2" data-testid="block-payment-mode">
-                {canSettle ? (
+                {canSettle && restorable.length > 0 ? (
+                  <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 space-y-2" data-testid="block-restore-deleted">
+                    {restorable.map((r) => (
+                      <p key={r.paymentId} className="text-xs leading-relaxed" data-testid={`text-restore-explain-${r.paymentId}`}>
+                        {restoreExplainText(r, (n) => formatMoney(n))}
+                      </p>
+                    ))}
+                    {restorable.map((r) => (
+                      <label key={r.paymentId} className="flex items-start gap-2 cursor-pointer">
+                        <input type="radio" name="restore-pick" className="mt-1"
+                          checked={restoreTarget?.paymentId === r.paymentId}
+                          onChange={() => setRestorePick(r.paymentId)} data-testid={`radio-restore-${r.paymentId}`} />
+                        <span><b>{RESTORE_MODE_LABEL}</b>{restorable.length > 1 ? ` (${sessionsCountText(r.sessionCount)} — ${r.treatmentType})` : ""}
+                          <span className="block text-xs text-amber-900">{restoreHintText(r)}</span></span>
+                      </label>
+                    ))}
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input type="radio" name="restore-pick" className="mt-1"
+                        checked={restoreTarget == null} onChange={() => setRestorePick(null)} data-testid="radio-restore-none" />
+                      <span><b>{SETTLE_MODE_LABEL}</b>
+                        <span className="block text-xs text-muted-foreground">بلا جلسات — المبلغ يُطرح من المتبقي على العلاج الطبيعي.</span></span>
+                    </label>
+                  </div>
+                ) : canSettle ? (
                   <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
                     <b>{SETTLE_MODE_LABEL}</b>
                     <span className="text-muted-foreground"> — المبلغ يُطرح من المتبقي على العلاج الطبيعي.</span>
@@ -698,7 +744,14 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
                   )}
                   {settleMode && (
                     <p className={`text-xs ${settleError ? "text-destructive font-medium" : "text-muted-foreground"}`} data-testid="text-settle-hint">
-                      {settleError ?? `يُطرح من المتبقي على العلاج الطبيعي — الحدّ الأعلى ${formatMoney(physioRemaining)}، ولا تُضاف جلسات.`}
+                      {settleError ?? (restoreTarget
+                        ? `يُطرح من المتبقي على العلاج الطبيعي — الحدّ الأعلى ${formatMoney(physioRemaining)}، وتعود ${sessionsCountText(restoreTarget.sessionCount)} (${restoreTarget.treatmentType}).`
+                        : `يُطرح من المتبقي على العلاج الطبيعي — الحدّ الأعلى ${formatMoney(physioRemaining)}، ولا تُضاف جلسات.`)}
+                    </p>
+                  )}
+                  {restoreTarget && !settleError && restoreAmountWarning(watchedAmount, restoreTarget, (n) => formatMoney(n)) && (
+                    <p className="rounded-md border border-amber-400 bg-amber-50 px-2 py-1.5 text-xs text-amber-900" data-testid="text-restore-amount-warning">
+                      {restoreAmountWarning(watchedAmount, restoreTarget, (n) => formatMoney(n))}
                     </p>
                   )}
                   <FormMessage />
