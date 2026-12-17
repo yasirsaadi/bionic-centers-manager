@@ -231,9 +231,10 @@ export async function rejectLateCap(id: number, p: Decision & { replacementExper
     await tx.execute(sql`INSERT INTO prosthetic_work_history (work_order_id, action_type, from_stage, to_stage, notes, performed_by)
       VALUES (${order.id}, 'late_cap_rejected', ${order.current_stage}, ${order.current_stage},
               ${`رفض ${p.userName ?? "د. ياسر"} إسنادَ الأمر إلى ${oldName} (${row.late_count} متأخرين) وأسنده إلى ${newName}${p.note ? ` — ${p.note}` : ""}`}, ${p.userId})`);
-    await tx.execute(sql`INSERT INTO prosthetic_work_history (work_order_id, action_type, from_stage, to_stage, notes, performed_by)
+    //  §4.ju — المستلمُ بالمعرّف، والمُرسِلُ فارغ: المحجوزُ لم يستلم الأمرَ قطّ، فلا «حُوِّل منك» عنده.
+    await tx.execute(sql`INSERT INTO prosthetic_work_history (work_order_id, action_type, from_stage, to_stage, notes, performed_by, to_expert_user_id)
       VALUES (${order.id}, 'reassigned', ${order.current_stage}, ${order.current_stage},
-              ${`تحويل من الخبير ${oldName} إلى ${newName} — السبب: رفض الإسناد فوق حدّ المتأخرين`}, ${p.userId})`);
+              ${`تحويل من الخبير ${oldName} إلى ${newName} — السبب: رفض الإسناد فوق حدّ المتأخرين`}, ${p.userId}, ${rep})`);
     await notifyOrderAssigned(tx, {
       orderId: Number(order.id), patientId: Number(order.patient_id), branchId: Number(order.branch_id),
       expertUserId: rep, purpose: order.purpose, serviceType: order.service_type, actorUserId: p.userId,

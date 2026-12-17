@@ -30,6 +30,7 @@ import {
 } from "@shared/manufacturing";
 import { BranchChip } from "@/components/BranchChip";
 import { LateCapHeldBadge, LateExclusionBadge } from "@/components/manufacturing/LateCapPieces";
+import { TransfersOutPanel, fmtTransferDate } from "@/components/manufacturing/TransfersOutPanel";
 
 interface OrderCard {
   id: number; patientId: number; patientName: string; branchId: number; branchName: string | null;
@@ -37,6 +38,8 @@ interface OrderCard {
   expertUserId: number; expertName: string | null; assignedAt: string | null; startedAt: string | null;
   //  آخرُ تحويلٍ من خبيرٍ إلى خبير (§4.ee) — «الأحدث أولاً» يرتّب بوصول الأمر إلى خبيره الحاليّ.
   reassignedAt?: string | null;
+  //  §4.ju — متى استلم الخبيرُ الحاليّ الأمرَ بالتحويل ومِمَّن.
+  transferReceived?: { at: string; fromName: string | null } | null;
   expectedDeliveryDate: string | null; completedAt: string | null; finalResult: string | null;
   reworkCount: number; daysInStage: number; isOverdue: boolean;
   //  سببُ التوقّف الحاليّ — يرسله `listOrders` منذ ٢٠٢٦-٠٨-٣١،
@@ -111,7 +114,12 @@ function OrderRow({ o }: { o: OrderCard }) {
                 <span>الخبير: {o.expertName ?? "—"}</span>
                 <span>الإسناد: {fmtDate(o.assignedAt)}</span>
                 {/*  التحويلُ يقول لماذا صعد الأمرُ في «الأحدث أولاً» (§4.ee). */}
-                {o.reassignedAt && <span data-testid={`row-reassigned-${o.id}`}>آخر تحويل: {fmtDate(o.reassignedAt)}</span>}
+                {/*  §4.ju — ومِمَّن ومتى استلمه الخبيرُ الحاليّ: يراه الجديدُ والمسؤولُ والمدير. */}
+                {o.transferReceived
+                  ? <span data-testid={`row-reassigned-${o.id}`} className="text-violet-800 font-semibold">
+                      استُلم{o.transferReceived.fromName ? ` من ${o.transferReceived.fromName}` : " بالتحويل"}: {fmtTransferDate(o.transferReceived.at)}
+                    </span>
+                  : o.reassignedAt && <span data-testid={`row-reassigned-${o.id}`}>آخر تحويل: {fmtDate(o.reassignedAt)}</span>}
                 <span>التسليم المتوقّع: {fmtDate(o.expectedDeliveryDate)}</span>
                 <span>في المرحلة منذ {o.daysInStage} يوم</span>
                 {o.reworkCount > 0 && <span>إعادة عمل فني: {o.reworkCount}</span>}
@@ -317,6 +325,9 @@ export default function Manufacturing() {
           </div>
         )}
       </div>
+
+      {/*  §4.ju — ما حُوِّل من الخبير إلى غيره: متى ولمن (للخبير وحده، ولا يظهر بلا تحويل). */}
+      {expertOnly && <TransfersOutPanel />}
 
       {/* Filters — صفٌّ واحد، والباقي تحت «مرشّحات أخرى» */}
       <div className="flex flex-wrap items-center gap-2 mb-2">

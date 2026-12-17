@@ -776,6 +776,11 @@ export interface OrderCard {
   assignedAt: string | null; // created_at
   /** آخرُ تحويلٍ من خبيرٍ إلى خبير (`reassigned` في التاريخ) أو `null` — «الأحدث أولاً» يرتّب بوصول الأمر إلى خبيره الحاليّ (§4.ee). */
   reassignedAt: string | null;
+  /**
+   * §4.ju — متى استلم الخبيرُ الحاليّ الأمرَ بالتحويل ومِمَّن (`null` لأمرٍ لم يُحوَّل). اليومُ يومُ التحويل،
+   * أو يومُ اعتماد المالك إن كان التحويلُ إلى خبيرٍ فوق حدّ المتأخرين (لم يره قبل الاعتماد).
+   */
+  transferReceived: { at: string; fromName: string | null } | null;
   startedAt: string | null;
   expectedDeliveryDate: string | null;
   completedAt: string | null;
@@ -977,23 +982,52 @@ async function enrichOrders(rows: any[]): Promise<OrderCard[]> {
   const hist = await db
     .select({
       workOrderId: WH.workOrderId, actionType: WH.actionType, fromStage: WH.fromStage, toStage: WH.toStage,
-      createdAt: WH.createdAt,
+      createdAt: WH.createdAt, fromExpertUserId: WH.fromExpertUserId,
     })
     .from(WH)
     .where(inArray(WH.workOrderId, ids));
   const histByOrder = new Map<number, StageHistoryRow[]>();
   //  وآخرُ تحويلٍ لكلّ أمر (§4.ee) — من الأسطر نفسِها، بلا استعلامٍ ثانٍ.
   const reassignedByOrder = new Map<number, Date>();
+  //  §4.ju — مَن سلّم الخبيرَ الحاليّ الأمرَ (آخرُ تحويل)، واعتمادُ المالك لإسنادٍ محجوز بعده هو يومُ الاستلام الفعليّ.
+  const lastTransferFrom = new Map<number, number | null>();
+  const capApprovedAt = new Map<number, Date>();
   for (const h of hist) {
     if (h.actionType === "reassigned" && h.createdAt) {
       const at = new Date(h.createdAt);
       const prev = reassignedByOrder.get(h.workOrderId);
-      if (!prev || at > prev) reassignedByOrder.set(h.workOrderId, at);
+      if (!prev || at > prev) {
+        reassignedByOrder.set(h.workOrderId, at);
+        lastTransferFrom.set(h.workOrderId, h.fromExpertUserId ?? null);
+      }
+    }
+    if (h.actionType === "late_cap_approved" && h.createdAt) {
+      const at = new Date(h.createdAt);
+      const prev = capApprovedAt.get(h.workOrderId);
+      if (!prev || at > prev) capApprovedAt.set(h.workOrderId, at);
     }
     const list = histByOrder.get(h.workOrderId) ?? [];
     list.push({ fromStage: h.fromStage, toStage: h.toStage, at: h.createdAt });
     histByOrder.set(h.workOrderId, list);
   }
+
+  const fromIds = Array.from(new Set(Array.from(lastTransferFrom.values()).filter((v): v is number => v != null)));
+  const fromNames = new Map<number, string>();
+  if (fromIds.length) {
+    const us = await db.select({ id: systemUsers.id, displayName: systemUsers.displayName })
+      .from(systemUsers).where(inArray(systemUsers.id, fromIds));
+    for (const u of us) fromNames.set(u.id, u.displayName);
+  }
+  const receivedOf = (orderId: number): { at: string; fromName: string | null } | null => {
+    const at = reassignedByOrder.get(orderId);
+    if (!at) return null;
+    const approved = capApprovedAt.get(orderId);
+    const fromId = lastTransferFrom.get(orderId) ?? null;
+    return {
+      at: (approved && approved > at ? approved : at).toISOString(),
+      fromName: fromId == null ? null : (fromNames.get(fromId) ?? `#${fromId}`),
+    };
+  };
 
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Baghdad" });
   return rows.map((r) => {
@@ -1027,6 +1061,7 @@ async function enrichOrders(rows: any[]): Promise<OrderCard[]> {
       expertName: r.expertName ?? null,
       assignedAt: r.assignedAt ? new Date(r.assignedAt).toISOString() : null,
       reassignedAt: reassignedByOrder.get(r.id)?.toISOString() ?? null,
+      transferReceived: receivedOf(r.id),
       startedAt: r.startedAt ? new Date(r.startedAt).toISOString() : null,
       expectedDeliveryDate: r.expectedDeliveryDate ? String(r.expectedDeliveryDate) : null,
       completedAt: r.completedAt ? new Date(r.completedAt).toISOString() : null,
@@ -2217,6 +2252,8 @@ export async function reassignExpertTx(
     fromStage: live.currentStage, toStage: live.currentStage,
     notes: `تحويل من الخبير ${await expertNameOf(tx, live.expertUserId)} إلى ${await expertNameOf(tx, params.newExpertUserId)} — السبب: ${params.reason}`,
     performedBy: params.performedBy,
+    //  §4.ju — الخبيران بالمعرّف: «حُوِّل منك» عند القديم و«استلمه من» عند الجديد.
+    fromExpertUserId: live.expertUserId, toExpertUserId: params.newExpertUserId,
   });
   //  §4.jt — التحويلُ إلى خبيرٍ فوق حدّ المتأخرين ينتظر المالك (وتحويلٌ جديد يُسقط طلباً معلَّقاً قبله).
   await holdAssignmentIfOverCapTx(tx, { orderId: params.orderId, expertUserId: params.newExpertUserId, previousExpertUserId: live.expertUserId, actorUserId: params.performedBy });
@@ -2833,6 +2870,7 @@ export async function approveSocketRemake(id: number, p: { userId: number | null
         workOrderId: o.id, actionType: "reassigned", fromStage: live.currentStage, toStage: live.currentStage,
         notes: `تحويل من الخبير ${await expertNameOf(tx, live.expertUserId)} إلى ${await expertNameOf(tx, claimed.expertUserId)} — السبب: إعادة قالب`,
         performedBy: p.userId,
+        fromExpertUserId: live.expertUserId, toExpertUserId: claimed.expertUserId,
       });
     }
     const [h] = await tx.insert(WH).values({
@@ -2870,4 +2908,55 @@ export async function rejectSocketRemake(id: number, p: { userId: number | null;
     await after(tx, claimed, o);
     return { request: claimed, order: o };
   });
+}
+
+// ---- §4.ju — ما حُوِّل من الخبير إلى غيره ------------------------------------------------------
+
+export interface TransferredOutRow {
+  historyId: number;
+  orderId: number;
+  patientName: string;
+  patientCode: string | null;
+  branchName: string | null;
+  serviceType: string;
+  /** يومُ التحويل — منه لم يعد الأمرُ عند هذا الخبير. */
+  at: string;
+  toName: string | null;
+  /** خبيرُ الأمر اليوم — قد يكون غيرَ المستلم لو حُوِّل ثانيةً، أو الخبيرَ نفسَه لو عاد إليه. */
+  currentExpertName: string | null;
+  backWithMe: boolean;
+  status: string;
+}
+
+/**
+ * **ما سُحب من الخبير** (طلبُ المالك ٢٠٢٦-١٢-١٧): كلُّ سطر `reassigned` مُرسِلُه هذا الخبير، الأحدثُ أوّلاً — لمريضٍ خارج السلّة.
+ * للقراءة وحدها: الخبيرُ القديم لا يفتح الأمرَ (العزلُ كما هو)، ويرى متى سلّمه ولمن.
+ */
+export async function listTransfersFromExpert(expertUserId: number, limit = 300): Promise<TransferredOutRow[]> {
+  const r = await db.execute(sql`
+    SELECT h.id AS history_id, o.id AS order_id, p.name AS patient_name, p.patient_code, b.name AS branch_name,
+           o.service_type, h.created_at AS at, tu.display_name AS to_name, cu.display_name AS current_name,
+           o.expert_user_id, o.status
+      FROM prosthetic_work_history h
+      JOIN prosthetic_work_orders o ON o.id = h.work_order_id
+      JOIN patients p ON p.id = o.patient_id AND p.deleted_at IS NULL
+      LEFT JOIN branches b ON b.id = o.branch_id
+      LEFT JOIN system_users tu ON tu.id = h.to_expert_user_id
+      LEFT JOIN system_users cu ON cu.id = o.expert_user_id
+     WHERE h.action_type = 'reassigned' AND h.from_expert_user_id = ${expertUserId}
+     ORDER BY h.created_at DESC, h.id DESC
+     LIMIT ${limit}`);
+  return ((r as any).rows ?? []).map((x: any) => ({
+    historyId: Number(x.history_id),
+    orderId: Number(x.order_id),
+    patientName: x.patient_name,
+    patientCode: x.patient_code ?? null,
+    branchName: x.branch_name ?? null,
+    serviceType: x.service_type,
+    at: new Date(x.at).toISOString(),
+    toName: x.to_name ?? null,
+    currentExpertName: x.current_name ?? null,
+    backWithMe: Number(x.expert_user_id) === expertUserId,
+    status: x.status,
+  }));
 }
