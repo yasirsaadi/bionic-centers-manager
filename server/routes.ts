@@ -84,6 +84,8 @@ import { registerPatientEditRulesRoutes, patientEditStateFor } from "./patients/
 import { registerNewExamRequestRoutes } from "./patients/new_exam_request";
 import { formatNumber, sameJsonMeaning, toEnglishDigits } from "@shared/digits";
 import { SETTLE_PHYSIO_TAG, caseRemaining, settleAmountError } from "@shared/payment_settle";
+import { RESTORE_NOT_AVAILABLE_ERROR, type RestorableDeletedPayment } from "@shared/payment_restore_sessions";
+import { listRestorableDeletedSessions } from "./payments/restore_deleted_sessions";
 import { applyEditLocks, dropDigitOnlyChanges, editLockMessage, lockedPatientFields } from "@shared/patient_edit_rules";
 import { parseSharedPhone } from "@shared/shared_phone";
 import { registerFollowupRoutes } from "./followup/routes";
@@ -5027,6 +5029,28 @@ export async function registerRoutes(
   });
 
   // Payments
+  //  ══ «إعادة جلسات الدفعة المحذوفة» (§4.jx) — ما تعرضه نافذةُ الدفعة لقسم العلاج الطبيعيّ ═══════════════════════
+  //  بوّابةُ «تسجيل دفعة» نفسُها (`canAddPayments`) ووصولُ الملفّ؛ والقسمُ قسمُ المريض.
+  app.get("/api/patients/:id/restorable-deleted-sessions", isAuthenticated, async (req, res) => {
+    const id = Number(req.params.id);
+    const caseId = Number(req.query.caseId);
+    if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(caseId) || caseId <= 0) {
+      return res.status(400).json({ message: "طلب غير صالح" });
+    }
+    const s = (req.session as any).branchSession;
+    if (!(s?.isAdmin || s?.permissions?.canAddPayments === true)) return res.status(403).json({ message: "غير مصرح" });
+    const patient = await storage.getPatient(id);
+    if (!patient || !(await reachesPatient(req, patient))) return res.status(404).json({ message: "المريض غير موجود" });
+    const physio = (await storage.getCasesByPatientId(id)).find((c: any) => c.id === caseId && c.caseType === "physiotherapy");
+    if (!physio) return res.json([]);
+    try {
+      return res.json(await listRestorableDeletedSessions(id, caseId));
+    } catch (err) {
+      console.error("[payments] تعذّرت قراءةُ الدفعات المحذوفة:", err);
+      return res.json([]);
+    }
+  });
+
   app.post(api.payments.create.path, isAuthenticated, async (req, res) => {
     // ══ حقولٌ للطلب لا للجدول ═══════════════════════════════════════════
     // تُنزَع قبل التحقّق والإدراج: `deviceEpisodeId` **لا يُقبل من العميل
@@ -5040,6 +5064,8 @@ export async function registerRoutes(
       installmentPlan: rawInstallmentPlan,
       //  «سداد من المتبقي» (`shared/payment_settle.ts`) — قسمُ العلاج الطبيعيّ الذي يُطرح المبلغُ من دينه، بلا جلسات.
       settleCaseId: rawSettleCaseId,
+      //  «إعادة جلسات الدفعة المحذوفة» (§4.jx) — مع `settleCaseId` وحده؛ النوعُ والعددُ من لقطة الحذف في الخادم.
+      restoresPaymentId: rawRestoresPaymentId,
       ...bodyWithoutEntries
     } = req.body ?? {};
     const input = api.payments.create.input.parse(bodyWithoutEntries);
@@ -5131,6 +5157,12 @@ export async function registerRoutes(
         return res.status(400).json({ message: "لا يوجد قسم علاج طبيعي بهذا الرقم على ملفّ هذا المريض" });
       }
       const amount = Number((req.body as any)?.amount);
+      const restoresPaymentId = rawRestoresPaymentId === undefined || rawRestoresPaymentId === null || rawRestoresPaymentId === ""
+        ? null : Number(rawRestoresPaymentId);
+      if (restoresPaymentId !== null && (!Number.isInteger(restoresPaymentId) || restoresPaymentId <= 0)) {
+        return res.status(400).json({ message: "الدفعة المحذوفة غير صالحة" });
+      }
+      let restored: RestorableDeletedPayment | null = null;
       const sUserId = branchSession?.userId ?? null;
       const sUserName = branchSession?.displayName ?? null;
       let settleInstallment: { id: number; caseId: number; totalAmount: number } | null = null;
@@ -5146,13 +5178,20 @@ export async function registerRoutes(
           const remaining = caseRemaining(row?.cost, row?.paid);
           const err = settleAmountError(amount, remaining, formatNumber);
           if (err) throw new InstallmentError(400, err);
+          //  «إعادة جلسات الدفعة المحذوفة» (§4.jx): تحت قفل المريض — المحذوفةُ ما زالت بلا إعادة، ونوعُها وعددُها من لقطة حذفها.
+          if (restoresPaymentId !== null) {
+            const list = await listRestorableDeletedSessions(Number(input.patientId), settleCaseId, tx);
+            restored = list.find((x) => x.paymentId === restoresPaymentId) ?? null;
+            if (!restored) throw new InstallmentError(409, RESTORE_NOT_AVAILABLE_ERROR);
+          }
           const p = await storage.createPayment({
             ...input,
             amount,
-            paymentTreatmentType: SETTLE_PHYSIO_TAG,
-            sessionCount: null,
+            paymentTreatmentType: restored ? restored.treatmentType : SETTLE_PHYSIO_TAG,
+            sessionCount: restored ? restored.sessionCount : null,
             isFreeSessions: false,
             caseId: settleCaseId,
+            ...(restored ? { restoresPaymentId: restored.paymentId } : {}),
           } as any, tx);
           if (installmentInput) {
             settleInstallment = await createPlanFromPaymentsTx(tx, [p], installmentInput, { userId: sUserId, userName: sUserName });
@@ -5161,6 +5200,10 @@ export async function registerRoutes(
         });
       } catch (err: any) {
         if (err instanceof InstallmentError) return res.status(err.status).json({ message: err.message });
+        //  طلبان متزامنان لإعادة الجلسات نفسِها: الفهرسُ الفريد يردّ الثاني.
+        if (err?.code === "23505" && String(err?.constraint ?? "").includes("restores_payment_id")) {
+          return res.status(409).json({ message: RESTORE_NOT_AVAILABLE_ERROR });
+        }
         console.error("[payments] فشلٌ غيرُ متوقَّع في السداد من المتبقي:", err);
         return res.status(500).json({ message: "تعذّر تسجيل الدفعة — لم يُحفَظ شيء. أعد المحاولة، وإن تكرّر فأبلغ المسؤول." });
       }
@@ -5168,7 +5211,7 @@ export async function registerRoutes(
         await createJournalForPayment(payment, sUserId);
         await logAudit({
           entityType: "payment", entityId: payment.id, action: "create", userId: sUserId, userName: sUserName,
-          branchId: payment.branchId, newValues: { ...payment, settleFromRemaining: true },
+          branchId: payment.branchId, newValues: { ...payment, settleFromRemaining: true, ...(restored ? { restoredDeletedPayment: restored } : {}) },
           ipAddress: req.ip ?? null, userAgent: req.get("user-agent") ?? null,
         });
         if (settleInstallment) {

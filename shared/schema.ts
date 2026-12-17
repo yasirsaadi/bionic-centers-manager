@@ -787,6 +787,8 @@ export const payments = pgTable("payments", {
   createdBy: integer("created_by"),
   /** البطاقةُ التي وصلها المبلغ حوالةً (ترحيل ٢٤٠ — §4.je): `null` نقد. يكتبها `insertPaymentRow` من نافذة الدفع وحدها. */
   qiCardId: integer("qi_card_id"),
+  /** الدفعةُ المحذوفة التي أعادت هذه الدفعةُ جلساتِها (ترحيل ٢٤٨ — §4.jx). معرّفٌ صرف بلا مفتاحٍ أجنبيّ، وفريدٌ حين يوجد. */
+  restoresPaymentId: integer("restores_payment_id"),
   /**
    * حلقة الجهاز التي يخصّها هذا الصفّ (migration 049). فارغة لكل صفٍّ قائم،
    * ولا يكتبها أحد بعد — هذه المرحلة أساسٌ بلا سلوك.
@@ -1925,7 +1927,7 @@ export const insertVisitSchema = createInsertSchema(visits).omit({ id: true, vis
   shift: z.string().optional().nullable(),
   customDate: z.string().optional().nullable(),
 });
-export const insertPaymentSchema = createInsertSchema(payments).omit({ id: true, qiCardId: true }).extend({
+export const insertPaymentSchema = createInsertSchema(payments).omit({ id: true, qiCardId: true, restoresPaymentId: true }).extend({
   date: z.string().optional().nullable(),
   paymentTreatmentType: z.string().optional().nullable(),
 });

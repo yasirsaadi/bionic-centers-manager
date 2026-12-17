@@ -1741,6 +1741,81 @@ async function main() {
       same("ع٩. **دفعتان متزامنتان لا تتجاوزان المتبقي معاً** (القفلُ)", [race.map((r) => r.status).sort(), await paymentCount(pT)], [[201, 400], 1]);
     }
 
+    // ══ قسم غ — «إعادة جلسات الدفعة المحذوفة» (§4.jx — طلبُ المالك ٢٠٢٦-١٢-١٧، تتمّةُ واقعة جهاد محمد) ═══════════════
+    //  صفُّ ١٠ جلسات بـ٣٥٠ ألفاً يُحذف فيبقى متبقٍّ ٣٥٠ ألفاً؛ إعادةُ المبلغ تعيد الجلسات بنوعها وعددها بلا كلفةٍ جديدة، ومرّةً واحدة.
+    {
+      const pR = await mkPatient("غ إعادة الجلسات", 1, 350000);
+      await q(`UPDATE patients SET is_physiotherapy = true WHERE id=$1`, [pR]);
+      const [cR] = await q<{ id: number }>(
+        `INSERT INTO patient_cases (patient_id, case_type, cost) VALUES ($1,'physiotherapy',350000) RETURNING id`, [pR]);
+      const listOf = async (sess: any = S.recvOk, caseId: number = cR.id) =>
+        http("GET", `/api/patients/${pR}/restorable-deleted-sessions?caseId=${caseId}`, sess);
+      const costOf = async () => Number((await q<{ cost: number }>(`SELECT cost FROM patient_cases WHERE id=$1`, [cR.id]))[0].cost);
+
+      //  (١) طريقُ الطلب والاعتماد — كما وقع: الموظّفُ يطلب الحذف بسببه والمسؤولُ يعتمد.
+      const payA = await mkPaymentRaw({ patientId: pR, branchId: 1, amount: 350000, paymentTreatmentType: "تمارين", sessionCount: 10, caseId: cR.id });
+      same("غ٠. **قبل الحذف لا شيءَ يُعاد**", (await listOf()).body, []);
+      const reqDel = await http("DELETE", `/api/payments/${payA}`, S.recvOk, { reason: "يجب ان يسجل خيار البطاقة" });
+      same("غ٠ب. طلبُ الحذف معلَّق", reqDel.status, 202);
+      const reqId = reqDel.body?.request?.id;
+      const appr = await http("POST", `/api/admin/payment-corrections/${reqId}/approve`, S.admin, {});
+      same("غ٠ج. والاعتمادُ يحذف الصفّ والكلفةُ باقية", [appr.status, await paymentCount(pR), await costOf()], [200, 0, 350000]);
+
+      const l1 = await listOf();
+      same("غ١. **المحذوفةُ تظهر بنوعها وعددها ومبلغها وسببها وطالبها**",
+        [l1.status, l1.body?.length, l1.body?.[0]?.paymentId, l1.body?.[0]?.treatmentType, l1.body?.[0]?.sessionCount,
+          l1.body?.[0]?.amount, l1.body?.[0]?.reason, l1.body?.[0]?.deletedBy],
+        [200, 1, payA, "تمارين", 10, 350000, "يجب ان يسجل خيار البطاقة", "ريام"]);
+      same("غ١ب. **ولا يراها مَن لا يضيف دفعات ولا فرعٌ آخر**",
+        [(await listOf(S.recvDenied)).status, (await listOf(S.recvB2)).status], [403, 404]);
+
+      //  العميلُ يرسل نوعاً وعدداً مزوَّرين — الخادمُ يكتب ما في لقطة الحذف.
+      const restore = await http("POST", "/api/payments", S.recvOk, {
+        patientId: pR, branchId: 1, amount: 350000, settleCaseId: cR.id, restoresPaymentId: payA,
+        paymentTreatmentType: "روبوت", sessionCount: 99 });
+      check(restore.status === 201, "غ٢. **إعادةُ المبلغ تُقبل**", JSON.stringify(restore.body));
+      const row = restore.body?.id ? await getPayment(restore.body.id) : null;
+      same("غ٢ب. **والصفُّ بنوع المحذوفة وعددها لا بما أرسله العميل، على القسم نفسِه، مربوطٌ بها**",
+        [row?.case_id, row?.payment_treatment_type, row?.session_count, row?.amount, row?.restores_payment_id, row?.is_free_sessions],
+        [cR.id, "تمارين", 10, 350000, payA, false]);
+      same("غ٢ج. **ولا كلفةَ جديدة — والمتبقي صفر**", [await costOf()], [350000]);
+      same("غ٢د. ولا تعود المحذوفةُ تُعرض", (await listOf()).body, []);
+
+      const again = await http("POST", "/api/payments", S.recvOk, {
+        patientId: pR, branchId: 1, amount: 1, settleCaseId: cR.id, restoresPaymentId: payA });
+      same("غ٣. **ولا تُعاد مرّتين** (والمتبقي صفرٌ أصلاً)", [again.status, await paymentCount(pR)], [400, 1]);
+
+      //  (٢) المسؤولُ يحذف مباشرةً — والسببُ من سطر التدقيق؛ ثمّ إعادةٌ بمبلغٍ أقلّ تمرّ (تنبيهٌ لا منع).
+      await q(`UPDATE patient_cases SET cost = cost + 225000 WHERE id=$1`, [cR.id]);
+      const payB = await mkPaymentRaw({ patientId: pR, branchId: 1, amount: 225000, paymentTreatmentType: "روبوت", sessionCount: 3, caseId: cR.id });
+      const del2 = await http("DELETE", `/api/payments/${payB}`, S.admin, { reason: "صف مكرر" });
+      same("غ٤. المسؤولُ يحذف مباشرةً", [del2.status, await paymentCount(pR)], [200, 1]);
+      const l2 = await listOf();
+      same("غ٤ب. **وتظهر بسبب المسؤول**", [l2.body?.length, l2.body?.[0]?.paymentId, l2.body?.[0]?.sessionCount, l2.body?.[0]?.reason?.startsWith("صف مكرر")],
+        [1, payB, 3, true]);
+      const wrongCase = await http("POST", "/api/payments", S.recvOk, {
+        patientId: pR, branchId: 1, amount: 1000, settleCaseId: cR.id, restoresPaymentId: payA });
+      same("غ٥. **محذوفةٌ أُعيدت من قبل تُردّ ٤٠٩ بلا كتابة**", [wrongCase.status, await paymentCount(pR)], [409, 1]);
+      const bad = await http("POST", "/api/payments", S.recvOk, {
+        patientId: pR, branchId: 1, amount: 1000, settleCaseId: cR.id, restoresPaymentId: "x" });
+      same("غ٥ب. ومعرّفٌ غيرُ صالح ٤٠٠", bad.status, 400);
+      const less = await http("POST", "/api/payments", S.recvOk, {
+        patientId: pR, branchId: 1, amount: 200000, settleCaseId: cR.id, restoresPaymentId: payB });
+      const rowB = less.body?.id ? await getPayment(less.body.id) : null;
+      same("غ٦. **مبلغٌ أقلّ يمرّ والجلساتُ كاملة**", [less.status, rowB?.session_count, rowB?.payment_treatment_type, rowB?.amount],
+        [201, 3, "روبوت", 200000]);
+
+      //  (٣) «سداد من المتبقي» بلا إعادةٍ يبقى كما كان.
+      const plain = await http("POST", "/api/payments", S.recvOk, { patientId: pR, branchId: 1, amount: 25000, settleCaseId: cR.id });
+      const rowP = plain.body?.id ? await getPayment(plain.body.id) : null;
+      same("غ٧. **والسدادُ بلا إعادة كما كان**", [plain.status, rowP?.session_count, rowP?.restores_payment_id], [201, null, null]);
+
+      //  (٤) الحذفُ على قسمٍ آخر أو هديةٌ لا يُعرضان.
+      const payG = await mkPaymentRaw({ patientId: pR, branchId: 1, amount: 0, paymentTreatmentType: "تمارين", sessionCount: 2, caseId: cR.id, isFreeSessions: true });
+      await http("DELETE", `/api/payments/${payG}`, S.admin, { reason: "هدية خطأ" });
+      same("غ٨. **حذفُ الهدية لا يُعرض للإعادة**", (await listOf()).body, []);
+    }
+
     console.log(`\n${failures === 0 ? "✅ كل فحوص صلاحية الدفعات ونطاق الفرع نجحت"
       : `❌ ${failures} فشل`}\n`);
   } finally {

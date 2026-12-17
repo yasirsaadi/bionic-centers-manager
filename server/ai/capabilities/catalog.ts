@@ -45,6 +45,7 @@ export interface Capability {
  * وُضع. والمفتاحُ مسارٌ حرفيّ.
  */
 export const BLOCKED: Record<string, string> = {
+  "/api/patients/:id/restorable-deleted-sessions": "اختيارُ «إعادة جلسات الدفعة المحذوفة» في نافذة الدفعة (§4.jx) — عرضٌ للنافذة، والحذفُ نفسُه في سجلّ التدقيق وطلبات التصحيح.",
   "/api/socket-remakes/patient/:patientId/pending": "علامةُ «طلبٌ ينتظر الاعتماد» في نافذة «إعادة قالب» لمريضٍ بعينه — عرضٌ للنافذة، والطلباتُ نفسُها في `/api/socket-remakes`.",
   "/api/admin/patient-whatsapp/status": "حالةُ بوّابة واتساب المرضى (§4.jm) — لوحةُ المسؤول للتفعيل والتجربة، لا سؤالٌ للمساعد.",
   "/api/late-cap/weekly-acks": "نافذةُ مدير الفرع الأسبوعية على الحالات المستثناة من عدّاد المتأخرين (§4.jt) — عرضٌ يُوقف الشاشةَ حتى يؤشّر، والحالاتُ نفسُها في `/api/late-cap/requests`.",
