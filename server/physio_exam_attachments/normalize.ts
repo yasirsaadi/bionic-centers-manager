@@ -19,7 +19,10 @@ export function isHeif(buf: Buffer): boolean {
   return HEIF_BRANDS.has(major);
 }
 
-export type NormalizedUpload = { buffer: Buffer; converted: boolean; from: string | null };
+export type NormalizedUpload = { buffer: Buffer; converted: boolean; from: string | null; pages?: number };
+
+/** أطولُ ضلعٍ لصفحة TIFF داخل ملفّ PDF — أصغرُ من الصورة المفردة كي تبقى ثلاثون صفحةً تحت حدّ الـ PDF. */
+export const TIFF_PAGE_MAX_SIDE = 2000;
 
 async function toJpeg(input: Buffer, raw?: { width: number; height: number }): Promise<Buffer> {
   const { default: sharp } = await import("sharp");
@@ -53,11 +56,44 @@ export async function normalizeAttachmentUpload(buf: Buffer): Promise<Normalized
     const { default: sharp } = await import("sharp");
     const meta = await sharp(buf, { animated: false }).metadata();
     if (!meta.format || meta.format === "pdf" || meta.format === "svg") return { buffer: buf, converted: false, from: null };
+    // ٢٠٢٦-١٢-١٧ (مراجعةُ Codex على #939): تقريرٌ ممسوح TIFF بعدّة صفحات كان يصير JPEG بصفحته الأولى وحدها بصمت —
+    // فالصفحاتُ كلُّها تُحفظ ملفَّ PDF واحداً بترتيبها، ويفحصه `sniffAttachment` بحدود الـ PDF كأيّ تقرير.
+    if (meta.format === "tiff" && (meta.pages ?? 1) > 1) {
+      return { buffer: await tiffPagesToPdf(buf, meta.pages!), converted: true, from: "image/tiff", pages: meta.pages };
+    }
     return { buffer: await toJpeg(buf), converted: true, from: `image/${meta.format}` };
   } catch (e) {
     console.warn("[attachments] image conversion failed:", (e as Error)?.message ?? e);
     return { buffer: buf, converted: false, from: null };
   }
+}
+
+async function tiffPagesToPdf(buf: Buffer, pages: number): Promise<Buffer> {
+  const { default: sharp } = await import("sharp");
+  const { PDFDocument } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  // صفحةٌ زائدة عن الحدّ تُحفظ ليردّها الفحصُ برسالته «أكثرُ من … صفحة» — لا قصَّ صامتاً.
+  const n = Math.min(pages, ATTACHMENT_LIMITS.maxPdfPages + 1);
+  for (let i = 0; i < n; i++) {
+    const { data, info } = await sharp(buf, { page: i, limitInputPixels: 268_402_689 })
+      .rotate()
+      .resize({ width: TIFF_PAGE_MAX_SIDE, height: TIFF_PAGE_MAX_SIDE, fit: "inside", withoutEnlargement: true })
+      .flatten({ background: "#ffffff" })
+      .jpeg({ quality: 80, mozjpeg: true })
+      .toBuffer({ resolveWithObject: true });
+    const img = await doc.embedJpg(data);
+    const page = doc.addPage([info.width, info.height]);
+    page.drawImage(img, { x: 0, y: 0, width: info.width, height: info.height });
+  }
+  return Buffer.from(await doc.save());
+}
+
+/** اسمُ الملفّ بعد التحويل بنوعه الحقيقيّ — JPEG أو PDF (TIFF بعدّة صفحات). */
+export function convertedName(name: string | null | undefined, buffer: Buffer): string {
+  if (buffer.subarray(0, 5).toString("latin1") !== "%PDF-") return jpgName(name);
+  const n = String(name ?? "").trim();
+  if (!n) return "";
+  return /\.[A-Za-z0-9]{2,5}$/.test(n) ? n.replace(/\.[A-Za-z0-9]{2,5}$/, ".pdf") : `${n}.pdf`;
 }
 
 /** اسمُ الملفّ بعد التحويل — «IMG_1234.HEIC» ⟵ «IMG_1234.jpg» فيُفتح من ملفّ المريض بنوعه الحقيقيّ. */

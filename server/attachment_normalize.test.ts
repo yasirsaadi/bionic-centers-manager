@@ -5,7 +5,7 @@
 //   د. التالفُ يُعاد كما هو فيردّه الفحصُ برسالته القديمة؛ والاتّجاهُ من EXIF.
 import sharp from "sharp";
 import { ATTACHMENT_LIMITS, checkNewAttachment } from "@shared/physio_exam_attachments";
-import { CONVERTED_MAX_SIDE, isHeif, jpgName, normalizeAttachmentUpload } from "./physio_exam_attachments/normalize";
+import { CONVERTED_MAX_SIDE, convertedName, isHeif, jpgName, normalizeAttachmentUpload } from "./physio_exam_attachments/normalize";
 import { sniffAttachment } from "./physio_exam_attachments/sniff";
 
 let failed = 0;
@@ -66,6 +66,27 @@ const HEIC = Buffer.from("AAAAGGZ0eXBoZWljAAAAAG1pZjFoZWljAAABLm1ldGEAAAAAAAAAIW
   const rr = await normalizeAttachmentUpload(await sharp(big).withMetadata({ orientation: 6 }).tiff().toBuffer());
   const sr = sniffAttachment(rr.buffer);
   same("د.٢ اتّجاهُ الكاميرا يُطبَّق عند التحويل", [sr?.width, sr?.height], [100, 400]);
+
+  //  هـ — TIFF بعدّة صفحات (مراجعةُ Codex على #939): الصفحاتُ كلُّها في PDF واحد، لا الأولى وحدها بصمت.
+  const { PDFDocument } = await import("pdf-lib");
+  const pageImgs = (n: number) => Promise.all(Array.from({ length: n }, (_, i) =>
+    sharp({ create: { width: 300 + i, height: 200, channels: 3, background: { r: (i * 40) % 256, g: 100, b: 200 } } }).png().toBuffer()));
+  const tiff3 = await sharp(await pageImgs(3), { join: { animated: true } }).tiff().toBuffer();
+  const pdfOf = async (b: Buffer) => { try { return await PDFDocument.load(b); } catch { return null; } };
+  const r3 = await normalizeAttachmentUpload(tiff3);
+  const pdf3 = await pdfOf(r3.buffer);
+  const s3 = sniffAttachment(r3.buffer);
+  const c3 = checkNewAttachment({ mime: s3!.mime, sizeBytes: r3.buffer.length, pages: pdf3?.getPageCount() ?? null, width: null, height: null }, []);
+  same("هـ.١ TIFF بثلاث صفحات ⟵ PDF بثلاث صفحاتٍ مقبول", [r3.converted, r3.from, r3.pages, s3?.mime, pdf3?.getPageCount(), pdf3?.getPage(2).getWidth(), c3.ok],
+    [true, "image/tiff", 3, "application/pdf", 3, 302, true]);
+  same("هـ.٢ اسمُه PDF", [convertedName("scan.tif", r3.buffer), convertedName("IMG.HEIC", Buffer.from([0xff, 0xd8, 0xff]))], ["scan.pdf", "IMG.jpg"]);
+  const tiffBig = await sharp(await pageImgs(ATTACHMENT_LIMITS.maxPdfPages + 2), { join: { animated: true } }).tiff().toBuffer();
+  const rb = await normalizeAttachmentUpload(tiffBig);
+  const pdfB = await pdfOf(rb.buffer);
+  const cb = checkNewAttachment({ mime: "application/pdf", sizeBytes: rb.buffer.length, pages: pdfB?.getPageCount() ?? null, width: null, height: null }, []);
+  same("هـ.٣ أطولُ من حدّ الصفحات ⟵ يُردّ برسالةٍ عربية لا يُقصّ", [cb.ok, (cb as any).code, /صفحة/.test((cb as any).error ?? "")], [false, "attachment_pages", true]);
+  const r1 = await normalizeAttachmentUpload(tif);
+  same("هـ.٤ TIFF بصفحةٍ واحدة يبقى JPEG", [sniffAttachment(r1.buffer)?.mime, r1.pages], ["image/jpeg", undefined]);
 
   console.log(failed ? `\n✗ ${failed} failed` : "\n✓ all passed");
   process.exit(failed ? 1 : 0);
