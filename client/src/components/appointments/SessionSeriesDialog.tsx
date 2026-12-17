@@ -45,12 +45,13 @@ const WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأر�
 const tomorrow = () => baghdadTodayYmd(new Date(Date.now() + 24 * 3600_000));
 export const seriesOptionsKey = (patientId: number) => ["/api/patients", patientId, "session-series-options"];
 
-export function useSeriesOptions(patientId: number | null, enabled: boolean) {
+export function useSeriesOptions(patientId: number | null, enabled: boolean, refetchOnMount = true) {
   return useQuery<SeriesOptions | null>({
     queryKey: seriesOptionsKey(patientId ?? 0),
     enabled: enabled && patientId != null,
     retry: false,
     staleTime: 0,
+    refetchOnMount,
     queryFn: async () => {
       const r = await fetch(`/api/patients/${patientId}/session-series-options`, { credentials: "include" });
       return r.ok ? r.json() : null;
@@ -64,7 +65,9 @@ export function SessionSeriesDialog({ open, onOpenChange, patientId, patientName
   const { toast } = useToast();
   const qc = useQueryClient();
   const session = useBranchSession() as any;
-  const opts = useSeriesOptions(patientId, open);
+  //  بعد الشراء: النافذةُ التلقائية جلبت نسخةً بعد الإشارة، فلا جلبَ عند التركيب — كان التركيبُ يجلب فتختفي النافذةُ أثناء الجلب
+  //  ثمّ تُركَّب فتجلب… حلقةٌ بلا نهاية (§4.jw — ستُّ طلباتٍ في الثانية ثلاثَ ساعات يوم ٢٠٢٦-١٢-١٣).
+  const opts = useSeriesOptions(patientId, open, !afterPurchase);
   const { data: branches = [] } = useQuery<BranchRow[]>({ queryKey: ["/api/branches"], enabled: open });
   const o = opts.data ?? null;
   const [mode, setMode] = useState<SeriesMode>(initialMode);
@@ -320,13 +323,18 @@ export function SessionSeriesNotice() {
   //  بعد نافذة «نزّل التطبيق» إن ظهرت — نافذةٌ واحدة في كلّ مرّة.
   const ready = patientId != null && allowed && inviteDone;
   const opts = useSeriesOptions(patientId, ready);
-  const done = () => { if (patientId != null) pushedAt.delete(patientId); queue = queue.filter((x) => x !== patientId); emit(); };
+  //  ظهرت النافذةُ لهذا المريض ⟵ تبقى ظاهرةً أثناء أيّ جلبٍ لاحق (إشارةُ التحديث الحيّ مثلاً)، فلا تُهدم وتُركَّب (§4.jw).
+  const [shownFor, setShownFor] = useState<number | null>(null);
+  const done = () => { setShownFor(null); if (patientId != null) pushedAt.delete(patientId); queue = queue.filter((x) => x !== patientId); emit(); };
   const fresh = opts.isFetched && !opts.isFetching && opts.dataUpdatedAt >= (pushedAt.get(patientId ?? 0) ?? 0);
   useEffect(() => { if (ready && opts.isFetched && !fresh && !opts.isFetching) void opts.refetch(); }); // eslint-disable-line react-hooks/exhaustive-deps
   //  مَن لا يحدّد المواعيد، أو لا شيءَ باقٍ بلا موعد ⟵ لا نافذة.
-  const nothing = !allowed || (fresh && (!opts.data || opts.data.toSchedule.paid + opts.data.toSchedule.gift === 0));
+  const nothing = !allowed || (fresh && shownFor !== patientId && (!opts.data || opts.data.toSchedule.paid + opts.data.toSchedule.gift === 0));
   useEffect(() => { if (patientId != null && nothing) done(); }); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!ready || nothing || !fresh) return null;
+  const visible = fresh || (patientId != null && shownFor === patientId);
+  const show = ready && !nothing && visible;
+  useEffect(() => { if (show && shownFor !== patientId) setShownFor(patientId); }); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!show) return null;
   //  مفتاحٌ لكلّ مريض: نافذةٌ جديدة بلا فرع المريض السابق وملاحظته (مراجعةُ الفرع).
   return <SessionSeriesDialog key={patientId!} open onOpenChange={(v) => { if (!v) done(); }} patientId={patientId!} afterPurchase
     patientName={opts.data?.patientName ? `${opts.data.patientName}${opts.data.patientCode ? ` (${opts.data.patientCode})` : ""}` : null} />;
