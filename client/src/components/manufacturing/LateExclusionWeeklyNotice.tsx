@@ -52,7 +52,7 @@ export function LateExclusionWeeklyNotice() {
         <ul className="space-y-2" data-testid="late-exclusion-weekly-list">
           {items.map((i) => (
             <li key={i.id} className="rounded-md border bg-white p-3 text-sm leading-6" data-testid={`late-exclusion-weekly-row-${i.id}`}>
-              <a href={`/manufacturing/${i.workOrderId}`} className="font-semibold text-slate-900 hover:underline break-words">
+              <a href={`/manufacturing/orders/${i.workOrderId}`} className="font-semibold text-slate-900 hover:underline break-words">
                 {i.patientName}
               </a>
               {i.patientCode && <span className="text-slate-500"> · {i.patientCode}</span>}

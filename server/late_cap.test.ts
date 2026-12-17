@@ -15,6 +15,7 @@ import { pool } from "./db";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { softDeletePatient } from "./patients/trash_store";
+import { buildExpertDueDigests } from "./staff_telegram/digests";
 import { stagesForOrder } from "@shared/manufacturing";
 import {
   overLateCap, cleanExclusionReason, exclusionAckDue, expertCapLabel, decodeLateCapHeld, encodeLateCapHeld, LATE_CAP_HELD_HEADER,
@@ -271,8 +272,34 @@ async function main() {
     // تحويلٌ ثانٍ يُسقط المعلَّق قبله
     const E = await mkOrder("تحويلان", { expert: EXPERT2 });
     await reassign(E.orderId, EXPERT);
+    await clearOutbox();
     await reassign(E.orderId, MGREXP, S.mgr);
     same("د٩. **تحويلٌ جديد يُسقط الطلبَ المعلَّق** — lapsed ولا معلَّقَ باقٍ", (await pendingOf(E.orderId)).map((r) => r.status), ["lapsed"]);
+    //  مراجعةُ Codex على #947 — المحجوزُ لم يستلم الأمرَ قطّ: لا «حُوِّل منك» عنده ولا «استلمه منه» عند الجديد ولا «سُحب منك».
+    const lastRe = (await q(`SELECT from_expert_user_id f, to_expert_user_id t FROM prosthetic_work_history
+       WHERE work_order_id=$1 AND action_type='reassigned' ORDER BY id DESC LIMIT 1`, [E.orderId]))[0];
+    same("د١٠. **التحويلُ من خبيرٍ محجوز بلا مُرسِل** — المستلمُ بالمعرّف والمُرسِلُ فارغ", [lastRe?.f ?? null, Number(lastRe?.t)], [null, MGREXP]);
+    const ob4 = await outbox();
+    check(!ob4.some((r) => (r.target_user_ids ?? []).map(Number).includes(EXPERT)), "د١١. **ولا تنبيهَ «سُحب منك» للخبير المحجوز**", JSON.stringify(ob4));
+    //  والتحويلُ من خبيرٍ مستلمٍ فعلاً يبقى بمُرسِله.
+    const E2 = await mkOrder("تحويلٌ عاديّ", { expert: EXPERT2 });
+    await reassign(E2.orderId, MGREXP, S.mgr);
+    const re2 = (await q(`SELECT from_expert_user_id f FROM prosthetic_work_history WHERE work_order_id=$1 AND action_type='reassigned' ORDER BY id DESC LIMIT 1`, [E2.orderId]))[0];
+    same("د١٢. والتحويلُ من خبيرٍ غير محجوز بمُرسِله كما كان", Number(re2?.f), EXPERT2);
+
+    // مراجعةُ Codex على #946 — الملخّصُ الصباحيّ لا يذكر الأمرَ المحجوز
+    const Dg = await mkOrder("ملخّص محجوز", { expert: EXPERT2 });
+    await reassign(Dg.orderId, EXPERT);
+    await q(`UPDATE prosthetic_work_orders SET expected_delivery_date=$2 WHERE id=$1`, [Dg.orderId, daysAgo(-1)]);
+    check((await pendingOf(Dg.orderId)).some((r) => r.status === "pending"), "د١٣. أمرُ الملخّص محجوز", "");
+    await q(`INSERT INTO staff_notification_prefs (user_id, event_type) VALUES ($1,'expert_due_digest') ON CONFLICT DO NOTHING`, [EXPERT]);
+    await clearOutbox();
+    await buildExpertDueDigests();
+    const dg = await q(`SELECT text FROM staff_notification_outbox WHERE event_type='expert_due_digest' AND $1 = ANY(target_user_ids) ORDER BY id DESC LIMIT 1`, [EXPERT]);
+    check(dg.length === 1 && dg[0].text.includes(`أمر ${late[1]}`), "د١٤. الملخّصُ وصل الخبيرَ بأوامره", JSON.stringify(dg));
+    check(dg.length === 1 && !dg[0].text.includes(`أمر ${Dg.orderId}`), "د١٥. **والأمرُ المحجوز ليس فيه**", JSON.stringify(dg));
+    await q(`DELETE FROM staff_notification_prefs WHERE user_id=$1 AND event_type='expert_due_digest'`, [EXPERT]);
+    await q(`DELETE FROM staff_notification_outbox WHERE event_type='expert_due_digest' AND $1 = ANY(target_user_ids)`, [EXPERT]);
 
     // ══ هـ. الإخراجُ من العدّاد ══════════════════════════════════════════════════════════
     console.log("\n── هـ. الإخراج من العدّاد ──");

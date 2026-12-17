@@ -2243,6 +2243,13 @@ export async function reassignExpertTx(
       && (live.currentStage !== firstStageFor(params.serviceType, params.purpose) || !!live.startedAt)) {
     throw new WorkOrderConflictError(live);
   }
+  //  §4.jt/§4.ju — الخبيرُ المحجوزُ إسنادُه (ينتظر اعتماد سقف المتأخرين) لم يستلم الأمرَ قطّ:
+  //  يُقرأ تحت قفل الأمر قبل أن يُسقطه `holdAssignmentIfOverCapTx`، فلا «حُوِّل منك» عنده
+  //  ولا «استلمه من» باسمه عند الجديد ولا «سُحب منك» يصله — كما يفعل `rejectLateCap`.
+  const prevHeld = (await tx.execute(sql`SELECT 1 FROM expert_late_cap_requests
+     WHERE work_order_id = ${params.orderId} AND kind = 'assign' AND status = 'pending'
+       AND expert_user_id = ${live.expertUserId} LIMIT 1`)).rows.length > 0;
+  const fromExpert = prevHeld ? null : live.expertUserId;
   const [updated] = await tx.update(WO)
     .set({ expertUserId: params.newExpertUserId, updatedAt: new Date() })
     .where(eq(WO.id, params.orderId)).returning();
@@ -2253,14 +2260,14 @@ export async function reassignExpertTx(
     notes: `تحويل من الخبير ${await expertNameOf(tx, live.expertUserId)} إلى ${await expertNameOf(tx, params.newExpertUserId)} — السبب: ${params.reason}`,
     performedBy: params.performedBy,
     //  §4.ju — الخبيران بالمعرّف: «حُوِّل منك» عند القديم و«استلمه من» عند الجديد.
-    fromExpertUserId: live.expertUserId, toExpertUserId: params.newExpertUserId,
+    fromExpertUserId: fromExpert, toExpertUserId: params.newExpertUserId,
   });
   //  §4.jt — التحويلُ إلى خبيرٍ فوق حدّ المتأخرين ينتظر المالك (وتحويلٌ جديد يُسقط طلباً معلَّقاً قبله).
   await holdAssignmentIfOverCapTx(tx, { orderId: params.orderId, expertUserId: params.newExpertUserId, previousExpertUserId: live.expertUserId, actorUserId: params.performedBy });
   //  **تنبيهُ الخبيرين** (§4.by، وقرارُ المالك): الجديدُ «حُوِّل إليك»، والسابقُ «سُحب منك».
   await notifyOrderReassigned(tx, {
     orderId: params.orderId, patientId: updated.patientId, branchId: updated.branchId,
-    oldExpertUserId: live.expertUserId, newExpertUserId: params.newExpertUserId,
+    oldExpertUserId: fromExpert, newExpertUserId: params.newExpertUserId,
     reason: params.reason, actorUserId: params.performedBy,
   });
   return updated;

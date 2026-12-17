@@ -59,6 +59,9 @@ export async function buildExpertDueDigests(): Promise<number> {
          AND wo.status NOT IN ('completed', 'cancelled')
          AND wo.expected_delivery_date IS NOT NULL
          AND wo.expected_delivery_date <= d.today + 1
+         --  §4.jt — الأمرُ المحجوزُ لاعتماد سقف المتأخرين لا يصل خبيرَه قبل الاعتماد.
+         AND NOT EXISTS (SELECT 1 FROM expert_late_cap_requests lch
+                          WHERE lch.work_order_id = wo.id AND lch.kind = 'assign' AND lch.status = 'pending')
        ORDER BY wo.expected_delivery_date, wo.id`);
     const rows = r.rows as any[];
     if (!rows.length) continue;
