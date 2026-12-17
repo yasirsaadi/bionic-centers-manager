@@ -321,6 +321,13 @@ export function registerManufacturingRoutes(app: Express, isAuthenticated: any) 
     res.json(orders);
   });
 
+  // ---- §4.ju — ما حُوِّل من الخبير إلى غيره (للقراءة وحدها) -------------------
+  app.get("/api/manufacturing/my-transfers-out", isAuthenticated, async (req: Req, res) => {
+    const s = getSession(req);
+    if (!worksAsExpert(s) || !s.userId) return res.status(403).json({ error: "غير مصرح" });
+    res.json(await store.listTransfersFromExpert(s.userId));   // الخبيرُ من الجلسة وحدها
+  });
+
   // ---- admin / manager order list -------------------------------------------
   app.get("/api/manufacturing/orders", isAuthenticated, async (req: Req, res) => {
     const s = getSession(req);

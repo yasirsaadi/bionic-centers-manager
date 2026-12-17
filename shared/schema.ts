@@ -1797,6 +1797,9 @@ export const prostheticWorkHistory = pgTable("prosthetic_work_history", {
   notes: text("notes"),
   performedBy: integer("performed_by").references(() => systemUsers.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  //  §4.ju (ترحيل 247) — لسطر `reassigned` وحده: الخبيرُ الذي سُحب منه الأمرُ والذي استلمه.
+  fromExpertUserId: integer("from_expert_user_id"),
+  toExpertUserId: integer("to_expert_user_id"),
 });
 
 export const prostheticReworkEvents = pgTable("prosthetic_rework_events", {

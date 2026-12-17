@@ -192,6 +192,7 @@ export const DESCRIBED: Record<string, { d: string; q?: string[]; f?: true }> = 
   "/api/manufacturing/orders": { d: "قائمةُ أوامر التصنيع والصيانة بحالاتها ومراحلها وخبرائها.", q: ["branchId", "status", "serviceType", "expertUserId"] },
   "/api/manufacturing/orders/:id": { d: "تفصيلُ أمرِ تصنيعٍ واحد: مراحلُه وسجلُّه وموادُّه ومواصفاتُ جهازه." },
   "/api/manufacturing/my-orders": { d: "أوامرُ التصنيع المسنَدة إلى صاحب الجلسة نفسِه (للخبير)." },
+  "/api/manufacturing/my-transfers-out": { d: "الأطرافُ التي حُوِّلت من الخبير صاحب الجلسة إلى خبيرٍ آخر: يومُ التحويل والمستلمُ وخبيرُها اليوم (للخبير)." },
   "/api/manufacturing/experts": { d: "خبراءُ الأطراف الفعّالون في فرعٍ محدَّد.", q: ["branchId"] },
   "/api/manufacturing/patient/:patientId/orders": { d: "أوامرُ التصنيع والصيانة لمريضٍ بعينه." },
   "/api/manufacturing/patient/:patientId/summary": { d: "ملخّصُ حالة التصنيع في بطاقة المريض." },
