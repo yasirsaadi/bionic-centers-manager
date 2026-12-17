@@ -43,6 +43,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { deleteSessionsWarning } from "@shared/payment_delete_sessions";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -258,7 +259,7 @@ export default function PatientDetails() {
   // (تحكّمُ تصحيح الدفعات، القسم ب، 2026-08-29).
   const [editPaymentReason, setEditPaymentReason] = useState<string>("");
   // تأكيدُ حذف دفعة — بسببٍ إلزاميّ دائماً، محميٌّ كان الحذفُ أم مباشراً.
-  const [deletingPayment, setDeletingPayment] = useState<{ id: number; deviceEpisodeId: number | null } | null>(null);
+  const [deletingPayment, setDeletingPayment] = useState<{ id: number; deviceEpisodeId: number | null; sessionCount?: unknown; isFreeSessions?: unknown; paymentTreatmentType?: unknown } | null>(null);
   //  **«هل البيعُ نفسُه خطأ؟»** (قرارُ المالك ٢٠٢٦-١٢-٠٧، §4.jg التكملة): سؤالٌ إلزاميّ للمسؤول حين تُحذف دفعةُ بيع جهاز.
   //  «نعم» تحذف الدفعةَ ثمّ تفتح «تصحيح / إلغاء العملية» على جهازها، و«لا» تحذفها وحدها ويبقى البيعُ ديناً.
   const [saleIsWrong, setSaleIsWrong] = useState<"yes" | "no" | null>(null);
@@ -1919,7 +1920,7 @@ export default function PatientDetails() {
                                   variant="ghost"
                                   size="icon"
                                   className="text-red-500 hover:text-red-700 hover:bg-red-50"
-                                  onClick={() => { setDeletePaymentReason(""); setDeletingPayment({ id: payment.id, deviceEpisodeId: (payment as any).deviceEpisodeId ?? null }); }}
+                                  onClick={() => { setDeletePaymentReason(""); setDeletingPayment({ id: payment.id, deviceEpisodeId: (payment as any).deviceEpisodeId ?? null, sessionCount: payment.sessionCount, isFreeSessions: (payment as any).isFreeSessions, paymentTreatmentType: payment.paymentTreatmentType }); }}
                                   disabled={isDeletingPayment || (paymentRequestsAll && Boolean(payment.pendingCorrection))}
                                   title={paymentRequestsAll && payment.pendingCorrection ? "على هذه الدفعة طلبٌ ينتظر اعتماد المسؤول — لا يُقدَّم طلبٌ ثانٍ حتى يُعتمد أو يُرفض" : undefined}
                                   data-testid={`button-delete-payment-${payment.id}`}
@@ -2739,6 +2740,12 @@ export default function PatientDetails() {
             <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 leading-6" data-testid="delete-payment-sale-warning">
               هذه الدفعة مرتبطة ببيع جهاز. حذفُها يُنقص «المدفوع» وحده، ويبقى الجهاز وكلفتُه على المريض فيظهر مبلغٌ متبقٍّ.
               إن كان البيعُ نفسُه مكرّراً أو خاطئاً فلا تحذف الدفعة، بل استعمل «تصحيح / إلغاء العملية» على بطاقة الجهاز: يلغي الجهازَ وكلفتَه ويردّ دفعتَه معاً.
+            </div>
+          )}
+          {/*  ══ **صفٌّ يحمل جلسات** (واقعةُ جهاد محمد — §4.jv): حذفُه يُسقطها وتبقى الكلفة. تنبيهٌ لا منع. ══ */}
+          {deleteSessionsWarning(deletingPayment) && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 leading-6" data-testid="delete-payment-sessions-warning">
+              {deleteSessionsWarning(deletingPayment)}
             </div>
           )}
           <div className="space-y-2 py-2">
