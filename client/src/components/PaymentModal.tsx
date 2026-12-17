@@ -189,15 +189,22 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
   //  ══ **«إعادة جلسات الدفعة المحذوفة»** (§4.jx — طلبُ المالك ٢٠٢٦-١٢-١٧) ══════════════════════════════════════════════
   //  متبقٍّ سببُه حذفُ صفّ جلساتٍ مدفوعة ليس ديناً: الاختيارُ الأوّل (افتراضاً) يُطرح من المتبقي كالسداد ويعيد جلساتِ المحذوفة بنوعها
   //  وعددها (يقرؤهما الخادم من لقطة الحذف)، و«سداد من المتبقي» بلا جلسات يبقى اختياراً.
-  const { data: restorable = [] } = useQuery<RestorableDeletedPayment[]>({
+  const restorableQ = useQuery<RestorableDeletedPayment[]>({
     queryKey: ["/api/patients/:id", patientId, "restorable-deleted-sessions", physioCase?.id ?? null],
     enabled: open && canSettle && physioCase != null,
     queryFn: async () => {
       const res = await fetch(`/api/patients/${patientId}/restorable-deleted-sessions?caseId=${physioCase!.id}`, { credentials: "include" });
-      if (!res.ok) return [];
+      //  الفشلُ خطأٌ ظاهر لا قائمةٌ فارغة (مراجعةُ PR 950): الفارغةُ تعني «لا محذوف»، والفشلُ يعني «لا نعرف».
+      if (!res.ok) throw new Error(`${res.status}`);
       return res.json();
     },
   });
+  const restorable = restorableQ.data ?? [];
+  //  **ما دامت الأهليّةُ مجهولة** (التحميلُ أو الفشل) لا يُحفظ سدادٌ صامتٌ بلا إعادة: الموظّفُ يختار صراحةً «متابعة بلا إعادة
+  //  جلسات» أو ينتظر/يعيد المحاولة — تنبيهٌ واختيارٌ لا منع (قاعدةُ المالك).
+  const restoreUnknown: "loading" | "error" | null = !canSettle || restorableQ.data !== undefined ? null
+    : restorableQ.isError ? "error" : "loading";
+  const [noRestoreAck, setNoRestoreAck] = useState(false);
   //  `undefined` = الافتراض (أحدثُ محذوفة) · `null` = «سداد من المتبقي» بلا جلسات · رقمٌ = المحذوفةُ المختارة.
   const [restorePick, setRestorePick] = useState<number | null | undefined>(undefined);
   const restoreTarget: RestorableDeletedPayment | null = !settleMode || restorable.length === 0 ? null
@@ -411,10 +418,17 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
       setInstallment(emptyInstallmentDraft());
       setQiChoice(emptyQiChoice());
       setRestorePick(undefined);
+      setNoRestoreAck(false);
     };
     if (settleMode && physioCase) {
       const err = settleAmountError(values.amount, physioRemaining, (n) => formatMoney(n));
       if (err) { toast({ title: err, variant: "destructive" }); return; }
+      if (restoreUnknown && !noRestoreAck) {
+        toast({ title: restoreUnknown === "loading"
+          ? "انتظر حتى ينتهي التحقّق من الدفعات المحذوفة، أو اختر «متابعة بلا إعادة جلسات»."
+          : "تعذّر التحقّق من الدفعات المحذوفة — أعد المحاولة، أو اختر «متابعة بلا إعادة جلسات».", variant: "destructive" });
+        return;
+      }
       mutate({
         ...values,
         date: submissionDate,
@@ -449,6 +463,7 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
       setInstallment(emptyInstallmentDraft());
       setQiChoice(emptyQiChoice());
       setRestorePick(undefined);
+      setNoRestoreAck(false);
       form.reset();
     }
   };
@@ -565,6 +580,25 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
                         checked={restoreTarget == null} onChange={() => setRestorePick(null)} data-testid="radio-restore-none" />
                       <span><b>{SETTLE_MODE_LABEL}</b>
                         <span className="block text-xs text-muted-foreground">بلا جلسات — المبلغ يُطرح من المتبقي على العلاج الطبيعي.</span></span>
+                    </label>
+                  </div>
+                ) : canSettle && restoreUnknown ? (
+                  <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 space-y-2" data-testid="block-restore-unknown">
+                    <p className="text-xs leading-relaxed" data-testid={`text-restore-${restoreUnknown}`}>
+                      {restoreUnknown === "loading"
+                        ? "جارٍ التحقّق: هل حُذفت دفعةٌ تحمل جلساتٍ لهذا المريض؟ إن وُجدت فالدفعةُ تعيد جلساتها بدل «سداد من المتبقي»."
+                        : "تعذّر التحقّق من دفعاتٍ محذوفة تحمل جلسات. إن كان المتبقي سببُه حذفَ صفّ جلسات، فالسدادُ بلا إعادةٍ لا يعيد الجلسات."}
+                    </p>
+                    {restoreUnknown === "error" && (
+                      <Button type="button" variant="outline" size="sm" onClick={() => restorableQ.refetch()} data-testid="button-restore-retry">
+                        أعد المحاولة
+                      </Button>
+                    )}
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input type="checkbox" className="mt-1" checked={noRestoreAck}
+                        onChange={(e) => setNoRestoreAck(e.target.checked)} data-testid="checkbox-restore-skip" />
+                      <span><b>متابعة بلا إعادة جلسات</b>
+                        <span className="block text-xs text-amber-900">{SETTLE_MODE_LABEL} — المبلغ يُطرح من المتبقي بلا جلسات.</span></span>
                     </label>
                   </div>
                 ) : canSettle ? (

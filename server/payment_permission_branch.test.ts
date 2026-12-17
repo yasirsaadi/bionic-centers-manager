@@ -1814,6 +1814,36 @@ async function main() {
       const payG = await mkPaymentRaw({ patientId: pR, branchId: 1, amount: 0, paymentTreatmentType: "تمارين", sessionCount: 2, caseId: cR.id, isFreeSessions: true });
       await http("DELETE", `/api/payments/${payG}`, S.admin, { reason: "هدية خطأ" });
       same("غ٨. **حذفُ الهدية لا يُعرض للإعادة**", (await listOf()).body, []);
+
+      //  (٥) **السلسلة** (مراجعةُ PR 950): أ تُحذف ⟵ ب تعيدها ⟵ ب تُحذف — حقٌّ واحد لا حقّان.
+      const pC = await mkPatient("غ سلسلة الإعادة", 1, 175000);
+      await q(`UPDATE patients SET is_physiotherapy = true WHERE id=$1`, [pC]);
+      const [cC] = await q<{ id: number }>(
+        `INSERT INTO patient_cases (patient_id, case_type, cost) VALUES ($1,'physiotherapy',175000) RETURNING id`, [pC]);
+      const listC = async () => http("GET", `/api/patients/${pC}/restorable-deleted-sessions?caseId=${cC.id}`, S.recvOk);
+      const payCA = await mkPaymentRaw({ patientId: pC, branchId: 1, amount: 175000, paymentTreatmentType: "تمارين", sessionCount: 10, caseId: cC.id });
+      await http("DELETE", `/api/payments/${payCA}`, S.admin, { reason: "حذف أ" });
+      const rCB = await http("POST", "/api/payments", S.recvOk, {
+        patientId: pC, branchId: 1, amount: 175000, settleCaseId: cC.id, restoresPaymentId: payCA });
+      same("غ٩. الإعادةُ الأولى تُقبل", rCB.status, 201);
+      const payCB = rCB.body?.id;
+      const delCB = await http("DELETE", `/api/payments/${payCB}`, S.admin, { reason: "حذف ب" });
+      same("غ٩ب. ودفعةُ الإعادة تُحذف", [delCB.status, await paymentCount(pC)], [200, 0]);
+      const lC = await listC();
+      same("غ١٠. **مرشّحٌ واحد للسلسلة — أحدثُ محذوفاتها**",
+        [lC.body?.length, lC.body?.[0]?.paymentId, lC.body?.[0]?.sessionCount], [1, payCB, 10]);
+      const viaRoot = await http("POST", "/api/payments", S.recvOk, {
+        patientId: pC, branchId: 1, amount: 175000, settleCaseId: cC.id, restoresPaymentId: payCA });
+      same("غ١٠ب. **وإعادةُ الأصل بعد حذف إعادته تُردّ ٤٠٩** (لا يُعرض)", [viaRoot.status, await paymentCount(pC)], [409, 0]);
+      const rCC = await http("POST", "/api/payments", S.recvOk, {
+        patientId: pC, branchId: 1, amount: 87500, settleCaseId: cC.id, restoresPaymentId: payCB });
+      same("غ١١. إعادةُ المرشّح تُقبل بعشر جلسات", [rCC.status, (rCC.body?.id ? await getPayment(rCC.body.id) : null)?.session_count], [201, 10]);
+      same("غ١١ب. **ولا مرشّحَ بعدها — لا عشرون جلسة**", (await listC()).body, []);
+      const twice = await http("POST", "/api/payments", S.recvOk, {
+        patientId: pC, branchId: 1, amount: 87500, settleCaseId: cC.id, restoresPaymentId: payCA });
+      same("غ١١ج. **وإعادةٌ ثانية من أصل السلسلة ٤٠٩ بلا كتابة**", [twice.status, await paymentCount(pC)], [409, 1]);
+      const sessSum = await q<{ n: number }>(`SELECT COALESCE(SUM(session_count),0)::int AS n FROM payments WHERE patient_id=$1`, [pC]);
+      same("غ١١د. **ومجموعُ الجلسات الحيّة ١٠ لا ٢٠**", sessSum[0].n, 10);
     }
 
     console.log(`\n${failures === 0 ? "✅ كل فحوص صلاحية الدفعات ونطاق الفرع نجحت"
