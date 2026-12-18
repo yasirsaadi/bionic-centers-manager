@@ -18,6 +18,7 @@ import { Loader2, AlertCircle, Forward, CheckCircle2, XCircle, Settings2, AlertT
 import { BranchChip } from "@/components/BranchChip";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { DecisionChoices } from "@/components/PatientRefund";
 
 export interface EscalationItem {
   kind: string; kindLabel: string; requestId: number; branchId: number; branchName: string | null;
@@ -29,6 +30,8 @@ export interface EscalationItem {
   open: boolean; decision: "approved" | "rejected" | null; decidedByName: string | null; closedAt: string | null; delegated: boolean;
   branchEnabled: boolean; askHospital: boolean; suggestDeduct: boolean | null;
   approvePath: string; rejectPath: string; noteKey: "decisionNote" | "note"; rejectNeedsNote: boolean;
+  /** للاسترجاع المفتوح: قرارُ «تخفيض كلفة الحالة» كنافذة المسؤول (مراجعةُ Codex على #955). */
+  refund?: { amount: number; caseCost: number | null; caseType: string | null; hospitalCustody: boolean; suggestReduceCost: boolean } | null;
 }
 
 const fmt = (v: string | null) => {
@@ -46,6 +49,7 @@ export function ApprovalEscalationsList({ owner = false }: { owner?: boolean }) 
   const [pending, setPending] = useState<{ item: EscalationItem; decision: "approve" | "reject" } | null>(null);
   const [note, setNote] = useState("");
   const [deduct, setDeduct] = useState<boolean | null>(null);
+  const [reduce, setReduce] = useState(false);
 
   const decide = useMutation({
     mutationFn: async () => {
@@ -53,6 +57,8 @@ export function ApprovalEscalationsList({ owner = false }: { owner?: boolean }) 
       const { item, decision } = pending;
       const body: Record<string, unknown> = { [item.noteKey]: note.trim() || null };
       if (decision === "approve" && item.askHospital) body.deductHospital = deduct;
+      //  الاسترجاعُ يُرسل قرارَ الكلفة دائماً — بلاه يقع الخادمُ على الافتراض صامتاً.
+      if (decision === "approve" && item.refund) body.reduceCost = reduce;
       await apiRequest("POST", decision === "approve" ? item.approvePath : item.rejectPath, body);
     },
     onSuccess: () => {
@@ -82,6 +88,7 @@ export function ApprovalEscalationsList({ owner = false }: { owner?: boolean }) 
   const startDecision = (item: EscalationItem, decision: "approve" | "reject") => {
     setNote("");
     setDeduct(item.askHospital ? item.suggestDeduct : null);
+    setReduce(item.refund?.suggestReduceCost ?? false);
     setPending({ item, decision });
   };
   const noteMissing = pending?.decision === "reject" && pending.item.rejectNeedsNote && note.trim().length < 3;
@@ -117,7 +124,14 @@ export function ApprovalEscalationsList({ owner = false }: { owner?: boolean }) 
                 : "لا يتغيّر شيء، ويصل الطالبَ الرفضُ وسببُه."}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {pending?.decision === "approve" && pending.item.askHospital && (
+          {pending?.decision === "approve" && pending.item.refund && (
+            <div data-testid="escalation-refund-choices">
+              <DecisionChoices askHospital={pending.item.askHospital} custody={pending.item.refund.hospitalCustody}
+                amount={pending.item.refund.amount} deduct={deduct} setDeduct={setDeduct} reduce={reduce} setReduce={setReduce}
+                caseCost={pending.item.refund.caseCost} caseType={pending.item.refund.caseType ?? ""} />
+            </div>
+          )}
+          {pending?.decision === "approve" && pending.item.askHospital && !pending.item.refund && (
             <div className="space-y-1 text-sm" data-testid="escalation-hospital-choice">
               <p>هل يُخصم المسترجَع من نسبة مستشفى العين؟</p>
               <div className="flex gap-2">

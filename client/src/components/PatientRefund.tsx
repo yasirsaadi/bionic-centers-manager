@@ -82,8 +82,8 @@ export function openRefundVoucher(id: number) {
   else window.open(url, "_blank");
 }
 
-/** قرارا المسؤول — في نافذة الاعتماد وفي استرجاعه المباشر. */
-function DecisionChoices({ askHospital, custody, amount, deduct, setDeduct, reduce, setReduce, caseCost, caseType }: {
+/** قرارا المسؤول — في نافذة الاعتماد وفي استرجاعه المباشر، وفي اعتماد مدير الفرع بالتفويض (§4.jy). */
+export function DecisionChoices({ askHospital, custody, amount, deduct, setDeduct, reduce, setReduce, caseCost, caseType }: {
   askHospital: boolean; custody?: boolean; amount: number; deduct: boolean | null; setDeduct: (v: boolean) => void;
   reduce: boolean; setReduce: (v: boolean) => void; caseCost: number | null; caseType: string;
 }) {
