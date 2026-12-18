@@ -5,6 +5,7 @@
 //   GET  /api/reserve-withdrawals/pending-count — المسؤولُ وحده: عددُ المعلَّق، يُجمع في رقم «طلبات التصحيح» في الشريط.
 //   POST /api/reserve-withdrawals/:id/approve   — المسؤولُ وحده: يُكتب سطرُ السحب بيوم الاعتماد.
 //   POST /api/reserve-withdrawals/:id/reject    — المسؤولُ وحده، بسبب.
+import { escalationAuthority, noteEscalationDecided } from "../approval_escalation/authority";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
@@ -148,8 +149,10 @@ export function registerReserveWithdrawalRoutes(app: Express, isAuthenticated: a
 
   app.post("/api/reserve-withdrawals/:id/approve", isAuthenticated, async (req: any, res) => {
     const s = getSession(req) ?? {};
-    if (!s.isAdmin) return res.status(403).json({ error: "اعتمادُ السحب للمسؤول وحده" });
     const id = Number(req.params.id);
+    //  المسؤولُ — أو مديرُ الفرع على طلبٍ تحوّل إليه بعد المهلة (§4.jy).
+    const esc = await escalationAuthority(req, "reserve", id);
+    if (!esc.allowed) return res.status(403).json({ error: esc.message ?? "اعتمادُ السحب للمسؤول وحده" });
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "طلب غير صالح" });
     const note = typeof req.body?.note === "string" && req.body.note.trim() ? req.body.note.trim().slice(0, 500) : null;
     const day = baghdadTodayYmd();
@@ -163,14 +166,17 @@ export function registerReserveWithdrawalRoutes(app: Express, isAuthenticated: a
           notes: `اعتمادُ طلب سحب من ${box}: ${money(row.amount)} — طلبه ${row.requestedByName ?? "موظّف"}` });
         if (row.requestedBy) await notifyReserveWithdrawalDecided(tx, { requesterUserId: row.requestedBy, approved: true, boxLabel: box, amountText: money(row.amount), note });
       });
+      await noteEscalationDecided(req, "reserve", id, "approved", esc.delegated);
       res.json(await present(r.request, (await cash.branchConfigOf(r.request.branchId))?.name ?? "", day));
     } catch (e) { fail(res, e); }
   });
 
   app.post("/api/reserve-withdrawals/:id/reject", isAuthenticated, async (req: any, res) => {
     const s = getSession(req) ?? {};
-    if (!s.isAdmin) return res.status(403).json({ error: "رفضُ السحب للمسؤول وحده" });
     const id = Number(req.params.id);
+    //  المسؤولُ — أو مديرُ الفرع على طلبٍ تحوّل إليه بعد المهلة (§4.jy).
+    const esc = await escalationAuthority(req, "reserve", id);
+    if (!esc.allowed) return res.status(403).json({ error: esc.message ?? "رفضُ السحب للمسؤول وحده" });
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "طلب غير صالح" });
     const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 500) : "";
     if (note.length < 3) return res.status(400).json({ error: "اكتب سببَ الرفض — يصل الطالبَ" });
@@ -182,6 +188,7 @@ export function registerReserveWithdrawalRoutes(app: Express, isAuthenticated: a
           notes: `رفضُ طلب سحب من ${box}: ${money(row.amount)} — ${note}` });
         if (row.requestedBy) await notifyReserveWithdrawalDecided(tx, { requesterUserId: row.requestedBy, approved: false, boxLabel: box, amountText: money(row.amount), note });
       });
+      await noteEscalationDecided(req, "reserve", id, "rejected", esc.delegated);
       res.json(await present(row, (await cash.branchConfigOf(row.branchId))?.name ?? "", baghdadTodayYmd()));
     } catch (e) { fail(res, e); }
   });

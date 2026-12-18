@@ -6,6 +6,7 @@
 //   POST /api/hospital-ratio/deliveries/:id/approve    — المسؤولُ وحده: ينقص المربّعُ بيوم الاعتماد.
 //   POST /api/hospital-ratio/deliveries/:id/reject     — المسؤولُ وحده، بسبب.
 // **والعزلُ نفسُه لا نقطةَ له** — يكتبه الخادمُ وحده (`store.reconcileBranch`).
+import { escalationAuthority, noteEscalationDecided } from "../approval_escalation/authority";
 import type { Express } from "express";
 import { logAudit } from "../accounting/ledger";
 import { getSession, type BranchSession } from "../sessions_module/permissions";
@@ -136,17 +137,24 @@ export function registerHospitalRatioRoutes(app: Express, isAuthenticated: any) 
 
   app.post("/api/hospital-ratio/deliveries/:id/approve", isAuthenticated, async (req: any, res) => {
     const s = getSession(req) ?? ({} as BranchSession);
-    if (!s.isAdmin) return res.status(403).json({ error: "اعتمادُ التسليم للمسؤول وحده" });
     const id = Number(req.params.id);
+    //  المسؤولُ — أو مديرُ الفرع على طلبٍ تحوّل إليه بعد المهلة (§4.jy).
+    const esc = await escalationAuthority(req, "hospital", id);
+    if (!esc.allowed) return res.status(403).json({ error: esc.message ?? "اعتمادُ التسليم للمسؤول وحده" });
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "طلب غير صالح" });
     const note = typeof req.body?.note === "string" && req.body.note.trim() ? req.body.note.trim().slice(0, 500) : null;
-    try { res.json(present(await approveAs(req, s, id, note))); } catch (e) { fail(res, e); }
+    try {
+      const done = await approveAs(req, s, id, note);
+      await noteEscalationDecided(req, "hospital", id, "approved", esc.delegated);
+      res.json(present(done));
+    } catch (e) { fail(res, e); }
   });
 
   app.post("/api/hospital-ratio/deliveries/:id/reject", isAuthenticated, async (req: any, res) => {
     const s = getSession(req) ?? ({} as BranchSession);
-    if (!s.isAdmin) return res.status(403).json({ error: "رفضُ التسليم للمسؤول وحده" });
     const id = Number(req.params.id);
+    const esc = await escalationAuthority(req, "hospital", id);
+    if (!esc.allowed) return res.status(403).json({ error: esc.message ?? "رفضُ التسليم للمسؤول وحده" });
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "طلب غير صالح" });
     const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 500) : "";
     if (note.length < 3) return res.status(400).json({ error: "اكتب سببَ الرفض — يصل الطالبَ" });
@@ -156,6 +164,7 @@ export function registerHospitalRatioRoutes(app: Express, isAuthenticated: any) 
           oldValues: { status: "pending" }, newValues: { status: "rejected", note }, notes: `رفضُ طلب تسليم ${money(row.amount)} لمستشفى العين — ${note}` });
         if (row.requestedBy) await notifyHospitalDeliveryDecided(tx, { requesterUserId: row.requestedBy, approved: false, amountText: money(row.amount), note });
       });
+      await noteEscalationDecided(req, "hospital", id, "rejected", esc.delegated);
       res.json(present(row));
     } catch (e) { fail(res, e); }
   });

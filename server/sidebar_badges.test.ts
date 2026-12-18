@@ -9,6 +9,7 @@
 //     والفرعُ الآخر والملفُّ المُتاح له، والمريضُ في السلّة، ونطاقُ الخبير.
 // (٣) **و`?since=` للسلّة** كما كان العدّادُ القديم يقرؤه.
 
+import { hasRole } from "@shared/user_roles";
 import express from "express";
 import { createServer } from "http";
 import { pool } from "./db";
@@ -148,6 +149,12 @@ async function legacyBadges(rawSession: any, since: string | null): Promise<Reco
   await viaStatus("socketRemakes", "/api/socket-remakes/pending-count", (b) => b.count);
   await viaStatus("lateCap", "/api/late-cap/pending-count", (b) => b.count);
   await viaStatus("orderCancelRequests", "/api/manufacturing/cancel-requests/pending-count", (b) => b.count);
+  //  §4.jy — «طلبات محوّلة إليك»: لمدير الفرع وحده (المسؤولُ يرى القائمةَ قسماً في «طلبات التصحيح» بلا رقمٍ في الشريط).
+  if (!session.isAdmin && hasRole(session, "branch_manager")) {
+    const r = await http("/api/approval-escalations", rawSession);
+    if (r.status !== 200) throw new Error(`/api/approval-escalations → ${r.status}`);
+    out.approvalEscalations = (r.body.items as any[]).filter((i) => i.open).length;
+  }
   return out;
 }
 
@@ -295,7 +302,7 @@ async function main() {
       reception: ["alertCount", "returned", "trash", "returnedFromDoctor", "decisionQueue", "legacyReview",
         "installmentsOverdue", "trialCalls"],
       reception2: ["alertCount", "returned", "returnedFromDoctor", "legacyReview", "installmentsOverdue", "trialCalls"],
-      manager: ["alertCount", "decisionQueue", "discountHistory", "installmentsOverdue", "trialCalls"],
+      manager: ["alertCount", "approvalEscalations", "decisionQueue", "discountHistory", "installmentsOverdue", "trialCalls"],
       expert: ["alertCount"],
       physio: ["alertCount", "worklist", "returnedFromDoctor", "redFlags", "trialCalls"],
       doctor: ["alertCount", "worklist", "returnedFromDoctor", "trialCalls"],

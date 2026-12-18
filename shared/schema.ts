@@ -871,6 +871,32 @@ export const financialCorrectionRequests = pgTable("financial_correction_request
 
 export type FinancialCorrectionRequest = typeof financialCorrectionRequests.$inferSelect;
 
+// **تحويلُ الاعتماد المتأخّر إلى مدير الفرع** (ترحيل ٢٤٩، §4.jy) — صفٌّ لكلّ طلبٍ ماليّ تحوّل بعد المهلة إلى مدراء فرعه.
+// `kind` نوعُ الطلب (`shared/approval_escalation.ts`) و`request_id` معرّفُه في جدوله — بلا مفتاحٍ أجنبيّ (خمسةُ جداول).
+export const approvalEscalations = pgTable("approval_escalations", {
+  id: serial("id").primaryKey(),
+  kind: text("kind").notNull(),
+  requestId: integer("request_id").notNull(),
+  branchId: integer("branch_id").notNull(),
+  requestedBy: integer("requested_by"),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).notNull(),
+  escalatedAt: timestamp("escalated_at", { withTimezone: true }).notNull().defaultNow(),
+  managerUserIds: integer("manager_user_ids").array().notNull().default(sql`'{}'::int[]`),
+  remindedAt: timestamp("reminded_at", { withTimezone: true }),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  decision: text("decision"),
+  decidedBy: integer("decided_by"),
+  decidedByName: text("decided_by_name"),
+  delegated: boolean("delegated").notNull().default(false),
+  summarizedAt: timestamp("summarized_at", { withTimezone: true }),
+}, (t) => [
+  check("approval_escalations_kind_check", sql`${t.kind} IN ('fcr', 'mcr', 'reserve', 'refund', 'hospital')`),
+  check("approval_escalations_decision_check", sql`${t.decision} IS NULL OR ${t.decision} IN ('approved', 'rejected')`),
+  uniqueIndex("uq_approval_escalations_request").on(t.kind, t.requestId),
+  index("ix_approval_escalations_open").on(t.branchId).where(sql`closed_at IS NULL`),
+  index("ix_approval_escalations_digest").on(t.closedAt).where(sql`delegated AND summarized_at IS NULL`),
+]);
+
 export const documents = pgTable("documents", {
   id: serial("id").primaryKey(),
   patientId: integer("patient_id").references(() => patients.id).notNull(),

@@ -100,6 +100,7 @@ import { registerHospitalRatioRoutes } from "./hospital_ratio/routes";
 import { HOSPITAL_AUTO_ERROR, isAutoHospitalRow } from "@shared/hospital_ratio";
 import { registerInstallmentRoutes } from "./installments/routes";
 import { registerSidebarBadgeRoutes } from "./sidebar/badges";
+import { registerApprovalEscalationRoutes } from "./approval_escalation/routes";
 import { createPlanFromPaymentsTx, InstallmentError } from "./installments/store";
 import { parseInstallmentInput, type InstallmentInput } from "@shared/installments";
 import { registerPhysioProtocolRoutes } from "./physio_protocols/routes";
@@ -9712,6 +9713,8 @@ export async function registerRoutes(
   registerInstallmentRoutes(app, isAuthenticated);
   //  أرقامُ الشريط الجانبيّ في طلبٍ واحد (§4.ii).
   registerSidebarBadgeRoutes(app, isAuthenticated);
+  //  §4.jy — الطلباتُ الماليّة المحوَّلة إلى مدير الفرع بعد مهلة المسؤول، وإعدادُها.
+  registerApprovalEscalationRoutes(app, isAuthenticated);
   registerPhysioProtocolRoutes(app, isAuthenticated);
   registerPhysioPlanRoutes(app, isAuthenticated);
   //  اعتمادُ العلامة الحمراء في معاينة العلاج الطبيعي (ترحيل ١٩٨، §4.gz).

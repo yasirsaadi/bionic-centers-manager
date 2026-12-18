@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { SeasonalLogo } from "@/components/SeasonalDecor";
-import { LayoutDashboard, Users, UserPlus, LogOut, FileBarChart, Building2, ShieldCheck, Menu, X, BarChart3, Calculator, Settings, User, Globe, ClipboardCheck, CalendarDays, Activity, Target, ClipboardList, TrendingUp, PhoneCall, Wrench, Bell, Stethoscope, KeyRound, BadgePercent, Wallet, Undo2, Trash2, Banknote, Eye, BookOpen, Dumbbell, CalendarCheck, CalendarClock, ScrollText, ArrowUpDown, ArrowUpToLine, ChevronUp, ChevronDown, ShieldAlert, Coins, Hourglass, Megaphone } from "lucide-react";
+import { LayoutDashboard, Users, UserPlus, LogOut, FileBarChart, Building2, ShieldCheck, Menu, X, BarChart3, Calculator, Settings, User, Globe, ClipboardCheck, CalendarDays, Activity, Target, ClipboardList, TrendingUp, PhoneCall, Wrench, Bell, Stethoscope, KeyRound, BadgePercent, Wallet, Undo2, Trash2, Banknote, Eye, BookOpen, Dumbbell, CalendarCheck, CalendarClock, ScrollText, ArrowUpDown, ArrowUpToLine, ChevronUp, ChevronDown, ShieldAlert, Coins, Hourglass, Megaphone, Forward } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { cn } from "@/lib/utils";
 import { useBranchSession } from "@/components/BranchGate";
@@ -151,6 +151,10 @@ export function Sidebar() {
   const paymentCorrectionsCount = badgeOf(adminBadges, "paymentCorrections") + badgeOf(adminBadges, "moneyCorrections")
     + badgeOf(adminBadges, "reserveWithdrawals") + badgeOf(adminBadges, "refunds") + badgeOf(adminBadges, "hospitalDeliveries") + badgeOf(adminBadges, "socketRemakes") + badgeOf(adminBadges, "lateCap")
     + badgeOf(adminBadges, "orderCancelRequests");
+
+  //  ══ **«طلبات محوّلة إليك»** (§4.jy) — مديرُ الفرع وحده: طلبٌ ماليّ لم يقرّره المسؤولُ خلال المهلة. والخادمُ يحضر المفتاحَ له وحده.
+  const escalationsEligible = !branchSession?.isAdmin && hasAnyRole(branchSession, ["branch_manager"]);
+  const escalationsCount = badgeOf(escalationsEligible, "approvalEscalations");
 
   //  ══ **«اعتمادات العلاج الطبيعي»** (ترحيل ١٩٨، §4.gz) — للمسؤول والمشرف العام كبوّابة الخادم.
   const physioApprover = canApproveProtocols(branchSession ? { ...branchSession, permissions } : null);
@@ -326,6 +330,8 @@ export function Sidebar() {
     //  **ويبقى ظاهراً ولو فرغ المعلَّق** (قرارُ المالك ٢٠٢٦-١٠-٠٧) — والصفحةُ صارت تعرض المعتمَد والمرفوض بقرارهما.
     //  **وصارت «طلبات التصحيح»** تجمع الدفعات والمصاريف وسطورَ الدفتر (قرارُ المالك ٢٠٢٦-١٠-١٣، §4.ce التكملة).
     { label: "طلبات التصحيح", icon: Banknote, href: "/payment-corrections", adminOnly: true, settingKey: null, permission: null, badge: paymentCorrectionsCount },
+    //  §4.jy — يظهر حين يتحوّل إليه طلب، والتنبيهُ يفتح الصفحةَ ولو أُغلق الطلب (فيرى مَن قرّره).
+    { label: "طلبات محوّلة إليك", icon: Forward, href: "/approval-escalations", adminOnly: false, settingKey: null, permission: null, eligible: escalationsEligible, badge: escalationsCount, hideWhenZero: true },
     //  «طلباتي لتصحيح الدفعات والتكلفة» (§4.hh) — لحامل «طلب تصحيح المدفوعات وتكلفة الأقسام» ومعه «عرض المدفوعات» (القاعدةُ المشتركة؛ والمسؤولُ لا يحمله):
     //  طلباتُه وحالُها قراءةً — الدفعاتُ وتكلفةُ الأقسام (التكملة ٣).
     { label: "طلباتي لتصحيح الدفعات والتكلفة", icon: Hourglass, href: "/payment-corrections/mine", adminOnly: false, settingKey: null, permission: null, eligible: canRequestPaymentCorrection({ isAdmin: Boolean(branchSession?.isAdmin), permissions }) },

@@ -16,6 +16,7 @@ import { startInstallmentReminders } from "./installments/reminders";
 import { startAppointmentReminders } from "./patient_portal/notify";
 import { startHospitalRatioReconcile } from "./hospital_ratio/scheduler";
 import { startLiveIncomePush } from "./live_income/push";
+import { startApprovalEscalation } from "./approval_escalation/store";
 import { installJsonParsers } from "./json_body";
 import { installAiBrandJson } from "./ai_brand_json";
 import { installEnglishDigitsJson } from "./english_digits_json";
@@ -183,6 +184,8 @@ app.use((req, res, next) => {
       //  نسبةُ مستشفى العين تُعزل وحدها (§4.fz): بعد كلّ كتابة، وكلَّ ليلة، وعند الإقلاع.
       startHospitalRatioReconcile();
       startLiveIncomePush();
+      //  §4.jy — تحويلُ الاعتماد المتأخّر إلى مدير الفرع: دورةٌ كلَّ دقيقة (التحويلُ والتذكيرُ وملخّصُ المالك).
+      startApprovalEscalation();
       //  وكيلُ Opus لخطّة العلاج الطبيعي (§4.ha) — عاملٌ في الخلفية، لا يبدأ بلا مفتاح ولا تحت الاختبار.
       import("./physio_agent/worker")
         .then((m) => { if (m.startPhysioAgentWorker()) log("physio agent worker started"); })

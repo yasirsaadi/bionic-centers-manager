@@ -135,6 +135,8 @@ export const TOPIC_KEY_PREFIXES: Readonly<Record<LiveTopic, readonly string[]>> 
 export const ALWAYS_KEY_PREFIXES: readonly string[] = [
   "/api/auth/user", "/api/sidebar/badges", "/api/manufacturing/notifications", "/api/manufacturing/trial-awaiting",
   "/api/patient-trash/count", "/api/no-exam/returned/count", "/api/medical-review/returned/count",
+  //  §4.jy — «طلبات محوّلة إليك»: تقرأ الطلباتِ الماليّة الخمسة (مالٌ ومرضى معاً)، فتُعاد مع كلّ إشارة.
+  "/api/approval-escalations",
 ];
 
 /** **لا تُعاد مع إشارة موضوع** — لكلٍّ إشارتُه الخاصّة أو هو لصاحبه وحده (و`"*"` يُعيدها كما كان، إلّا التحيّة — `refreshesOnBroadcast`). */
