@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel,
 } from "@/components/ui/alert-dialog";
-import { Loader2, AlertCircle, Forward, CheckCircle2, XCircle, Settings2 } from "lucide-react";
+import { Loader2, AlertCircle, Forward, CheckCircle2, XCircle, Settings2, AlertTriangle } from "lucide-react";
 import { BranchChip } from "@/components/BranchChip";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -24,6 +24,8 @@ export interface EscalationItem {
   requestedAt: string; escalatedAt: string; remindedAt: string | null; managerNames: string[];
   title: string; patientId: number | null; patientName: string | null; patientCode: string | null;
   lines: string[]; reason: string | null; requestedByName: string | null;
+  /** تنبيهٌ أصفر قبل القرار — حذفُ صفّ دفعةٍ يحمل جلسات (§4.jv). */
+  warning?: string | null;
   open: boolean; decision: "approved" | "rejected" | null; decidedByName: string | null; closedAt: string | null; delegated: boolean;
   branchEnabled: boolean; askHospital: boolean; suggestDeduct: boolean | null;
   approvePath: string; rejectPath: string; noteKey: "decisionNote" | "note"; rejectNeedsNote: boolean;
@@ -169,6 +171,13 @@ function EscalationCard({ item: i, owner, onApprove, onReject }: {
           </div>
         )}
         {i.reason && <p><span className="text-muted-foreground">السبب: </span>{i.reason}</p>}
+        {i.open && i.warning && (
+          <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+            data-testid={`${testId}-sessions-warning`}>
+            <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+            <p>{i.warning}</p>
+          </div>
+        )}
         {i.open ? (
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <Button size="sm" onClick={onApprove} data-testid={`${testId}-approve`}><CheckCircle2 className="h-4 w-4 ml-1" />اعتماد</Button>
@@ -234,7 +243,7 @@ export function ApprovalEscalationSettingsCard() {
         </div>
         <p className="text-muted-foreground">
           الطلبُ الماليّ الذي لا تقرّره خلال المهلة يتحوّل إلى مدير فرعه أيضاً، وتبقى أنت قادراً على القرار في أيّ وقت.
-          حذفُ دفعةٍ تحمل جلسات يبقى لك وحدك ولا يتحوّل.
+          وحذفُ دفعةٍ تحمل جلسات يتحوّل أيضاً، ويرى المديرُ أمامه التنبيهَ الأصفر بعدد الجلسات.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <span>المهلة بالدقائق:</span>
