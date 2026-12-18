@@ -8,7 +8,7 @@ import { getSession, accessibleBranchesFor } from "../sessions_module/permission
 import { isBranchManagerSession, readEscalationSettings } from "./authority";
 import { describeRequests, activeManagers, managersFor } from "./store";
 import { sortBranchesForDisplay } from "@shared/branch_order";
-import { refundHospitalQuestion } from "../patient_refunds/routes";
+import { refundDecisionContext } from "../patient_refunds/routes";
 import {
   ESCALATION_KINDS, ESCALATION_KIND_LABELS, ESCALATION_SETTINGS_KEY, ESCALATION_TABLES, ESCALATION_WAIT_MAX, ESCALATION_WAIT_MIN,
   escalationBranchEnabled, escalationDecisionPath, escalationNoteKey, normalizeEscalationSettings, type EscalationKind,
@@ -79,8 +79,7 @@ export function registerApprovalEscalationRoutes(app: Express, isAuthenticated: 
         const d = described.get(`${kind}:${id}`);
         const open = req_?.status === "pending" && e.closed_at == null;
         const decision = open ? null : (e.decision ?? (req_?.status === "approved" ? "approved" : "rejected"));
-        let hospital: { askHospital: boolean; suggestDeduct: boolean | null } | null = null;
-        if (open && kind === "refund" && d?.caseId) hospital = await refundHospitalQuestion(d.branchName, d.caseId);
+        const hospital = open && kind === "refund" && d?.caseId ? await refundDecisionContext(d.branchName, d.caseId, d.refundReasonCode) : null;
         items.push({
           kind, kindLabel: ESCALATION_KIND_LABELS[kind], requestId: id, branchId: Number(e.branch_id), branchName: e.branch_name ?? null,
           requestedAt: e.requested_at, escalatedAt: e.escalated_at, remindedAt: e.reminded_at,
@@ -92,6 +91,11 @@ export function registerApprovalEscalationRoutes(app: Express, isAuthenticated: 
           closedAt: open ? null : (e.closed_at ?? req_?.decided_at ?? null), delegated: Boolean(e.delegated),
           branchEnabled: escalationBranchEnabled(settings, Number(e.branch_id)),
           askHospital: hospital?.askHospital ?? false, suggestDeduct: hospital?.suggestDeduct ?? null,
+          //  للاسترجاع: قرارُ «تخفيض كلفة الحالة» كنافذة المسؤول — يُرسَل دائماً فلا يقع الافتراضُ صامتاً.
+          refund: hospital ? {
+            amount: d?.amount ?? 0, caseCost: hospital.caseCost, caseType: hospital.caseType,
+            hospitalCustody: hospital.hospitalCustody, suggestReduceCost: hospital.suggestReduceCost,
+          } : null,
           approvePath: escalationDecisionPath(kind, id, "approve"), rejectPath: escalationDecisionPath(kind, id, "reject"),
           noteKey: escalationNoteKey(kind),
           //  الرفضُ بسببٍ يصل الطالبَ لهذه الأنواع (حارسُ أبوابها).

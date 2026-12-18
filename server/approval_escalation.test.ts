@@ -12,6 +12,7 @@
 
 import express from "express";
 import { createServer } from "http";
+import { readFileSync } from "fs";
 import { pool } from "./db";
 import { registerRoutes } from "./routes";
 import { runApprovalEscalationOnce } from "./approval_escalation/store";
@@ -81,6 +82,8 @@ async function cleanup() {
   await q(`DELETE FROM cash_book_reserves WHERE branch_id = ANY($1::int[])`, [BRANCHES]);
   await q(`DELETE FROM cash_book_openings WHERE branch_id = ANY($1::int[])`, [BRANCHES]);
   await q(`DELETE FROM audit_log WHERE branch_id = ANY($1::int[]) OR entity_type = 'approval_escalation'`, [BRANCHES]);
+  await q(`DELETE FROM post_exam_followups WHERE patient_id IN (SELECT id FROM patients WHERE referral_source = $1)`, [MARK]);
+  await q(`DELETE FROM payments WHERE patient_id IN (SELECT id FROM patients WHERE referral_source = $1)`, [MARK]);
   await q(`DELETE FROM patient_cases WHERE patient_id IN (SELECT id FROM patients WHERE referral_source = $1)`, [MARK]);
   await q(`DELETE FROM patients WHERE referral_source = $1`, [MARK]);
 }
@@ -338,6 +341,58 @@ async function main() {
     const ownerList = await http("GET", "/api/approval-escalations", S.admin);
     same("ز٥. **المالكُ يرى كلَّ ما تحوّل** ومَن قرّره", [ownerList.status, ownerList.body?.items?.length], [200, 9]);
     same("ز٦. **والمحاسبُ لا يرى القائمة**", (await http("GET", "/api/approval-escalations", S.acc)).status, 403);
+
+    console.log("\n── ح. الاسترجاعُ بالتفويض يسأل عن تخفيض الكلفة (مراجعةُ Codex على #955) ──");
+    //  مريضٌ دفع على قسم الأطراف وله جهازٌ ينتظر قرار البيع، وطلبُ استرجاعٍ «أوقف العلاج» — الافتراضُ «خفّض الكلفة» يردّه الخادم.
+    const [pt2] = await q(`INSERT INTO patients (name, referral_source, age, medical_condition, branch_id, is_amputee, total_cost, patient_classification)
+       VALUES ('مريض الاسترجاع المحوَّل', $1, '40', 'x', $2, true, 300000, 'new') RETURNING id`, [MARK, BG]);
+    const PID2 = Number(pt2.id);
+    const [pc2] = await q(`INSERT INTO patient_cases (patient_id, case_type, branch_id, cost) VALUES ($1, 'prosthetic', $2, 300000) RETURNING id`, [PID2, BG]);
+    const CASE2 = Number(pc2.id);
+    await q(`INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, notes) VALUES ($1,$2,100000,$3,'أطراف',$4)`, [PID2, BG, CASE2, MARK]);
+    await q(`INSERT INTO post_exam_followups (patient_id, case_id, branch_id, service_type, status) VALUES ($1,$2,$3,'prosthetic','awaiting_patient_decision')`, [PID2, CASE2, BG]);
+    const [rf2] = await q(`INSERT INTO patient_refund_requests (patient_id, case_id, case_type, branch_id, amount, reason, detail, requested_by, requested_by_name)
+       VALUES ($1,$2,'prosthetic',$3,40000,'stopped_treatment','أوقف العلاج',$4,'محاسب') RETURNING id`, [PID2, CASE2, BG, ACC]);
+    const RF2 = Number(rf2.id);
+    await age("patient_refund_requests", RF2, 50);
+    await runApprovalEscalationOnce();
+    same("ح١. الطلبُ تحوّل لمديرَي بغداد", (await escRow("refund", RF2))?.manager_user_ids, [MGR, MGR2]);
+    const rfItem = (await http("GET", "/api/approval-escalations", S.mgr)).body?.items?.find((i: any) => i.kind === "refund" && i.requestId === RF2);
+    same("ح٢. **بطاقةُ المدير تحمل قرارَ الكلفة كنافذة المسؤول** — الاقتراحُ من السبب والكلفةُ والمبلغ",
+      rfItem?.refund, { amount: 40000, caseCost: 300000, caseType: "prosthetic", hospitalCustody: false, suggestReduceCost: true });
+    const blind = await http("POST", `/api/patient-refunds/${RF2}/approve`, S.mgr, { note: "x" });
+    same("ح٣. بلا الخيار يقع الخادمُ على الافتراض فيُردّ ٤٠٩ — لذا ترسله النافذةُ دائماً", blind.status, 409);
+    const chose = await http("POST", `/api/patient-refunds/${RF2}/approve`, S.mgr, { note: "x", reduceCost: false });
+    const [rf2Row] = await q(`SELECT status, reduce_cost FROM patient_refund_requests WHERE id=$1`, [RF2]);
+    same("ح٤. **والمديرُ يختار «بلا تخفيض الكلفة» فيُعتمد بالتفويض**",
+      [chose.status, rf2Row.status, rf2Row.reduce_cost, (await escRow("refund", RF2))?.delegated], [200, "approved", false, true]);
+    const pageSrc = readFileSync("client/src/pages/ApprovalEscalations.tsx", "utf8");
+    check(/body\.reduceCost\s*=\s*reduce/.test(pageSrc) && pageSrc.includes("<DecisionChoices"),
+      "ح٥. **النافذةُ المحوَّلة ترسل قرارَ الكلفة وتعرض خياراتِ نافذة المسؤول نفسَها**");
+
+    console.log("\n── ط. طلباتٌ قديمة غيرُ مؤهَّلة لا تحجب الأحدث (مراجعةُ Codex على #955) ──");
+    await q(`UPDATE system_settings SET setting_value = $1 WHERE setting_key = 'approval_escalation'`,
+      [JSON.stringify({ waitMinutes: 30, disabledBranchIds: [DQ], since: "2020-01-01T00:00:00Z" })]);
+    //  ٢٠١ طلبٍ قديم في فرعٍ مطفأ — أقدمُ من الطلب المؤهَّل.
+    await q(`INSERT INTO hospital_ratio_deliveries (branch_id, amount, requested_by, requested_by_name, requested_at)
+             SELECT $1, 1000, $2, 'محاسب', now() - interval '3 days' FROM generate_series(1, 201)`, [DQ, ACC_DQ]);
+    const [hdNew] = await q(`INSERT INTO hospital_ratio_deliveries (branch_id, amount, requested_by, requested_by_name) VALUES ($1, 5000, $2, 'محاسب') RETURNING id`, [BG, ACC]);
+    await age("hospital_ratio_deliveries", Number(hdNew.id), 60);
+    await runApprovalEscalationOnce();
+    same("ط١. **فرعٌ مطفأ فيه ٢٠١ طلبٍ أقدم لا يحجب طلبَ بغداد الأحدث**", (await escRow("hospital", Number(hdNew.id)))?.manager_user_ids, [MGR, MGR2]);
+    //  وفرعٌ مشغَّل مديرُه الوحيدُ هو الطالب: ٢٠١ طلبٍ منه لا تحجب طلبَ موظّفٍ في الفرع نفسِه.
+    await q(`UPDATE system_settings SET setting_value = $1 WHERE setting_key = 'approval_escalation'`,
+      [JSON.stringify({ waitMinutes: 30, disabledBranchIds: [], since: "2020-01-01T00:00:00Z" })]);
+    await q(`DELETE FROM hospital_ratio_deliveries WHERE branch_id = $1`, [DQ]);
+    await q(`INSERT INTO hospital_ratio_deliveries (branch_id, amount, requested_by, requested_by_name, requested_at)
+             SELECT $1, 1000, $2, 'مدير ذي قار', now() - interval '3 days' FROM generate_series(1, 201)`, [DQ, MGR_DQ]);
+    const [hdDq] = await q(`INSERT INTO hospital_ratio_deliveries (branch_id, amount, requested_by, requested_by_name) VALUES ($1, 7000, $2, 'محاسب') RETURNING id`, [DQ, ACC_DQ]);
+    await age("hospital_ratio_deliveries", Number(hdDq.id), 60);
+    await runApprovalEscalationOnce();
+    same("ط٢. **طلباتُ المدير الوحيد نفسِه (٢٠١) لا تحجب طلبَ محاسب فرعه**", (await escRow("hospital", Number(hdDq.id)))?.manager_user_ids, [MGR_DQ]);
+    same("ط٣. وطلباتُ المدير الوحيد تبقى للمالك",
+      Number((await q(`SELECT count(*) AS n FROM approval_escalations e JOIN hospital_ratio_deliveries h ON h.id = e.request_id
+                       WHERE e.kind = 'hospital' AND h.requested_by = $1`, [MGR_DQ]))[0].n), 0);
   } finally {
     await cleanup();
     httpServer.close();

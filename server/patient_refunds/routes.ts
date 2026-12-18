@@ -77,6 +77,23 @@ export async function refundHospitalQuestion(branchName: string | null | undefin
   return { askHospital, suggestDeduct: askHospital ? await suggestDeductFor(branchName, caseId) : null };
 }
 
+/**
+ * **قرارا الاعتماد للطلب المحوَّل إلى مدير الفرع** (§4.jy — مراجعةُ Codex على #955): ما تعرضه نافذةُ المسؤول نفسُها —
+ * سؤالُ نسبة المستشفى، واقتراحُ «تخفيض كلفة الحالة» من السبب، وكلفةُ الحالة ونوعُها الآن — فلا يقع الاعتمادُ بالتفويض على
+ * الافتراض صامتاً.
+ */
+export async function refundDecisionContext(branchName: string | null | undefined, caseId: number, reason: string | null | undefined) {
+  const hospital = await refundHospitalQuestion(branchName, caseId);
+  const [kase] = (await db.execute(sql`SELECT cost, case_type FROM patient_cases WHERE id = ${caseId}`)).rows as any[];
+  return {
+    ...hospital,
+    hospitalCustody: hospital.askHospital && custodyBranchToday(branchName),
+    suggestReduceCost: defaultReduceCost(reason),
+    caseCost: kase ? Number(kase.cost ?? 0) : null,
+    caseType: kase?.case_type ?? null as string | null,
+  };
+}
+
 /** البطاقةُ كما يقرؤها المسؤول والسند — كلُّ ما يحتاجه القرارُ مقروءاً. */
 async function present(row: store.RequestRow) {
   const pending = row.status === "pending";

@@ -16,7 +16,7 @@ import { readEscalationSettings } from "./authority";
 import { hasRole } from "@shared/user_roles";
 import {
   ESCALATION_KINDS, ESCALATION_KIND_LABELS, ESCALATION_REMIND_AFTER_MINUTES, ESCALATION_TABLES, escalationBranchEnabled, waitText,
-  type EscalationKind,
+  type EscalationKind, type EscalationSettings,
 } from "@shared/approval_escalation";
 import { managerApprovalLines, isManagerApprovalTarget } from "@shared/manager_approval";
 import { caseCostChangeLines, caseCostCaseLabel, paymentCorrectionChangeLines } from "@shared/payment_correction_access";
@@ -38,6 +38,9 @@ export interface EscalatedSummary {
   branchName: string | null;
   /** للاسترجاع: اسمُ الحالة ورقمُها لسؤال نسبة المستشفى. */
   caseId?: number | null;
+  /** للاسترجاع: سببُه المرمَّز ومبلغُه — لقرار «تخفيض كلفة الحالة» كنافذة المسؤول. */
+  refundReasonCode?: string | null;
+  amount?: number | null;
   /** تنبيهٌ أصفر قبل القرار — حذفُ صفّ دفعةٍ يحمل جلسات (§4.jv). */
   warning?: string | null;
 }
@@ -101,6 +104,7 @@ export async function describeRequests(kind: EscalationKind, ids: number[]): Pro
       for (const x of sessions) lines.push(`جلساتٌ تُرجَع: ${x?.sessionCount ?? 0} ${x?.treatmentType ?? ""}`.trim());
       out.set(Number(row.id), {
         ...base, title: "استرجاع مبلغ لمريض", lines, caseId: Number(row.case_id) || null,
+        refundReasonCode: typeof row.reason === "string" ? row.reason : null, amount: Number(row.amount) || 0,
         reason: [row.reason, row.detail].filter((x: unknown) => typeof x === "string" && x.trim()).join(" — ") || null,
       });
     } else {
@@ -140,6 +144,24 @@ export function managersFor(all: ManagerRow[], branchId: number, requestedBy: nu
   return all.filter((m) => m.branches.includes(branchId) && (requestedBy == null || m.id !== requestedBy));
 }
 
+/**
+ * **شرطُ الأهليّة في SQL**: لكلّ فرعٍ مشغَّلٍ له مدير — والمديرُ الوحيدُ لا يقرّر طلبَه هو (`managersFor`). `null` ⟵ لا فرعَ مؤهَّل.
+ */
+export function eligibleBranchSql(all: ManagerRow[], settings: EscalationSettings) {
+  const byBranch = new Map<number, Set<number>>();
+  for (const m of all) for (const b of m.branches) {
+    if (!escalationBranchEnabled(settings, b)) continue;
+    if (!byBranch.has(b)) byBranch.set(b, new Set());
+    byBranch.get(b)!.add(m.id);
+  }
+  if (byBranch.size === 0) return null;
+  return sql.join(Array.from(byBranch.entries()).map(([b, ids]) => {
+    if (ids.size > 1) return sql`r.branch_id = ${b}`;
+    const only = Array.from(ids)[0];
+    return sql`(r.branch_id = ${b} AND r.requested_by IS DISTINCT FROM ${only})`;
+  }), sql` OR `);
+}
+
 async function activeAdminIds(): Promise<number[]> {
   const r = await db.execute(sql`SELECT id FROM system_users WHERE COALESCE(is_active, true) = true AND role = 'admin'`);
   return (r.rows as any[]).map((u) => Number(u.id));
@@ -172,7 +194,11 @@ export async function runApprovalEscalationOnce(now: Date = new Date()): Promise
       RETURNING e.id`);
     out.closed += (closed.rows as any[]).length;
 
-    // ── ١. التحويل.
+    // ── ١. التحويل — **الأهليّةُ قبل الحدّ** (مراجعةُ Codex على #955): فرعٌ مطفأٌ أو بلا مديرٍ غيرِ الطالب لا يدخل الاستعلام،
+    //  فلا تحجب مئتا طلبٍ قديمٍ غيرِ مؤهَّلٍ طلباً أحدثَ مؤهَّلاً عن التحويل إلى الأبد.
+    managers ??= await activeManagers();
+    const eligible = eligibleBranchSql(managers, settings);
+    if (!eligible) continue;
     const due = await db.execute(sql`
       SELECT r.id, r.branch_id, r.requested_by, r.requested_at
         FROM ${table} r
@@ -180,11 +206,11 @@ export async function runApprovalEscalationOnce(now: Date = new Date()): Promise
          AND r.requested_at <= ${nowIso}::timestamptz - make_interval(mins => ${settings.waitMinutes})
          ${settings.since ? sql`AND r.requested_at >= ${settings.since}::timestamptz` : sql``}
          AND NOT EXISTS (SELECT 1 FROM approval_escalations e WHERE e.kind = ${kind} AND e.request_id = r.id)
+         AND (${eligible})
        ORDER BY r.requested_at
        LIMIT 200`);
     const rows = (due.rows as any[]).filter((x) => escalationBranchEnabled(settings, Number(x.branch_id)));
     if (rows.length === 0) continue;
-    managers ??= await activeManagers();
     const described = await describeRequests(kind, rows.map((x) => Number(x.id)));
     for (const x of rows) {
       const id = Number(x.id), branchId = Number(x.branch_id);
