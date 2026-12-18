@@ -3,7 +3,8 @@
 // دورةٌ كلَّ دقيقة (`startApprovalEscalation`) — آمنةٌ مع أكثر من نسخةٍ للخادم: كلُّ خطوةٍ تحجز صفَّها بجملةٍ واحدة (`ON CONFLICT DO NOTHING`
 // و`UPDATE … WHERE … IS NULL RETURNING`)، فلا يُرسَل تنبيهٌ مرّتين:
 //   ١. **التحويل**: طلبٌ معلَّق مضت عليه المهلةُ (لا تتوقّف ليلاً) وفرعُه مُشعَل وقُدِّم بعد تشغيل الميزة ⟵ صفٌّ هنا وتنبيهٌ فوريّ لمدراء فرعه
-//      (جرسُ التطبيق وإشعارُ الهاتف — النظامُ القائم). لا يُحوَّل لمن قدّمه، ولا يُحوَّل حذفُ صفّ دفعةٍ يحمل جلسات، ولا يُحوَّل لفرعٍ بلا مدير.
+//      (جرسُ التطبيق وإشعارُ الهاتف — النظامُ القائم). لا يُحوَّل لمن قدّمه، ولا لفرعٍ بلا مدير. وحذفُ صفّ دفعةٍ يحمل جلسات يتحوّل أيضاً
+//      (قرارُ المالك ٢٠٢٦-١٢-١٨ «بلا سقف» ⟵ «نعم») ويصل المديرَ بالتنبيه الأصفر نفسِه (`warning` — §4.jv).
 //   ٢. **الإغلاق**: طلبٌ قُرِّر (أو سقط) ⟵ يُغلق صفُّه بمن قرّر، وبالتفويض إن لم يكن المسؤول.
 //   ٣. **التذكير**: ٦٠ دقيقة بعد التحويل بلا قرار ⟵ تذكيرٌ للمسؤول وللمدراء مرّةً واحدة. ولا اعتمادَ تلقائيّاً أبداً.
 //   ٤. **ملخّصُ المالك اليوميّ**: بعد الثامنة صباحاً بتوقيت بغداد — ما قرّره المدراءُ بالتفويض قبل اليوم، مرّةً لكلّ صفّ.
@@ -20,6 +21,7 @@ import {
 import { managerApprovalLines, isManagerApprovalTarget } from "@shared/manager_approval";
 import { caseCostChangeLines, caseCostCaseLabel, paymentCorrectionChangeLines } from "@shared/payment_correction_access";
 import { RESERVE_LABELS, type ReserveKey } from "@shared/cash_book";
+import { deleteSessionsWarning } from "@shared/payment_delete_sessions";
 
 const money = (n: unknown) => `${Math.round(Number(n) || 0).toLocaleString("en-US")} دينار`;
 
@@ -36,6 +38,8 @@ export interface EscalatedSummary {
   branchName: string | null;
   /** للاسترجاع: اسمُ الحالة ورقمُها لسؤال نسبة المستشفى. */
   caseId?: number | null;
+  /** تنبيهٌ أصفر قبل القرار — حذفُ صفّ دفعةٍ يحمل جلسات (§4.jv). */
+  warning?: string | null;
 }
 
 /** وصفُ طلباتٍ من نوعٍ واحد — مقروءاً للمدير في صفحته وللتنبيه. */
@@ -72,7 +76,8 @@ export async function describeRequests(kind: EscalationKind, ids: number[]): Pro
       const lines = t === "case_cost" ? caseCostChangeLines(before, patch)
         : isManagerApprovalTarget(t) ? managerApprovalLines(t as any, before, patch)
         : paymentCorrectionChangeLines(String(row.action), before, patch);
-      out.set(Number(row.id), { ...base, title, lines, reason: row.reason ?? null });
+      const warning = t === "payment" && row.action === "delete" ? deleteSessionsWarning(before) : null;
+      out.set(Number(row.id), { ...base, title, lines, reason: row.reason ?? null, warning });
     } else if (kind === "mcr") {
       const snap = row.before_snapshot ?? {};
       const patch = row.requested_patch ?? null;
@@ -113,6 +118,7 @@ function summaryText(kind: EscalationKind, id: number, s: EscalatedSummary | und
     s.requestedByName ? `الطالب: ${s.requestedByName}` : "",
     ...s.lines,
     s.reason ? `السبب: ${s.reason}` : "",
+    s.warning ? `⚠ ${s.warning}` : "",
   ].filter(Boolean);
 }
 
@@ -138,10 +144,6 @@ async function activeAdminIds(): Promise<number[]> {
   const r = await db.execute(sql`SELECT id FROM system_users WHERE COALESCE(is_active, true) = true AND role = 'admin'`);
   return (r.rows as any[]).map((u) => Number(u.id));
 }
-
-/** حذفُ صفّ دفعةٍ يحمل جلسات — يبقى للمسؤول وحده (§4.jv) فلا يتحوّل. */
-const SESSION_DELETE_SQL = sql`(r.target_type = 'payment' AND r.action = 'delete'
-  AND COALESCE(NULLIF(regexp_replace(COALESCE(r.before_snapshot->>'sessionCount', ''), '[^0-9.]', '', 'g'), '')::numeric, 0) > 0)`;
 
 // ══ الدورة ══════════════════════════════════════════════════════════════════════════════════════════════════
 
@@ -178,7 +180,6 @@ export async function runApprovalEscalationOnce(now: Date = new Date()): Promise
          AND r.requested_at <= ${nowIso}::timestamptz - make_interval(mins => ${settings.waitMinutes})
          ${settings.since ? sql`AND r.requested_at >= ${settings.since}::timestamptz` : sql``}
          AND NOT EXISTS (SELECT 1 FROM approval_escalations e WHERE e.kind = ${kind} AND e.request_id = r.id)
-         ${kind === "fcr" ? sql`AND NOT ${SESSION_DELETE_SQL}` : sql``}
        ORDER BY r.requested_at
        LIMIT 200`);
     const rows = (due.rows as any[]).filter((x) => escalationBranchEnabled(settings, Number(x.branch_id)));

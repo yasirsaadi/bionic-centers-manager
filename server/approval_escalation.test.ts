@@ -196,21 +196,25 @@ async function main() {
       [!!(await escRow("reserve", RW1)), !!(await escRow("reserve", RW2)), !!(await escRow("mcr", MC)), !!(await escRow("fcr", FCR_UPD)),
        !!(await escRow("fcr", FCR_DEL_PLAIN)), !!(await escRow("refund", RF)), !!(await escRow("hospital", HD))],
       [true, true, true, true, true, true, true]);
-    same("ب٢. **حذفُ صفّ دفعةٍ يحمل جلسات يبقى للمالك وحده** — لا يتحوّل", await escRow("fcr", FCR_DEL_SESS), null);
+    same("ب٢. **وحذفُ صفّ دفعةٍ يحمل جلسات يتحوّل أيضاً** (قرارُ المالك «بلا سقف» ⟵ «نعم»)",
+      (await escRow("fcr", FCR_DEL_SESS))?.manager_user_ids, [MGR, MGR2]);
     same("ب٣. **طلبُ المدير نفسِه يتحوّل إلى زميله لا إليه**", (await escRow("fcr", FCR_MGR_OWN))?.manager_user_ids, [MGR2]);
     same("ب٤. **فرعٌ أطفأه المالك لا يتحوّل**", await escRow("fcr", FCR_DQ), null);
     same("ب٥. مدراءُ الفرع وحدهم — لا مديرُ ذي قار", (await escRow("reserve", RW1))?.manager_user_ids, [MGR, MGR2]);
-    same("ب٥ب. عدّادُ الدورة", r1.escalated, 8);
+    same("ب٥ب. عدّادُ الدورة", r1.escalated, 9);
     const ev = await outbox("approval_escalated");
     const rwEv = ev.find((e: any) => String(e.text).includes(`سحب من قاصة المواد (#${RW1})`));
-    check(ev.length === 8 && !!rwEv && String(rwEv.text).includes("100,000 دينار") && rwEv.link_path === "/approval-escalations"
+    const sessEv = ev.find((e: any) => String(e.text).includes(`حذف دفعة (#${FCR_DEL_SESS})`));
+    check(!!sessEv && String(sessEv.text).includes("⚠ هذا الصفّ يحمل 10 جلسات") && String(sessEv.text).includes("تبقى كلفةُ القسم"),
+      "ب٥أ. **وتنبيهُه يحمل التنبيهَ الأصفر بعدد الجلسات** (§4.jv)", String(sessEv?.text));
+    check(ev.length === 9 && !!rwEv && String(rwEv.text).includes("100,000 دينار") && rwEv.link_path === "/approval-escalations"
       && JSON.stringify(rwEv.target_user_ids) === JSON.stringify([MGR, MGR2]),
       "ب٥ج. **تنبيهٌ فوريّ لكلّ تحويل** بالمبلغ والرابط، لمدراء الفرع", JSON.stringify(ev.map((e: any) => [e.text.split("\n")[1], e.target_user_ids])));
     same("ب٥د. **والنوعُ يصل المديرَ بالقاعدة القائمة** (الجرسُ وإشعارُ الهاتف)",
       [eligibleStaffEvents({ role: "branch_manager" } as any).includes("approval_escalated"),
        eligibleStaffEvents({ role: "reception" } as any).includes("approval_escalated")], [true, false]);
     const r2 = await runApprovalEscalationOnce();
-    same("ب٥هـ. **ودورةٌ ثانية لا تكرّر**", [r2.escalated, (await outbox("approval_escalated")).length], [0, 8]);
+    same("ب٥هـ. **ودورةٌ ثانية لا تكرّر**", [r2.escalated, (await outbox("approval_escalated")).length], [0, 9]);
     //  طلبٌ قُدِّم قبل التشغيل (قبل `since`) لا يتحوّل.
     await q(`UPDATE system_settings SET setting_value = $1 WHERE setting_key = 'approval_escalation'`,
       [JSON.stringify({ waitMinutes: 30, disabledBranchIds: [DQ], since: new Date(Date.now() - 10 * 60_000).toISOString() })]);
@@ -227,17 +231,22 @@ async function main() {
     const items: any[] = list.body?.items ?? [];
     same("ج١. **القائمةُ للمدير**: ما تحوّل إليه في فرعه بلا طلباته",
       items.map((i) => `${i.kind}:${i.requestId}`).sort(),
-      [`fcr:${FCR_DEL_PLAIN}`, `fcr:${FCR_UPD}`, `hospital:${HD}`, `mcr:${MC}`, `refund:${RF}`, `reserve:${RW1}`, `reserve:${RW2}`].sort());
+      [`fcr:${FCR_DEL_PLAIN}`, `fcr:${FCR_DEL_SESS}`, `fcr:${FCR_UPD}`, `hospital:${HD}`, `mcr:${MC}`, `refund:${RF}`, `reserve:${RW1}`, `reserve:${RW2}`].sort());
     same("ج١ب. وزميلُه يرى طلبَ المدير الأوّل، ومديرُ ذي قار لا يرى شيئاً",
       [(await http("GET", "/api/approval-escalations", S.mgr2)).body?.items?.some((i: any) => i.requestId === FCR_MGR_OWN && i.kind === "fcr"),
        (await http("GET", "/api/approval-escalations", S.mgrDq)).body?.items?.length], [true, 0]);
-    same("ج١ج. **الشارة** للمدير", await approvalEscalationsBadge({ session: { branchSession: S.mgr } }), 7);
+    same("ج١ج. **الشارة** للمدير", await approvalEscalationsBadge({ session: { branchSession: S.mgr } }), 8);
+    const sessItem = items.find((i) => i.kind === "fcr" && i.requestId === FCR_DEL_SESS);
+    const plainItem = items.find((i) => i.kind === "fcr" && i.requestId === FCR_DEL_PLAIN);
+    check(String(sessItem?.warning ?? "").startsWith("هذا الصفّ يحمل 10 جلسات") && plainItem?.warning == null,
+      "ج١ج٢. **بطاقةُ المدير تحمل التنبيهَ الأصفر** لحذف صفّ الجلسات وحده", JSON.stringify([sessItem?.warning, plainItem?.warning]));
     same("ج١د. **والمحاسبُ لا يقرّر ولو تحوّل** (٤٠٣)", (await http("POST", `/api/reserve-withdrawals/${RW1}/approve`, S.acc, {})).status, 403);
     same("ج١هـ. **ومديرُ فرعٍ آخر لا يقرّر** (٤٠٣)", (await http("POST", `/api/reserve-withdrawals/${RW1}/approve`, S.mgrDq, {})).status, 403);
     const own = await http("POST", `/api/admin/payment-corrections/${FCR_MGR_OWN}/approve`, S.mgr, {});
     same("ج١و. **ولا يعتمد طلبَه هو** — ٤٠٣ برسالةٍ تقول ذلك", [own.status, own.body?.message], [403, "هذا طلبُك — لا يعتمده إلّا المسؤول."]);
-    const sess = await http("POST", `/api/admin/payment-corrections/${FCR_DEL_SESS}/approve`, S.mgr, {});
-    same("ج١ز. **وحذفُ صفّ الجلسات لا يقرّره المدير** (٤٠٣)", sess.status, 403);
+    const sess = await http("POST", `/api/admin/payment-corrections/${FCR_DEL_SESS}/reject`, S.mgr, { decisionNote: "الصفّ صحيح" });
+    same("ج١ز. **وحذفُ صفّ الجلسات يقرّره المدير بالتفويض** (رفضٌ يُبقي الجلسات)",
+      [sess.status, (await escRow("fcr", FCR_DEL_SESS))?.decision, (await escRow("fcr", FCR_DEL_SESS))?.delegated], [200, "rejected", true]);
 
     const before = Number((await q(`SELECT COALESCE(SUM(amount),0) AS s FROM cash_book_entries WHERE branch_id=$1 AND kind='materials_withdrawn' AND deleted_at IS NULL`, [BG]))[0]?.s ?? 0);
     const ap = await http("POST", `/api/reserve-withdrawals/${RW1}/approve`, S.mgr, { note: "معتمد" });
@@ -247,7 +256,7 @@ async function main() {
       [ap.status, after - before, rwRow.status, Number(rwRow.decided_by), rwRow.decided_by_name], [200, 100_000, "approved", MGR, "مدير بغداد"]);
     same("ج٣. **صفُّ التحويل يُغلق بالتفويض**", await escRow("reserve", RW1),
       { manager_user_ids: [MGR, MGR2], closed: true, decision: "approved", decided_by_name: "مدير بغداد", delegated: true, reminded: false, summarized: false });
-    const audit = await q(`SELECT action, user_id, notes FROM audit_log WHERE entity_type='approval_escalation' ORDER BY id`);
+    const audit = await q(`SELECT action, user_id, notes FROM audit_log WHERE entity_type='approval_escalation' AND action='approve' ORDER BY id`);
     check(audit.length === 1 && audit[0].action === "approve" && Number(audit[0].user_id) === MGR && String(audit[0].notes).includes("بالتفويض"),
       "ج٤. **سطرُ تدقيقٍ «بالتفويض» باسم المدير**", JSON.stringify(audit));
     const twice = await http("POST", `/api/reserve-withdrawals/${RW1}/approve`, S.mgr2, {});
@@ -304,11 +313,11 @@ async function main() {
     const shifted = Date.now() + 3 * 3600_000;
     const tomorrowStart = Math.floor(shifted / 86_400_000) * 86_400_000 + 86_400_000 - 3 * 3600_000;
     same("و١. **قبل الثامنة لا ملخّص**", (await runApprovalEscalationOnce(new Date(tomorrowStart + 7 * 3600_000 + 59 * 60_000))).digested, 0);
-    same("و٢. **بعد الثامنة ⟵ ملخّصٌ بالقرارات بالتفويض الخمسة**",
-      (await runApprovalEscalationOnce(new Date(tomorrowStart + 8 * 3600_000 + 60_000))).digested, 5);
+    same("و٢. **بعد الثامنة ⟵ ملخّصٌ بالقرارات بالتفويض الستّة**",
+      (await runApprovalEscalationOnce(new Date(tomorrowStart + 8 * 3600_000 + 60_000))).digested, 6);
     const dg = await outbox("approval_delegated_digest");
     check(dg.length === 1 && JSON.stringify(dg[0].target_user_ids) === JSON.stringify([ADMIN]) && String(dg[0].text).includes("مدير بغداد")
-      && String(dg[0].text).includes(`#${RW1}`) && !String(dg[0].text).includes(`#${RW2}`),
+      && String(dg[0].text).includes(`سحب من قاصة المواد (#${RW1})`) && !String(dg[0].text).includes(`سحب من قاصة المواد (#${RW2})`),
       "و٣. **للمالك وحده، باسم المدير، بلا ما قرّره المالكُ نفسُه**", JSON.stringify(dg));
     same("و٤. **مرّةً واحدة**", (await runApprovalEscalationOnce(new Date(tomorrowStart + 9 * 3600_000))).digested, 0);
 
@@ -327,7 +336,7 @@ async function main() {
     const sAudit = await q(`SELECT 1 FROM audit_log WHERE entity_type='system_setting' AND notes LIKE '%تحويل الاعتماد%'`);
     check(sAudit.length >= 1, "ز٤. **سطرُ تدقيقٍ لكلّ حفظ**");
     const ownerList = await http("GET", "/api/approval-escalations", S.admin);
-    same("ز٥. **المالكُ يرى كلَّ ما تحوّل** ومَن قرّره", [ownerList.status, ownerList.body?.items?.length], [200, 8]);
+    same("ز٥. **المالكُ يرى كلَّ ما تحوّل** ومَن قرّره", [ownerList.status, ownerList.body?.items?.length], [200, 9]);
     same("ز٦. **والمحاسبُ لا يرى القائمة**", (await http("GET", "/api/approval-escalations", S.acc)).status, 403);
   } finally {
     await cleanup();

@@ -87,6 +87,7 @@ export function registerApprovalEscalationRoutes(app: Express, isAuthenticated: 
           managerNames: (Array.isArray(e.manager_user_ids) ? e.manager_user_ids : []).map((n: number) => names.get(Number(n))).filter(Boolean),
           title: d?.title ?? ESCALATION_KIND_LABELS[kind], patientId: d?.patientId ?? null, patientName: d?.patientName ?? null,
           patientCode: d?.patientCode ?? null, lines: d?.lines ?? [], reason: d?.reason ?? null, requestedByName: d?.requestedByName ?? null,
+          warning: d?.warning ?? null,
           open, decision, decidedByName: open ? null : (e.decided_by_name ?? req_?.decided_by_name ?? null),
           closedAt: open ? null : (e.closed_at ?? req_?.decided_at ?? null), delegated: Boolean(e.delegated),
           branchEnabled: escalationBranchEnabled(settings, Number(e.branch_id)),
