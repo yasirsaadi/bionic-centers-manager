@@ -596,7 +596,12 @@ export function PaymentModal({ patientId, branchId, currentTotalCost = 0, isPhys
                     )}
                     <label className="flex items-start gap-2 cursor-pointer">
                       <input type="checkbox" className="mt-1" checked={noRestoreAck}
-                        onChange={(e) => setNoRestoreAck(e.target.checked)} data-testid="checkbox-restore-skip" />
+                        onChange={(e) => {
+                          // الاختيارُ يُحفظ في حالة الإعادة نفسِها: إن وصل الجوابُ بعده بدفعةٍ محذوفة
+                          // يبقى «بلا إعادة جلسات» مختاراً ولا يعود الافتراضُ (الأحدث) فيُرسَل.
+                          setNoRestoreAck(e.target.checked);
+                          setRestorePick(e.target.checked ? null : undefined);
+                        }} data-testid="checkbox-restore-skip" />
                       <span><b>متابعة بلا إعادة جلسات</b>
                         <span className="block text-xs text-amber-900">{SETTLE_MODE_LABEL} — المبلغ يُطرح من المتبقي بلا جلسات.</span></span>
                     </label>

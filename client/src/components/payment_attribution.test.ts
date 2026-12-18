@@ -218,5 +218,16 @@ console.log("\n── عقدُ الربط في النافذة (readOnly) ──"
   same("٤٤. **واستدعاءٌ واحدٌ فقط للدالّة — لا نسخةَ موازية**", calls, 1);
 }
 
+console.log("\n── «متابعة بلا إعادة جلسات» تثبت بعد وصول الجواب (§4.jx التكملة ٢) ──");
+{
+  const src = readFileSync(join(import.meta.dirname, "./PaymentModal.tsx"), "utf8");
+  // المربّعُ يكتب الاختيارَ في حالة الإعادة نفسِها (`restorePick = null`)، فإن وصل
+  // جوابُ الأهليّة بعده بدفعةٍ محذوفة لا يعود الافتراضُ (الأحدث) فيُرسَل `restoresPaymentId`.
+  const box = src.slice(src.indexOf("<input type=\"checkbox\" className=\"mt-1\" checked={noRestoreAck}"),
+    src.indexOf("data-testid=\"checkbox-restore-skip\""));
+  check("٤٥. **مربّعُ «متابعة بلا إعادة جلسات» يضبط `restorePick` إلى null**",
+    /setRestorePick\(e\.target\.checked \? null : undefined\)/.test(box), box);
+}
+
 console.log(`\n${failures === 0 ? "✅ كل الحالات نجحت" : `❌ ${failures} حالة فاشلة`}\n`);
 process.exit(failures === 0 ? 0 : 1);
