@@ -5,6 +5,7 @@
 //   GET  /api/money-corrections/pending-count — المسؤولُ وحده: عددُ المعلَّق، لرقم «طلبات التصحيح» في الشريط (§4.ce التكملة).
 //   POST /api/money-corrections/:id/approve   — المسؤولُ وحده: يُطبَّق.
 //   POST /api/money-corrections/:id/reject    — المسؤولُ وحده.
+import { escalationAuthority, noteEscalationDecided } from "../approval_escalation/authority";
 import type { Express } from "express";
 import { logAudit } from "../accounting/ledger";
 import { db } from "../db";
@@ -154,8 +155,10 @@ export function registerMoneyCorrectionRoutes(app: Express, isAuthenticated: any
   for (const decision of ["approve", "reject"] as const) {
     app.post(`/api/money-corrections/:id/${decision}`, isAuthenticated, async (req: any, res) => {
       const s = getSession(req) ?? {};
-      if (!s.isAdmin) return res.status(403).json({ error: "اعتمادُ التصحيح للمسؤول وحده" });
       const id = Number(req.params.id);
+      //  المسؤولُ — أو مديرُ الفرع على طلبٍ تحوّل إليه بعد المهلة (§4.jy).
+      const esc = await escalationAuthority(req, "mcr", id);
+      if (!esc.allowed) return res.status(403).json({ error: esc.message ?? "اعتمادُ التصحيح للمسؤول وحده" });
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "طلب غير صالح" });
       const note = typeof req.body?.note === "string" ? (req.body.note.trim().slice(0, 500) || null) : null;
       const by = s.userId ?? null, byName = s.displayName ?? null;
@@ -164,6 +167,7 @@ export function registerMoneyCorrectionRoutes(app: Express, isAuthenticated: any
         if (decision === "reject") {
           const r = await store.reject(id, by, byName, note);
           await logAudit({ entityType: "money_correction_request", entityId: id, action: "reject", branchId: r.branchId, newValues: r, ...meta });
+          await noteEscalationDecided(req, "mcr", id, "rejected", esc.delegated);
           return res.json(r);
         }
         const out = await store.approve(id, by, byName, note);
@@ -172,6 +176,7 @@ export function registerMoneyCorrectionRoutes(app: Express, isAuthenticated: any
         //  والتغييرُ نفسُه بسطرٍ على الهدف — كما لو عدّله المسؤولُ يدوياً.
         await logAudit({ entityType: r.targetType, entityId: r.targetId, action: r.action, branchId: r.branchId,
           oldValues: out.before, newValues: out.after ?? undefined, notes: `باعتماد طلب تصحيح #${id} من ${r.requestedByName ?? "موظّف"}`, ...meta });
+        await noteEscalationDecided(req, "mcr", id, "approved", esc.delegated);
         res.json(r);
       } catch (e) { fail(res, e); }
     });

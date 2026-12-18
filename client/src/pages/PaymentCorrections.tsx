@@ -41,6 +41,7 @@ import { invalidatePatientData } from "@/lib/queryClient";
 import { useBranchSession } from "@/components/BranchGate";
 import { isManagerApprovalTarget, managerApprovalLines, MANAGER_APPROVAL_TITLES } from "@shared/manager_approval";
 import { MoneyCorrectionsSection } from "@/components/MoneyCorrection";
+import { OwnerEscalationsSection } from "@/pages/ApprovalEscalations";
 import { ReserveWithdrawalsSection } from "@/components/ReserveWithdrawal";
 import { SocketRemakesSection } from "@/components/SocketRemakeRequests";
 import { LateCapSection } from "@/components/LateCapRequests";
@@ -600,6 +601,9 @@ export default function PaymentCorrections() {
       <ReserveWithdrawalsSection status={status} />
       <RefundsSection status={status} />
       <HospitalDeliveriesSection status={status} />
+
+      {/*  ما تحوّل إلى مدراء الفروع بعد المهلة ومَن قرّره، وإعداداتُ المهلة لكلّ فرع (§4.jy). */}
+      <OwnerEscalationsSection />
 
       {/* ══ حوارُ التأكيد — مشتركٌ للاعتماد والرفض معاً ═══════════════════
           مغلَقٌ افتراضاً (`open={!!confirm}`)، فتحُه من زرّ الصفّ لا من

@@ -52,6 +52,11 @@ export const STAFF_EVENTS: readonly StaffEventDef[] = [
   { key: "late_cap_pending", label: "إسنادٌ لخبيرٍ عنده أكثر من ٥ متأخرين أو طلبُ إخراج حالة من عدّاده — ينتظر اعتمادك", group: "المسؤول", scope: "global" },
   { key: "late_cap_decided", label: "طلبُه (إسناد فوق حدّ المتأخرين أو إخراج حالة من العدّاد) اعتُمد أو رُفض", group: "الاستقبال ومدير الفرع", scope: "targeted" },
   //  طلبُ الخبير إلغاءَ أمر تصنيع (§4.gd التكملة — طلبُ المالك ٢٠٢٦-١٢-١١): نوعٌ مستقلّ مُشعَلٌ للمسؤولين بترحيل ٢٤٥، فلا يضيع بين التوقّفات.
+  //  §4.jy (ترحيل ٢٤٩) — تحويلُ الاعتماد المتأخّر: طلبٌ ماليّ لم يقرّره المسؤولُ خلال المهلة يتحوّل إلى مدير فرعه، وبعد ٦٠ دقيقة تذكيرٌ للاثنين،
+  //  وملخّصٌ يوميّ للمالك بما اعتمده المدراءُ بالتفويض.
+  { key: "approval_escalated", label: "طلبٌ ماليّ تأخّر اعتمادُه فتحوّل إليه ليقرّره", group: "الاستقبال ومدير الفرع", scope: "targeted" },
+  { key: "approval_escalation_reminder", label: "تذكير: طلبٌ ماليّ محوَّل ما زال بلا قرار بعد ساعة", group: "المسؤول", scope: "targeted" },
+  { key: "approval_delegated_digest", label: "ملخّص يومي بما اعتمده أو رفضه مدراءُ الفروع بالتفويض", group: "المسؤول", scope: "targeted", digest: true },
   { key: "order_cancel_request", label: "خبيرٌ طلب إلغاء أمر تصنيع — ينتظر موافقتك", group: "المسؤول", scope: "branch" },
   { key: "order_hold_rework", label: "أمر تصنيع توقّف أو سُجّلت عليه إعادة عمل أو تغيّر موعد تسليمه", group: "المسؤول", scope: "branch" },
   //  «مريض جديد» (قرارُ المالك ٢٠٢٦-١٢-١٠ «الغي كل تلغرام»): كان رسالةَ بوت المالك في تلغرام، فصار هنا — جرسُ التطبيق وإشعارُ الهاتف.
@@ -121,7 +126,7 @@ const specialtiesOf = (u: StaffEligibilityUser): string[] =>
   Array.isArray(u.medicalSpecialties) ? u.medicalSpecialties.map(String) : [];
 const EXPERT_EVENTS = ["order_assigned", "order_reassigned", "expert_due_digest", "late_cap_decided"];
 const FRONT_DESK_EVENTS = ["returned_from_doctor", "awaiting_decision", "ready_for_fitting", "delivered", "followups_digest", "installment_due", "socket_remake_decided", "late_cap_decided"];
-const MANAGER_EVENTS = ["order_cancel_request", "order_hold_rework", "evening_summary"];
+const MANAGER_EVENTS = ["order_cancel_request", "order_hold_rework", "evening_summary", "approval_escalated", "approval_escalation_reminder"];
 const ADMIN_ONLY_EVENTS = ["payment_received", "payment_correction_pending", "money_correction_pending", "reserve_withdrawal_pending", "refund_request_pending", "hospital_delivery_pending", "ai_suggestion", "new_patient", "socket_remake_pending", "late_cap_pending"];
 //  قرارُ طلب السحب (§4.fy) — لمَن يكتب دفترَ القاصة (المحاسبُ ومديرُ الفرع)، وهو وحده يطلب.
 const CASH_BOOK_EVENTS = ["reserve_withdrawal_decided", "hospital_delivery_decided"];

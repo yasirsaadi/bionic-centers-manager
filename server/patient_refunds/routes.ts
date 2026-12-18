@@ -8,6 +8,7 @@
 //   GET  /api/patient-refunds/:id             — السندُ للطباعة: للمسؤول، ولطالبه، ولمن يرى دفعات المريض في فرعه.
 //   POST /api/patient-refunds/:id/approve     — المسؤولُ وحده: دفعةُ الاسترجاع بيوم الاعتماد، وقراراه (نسبةُ المستشفى · كلفةُ الحالة).
 //   POST /api/patient-refunds/:id/reject      — المسؤولُ وحده، بسبب.
+import { escalationAuthority, noteEscalationDecided } from "../approval_escalation/authority";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
@@ -68,6 +69,12 @@ function custodyBranchToday(branchName: string | null | undefined): boolean {
 }
 async function suggestDeductFor(branchName: string | null | undefined, caseId: number): Promise<boolean> {
   return custodyBranchToday(branchName) ? true : await store.caseHasPaymentSince(caseId, HOSPITAL_AUTO_START);
+}
+
+/** سؤالُ نسبة مستشفى العين عند اعتماد طلبٍ معلَّق — لصفحة الطلبات المحوَّلة إلى مدير الفرع (§4.jy): القاعدةُ نفسُها التي يقرؤها المسؤول. */
+export async function refundHospitalQuestion(branchName: string | null | undefined, caseId: number): Promise<{ askHospital: boolean; suggestDeduct: boolean | null }> {
+  const askHospital = hospitalBranch(branchName) && hospitalAutoApplies(baghdadTodayYmd());
+  return { askHospital, suggestDeduct: askHospital ? await suggestDeductFor(branchName, caseId) : null };
 }
 
 /** البطاقةُ كما يقرؤها المسؤول والسند — كلُّ ما يحتاجه القرارُ مقروءاً. */
@@ -338,18 +345,23 @@ export function registerPatientRefundRoutes(app: Express, isAuthenticated: any) 
 
   app.post("/api/patient-refunds/:id/approve", isAuthenticated, async (req: any, res) => {
     const s = getSession(req) ?? ({} as BranchSession);
-    if (!s.isAdmin) return res.status(403).json({ error: "اعتمادُ الاسترجاع للمسؤول وحده" });
     const id = Number(req.params.id);
+    //  المسؤولُ — أو مديرُ الفرع على طلبٍ تحوّل إليه بعد المهلة (§4.jy).
+    const esc = await escalationAuthority(req, "refund", id);
+    if (!esc.allowed) return res.status(403).json({ error: esc.message ?? "اعتمادُ الاسترجاع للمسؤول وحده" });
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "طلب غير صالح" });
     try {
-      res.json(await present(await approveAs(req, s, id, req.body)));
+      const done = await approveAs(req, s, id, req.body);
+      await noteEscalationDecided(req, "refund", id, "approved", esc.delegated);
+      res.json(await present(done));
     } catch (e) { fail(res, e); }
   });
 
   app.post("/api/patient-refunds/:id/reject", isAuthenticated, async (req: any, res) => {
     const s = getSession(req) ?? ({} as BranchSession);
-    if (!s.isAdmin) return res.status(403).json({ error: "رفضُ الاسترجاع للمسؤول وحده" });
     const id = Number(req.params.id);
+    const esc = await escalationAuthority(req, "refund", id);
+    if (!esc.allowed) return res.status(403).json({ error: esc.message ?? "رفضُ الاسترجاع للمسؤول وحده" });
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "طلب غير صالح" });
     const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 500) : "";
     if (note.length < 3) return res.status(400).json({ error: "اكتب سببَ الرفض — يصل الطالبَ" });
@@ -365,6 +377,7 @@ export function registerPatientRefundRoutes(app: Express, isAuthenticated: any) 
           });
         }
       });
+      await noteEscalationDecided(req, "refund", id, "rejected", esc.delegated);
       res.json(await present(row));
     } catch (e) { fail(res, e); }
   });

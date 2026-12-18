@@ -137,8 +137,8 @@ async function main() {
     console.log("\n── أ. لوحة المسؤول ──");
     same("أ١. لغير المسؤول ⟵ ٤٠٣", (await http("GET", "/api/admin/staff-notifications", S.recv1)).status, 403);
     const g = await http("GET", "/api/admin/staff-notifications", S.admin);
-    same("أ٢. **تلغرام أُوقف كلُّه** (قرارُ المالك ٢٠٢٦-١٢-١٠): البوتُ غيرُ جاهز ولو ضُبطت متغيّراتُه، والأنواعُ ستّةٌ وأربعون (ومنها سقفُ المتأخّرين بنوعيه — §4.jt، ومنها «طلب الخبير إلغاءَ أمر» — §4.gd التكملة، و«إعادة قالب» بنوعيه — §4.jq، و «مريض جديد» `new_patient` — كان رسالةَ بوت المالك، و«بروتوكولٌ جديد من Bionic AI» — §4.iy)، والموظّفُ غيرُ النشط لا يظهر",
-      [g.status, g.body?.botReady, g.body?.telegramRetired, g.body?.events?.length, g.body?.users?.some((u: any) => u.id === OFF)], [200, false, true, 46, false]);
+    same("أ٢. **تلغرام أُوقف كلُّه** (قرارُ المالك ٢٠٢٦-١٢-١٠): البوتُ غيرُ جاهز ولو ضُبطت متغيّراتُه، والأنواعُ تسعةٌ وأربعون (ومنها تحويلُ الاعتماد المتأخّر بأنواعه الثلاثة — §4.jy، ومنها سقفُ المتأخّرين بنوعيه — §4.jt، ومنها «طلب الخبير إلغاءَ أمر» — §4.gd التكملة، و«إعادة قالب» بنوعيه — §4.jq، و «مريض جديد» `new_patient` — كان رسالةَ بوت المالك، و«بروتوكولٌ جديد من Bionic AI» — §4.iy)، والموظّفُ غيرُ النشط لا يظهر",
+      [g.status, g.body?.botReady, g.body?.telegramRetired, g.body?.events?.length, g.body?.users?.some((u: any) => u.id === OFF)], [200, false, true, 49, false]);
     same("أ٣. الأنواعُ الثلاثة التي لا تقع اليوم ليست فيها",
       ["charge_returned", "discount_pending", "discount_decided"].some((k) => g.body?.events?.some((e: any) => e.key === k)), false);
     same("أ٤. نوعٌ مجهول ⟵ ٤٠٠", (await http("PUT", `/api/admin/staff-notifications/${RECV1}`, S.admin, { events: ["nope"] })).status, 400);
@@ -159,10 +159,10 @@ async function main() {
     const el = (id: number) => g2.users.find((u: any) => u.id === id)?.eligible;
     same("أ٤ج. **الاستقبالُ يُعرض له ما يخصّه وحده** (لا معاينة ولا خبير ولا مسؤول — ومعه «قرارُ طلبه للاسترجاع»، §4.fz، و«قرارُ طلبه لتصحيح دفعة»، §4.hh، و«قرارُ طلبه لإعادة القالب»، §4.jq)",
       el(RECV1), ["returned_from_doctor", "awaiting_decision", "ready_for_fitting", "delivered", "followups_digest", "installment_due", "payment_correction_decided", "refund_request_decided", "socket_remake_decided", "late_cap_decided"]);
-    same("أ٤د. والطبيبُ معايناته — **وقرارُ العلامة الحمراء لطبيب العلاج الطبيعي وحده** (§4.gz) · والخبيرُ أوامرُه · والمديرُ ما يخصّه (ومنه «قسطٌ مستحقّ» — §4.ea، و«قرارُ طلبه للسحب» — §4.fy، وقرارا الاسترجاع والتسليم — §4.fz، و«قرارُ طلبه لتصحيح دفعة» — §4.hh) · والمسؤولُ الستّةُ والأربعون (وسقفُ المتأخّرين §4.jt، §4.iy، و«مريض جديد»، و«إعادة قالب» §4.jq، و«طلب إلغاء أمر» §4.gd)",
+    same("أ٤د. والطبيبُ معايناته — **وقرارُ العلامة الحمراء لطبيب العلاج الطبيعي وحده** (§4.gz) · والخبيرُ أوامرُه · والمديرُ ما يخصّه (ومنه «قسطٌ مستحقّ» — §4.ea، و«قرارُ طلبه للسحب» — §4.fy، وقرارا الاسترجاع والتسليم — §4.fz، و«قرارُ طلبه لتصحيح دفعة» — §4.hh، و«طلبٌ ماليّ تحوّل إليك» وتذكيرُه — §4.jy) · والمسؤولُ التسعةُ والأربعون (وسقفُ المتأخّرين §4.jt، §4.iy، و«مريض جديد»، و«إعادة قالب» §4.jq، و«طلب إلغاء أمر» §4.gd)",
       [el(DOC_P), el(DOC_PH), el(EXP1), el(MGR1), el(ADMIN)?.length],
       [["exam_request"], ["exam_request", "physio_exam_red_flag_decided", "physio_opus_questions", "physio_opus_plan_versioned", "physio_ai_access_decided"], ["order_assigned", "order_reassigned", "expert_due_digest", "late_cap_decided"],
-       ["returned_from_doctor", "awaiting_decision", "ready_for_fitting", "delivered", "followups_digest", "installment_due", "payment_correction_decided", "reserve_withdrawal_decided", "refund_request_decided", "hospital_delivery_decided", "socket_remake_decided", "late_cap_decided", "order_cancel_request", "order_hold_rework", "evening_summary"], 46]);
+       ["returned_from_doctor", "awaiting_decision", "ready_for_fitting", "delivered", "followups_digest", "installment_due", "payment_correction_decided", "reserve_withdrawal_decided", "refund_request_decided", "hospital_delivery_decided", "socket_remake_decided", "late_cap_decided", "approval_escalated", "approval_escalation_reminder", "order_cancel_request", "order_hold_rework", "evening_summary"], 49]);
     {
       const { eligibleStaffEvents } = await import("@shared/staff_notifications");
       same("أ٤د٢. **«خطّةُ Bionic AI عُدّلت» للمعالج والفنيّ والمدرّب والأخصائيّ وطبيب العلاج الطبيعي والمشرف** (§4.hb) — لا للاستقبال",

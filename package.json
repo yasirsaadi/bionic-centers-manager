@@ -358,6 +358,7 @@
     "test:exam-queued-notice": "tsx server/exam_queued_notice.test.ts",
     "test:big-payment": "tsx server/big_payment.test.ts",
     "test:late-cap": "tsx server/late_cap.test.ts",
+    "test:approval-escalation": "tsx server/approval_escalation.test.ts",
     "test:transfer-dates": "tsx server/transfer_dates.test.ts",
     "test:payment-delete-sessions": "tsx server/payment_delete_sessions.test.ts"
   },

@@ -7,6 +7,9 @@
 // (`can*`) تفتحها**: هذه سلطةٌ تمسّ الحقيقةَ الماليةَ المحفوظة، ومنحُها
 // بعلمٍ في صفّ مستخدمٍ يجعلها تُوزَّع بالخطأ (نفسُ مبدأ `admin_reversal`).
 //
+// **والاستثناءُ الوحيد — قرارُ المالك ٢٠٢٦-١٢-١٨ (§4.jy)**: طلبٌ لم يقرّره المسؤولُ خلال المهلة يتحوّل إلى مدير فرعه، فيقرّره
+// المديرُ **بالتفويض** من هنا نفسِه (`escalationAuthority` — لا طلبَه هو، ولا حذفَ صفّ دفعةٍ يحمل جلسات، ولا فرعاً أطفأه المالك).
+//
 // لا شاشةَ اعتمادٍ في هذه المهمّة (القسم G — «No admin queue UI yet»): هذه
 // النقاط الخام وحدها، جاهزةٌ لواجهةٍ لاحقة.
 
@@ -14,6 +17,7 @@ import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { accessibleBranchesFor } from "../sessions_module/permissions";
+import { escalationAuthority, noteEscalationDecided } from "../approval_escalation/authority";
 import {
   approveCorrection, rejectCorrection, listCorrectionRequests, countPendingCorrections, listMyCorrectionRequests,
   CorrectionError,
@@ -91,8 +95,10 @@ export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: a
   });
 
   app.post("/api/admin/payment-corrections/:id/approve", isAuthenticated, async (req: Req, res) => {
-    if (!isGlobalAdmin(req)) {
-      return res.status(403).json({ message: "اعتمادُ التصحيح المالي للمسؤول العام فقط" });
+    //  المسؤولُ — أو مديرُ الفرع على طلبٍ تحوّل إليه بعد المهلة (§4.jy).
+    const esc = await escalationAuthority(req, "fcr", Number(req.params.id));
+    if (!esc.allowed) {
+      return res.status(403).json({ message: esc.message ?? "اعتمادُ التصحيح المالي للمسؤول العام فقط" });
     }
     try {
       const out = await approveCorrection({
@@ -100,6 +106,7 @@ export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: a
         actor: actorOf(req),
         decisionNote: req.body?.decisionNote ?? null,
       });
+      await noteEscalationDecided(req, "fcr", Number(req.params.id), "approved", esc.delegated);
       res.json(out);
     } catch (err: any) {
       if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message });
@@ -112,8 +119,10 @@ export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: a
   });
 
   app.post("/api/admin/payment-corrections/:id/reject", isAuthenticated, async (req: Req, res) => {
-    if (!isGlobalAdmin(req)) {
-      return res.status(403).json({ message: "اعتمادُ التصحيح المالي للمسؤول العام فقط" });
+    //  المسؤولُ — أو مديرُ الفرع على طلبٍ تحوّل إليه بعد المهلة (§4.jy).
+    const esc = await escalationAuthority(req, "fcr", Number(req.params.id));
+    if (!esc.allowed) {
+      return res.status(403).json({ message: esc.message ?? "اعتمادُ التصحيح المالي للمسؤول العام فقط" });
     }
     try {
       const out = await rejectCorrection({
@@ -121,6 +130,7 @@ export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: a
         actor: actorOf(req),
         decisionNote: req.body?.decisionNote ?? null,
       });
+      await noteEscalationDecided(req, "fcr", Number(req.params.id), "rejected", esc.delegated);
       res.json(out);
     } catch (err: any) {
       if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message });

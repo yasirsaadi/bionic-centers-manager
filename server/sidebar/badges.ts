@@ -20,12 +20,13 @@ import { refundsBadge } from "../patient_refunds/routes";
 import { hospitalDeliveriesBadge } from "../hospital_ratio/routes";
 import { physioApprovalsBadge, physioApprover } from "../physio_exam_reviews/routes";
 import { installmentsOverdueBadge } from "../installments/routes";
+import { approvalEscalationsBadge } from "../approval_escalation/routes";
 
 /** مفاتيحُ الردّ — وكلٌّ منها اختياريّ: يحضر لمن هو أهلُه وحده. */
 export type SidebarBadges = Partial<Record<
   | "alertCount" | "returned" | "trash" | "worklist" | "returnedFromDoctor" | "decisionQueue" | "legacyReview"
   | "discountHistory" | "paymentCorrections" | "moneyCorrections" | "reserveWithdrawals" | "refunds"
-  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls" | "socketRemakes" | "orderCancelRequests" | "lateCap",
+  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls" | "socketRemakes" | "orderCancelRequests" | "lateCap" | "approvalEscalations",
   number
 >>;
 
@@ -55,6 +56,8 @@ export function badgeSources(since: string | null): Record<keyof SidebarBadges, 
     socketRemakes: socketRemakesBadge,
     orderCancelRequests: orderCancelRequestsBadge,
     lateCap: lateCapBadge,
+    //  §4.jy — «طلبات محوّلة إليك»: لمدير الفرع وحده.
+    approvalEscalations: approvalEscalationsBadge,
   };
 }
 
