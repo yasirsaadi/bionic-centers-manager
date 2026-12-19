@@ -12,7 +12,7 @@
 import { useMemo, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Building2, Loader2, Send } from "lucide-react";
+import { AlertTriangle, ArrowRight, Building2, Loader2, Send } from "lucide-react";
 import type { Branch } from "@shared/schema";
 import { normalizePhone } from "@shared/phone";
 import {
@@ -49,6 +49,12 @@ import { SharedPhoneDialog } from "@/components/SharedPhoneDialog";
 import { phoneConflictOf } from "@/lib/phone_conflict";
 import type { PhoneHolder, SharedPhoneConfirm } from "@shared/shared_phone";
 import { cn } from "@/lib/utils";
+import {
+  AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  deviceIntakeInPhysioCenter, physioCenterIntakeText, PHYSIO_CENTER_INTAKE_BACK, PHYSIO_CENTER_INTAKE_CONFIRM, PHYSIO_CENTER_INTAKE_TITLE,
+} from "@shared/intake_branch_warning";
 
 const baghdadToday = () => new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10);
 /** «2026-10-08» ⟵ «08/10/2026» — كما يكتبه منتقي التاريخ. */
@@ -238,6 +244,9 @@ export default function IntakeSheetCreate({ onBack, existing }: { onBack: () => 
     },
   });
 
+  const inPhysioCenter = deviceIntakeInPhysioCenter(branchName, Boolean(existing));
+  const [physioCenterAsk, setPhysioCenterAsk] = useState(false);
+
   function submit() {
     if (nameCheck.status === "conflict" || nameCheck.status === "checking") {
       toast({ title: "تحقّق من الاسم", description: nameCheck.status === "conflict" ? (nameCheck.message ?? DUPLICATE_NAME_PREFIX_MESSAGE) : "انتظر حتى ينتهي التحقّق من الاسم", variant: "destructive" });
@@ -256,6 +265,8 @@ export default function IntakeSheetCreate({ onBack, existing }: { onBack: () => 
       });
       return;
     }
+    //  **مريضُ أجهزةٍ في مركز العلاج الطبيعي** (§4.ka) — نافذةٌ لا تُغلق إلّا بزرّ، ثمّ يمضي الحفظُ إن اختار «فهمت». تنبيهٌ لا منع.
+    if (inPhysioCenter) { setPhysioCenterAsk(true); return; }
     save.mutate(undefined);
   }
 
@@ -264,12 +275,40 @@ export default function IntakeSheetCreate({ onBack, existing }: { onBack: () => 
     <div className="max-w-4xl mx-auto py-2 md:py-6 space-y-3 overflow-x-clip" dir="rtl">
       <SharedPhoneDialog holders={phoneHolders} mode={existing ? "edit" : "create"} pending={save.isPending}
         onCancel={() => setPhoneHolders(null)} onConfirm={(c) => save.mutate(c)} />
+      <AlertDialog open={physioCenterAsk}>
+        <AlertDialogContent dir="rtl" className="border-4 border-red-500" data-testid="physio-center-intake-dialog"
+          onEscapeKeyDown={(e) => e.preventDefault()}>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2 text-xl text-red-700 text-right">
+              <AlertTriangle className="w-7 h-7 shrink-0" /> {PHYSIO_CENTER_INTAKE_TITLE}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-base leading-7 text-slate-800 text-right">
+              {physioCenterIntakeText(branchName ?? "")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2 sm:gap-2 sm:justify-start sm:flex-wrap">
+            <Button variant="outline" className="h-auto min-h-11 whitespace-normal" data-testid="physio-center-intake-back"
+              onClick={() => setPhysioCenterAsk(false)}>{PHYSIO_CENTER_INTAKE_BACK}</Button>
+            <Button className="h-auto min-h-11 whitespace-normal bg-red-600 hover:bg-red-700 text-white" data-testid="physio-center-intake-confirm"
+              onClick={() => { setPhysioCenterAsk(false); save.mutate(undefined); }}>{PHYSIO_CENTER_INTAKE_CONFIRM}</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <div className="flex items-center gap-2">
         <Button variant="ghost" onClick={onBack} className="p-2" aria-label="رجوع"><ArrowRight className="w-5 h-5 text-slate-500" /></Button>
         <div className="text-sm text-muted-foreground" data-testid="intake-title">
           {existing ? `${NEW_EXAM_REQUEST_LABEL} — ${INTAKE_DEPARTMENT_LABELS[existing.department]}` : "إضافة مريض — أطراف صناعية ومساند"}
         </div>
       </div>
+      {inPhysioCenter && (
+        <div className="flex items-start gap-2 rounded-lg border-2 border-red-500 bg-red-50 p-3 text-red-800" data-testid="physio-center-intake-banner">
+          <AlertTriangle className="w-6 h-6 shrink-0 mt-0.5" />
+          <div>
+            <div className="font-bold text-base">{PHYSIO_CENTER_INTAKE_TITLE}</div>
+            <div className="text-sm leading-6">{physioCenterIntakeText(branchName ?? "")}</div>
+          </div>
+        </div>
+      )}
       {openMode && existing && <CrossExamBanner dept={existing.department} target={crossTarget} />}
       {existing && (
         <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900" data-testid="intake-existing-note">
