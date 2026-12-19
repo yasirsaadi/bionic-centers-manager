@@ -328,6 +328,39 @@ export async function pendingDecisionsForPatient(
 }
 
 /**
+ * **أوامرُ التصنيع على جهازٍ آخر بعد حسمٍ مُلغى** (§4.jz التكملة — واقعةُ سليمة صباح فرحان): المعاينةُ على جهاز، والبيعُ
+ * «شراء جزء» فتح جهازاً ثانياً بأمره وخبيره، ثمّ «إلغاء الحسم» أغلق الأوّل — فبطاقتُه كانت تقول «الخبير: لم يُختَر بعد» والعملُ
+ * قائمٌ عند خبيرٍ على الجهاز الآخر. يُعرض للعلم وحده: أوامرُ بناءٍ غيرُ ملغاة للمريض والقسم نفسَيهما على جهازٍ غيرِ جهاز المتابعة،
+ * أُنشئت بعد المتابعة. لا شيءَ يُكتب.
+ */
+export async function workOrdersElsewhereAfterCancelledDecision(followupId: number): Promise<{
+  orderId: number; expertUserId: number; expertName: string | null; stage: string; status: string; createdAt: string;
+}[]> {
+  const r = await db.execute(sql`
+    SELECT w.id, w.expert_user_id, u.display_name AS expert_name, w.current_stage, w.status, w.created_at
+      FROM post_exam_followups f
+      JOIN prosthetic_work_orders w
+        ON w.patient_id = f.patient_id AND w.service_type = f.service_type
+       AND w.device_episode_id IS DISTINCT FROM f.device_episode_id
+       AND w.status <> 'cancelled'
+       AND COALESCE(w.purpose, 'initial_build') = 'initial_build'
+       AND w.created_at >= f.created_at
+      LEFT JOIN system_users u ON u.id = w.expert_user_id
+     WHERE f.id = ${followupId} AND f.status = 'closed_decision_cancelled'
+     ORDER BY w.created_at ASC, w.id ASC
+     LIMIT 3
+  `);
+  return (r.rows ?? []).map((x: any) => ({
+    orderId: Number(x.id),
+    expertUserId: Number(x.expert_user_id),
+    expertName: x.expert_name ?? null,
+    stage: String(x.current_stage),
+    status: String(x.status),
+    createdAt: new Date(x.created_at).toISOString(),
+  }));
+}
+
+/**
  * **شارةُ الشريط الجانبيّ** — عدٌّ خفيف بلا جلب صفوف، وبلا فلترةٍ محليّة
  * (خدمة/فرع): «عددُ ما ينتظر ضمن نطاقي» فقط — نفسُ نمط شارات المحذوفات
  * والمُعادات للتصحيح.

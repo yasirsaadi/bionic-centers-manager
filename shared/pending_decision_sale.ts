@@ -51,3 +51,22 @@ export function laterPartSaleLine(at: string, mayCancelDecision: boolean): strin
   return `سُجّل لهذا المريض بيعُ جزءٍ من «شراء جزء» بعد هذه المعاينة (${formatDate(at)}). `
     + `إن كان هو البيعَ نفسَه ${exit} — لا «إتمام البيع» فيتكرّر البيع، ولا «لم يشترِ».`;
 }
+
+/**
+ * **الحسمُ المُلغى والعملُ على جهازٍ آخر** (§4.jz التكملة — واقعةُ سليمة): بطاقةُ جهاز المعاينة بعد «إلغاء الحسم» تقول أين ذهب
+ * العمل — أمرُ التصنيع الذي فتحه البيعُ على الجهاز الآخر، وخبيرُه، ومرحلتُه — بدل «الخبير: لم يُختَر بعد».
+ */
+export type ElsewhereWorkOrder = {
+  orderId: number; expertUserId: number; expertName: string | null; stage: string; status: string; createdAt: string;
+};
+
+export const DECISION_CANCELLED_ELSEWHERE_TITLE = "أُلغي الحسم — العمل قائمٌ على الجهاز الآخر";
+
+export function decisionCancelledElsewhereLine(
+  o: ElsewhereWorkOrder, labels: { stage: Record<string, string>; status: Record<string, string> },
+): string {
+  const expert = o.expertName ?? `#${o.expertUserId}`;
+  const stage = labels.stage[o.stage] ?? o.stage;
+  const where = o.status === "active" ? `المرحلة: ${stage}` : (labels.status[o.status] ?? o.status);
+  return `أمر التصنيع #${o.orderId} عند الخبير ${expert} (${where}) — فُتح ${formatDate(o.createdAt)}`;
+}

@@ -381,6 +381,10 @@ export function registerFollowupRoutes(app: Express, isAuthenticated: any) {
         priceRequests: await store.getPriceRequests(f.id),
         //  **خاناتُ الجهاز لنافذة «إتمام البيع»** (§4.cq): ما كتبه الطبيبُ يُعرَض، وما ينقص يُملأ هناك قبل «اشترى».
         deviceSpecs: await saleSpecsOf(f),
+        //  **الحسمُ المُلغى والعملُ على جهازٍ آخر** (§4.jz التكملة): أمرُ التصنيع وخبيرُه على الجهاز الذي فتحه البيع — للعلم.
+        elsewhereWorkOrders: f.status === "closed_decision_cancelled"
+          ? await decisionQueue.workOrdersElsewhereAfterCancelledDecision(f.id)
+          : [],
       };
     }));
     res.json(withDetail);

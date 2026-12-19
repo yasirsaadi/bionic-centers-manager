@@ -109,8 +109,9 @@ async function main() {
     await storage.syncPatientCases(pid);
     return pid;
   }
-  const sellSilicone = (pid: number) => call("POST", "/api/no-exam/device-sale", S.recv, {
+  const sellSilicone = (pid: number, install = false) => call("POST", "/api/no-exam/device-sale", S.recv, {
     patientId: pid, submissionToken: randomUUID(), components: ["silicone"],
+    ...(install ? { expertInstall: true, expertUserId: EXPERT } : {}),
     lines: [{ item: "silicone", originalPrice: 400_000, discountAmount: 0 }], paidNow: 0,
   });
   const maintain = (pid: number, extra: Record<string, unknown>) => call("POST", "/api/no-exam/maintenance", S.recv, {
@@ -154,7 +155,7 @@ async function main() {
       [signed.status, b1.json?.blocked, b1.json?.decisionPending, b1.json?.decisions?.map((d: any) => d.followupId),
         /السليكون/.test(b1.json?.decisionMessage ?? "")], [200, false, true, [fid], true]);
     same("أ.٢ والبطاقةُ في الطابور بلا سطرٍ أصفر بعد", [Boolean(await queueRow(fid)), (await queueRow(fid))?.laterPartSaleAt], [true, null]);
-    const sale = await sellSilicone(a);
+    const sale = await sellSilicone(a, true);
     check(sale.status === 201, "أ.٣ **«شراء جزء» لا يُمنع** — التنبيهُ في الواجهة وحدها", JSON.stringify(sale.json));
     const row = await queueRow(fid);
     same("أ.٤ **والبطاقةُ باقيةٌ وتحمل لحظةَ البيع بعد المعاينة** — فيعرف الموظّفُ أنّ المخرجَ «إلغاء الحسم»",
@@ -162,6 +163,14 @@ async function main() {
     const cancel = await call("POST", `/api/followups/${fid}/cancel-decision`, S.admin, { reason: "البيع سُجّل من شراء جزء" });
     same("أ.٥ **«إلغاء الحسم» يُخرجها ويطفئ التنبيه**",
       [cancel.status, Boolean(await queueRow(fid)), (await block(a)).json?.decisionPending], [200, false, false]);
+    const cardOf = async (pid: number, f: number) =>
+      ((await call("GET", `/api/followups/patient/${pid}`, S.recv)).json ?? []).find((x: any) => x.id === f);
+    const saleOrder = Number((await q(`SELECT id FROM prosthetic_work_orders WHERE patient_id = $1`, [a])).rows[0]?.id);
+    const aCard = await cardOf(a, fid);
+    same("أ.٦ **بطاقةُ الجهاز المُلغى حسمُه تقول أمرَ التصنيع على الجهاز الآخر وخبيرَه** (لا «لم يُختَر بعد» بلا تفسير)",
+      [aCard?.status, aCard?.elsewhereWorkOrders?.map((o: any) => [o.orderId, o.expertUserId, o.stage, typeof o.expertName])],
+      ["closed_decision_cancelled", [[saleOrder, EXPERT, "order_received", "string"]]]);
+    check(saleOrder > 0, "أ.٦ب والأمرُ موجودٌ فعلاً", String(saleOrder));
 
     console.log("\n── ب. «إتمام البيع» من البطاقة — لا تنبيهَ بعده ──");
     const b = await patient("حسن");
@@ -171,6 +180,18 @@ async function main() {
     const ok = await call("POST", `/api/followups/${bf}/complete-sale`, S.recv, { originalPrice: 400_000, discountAmount: 0, deviceSpecs: SPECS });
     same("ب.١ **بعد «إتمام البيع» لا معاينةَ تنتظر ولا تنبيه**",
       [ok.status, (await block(b)).json?.decisionPending, Boolean(await queueRow(bf))], [200, false, false]);
+    const bCard = ((await call("GET", `/api/followups/patient/${b}`, S.recv)).json ?? []).find((x: any) => x.id === bf);
+    same("ب.٢ **البيعُ المتمَّم لا يحمل سطرَ «الجهاز الآخر»**", [bCard?.status, bCard?.elsewhereWorkOrders], ["converted", []]);
+
+    console.log("\n── د. حسمٌ مُلغى بلا بيعٍ بعده — لا سطر ──");
+    const d = await patient("علي");
+    const dEp = Number((await requestExam(d, ["silicone"])).json?.id);
+    await sign(d, dEp);
+    const df = await followupOf(dEp);
+    const dc = await call("POST", `/api/followups/${df}/cancel-decision`, S.admin, { reason: "المريض لم يعد" });
+    const dCard = ((await call("GET", `/api/followups/patient/${d}`, S.recv)).json ?? []).find((x: any) => x.id === df);
+    same("د.١ **إلغاءُ حسمٍ بلا أمرٍ على جهازٍ آخر لا يخترع سطراً**", [dc.status, dCard?.status, dCard?.elsewhereWorkOrders],
+      [200, "closed_decision_cancelled", []]);
 
     console.log("\n── ج. بيعٌ قبل المعاينة لا يُقال «بعدها» ──");
     const c = await patient("زينب");
