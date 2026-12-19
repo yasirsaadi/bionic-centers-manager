@@ -55,7 +55,8 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { PendingExamSaleBanner, usePendingExamSaleBlock } from "@/components/PendingExamSaleBanner";
+import { PendingExamSaleBanner, PendingDecisionSaleBanner, usePendingExamSaleBlock } from "@/components/PendingExamSaleBanner";
+import { PENDING_DECISION_ACK_LABEL } from "@shared/pending_decision_sale";
 import { apiRequest, invalidatePatientData } from "@/lib/queryClient";
 import { Loader2, Wallet, AlertTriangle } from "lucide-react";
 import { PROSTHETIC_COMPONENTS, COMPONENT_LABELS } from "@shared/prosthetic_parts";
@@ -545,8 +546,14 @@ export function NoExamOperationDialog({
   //  ══ **لا بيعَ لمريضٍ ينتظر معاينةَ الطبيب** (§4.jc) — يعطّل `ready` والصيانةُ بلا مال («متابعة» والضمان) تمرّ كالخادم. ══
   const examBlock = usePendingExamSaleBlock(patientId, open);
   const saleBlockedByExam = examBlock.blocked && !followupOn && !warrantyOn;
+  //  ══ **معاينةٌ موقَّعة تنتظر الحسم ⟵ لافتةٌ صفراء ومربّعُ تأكيد** (§4.jz — واقعةُ سليمة صباح فرحان) ══
+  //  بيعُ الجزء وحده (الأطراف)، والاستئنافُ خارجها (حلقتُه قائمة). والخادمُ لا يمنع — التأكيدُ هنا وحده.
+  const [decisionAck, setDecisionAck] = useState(false);
+  useEffect(() => { if (!open) setDecisionAck(false); }, [open]);
+  const decisionWarnOn = kind === "device_sale" && !resuming && !saleBlockedByExam && examBlock.decisionPending;
+  const decisionUnacked = decisionWarnOn && !decisionAck;
   const ready = (attaching || saleReadyMade || Boolean(expertId)) && !missingItem && !missingComponent
-    && !saleBlockedByExam
+    && !saleBlockedByExam && !decisionUnacked
     && !maintenanceDeviceUnready && !submissionTokenUnready
     && !attachUnanswered && !attachUnpicked && !resumeUnpicked
     && Boolean(offer.ok) && paidNowCheck.ok && qiPayload.ok
@@ -563,6 +570,10 @@ export function NoExamOperationDialog({
 
         <div className="space-y-3">
           {saleBlockedByExam && <PendingExamSaleBanner message={examBlock.message} />}
+          {decisionWarnOn && (
+            <PendingDecisionSaleBanner message={examBlock.decisionMessage} ack={decisionAck}
+              onAck={setDecisionAck} ackLabel={PENDING_DECISION_ACK_LABEL} href="/post-exam-followups" />
+          )}
           {kind === "maintenance" ? (
             <p className="text-sm bg-sky-50 border border-sky-200 rounded-md px-3 py-2"
               data-testid="no-exam-op-rule">

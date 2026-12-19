@@ -498,7 +498,15 @@ export function registerMedicalRoutes(app: Express, isAuthenticated: any) {
       const { pendingDeviceExamsFor } = await import("./pending_exam_sale_block");
       const { pendingExamSaleMessage } = await import("@shared/pending_exam_sale");
       const items = await pendingDeviceExamsFor(patientId);
-      res.json({ blocked: items.length > 0, items, message: items.length > 0 ? pendingExamSaleMessage(items) : null });
+      //  **ومعاينةٌ موقَّعة تنتظر الحسم في الأطراف — تنبيهٌ أصفر لا منع** (§4.jz): «شراء جزء» للأطراف وحدها.
+      const { pendingDecisionsForPatient } = await import("../followup/decision_queue_store");
+      const { pendingDecisionItemOf, pendingDecisionSaleMessage } = await import("@shared/pending_decision_sale");
+      const decisions = (await pendingDecisionsForPatient(patientId, "prosthetic"))
+        .map((r) => pendingDecisionItemOf(r, "prosthetic"));
+      res.json({
+        blocked: items.length > 0, items, message: items.length > 0 ? pendingExamSaleMessage(items) : null,
+        decisionPending: decisions.length > 0, decisions, decisionMessage: pendingDecisionSaleMessage(decisions),
+      });
     } catch (err: any) {
       console.error("[medical] GET pending-sale-block failed:", err);
       res.status(500).json({ error: "تعذّر قراءة حالة المعاينة" });

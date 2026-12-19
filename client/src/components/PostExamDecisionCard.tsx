@@ -67,6 +67,10 @@ import {
 } from "@shared/followup";
 import { hasRole } from "@shared/user_roles";
 import { ExpertOptionLabel, ExpertCapNotice } from "@/components/manufacturing/ExpertCapNotice";
+import {
+  decisionCancelledElsewhereLine, DECISION_CANCELLED_ELSEWHERE_TITLE, type ElsewhereWorkOrder,
+} from "@shared/pending_decision_sale";
+import { STAGE_LABELS, STATUS_LABELS } from "@shared/manufacturing";
 
 interface Followup {
   id: number;
@@ -102,6 +106,8 @@ interface Followup {
   examPath?: boolean;
   /** **«تصحيح سعر البيع»** بعد إتمامه (§4.ge) — يقوله الخادم: بيعٌ تمّ بجهاز، للمسؤول ومدير الفرع. */
   mayCorrectSalePrice?: boolean;
+  /** **الحسمُ المُلغى والعملُ على جهازٍ آخر** (§4.jz التكملة) — يقوله الخادم. */
+  elsewhereWorkOrders?: ElsewhereWorkOrder[];
   /** ما انحرفت به كلفةُ القسم بعد البيع (§4.gh) — لمن يصحّح. */
   saleCostDrift?: SaleCostDrift | null;
   actions?: string[] | null;
@@ -312,6 +318,9 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
   if (!active) return null;
   //  ملاحظةُ المالك ٢٠٢٦-١٢-٠٣ (أزرارٌ لا تناسب حالةَ المريض): أُغلقت بلا شراء ⟵ لا عملَ معلَّق.
   const closedNoBuy = active.status === "closed_without_purchase";
+  //  **الحسمُ المُلغى لا خبيرَ ينتظره** (§4.jz التكملة): لا «لم يُختَر بعد» على جهازٍ أُغلق، والعملُ إن وُجد يُقال تحته.
+  const decisionCancelled = active.status === "closed_decision_cancelled";
+  const elsewhere = decisionCancelled ? active.elsewhereWorkOrders ?? [] : [];
 
   // ══ **العمليةُ الملغاة إدارياً — تاريخٌ يُقرأ، لا بابٌ يُفتَح** ═════════
   //
@@ -501,9 +510,9 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
           <Field label="الخبير"
             value={active.selectedExpertName
               ?? (active.selectedExpertUserId ? `#${active.selectedExpertUserId}`
-                : closedNoBuy ? "—"
+                : closedNoBuy || decisionCancelled ? "—"
                 : active.needsExpert === false ? "لا خبير — جاهز" : "لم يُختَر بعد")}
-            hint={closedNoBuy || active.selectedExpertName || active.needsExpert === false ? undefined : "يختاره الاستعلامات"} />
+            hint={closedNoBuy || decisionCancelled || active.selectedExpertName || active.needsExpert === false ? undefined : "يختاره الاستعلامات"} />
           {/*  والنصُّ من `shared/followup` وحدها — لا استنتاجَ في الشاشة. */}
           <Field label="السعر المعتمد"
             value={`${active.approvedPrice.toLocaleString("en-US")} د.ع`}
@@ -519,6 +528,22 @@ export function PostExamDecisionCard({ patientId }: { patientId: number }) {
             <Field label="أمر التصنيع" value={`#${active.convertedWorkOrderId}`} />
           )}
         </div>
+        {elsewhere.length > 0 && (
+          <div className="rounded-md border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900"
+            data-testid="decision-cancelled-elsewhere">
+            <div className="font-medium">{DECISION_CANCELLED_ELSEWHERE_TITLE}</div>
+            <ul className="mt-1 space-y-1">
+              {elsewhere.map((o) => (
+                <li key={o.orderId}>
+                  <a href={`/manufacturing/orders/${o.orderId}`} className="underline underline-offset-2"
+                    data-testid={`link-elsewhere-order-${o.orderId}`}>
+                    {decisionCancelledElsewhereLine(o, { stage: STAGE_LABELS, status: STATUS_LABELS })}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/*  ══ **إتمامُ البيع — بابٌ واحد** (المرحلة الثانية) ═══════════════
             لا زرَّين منفصلَين («تفاصيل البيع» ثمّ «اشترى») لخطوتين حول

@@ -139,6 +139,32 @@ const NO_STANDING_SALE = sql`(
   END
 )`;
 
+//  ══ **«اشترى جزءاً من «شراء جزء» بعد هذه المعاينة»** (§4.jz — واقعةُ سليمة صباح فرحان ٢٠٢٦-١٢-١٩) ══
+//  الطبيبُ وقّع، ثمّ بِيع الجزءُ من بابِ «بلا معاينة» بدل «إتمام البيع» — فصار للمريض جهازٌ ثانٍ عليه البيع، وبقي
+//  جهازُ المعاينة «لم يُبَع» والصفُّ هنا. **لا يُخفى الصفّ** (العائدُ يملك أكثر من جهاز، و`NO_STANDING_SALE` يبقى
+//  لحلقته وحدها)؛ بل يُقال على البطاقة أوّلُ بيعٍ كهذا: حلقةٌ `no_exam` بجزءٍ (`component`) في القسم نفسِه، فُتحت منذ
+//  التوقيع، **وبيعُها قائم** بالزوج نفسِه الذي في `NO_STANDING_SALE`. فيعرف الموظّفُ أنّ المخرجَ «إلغاء الحسم» لا بيعٌ ثانٍ.
+const LATER_PART_SALE_AT = sql`(
+  SELECT MIN(de2.created_at)
+    FROM patient_device_episodes de2
+    JOIN patient_cases pc2 ON pc2.id = de2.case_id
+   WHERE de2.patient_id = f.patient_id
+     AND pc2.case_type = f.service_type
+     AND de2.service_path = 'no_exam'
+     AND de2.component IS NOT NULL
+     AND de2.id IS DISTINCT FROM f.device_episode_id
+     AND de2.created_at >= COALESCE(e.signed_at, f.created_at)
+     AND (
+       de2.status IN ('in_manufacturing', 'delivered')
+       OR EXISTS (
+         SELECT 1 FROM prosthetic_work_orders wo2
+          WHERE wo2.device_episode_id = de2.id
+            AND COALESCE(wo2.purpose, 'initial_build') = 'initial_build'
+            AND wo2.admin_void_reversal_id IS NULL
+       )
+     )
+)`;
+
 // ── بانتظار الحسم ─────────────────────────────────────────────────────────
 
 export interface DecisionQueueWaitingRow {
@@ -187,6 +213,8 @@ export interface DecisionQueueWaitingRow {
    * المريض بمساره القديم كما كان.
    */
   examPath: boolean;
+  /** لحظةُ أوّل بيعِ جزءٍ من «شراء جزء» في القسم نفسِه بعد هذه المعاينة — `null` إن لم يقع (§4.jz). */
+  laterPartSaleAt: string | null;
 }
 
 const WAITING_FROM = sql`
@@ -233,6 +261,7 @@ const toWaitingRow = (x: any): DecisionQueueWaitingRow => ({
     ? null : Number(x.purchase_decision_user_id),
   purchaseDecisionName: x.purchase_decision_name ?? null,
   examPath: x.episode_service_path === "exam",
+  laterPartSaleAt: x.later_part_sale_at ? new Date(x.later_part_sale_at).toISOString() : null,
 });
 
 /**
@@ -265,13 +294,70 @@ export async function listDecisionQueueWaiting(
            f.price_owner, f.price_owner_user_id, f.price_owner_name,
            f.expert_owner, f.expert_owner_user_id, f.expert_owner_name,
            f.purchase_decision_owner, f.purchase_decision_user_id, f.purchase_decision_name,
-           de.service_path AS episode_service_path
+           de.service_path AS episode_service_path,
+           ${LATER_PART_SALE_AT} AS later_part_sale_at
     ${WAITING_FROM}
     WHERE ${where}
     ORDER BY e.signed_at ASC NULLS LAST, f.id ASC
     ${limitOffsetClause(f)}
   `);
   return { rows: (r.rows ?? []).map(toWaitingRow), total };
+}
+
+/**
+ * **معايناتُ المريض الموقَّعة التي تنتظر الحسم** — للافتة «شراء جزء» الصفراء (§4.jz). الطابورُ نفسُه بشروطه الثلاثة
+ * (`NOT_TERMINAL` · `EXAM_PATH_OR_ORPHAN` · `NO_STANDING_SALE`) لمريضٍ واحد في قسمٍ واحد، **بلا نطاق فرع**: معاينةٌ في
+ * فرعٍ آخر تجعل البيعَ هنا تكراراً أيضاً. قراءةٌ وتنبيهٌ لا منع.
+ */
+export async function pendingDecisionsForPatient(
+  patientId: number, serviceType: DecisionQueueServiceType,
+): Promise<{ followupId: number; signedAt: string | null; requestedItem: string | null; extraComponents: string[] }[]> {
+  const r = await db.execute(sql`
+    SELECT f.id AS followup_id, e.signed_at, de.requested_item, de.extra_components
+    ${WAITING_FROM}
+    WHERE ${NOT_TERMINAL} AND ${EXAM_PATH_OR_ORPHAN} AND ${NO_STANDING_SALE}
+      AND f.patient_id = ${patientId} AND f.service_type = ${serviceType}
+    ORDER BY e.signed_at ASC NULLS LAST, f.id ASC
+  `);
+  return (r.rows ?? []).map((x: any) => ({
+    followupId: Number(x.followup_id),
+    signedAt: x.signed_at ? new Date(x.signed_at).toISOString() : null,
+    requestedItem: x.requested_item ?? null,
+    extraComponents: normalizeExtraComponents(x.requested_item, x.extra_components),
+  }));
+}
+
+/**
+ * **أوامرُ التصنيع على جهازٍ آخر بعد حسمٍ مُلغى** (§4.jz التكملة — واقعةُ سليمة صباح فرحان): المعاينةُ على جهاز، والبيعُ
+ * «شراء جزء» فتح جهازاً ثانياً بأمره وخبيره، ثمّ «إلغاء الحسم» أغلق الأوّل — فبطاقتُه كانت تقول «الخبير: لم يُختَر بعد» والعملُ
+ * قائمٌ عند خبيرٍ على الجهاز الآخر. يُعرض للعلم وحده: أوامرُ بناءٍ غيرُ ملغاة للمريض والقسم نفسَيهما على جهازٍ غيرِ جهاز المتابعة،
+ * أُنشئت بعد المتابعة. لا شيءَ يُكتب.
+ */
+export async function workOrdersElsewhereAfterCancelledDecision(followupId: number): Promise<{
+  orderId: number; expertUserId: number; expertName: string | null; stage: string; status: string; createdAt: string;
+}[]> {
+  const r = await db.execute(sql`
+    SELECT w.id, w.expert_user_id, u.display_name AS expert_name, w.current_stage, w.status, w.created_at
+      FROM post_exam_followups f
+      JOIN prosthetic_work_orders w
+        ON w.patient_id = f.patient_id AND w.service_type = f.service_type
+       AND w.device_episode_id IS DISTINCT FROM f.device_episode_id
+       AND w.status <> 'cancelled'
+       AND COALESCE(w.purpose, 'initial_build') = 'initial_build'
+       AND w.created_at >= f.created_at
+      LEFT JOIN system_users u ON u.id = w.expert_user_id
+     WHERE f.id = ${followupId} AND f.status = 'closed_decision_cancelled'
+     ORDER BY w.created_at ASC, w.id ASC
+     LIMIT 3
+  `);
+  return (r.rows ?? []).map((x: any) => ({
+    orderId: Number(x.id),
+    expertUserId: Number(x.expert_user_id),
+    expertName: x.expert_name ?? null,
+    stage: String(x.current_stage),
+    status: String(x.status),
+    createdAt: new Date(x.created_at).toISOString(),
+  }));
 }
 
 /**
