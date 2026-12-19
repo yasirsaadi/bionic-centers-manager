@@ -32,7 +32,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { Loader2, ChevronLeft, ArrowUpDown } from "lucide-react";
+import { Loader2, ChevronLeft, ArrowUpDown, AlertTriangle } from "lucide-react";
+import { laterPartSaleLine } from "@shared/pending_decision_sale";
 import { useBranchSession } from "@/components/BranchGate";
 import { ExamPathDecisionActions } from "@/components/ExamPathDecisionActions";
 import { LegacyDecisionActions } from "@/components/LegacyDecisionActions";
@@ -85,6 +86,8 @@ interface WaitingRow {
    * حقلاً مطبوعاً يمرّ إلى المكوّنين معاً.
    */
   mayCancelDecision: boolean;
+  /** أوّلُ بيعِ جزءٍ من «شراء جزء» بعد هذه المعاينة — سطرٌ أصفر (§4.jz). */
+  laterPartSaleAt?: string | null;
 }
 
 interface ResolvedRow {
@@ -164,6 +167,13 @@ function WaitingCard({ row }: { row: WaitingRow }) {
             <span className="text-foreground">{row.examDoctorName ?? "—"}</span>
           </div>
         </div>
+        {row.laterPartSaleAt && (
+          <div role="alert" data-testid={`later-part-sale-${row.followupId}`}
+            className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{laterPartSaleLine(row.laterPartSaleAt, Boolean(row.mayCancelDecision))}</span>
+          </div>
+        )}
         {/*  ══ مسارُ المعاينة (`examPath=true`) ⟶ «إتمام البيع»/«لم يشترِ»
             الحديثان — بلا تغيير ═══════════════════════════════════════════ */}
         {row.examPath && (

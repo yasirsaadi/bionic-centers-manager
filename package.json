@@ -343,6 +343,7 @@
     "test:multi-part-request": "tsx server/multi_part_request.test.ts",
     "test:ready-part-sale": "tsx server/ready_part_sale.test.ts",
     "test:pending-exam-sale-block": "tsx server/pending_exam_sale_block.test.ts",
+    "test:pending-decision-sale": "tsx server/pending_decision_sale.test.ts",
     "test:numeric-input": "tsx client/src/lib/numeric_input.test.ts",
     "test:print-layout": "tsx client/src/lib/print_layout.test.ts",
     "test:print-file-name": "tsx shared/print_file_name.test.ts",
