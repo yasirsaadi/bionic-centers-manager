@@ -309,6 +309,7 @@
     "test:physio-assessments": "tsx server/physio_assessments.test.ts",
     "test:physio-outcomes": "tsx server/physio_outcomes.test.ts",
     "test:intake-sheet": "tsx server/intake_sheet.test.ts",
+    "test:intake-branch-warning": "tsx server/intake_branch_warning.test.ts",
     "test:device-sale-specs": "tsx server/device_sale_specs.test.ts",
     "test:limb-specs": "tsx shared/limb_specs.test.ts",
     "test:exam-sheet": "tsx server/exam_sheet.test.ts",
