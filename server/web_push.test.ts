@@ -129,6 +129,13 @@ async function main() {
     same("ب٨. **ولا يفكّ أحدٌ جهازَ غيره**", [steal.body.removed, (await devices(RECV2)).length], [false, 1]);
     const off = await http("POST", "/api/push/unsubscribe", sess(RECV2), { endpoint: EP });
     same("ب٩. وصاحبُه يفكّه", [off.body.removed, (await devices(RECV2)).length], [true, 0]);
+    //  طلبُ المالك ٢٠٢٦-١٢-١٩ — **الخروجُ من الحاسوب لا يطفئ الآيفون**: الحسابُ نفسُه بجهازين، والخروجُ من أحدهما يفكّه وحده.
+    const DESK = "https://fcm.googleapis.com/fcm/send/owner-desk", IPH = "https://web.push.apple.com/owner-iphone";
+    await http("POST", "/api/push/subscribe", sess(RECV2), sub(DESK));
+    await http("POST", "/api/push/subscribe", sess(RECV2), sub(IPH));
+    const out = await http("POST", "/api/push/unsubscribe", sess(RECV2), { endpoint: DESK });
+    same("ب٩ب. **فكُّ الحاسوب عند الخروج يُبقي الآيفون**", [out.body.removed, (await devices(RECV2)).map((d) => d.endpoint)], [true, [IPH]]);
+    await q(`DELETE FROM staff_push_subscriptions WHERE user_id=$1`, [RECV2]);
 
     for (let i = 0; i < 12; i++) await http("POST", "/api/push/subscribe", sess(MGR), sub(`https://fcm.googleapis.com/fcm/send/cap-${String(i).padStart(2, "0")}`));
     const capped = (await devices(MGR)).map((d) => d.endpoint);
@@ -156,9 +163,15 @@ async function main() {
     await http("POST", "/api/push/subscribe", sess(RECV1), sub("https://fcm.googleapis.com/fcm/send/r1-flaky"));
     calls.length = 0;
     await enqueueStaffEvent(null, { event: "returned_from_doctor", branchId: 1, text: "الثاني", linkPath: null });
+    const warned: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...x: unknown[]) => { warned.push(x.map(String).join(" ")); };
     await deliverInboxOnce();
     await pushesSettledForTest();
+    console.warn = origWarn;
     const ds = await devices(RECV1);
+    same("ج٥أ. **ومحوُه يُكتب في السجلّ** بالحساب ونوع الجهاز — بلا عنوانه",
+      [warned.some((w) => w.includes("[web-push] device removed by push service (410)") && w.includes(`owner=${RECV1}`)), warned.some((w) => w.includes("r1-gone"))], [true, false]);
     same("ج٥. **ما تقول خدمةُ الدفع إنّه انتهى (٤١٠) يُمحى**، والفشلُ الآخر يُعدّ ويبقى",
       [ds.some((d) => d.endpoint.includes("gone")), ds.find((d) => d.endpoint.includes("flaky"))?.failures, calls.length], [false, 1, 5]); //  أربعةُ أجهزةٍ له وهاتفُ المدير (غيرُ مستثنىً هذه المرّة)
     await q(`UPDATE staff_push_subscriptions SET failures = 19 WHERE endpoint LIKE '%flaky%'`);

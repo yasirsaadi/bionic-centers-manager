@@ -104,6 +104,17 @@ export async function sendPushesDetailed(items: { userId: number; payload: PushP
   return { ok, failed, failedSubIds };
 }
 
+/** نوعُ الجهاز من وصف المتصفّح — للسجلّ وحده. */
+export function deviceKind(ua: string | null | undefined): string {
+  const u = String(ua ?? "");
+  if (/iPhone|iPod/.test(u)) return "iphone";
+  if (/iPad/.test(u)) return "ipad";
+  if (/Android/.test(u)) return "android";
+  if (/Macintosh/.test(u)) return "mac";
+  if (/Windows/.test(u)) return "windows";
+  return u ? "other" : "unknown";
+}
+
 /** جدولا الاشتراك — الموظّفُ والمريض (بوابةُ المريض، ترحيل ٢٢٤): الإرسالُ نفسُه والمحوُ نفسُه. */
 type SubTable = "staff_push_subscriptions" | "patient_push_subscriptions";
 
@@ -130,7 +141,13 @@ async function deliverToTargets(table: SubTable, sends: { target: PushTarget; pa
     } catch (err: any) {
       const code = Number(err?.statusCode ?? 0);
       if (code === 404 || code === 410) {
-        await db.execute(sql`DELETE FROM ${T} WHERE id = ${t.id}`).catch(() => undefined);
+        //  **أثرٌ في السجلّ لكلّ جهازٍ يُمحى** (طلبُ المالك ٢٠٢٦-١٢-١٩ «تنطفئ إشعاراتُ الآيفون»): كان المحوُ صامتاً فلا يُعرف متى انقطع جهازٌ ولماذا.
+        //  رقمُ الصفّ والحسابُ ونوعُ الجهاز وحدها — لا عنوانَ ولا مفتاح.
+        const gone = await db.execute(table === "staff_push_subscriptions"
+          ? sql`DELETE FROM ${T} WHERE id = ${t.id} RETURNING user_id AS owner, user_agent`
+          : sql`DELETE FROM ${T} WHERE id = ${t.id} RETURNING device_id AS owner, NULL::text AS user_agent`).catch(() => null);
+        const row = (gone?.rows?.[0] ?? null) as any;
+        if (row) console.warn(`[web-push] device removed by push service (${code}) table=${table} sub=${t.id} owner=${row.owner} device=${deviceKind(row.user_agent)}`);
       } else {
         failed++;
         failedSubIds.push(t.id);

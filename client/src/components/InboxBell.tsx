@@ -212,7 +212,16 @@ export function InboxWatcher() {
   //  ترحيل ٢١٢ — جهازٌ مفعَّلٌ يُربط بصاحب الجلسة الحاليّة، والضغطُ على إشعار الهاتف والتطبيقُ مفتوح ينقل إلى صفحته.
   useEffect(() => {
     void syncPushOnLoad();
-    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    //  **وعند العودة إلى التطبيق أيضاً** (طلبُ المالك ٢٠٢٦-١٢-١٩): الآيفونُ يعيد التطبيقَ من الخلفية بلا تحميلٍ جديد، فإن محت خدمةُ الدفع
+    //  جهازَه (٤١٠) بقي بلا إشعاراتٍ حتى يُغلَق التطبيقُ ويُفتح. فكلُّ عودةٍ تربطه ثانيةً — مرّةً في عشر دقائق على الأكثر.
+    let lastSync = Date.now();
+    const onVisible = () => {
+      if (document.visibilityState !== "visible" || Date.now() - lastSync < 10 * 60_000) return;
+      lastSync = Date.now();
+      void syncPushOnLoad();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return () => document.removeEventListener("visibilitychange", onVisible);
     const onMsg = (e: MessageEvent) => {
       const url = e.data?.type === "OPEN_URL" ? String(e.data.url ?? "") : "";
       if (!url.startsWith("/") || url.startsWith("//")) return;
@@ -222,7 +231,7 @@ export function InboxWatcher() {
       try { e.ports?.[0]?.postMessage("ok"); } catch { /* */ }
     };
     navigator.serviceWorker.addEventListener("message", onMsg);
-    return () => navigator.serviceWorker.removeEventListener("message", onMsg);
+    return () => { navigator.serviceWorker.removeEventListener("message", onMsg); document.removeEventListener("visibilitychange", onVisible); };
   }, []);
 
   //  الفحصُ الشامل (٢٠٢٦-١٢-٠١) — **التبويبُ المخفيّ لا يأخذ الإعلان**: كان أسرعُ التبويبات جلباً يأخذه ولو كان خلفياً فلا يرى الموظّفُ نافذةً
