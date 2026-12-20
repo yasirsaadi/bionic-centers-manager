@@ -20,7 +20,7 @@ import {
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { RequestCorrectionDialog, CorrectionRequestsPanel, type CorrectionTarget } from "@/components/MoneyCorrection";
 import { correctionScopeFor } from "@shared/money_correction_scope";
-import { RequestWithdrawalDialog, ReserveWithdrawalsPanel } from "@/components/ReserveWithdrawal";
+import { NegativeReserveConfirm, RequestWithdrawalDialog, ReserveWithdrawalsPanel } from "@/components/ReserveWithdrawal";
 import { HospitalBox, type HospitalBoxState } from "@/components/HospitalRatio";
 import { hospitalAutoApplies } from "@shared/hospital_ratio";
 import { CustodyBox, type CustodyBoxState } from "@/components/HospitalCustody";
@@ -614,7 +614,7 @@ function ReserveBox({ k, box, sheet, branchId, book, day, write }: {
           ))}
         </ul>
       )}
-      {sheet.isAdmin && sheet.canWrite && <WithdrawReserve k={k} branchId={branchId} book={book} day={day} write={write} />}
+      {sheet.isAdmin && sheet.canWrite && <WithdrawReserve k={k} branchId={branchId} book={book} day={day} write={write} balance={box.remaining} />}
       {pending.length > 0 && (
         <ul className="text-xs space-y-1" data-testid={`reserve-${k}-pending`}>
           {pending.map((p) => (
@@ -692,9 +692,14 @@ function WithdrawalLine({ k, w, canWrite, write }: { k: ReserveKey; w: { id: num
  * **سحبُ المالك من القاصة** — المبلغُ **وملاحظةٌ اختيارية «أين ذهب المبلغ»** (طلبُ المالك ٢٠٢٦-١٠-١٤: «إضافة كتابة ملاحظة وتكون غالباً بسيطة لمعرفة
  * أين ذهبت الأموال» — §4.dj التكملة). والخادمُ يحفظها منذ ترحيل ١٢٧ (`cash_book_entries.note`)، ويقرؤها كشفُ حركات المساعد.
  */
-function WithdrawReserve({ k, branchId, book, day, write }: { k: ReserveKey; branchId: number; book: Book; day: string; write: any }) {
+function WithdrawReserve({ k, branchId, book, day, write, balance }: { k: ReserveKey; branchId: number; book: Book; day: string; write: any; balance: number }) {
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  //  **السحبُ إلى السالب يُسأل عنه** (طلبُ المالك ٢٠٢٦-١٢-٢٠): نافذةٌ لا تمضي إلّا بـ«موافق وفهمت».
+  const [warn, setWarn] = useState(false);
+  const save = () => write.mutate({ method: "POST", url: "/api/cash-book/rows",
+    body: { branchId, book, date: day, kind: RESERVE_WITHDRAW_KIND[k], amount: Number(amount), ...(note.trim() ? { note: note.trim() } : {}) } },
+    { onSuccess: () => { setAmount(""); setNote(""); } });
   return (
     <div className="grid gap-2 pt-2 border-t">
       <label className="grid gap-1 text-xs">سحبتُ من القاصة<AmountInput id={`reserve-${k}-withdraw`} value={amount} onChange={setAmount} /></label>
@@ -702,11 +707,11 @@ function WithdrawReserve({ k, branchId, book, day, write }: { k: ReserveKey; bra
         <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={WITHDRAW_NOTE_HINT[k]} data-testid={`reserve-${k}-withdraw-note`} />
       </label>
       <Button size="sm" variant="outline" className="justify-self-start" disabled={!amount || write.isPending} data-testid={`reserve-${k}-withdraw-save`}
-        onClick={() => write.mutate({ method: "POST", url: "/api/cash-book/rows",
-          body: { branchId, book, date: day, kind: RESERVE_WITHDRAW_KIND[k], amount: Number(amount), ...(note.trim() ? { note: note.trim() } : {}) } },
-          { onSuccess: () => { setAmount(""); setNote(""); } })}>
+        onClick={() => (Number(amount) > balance ? setWarn(true) : save())}>
         سجّل السحب
       </Button>
+      <NegativeReserveConfirm open={warn} boxLabel={RESERVE_LABELS[k].box} balance={balance} amount={Number(amount)} action="السحب"
+        onBack={() => setWarn(false)} onConfirm={() => { setWarn(false); save(); }} />
     </div>
   );
 }
