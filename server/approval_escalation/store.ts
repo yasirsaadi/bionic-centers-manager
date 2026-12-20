@@ -43,6 +43,8 @@ export interface EscalatedSummary {
   amount?: number | null;
   /** تنبيهٌ أصفر قبل القرار — حذفُ صفّ دفعةٍ يحمل جلسات (§4.jv). */
   warning?: string | null;
+  /** لطلب السحب من القاصات: دفترُه وقاصتُه — لحساب الرصيد الآن ونافذة «بالسالب» (§4.kb). */
+  reserveRef?: { branchId: number; book: string; reserve: string } | null;
 }
 
 /** وصفُ طلباتٍ من نوعٍ واحد — مقروءاً للمدير في صفحته وللتنبيه. */
@@ -97,7 +99,8 @@ export async function describeRequests(kind: EscalationKind, ids: number[]): Pro
       out.set(Number(row.id), { ...base, title: row.action === "delete" ? `حذف ${what}` : `تصحيح ${what}`, lines, reason: row.reason ?? null });
     } else if (kind === "reserve") {
       const box = RESERVE_LABELS[row.reserve as ReserveKey]?.box ?? "القاصة";
-      out.set(Number(row.id), { ...base, title: `سحب من ${box}`, lines: [`المبلغ: ${money(row.amount)}`], reason: row.purpose ?? null });
+      out.set(Number(row.id), { ...base, title: `سحب من ${box}`, lines: [`المبلغ: ${money(row.amount)}`], reason: row.purpose ?? null,
+        amount: Number(row.amount) || 0, reserveRef: { branchId: Number(row.branch_id), book: String(row.book), reserve: String(row.reserve) } });
     } else if (kind === "refund") {
       const lines = [`المبلغ: ${money(row.amount)}`];
       const sessions = Array.isArray(row.sessions_returned) ? row.sessions_returned : [];

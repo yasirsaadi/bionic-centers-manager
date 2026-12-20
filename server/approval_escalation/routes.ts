@@ -9,6 +9,8 @@ import { isBranchManagerSession, readEscalationSettings } from "./authority";
 import { describeRequests, activeManagers, managersFor } from "./store";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import { refundDecisionContext } from "../patient_refunds/routes";
+import { reserveBalance } from "../reserve_withdrawals/store";
+import { baghdadTodayYmd } from "@shared/visit_date";
 import {
   ESCALATION_KINDS, ESCALATION_KIND_LABELS, ESCALATION_SETTINGS_KEY, ESCALATION_TABLES, ESCALATION_WAIT_MAX, ESCALATION_WAIT_MIN,
   escalationBranchEnabled, escalationDecisionPath, escalationNoteKey, normalizeEscalationSettings, type EscalationKind,
@@ -79,6 +81,9 @@ export function registerApprovalEscalationRoutes(app: Express, isAuthenticated: 
         const d = described.get(`${kind}:${id}`);
         const open = req_?.status === "pending" && e.closed_at == null;
         const decision = open ? null : (e.decision ?? (req_?.status === "approved" ? "approved" : "rejected"));
+        //  §4.kb — رصيدُ القاصة الآن لطلب السحب المفتوح: المديرُ يرى نافذةَ «بالسالب» قبل الاعتماد كالمسؤول.
+        const rr = open && kind === "reserve" ? d?.reserveRef : null;
+        const reserveNow = rr ? await reserveBalance(rr.branchId, rr.book as any, rr.reserve as any, baghdadTodayYmd()) : null;
         const hospital = open && kind === "refund" && d?.caseId ? await refundDecisionContext(d.branchName, d.caseId, d.refundReasonCode) : null;
         items.push({
           kind, kindLabel: ESCALATION_KIND_LABELS[kind], requestId: id, branchId: Number(e.branch_id), branchName: e.branch_name ?? null,
@@ -87,6 +92,7 @@ export function registerApprovalEscalationRoutes(app: Express, isAuthenticated: 
           title: d?.title ?? ESCALATION_KIND_LABELS[kind], patientId: d?.patientId ?? null, patientName: d?.patientName ?? null,
           patientCode: d?.patientCode ?? null, lines: d?.lines ?? [], reason: d?.reason ?? null, requestedByName: d?.requestedByName ?? null,
           warning: d?.warning ?? null,
+          reserve: rr && reserveNow != null ? { boxLabel: (d?.title ?? "").replace(/^سحب من /, ""), balance: reserveNow, amount: d?.amount ?? 0 } : null,
           open, decision, decidedByName: open ? null : (e.decided_by_name ?? req_?.decided_by_name ?? null),
           closedAt: open ? null : (e.closed_at ?? req_?.decided_at ?? null), delegated: Boolean(e.delegated),
           branchEnabled: escalationBranchEnabled(settings, Number(e.branch_id)),

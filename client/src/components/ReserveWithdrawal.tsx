@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { AlertTriangle } from "lucide-react";
@@ -51,6 +52,41 @@ function invalidate(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ["/api/cash-book"] });
 }
 
+/**
+ * **سحبٌ يجعل القاصةَ بالسالب** (طلبُ المالك ٢٠٢٦-١٢-٢٠ — سحبُ ١٬٦٠٠٬٠٠٠ من قاصة رواتب بغداد للعلاج الطبيعي وهي صفر): نافذةٌ حمراء لا تُغلق
+ * بالضغط خارجها ولا بـ Esc، ولا يمضي السحبُ إلّا بـ«موافق وفهمت» — و«رجوع» لا يرسل شيئاً. تنبيهٌ لا منع (قاعدةُ المالك ٢٠٢٦-١٢-٠٨).
+ */
+export function NegativeReserveConfirm({ open, boxLabel, balance, amount, action, onBack, onConfirm }: {
+  open: boolean; boxLabel: string; balance: number; amount: number; action: string; onBack: () => void; onConfirm: () => void;
+}) {
+  return (
+    <AlertDialog open={open}>
+      <AlertDialogContent dir="rtl" className="border-4 border-red-500" data-testid="reserve-negative-dialog"
+        onEscapeKeyDown={(e) => e.preventDefault()}>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="flex items-center gap-2 text-xl text-red-700 text-right">
+            <AlertTriangle className="w-7 h-7 shrink-0" /> {boxLabel} ستصبح بالسالب
+          </AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="text-base leading-7 text-slate-800 text-right space-y-1">
+              <p>الرصيد الآن: <b className="tabular-nums" dir="ltr">{money(balance)}</b> دينار</p>
+              <p>{action}: <b className="tabular-nums" dir="ltr">{money(amount)}</b> دينار</p>
+              <p className="text-red-700 font-bold">بعده يبقى: <span className="tabular-nums" dir="ltr">{money(balance - amount)}</span> دينار</p>
+              <p>أي أنّ المسحوب أكثر ممّا عُزل في القاصة. تأكّد قبل أن تكمل.</p>
+            </div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter className="gap-2 sm:gap-2 sm:justify-start sm:flex-wrap">
+          <Button variant="outline" className="h-auto min-h-11" data-testid="reserve-negative-back" onClick={onBack}>رجوع</Button>
+          <Button className="h-auto min-h-11 bg-red-600 hover:bg-red-700 text-white" data-testid="reserve-negative-confirm" onClick={onConfirm}>
+            موافق وفهمت
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 /** طلبُ السحب — من مربّع القاصة في الدفتر، لحامل المفتاح. */
 export function RequestWithdrawalDialog({ reserve, branchId, book, balance, pendingTotal = 0, pendingCount = 0, open, onClose }: {
   reserve: ReserveKey; branchId: number; book: CashBook; balance: number; pendingTotal?: number; pendingCount?: number; open: boolean; onClose: () => void;
@@ -59,7 +95,8 @@ export function RequestWithdrawalDialog({ reserve, branchId, book, balance, pend
   const { toast } = useToast();
   const [amount, setAmount] = useState("");
   const [purpose, setPurpose] = useState("");
-  useEffect(() => { if (open) { setAmount(""); setPurpose(""); } }, [open]);
+  const [warn, setWarn] = useState(false);
+  useEffect(() => { if (open) { setAmount(""); setPurpose(""); setWarn(false); } }, [open]);
   const n = Number(amount || 0);
   const after = n > 0 ? balanceAfter(balance, n) : null;
   const send = useMutation({
@@ -107,11 +144,13 @@ export function RequestWithdrawalDialog({ reserve, branchId, book, balance, pend
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>إلغاء</Button>
-          <Button disabled={send.isPending || !(n > 0) || purpose.trim().length < PURPOSE_MIN} onClick={() => send.mutate()} data-testid="withdrawal-send">
+          <Button disabled={send.isPending || !(n > 0) || purpose.trim().length < PURPOSE_MIN} onClick={() => (after?.exceeds ? setWarn(true) : send.mutate())} data-testid="withdrawal-send">
             أرسل الطلب للمسؤول
           </Button>
         </DialogFooter>
       </DialogContent>
+      <NegativeReserveConfirm open={warn} boxLabel={RESERVE_LABELS[reserve].box} balance={balance} amount={n} action="المبلغ المطلوب"
+        onBack={() => setWarn(false)} onConfirm={() => { setWarn(false); send.mutate(); }} />
     </Dialog>
   );
 }
@@ -142,7 +181,9 @@ export function WithdrawalCard({ r, isAdmin }: { r: WithdrawalRow; isAdmin: bool
   const decide = useWithdrawalDecision();
   const [dialog, setDialog] = useState<"approve" | "reject" | null>(null);
   const [note, setNote] = useState("");
+  const [warn, setWarn] = useState(false);
   const busy = decide.isPending && decide.variables?.id === r.id;
+  const approveNow = () => decide.mutate({ id: r.id, decision: "approve", note }, { onSuccess: () => setDialog(null) });
   const pending = r.status === "pending";
   return (
     <div className={`rounded-md border bg-background p-3 space-y-2 text-sm ${r.exceeds && pending ? "border-red-400" : ""}`} data-testid={`withdrawal-${r.id}`}>
@@ -214,11 +255,17 @@ export function WithdrawalCard({ r, isAdmin }: { r: WithdrawalRow; isAdmin: bool
             <Button variant="ghost" onClick={() => setDialog(null)}>إلغاء</Button>
             <Button variant={dialog === "reject" ? "destructive" : "default"}
               disabled={busy || (dialog === "reject" && note.trim().length < 3)} data-testid="withdrawal-decision-confirm"
-              onClick={() => decide.mutate({ id: r.id, decision: dialog!, note }, { onSuccess: () => setDialog(null) })}>
+              onClick={() => (dialog === "approve" && r.exceeds && r.balance !== null
+                ? setWarn(true)
+                : decide.mutate({ id: r.id, decision: dialog!, note }, { onSuccess: () => setDialog(null) }))}>
               {dialog === "approve" ? "اعتمد وأسحب" : "ارفض"}
             </Button>
           </DialogFooter>
         </DialogContent>
+        {r.balance !== null && (
+          <NegativeReserveConfirm open={warn} boxLabel={r.boxLabel} balance={r.balance} amount={r.amount} action="السحب المعتمَد"
+            onBack={() => setWarn(false)} onConfirm={() => { setWarn(false); approveNow(); }} />
+        )}
       </Dialog>
     </div>
   );

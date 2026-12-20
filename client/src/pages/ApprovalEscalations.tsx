@@ -19,6 +19,7 @@ import { BranchChip } from "@/components/BranchChip";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { DecisionChoices } from "@/components/PatientRefund";
+import { NegativeReserveConfirm } from "@/components/ReserveWithdrawal";
 
 export interface EscalationItem {
   kind: string; kindLabel: string; requestId: number; branchId: number; branchName: string | null;
@@ -31,6 +32,8 @@ export interface EscalationItem {
   branchEnabled: boolean; askHospital: boolean; suggestDeduct: boolean | null;
   approvePath: string; rejectPath: string; noteKey: "decisionNote" | "note"; rejectNeedsNote: boolean;
   /** للاسترجاع المفتوح: قرارُ «تخفيض كلفة الحالة» كنافذة المسؤول (مراجعةُ Codex على #955). */
+  /** لطلب السحب المفتوح: الرصيدُ الآن — نافذةُ «بالسالب» قبل الاعتماد (§4.kb). */
+  reserve?: { boxLabel: string; balance: number; amount: number } | null;
   refund?: { amount: number; caseCost: number | null; caseType: string | null; hospitalCustody: boolean; suggestReduceCost: boolean } | null;
 }
 
@@ -50,6 +53,7 @@ export function ApprovalEscalationsList({ owner = false }: { owner?: boolean }) 
   const [note, setNote] = useState("");
   const [deduct, setDeduct] = useState<boolean | null>(null);
   const [reduce, setReduce] = useState(false);
+  const [warnNegative, setWarnNegative] = useState(false);
 
   const decide = useMutation({
     mutationFn: async () => {
@@ -144,7 +148,8 @@ export function ApprovalEscalationsList({ owner = false }: { owner?: boolean }) 
             placeholder={pending?.decision === "reject" ? "سبب الرفض — يصل الطالب" : "ملاحظة (اختيارية)"} />
           <AlertDialogFooter className="gap-2">
             <AlertDialogCancel disabled={decide.isPending}>إلغاء</AlertDialogCancel>
-            <Button onClick={() => decide.mutate()} disabled={decide.isPending || noteMissing || deductMissing}
+            <Button onClick={() => (pending?.decision === "approve" && pending.item.reserve && pending.item.reserve.amount > pending.item.reserve.balance
+                ? setWarnNegative(true) : decide.mutate())} disabled={decide.isPending || noteMissing || deductMissing}
               variant={pending?.decision === "reject" ? "destructive" : "default"} data-testid="button-escalation-confirm">
               {decide.isPending && <Loader2 className="h-4 w-4 animate-spin ml-1" />}
               {pending?.decision === "approve" ? "اعتماد" : "رفض"}
@@ -152,6 +157,11 @@ export function ApprovalEscalationsList({ owner = false }: { owner?: boolean }) 
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {pending?.item.reserve && (
+        <NegativeReserveConfirm open={warnNegative} boxLabel={pending.item.reserve.boxLabel} balance={pending.item.reserve.balance}
+          amount={pending.item.reserve.amount} action="السحب المعتمَد"
+          onBack={() => setWarnNegative(false)} onConfirm={() => { setWarnNegative(false); decide.mutate(); }} />
+      )}
     </div>
   );
 }
