@@ -58,6 +58,7 @@ const TONE_BY_HREF: Record<string, SidebarTone> = {
   "/reports": T.emerald,
   "/reports/daily-patients": T.teal,
   "/reports/today-summary": T.violet,
+  "/reports/refunds": T.rose,
   "/accounting": T.green,
   "/cash-book": T.emerald,
   "/dr-box": T.green,

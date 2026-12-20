@@ -35,6 +35,7 @@ const NewExamRequest = lazy(() => import("@/pages/NewExamRequest"));
 const Reports = lazy(() => import("@/pages/Reports"));
 const DailyPatientReport = lazy(() => import("@/pages/DailyPatientReport"));
 const TodaySummary = lazy(() => import("@/pages/TodaySummary"));
+const RefundsReport = lazy(() => import("@/pages/RefundsReport"));
 const Branches = lazy(() => import("@/pages/Branches"));
 const BranchDetails = lazy(() => import("@/pages/BranchDetails"));
 const BranchRevenues = lazy(() => import("@/pages/BranchRevenues"));
@@ -433,6 +434,7 @@ function Router() {
             <Route path="/reports" component={Reports} />
             <Route path="/reports/daily-patients" component={DailyPatientReport} />
             <Route path="/reports/today-summary" component={TodaySummary} />
+            <Route path="/reports/refunds" component={RefundsReport} />
             <Route path="/revenues" component={BranchRevenues} />
             <Route path="/branches" component={Branches} />
             <Route path="/branches/:id" component={BranchDetails} />

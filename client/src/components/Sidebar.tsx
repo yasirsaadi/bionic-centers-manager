@@ -43,6 +43,7 @@ import { canOperateNoExam } from "@shared/pending_charge";
 import { sidebarToneOf } from "@/components/sidebar_tones";
 import { SidebarClockWeather, TopBarClockWeather } from "@/components/ClockWeather";
 import { InboxBell, InboxWatcher } from "@/components/InboxBell";
+import { REFUNDS_REPORT_TITLE, canViewRefundsReport } from "@shared/refunds_report";
 
 
 interface BranchSettings {
@@ -249,6 +250,8 @@ export function Sidebar() {
     { label: language === "ar" ? "التقرير اليومي للمرضى" : "Daily Patient Report", icon: CalendarDays, href: "/reports/daily-patients", adminOnly: false, settingKey: "showPayments" as const, permission: "canViewReports" as const },
     //  «ملخص مرضى اليوم» (§4.gy) — بمفتاحٍ يشعله المالكُ لكلّ موظّف (`canViewTodaySummary`)، كبوّابة الخادم؛ والمسؤولُ بسلطته.
     { label: language === "ar" ? "ملخص مرضى اليوم" : "Today's Patients", icon: ScrollText, href: "/reports/today-summary", adminOnly: false, settingKey: null, permission: "canViewTodaySummary" as const },
+    //  «المسترجع للمرضى» (§4.kd) — المسؤولُ ومديرُ الفرع بـ«عرض المدفوعات»، بقاعدة الخادم نفسِها.
+    { label: REFUNDS_REPORT_TITLE, icon: Undo2, href: "/reports/refunds", adminOnly: false, settingKey: null, permission: null, eligible: canViewRefundsReport(branchSession ? { ...branchSession, permissions } : null) },
     { label: t.sidebar.accountingSystem, icon: Calculator, href: "/accounting", adminOnly: false, settingKey: "showAccounting" as const, permission: "canManageAccounting" as const },
     //  دفترُ القاصة اليوميّ (§4.ca) — للمحاسب ومدير الفرع والمسؤول وحدهم، كبوّابة الخادم.
     { label: "دفتر القاصة", icon: BookOpen, href: "/cash-book", adminOnly: false, settingKey: null, permission: null, eligible: canWriteCashBook(branchSession) },
