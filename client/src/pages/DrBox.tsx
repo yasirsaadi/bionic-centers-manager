@@ -13,6 +13,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useBranchSession } from "@/components/BranchGate";
 import { EXPENSE_CATEGORIES } from "@/lib/expense_categories";
 import { Pencil, Trash2 } from "lucide-react";
+import { useConfirmDelete } from "@/components/ConfirmDelete";
 import { CASH_BOOK_LABELS, dayNameOf, drBoxAccountLabel, DR_BOX_WITHDRAWAL_CATEGORY, DR_BOX_WITHDRAWAL_LABEL } from "@shared/cash_book";
 import { baghdadTodayYmd } from "@shared/visit_date";
 
@@ -77,6 +78,7 @@ export default function DrBox() {
       return j;
     },
   });
+  const { askDelete, confirmDeleteDialog } = useConfirmDelete();
   const write = useMutation({
     mutationFn: async (p: { method: string; url: string; body?: any }) => (await apiRequest(p.method, p.url, p.body)).json(),
     onSuccess: () => {
@@ -168,7 +170,13 @@ export default function DrBox() {
                           <>
                             <button className="p-1 text-slate-500 hover:text-slate-900" onClick={() => setEditing(m.exp)} aria-label="تعديل"><Pencil className="w-3.5 h-3.5" /></button>
                             <button className="p-1 text-slate-500 hover:text-red-700" aria-label="حذف"
-                              onClick={() => { if (confirm("حذف هذا المصروف من قاصة الدكتور؟")) write.mutate({ method: "DELETE", url: `/api/dr-box/expenses/${m.exp!.id}` }); }}>
+                              data-testid={`drbox-delete-${m.exp.id}`}
+                              onClick={() => askDelete({
+                                title: "حذف هذا المصروف من قاصة الدكتور؟",
+                                details: <p>{m.label}{m.note ? ` — ${m.note}` : ""} · <b className="tabular-nums" dir="ltr">{fmt(m.out)}</b> دينار · {dmy(m.date)}</p>,
+                                note: "يعود المبلغ إلى رصيد قاصة الدكتور.",
+                                onConfirm: () => write.mutate({ method: "DELETE", url: `/api/dr-box/expenses/${m.exp!.id}` }),
+                              })}>
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </>
@@ -187,6 +195,7 @@ export default function DrBox() {
               </table>
             </div>
             <EditExpense row={editing} branchId={r.branch.id} today={r.today} onClose={() => setEditing(null)} write={write} />
+            {confirmDeleteDialog}
           </>
         )}
       </div>

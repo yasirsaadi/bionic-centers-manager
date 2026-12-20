@@ -16,6 +16,7 @@ import { writableExpenseCategories } from "@/lib/expense_categories";
 import { cashCategoryLabel } from "@/lib/cash_book_text";
 import { BranchChip } from "@/components/BranchChip";
 import type { CorrectionScope } from "@shared/money_correction_scope";
+import { useConfirmDelete } from "@/components/ConfirmDelete";
 
 const FULL_SCOPE: CorrectionScope = { amount: true, category: true, note: true, delete: true };
 
@@ -79,6 +80,17 @@ export function RequestCorrectionDialog({ target, onClose }: { target: Correctio
   const manual = writableExpenseCategories({ current: target?.category ?? null });
   const scope = target?.scope ?? FULL_SCOPE;
   const canUpdate = scope.amount || scope.category || scope.note;
+  //  **طلبُ الحذف يُسأل عنه أيضاً** (قاعدةُ المالك ٢٠٢٦-١٢-٢٠، §4.kc) — والتعديلُ يُرسَل كما كان.
+  const { askDelete, confirmDeleteDialog } = useConfirmDelete();
+  const submit = () => action === "delete" && target
+    ? askDelete({
+      title: "إرسال طلب حذف هذا السطر؟",
+      details: <p>{target.label} — <b className="tabular-nums" dir="ltr">{money(target.amount)}</b></p>,
+      note: "يصل الطلبُ إلى المسؤول، ولا يُحذف السطرُ إلّا إذا اعتمده.",
+      confirmLabel: "نعم، أرسل طلب الحذف",
+      onConfirm: () => send.mutate(),
+    })
+    : send.mutate();
   return (
     <Dialog open={target !== null} onOpenChange={(v) => { if (!v) onClose(); }}>
       <DialogContent dir="rtl" className="max-w-md">
@@ -123,8 +135,9 @@ export function RequestCorrectionDialog({ target, onClose }: { target: Correctio
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>إلغاء</Button>
           <Button disabled={send.isPending || reason.trim().length < 3 || (action === "update" && scope.amount && !amount)}
-            onClick={() => send.mutate()} data-testid="correction-send">أرسل الطلب</Button>
+            onClick={submit} data-testid="correction-send">أرسل الطلب</Button>
         </DialogFooter>
+        {confirmDeleteDialog}
       </DialogContent>
     </Dialog>
   );
@@ -171,6 +184,17 @@ const STATUS_TEXT: Record<string, string> = { approved: "اعتُمد", rejected
 /** سطرُ طلبٍ واحد — في بطاقة الدفتر وفي صفحة «طلبات التصحيح» بالشكل نفسِه. */
 function RequestItem({ r, isAdmin, decide }: { r: RequestRow; isAdmin: boolean; decide: ReturnType<typeof useMoneyDecision> }) {
   const busy = decide.isPending && decide.variables?.id === r.id;
+  //  **اعتمادُ طلب حذفٍ حذفٌ** — يُسأل عنه كأيّ حذف (§4.kc).
+  const { askDelete, confirmDeleteDialog } = useConfirmDelete();
+  const approve = () => r.action === "delete"
+    ? askDelete({
+      title: "اعتماد الطلب وحذف السطر؟",
+      details: <p>{targetLabel(r)} — <b className="tabular-nums" dir="ltr">{money(r.beforeSnapshot.amount)}</b> · {dmy(r.beforeSnapshot.date)}</p>,
+      note: `طلبه ${r.requestedByName ?? "موظّف"} — السبب: ${r.reason}`,
+      confirmLabel: "نعم، اعتمد واحذف",
+      onConfirm: () => decide.mutate({ id: r.id, decision: "approve" }),
+    })
+    : decide.mutate({ id: r.id, decision: "approve" });
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-background px-3 py-2 border" data-testid={`correction-${r.id}`}>
       <span className="font-medium">{targetLabel(r)}</span>
@@ -180,8 +204,9 @@ function RequestItem({ r, isAdmin, decide }: { r: RequestRow; isAdmin: boolean; 
       <span className="basis-full text-muted-foreground">السبب: {r.reason}</span>
       {isAdmin && r.status === "pending" ? (
         <span className="flex gap-2 ms-auto">
-          <Button size="sm" disabled={busy} onClick={() => decide.mutate({ id: r.id, decision: "approve" })}
+          <Button size="sm" disabled={busy} onClick={approve}
             data-testid={`correction-approve-${r.id}`}>اعتمد وطبّق</Button>
+          {confirmDeleteDialog}
           <Button size="sm" variant="outline" disabled={busy} onClick={() => decide.mutate({ id: r.id, decision: "reject" })}
             data-testid={`correction-reject-${r.id}`}>ارفض</Button>
         </span>

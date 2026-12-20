@@ -20,6 +20,7 @@ import {
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { RequestCorrectionDialog, CorrectionRequestsPanel, type CorrectionTarget } from "@/components/MoneyCorrection";
 import { correctionScopeFor } from "@shared/money_correction_scope";
+import { useConfirmDelete } from "@/components/ConfirmDelete";
 import { NegativeReserveConfirm, RequestWithdrawalDialog, ReserveWithdrawalsPanel } from "@/components/ReserveWithdrawal";
 import { HospitalBox, type HospitalBoxState } from "@/components/HospitalRatio";
 import { hospitalAutoApplies } from "@shared/hospital_ratio";
@@ -307,6 +308,8 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
   const noteOf = (r: Row) => cashRowNote(r);
   //  وغيرُ المسؤول يطلب التصحيحَ فيعتمده (§4.ce) — على المصروف (غير النسب) و«وارد آخر» والتحويل إلى قاصة الدكتور.
   const [requesting, setRequesting] = useState<CorrectionTarget | null>(null);
+  //  **تأكيدُ الحذف** (قاعدةُ المالك ٢٠٢٦-١٢-٢٠، §4.kc).
+  const { askDelete, confirmDeleteDialog } = useConfirmDelete();
   //  وتكملتُه (٢٠٢٦-١٢-١٣): ما يعدّله المسؤولُ من الدفتر يطلبه غيرُه بالقلم والسلّة نفسَيهما، ويُنفَّذ بعد اعتماده (`correctionScopeFor`).
   const scopeOf = (r: Row) => sheet.isAdmin || (r.source !== "expense" && r.source !== "entry") ? null
     : correctionScopeFor({ type: r.source === "entry" ? "cash_book_entry" : "expense", kind: r.kind, category: r.category, date: day });
@@ -383,7 +386,13 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
                     <>
                       <button className="p-1 text-slate-500 hover:text-slate-900" onClick={() => setEditing(r)} aria-label="تعديل"><Pencil className="w-3.5 h-3.5" /></button>
                       <button className="p-1 text-slate-500 hover:text-red-700" aria-label="حذف"
-                        onClick={() => write.mutate({ method: "DELETE", url: `/api/cash-book/rows/${r.source}/${r.id}` })}>
+                        data-testid={`cash-delete-${r.source}-${r.id}`}
+                        onClick={() => askDelete({
+                          title: "حذف هذا السطر من الدفتر؟",
+                          details: <p>{noteOf(r)} — <b className="tabular-nums" dir="ltr">{fmt(r.amount)}</b> دينار</p>,
+                          note: "يُحذف السطرُ من دفتر هذا اليوم ويتغيّر النقدُ والمتبقي معه.",
+                          onConfirm: () => write.mutate({ method: "DELETE", url: `/api/cash-book/rows/${r.source}/${r.id}` }),
+                        })}>
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </>
@@ -485,6 +494,7 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
 
       <EditRowDialog row={editing} onClose={() => setEditing(null)} write={write} day={day} today={sheet.today} openingDate={sheet.opening?.date ?? null} />
       <RequestCorrectionDialog target={requesting} onClose={() => setRequesting(null)} />
+      {confirmDeleteDialog}
     </div>
   );
 }
@@ -651,6 +661,7 @@ const WITHDRAW_NOTE_HINT: Record<ReserveKey, string> = { materials: "مثلاً:
 function WithdrawalLine({ k, w, canWrite, write }: { k: ReserveKey; w: { id: number; amount: number; note: string }; canWrite: boolean; write: any }) {
   const [editing, setEditing] = useState(false);
   const [note, setNote] = useState(w.note);
+  const { askDelete, confirmDeleteDialog } = useConfirmDelete();
   //  **الخانةُ سطرٌ كامل** — المربّعُ ضيّق، وخانةٌ بجانب المبلغ والزرّين كانت ٢٦ بكسلاً فيقف فيها المؤشّرُ أوّلَ النصّ مع العربية.
   if (editing) {
     return (
@@ -678,10 +689,16 @@ function WithdrawalLine({ k, w, canWrite, write }: { k: ReserveKey; w: { id: num
             data-testid={`reserve-${k}-withdrawal-note-edit-${w.id}`}>
             <Pencil className="w-3 h-3" />
           </button>
-          <button className="p-0.5 text-slate-400 hover:text-red-700" aria-label="حذف السحب"
-            onClick={() => write.mutate({ method: "DELETE", url: `/api/cash-book/rows/entry/${w.id}` })}>
+          <button className="p-0.5 text-slate-400 hover:text-red-700" aria-label="حذف السحب" data-testid={`reserve-${k}-withdrawal-delete-${w.id}`}
+            onClick={() => askDelete({
+              title: `حذف سحب ${fmt(w.amount)} من ${RESERVE_LABELS[k].box}؟`,
+              details: w.note ? <p>الملاحظة: {w.note}</p> : undefined,
+              note: "يعود المبلغ إلى القاصة كأنّ السحب لم يقع.",
+              onConfirm: () => write.mutate({ method: "DELETE", url: `/api/cash-book/rows/entry/${w.id}` }),
+            })}>
             <Trash2 className="w-3 h-3" />
           </button>
+          {confirmDeleteDialog}
         </>
       )}
     </li>

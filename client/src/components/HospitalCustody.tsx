@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { AlertTriangle, History, Trash2 } from "lucide-react";
+import { useConfirmDelete } from "@/components/ConfirmDelete";
 import { amountInArabicWords } from "@shared/reserve_withdrawals";
 import {
   CUSTODY_BOX_LABEL, CUSTODY_SEND_LABEL, CUSTODY_SETTLE_LABEL, CUSTODY_REFUND_OWED_LABEL, CUSTODY_REFUND_FIELD_LABEL,
@@ -293,6 +294,7 @@ function HistoryDialog({ branchId, book, isAdmin, onClose }: { branchId: number;
   });
   const qc = useQueryClient();
   const del = useCustodyWrite(() => qc.invalidateQueries({ queryKey: ["/api/cash-book/custody/settlements"] }));
+  const { askDelete, confirmDeleteDialog } = useConfirmDelete();
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent dir="rtl" className="max-w-xl max-h-[90dvh] overflow-y-auto">
@@ -313,7 +315,12 @@ function HistoryDialog({ branchId, book, isAdmin, onClose }: { branchId: number;
                 </div>
                 {isAdmin && (
                   <button className="mr-auto p-1 text-slate-500 hover:text-red-700" aria-label="حذف التسوية" data-testid={`custody-delete-${s.id}`}
-                    onClick={() => del.mutate({ method: "DELETE", url: `/api/cash-book/custody/settlements/${s.id}` })}>
+                    onClick={() => askDelete({
+                      title: `حذف التسوية رقم ${s.id}؟`,
+                      details: <p>الأيّام {dmy(s.fromDay)} إلى {dmy(s.toDay)} · لقاصة المركز <Num n={s.receivedAmount} /> · نسبة المستشفى <Num n={s.hospitalShare} /></p>,
+                      note: "تُحذف سطورُ التسوية من الدفتر ويعود المبلغ إلى قاصة الذمّة.",
+                      onConfirm: () => del.mutate({ method: "DELETE", url: `/api/cash-book/custody/settlements/${s.id}` }),
+                    })}>
                     <Trash2 className="w-4 h-4" />
                   </button>
                 )}
@@ -323,6 +330,7 @@ function HistoryDialog({ branchId, book, isAdmin, onClose }: { branchId: number;
           ))}
         </ul>
         <DialogFooter><Button variant="outline" onClick={onClose}>إغلاق</Button></DialogFooter>
+        {confirmDeleteDialog}
       </DialogContent>
     </Dialog>
   );
