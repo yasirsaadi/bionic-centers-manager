@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ATTACHMENT_KINDS, ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, ATTACHMENT_PRIVACY_NOTE, attachmentKindAr } from "@shared/physio_exam_attachments";
 import type { DraftAttachment } from "@/lib/exam_draft";
 import { ar } from "@/lib/opus_agent";
+import { useConfirmDelete } from "@/components/ConfirmDelete";
 
 /** عددُ الصفحات بجمعه العربيّ: صفحة · صفحتان · ٣–١٠ صفحات · ١١ فما فوق صفحة. */
 export const pagesText = (n: number) => (n === 1 ? "صفحة واحدة" : n === 2 ? "صفحتان" : n <= 10 ? `${ar(n)} صفحات` : `${ar(n)} صفحة`);
@@ -25,6 +26,8 @@ export function AiAttachments({ items, busy, lockedReason, onUpload, onRemove }:
   const inputRef = useRef<HTMLInputElement>(null);
   const full = items.length >= ATTACHMENT_LIMITS.maxCount;
   const disabled = busy || Boolean(lockedReason);
+  //  **إزالةُ مرفقٍ طبّيّ تُسأل عنها** (قاعدةُ المالك ٢٠٢٦-١٢-٢٠، §4.kc).
+  const { askDelete, confirmDeleteDialog } = useConfirmDelete();
   return (
     <section dir="rtl" className="rounded-xl border border-sky-200 bg-sky-50/50 p-3 flex flex-col gap-2 min-w-0" data-testid="ai-attachments">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -46,7 +49,12 @@ export function AiAttachments({ items, busy, lockedReason, onUpload, onRemove }:
                 {a.pages ? <span>{pagesText(a.pages)}</span> : null}
                 <span>{sizeText(a.sizeBytes)}</span>
                 <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-red-700 hover:bg-red-50" disabled={disabled}
-                  onClick={() => void onRemove(a.id)} data-testid={`button-ai-attachment-remove-${a.id}`} aria-label="أزِل المرفق">
+                  onClick={() => askDelete({
+                    title: `إزالة المرفق ${ar(i + 1)} — ${attachmentKindAr(a.kind)}؟`,
+                    note: "لن يقرأه Bionic AI بعد الإزالة، ويبقى الملفُّ في مستندات المريض.",
+                    confirmLabel: "نعم، أزِل",
+                    onConfirm: () => void onRemove(a.id),
+                  })} data-testid={`button-ai-attachment-remove-${a.id}`} aria-label="أزِل المرفق">
                   <Trash2 className="w-4 h-4" />
                 </Button>
               </span>
@@ -54,6 +62,7 @@ export function AiAttachments({ items, busy, lockedReason, onUpload, onRemove }:
           ))}
         </ul>
       )}
+      {confirmDeleteDialog}
       {lockedReason ? (
         <p className="m-0 text-xs text-slate-700" data-testid="ai-attachments-locked">{lockedReason}</p>
       ) : full ? (

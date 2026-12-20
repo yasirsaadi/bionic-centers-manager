@@ -13,6 +13,7 @@ import { compressImageForUpload } from "@/lib/compress_image";
 import { ATTACHMENT_KINDS, ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, ATTACHMENT_PRIVACY_NOTE, attachmentKindAr } from "@shared/physio_exam_attachments";
 import { ar } from "@/lib/opus_agent";
 import { pagesText, sizeText } from "@/components/physio/AiAttachments";
+import { useConfirmDelete } from "@/components/ConfirmDelete";
 
 export interface ExamAttachmentView {
   id: number; documentId: number; kind: string; mime: string; pages: number | null; sizeBytes: number; createdAt: string; addedByName: string | null;
@@ -68,6 +69,7 @@ export function ExamAttachments({ examId }: { examId: number }) {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const { askDelete, confirmDeleteDialog } = useConfirmDelete();
   const data = q.data;
   if (!data) return null;
   const items = data.attachments;
@@ -133,7 +135,12 @@ export function ExamAttachments({ examId }: { examId: number }) {
                     <span>{sizeText(a.sizeBytes)}</span>
                     {mayRemove && (
                       <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-red-700 hover:bg-red-50" disabled={busy}
-                        onClick={() => void remove(a.id)} data-testid={`button-exam-attachment-remove-${a.id}`} aria-label="أزِل المرفق من المعاينة">
+                        onClick={() => askDelete({
+                          title: `إزالة المرفق ${ar(i + 1)} — ${attachmentKindAr(a.kind)} من المعاينة؟`,
+                          note: "يبقى الملفُّ في مستندات المريض.",
+                          confirmLabel: "نعم، أزِل",
+                          onConfirm: () => void remove(a.id),
+                        })} data-testid={`button-exam-attachment-remove-${a.id}`} aria-label="أزِل المرفق من المعاينة">
                         <Trash2 className="w-4 h-4" />
                       </Button>
                     )}
@@ -154,6 +161,7 @@ export function ExamAttachments({ examId }: { examId: number }) {
           })}
         </ul>
       )}
+      {confirmDeleteDialog}
       {data.canAdd && open && (
         full ? <p className="m-0 text-xs text-slate-700">بلغت المرفقاتُ حدَّها ({ar(ATTACHMENT_LIMITS.maxCount)}) — أزِل واحداً لتضيف غيره.</p> : (
           <div className="flex flex-col gap-2" data-testid={`exam-attachment-add-${examId}`}>

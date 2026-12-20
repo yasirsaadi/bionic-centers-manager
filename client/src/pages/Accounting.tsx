@@ -1,3 +1,4 @@
+import { useConfirmDelete } from "@/components/ConfirmDelete";
 import { QiCardPaymentField, emptyQiChoice, qiChoicePayload, type QiChoice } from "@/components/QiCardPaymentField";
 import { digitText, toEnglishDigits } from "@shared/digits";
 import { patientPrintFileBase } from "@shared/print_file_name";
@@ -1126,6 +1127,7 @@ function sourceTypeLabel(type: string): string {
 // stored category text. Placed in the expenses tab header.
 function ManageExpenseCategories() {
   const [open, setOpen] = useState(false);
+  const { askDelete, confirmDeleteDialog } = useConfirmDelete();
   const [label, setLabel] = useState("");
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -1179,12 +1181,17 @@ function ManageExpenseCategories() {
           ) : cats.map((c) => (
             <div key={c.id} className="flex items-center justify-between border rounded-md px-3 py-1.5 text-sm">
               <span>{c.label}</span>
-              <button type="button" onClick={() => remove.mutate(c.id)} className="text-red-400 hover:text-red-600" data-testid={`delete-category-${c.id}`}>
+              <button type="button" onClick={() => askDelete({
+                title: `حذف التصنيف «${c.label}» من القائمة؟`,
+                note: "يزول من قائمة الاختيار وحدها — المصاريفُ السابقة تبقى بتصنيفها.",
+                onConfirm: () => remove.mutate(c.id),
+              })} className="text-red-400 hover:text-red-600" data-testid={`delete-category-${c.id}`}>
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>
           ))}
         </div>
+        {confirmDeleteDialog}
       </DialogContent>
     </Dialog>
   );

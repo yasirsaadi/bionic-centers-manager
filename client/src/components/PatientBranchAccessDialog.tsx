@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { Share2, Trash2, Building2 } from "lucide-react";
+import { useConfirmDelete } from "@/components/ConfirmDelete";
 import {
   openOperationKey, resolveOperationDecisions, expertTargetBranchId,
   operationHasExpertChoice, type OperationDecisionInput,
@@ -175,6 +176,7 @@ export function PatientBranchAccessDialog({ patientId }: { patientId: number }) 
       toast({ title: "لم تتم الإتاحة", description: e.message, variant: "destructive" }),
   });
 
+  const { askDelete, confirmDeleteDialog } = useConfirmDelete();
   const revoke = useMutation({
     mutationFn: async (b: number) => {
       const res = await fetch(`/api/patients/${patientId}/branch-access/${b}`, {
@@ -245,7 +247,12 @@ export function PatientBranchAccessDialog({ patientId }: { patientId: number }) 
                       <Button variant="ghost" size="sm" className="gap-1 text-destructive"
                         data-testid={`button-revoke-${a.branchId}`}
                         disabled={revoke.isPending}
-                        onClick={() => revoke.mutate(a.branchId)}>
+                        onClick={() => askDelete({
+                          title: `سحب إتاحة الملفّ من ${a.branchName ?? `#${a.branchId}`}؟`,
+                          note: "لن يرى هذا الفرعُ ملفَّ المريض بعد السحب، ويمكن إتاحته ثانيةً.",
+                          confirmLabel: "نعم، اسحب",
+                          onConfirm: () => revoke.mutate(a.branchId),
+                        })}>
                         <Trash2 className="w-3.5 h-3.5" /> سحب
                       </Button>
                     )}
@@ -375,6 +382,7 @@ export function PatientBranchAccessDialog({ patientId }: { patientId: number }) 
             </Button>
           )}
         </DialogFooter>
+        {confirmDeleteDialog}
       </DialogContent>
     </Dialog>
   );
