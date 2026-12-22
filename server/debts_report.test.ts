@@ -222,6 +222,16 @@ async function main() {
     await q(`UPDATE payments SET date = '2026-10-11 09:00' WHERE patient_id = $1`, [moved]);
     const bare = await physio("بلاقيد", B, { cost: 350_000, plan: 10, attended: 1, paid: 35_000 });
     await q(`UPDATE cost_entries SET case_id = NULL WHERE patient_id = $1`, [bare]);
+    const twoKinds = async (label: string, unpaidExercises: boolean) => {
+      const pid = await physio(label, B, { cost: 600_000, plan: 10, attended: 0, paid: unpaidExercises ? 0 : 250_000 });
+      await q(`UPDATE patients SET physio_plan = $2::jsonb WHERE id = $1`, [pid, JSON.stringify([{ treatmentType: "تمارين تأهيلية", sessionCount: 10 }, { treatmentType: T, sessionCount: 10 }])]);
+      await q(`UPDATE cost_entries SET amount = 250000, created_at = '2026-10-10 09:00' WHERE patient_id = $1`, [pid]);
+      await q(`INSERT INTO cost_entries (patient_id, branch_id, amount, source, case_id, created_at) SELECT patient_id, branch_id, 350000, source, case_id, '2026-11-20 09:00' FROM cost_entries WHERE patient_id = $1`, [pid]);
+      await q(`UPDATE payments SET date = '2026-10-11 09:00', session_count = 10, payment_treatment_type = 'تمارين تأهيلية' WHERE patient_id = $1`, [pid]);
+      //  المدفوعةُ تُحضر بعد التبدّل (فالدفعةُ وحدها تُثبت فترتَها)، وغيرُ المدفوعة قبله (فالحضورُ وحده).
+      for (let i = 0; i < 10; i++) await q(`INSERT INTO visits (patient_id, branch_id, visit_date, treatment_type, case_id) SELECT $1, $2, $3::timestamp, 'تمارين تأهيلية', id FROM patient_cases WHERE patient_id = $1 AND case_type = 'physiotherapy'`, [pid, B, unpaidExercises ? "2026-10-15 09:00" : "2026-11-05 09:00"]);
+    };
+    await twoKinds("نوعان", false); await twoKinds("نوعانبلادفع", true);
     const ph3 = (await http(API, S.admin)).body, row3 = (n: string, k = "rows") => { const r = ph3.groups.find((x: any) => x.branchId === B)[k].find((x: any) => x.patientName === `${MARK} ${n}`); return r && [r.remaining, r.unattended, r.unattendedSessions]; };
     same("هـ١٦. **والباقيةُ بسعر يوم شرائها**: خدمةُ ٢٥ ألفاً مع عشرٍ بالسعر القديم تبقى ديناً", row3("تشرين"), [25000, 225000, 9]);
     same("هـ١٧. وعشرٌ قديمةٌ حضرها ودفعها ثمّ عشرٌ بالسعر الجديد لم يحضرها: لا دين", [row3("السعران"), row3("السعران", "idle")], [undefined, [0, 350000, 10]]);
@@ -234,6 +244,9 @@ async function main() {
     same("هـ٢٠. وخدمةٌ في إحدى الفترتين لا تُحسب جلسات، والشراءُ في الفترتين كلٌّ بسعره", [one(350_000, 100_000), one(450_000, 350_000), one(300_000, 175_000)], [250000, 350000, 300000]);
     same("هـ٢١. وثلاثةُ أنواعٍ بأعدادٍ كبيرة نصفُها في كلّ فترة: كلٌّ بسعره", physioUnattended({ cost: 3_675_000, paid: 0, source: "plan", costSinceSwitch: 2_175_000,
       state: [T, "روبوت", "تمارين تأهيلية"].map((treatmentType) => ({ treatmentType, bought: 30, done: 0, price: 25000 })) }).amount, 3_675_000);
+    same("هـ٢٢. **ونوعان بالسعر نفسِه لا تتبادل فترتاهما**: ما دُفع أو حُضر قبل التبدّل قديم", [row3("نوعان"), row3("نوعان", "idle"), row3("نوعانبلادفع")?.[1]], [undefined, [0, 350000, 10], 350000]);
+    same("هـ٢٣. وهديةٌ معروفةٌ حضرها من نوعٍ لا تصير ديناً على نوعٍ آخر", physioUnattended({ cost: 1_100_000, paid: 350_000, source: "plan", state: [
+      { treatmentType: T, bought: 14, freeKnown: 4, done: 14, price: 35000 }, { treatmentType: "روبوت", bought: 10, done: 0, price: 75000 }] }).amount, 750_000);
 
     console.log("\n── د. الصلاحية ──");
     const mineB = (await http(`${API}?branchId=${A}`, S.accB)).body;

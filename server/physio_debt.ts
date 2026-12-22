@@ -3,6 +3,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { BALANCE_ONLY_COST_SOURCE } from "@shared/cost_ledger";
+import { physioSessionRows } from "@shared/physio_sheet_view";
 import { PHYSIO_PRICE_SWITCH_DAY } from "@shared/patient_refunds";
 import { physioUnattended, type PhysioUnattended } from "@shared/physio_unattended";
 import { physioSessionStateFrom, type PhysioStateInput } from "./patient_refunds/session_state";
@@ -37,7 +38,7 @@ export async function loadPhysioUnattended(): Promise<Map<number, PatientUnatten
       SELECT id, case_id, branch_id, payment_treatment_type, session_count, is_free_sessions, returned_sessions, amount,
              ((date + interval '3 hours')::date)::text AS day FROM payments WHERE case_id IN (${caseIds}) ORDER BY date, id`),
     list(sql`
-      SELECT patient_id, case_id, treatment_type, details, notes FROM visits
+      SELECT patient_id, case_id, treatment_type, details, notes, ((visit_date + interval '3 hours')::date)::text AS day FROM visits
        WHERE patient_id IN (${patientIds}) AND deleted_at IS NULL AND device_episode_id IS NULL`),
     list(sql`
       SELECT case_id, payment_id, sessions_returned FROM patient_refund_requests
@@ -53,18 +54,25 @@ export async function loadPhysioUnattended(): Promise<Map<number, PatientUnatten
   for (const c of cases) {
     const id = Number(c.id), pid = Number(c.patient_id);
     const payments = (paysOf.get(id) ?? []) as (PhysioStateInput["payments"][number] & { branch_id: number | null })[];
+    const attended = (visitsOf.get(pid) ?? []).filter((v) => v.case_id == null || Number(v.case_id) === id);
     const { state, source } = physioSessionStateFrom({
       physioPlan: c.physio_plan, treatmentTypeText: c.treatment_type ?? null, caseCost: Number(c.cost),
       //  بلا دفعةٍ بعد: جدولُ أسعار يوم فتح القسم.
       firstPaidDay: payments.find((x) => Number(x.amount) > 0)?.day ?? c.opened ?? null,
       payments, approvedReturns: returnsOf.get(id) ?? [], pending: [],
-      visits: (visitsOf.get(pid) ?? []).filter((v) => v.case_id == null || Number(v.case_id) === id),
+      visits: attended,
     });
+    //  ما دُفع أو حُضر قبل تبدّل الأسعار اشتُري قبله.
+    const doneBefore = new Map(physioSessionRows({}, attended.filter((v) => v.day < PHYSIO_PRICE_SWITCH_DAY)
+      .map((v) => ({ treatmentType: v.treatment_type, details: v.details, notes: v.notes }))).map((r) => [r.type, r.done]));
+    const boughtBefore = (t: string) => Math.max(doneBefore.get(t) ?? 0, payments.reduce((s, x) => s
+      + (x.day && x.day < PHYSIO_PRICE_SWITCH_DAY && Number(x.amount) > 0 && !x.is_free_sessions && String(x.payment_treatment_type ?? "").trim() === t ? Number(x.session_count) || 0 : 0), 0));
     //  قيدُ فصل المركز رصيدٌ منقولٌ لا بيع، وما لا قيدَ مؤرَّخاً له على القسم يُؤرَّخ بفتح القسم أو أوّل دفعةٍ أيُّهما أسبق.
     const total = (k: "recent" | "dated") => (costsOf.get(id) ?? []).reduce((s, r) => s + Number(r[k]), 0);
     const start = [c.opened, payments.find((x) => Number(x.amount) > 0)?.day].filter(Boolean).sort()[0] ?? "";
     const undated = start >= PHYSIO_PRICE_SWITCH_DAY ? Math.max(0, Number(c.cost) - total("dated")) : 0;
-    const u = physioUnattended({ cost: Number(c.cost), paid: Number(c.paid), state, source,
+    const u = physioUnattended({ cost: Number(c.cost), paid: Number(c.paid), source,
+      state: state.map((r) => ({ ...r, boughtBefore: boughtBefore(r.treatmentType) })),
       costSinceSwitch: total("recent") + undated });
     if (u.amount <= 0 && !u.unknown) continue;
     const byBranch = new Map<number, number>();

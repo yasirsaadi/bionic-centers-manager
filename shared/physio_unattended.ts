@@ -7,6 +7,7 @@ export interface UnattendedStateRow {
   treatmentType: string; bought: number; done: number; price: number | null;
   /** قيمةُ المحضور بالسعر الثابت. */ doneValue?: number;
   /** المُهدى المعروف — لا قيمةَ لباقيه. */ freeKnown?: number;
+  /** ما ثبت شراؤه قبل تبدّل الأسعار: دُفع أو حُضر قبله. */ boughtBefore?: number;
 }
 export interface PhysioUnattended {
   /** قيمةُ ما لم يُحضر ولم يُدفع — خارج الدين. */ amount: number;
@@ -14,20 +15,26 @@ export interface PhysioUnattended {
   /** لا يُعرف كم جلسةً حُدّدت له، فدينُه على كلفته كلِّها كما كان. */ unknown: boolean;
 }
 
+/** نوعٌ واحد: ما اشتراه بلا المُهدى المعروف، والباقي منه، وما ثبت شراؤه قبل التبدّل، والسعران. */
+interface Kind { paidFor: number; n: number; before: number; known: number; old: number }
+
 /**
- * قيمةُ الجلسات الباقية: كم من كلّ نوعٍ اشتُري بالسعر الحاليّ؟ — التوزيعُ **الأقربُ إلى ما قُيّد** قبل تبدّل الأسعار وبعده: ما طابق
+ * قيمةُ الجلسات الباقية والمحضورة: كم من كلّ نوعٍ اشتُري بالسعر الحاليّ؟ — التوزيعُ **الأقربُ إلى ما قُيّد** قبل تبدّل الأسعار وبعده: ما طابق
  * إحدى الفترتين تماماً أوّلاً (الأسعارُ ثابتة)، ثمّ الأقلُّ فرقاً، ثمّ الأقلُّ أنواعاً مقسومةً على الفترتين، ثمّ الأقلُّ قيمة. فنوعٌ قديمٌ اكتمل لا يأخذ كلفةَ نوعٍ جديد (مراجعةُ Codex على #971).
+ * وما دُفع أو حُضر قبل التبدّل (`before`) قديمٌ حتماً — فنوعان بالسعر نفسِه لا تتبادل فترتاهما.
  */
-function remainingValue(kinds: readonly { paidFor: number; n: number; known: number; old: number }[], newCost: number, oldCost: number): number {
+function valueSessions(kinds: readonly Kind[], newCost: number, oldCost: number): { left: number; done: number } {
   //  لا كلفةَ قبل التبدّل: كلُّها بالسعر الحاليّ.
-  if (kinds.every((k) => k.old === k.known)) return kinds.reduce((v, k) => v + k.n * k.known, 0);
+  if (kinds.every((k) => k.old === k.known)) {
+    return kinds.reduce((v, k) => ({ left: v.left + k.n * k.known, done: v.done + (k.paidFor - k.n) * k.known }), { left: 0, done: 0 });
+  }
   //  نوعاً نوعاً، ولكلّ مجموعين أفضلُ توزيعٍ وحده — فالأنواعُ الكثيرة لا تضرب الاحتمالات.
   interface Alloc { atNew: number; atOld: number; split: number; value: number }
   let sums = new Map<number, Alloc>([[0, { atNew: 0, atOld: 0, split: 0, value: 0 }]]);
   for (const k of kinds) {
     const next = new Map<number, Alloc>();
     sums.forEach((s) => {
-      for (let c = 0; c <= k.paidFor; c++) {
+      for (let c = 0; c <= k.paidFor - k.before; c++) {
         const recent = Math.min(k.n, c); // المحضورُ من الأقدم
         const x: Alloc = { atNew: s.atNew + c * k.known, atOld: s.atOld + (k.paidFor - c) * k.old,
           split: s.split + (c > 0 && c < k.paidFor ? 1 : 0), value: s.value + recent * k.known + (k.n - recent) * k.old };
@@ -37,14 +44,14 @@ function remainingValue(kinds: readonly { paidFor: number; n: number; known: num
     });
     sums = next;
   }
-  let best: number[] | null = null;
+  let best: number[] | null = null, all = 0;
   sums.forEach((x) => {
     const gaps = [Math.abs(newCost - x.atNew), Math.abs(oldCost - x.atOld)];
     const score = [gaps.filter((g) => g > 0).length, gaps[0] + gaps[1], x.split, x.value];
     const at = best ? score.findIndex((v, j) => v !== best![j]) : 0;
-    if (at >= 0 && (!best || score[at] < best[at])) best = score;
+    if (at >= 0 && (!best || score[at] < best[at])) { best = score; all = x.atNew + x.atOld; }
   });
-  return best![3];
+  return { left: best![3], done: all - best![3] };
 }
 
 /**
@@ -61,18 +68,19 @@ export function physioUnattended(p: { cost: number; paid: number; state: readonl
   const unpaid = p.cost - p.paid;
   if (unpaid <= 0) return { amount: 0, sessions: 0, unknown: false };
   const since = Math.min(p.cost, Math.max(0, p.costSinceSwitch ?? p.cost));
-  let doneValue = 0, left = 0;
-  const kinds: { paidFor: number; n: number; known: number; old: number }[] = [];
+  let doneValue = 0, left = 0; // المحضورُ بسعر يوم شرائه؛ والمُهدى المعروف بلا قيمة، وما حُضر فوق المشترى يُقيَّم.
+  const kinds: Kind[] = [];
   for (const r of p.state) {
-    doneValue += Math.max(0, r.doneValue ?? r.done * (r.price ?? 0));
     const known = PHYSIO_KNOWN_TREATMENT_PRICES[r.treatmentType] ?? 0;
-    if (known <= 0) continue;
+    if (known <= 0) { doneValue += Math.max(0, r.doneValue ?? r.done * (r.price ?? 0)); continue; }
+    doneValue += Math.max(0, r.done - r.bought) * known;
     const paidFor = Math.max(0, r.bought - (r.freeKnown ?? 0));
     const n = Math.max(0, paidFor - r.done);
     left += n;
-    if (paidFor > 0) kinds.push({ paidFor, n, known, old: (since < p.cost ? PHYSIO_PRICES_BEFORE_2026_11[r.treatmentType] : undefined) ?? known });
+    if (paidFor > 0) kinds.push({ paidFor, n, before: Math.min(paidFor, r.boughtBefore ?? 0), known, old: (since < p.cost ? PHYSIO_PRICES_BEFORE_2026_11[r.treatmentType] : undefined) ?? known });
   }
-  const leftValue = remainingValue(kinds, since, p.cost - since);
+  const { left: leftValue, done } = valueSessions(kinds, since, p.cost - since);
+  doneValue += done;
   const amount = Math.max(0, Math.min(unpaid, p.cost - doneValue, leftValue));
   const sessions = amount > 0 ? Math.ceil(amount / (leftValue / left)) : 0;
   const unknown = p.source !== "plan" && p.source !== "cost" && unpaid - amount > Math.max(0, doneValue - p.paid);
