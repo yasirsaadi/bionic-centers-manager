@@ -6,3 +6,6 @@
  * (`getAccountingSummary` بمجموعه وأقسامه وتخفيضاته، وقيودُ التقرير اليوميّ، و«المُباع» اليوميّ لكلّ فرع) يستثنيه.
  */
 export const BALANCE_ONLY_COST_SOURCE = "branch_split";
+
+/** قيودٌ للأجهزة قطعاً ولو كُتبت قبل أن يحمل القيدُ قسمَه. */
+export const DEVICE_COST_SOURCES: readonly string[] = ["assign_manufacturing", "maintenance"];

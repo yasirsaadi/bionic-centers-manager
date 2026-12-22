@@ -13,7 +13,7 @@ import { formatNumber } from "@shared/digits";
 import { intakeHeader } from "@shared/intake_sheet";
 import { packRowsIntoPages } from "@shared/print_pages";
 import {
-  DEBTS_REPORT_API, debtFileNote, debtsPeriodText, debtsQuery, dmy, type DebtBranchGroup, type DebtRow, type DebtsReport,
+  DEBTS_REPORT_API, SESSIONS_UNKNOWN_NOTE, debtFileNote, debtsPeriodText, debtsQuery, dmy, unattendedText, type DebtBranchGroup, type DebtRow, type DebtsReport,
 } from "@shared/debts_report";
 import bionicLogo from "@/assets/intake/bionic.jpg";
 import warithLogo from "@/assets/intake/warith.jpg";
@@ -75,7 +75,7 @@ export default function DebtsPrint() {
     if (window.history.length > 1) window.history.back(); else navigate("/accounting");
   };
 
-  const groups = data?.groups ?? [];
+  const groups = (data?.groups ?? []).filter((g) => g.rows.length);
   const single = data?.branchId != null;
   const h = intakeHeader(data?.branchName ?? null);
   const diff = data?.filesTotal != null ? data.total - data.filesTotal : 0;
@@ -95,13 +95,14 @@ export default function DebtsPrint() {
             <div>عدد المرضى <b>{data?.patients ?? 0}</b></div>
             {!single && groups.map((g) => <div key={g.branchId}>{g.branchName} ({g.count}) <b><Num n={g.total} /></b></div>)}
           </div>
-          {diff !== 0 && <p className="db-diff">مجموعُ المتبقي في ملفّات المرضى <Num n={data!.filesTotal!} />، والفرقُ <Num n={diff} /> لمرضى عليهم دينٌ في فرعٍ ولهم رصيدٌ في فرعٍ آخر (ملاحظتُهم تحت أسمائهم).</p>}
+          {(data?.unattended.total ?? 0) > 0 && <p className="db-diff" data-testid={cls ? undefined : "debts-print-unattended"}>وخارجَ الديون جلساتُ علاجٍ طبيعي محدَّدة لم تُحضر: <Num n={data!.unattended.total} /> لـ {data!.unattended.patients} مريض.</p>}
+          {diff !== 0 && <p className="db-diff">مجموعُ الدين في ملفّات المرضى <Num n={data!.filesTotal!} />، والفرقُ <Num n={diff} /> لمرضى عليهم دينٌ في فرعٍ ولهم رصيدٌ في فرعٍ آخر (ملاحظتُهم تحت أسمائهم).</p>}
         </>
       )}
       {units.length === 0 ? <p className="db-empty" data-testid="debts-print-empty">لا مديونيات في هذا الاختيار.</p> : (
         <table className="db-table">
           <colgroup><col style={{ width: "5%" }} /><col style={{ width: "33%" }} /><col style={{ width: "13%" }} /><col style={{ width: "13%" }} /><col style={{ width: "13%" }} /><col style={{ width: "11.5%" }} /><col style={{ width: "11.5%" }} /></colgroup>
-          <thead><tr><th>#</th><th>المريض</th><th>الكلفة</th><th>المدفوع</th><th>المتبقي</th><th>بدأ الدين</th><th>آخر دفعة</th></tr></thead>
+          <thead><tr><th>#</th><th>المريض</th><th>الكلفة</th><th>المدفوع</th><th>الدين</th><th>بدأ الدين</th><th>آخر دفعة</th></tr></thead>
           {chunk.map(({ g, r, n, first, last }) => {
             const note = debtFileNote(r);
             return (
@@ -109,7 +110,7 @@ export default function DebtsPrint() {
                 {first && !single && <tr className="grp"><td colSpan={7}>{g.branchName}</td></tr>}
                 <tr>
                   <td className="num">{n}</td>
-                  <td><div className="name">{r.patientName}</div><div className="sub"><bdi dir="ltr">{[r.patientCode, r.phone].filter(Boolean).join(" · ")}</bdi></div>{note && <div className="note">{note}</div>}</td>
+                  <td><div className="name">{r.patientName}</div><div className="sub"><bdi dir="ltr">{[r.patientCode, r.phone].filter(Boolean).join(" · ")}</bdi></div>{r.unattended > 0 && <div className="sub">{unattendedText(r)}</div>}{r.sessionsUnknown && <div className="sub">{SESSIONS_UNKNOWN_NOTE}</div>}{note && <div className="note">{note}</div>}</td>
                   <td><Num n={r.cost} /></td><td><Num n={r.paid} /></td><td className="rem"><Num n={r.remaining} /></td>
                   <td><bdi dir="ltr">{dmy(r.since)}</bdi></td>
                   <td>{r.lastPaymentDate ? <bdi dir="ltr">{formatDateIraq(r.lastPaymentDate)}</bdi> : "لم يدفع"}</td>

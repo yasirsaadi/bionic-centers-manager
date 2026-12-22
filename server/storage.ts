@@ -1,3 +1,5 @@
+import { owedOf } from "@shared/physio_unattended";
+import { loadPhysioUnattended, type PatientUnattended } from "./physio_debt";
 import { BALANCE_ONLY_COST_SOURCE } from "@shared/cost_ledger";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import { db } from "./db";
@@ -190,6 +192,8 @@ export interface PatientBranchBalance {
   cost: number;
   paid: number;
   lastPaymentDate: Date | string | null;
+  /** قيمةُ جلسات علاجٍ طبيعي لم يحضرها ولم يدفعها — **ليست ديناً** (§4.kg)؛ والدينُ `owedOf`. */
+  unattended: number;
 }
 
 export interface IStorage {
@@ -268,7 +272,7 @@ export interface IStorage {
   deleteInstallmentPlan(id: number): Promise<void>;
 
   // Accounting
-  getPatientBranchBalances(branchId?: number): Promise<PatientBranchBalance[]>;
+  getPatientBranchBalances(branchId?: number, unattended?: Map<number, PatientUnattended>): Promise<PatientBranchBalance[]>;
   getDebtsTotal(branchId?: number): Promise<number>;
   getAccountingSummary(branchId?: number, startDate?: string, endDate?: string): Promise<{
     totalRevenue: number;
@@ -276,6 +280,8 @@ export interface IStorage {
     totalRemaining: number;
     /** أرصدةُ المرضى الدائنة (دفعوا أكثر من كلفتهم) — تحتاج تسوية (البند ١٦، §4.bf). */
     totalCredits: number;
+    /** جلساتُ علاجٍ طبيعي محدَّدة لم تُحضر ولم تُدفع — خارج `totalRemaining` (§4.kg). */
+    totalUnattended: number;
     totalExpenses: number;
     netProfit: number;
     collectionRate: number;
@@ -4573,8 +4579,10 @@ export class DatabaseStorage implements IStorage {
    *  **وما لا يغطّيه الدفتر** (`total_cost` − مجموعُ قيوده — ملفٌّ واحد على الإنتاج) يُنسَب إلى فرع التسجيل: فلا يختفي
    *  دَين، ومجموعُ الفروع = مجموعُ `total_cost` كما كان. وقيدٌ بلا فرع كذلك (§4.kf). وبلا فرع (كلُّ الفروع): `total_cost` وكلُّ الدفعات.
    *  **مصدرٌ واحد** لـ«الديون» و«نسبة التحصيل» في `getAccountingSummary` ولقائمة المدينين.
+   *  **وجلسةُ العلاج الطبيعي التي لم تُحضر ليست ديناً** (`unattended`، §4.kg) — لا تتجاوز ما بقي على المريض في الفرع.
    */
-  async getPatientBranchBalances(branchId?: number): Promise<PatientBranchBalance[]> {
+  async getPatientBranchBalances(branchId?: number, unattended?: Map<number, PatientUnattended>): Promise<PatientBranchBalance[]> {
+    const notDue = unattended ?? await loadPhysioUnattended();
     const rows = branchId
       ? await db.execute(sql`
           SELECT p.id AS patient_id,
@@ -4599,12 +4607,15 @@ export class DatabaseStorage implements IStorage {
             LEFT JOIN (SELECT patient_id, SUM(amount) AS amt, MAX(date) AS last FROM payments GROUP BY 1) y
                    ON y.patient_id = p.id
            WHERE p.deleted_at IS NULL`);
-    return ((rows as any).rows ?? []).map((r: any) => ({
-      patientId: Number(r.patient_id),
-      cost: Number(r.cost) || 0,
-      paid: Number(r.paid) || 0,
-      lastPaymentDate: r.last_payment ?? null,
-    }));
+    return ((rows as any).rows ?? []).map((r: any) => {
+      const cost = Number(r.cost) || 0, paid = Number(r.paid) || 0;
+      const u = notDue.get(Number(r.patient_id));
+      const part = !u ? 0 : branchId ? u.byBranch.get(branchId) ?? 0 : u.amount;
+      return {
+        patientId: Number(r.patient_id), cost, paid, lastPaymentDate: r.last_payment ?? null,
+        unattended: Math.min(part, Math.max(0, cost - paid)),
+      };
+    });
   }
 
   /**
@@ -4614,7 +4625,7 @@ export class DatabaseStorage implements IStorage {
    */
   async getDebtsTotal(branchId?: number): Promise<number> {
     const balances = await this.getPatientBranchBalances(branchId);
-    return balances.reduce((s, b) => s + Math.max(0, b.cost - b.paid), 0);
+    return balances.reduce((s, b) => s + Math.max(0, owedOf(b)), 0);
   }
 
   async getAccountingSummary(branchId?: number, startDate?: string, endDate?: string, opts?: { baghdadDays?: boolean }): Promise<{
@@ -4623,6 +4634,8 @@ export class DatabaseStorage implements IStorage {
     totalRemaining: number;
     /** أرصدةُ المرضى الدائنة (دفعوا أكثر من كلفتهم) — تحتاج تسوية (البند ١٦، §4.bf). */
     totalCredits: number;
+    /** جلساتُ علاجٍ طبيعي محدَّدة لم تُحضر ولم تُدفع — خارج `totalRemaining` (§4.kg). */
+    totalUnattended: number;
     totalExpenses: number;
     netProfit: number;
     collectionRate: number;
@@ -4943,8 +4956,9 @@ export class DatabaseStorage implements IStorage {
     // الديون المستحقة — a stock, not a flow: what all patients still owe now.
     //  ══ البند ١٦ (§4.bf) ══ «الديون» = مجموعُ ما على المدينين وحدهم — يطابق قائمةَ المدينين حرفاً؛ وكان صافياً
     //  (الكلفةُ − المدفوع) فيطرح رصيدَ مَن دفع زيادةً من ديون غيره صامتاً. والزيادةُ رقمُها المستقلّ «أرصدةٌ للمرضى».
-    const totalRemaining = balances.reduce((s, b) => s + Math.max(0, b.cost - b.paid), 0);
+    const totalRemaining = balances.reduce((s, b) => s + Math.max(0, owedOf(b)), 0);
     const totalCredits = balances.reduce((s, b) => s + Math.max(0, b.paid - b.cost), 0);
+    const totalUnattended = balances.reduce((s, b) => s + b.unattended, 0);
     // الصافي — the cash view the owner asked for (وارد − مصاريف), matching the
     // daily financial report exactly.
     const netProfit = totalPaid - totalExpenses;
@@ -4958,6 +4972,7 @@ export class DatabaseStorage implements IStorage {
       totalPaid,
       totalRemaining,
       totalCredits,
+      totalUnattended,
       totalExpenses,
       netProfit,
       collectionRate,

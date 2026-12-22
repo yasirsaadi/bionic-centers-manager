@@ -10,6 +10,7 @@
 // يُحسم في `registry.ts` قبل الوصول هنا: مديرُ الفرع ⟵ فرعُه النشط وحده، والمسؤولُ ⟵ ما يختاره أو كلُّ الفروع.
 // وقاصةُ الدكتور (`includeDrBox`) للمسؤول وحده — مالُ المالك الخاصّ لا يصل مديرَ فرع.
 
+import { owedOf } from "@shared/physio_unattended";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { db } from "../../db";
@@ -177,7 +178,7 @@ export async function financialAudit(params: { branchId: number | undefined; sta
 
   // ── الديون ──
   const balances = await storage.getPatientBranchBalances(branchId);
-  const debtors = balances.filter((x) => x.cost - x.paid > 0).sort((a, b) => (b.cost - b.paid) - (a.cost - a.paid));
+  const debtors = balances.filter((x) => owedOf(x) > 0).sort((a, b) => owedOf(b) - owedOf(a));
   const creditors = balances.filter((x) => x.paid - x.cost > 0).sort((a, b) => (b.paid - b.cost) - (a.paid - a.cost));
   const ids = [...debtors.slice(0, TOP), ...creditors.slice(0, 5)].map((x) => x.patientId);
   const who = ids.length
@@ -186,8 +187,10 @@ export async function financialAudit(params: { branchId: number | undefined; sta
   const nameOf = (id: number) => who.find((w) => w.id === id);
   const debts = {
     totalOutstanding: s.totalRemaining, debtorsCount: debtors.length, collectionRatePct: s.collectionRate,
+    //  جلساتُ علاجٍ طبيعي محدَّدة لم تُحضر — ليست ديناً (§4.kg).
+    unattendedPhysioSessionsValue: s.totalUnattended,
     topDebtors: debtors.slice(0, TOP).map((x) => ({ patientCode: nameOf(x.patientId)?.code ?? null, patientName: nameOf(x.patientId)?.name ?? null,
-      due: x.cost - x.paid, lastPaymentDate: baghdadDay(x.lastPaymentDate as any) })),
+      due: owedOf(x), lastPaymentDate: baghdadDay(x.lastPaymentDate as any) })),
     credits: { total: s.totalCredits, count: creditors.length,
       top: creditors.slice(0, 5).map((x) => ({ patientCode: nameOf(x.patientId)?.code ?? null, patientName: nameOf(x.patientId)?.name ?? null, credit: x.paid - x.cost })) },
   };

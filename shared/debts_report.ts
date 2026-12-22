@@ -2,7 +2,8 @@
 //
 // قاعدةٌ واحدة للشاشة والورقة والخادم. الأرصدةُ من `storage.getPatientBranchBalances` وحدها (§4.bc)، وهنا التاريخُ والملاحظةُ والمجاميع.
 import { formatNumber } from "./digits";
-import { BALANCE_ONLY_COST_SOURCE } from "./cost_ledger";
+import { countPhrase } from "./staff_greeting";
+import { BALANCE_ONLY_COST_SOURCE, DEVICE_COST_SOURCES } from "./cost_ledger";
 
 export const DEBTS_REPORT_API = "/api/accounting/debts-report";
 export const DEBTS_PRINT_PATH = "/accounting/debts/print";
@@ -20,8 +21,19 @@ export interface DebtRow {
   lastPaymentDate: string | null;
   /** المتبقي في ملفّ المريض كلِّه (كلُّ الفروع) كما تعرضه صفحتُه — والسالبُ رصيدٌ له. */
   fileRemaining: number;
+  /** منه الدينُ وحدَه بعد إخراج ما لم يُحضر — ما يُقارَن بدين الفرع. */
+  fileDebt: number;
+  /** قيمةُ جلسات علاجٍ طبيعي لم يحضرها ولم يدفعها في الفرع وعددُها — خارج الدين (§4.kg). */
+  unattended: number;
+  unattendedSessions: number;
+  /** لا يُعرف كم جلسةً حُدّدت له، فدينُه على كلفته كلِّها. */
+  sessionsUnknown: boolean;
 }
-export interface DebtBranchGroup { branchId: number; branchName: string; count: number; total: number; rows: DebtRow[] }
+export interface DebtBranchGroup {
+  branchId: number; branchName: string; count: number; total: number; rows: DebtRow[];
+  /** لا دينَ عليهم، ولهم جلساتٌ محدَّدة لم تُحضر — بلا فترةٍ وحدها (لا يومَ لدينٍ لم يقع). */
+  idle: DebtRow[];
+}
 export interface DebtsReport {
   branchId: number | null;
   branchName: string | null;
@@ -33,7 +45,16 @@ export interface DebtsReport {
   total: number;
   /** مجموعُ المتبقي في ملفّات المدينين كلِّها («الديون» في لوحة المحاسبة) — لكلّ الفروع بلا فترة وحدها. */
   filesTotal: number | null;
+  /** ما لم يُحضر من جلسات العلاج الطبيعي في المعروض كلِّه — خارج `total`. */
+  unattended: { patients: number; total: number };
 }
+/** «لم يحضر 9 جلسات بقيمة 315,000» — نصٌّ واحد للشاشة والورقة. */
+export function unattendedText(r: Pick<DebtRow, "unattended" | "unattendedSessions">): string | null {
+  if (r.unattended <= 0) return null;
+  const n = countPhrase(r.unattendedSessions, { one: "جلسة واحدة", two: "جلستين", few: "جلسات", many: "جلسة", other: "جلسة" });
+  return `لم يحضر ${n} بقيمة ${formatNumber(r.unattended)} — ليست ديناً`;
+}
+export const SESSIONS_UNKNOWN_NOTE = "عددُ جلساته غير محدَّد — دينُه محسوبٌ على كلفته كلِّها";
 
 export interface CostMove {
   id: number;
@@ -49,7 +70,7 @@ export interface CostMove {
 type Lot = CostMove & { left: number };
 
 /**
- *  الكلفُ وما بقي من كلٍّ منها بعد القيود السالبة: السالبُ (إلغاءٌ أو تخفيض) يُطرح من كلفة جهازه، ثمّ من كلفة قسمه، ثمّ من أحدث ما سبقه —
+ *  الكلفُ وما بقي من كلٍّ منها بعد القيود السالبة: السالبُ (إلغاءٌ أو تخفيض) يُطرح من كلفة جهازه، ثمّ من كلفة قسمه، ثمّ من كلفةٍ بلا قسمٍ ولا جهاز، ثمّ من أحدث ما سبقه —
  *  فبيعٌ أُلغي لا يصير تاريخَ دَين. `moves` بترتيب الزمن.
  */
 function openLots(moves: readonly CostMove[]): Lot[] {
@@ -65,7 +86,10 @@ function openLots(moves: readonly CostMove[]): Lot[] {
       }
     };
     if (m.episodeId) take((p) => p.episodeId === m.episodeId);
-    if (m.caseId) take((p) => p.caseId === m.caseId);
+    if (m.caseId) {
+      take((p) => p.caseId === m.caseId);
+      take((p) => p.caseId === null && p.episodeId === null && !DEVICE_COST_SOURCES.includes(p.source));
+    }
     take(() => true);
   }
   return pos.filter((p) => p.left > 0);
@@ -113,13 +137,13 @@ export function branchMoves(all: readonly CostMove[], branchId: number): CostMov
 }
 
 /** ما يختلف به دَينُ الفرع عن المتبقي في ملفّ المريض — أو `null` حين يتطابقان. */
-export function debtFileNote(r: Pick<DebtRow, "remaining" | "fileRemaining">): string | null {
-  if (r.fileRemaining === r.remaining) return null;
-  if (r.fileRemaining > r.remaining) return `وعليه في فرعٍ آخر ${formatNumber(r.fileRemaining - r.remaining)}`;
+export function debtFileNote(r: Pick<DebtRow, "remaining" | "fileDebt">): string | null {
+  if (r.fileDebt === r.remaining) return null;
+  if (r.fileDebt > r.remaining) return `وعليه في فرعٍ آخر ${formatNumber(r.fileDebt - r.remaining)}`;
   const tail = "— له رصيدٌ في فرعٍ آخر";
-  if (r.fileRemaining === 0) return `ملفُّه الكامل مسدَّد ${tail}`;
-  if (r.fileRemaining < 0) return `ملفُّه الكامل مسدَّد وزيادة ${formatNumber(-r.fileRemaining)} ${tail}`;
-  return `المتبقي في ملفّه الكامل ${formatNumber(r.fileRemaining)} ${tail}`;
+  if (r.fileDebt === 0) return `ملفُّه الكامل بلا دين ${tail}`;
+  if (r.fileDebt < 0) return `ملفُّه الكامل مسدَّد وزيادة ${formatNumber(-r.fileDebt)} ${tail}`;
+  return `الدينُ في ملفّه الكامل ${formatNumber(r.fileDebt)} ${tail}`;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;

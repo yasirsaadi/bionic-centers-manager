@@ -166,6 +166,7 @@ interface AccountingSummary {
   totalPaid: number;
   totalRemaining: number;
   totalCredits?: number;
+  totalUnattended?: number;
   totalExpenses: number;
   netProfit: number;
   collectionRate: number;
@@ -206,6 +207,7 @@ interface Debtor {
   totalCost: number;
   totalPaid: number;
   remaining: number;
+  unattended: number;
   lastPaymentDate: string | null;
 }
 
@@ -2447,6 +2449,7 @@ export default function Accounting() {
       const debtorData = debtors.slice(0, 20).map((d, i) => [
         d.lastPaymentDate ? formatDateIraq(d.lastPaymentDate) : "-",
         reshapeArabic(formatCurrency(d.remaining)),
+        reshapeArabic(formatCurrency(d.unattended)),
         reshapeArabic(formatCurrency(d.totalPaid)),
         reshapeArabic(formatCurrency(d.totalCost)),
         reshapeArabic(d.patient.name),
@@ -2457,7 +2460,8 @@ export default function Accounting() {
         startY: yPos,
         head: [[
           reshapeArabic("آخر دفعة"),
-          reshapeArabic("المتبقي"),
+          reshapeArabic("الدين"),
+          reshapeArabic("جلسات لم تُحضر"),
           reshapeArabic("المدفوع"),
           reshapeArabic("الإجمالي"),
           reshapeArabic("المريض"),
@@ -2690,6 +2694,7 @@ export default function Accounting() {
       ['المدفوعات (د.ع)', summary.totalPaid],
       ['المتبقي (د.ع)', summary.totalRemaining],
       ['أرصدة للمرضى تحتاج تسوية (د.ع)', summary.totalCredits || 0],
+      ['جلسات علاج طبيعي لم تُحضر — ليست ديناً (د.ع)', summary.totalUnattended || 0],
       ['المصروفات (د.ع)', summary.totalExpenses],
       ['صافي الربح (د.ع)', summary.netProfit],
       //  نسبةُ الدكتور — مسحوباتُ المالك: بنسبة كلّ فرع، لا ضمن المصروفات (§4.ca تكملةٌ رابعة).
@@ -2750,19 +2755,20 @@ export default function Accounting() {
     
     // Debtors Sheet
     if (debtors.length > 0) {
-      const debtorHeaders = ['#', 'اسم المريض', 'الهاتف', 'إجمالي التكلفة', 'المدفوع', 'المتبقي', 'آخر دفعة'];
+      const debtorHeaders = ['#', 'اسم المريض', 'الهاتف', 'إجمالي التكلفة', 'المدفوع', 'جلسات لم تُحضر', 'الدين', 'آخر دفعة'];
       const debtorRows = debtors.map((d, i) => [
         i + 1,
         d.patient.name,
         d.patient.phone || '-',
         d.totalCost,
         d.totalPaid,
+        d.unattended,
         d.remaining,
         d.lastPaymentDate ? formatDateIraq(d.lastPaymentDate) : 'لم يدفع'
       ]);
       
       const debtorSheet = XLSX.utils.aoa_to_sheet([debtorHeaders, ...debtorRows]);
-      debtorSheet['!cols'] = [{ wch: 5 }, { wch: 25 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 12 }];
+      debtorSheet['!cols'] = [{ wch: 5 }, { wch: 25 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 12 }];
       XLSX.utils.book_append_sheet(workbook, debtorSheet, 'المديونيات');
     }
     
@@ -3179,6 +3185,11 @@ export default function Accounting() {
                     <span className="text-xs font-medium text-muted-foreground shrink-0">د.ع</span>
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">{t.accounting.dueBalance}</p>
+                  {(summary?.totalUnattended || 0) > 0 && (
+                    <p className="mt-1 text-xs text-muted-foreground" data-testid="text-total-unattended">
+                      عدا جلسات علاج طبيعي لم تُحضر: {formatNumberOnly(summary?.totalUnattended || 0)} د.ع
+                    </p>
+                  )}
                   {(summary?.totalCredits || 0) > 0 && (
                     <p className="mt-1 text-xs text-emerald-700" data-testid="text-total-credits">
                       أرصدة للمرضى (تحتاج تسوية): {formatNumberOnly(summary?.totalCredits || 0)} د.ع
