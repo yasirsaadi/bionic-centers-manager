@@ -58,6 +58,8 @@ async function main() {
   same("أ٩. فاتورةٌ بلا نقطة بداية لا تُمسّ، والملغاةُ ⟵ صفر", [T([I({ followAfterPaymentId: null })], [P(11, 400)]), T([I({ status: "cancelled", paidAmount: 400, filePaid: 400 })], [P(11, 400)])], [{}, { 1: 0 }]);
   same("أ١٠. قسمُ الفاتورة من بنودها", [invoiceDepartment(["prosthetic", "طرف صناعي"]), invoiceDepartment(["prosthetic", "physiotherapy"]), invoiceDepartment(["other"]), invoiceDepartment([])], ["prosthetic", null, null, null]);
   same("أ١١. الحالة", [invoiceStatusFor(0, 5), invoiceStatusFor(2, 5), invoiceStatusFor(5, 5)], ["pending", "partial", "paid"]);
+  const tagged = (id: number, amount: number, tag: string) => P(id, amount, { caseType: null, tag });
+  same("أ١٢. **استرجاعُ قسمٍ بلا حالةٍ على الدفعة لا يأكل دفعةَ قسمٍ آخر — الوسمُ يقول**", T([I(), I({ id: 2, department: "physiotherapy" })], [tagged(11, 100, "أطراف صناعية"), tagged(12, 100, "روبوت"), tagged(13, -100, "أطراف صناعية")]), { 1: 0, 2: 100 });
 
   await cleanup();
   const app = express();
@@ -116,6 +118,13 @@ async function main() {
     same("ب٧. **وحذفُ الدفعة من الملفّ يُنقصه**", [del.status < 300, await see(inv.id)], [true, [6_000_000, "partial"]]);
     same("ب٨. والذممُ = المتبقّي على الفاتورة", (await books())[0], 3_500_000);
     same("ب٩. وسطرُ تدقيقٍ باسم «النظام»", Number((await q(`SELECT COUNT(*) n FROM audit_log WHERE entity_type='invoice' AND entity_id=$1 AND user_name='النظام'`, [inv.id]))[0].n) >= 3, true);
+
+    const dropped = await q(`SELECT id FROM journal_entries WHERE source_type='invoice_follow' AND source_id=$1`, [inv.id]);
+    await q(`DELETE FROM journal_lines WHERE entry_id = ANY($1)`, [dropped.map((r: any) => r.id)]);
+    await q(`DELETE FROM journal_entries WHERE id = ANY($1)`, [dropped.map((r: any) => r.id)]);
+    const lost = (await books())[0];
+    await reconcileAllInvoices({ journals: true });
+    same("ب٩ب. **وقيدٌ سقط والمبلغُ مطابق ⟵ يُعاد في مطابقة الإقلاع والليل**", [lost, (await books())[0], await see(inv.id)], [4_500_000, 3_500_000, [6_000_000, "partial"]]);
 
     const svc = await mk(200_000, false);
     same("ب١٠. فاتورةُ خدمةٍ محدّدة لا تأخذ ما سبقها", await see(svc.id), [0, "pending"]);

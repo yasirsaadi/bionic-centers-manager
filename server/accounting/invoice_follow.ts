@@ -83,12 +83,27 @@ export async function reconcileInvoicesOfPatient(patientId: number): Promise<num
   });
 }
 
+/** مرضى فواتيرَ مجموعُ قيود تتبّعها على الذمم (1130) يخالف `file_paid`. */
+async function patientsWithUnpostedFollow(): Promise<Set<number>> {
+  const r = await db.execute(sql`
+    SELECT DISTINCT i.patient_id FROM invoices i
+      LEFT JOIN (
+        SELECT je.source_id, SUM(jl.credit) - SUM(jl.debit) AS n
+          FROM journal_entries je JOIN journal_lines jl ON jl.entry_id = je.id JOIN chart_of_accounts a ON a.id = jl.account_id
+         WHERE je.source_type = 'invoice_follow' AND je.status = 'posted' AND a.account_code = '1130' GROUP BY je.source_id
+      ) f ON f.source_id = i.id
+     WHERE i.patient_id IS NOT NULL AND COALESCE(i.file_paid, 0) <> COALESCE(f.n, 0)`);
+  return new Set((r.rows as any[]).map((x) => Number(x.patient_id)));
+}
+
 /** المرضى الذين تخالف فواتيرُهم ملفّاتِهم — قراءةٌ بلا قفل، ثمّ يُطابَق كلٌّ منهم وحده. */
-export async function reconcileAllInvoices(): Promise<number> {
+export async function reconcileAllInvoices(opts: { journals?: boolean } = {}): Promise<number> {
   let changed = 0;
+  //  عند الإقلاع وكلَّ ليلة: وما سقط قيدُه (حسابٌ ناقص أو فترةٌ مغلقة) يُعاد ولو طابق المبلغ. ولا بعد كلّ كتابة — فسببٌ باقٍ يُعاد معها بلا فائدة.
+  const unposted = opts.journals ? await patientsWithUnpostedFollow() : new Set<number>();
   for (const [pid, one] of Array.from(await load(db, null, false))) {
     const targets = followTargets(one.invoices, one.payments);
-    if (!one.invoices.some((i) => targets.has(i.id) && targets.get(i.id) !== i.filePaid)) continue;
+    if (!unposted.has(pid) && !one.invoices.some((i) => targets.has(i.id) && targets.get(i.id) !== i.filePaid)) continue;
     changed += await reconcileInvoicesOfPatient(pid);
   }
   return changed;
@@ -104,9 +119,9 @@ const DEBOUNCE_MS = 2_000;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let started = false;
 
-async function run(why: string) {
+async function run(why: string, journals = false) {
   try {
-    const n = await reconcileAllInvoices();
+    const n = await reconcileAllInvoices({ journals });
     if (n > 0) {
       console.log(`[invoice-follow] ${why}: ${n} invoice(s) updated`);
       notifyChange(null, { topics: ["money", "reports"] });
@@ -124,6 +139,6 @@ export function startInvoiceFollow() {
     timer = setTimeout(() => { timer = null; void run("after write"); }, DEBOUNCE_MS);
   });
   //  00:10 بغداد = 21:10 UTC.
-  cron.schedule("10 21 * * *", () => { void run("nightly"); }, { timezone: "UTC" });
-  setTimeout(() => { void run("startup"); }, 25_000);
+  cron.schedule("10 21 * * *", () => { void run("nightly", true); }, { timezone: "UTC" });
+  setTimeout(() => { void run("startup", true); }, 25_000);
 }

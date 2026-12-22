@@ -37,10 +37,12 @@ export function followTargets(invoices: readonly FollowInvoice[], payments: read
   for (const i of invoices) if (i.followAfterPaymentId != null) target.set(i.id, 0);
   if (live.length === 0) return target;
 
+  //  قسمُ الدفعة: حالتُها، وإلّا وسمُها — قاعدةٌ واحدة للتوزيع وللاسترجاع.
+  const typeOf = (p: FollowPayment) => p.caseType ?? caseTypeOfPaymentTag(p.tag);
   const accepts = (i: FollowInvoice, p: FollowPayment) => {
     if (p.id <= i.followAfterPaymentId!) return false;
     if (i.followAll || !i.department) return true;
-    const type = p.caseType ?? caseTypeOfPaymentTag(p.tag);
+    const type = typeOf(p);
     return type == null || type === i.department;
   };
   //  الاسترجاعُ (صفٌّ سالب) يُنقص أحدثَ دفعةٍ من قسمه قبله.
@@ -50,7 +52,8 @@ export function followTargets(invoices: readonly FollowInvoice[], payments: read
     if (p.amount > 0) { left.push({ p, amount: p.amount }); continue; }
     let back = -p.amount;
     for (let k = left.length - 1; k >= 0 && back > 0; k--) {
-      if (p.caseType && left[k].p.caseType && p.caseType !== left[k].p.caseType) continue;
+      const type = typeOf(p), paidType = typeOf(left[k].p);
+      if (type && paidType && type !== paidType) continue;
       const cut = Math.min(back, left[k].amount);
       left[k].amount -= cut;
       back -= cut;
