@@ -258,6 +258,7 @@ export const DESCRIBED: Record<string, { d: string; q?: string[]; f?: true }> = 
   //  ══ المال ══
   "/api/accounting/summary": { d: "الملخّصُ المحاسبيّ لفترة: الواردُ والمبيعاتُ والمصاريفُ والصافي وتقسيمُ الأقسام والديونُ ونسبةُ التحصيل.", q: ["startDate", "endDate", "branchId"], f: true },
   "/api/accounting/daily-summary": { d: "ملخّصُ يومٍ واحد محاسبياً.", q: ["date", "branchId"], f: true },
+  "/api/accounting/debts-report": { d: "المديونيات مصنَّفةً بالفرع: groups لكلّ فرعٍ بمدينيه rows (المريض ورمزه والكلفة cost والمدفوع paid والمتبقي remaining في الفرع، ويومُ بداية الدين since، وfileRemaining المتبقي في ملفّه كلِّه بكلّ الفروع) ومجموعُه total وعددُه count، وtotal الكلّ وpatients عددُ المرضى بلا تكرار. from وto (YYYY-MM-DD) اختياريّان: الديونُ التي بدأت في الفترة بما بقي منها اليوم.", q: ["branchId", "from", "to"], f: true },
   "/api/accounting/debtors": { d: "المرضى الذين عليهم مبالغُ متبقّية.", q: ["branchId"], f: true },
   "/api/accounting/payments": { d: "الدفعاتُ المقبوضة في فترة.", q: ["startDate", "endDate", "branchId"], f: true },
   "/api/accounting/visits": { d: "الزياراتُ في فترةٍ بجانبها المحاسبيّ.", q: ["startDate", "endDate", "branchId"], f: true },

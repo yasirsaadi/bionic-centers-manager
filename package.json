@@ -202,6 +202,7 @@
     "test:daily-report-scope": "tsx server/daily_report_scope.test.ts",
     "test:daily-report-rows": "tsx client/src/pages/daily_report_rows.test.ts",
     "test:ai-snapshot-accuracy": "tsx server/ai_snapshot_accuracy.test.ts",
+    "test:debts-report": "tsx server/debts_report.test.ts",
     "test:branch-debt": "tsx server/branch_debt.test.ts",
     "test:day-boundary": "tsx server/day_boundary.test.ts",
     "test:untagged-payment-case": "tsx server/untagged_payment_case.test.ts",

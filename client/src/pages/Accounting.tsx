@@ -1,3 +1,4 @@
+import { DebtsTab } from "@/components/DebtsTab";
 import { useConfirmDelete } from "@/components/ConfirmDelete";
 import { digitText, toEnglishDigits } from "@shared/digits";
 import { useState, useCallback, useEffect, useMemo, Fragment } from "react";
@@ -6,7 +7,7 @@ import { PatientSearchPicker, type PatientSearchRow } from "@/components/Patient
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { useTranslation } from "@/i18n/LanguageContext";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
@@ -53,7 +54,6 @@ import {
   BarChart3,
   AlertCircle,
   CheckCircle2,
-  Clock,
   Download,
   Filter,
   RefreshCw,
@@ -1706,7 +1706,7 @@ export default function Accounting() {
   };
 
   // Fetch debtors
-  const { data: debtors = [], isLoading: debtorsLoading } = useQuery<Debtor[]>({
+  const { data: debtors = [] } = useQuery<Debtor[]>({
     queryKey: ["/api/accounting/debtors", selectedBranch],
     queryFn: async () => {
       const params = new URLSearchParams();
@@ -3990,88 +3990,17 @@ export default function Accounting() {
           </TabsContent>
 
           {/* Debtors Tab */}
-          <TabsContent value="debtors" className="space-y-6">
-            <div className="flex justify-between items-center">
-              <h2 className="text-xl font-semibold">{t.accounting.debtorTracking}</h2>
-              <Badge variant="destructive" className="text-lg px-4 py-1">
-                {debtors.length} {t.accounting.debtorPatient}
-              </Badge>
-            </div>
-
-            <Card>
-              <CardContent className="pt-6">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="text-right">#</TableHead>
-                      <TableHead className="text-right">{t.accounting.patientName}</TableHead>
-                      <TableHead className="text-right">{t.accounting.phoneCol}</TableHead>
-                      <TableHead className="text-right">{t.accounting.totalCostCol}</TableHead>
-                      <TableHead className="text-right">{t.accounting.paidCol}</TableHead>
-                      <TableHead className="text-right">{t.accounting.remainingCol}</TableHead>
-                      <TableHead className="text-right">{t.accounting.lastPayment}</TableHead>
-                      <TableHead className="text-right">معاينة</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {debtorsLoading ? (
-                      <TableRow>
-                        <TableCell colSpan={8} className="text-center py-8">
-                          {t.accounting.loading}
-                        </TableCell>
-                      </TableRow>
-                    ) : debtors.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
-                          <CheckCircle2 className="h-12 w-12 mx-auto mb-2 text-green-500" />
-                          {t.accounting.noDebts}
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      debtors.map((debtor, index) => (
-                        <TableRow key={debtor.patient.id}>
-                          <TableCell>{index + 1}</TableCell>
-                          <TableCell className="font-medium">{debtor.patient.name}</TableCell>
-                          <TableCell>{debtor.patient.phone || "-"}</TableCell>
-                          <TableCell>{displayCurrency(debtor.totalCost)}</TableCell>
-                          <TableCell className="text-green-600">{displayCurrency(debtor.totalPaid)}</TableCell>
-                          <TableCell className="text-red-600 font-bold">{displayCurrency(debtor.remaining)}</TableCell>
-                          <TableCell>
-                            {debtor.lastPaymentDate ? (
-                              <div className="flex items-center gap-1">
-                                <Clock className="h-4 w-4 text-muted-foreground" />
-                                {formatDateIraq(debtor.lastPaymentDate)}
-                              </div>
-                            ) : (
-                              <Badge variant="destructive">{t.accounting.neverPaid}</Badge>
-                            )}
-                          </TableCell>
-                          <TableCell>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="gap-1.5"
-                              onClick={() => setViewingPatientId(debtor.patient.id)}
-                              data-testid={`button-view-debtor-${debtor.patient.id}`}
-                            >
-                              <Users className="h-3.5 w-3.5" />
-                              معاينة السجل
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </CardContent>
-              {debtors.length > 0 && (
-                <CardFooter className="justify-between border-t pt-4">
-                  <div className="text-sm text-muted-foreground">
-                    {t.accounting.totalDebts} <span className="font-bold text-red-600">{displayCurrency(debtors.reduce((sum, d) => sum + d.remaining, 0))}</span>
-                  </div>
-                </CardFooter>
-              )}
-            </Card>
+          <TabsContent value="debtors">
+            <DebtsTab
+              title={t.accounting.debtorTracking}
+              isAdmin={!!isAdmin}
+              branchId={selectedBranch}
+              from={dateRange.startDate}
+              to={dateRange.endDate}
+              onBranch={setSelectedBranch}
+              onClearDates={() => { setDateRange({ startDate: "", endDate: "" }); setPickerMonth(""); }}
+              onView={setViewingPatientId}
+            />
           </TabsContent>
 
           {/* Vendors & Purchases Tab */}
