@@ -70,3 +70,13 @@ export function invoiceDevicesFor(items: readonly ItemLike[], sheets: readonly S
   }
   return { devices: sold.map(invoiceDeviceOf), suggested: Array.from(suggested) };
 }
+
+/** ارتفاعُ ورقة الفاتورة بالمليمتر: **يدخل ورقتَي** A4 (297) **و**Letter (279.4) — المتصفّحُ على ماك قد يرسم صفحةَ A4 على ورقة Letter فيقصّ ما زاد من أسفلها. */
+export const INVOICE_PAGE_HEIGHT_MM = 276;
+export const INVOICE_PAGE_WIDTH_MM = 210;
+
+/** عاملُ تصغير الفاتورة في الطباعة: ما زاد على ارتفاع الورقة يُصغَّر حتى يدخلها كاملاً، وما دونه 1. */
+export function invoicePrintFit(height: number, width: number): number {
+  if (!(height > 0) || !(width > 0)) return 1;
+  return Math.min(1, INVOICE_PAGE_HEIGHT_MM / INVOICE_PAGE_WIDTH_MM / (height / width));
+}
