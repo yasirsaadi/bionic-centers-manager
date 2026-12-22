@@ -1159,29 +1159,34 @@ export async function syncInvoiceFollowJournalTx(tx: any, invoiceId: number, opt
   };
   const ar = await account("1130");
   if (!ar) return;
-  const posted = Number(((await tx.execute(sql`
-    SELECT COALESCE(SUM(jl.credit), 0) - COALESCE(SUM(jl.debit), 0) AS n
-      FROM journal_entries je JOIN journal_lines jl ON jl.entry_id = je.id
-     WHERE je.source_type = 'invoice_follow' AND je.source_id = ${invoiceId} AND je.status = 'posted' AND jl.account_id = ${ar}
-  `)).rows?.[0] as any)?.n ?? 0);
-  const delta = (opts.deleted ? 0 : Number(inv.file_paid ?? 0)) - posted;
-  if (delta === 0) return;
-
-  const items = (await tx.execute(sql`SELECT service_type, total FROM invoice_items WHERE invoice_id = ${invoiceId} ORDER BY id`)).rows as any[];
-  const shares = invoiceRevenueShares(
-    items.map((i) => ({ serviceType: i.service_type, total: Number(i.total ?? 0) })),
-    Number(inv.subtotal ?? Number(inv.total ?? 0) + Number(inv.discount ?? 0)), Math.abs(delta));
-  const patientId = Number(inv.patient_id), branchId = Number(inv.branch_id);
-  const text = delta > 0 ? "دفعة من ملفّ المريض على فاتورة" : "نقصان ما دُفع من ملفّ المريض على فاتورة";
-  const side = (amount: number, up: boolean) => (up ? { debit: amount } : { credit: amount });
-  const lines: TxJournalLineInput[] = [];
-  for (const { code, amount } of shares) {
-    const accountId = await account(code);
-    if (!accountId) throw new Error(`revenue account ${code} not found`);
-    lines.push({ accountId, ...side(amount, delta > 0), description: `${text} ${inv.invoice_number}`, branchId, patientId });
+  //  المطلوبُ والمكتوبُ **حساباً حساباً** (دائن − مدين): تبدّلُ بنود الفاتورة ينقل حصصَ الإيراد ولو بقي المبلغ، والحذفُ يعكس ما كُتب بعينه.
+  const want = new Map<number, number>();
+  const filePaid = opts.deleted ? 0 : Number(inv.file_paid ?? 0);
+  if (filePaid > 0) {
+    const items = (await tx.execute(sql`SELECT service_type, total FROM invoice_items WHERE invoice_id = ${invoiceId} ORDER BY id`)).rows as any[];
+    const shares = invoiceRevenueShares(
+      items.map((i) => ({ serviceType: i.service_type, total: Number(i.total ?? 0) })),
+      Number(inv.subtotal ?? Number(inv.total ?? 0) + Number(inv.discount ?? 0)), filePaid);
+    if (shares.length === 0) return;
+    for (const { code, amount } of shares) {
+      const accountId = await account(code);
+      if (!accountId) throw new Error(`revenue account ${code} not found`);
+      want.set(accountId, (want.get(accountId) ?? 0) - amount);
+    }
+    want.set(ar, (want.get(ar) ?? 0) + filePaid);
   }
+  const posted = (await tx.execute(sql`
+    SELECT jl.account_id, SUM(jl.credit) - SUM(jl.debit) AS n
+      FROM journal_entries je JOIN journal_lines jl ON jl.entry_id = je.id
+     WHERE je.source_type = 'invoice_follow' AND je.source_id = ${invoiceId} AND je.status = 'posted' GROUP BY jl.account_id`)).rows as any[];
+  for (const r of posted) want.set(Number(r.account_id), (want.get(Number(r.account_id)) ?? 0) - Number(r.n ?? 0));
+
+  const patientId = Number(inv.patient_id), branchId = Number(inv.branch_id), delta = want.get(ar) ?? 0;
+  const text = delta > 0 ? "دفعة من ملفّ المريض على فاتورة" : delta < 0 ? "نقصان ما دُفع من ملفّ المريض على فاتورة" : "توزيع ما دُفع من الملفّ على بنود فاتورة";
+  const lines: TxJournalLineInput[] = Array.from(want).filter(([, n]) => n !== 0).map(([accountId, n]) => ({
+    accountId, ...(n > 0 ? { credit: n } : { debit: -n }), description: `${text} ${inv.invoice_number}`, branchId, patientId,
+  }));
   if (lines.length === 0) return;
-  lines.push({ accountId: ar, ...side(Math.abs(delta), delta < 0), description: `${text} ${inv.invoice_number}`, branchId, patientId });
   await createJournalEntryTx(tx, {
     entryDate: new Date().toISOString().split("T")[0], branchId, description: `${text} ${inv.invoice_number}`,
     reference: inv.invoice_number, sourceType: "invoice_follow", sourceId: invoiceId, createdBy: null, lines,

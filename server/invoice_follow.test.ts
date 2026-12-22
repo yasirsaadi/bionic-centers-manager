@@ -136,6 +136,23 @@ async function main() {
     same("ب١٣. **وفاتورةٌ لا مالَ عليها إلا من الملفّ تُحذف، وقيدُها يُعكس، والدفعةُ باقية**", [gone.status, (await books())[0], await count()], [200, 0, 4]);
     const own = await mk(100_000, true);
     same("ب١٤. وما طُبّق عليها رصيداً لا تُحذف كما كان", [(await see(own.id))[0], (await http("DELETE", `/api/invoices/${own.id}`)).status], [100_000, 409]);
+    await http("PATCH", `/api/invoices/${own.id}`, { status: "cancelled" });
+    //  دفعةٌ ثمّ فاتورةٌ ثانية في الحال، قبل المطابقة الخلفية.
+    const [older, before] = [await mk(1_000_000, false), await q(`SELECT paid_amount n FROM invoices WHERE patient_id=$1`, [pid])];
+    await q(`UPDATE patients SET total_cost=total_cost+9000000 WHERE id=$1`, [pid]);
+    await q(`UPDATE patient_cases SET cost=cost+9000000 WHERE id=$1`, [cid]);
+    const hurried = await pay(1_000_000);
+    const newer = await mk(1_000_000, true);
+    same("ب١٦. **دفعةٌ ثمّ فاتورةٌ برصيدٍ سابق في الحال ⟵ المالُ للأقدم**", [before.length > 0, await see(older.id), await see(newer.id)], [true, [1_000_000, "paid"], [0, "pending"]]);
+    const byAccount = async (id: number) => (await q(`SELECT a.account_code c, SUM(l.debit-l.credit)::int n FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id
+      JOIN chart_of_accounts a ON a.id=l.account_id WHERE e.source_type='invoice_follow' AND e.source_id=$1 AND e.status='posted' GROUP BY 1 HAVING SUM(l.debit-l.credit)<>0 ORDER BY 1`, [id])).map((r: any) => r.n);
+    const mix = (a: number, b: number) => ({ notes: "بنود", items: [["prosthetic", a], ["physiotherapy", b]].map(([serviceType, t]) => ({ description: "بند", serviceType, quantity: 1, unitPrice: t, total: t })) });
+    await http("PATCH", `/api/invoices/${older.id}`, mix(500_000, 500_000));
+    const half = await byAccount(older.id);
+    await http("PATCH", `/api/invoices/${older.id}`, mix(100_000, 900_000));
+    same("ب١٧. **وتبدّلُ البنود والمبلغُ كما هو ⟵ حصصُ الإيراد تتبعها**", [half, (await byAccount(older.id)).sort((a: number, b: number) => a - b)], [[-1_000_000, 500_000, 500_000], [-1_000_000, 100_000, 900_000]]);
+    const wiped = await http("DELETE", `/api/invoices/${older.id}`);
+    same("ب١٨. وحذفُها يصفّر كلَّ حساب", [wiped.status, await byAccount(older.id), hurried > 0], [200, [], true]);
     const trash = await http("DELETE", `/api/patients/${pid}`, { reason: "اختبار" });
     await q(`UPDATE payments SET amount=amount-1000000 WHERE id=$1`, [p2]);
     await reconcileAllInvoices();

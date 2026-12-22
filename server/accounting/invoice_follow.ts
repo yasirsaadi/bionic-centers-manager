@@ -51,48 +51,55 @@ async function load(h: any, patientId: number | null, lock: boolean) {
   return byPatient;
 }
 
+/** المطابقةُ وإنشاءُ الفاتورة برصيدٍ سابق لا يتزاحمان على مال المريض نفسِه — يُؤخذ أوّلَ المعاملة، قبل قفل الفواتير. */
+export async function lockInvoiceFollowTx(tx: any, patientId: number): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('invoice_follow'), ${patientId}::int)`);
+}
+
 /** يطابق فواتيرَ مريضٍ واحد، ويعيد عددَ ما تغيّر. */
 export async function reconcileInvoicesOfPatient(patientId: number): Promise<number> {
   return await db.transaction(async (tx) => {
-    const one = (await load(tx, patientId, true)).get(patientId);
-    if (!one) return 0;
-    const targets = followTargets(one.invoices, one.payments);
-    let changed = 0;
-    for (const i of one.invoices) {
-      const next = targets.get(i.id);
-      if (next == null) continue;
-      if (next !== i.filePaid) {
-        const paid = i.paidAmount - i.filePaid + next;
-        const status = i.status === "cancelled" ? i.status : invoiceStatusFor(paid, i.total);
-        await tx.execute(sql`UPDATE invoices SET paid_amount = ${paid}, file_paid = ${next}, status = ${status} WHERE id = ${i.id}`);
-        await logAudit({
-          entityType: "invoice", entityId: i.id, action: "update", userId: null, userName: "النظام", branchId: i.branchId,
-          oldValues: { paidAmount: i.paidAmount, status: i.status }, newValues: { paidAmount: paid, status },
-          notes: "المدفوع يتبع دفعات ملفّ المريض", tx,
-        });
-        changed++;
-      }
-      //  القيدُ وحدَه تحت نقطة حفظ: حسابٌ ناقص أو فترةٌ مغلقة لا يُسقط ما على الفاتورة، والمطابقةُ التالية تعيد المحاولة.
-      try {
-        await tx.transaction((sp) => syncInvoiceFollowJournalTx(sp, i.id));
-      } catch (e) {
-        console.error(`[invoice-follow] journal for invoice ${i.id} skipped:`, e);
-      }
-    }
-    return changed;
+    await lockInvoiceFollowTx(tx, patientId);
+    return await reconcileInvoicesTx(tx, patientId);
   });
 }
 
-/** مرضى فواتيرَ مجموعُ قيود تتبّعها على الذمم (1130) يخالف `file_paid`. */
-async function patientsWithUnpostedFollow(): Promise<Set<number>> {
+/** داخل معاملةٍ تحمل قفلَ المريض. `upTo`: آخرُ دفعةٍ تُحسب (لإنشاء فاتورةٍ بعدها). */
+export async function reconcileInvoicesTx(tx: any, patientId: number, upTo = Infinity): Promise<number> {
+  const one = (await load(tx, patientId, true)).get(patientId);
+  if (!one) return 0;
+  const targets = followTargets(one.invoices, one.payments.filter((p) => p.id <= upTo));
+  let changed = 0;
+  for (const i of one.invoices) {
+    const next = targets.get(i.id);
+    if (next == null) continue;
+    if (next !== i.filePaid) {
+      const paid = i.paidAmount - i.filePaid + next;
+      const status = i.status === "cancelled" ? i.status : invoiceStatusFor(paid, i.total);
+      await tx.execute(sql`UPDATE invoices SET paid_amount = ${paid}, file_paid = ${next}, status = ${status} WHERE id = ${i.id}`);
+      await logAudit({
+        entityType: "invoice", entityId: i.id, action: "update", userId: null, userName: "النظام", branchId: i.branchId,
+        oldValues: { paidAmount: i.paidAmount, status: i.status }, newValues: { paidAmount: paid, status },
+        notes: "المدفوع يتبع دفعات ملفّ المريض", tx,
+      });
+      changed++;
+    }
+    //  القيدُ وحدَه تحت نقطة حفظ: حسابٌ ناقص أو فترةٌ مغلقة لا يُسقط ما على الفاتورة، والمطابقةُ التالية تعيد المحاولة.
+    try {
+      await tx.transaction((sp: any) => syncInvoiceFollowJournalTx(sp, i.id));
+    } catch (e) {
+      console.error(`[invoice-follow] journal for invoice ${i.id} skipped:`, e);
+    }
+  }
+  return changed;
+}
+
+/** مرضى لفواتيرهم أثرُ تتبّع — مبلغٌ أو قيد: تُفحص قيودُهم حساباً حساباً، والمطابقُ لا يُكتب له شيء. */
+async function patientsWithFollow(): Promise<Set<number>> {
   const r = await db.execute(sql`
     SELECT DISTINCT i.patient_id FROM invoices i
-      LEFT JOIN (
-        SELECT je.source_id, SUM(jl.credit) - SUM(jl.debit) AS n
-          FROM journal_entries je JOIN journal_lines jl ON jl.entry_id = je.id JOIN chart_of_accounts a ON a.id = jl.account_id
-         WHERE je.source_type = 'invoice_follow' AND je.status = 'posted' AND a.account_code = '1130' GROUP BY je.source_id
-      ) f ON f.source_id = i.id
-     WHERE i.patient_id IS NOT NULL AND COALESCE(i.file_paid, 0) <> COALESCE(f.n, 0)`);
+     WHERE i.patient_id IS NOT NULL AND (COALESCE(i.file_paid, 0) <> 0
+       OR EXISTS (SELECT 1 FROM journal_entries je WHERE je.source_type = 'invoice_follow' AND je.source_id = i.id))`);
   return new Set((r.rows as any[]).map((x) => Number(x.patient_id)));
 }
 
@@ -100,10 +107,10 @@ async function patientsWithUnpostedFollow(): Promise<Set<number>> {
 export async function reconcileAllInvoices(opts: { journals?: boolean } = {}): Promise<number> {
   let changed = 0;
   //  عند الإقلاع وكلَّ ليلة: وما سقط قيدُه (حسابٌ ناقص أو فترةٌ مغلقة) يُعاد ولو طابق المبلغ. ولا بعد كلّ كتابة — فسببٌ باقٍ يُعاد معها بلا فائدة.
-  const unposted = opts.journals ? await patientsWithUnpostedFollow() : new Set<number>();
+  const recheck = opts.journals ? await patientsWithFollow() : new Set<number>();
   for (const [pid, one] of Array.from(await load(db, null, false))) {
     const targets = followTargets(one.invoices, one.payments);
-    if (!unposted.has(pid) && !one.invoices.some((i) => targets.has(i.id) && targets.get(i.id) !== i.filePaid)) continue;
+    if (!recheck.has(pid) && !one.invoices.some((i) => targets.has(i.id) && targets.get(i.id) !== i.filePaid)) continue;
     changed += await reconcileInvoicesOfPatient(pid);
   }
   return changed;

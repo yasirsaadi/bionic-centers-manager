@@ -48,6 +48,7 @@ import { db } from "../db";
 import { storage } from "../storage";
 import { logAudit } from "./ledger";
 import { syncInvoiceFollowJournalTx } from "./auto_journal";
+import { lockInvoiceFollowTx, reconcileInvoicesTx } from "./invoice_follow";
 import { sql } from "drizzle-orm";
 import type { Invoice, InvoiceItem, Payment } from "@shared/schema";
 
@@ -379,8 +380,12 @@ export async function createInvoiceWithCash(params: {
   actor: InvoiceCashActor;
 }): Promise<{ invoice: Invoice; items: InvoiceItem[]; creditApplied: number; payment: Payment | null }> {
   return await db.transaction(async (tx) => {
-    //  الفاتورةُ تتبع ما يُسجَّل في الملفّ بعدها (§4.ke التكملة) — يُقرأ قبل الرصيد السابق: ما دخل بينهما يحسمه السقف، فلا يُعدّ مرّتين.
+    //  الفاتورةُ تتبع ما يُسجَّل في الملفّ بعدها (§4.ke التكملة) — ما بعد `after` يتبعها، وما قبله رصيد.
+    const patientId = params.applyPriorCredit ? Number(params.invoiceData.patientId) || null : null;
+    if (patientId) await lockInvoiceFollowTx(tx, patientId);
     const after = Number((await tx.execute(sql`SELECT COALESCE(MAX(id), 0) AS id FROM payments`)).rows?.[0]?.id ?? 0);
+    //  وما في الملفّ الآن للفواتير الأقدم أوّلاً، ثمّ يُحسب الرصيدُ السابق — وإلّا أخذت الجديدةُ دفعةً لم تصل القديمةَ بعد وثبتت عليها.
+    if (patientId) await reconcileInvoicesTx(tx, patientId, after);
     const invoice = await storage.createInvoice(
       { ...params.invoiceData, filePaid: 0, followAfterPaymentId: after, followAll: params.applyPriorCredit }, tx);
 
@@ -400,7 +405,7 @@ export async function createInvoiceWithCash(params: {
         storage.getPaymentsByPatientId(invoice.patientId, tx),
         storage.getInvoices(undefined, undefined, invoice.patientId, undefined, undefined, tx),
       ]);
-      const sessionPaid = allPayments.reduce((s, p) => s + p.amount, 0);
+      const sessionPaid = allPayments.filter((p) => p.id <= after).reduce((s, p) => s + p.amount, 0);
       const otherInvoicesPaid = allInvoicesForPatient
         .filter((i) => i.id !== invoice.id)
         .reduce((s, i) => s + (i.paidAmount || 0), 0);

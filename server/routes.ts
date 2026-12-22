@@ -8224,6 +8224,7 @@ export async function registerRoutes(
       if (invoice) {
         const itemsForJournal = items && Array.isArray(items) ? newItems : await storage.getInvoiceItems(id);
         await createJournalForInvoice(invoice, itemsForJournal, userId);
+        await followPatientFileSafely(invoice.patientId);
       }
 
       if (invoice) {
