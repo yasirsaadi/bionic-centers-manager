@@ -19,24 +19,31 @@ export interface PhysioUnattended {
  * إحدى الفترتين تماماً أوّلاً (الأسعارُ ثابتة)، ثمّ الأقلُّ فرقاً، ثمّ الأقلُّ أنواعاً مقسومةً على الفترتين، ثمّ الأقلُّ قيمة. فنوعٌ قديمٌ اكتمل لا يأخذ كلفةَ نوعٍ جديد (مراجعةُ Codex على #971).
  */
 function remainingValue(kinds: readonly { paidFor: number; n: number; known: number; old: number }[], newCost: number, oldCost: number): number {
-  //  أنواعٌ كثيرة بأعدادٍ كبيرة: النوعُ كلُّه قديمٌ أو كلُّه جديد.
-  const whole = kinds.reduce((m, k) => m * (k.paidFor + 1), 1) > 20_000;
+  //  لا كلفةَ قبل التبدّل: كلُّها بالسعر الحاليّ.
+  if (kinds.every((k) => k.old === k.known)) return kinds.reduce((v, k) => v + k.n * k.known, 0);
+  //  نوعاً نوعاً، ولكلّ مجموعين أفضلُ توزيعٍ وحده — فالأنواعُ الكثيرة لا تضرب الاحتمالات.
+  interface Alloc { atNew: number; atOld: number; split: number; value: number }
+  let sums = new Map<number, Alloc>([[0, { atNew: 0, atOld: 0, split: 0, value: 0 }]]);
+  for (const k of kinds) {
+    const next = new Map<number, Alloc>();
+    sums.forEach((s) => {
+      for (let c = 0; c <= k.paidFor; c++) {
+        const recent = Math.min(k.n, c); // المحضورُ من الأقدم
+        const x: Alloc = { atNew: s.atNew + c * k.known, atOld: s.atOld + (k.paidFor - c) * k.old,
+          split: s.split + (c > 0 && c < k.paidFor ? 1 : 0), value: s.value + recent * k.known + (k.n - recent) * k.old };
+        const key = x.atNew * 1e8 + x.atOld, was = next.get(key);
+        if (!was || x.split < was.split || (x.split === was.split && x.value < was.value)) next.set(key, x);
+      }
+    });
+    sums = next;
+  }
   let best: number[] | null = null;
-  const walk = (i: number, atNew: number, atOld: number, split: number, value: number): void => {
-    if (i === kinds.length) {
-      const gaps = [Math.abs(newCost - atNew), Math.abs(oldCost - atOld)];
-      const score = [gaps.filter((g) => g > 0).length, gaps[0] + gaps[1], split, value];
-      const at = best ? score.findIndex((v, j) => v !== best![j]) : 0;
-      if (at >= 0 && (!best || score[at] < best[at])) best = score;
-      return;
-    }
-    const k = kinds[i];
-    for (let c = 0; c <= k.paidFor; c += whole ? k.paidFor : 1) {
-      const recent = Math.min(k.n, c); // المحضورُ من الأقدم
-      walk(i + 1, atNew + c * k.known, atOld + (k.paidFor - c) * k.old, split + (c > 0 && c < k.paidFor ? 1 : 0), value + recent * k.known + (k.n - recent) * k.old);
-    }
-  };
-  walk(0, 0, 0, 0, 0);
+  sums.forEach((x) => {
+    const gaps = [Math.abs(newCost - x.atNew), Math.abs(oldCost - x.atOld)];
+    const score = [gaps.filter((g) => g > 0).length, gaps[0] + gaps[1], x.split, x.value];
+    const at = best ? score.findIndex((v, j) => v !== best![j]) : 0;
+    if (at >= 0 && (!best || score[at] < best[at])) best = score;
+  });
   return best![3];
 }
 

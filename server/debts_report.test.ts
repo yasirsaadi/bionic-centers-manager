@@ -232,6 +232,8 @@ async function main() {
     same("هـ١٩. **ونوعٌ قديمٌ اكتمل لا يأخذ كلفةَ نوعٍ جديد**، وخدمةٌ فوقهما تبقى ديناً", [two(10), two(10, 25_000), two(8)], [750000, 750000, 750000]);
     const one = (cost: number, since: number, bought = 10) => physioUnattended({ cost, paid: 0, source: "plan", costSinceSwitch: since, state: [{ treatmentType: T, bought, done: 0, price: 25000 }] }).amount;
     same("هـ٢٠. وخدمةٌ في إحدى الفترتين لا تُحسب جلسات، والشراءُ في الفترتين كلٌّ بسعره", [one(350_000, 100_000), one(450_000, 350_000), one(300_000, 175_000)], [250000, 350000, 300000]);
+    same("هـ٢١. وثلاثةُ أنواعٍ بأعدادٍ كبيرة نصفُها في كلّ فترة: كلٌّ بسعره", physioUnattended({ cost: 3_675_000, paid: 0, source: "plan", costSinceSwitch: 2_175_000,
+      state: [T, "روبوت", "تمارين تأهيلية"].map((treatmentType) => ({ treatmentType, bought: 30, done: 0, price: 25000 })) }).amount, 3_675_000);
 
     console.log("\n── د. الصلاحية ──");
     const mineB = (await http(`${API}?branchId=${A}`, S.accB)).body;
