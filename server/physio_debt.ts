@@ -46,7 +46,8 @@ export async function loadPhysioUnattended(): Promise<Map<number, PatientUnatten
     list(sql`
       SELECT case_id, branch_id, SUM(amount) AS amt,
              COALESCE(SUM(amount) FILTER (WHERE source <> ${BALANCE_ONLY_COST_SOURCE} AND (created_at + interval '3 hours')::date >= ${PHYSIO_PRICE_SWITCH_DAY}::date), 0) AS recent,
-             COALESCE(SUM(amount) FILTER (WHERE source <> ${BALANCE_ONLY_COST_SOURCE}), 0) AS dated
+             COALESCE(SUM(amount) FILTER (WHERE source <> ${BALANCE_ONLY_COST_SOURCE}), 0) AS dated,
+             COALESCE(-SUM(amount) FILTER (WHERE source = 'refund_cost_reduction' AND (created_at + interval '3 hours')::date >= ${PHYSIO_PRICE_SWITCH_DAY}::date), 0) AS refunded
         FROM cost_entries WHERE case_id IN (${caseIds}) GROUP BY 1, 2`),
     //  كلفٌ قديمة بلا قسمٍ ولا جهاز — تحمل ما لم يُقيَّد على القسم.
     list(sql`
@@ -61,7 +62,7 @@ export async function loadPhysioUnattended(): Promise<Map<number, PatientUnatten
     const id = Number(c.id), pid = Number(c.patient_id);
     const payments = (paysOf.get(id) ?? []) as (PhysioStateInput["payments"][number] & { branch_id: number | null })[];
     const attended = (visitsOf.get(pid) ?? []).filter((v) => v.case_id == null || Number(v.case_id) === id);
-    const { state, source } = physioSessionStateFrom({
+    const { state, source, oldReturnedLate } = physioSessionStateFrom({
       physioPlan: c.physio_plan, treatmentTypeText: c.treatment_type ?? null, caseCost: Number(c.cost),
       //  بلا دفعةٍ بعد: جدولُ أسعار يوم فتح القسم.
       firstPaidDay: payments.find((x) => Number(x.amount) > 0)?.day ?? c.opened ?? null,
@@ -72,12 +73,13 @@ export async function loadPhysioUnattended(): Promise<Map<number, PatientUnatten
     const doneBefore = new Map(physioSessionRows({}, attended.filter((v) => v.day < PHYSIO_PRICE_SWITCH_DAY)
       .map((v) => ({ treatmentType: v.treatment_type, details: v.details, notes: v.notes }))).map((r) => [r.type, r.done]));
     //  قيدُ فصل المركز رصيدٌ منقولٌ لا بيع، وما لا قيدَ مؤرَّخاً له على القسم يُؤرَّخ بفتح القسم أو أوّل دفعةٍ أيُّهما أسبق.
-    const total = (k: "recent" | "dated") => (costsOf.get(id) ?? []).reduce((s, r) => s + Number(r[k]), 0);
+    const total = (k: "recent" | "dated" | "refunded") => (costsOf.get(id) ?? []).reduce((s, r) => s + Number(r[k]), 0);
     const start = [c.opened, payments.find((x) => Number(x.amount) > 0)?.day].filter(Boolean).sort()[0] ?? "";
+    //  وتخفيضُ استرجاعٍ لجلساتٍ قديمة من كلفة الفترة القديمة لا من يوم كتابته.
     const undated = start >= PHYSIO_PRICE_SWITCH_DAY ? Math.max(0, Number(c.cost) - total("dated")) : 0;
     const u = physioUnattended({ cost: Number(c.cost), paid: Number(c.paid), source,
       state: state.map((r) => ({ ...r, boughtBefore: Math.max(r.boughtBefore ?? 0, doneBefore.get(r.treatmentType) ?? 0) })),
-      costSinceSwitch: total("recent") + undated });
+      costSinceSwitch: total("recent") + undated + Math.min(oldReturnedLate, total("refunded")) });
     if (u.amount <= 0 && !u.unknown) continue;
     const byBranch = new Map<number, number>();
     let left = u.amount;

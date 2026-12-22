@@ -34,6 +34,8 @@ export function physioSessionStateFrom(input: PhysioStateInput) {
   //  بالأقدم أوّلاً، وما زاد على الدفعات (خطّةٌ أو كلفة) بسعر القسم. وسطرٌ بنوعين معاً لا يُقسم فلا يُعدّ دفعة.
   const lots: Record<string, { n: number; price: number; before: boolean }[]> = {};
   const freeKnown: Record<string, number> = {};
+  //  قيمةُ ما اشتُري قبل تبدّل الأسعار وأُرجع بعده — تخفيضُه من كلفة الفترة القديمة (§4.kg).
+  let oldReturnedLate = 0;
   const returnedByPayment = new Map<number, unknown>(input.approvedReturns.map((r) => [Number(r.payment_id), r.sessions_returned]));
   for (const x of input.payments) {
     //  **المُرجَعُ سابقاً** (المدفوعُ منه بلا المُهدى الملغى) يخرج من أحدث دفعةٍ كانت قائمةً يومَ استرجاعه (مراجعةُ Codex على #835).
@@ -45,7 +47,10 @@ export function physioSessionStateFrom(input: PhysioStateInput) {
       //  لا يأكلها إلغاءٌ سبقها — كان يُطرح من مجموع الهدايا آخراً، فهديةٌ جديدة تُقرأ مدفوعةً حتى «يُستنفد» إلغاءٌ قديم لهديةٍ مقدَّرة.
       if (e?.treatmentType) freeKnown[e.treatmentType] = Math.max(0, (freeKnown[e.treatmentType] ?? 0) - Math.max(0, Math.floor(Number(e?.giftCut) || 0)));
       const ls = e?.treatmentType ? lots[e.treatmentType] ?? [] : [];
-      for (let i = ls.length - 1; i >= 0 && back > 0; i--) { const k = Math.min(back, ls[i].n); ls[i].n -= k; back -= k; }
+      for (let i = ls.length - 1; i >= 0 && back > 0; i--) { 
+        const k = Math.min(back, ls[i].n); ls[i].n -= k; back -= k;
+        if (ls[i].before && x.day != null && x.day >= PHYSIO_PRICE_SWITCH_DAY) oldReturnedLate += k * ls[i].price;
+      }
     }
     const t = String(x.payment_treatment_type ?? "").trim();
     const n = Math.max(0, Math.floor(Number(x.session_count) || 0));
@@ -99,5 +104,5 @@ export function physioSessionStateFrom(input: PhysioStateInput) {
     r.lots = left.reverse();
     r.boughtBefore = (lots[r.treatmentType] ?? []).reduce((s, l) => s + (l.before ? l.n : 0), 0);
   }
-  return { state, hasPlan: bought.source === "plan", source: bought.source };
+  return { state, hasPlan: bought.source === "plan", source: bought.source, oldReturnedLate };
 }

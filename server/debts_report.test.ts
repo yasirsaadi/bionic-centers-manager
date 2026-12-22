@@ -243,6 +243,12 @@ async function main() {
       const pid = await physio(n, B, { cost: 350_000, plan: 10, attended: 1, paid: 35_000 });
       await q(`UPDATE patients SET branch_id = ${A} WHERE id = $1`, [pid]); await q(`UPDATE cost_entries SET ${set} WHERE patient_id = $1`, [pid]);
     }
+    const late = await physio("مرجعمتأخر", B, { cost: 875_000, plan: 5, attended: 5, paid: 250_000 });
+    await q(`UPDATE patients SET physio_plan = $2::jsonb WHERE id = $1`, [late, JSON.stringify([{ treatmentType: T, sessionCount: 5 }, { treatmentType: "روبوت", sessionCount: 10 }])]);
+    await q(`UPDATE cost_entries SET amount = 250000, created_at = '2026-10-10 09:00' WHERE patient_id = $1`, [late]);
+    await q(`INSERT INTO cost_entries (patient_id, branch_id, amount, source, case_id, created_at) SELECT c.patient_id, c.branch_id, v.a, v.s, c.case_id, '2026-11-20 09:00' FROM cost_entries c, (VALUES (750000,'new_service'),(-125000,'refund_cost_reduction')) v(a,s) WHERE c.patient_id = $1`, [late]);
+    await q(`UPDATE payments SET date = '2026-10-11 09:00', session_count = 10 WHERE patient_id = $1`, [late]);
+    await q(`INSERT INTO payments (patient_id, branch_id, amount, date, case_id, returned_sessions) SELECT patient_id, branch_id, -125000, '2026-11-25 09:00', case_id, $2::jsonb FROM payments WHERE patient_id = $1`, [late, JSON.stringify([{ treatmentType: T, sessionCount: 5 }])]);
     const ph3 = (await http(API, S.admin)).body, row3 = (n: string, k = "rows") => { const r = ph3.groups.find((x: any) => x.branchId === B)[k].find((x: any) => x.patientName === `${MARK} ${n}`); return r && [r.remaining, r.unattended, r.unattendedSessions]; };
     same("هـ١٦. **والباقيةُ بسعر يوم شرائها**: خدمةُ ٢٥ ألفاً مع عشرٍ بالسعر القديم تبقى ديناً", row3("تشرين"), [25000, 225000, 9]);
     same("هـ١٧. وعشرٌ قديمةٌ حضرها ودفعها ثمّ عشرٌ بالسعر الجديد لم يحضرها: لا دين", [row3("السعران"), row3("السعران", "idle")], [undefined, [0, 350000, 10]]);
@@ -264,6 +270,7 @@ async function main() {
     same("هـ٢٥. **وكلفةُ جلساتٍ بلا قسم لا تُنقص كلفةَ الجهاز**: يومُ الدين يومُ الجهاز", [legacy("new_service"), legacyDevice], ["2026-11-05", "2026-11-05"]);
     const atA = (n: string) => { const r = ph3.groups.find((x: any) => x.branchId === A).rows.find((x: any) => x.patientName === `${MARK} ${n}`); return r && [r.remaining, r.unattended]; };
     same("هـ٢٦. **وما لم يُحضر على الفرع الذي يحمل كلفتَه**: قيدٌ بلا فرع أو بلا قسم", [atA("بلافرع"), atA("قديمة")], [[35000, 315000], [35000, 315000]]);
+    same("هـ٢٧. وتخفيضُ استرجاعٍ بعد التبدّل لجلساتٍ قديمة من كلفة فترتها", [row3("مرجعمتأخر"), row3("مرجعمتأخر", "idle")], [undefined, [0, 750000, 10]]);
 
     console.log("\n── د. الصلاحية ──");
     const mineB = (await http(`${API}?branchId=${A}`, S.accB)).body;
