@@ -50,5 +50,11 @@ check(/className="app-shell [^"]*"/.test(app) && /body:has\(\.app-shell\)\s*\{\s
   && /className="app-main [^"]*\bpb-\[calc\(env\(safe-area-inset-bottom\)\+1rem\)\][^"]*\bmd:pb-\[calc\(env\(safe-area-inset-bottom\)\+1\.25rem\)\]/.test(app),
   "٥. ومسافةُ شريط الإشارة في حشوة `app-main` لا في `body` حين يحمل الإطار");
 
+//  **أسماءُ تبويبات المحاسبة ظاهرةٌ على الهاتف** (طلبُ المالك ٢٠٢٦-١٢-٢٢): كانت `hidden md:inline` فلا يبقى إلّا الأيقونة.
+const acc = readFileSync(join(here, "Accounting.tsx"), "utf8");
+const triggers = [...acc.matchAll(/<TabsTrigger value="[^"]*"[^>]*data-testid="(tab-[^"]*)">([\s\S]*?)<\/TabsTrigger>/g)];
+check(triggers.length === 8 && triggers.every((m) => /<span>[^<]+<\/span>/.test(m[2]) && !/\bhidden\b/.test(m[2])),
+  "٦. وتبويباتُ «النظام المحاسبي» الثمانيةُ باسمها على كلّ شاشة", triggers.map((m) => m[1]).join(" "));
+
 console.log(`\n${fails === 0 ? "✅ كلُّها نجحت" : `❌ ${fails} فشل`}`);
 process.exit(fails === 0 ? 0 : 1);
