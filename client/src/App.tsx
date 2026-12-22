@@ -50,6 +50,7 @@ const PhysioPlanSheetPrint = lazy(() => import("@/pages/PhysioPlanSheetPrint"));
 const PhysioPlanViewPrint = lazy(() => import("@/pages/PhysioPlanViewPrint"));
 const PatientRecordPrint = lazy(() => import("@/pages/PatientRecordPrint"));
 const RefundVoucherPrint = lazy(() => import("@/pages/RefundVoucherPrint"));
+const InvoicePrint = lazy(() => import("@/pages/InvoicePrint"));
 const ExpertOpenOrdersPrint = lazy(() => import("@/pages/ExpertOpenOrdersPrint"));
 const Statistics = lazy(() => import("@/pages/Statistics"));
 const Surveys = lazy(() => import("@/pages/Surveys"));
@@ -302,6 +303,17 @@ function Router() {
       <BranchGate>
         <Suspense fallback={<div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-primary animate-spin" /></div>}>
           <ExpertOpenOrdersPrint />
+        </Suspense>
+      </BranchGate>
+    );
+  }
+
+  //  وفاتورةُ المريض (§4.ke) — الورقةُ وحدها كذلك.
+  if (location.startsWith("/invoice/print")) {
+    return (
+      <BranchGate>
+        <Suspense fallback={<div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-primary animate-spin" /></div>}>
+          <InvoicePrint />
         </Suspense>
       </BranchGate>
     );

@@ -1,7 +1,5 @@
 import { useConfirmDelete } from "@/components/ConfirmDelete";
-import { QiCardPaymentField, emptyQiChoice, qiChoicePayload, type QiChoice } from "@/components/QiCardPaymentField";
 import { digitText, toEnglishDigits } from "@shared/digits";
-import { patientPrintFileBase } from "@shared/print_file_name";
 import { useState, useCallback, useEffect, useMemo, Fragment } from "react";
 import { EXPENSE_CATEGORIES, writableExpenseCategories } from "@/lib/expense_categories";
 import { PatientSearchPicker, type PatientSearchRow } from "@/components/PatientSearchPicker";
@@ -30,13 +28,13 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import { AmiriRegular } from "@/lib/amiri-font";
+import { openPrintPage } from "@/components/intake/DeviceSheetsBox";
 import ArabicReshaper from "arabic-reshaper";
 import { useBranchSession } from "@/components/BranchGate";
 import { formatDateIraq, getTodayIraq } from "@/lib/utils";
 import { patientDepartmentsLabel } from "@shared/medical";
 import { 
   DollarSign,
-  Banknote,
   TrendingUp,
   TrendingDown,
   CreditCard, 
@@ -408,6 +406,45 @@ interface PatientFinancialSummary {
   availableCredit: number;
 }
 
+function usePatientFinancialSummary(patientId: number | null) {
+  return useQuery<PatientFinancialSummary>({
+    queryKey: ["/api/patients", patientId, "financial-summary"],
+    queryFn: async () => {
+      const res = await fetch(`/api/patients/${patientId}/financial-summary`, {
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("failed");
+      return res.json();
+    },
+    enabled: patientId !== null,
+    staleTime: 30 * 1000,
+  });
+}
+
+//  «ما دفعه المريض» للقراءة وحدها في نافذة إنشاء الفاتورة (قرارُ المالك ٢٠٢٦-١٢-٢٢، §4.ke) — مكانَ خانةٍ كان الموظّفُ يكتب فيها
+//  ما دفعه المريض سابقاً فتُسجَّل دفعةً ثانية. ولا يقول إنّ المبلغ كلَّه لهذه الخدمة.
+function InvoicePatientPaidLine({ patientId, willApplyCredit }: { patientId: number; willApplyCredit: boolean }) {
+  const { data, isError } = usePatientFinancialSummary(patientId);
+  return (
+    <div className="rounded-md border bg-muted/30 px-3 py-2.5 space-y-1" data-testid="invoice-patient-paid">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-sm font-medium">ما دفعه المريض</span>
+        <span className="text-lg font-bold tabular-nums" data-testid="invoice-patient-paid-amount">
+          {data ? formatCurrency(data.totalPaidLifetime) : isError ? "—" : "…"}
+        </span>
+      </div>
+      <p className="text-xs text-muted-foreground leading-5">
+        {isError
+          ? "تعذّر عرض مدفوعات المريض. قد لا يملك حسابك صلاحية عرض المدفوعات."
+          : willApplyCredit
+          ? "مجموع المدفوعات المسجّلة في ملفّه. ويُحسب على هذه الفاتورة ما لم يُحسب منه على فاتورة أخرى."
+          : "مجموع المدفوعات المسجّلة في ملفّه كلّه، ولا يُحسب على فاتورة الخدمة المحدّدة."}
+        {" "}الدفعة الجديدة تُسجَّل من ملفّ المريض، في المدفوعات.
+      </p>
+    </div>
+  );
+}
+
 // Contextual card shown after a patient is selected in the invoice
 // form. Always renders something so the accountant knows the system
 // did consult the patient's history — even when there's nothing to
@@ -421,18 +458,7 @@ function PatientFinancialChip({
   patientId: number | null;
   willApplyCredit?: boolean;
 }) {
-  const { data, isLoading } = useQuery<PatientFinancialSummary>({
-    queryKey: ["/api/patients", patientId, "financial-summary"],
-    queryFn: async () => {
-      const res = await fetch(`/api/patients/${patientId}/financial-summary`, {
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error("failed");
-      return res.json();
-    },
-    enabled: patientId !== null,
-    staleTime: 30 * 1000,
-  });
+  const { data, isLoading } = usePatientFinancialSummary(patientId);
 
   if (patientId === null) return null;
   if (isLoading || !data) {
@@ -526,7 +552,7 @@ function PatientFinancialChip({
           </div>
           <div>المتبقّي عليه: {formatCurrency(data.totalDue)}</div>
           <div className="opacity-80">
-            فكّر بتسجيل الدفعة على الفاتورة القديمة بدل إنشاء فاتورة جديدة.
+            إن دفع المريض الآن فسجّل الدفعة من ملفّه بدل إنشاء فاتورة جديدة.
           </div>
         </div>
       )}
@@ -1277,12 +1303,6 @@ export default function Accounting() {
   const [requestingExpense, setRequestingExpense] = useState<CorrectionTarget | null>(null);
   const [isInvoiceDialogOpen, setIsInvoiceDialogOpen] = useState(false);
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
-  // «تسجيل قبض» على فاتورة — المال يدخل جدول الدفعات (فيظهر في الوارد)
-  // وتتحدّث حالة الفاتورة معاً في عملية واحدة.
-  const [collectInvoice, setCollectInvoice] = useState<Invoice | null>(null);
-  const [collectAmount, setCollectAmount] = useState<number>(0);
-  //  «الدفع كي كارت» للقبض (§4.je) — الافتراضُ نقد.
-  const [collectQi, setCollectQi] = useState<QiChoice>(emptyQiChoice);
   const [invoiceItems, setInvoiceItems] = useState<{description: string; serviceType: string; quantity: number; unitPrice: number}[]>([
     { description: "", serviceType: "", quantity: 1, unitPrice: 0 }
   ]);
@@ -2015,12 +2035,7 @@ export default function Accounting() {
   // Invoice mutations
   const createInvoiceMutation = useMutation({
     mutationFn: async (data: any) => {
-      // paidNow travels straight through to the server now (invoice cash
-      // truth, 2026-08-26): creation, items, prior-credit allocation, and
-      // any up-front cash are one atomic server operation
-      // (server/accounting/invoice_cash.ts: createInvoiceWithCash), so
-      // there is no separate /payment call and no window where the invoice
-      // exists but the up-front cash failed to attach.
+      //  الفاتورةُ لا تقبض مالاً من نافذتها (قرارُ المالك ٢٠٢٦-١٢-٢٢، §4.ke): الدفعةُ الجديدة من ملفّ المريض وحده.
       const res = await apiRequest("POST", "/api/invoices", data);
       return res.json();
     },
@@ -2170,9 +2185,6 @@ export default function Accounting() {
     const selectedPatientId = invoicePatientId;
     const invoiceDate = (document.getElementById("invoice-date-value") as HTMLInputElement)?.value;
     const discount = parseInt((document.getElementById("invoice-discount") as HTMLInputElement)?.value || "0");
-    const paidNow = parseInt(
-      arabicDigitsToWestern((document.getElementById("invoice-paid-now") as HTMLInputElement)?.value || "0")
-    );
     const notes = (document.getElementById("invoice-notes") as HTMLTextAreaElement)?.value;
 
     if (!selectedPatientId) {
@@ -2181,10 +2193,6 @@ export default function Accounting() {
     }
 
     const total = subtotal - (discount || 0);
-    if (paidNow > total) {
-      toast({ title: "المبلغ المدفوع أكبر من إجمالي الفاتورة", variant: "destructive" });
-      return;
-    }
 
     const patient = invoicePatient?.id === selectedPatientId ? invoicePatient : null;
 
@@ -2198,10 +2206,6 @@ export default function Accounting() {
         total,
         notes,
         items,
-        // Carry the up-front payment so the server can record it as a
-        // proper payment (separate journal entry) right after invoice
-        // creation. Sent as a hint; the post-create handler picks it up.
-        paidNow: paidNow > 0 ? paidNow : undefined,
         // Whether to auto-apply the patient's unallocated session
         // payments to this invoice. ON for "full account" invoices,
         // OFF for "specific service" invoices — the user's mode
@@ -2486,141 +2490,6 @@ export default function Accounting() {
     doc.save(`تقرير_محاسبي_${new Date().toISOString().split('T')[0]}.pdf`);
     toast({ title: t.accounting.exportSuccess });
   }, [summary, expensesByCategory, branchComparison, debtors, currentBranchNameArabic, reshapeArabic, toast]);
-
-  // Per-invoice PDF — what the accountant sends to insurance, an
-  // employer, or anyone else who needs the official receipt for one
-  // specific invoice. Pulls patient, branch, items, totals, and adds
-  // a signature block at the bottom.
-  const printInvoicePdf = useCallback(async (invoiceId: number) => {
-    try {
-      const res = await fetch(`/api/invoices/${invoiceId}`, { credentials: "include" });
-      if (!res.ok) throw new Error("failed to load invoice");
-      // Server returns the invoice fields flat with `items` appended.
-      const data = await res.json() as Invoice & {
-        items?: { id: number; description: string; serviceType: string; quantity: number; unitPrice: number; total: number }[];
-      };
-      const invoice: Invoice = data;
-      const items = data.items ?? [];
-      //  بياناتُ المريض من الفاتورة نفسِها (§4.ig) — لا من قائمة المرضى كلّها.
-      const patient = (data as any).patient as { name?: string; phone?: string | null; address?: string | null; age?: string | number | null } | null;
-      const branch = branches.find((b) => b.id === invoice.branchId);
-
-      const doc = new jsPDF({ orientation: "p", unit: "mm", format: "a4" });
-      doc.addFileToVFS("Amiri-Regular.ttf", AmiriRegular);
-      doc.addFont("Amiri-Regular.ttf", "Amiri", "normal");
-      doc.setFont("Amiri");
-      doc.setR2L(true);
-
-      // Header
-      doc.setFontSize(20);
-      doc.text(reshapeArabic("فاتورة"), 105, 20, { align: "center" });
-      doc.setFontSize(11);
-      doc.text(reshapeArabic(`رقم الفاتورة: ${invoice.invoiceNumber}`), 105, 28, { align: "center" });
-      if (branch?.name) {
-        doc.text(reshapeArabic(`الفرع: ${branch.name}`), 105, 34, { align: "center" });
-      }
-      doc.text(reshapeArabic(`تاريخ الفاتورة: ${formatDateIraq(invoice.invoiceDate)}`), 105, 40, { align: "center" });
-
-      // Patient block
-      let yPos = 52;
-      doc.setFontSize(13);
-      doc.text(reshapeArabic("بيانات المريض"), 195, yPos, { align: "right" });
-      yPos += 4;
-      autoTable(doc, {
-        startY: yPos,
-        body: [
-          [reshapeArabic(patient?.name || `#${invoice.patientId}`), reshapeArabic("الاسم")],
-          [reshapeArabic(patient?.phone || "—"), reshapeArabic("الهاتف")],
-          [reshapeArabic(patient?.address || "—"), reshapeArabic("العنوان")],
-          [reshapeArabic(String(patient?.age || "—")), reshapeArabic("العمر")],
-        ],
-        theme: "plain",
-        styles: { font: "Amiri", fontStyle: "normal", halign: "right", fontSize: 10 },
-        margin: { left: 15, right: 15 },
-      });
-      yPos = (doc as any).lastAutoTable.finalY + 6;
-
-      // Items
-      doc.setFontSize(13);
-      doc.text(reshapeArabic("تفاصيل الخدمات"), 195, yPos, { align: "right" });
-      yPos += 4;
-      const itemRows = items.length > 0 ? items.map((it) => [
-        reshapeArabic(formatNumberOnly(it.total)),
-        reshapeArabic(formatNumberOnly(it.unitPrice)),
-        reshapeArabic(String(it.quantity)),
-        reshapeArabic(getServiceTypeLabel(it.serviceType) || "—"),
-        reshapeArabic(it.description || "—"),
-      ]) : [[
-        reshapeArabic(formatNumberOnly(invoice.total)),
-        reshapeArabic(formatNumberOnly(invoice.total)),
-        reshapeArabic("1"),
-        reshapeArabic("—"),
-        reshapeArabic("الخدمة المقدّمة"),
-      ]];
-      autoTable(doc, {
-        startY: yPos,
-        head: [[
-          reshapeArabic("الإجمالي"),
-          reshapeArabic("السعر"),
-          reshapeArabic("الكمية"),
-          reshapeArabic("النوع"),
-          reshapeArabic("الوصف"),
-        ]],
-        body: itemRows,
-        theme: "grid",
-        styles: { font: "Amiri", fontStyle: "normal", halign: "right", fontSize: 10 },
-        headStyles: { fillColor: [16, 142, 130], textColor: 255, halign: "right", font: "Amiri", fontStyle: "normal" },
-        margin: { left: 15, right: 15 },
-      });
-      yPos = (doc as any).lastAutoTable.finalY + 6;
-
-      // Totals
-      const remaining = invoice.total - (invoice.paidAmount || 0);
-      autoTable(doc, {
-        startY: yPos,
-        body: [
-          [reshapeArabic(`${formatNumberOnly(invoice.subtotal ?? invoice.total)} د.ع`), reshapeArabic("المجموع الفرعي")],
-          ...(invoice.discount && invoice.discount > 0
-            ? [[reshapeArabic(`${formatNumberOnly(invoice.discount)} د.ع`), reshapeArabic("الخصم")]]
-            : []),
-          [reshapeArabic(`${formatNumberOnly(invoice.total)} د.ع`), reshapeArabic("الإجمالي")],
-          [reshapeArabic(`${formatNumberOnly(invoice.paidAmount || 0)} د.ع`), reshapeArabic("المدفوع")],
-          [reshapeArabic(`${formatNumberOnly(remaining)} د.ع`), reshapeArabic("المتبقّي")],
-        ],
-        theme: "grid",
-        styles: { font: "Amiri", fontStyle: "normal", halign: "right", fontSize: 11 },
-        margin: { left: 80, right: 15 },
-      });
-      yPos = (doc as any).lastAutoTable.finalY + 10;
-
-      // Notes (if any)
-      if (invoice.notes && invoice.notes.trim()) {
-        doc.setFontSize(11);
-        doc.text(reshapeArabic("ملاحظات:"), 195, yPos, { align: "right" });
-        yPos += 5;
-        doc.setFontSize(10);
-        const noteLines = doc.splitTextToSize(reshapeArabic(invoice.notes), 180);
-        doc.text(noteLines, 195, yPos, { align: "right" });
-        yPos += noteLines.length * 5 + 5;
-      }
-
-      // Signature block at the bottom of the page so it always lands
-      // on the official paperwork.
-      const sigY = Math.max(yPos + 15, 245);
-      doc.setFontSize(10);
-      doc.text(reshapeArabic("توقيع المحاسب: ____________"), 75, sigY);
-      doc.text(reshapeArabic("توقيع المريض / الجهة: ____________"), 195, sigY, { align: "right" });
-
-      doc.save(`${patientPrintFileBase({ name: patient?.name, title: "فاتورة", extra: invoice.invoiceNumber, fallback: `#${invoice.patientId}` })}.pdf`);
-      toast({ title: "تمّ تصدير الفاتورة" });
-    } catch (err: any) {
-      toast({
-        title: "تعذّر تصدير الفاتورة",
-        description: err?.message ?? "حاول مرّة أخرى",
-        variant: "destructive",
-      });
-    }
-  }, [branches, reshapeArabic, toast]);
 
   // Daily cash summary PDF for the accountant.
   // Pulls /api/accounting/daily-summary for the chosen date and renders a
@@ -3898,24 +3767,12 @@ export default function Accounting() {
                             </TableCell>
                             <TableCell>
                               <div className="flex gap-1">
-                                {remaining > 0 && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-8 gap-1 text-emerald-700 hover:bg-emerald-50"
-                                    onClick={() => { setCollectInvoice(invoice); setCollectAmount(remaining); }}
-                                    data-testid={`button-collect-invoice-${invoice.id}`}
-                                    title="تسجيل قبض على هذه الفاتورة — يدخل الوارد ويحدّث حالتها"
-                                  >
-                                    <Banknote className="h-4 w-4" /> قبض
-                                  </Button>
-                                )}
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  onClick={() => printInvoicePdf(invoice.id)}
+                                  onClick={() => openPrintPage(`/invoice/print?id=${invoice.id}`)}
                                   data-testid={`button-print-invoice-${invoice.id}`}
-                                  title="طباعة الفاتورة بصيغة PDF — لإرسالها لجهة خارجيّة"
+                                  title="طباعة الفاتورة أو حفظها ملفَّ PDF"
                                 >
                                   <FileDown className="h-4 w-4" />
                                 </Button>
@@ -5188,7 +5045,7 @@ export default function Accounting() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <label className="text-sm font-medium">{t.accounting.discountCurrency}</label>
                   <Input
@@ -5205,24 +5062,6 @@ export default function Accounting() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-sm font-medium">المدفوع الآن</label>
-                  <Input
-                    id="invoice-paid-now"
-                    type="text"
-                    inputMode="decimal"
-                    dir="ltr"
-                    defaultValue=""
-                    placeholder="0"
-                    onChange={(e) => {
-                      e.target.value = arabicDigitsToWestern(e.target.value);
-                    }}
-                    data-testid="input-invoice-paid-now"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    أدخل المبلغ الذي دفعه المريض الآن (إن وُجد).
-                  </p>
-                </div>
-                <div className="space-y-2">
                   <label className="text-sm font-medium">{t.accounting.total}</label>
                   <div className="flex items-baseline gap-1.5">
                     <span className="text-lg md:text-xl font-bold tabular-nums text-primary truncate">
@@ -5232,6 +5071,10 @@ export default function Accounting() {
                   </div>
                 </div>
               </div>
+
+              {invoicePatientId !== null && (
+                <InvoicePatientPaidLine patientId={invoicePatientId} willApplyCredit={invoiceMode === "full"} />
+              )}
 
               <div className="space-y-2">
                 <label className="text-sm font-medium">{t.accounting.notes}</label>
@@ -5259,60 +5102,6 @@ export default function Accounting() {
         </Dialog>
 
         {/* Delete Confirmation Dialog */}
-        {/* «تسجيل قبض» على فاتورة */}
-        <Dialog open={!!collectInvoice} onOpenChange={(o) => { if (!o) setCollectInvoice(null); }}>
-          <DialogContent className="sm:max-w-[420px]" dir="rtl">
-            <DialogHeader>
-              <DialogTitle>تسجيل قبض — فاتورة {collectInvoice?.invoiceNumber ?? collectInvoice?.id}</DialogTitle>
-              <DialogDescription>
-                يُسجَّل المبلغ دفعةً حقيقية (يظهر في الوارد والتقارير) وتتحدّث حالة الفاتورة معاً.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-3">
-              <div className="flex justify-between text-sm bg-slate-50 rounded-md px-3 py-2">
-                <span className="text-muted-foreground">المتبقي على الفاتورة</span>
-                <span className="font-mono font-bold text-red-600">
-                  {collectInvoice ? displayCurrency(collectInvoice.total - (collectInvoice.paidAmount || 0)) : ""}
-                </span>
-              </div>
-              <div>
-                <label className="text-sm font-semibold">المبلغ المقبوض <span className="text-red-500">*</span></label>
-                <MoneyInput value={collectAmount} onValueChange={setCollectAmount} placeholder="0" data-testid="input-collect-amount" />
-              </div>
-              <QiCardPaymentField value={collectQi} onChange={setCollectQi} branchId={collectInvoice?.branchId ?? null} testIdPrefix="collect-qi-card" disabled={!(collectAmount && collectAmount > 0)} />
-            </div>
-            <DialogFooter className="gap-2">
-              <Button variant="outline" onClick={() => setCollectInvoice(null)}>إلغاء</Button>
-              <Button
-                disabled={!collectAmount || collectAmount <= 0}
-                onClick={async () => {
-                  const qi = qiChoicePayload(collectQi);
-                  if (!qi.ok) { toast({ title: qi.error, variant: "destructive" }); return; }
-                  try {
-                    const res = await fetch(`/api/invoices/${collectInvoice!.id}/collect`, {
-                      method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
-                      body: JSON.stringify({ amount: collectAmount, ...qi.body }),
-                    });
-                    const body = await res.json().catch(() => ({}));
-                    if (!res.ok) throw new Error(body?.error || "تعذّر تسجيل القبض");
-                    queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
-                    queryClient.invalidateQueries({ queryKey: ["/api/accounting/summary"] });
-                    queryClient.invalidateQueries({ queryKey: ["/api/accounting/daily-summary"] });
-                    toast({ title: "تم القبض", description: "سُجِّلت الدفعة وتحدّثت حالة الفاتورة." });
-                    setCollectInvoice(null);
-                    setCollectQi(emptyQiChoice());
-                  } catch (e: any) {
-                    toast({ title: "خطأ", description: e.message, variant: "destructive" });
-                  }
-                }}
-                data-testid="button-confirm-collect"
-              >
-                تسجيل القبض
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
         <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => { if (!open) { setDeleteConfirmId(null); setDeleteType(null); } }}>
           <DialogContent className="max-w-sm">
             <DialogHeader>
