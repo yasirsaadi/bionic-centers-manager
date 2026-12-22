@@ -232,6 +232,12 @@ async function main() {
       for (let i = 0; i < 10; i++) await q(`INSERT INTO visits (patient_id, branch_id, visit_date, treatment_type, case_id) SELECT $1, $2, $3::timestamp, 'تمارين تأهيلية', id FROM patient_cases WHERE patient_id = $1 AND case_type = 'physiotherapy'`, [pid, B, unpaidExercises ? "2026-10-15 09:00" : "2026-11-05 09:00"]);
     };
     await twoKinds("نوعان", false); await twoKinds("نوعانبلادفع", true);
+    const back = await physio("مرجع", B, { cost: 475_000, plan: 15, attended: 6, paid: 250_000 });
+    await q(`UPDATE cost_entries SET amount = 125000, created_at = '2026-10-10 09:00' WHERE patient_id = $1`, [back]);
+    await q(`INSERT INTO cost_entries (patient_id, branch_id, amount, source, case_id, created_at) SELECT patient_id, branch_id, 350000, source, case_id, '2026-11-20 09:00' FROM cost_entries WHERE patient_id = $1`, [back]);
+    await q(`UPDATE payments SET date = '2026-10-11 09:00', session_count = 10 WHERE patient_id = $1`, [back]);
+    await q(`INSERT INTO payments (patient_id, branch_id, amount, date, case_id, returned_sessions) SELECT patient_id, branch_id, -125000, '2026-10-20 09:00', case_id, $2::jsonb FROM payments WHERE patient_id = $1`, [back, JSON.stringify([{ treatmentType: T, sessionCount: 5 }])]);
+    await q(`INSERT INTO payments (patient_id, branch_id, amount, date, case_id, payment_treatment_type, session_count) SELECT patient_id, branch_id, 35000, '2026-11-21 09:00', case_id, $2, 1 FROM payments WHERE patient_id = $1 AND amount > 0`, [back, T]);
     const ph3 = (await http(API, S.admin)).body, row3 = (n: string, k = "rows") => { const r = ph3.groups.find((x: any) => x.branchId === B)[k].find((x: any) => x.patientName === `${MARK} ${n}`); return r && [r.remaining, r.unattended, r.unattendedSessions]; };
     same("هـ١٦. **والباقيةُ بسعر يوم شرائها**: خدمةُ ٢٥ ألفاً مع عشرٍ بالسعر القديم تبقى ديناً", row3("تشرين"), [25000, 225000, 9]);
     same("هـ١٧. وعشرٌ قديمةٌ حضرها ودفعها ثمّ عشرٌ بالسعر الجديد لم يحضرها: لا دين", [row3("السعران"), row3("السعران", "idle")], [undefined, [0, 350000, 10]]);
@@ -247,6 +253,10 @@ async function main() {
     same("هـ٢٢. **ونوعان بالسعر نفسِه لا تتبادل فترتاهما**: ما دُفع أو حُضر قبل التبدّل قديم", [row3("نوعان"), row3("نوعان", "idle"), row3("نوعانبلادفع")?.[1]], [undefined, [0, 350000, 10], 350000]);
     same("هـ٢٣. وهديةٌ معروفةٌ حضرها من نوعٍ لا تصير ديناً على نوعٍ آخر", physioUnattended({ cost: 1_100_000, paid: 350_000, source: "plan", state: [
       { treatmentType: T, bought: 14, freeKnown: 4, done: 14, price: 35000 }, { treatmentType: "روبوت", bought: 10, done: 0, price: 75000 }] }).amount, 750_000);
+    same("هـ٢٤. وما أُرجع قبل التبدّل لا يُحسب شراءً قديماً", [row3("مرجع"), row3("مرجع", "idle")], [undefined, [0, 315000, 9]]);
+    const legacy = (source: string) => debtSince([mv("2026-01-01", 250), mv("2026-11-05", 1000, { caseId: 9, source }), mv("", -225, { caseId: 3 })], 1000);
+    const legacyDevice = debtSince([mv("2026-01-01", 250), mv("2026-11-05", 1000, { source: "assign_manufacturing" }), mv("", -225, { caseId: 3 })], 1000);
+    same("هـ٢٥. **وكلفةُ جلساتٍ بلا قسم لا تُنقص كلفةَ الجهاز**: يومُ الدين يومُ الجهاز", [legacy("new_service"), legacyDevice], ["2026-11-05", "2026-11-05"]);
 
     console.log("\n── د. الصلاحية ──");
     const mineB = (await http(`${API}?branchId=${A}`, S.accB)).body;

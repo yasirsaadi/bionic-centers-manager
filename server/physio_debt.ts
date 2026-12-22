@@ -62,17 +62,15 @@ export async function loadPhysioUnattended(): Promise<Map<number, PatientUnatten
       payments, approvedReturns: returnsOf.get(id) ?? [], pending: [],
       visits: attended,
     });
-    //  ما دُفع أو حُضر قبل تبدّل الأسعار اشتُري قبله.
+    //  ما دُفع (بلا المُرجَع) أو حُضر قبل تبدّل الأسعار اشتُري قبله.
     const doneBefore = new Map(physioSessionRows({}, attended.filter((v) => v.day < PHYSIO_PRICE_SWITCH_DAY)
       .map((v) => ({ treatmentType: v.treatment_type, details: v.details, notes: v.notes }))).map((r) => [r.type, r.done]));
-    const boughtBefore = (t: string) => Math.max(doneBefore.get(t) ?? 0, payments.reduce((s, x) => s
-      + (x.day && x.day < PHYSIO_PRICE_SWITCH_DAY && Number(x.amount) > 0 && !x.is_free_sessions && String(x.payment_treatment_type ?? "").trim() === t ? Number(x.session_count) || 0 : 0), 0));
     //  قيدُ فصل المركز رصيدٌ منقولٌ لا بيع، وما لا قيدَ مؤرَّخاً له على القسم يُؤرَّخ بفتح القسم أو أوّل دفعةٍ أيُّهما أسبق.
     const total = (k: "recent" | "dated") => (costsOf.get(id) ?? []).reduce((s, r) => s + Number(r[k]), 0);
     const start = [c.opened, payments.find((x) => Number(x.amount) > 0)?.day].filter(Boolean).sort()[0] ?? "";
     const undated = start >= PHYSIO_PRICE_SWITCH_DAY ? Math.max(0, Number(c.cost) - total("dated")) : 0;
     const u = physioUnattended({ cost: Number(c.cost), paid: Number(c.paid), source,
-      state: state.map((r) => ({ ...r, boughtBefore: boughtBefore(r.treatmentType) })),
+      state: state.map((r) => ({ ...r, boughtBefore: Math.max(r.boughtBefore ?? 0, doneBefore.get(r.treatmentType) ?? 0) })),
       costSinceSwitch: total("recent") + undated });
     if (u.amount <= 0 && !u.unknown) continue;
     const byBranch = new Map<number, number>();

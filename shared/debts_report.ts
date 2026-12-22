@@ -69,8 +69,11 @@ export interface CostMove {
 
 type Lot = CostMove & { left: number };
 
+/** قيودٌ للأجهزة قطعاً ولو كُتبت قبل أن يحمل القيدُ قسمَه. */
+const DEVICE_COST_SOURCES: readonly string[] = ["assign_manufacturing", "maintenance"];
+
 /**
- *  الكلفُ وما بقي من كلٍّ منها بعد القيود السالبة: السالبُ (إلغاءٌ أو تخفيض) يُطرح من كلفة جهازه، ثمّ من كلفة قسمه، ثمّ من أحدث ما سبقه —
+ *  الكلفُ وما بقي من كلٍّ منها بعد القيود السالبة: السالبُ (إلغاءٌ أو تخفيض) يُطرح من كلفة جهازه، ثمّ من كلفة قسمه، ثمّ من كلفةٍ بلا قسمٍ ولا جهاز، ثمّ من أحدث ما سبقه —
  *  فبيعٌ أُلغي لا يصير تاريخَ دَين. `moves` بترتيب الزمن.
  */
 function openLots(moves: readonly CostMove[]): Lot[] {
@@ -86,7 +89,10 @@ function openLots(moves: readonly CostMove[]): Lot[] {
       }
     };
     if (m.episodeId) take((p) => p.episodeId === m.episodeId);
-    if (m.caseId) take((p) => p.caseId === m.caseId);
+    if (m.caseId) {
+      take((p) => p.caseId === m.caseId);
+      take((p) => p.caseId === null && p.episodeId === null && !DEVICE_COST_SOURCES.includes(p.source));
+    }
     take(() => true);
   }
   return pos.filter((p) => p.left > 0);

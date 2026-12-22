@@ -1,6 +1,6 @@
 // جلساتُ قسم العلاج الطبيعي لكلّ نوعٍ وقيمةُ محضورها — **حسابٌ محض** من صفوفٍ مقروءة (§4.hs)، يقرؤه الاسترجاعُ لمريضٍ واحد
 // (`physioSessionStateTx`) و«الديون» لكلّ المرضى دفعةً (`server/physio_debt.ts`، §4.kg) — فلا قاعدتان لقيمة ما حُضر.
-import { physioRefundPrices, type ReturnedSessions } from "@shared/patient_refunds";
+import { PHYSIO_PRICE_SWITCH_DAY, physioRefundPrices, type ReturnedSessions } from "@shared/patient_refunds";
 import { PHYSIO_KNOWN_TREATMENT_PRICES, PHYSIO_PRICES_BEFORE_2026_11, resolvePurchasedSessions } from "@shared/pricing";
 import { physioSessionRows } from "@shared/physio_sheet_view";
 
@@ -14,6 +14,7 @@ export interface PhysioSessionState {
   /** قيمةُ المحضور بالسعر الثابت بدفعات الشراء (§4.hs). */ doneValue?: number;
   /** جلساتٌ مُهداة معروفة من سطر «مجاني». */ freeKnown?: number;
   /** دفعاتُ الشراء الباقية بأسعارها، الأحدثُ أوّلاً (§4.hs التكملة). */ lots?: { n: number; price: number }[];
+  /** ما دُفع قبل تبدّل الأسعار ولم يُرجَع (§4.kg). */ boughtBefore?: number;
 }
 
 export interface PhysioStateInput {
@@ -31,7 +32,7 @@ export function physioSessionStateFrom(input: PhysioStateInput) {
   const prices = physioRefundPrices(input.firstPaidDay, PHYSIO_KNOWN_TREATMENT_PRICES, PHYSIO_PRICES_BEFORE_2026_11);
   //  **دفعاتُ الشراء بأسعار أيّامها** (مراجعةُ §4.hs): ما اشتُري في تشرين الأول بخمسةٍ وعشرين وفي تشرين الثاني بخمسةٍ وثلاثين — المحضورُ يُقيَّم
   //  بالأقدم أوّلاً، وما زاد على الدفعات (خطّةٌ أو كلفة) بسعر القسم. وسطرٌ بنوعين معاً لا يُقسم فلا يُعدّ دفعة.
-  const lots: Record<string, { n: number; price: number }[]> = {};
+  const lots: Record<string, { n: number; price: number; before: boolean }[]> = {};
   const freeKnown: Record<string, number> = {};
   const returnedByPayment = new Map<number, unknown>(input.approvedReturns.map((r) => [Number(r.payment_id), r.sessions_returned]));
   for (const x of input.payments) {
@@ -53,7 +54,7 @@ export function physioSessionStateFrom(input: PhysioStateInput) {
     if (Number(x.amount) <= 0) continue;
     const table = physioRefundPrices(x.day, PHYSIO_KNOWN_TREATMENT_PRICES, PHYSIO_PRICES_BEFORE_2026_11);
     if (table[t] == null) continue;
-    (lots[t] ??= []).push({ n, price: table[t] });
+    (lots[t] ??= []).push({ n, price: table[t], before: x.day != null && x.day < PHYSIO_PRICE_SWITCH_DAY });
   }
   const plan = Array.isArray(input.physioPlan) ? (input.physioPlan as any[]) : null;
   const bought = resolvePurchasedSessions({
@@ -96,6 +97,7 @@ export function physioSessionStateFrom(input: PhysioStateInput) {
     //  **الباقي بسعر دفعاته غير المستهلكة** (مراجعتا Codex على #834 و#835): من اشترى عشراً بـ٢٥ ألفاً وعشراً بـ٣٥ وحضر ثماني عشرة
     //  فالجلستان الباقيتان من دفعة ٣٥ — لا بسعر أوّل دفعة ولا بمتوسّطٍ مقرَّب. المُرجَعُ سابقاً خرج من دفعاته أعلاه، والمحضورُ من الأقدم، وما بقي يُعطى دفعاتٍ بأسعارها الأحدثُ أوّلاً؛ وما زاد على الدفعات (هديةٌ أو خطّة) بسعر القسم كما كان.
     r.lots = left.reverse();
+    r.boughtBefore = (lots[r.treatmentType] ?? []).reduce((s, l) => s + (l.before ? l.n : 0), 0);
   }
   return { state, hasPlan: bought.source === "plan", source: bought.source };
 }
