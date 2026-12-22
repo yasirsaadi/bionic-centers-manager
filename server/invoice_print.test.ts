@@ -133,6 +133,8 @@ async function main() {
 same("ج٤. **إنشاءُ الفاتورة لا يقبض مالاً**: لا خانةَ دفعٍ ولا `paidNow`، و«ما دفعه المريض» للقراءة", [/invoice-paid-now|paidNow/.test(acc), acc.includes("<InvoicePatientPaidLine patientId={invoicePatientId}")], [false, true]);
   same("ج٥. ومالٌ في الملفّ لم يُحسب على فاتورة ⟵ تنبيهٌ للموظّف لا يُطبع", page.indexOf('data-testid="invoice-uncounted-paid"') > page.indexOf('className="no-print') && page.indexOf('data-testid="invoice-uncounted-paid"') < page.indexOf('className="iv-pages"'), true);
 
+  same("ج٦. وملفُّ الآيفون يُصنع من جديد حين تتغيّر الفاتورة، لا حين يتغيّر الجهازُ وحده", /const shownKey = JSON\.stringify\(\[shownIds, inv\]\)/.test(page), true);
+
   if (failures) { console.log(`\n❌ ${failures} فشل`); process.exit(1); }
   console.log("\n✅ كل فحوص ورقة الفاتورة نجحت");
   process.exit(0);

@@ -66,8 +66,8 @@ export default function InvoicePrint() {
   const [picked, setPicked] = useState<number[] | null>(null);
   const shownIds = picked ?? inv?.suggestedDeviceIds ?? [];
   const devices = (inv?.devices ?? []).filter((d) => shownIds.includes(d.episodeId));
-  //  تغييرُ الجهاز يعيد صنعَ ملفّ الآيفون: `ready` يهبط لحظةً فيُهمَل الملفُّ القديم.
-  const shownKey = shownIds.join(",");
+  //  كلُّ ما يُطبع يعيد صنعَ ملفّ الآيفون حين يتغيّر — المختارُ من الأجهزة ومبالغُ الفاتورة التي تُحدَّث والصفحةُ مفتوحة: `ready` يهبط لحظةً فيُهمَل القديم.
+  const shownKey = JSON.stringify([shownIds, inv]);
   const [settledKey, setSettledKey] = useState<string | null>(null);
   useEffect(() => { if (inv) setSettledKey(shownKey); }, [inv, shownKey]);
 
