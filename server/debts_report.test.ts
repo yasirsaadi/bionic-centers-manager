@@ -227,6 +227,11 @@ async function main() {
     same("هـ١٧. وعشرٌ قديمةٌ حضرها ودفعها ثمّ عشرٌ بالسعر الجديد لم يحضرها: لا دين", [row3("السعران"), row3("السعران", "idle")], [undefined, [0, 350000, 10]]);
 
     same("هـ١٨. وقيدُ نقل الفرع ليس شراءً جديداً، وكلفةٌ بلا قيدٍ على القسم بتاريخ فتحه", [row3("منقول"), row3("بلاقيد"), row3("بلاقيد", "idle")], [[25000, 225000, 9], undefined, [0, 315000, 9]]);
+    const two = (devDone: number, extra = 0) => physioUnattended({ cost: 1_000_000 + extra, paid: 250_000, source: "plan", costSinceSwitch: 750_000 + extra, state: [
+      { treatmentType: T, bought: 10, done: devDone, price: 25000 }, { treatmentType: "روبوت", bought: 10, done: 0, price: 50000 }] }).amount;
+    same("هـ١٩. **ونوعٌ قديمٌ اكتمل لا يأخذ كلفةَ نوعٍ جديد**، وخدمةٌ فوقهما تبقى ديناً", [two(10), two(10, 25_000), two(8)], [750000, 750000, 750000]);
+    const one = (cost: number, since: number, bought = 10) => physioUnattended({ cost, paid: 0, source: "plan", costSinceSwitch: since, state: [{ treatmentType: T, bought, done: 0, price: 25000 }] }).amount;
+    same("هـ٢٠. وخدمةٌ في إحدى الفترتين لا تُحسب جلسات، والشراءُ في الفترتين كلٌّ بسعره", [one(350_000, 100_000), one(450_000, 350_000), one(300_000, 175_000)], [250000, 350000, 300000]);
 
     console.log("\n── د. الصلاحية ──");
     const mineB = (await http(`${API}?branchId=${A}`, S.accB)).body;
