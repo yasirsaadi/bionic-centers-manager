@@ -46,14 +46,14 @@ export interface CostMove {
   day: string;
 }
 
+type Lot = CostMove & { left: number };
+
 /**
- *  **متى بدأ الدينُ الباقي؟** الدفعاتُ تُسدّد الأقدمَ أوّلاً، فالباقي هو أحدثُ الكلف: نمشي من الأحدث حتى نغطّي المتبقي، ويومُ آخر كلفةٍ
- *  وصلنا إليها هو يومُ البداية. والقيدُ السالب (إلغاءٌ أو تخفيض) يُطرح من كلفة جهازه، ثمّ من كلفة قسمه، ثمّ من أحدث ما سبقه —
+ *  الكلفُ وما بقي من كلٍّ منها بعد القيود السالبة: السالبُ (إلغاءٌ أو تخفيض) يُطرح من كلفة جهازه، ثمّ من كلفة قسمه، ثمّ من أحدث ما سبقه —
  *  فبيعٌ أُلغي لا يصير تاريخَ دَين. `moves` بترتيب الزمن.
  */
-export function debtSince(moves: readonly CostMove[], remaining: number): string | null {
-  if (remaining <= 0) return null;
-  const pos: (CostMove & { left: number })[] = [];
+function openLots(moves: readonly CostMove[]): Lot[] {
+  const pos: Lot[] = [];
   for (const m of moves) {
     if (m.amount > 0) { pos.push({ ...m, left: m.amount }); continue; }
     let off = -m.amount;
@@ -68,26 +68,47 @@ export function debtSince(moves: readonly CostMove[], remaining: number): string
     if (m.caseId) take((p) => p.caseId === m.caseId);
     take(() => true);
   }
+  return pos.filter((p) => p.left > 0);
+}
+
+/**
+ *  **متى بدأ الدينُ الباقي؟** الدفعاتُ تُسدّد الأقدمَ أوّلاً، فالباقي هو أحدثُ الكلف: نمشي من الأحدث حتى نغطّي المتبقي، ويومُ آخر كلفةٍ
+ *  وصلنا إليها هو يومُ البداية.
+ */
+export function debtSince(moves: readonly CostMove[], remaining: number): string | null {
+  const lots = openLots(moves);
   let need = remaining;
   let since: string | null = null;
-  for (let i = pos.length - 1; i >= 0 && need > 0; i--) {
-    if (pos[i].left <= 0) continue;
-    need -= pos[i].left;
-    since = pos[i].day;
+  for (let i = lots.length - 1; i >= 0 && need > 0; i--) {
+    need -= lots[i].left;
+    since = lots[i].day;
   }
   return since;
 }
 
 /**
- *  قيودُ الفرع لحساب التاريخ: قيدُ نقل الرصيد بين فرعين (`branch_split`، §4.gq) ليس كلفةً جديدة، فيومُه يومُ أحدث كلفةٍ سبقته في القسم نفسِه
- *  — وإلّا صار كلُّ دَينٍ قديم انتقل إلى مركز العلاج الطبيعي «بدأ يومَ الفصل».
+ *  قيودُ الفرع لحساب التاريخ: قيدُ نقل الرصيد بين فرعين (`branch_split`، §4.gq) ليس كلفةً جديدة بل **ما بقي من كلفٍ سبقته**، فيُوزَّع عليها
+ *  من الأحدث (كلفُ القسم نفسِه أوّلاً) وكلُّ جزءٍ بيومه الأصليّ — لا كلُّه بيوم الفصل ولا كلُّه بيوم آخر كلفة.
  */
 export function branchMoves(all: readonly CostMove[], branchId: number): CostMove[] {
-  return all.filter((m) => m.branchId === branchId).map((m) => {
-    if (m.source !== BALANCE_ONLY_COST_SOURCE || m.amount <= 0) return m;
-    const before = all.filter((x) => x.amount > 0 && x.source !== BALANCE_ONLY_COST_SOURCE && x.day <= m.day);
-    const origin = before.filter((x) => m.caseId !== null && x.caseId === m.caseId).pop() ?? before.pop();
-    return origin ? { ...m, day: origin.day } : m;
+  return all.flatMap((m, at) => {
+    if (m.branchId !== branchId) return [];
+    if (m.source !== BALANCE_ONLY_COST_SOURCE || m.amount <= 0) return [m];
+    const lots = openLots(all.slice(0, at).filter((x) => x.source !== BALANCE_ONLY_COST_SOURCE));
+    const parts = new Map<Lot, number>();
+    let need = m.amount;
+    const cover = (match: (l: Lot) => boolean) => {
+      for (let i = lots.length - 1; i >= 0 && need > 0; i--) {
+        if (parts.has(lots[i]) || !match(lots[i])) continue;
+        const n = Math.min(need, lots[i].left);
+        parts.set(lots[i], n); need -= n;
+      }
+    };
+    if (m.caseId !== null) cover((l) => l.caseId === m.caseId);
+    cover(() => true);
+    const out = lots.filter((l) => parts.has(l)).map((l) => ({ ...m, amount: parts.get(l)!, day: l.day }));
+    //  ما لا كلفةَ تفسّره يبقى بيوم القيد.
+    return need > 0 ? [...out, { ...m, amount: need }] : out;
   });
 }
 

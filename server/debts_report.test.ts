@@ -146,6 +146,10 @@ async function main() {
     same("ج٦. بيعٌ أُلغي لا يصير تاريخَ دَين", debtSince([mv("2026-01-01", 100), mv("2026-02-01", 200, { episodeId: 7 }), mv("2026-03-01", 50), mv("2026-04-01", -200, { episodeId: 7 })], 120), "2026-01-01");
     const split = [mv("2026-01-01", 100, { caseId: 3 }), mv("2026-02-01", 100, { caseId: 4 }), mv("2026-11-21", -100, { caseId: 3, source: "branch_split" }), mv("2026-11-21", 100, { caseId: 3, source: "branch_split", branchId: 6 })];
     same("ج٧. ودَينٌ انتقل يومَ فصل المركز يحمل تاريخَه الأصليّ", debtSince(branchMoves(split, 6), 100), "2026-01-01");
+    const pack = (paidOff: number) => [mv("2026-01-01", 100, { caseId: 3 }), mv("2026-02-01", 100, { caseId: 3 }), mv("2026-11-21", 200 - paidOff, { caseId: 3, source: "branch_split", branchId: 6 })];
+    same("ج٨. **ورصيدٌ منقولٌ من كلفتين يبدأ من أقدم ما لم يُسدَّد**، وبعد دفعاتٍ في المركز يتقدّم", [
+      debtSince(branchMoves(pack(0), 6), 200), debtSince(branchMoves(pack(0), 6), 80), debtSince(branchMoves(pack(100), 6), 100), debtSince(branchMoves(pack(50), 6), 150),
+    ], ["2026-01-01", "2026-02-01", "2026-02-01", "2026-01-01"]);
 
     console.log("\n── د. الصلاحية ──");
     const mineB = (await http(`${API}?branchId=${A}`, S.accB)).body;
