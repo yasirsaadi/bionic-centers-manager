@@ -8,7 +8,7 @@ import { readFileSync } from "fs";
 import { createServer } from "http";
 import { pool } from "./db";
 import { registerRoutes } from "./routes";
-import { invoiceDeviceOf, invoiceDevicesFor } from "@shared/invoice_print";
+import { INVOICE_PAGE_HEIGHT_MM, invoicePrintFit, invoiceDeviceOf, invoiceDevicesFor } from "@shared/invoice_print";
 
 const DBURL = process.env.DATABASE_URL || "";
 if (!/localhost|127\.0\.0\.1/.test(DBURL)) {
@@ -135,6 +135,9 @@ same("ج٤. **إنشاءُ الفاتورة لا يقبض مالاً**: لا خ�
 
   same("ج٦. وملفُّ الآيفون يُصنع من جديد حين تتغيّر الفاتورة، لا حين يتغيّر الجهازُ وحده", /const shownKey = JSON\.stringify\(\[shownIds, inv\]\)/.test(page), true);
   same("ج٧. الهاتفان أسفلَ الورقة لا في ترويستها، ولا خانةَ توقيع", [page.indexOf('data-testid="iv-phones"') > page.indexOf('className="iv-notes"'), page.includes("توقيع")], [true, false]);
+  same("ج٨. **الورقةُ كاملةً على A4 وLetter** (279.4 مم): القصيرةُ كما هي، والطويلةُ تُصغَّر حتى تدخل، والصفحةُ بالارتفاع نفسِه",
+    [INVOICE_PAGE_HEIGHT_MM < 279.4, invoicePrintFit(276, 210), Math.round(invoicePrintFit(317, 210) * 317) <= INVOICE_PAGE_HEIGHT_MM, invoicePrintFit(0, 210),
+      page.includes("min-height:${INVOICE_PAGE_HEIGHT_MM}mm"), page.includes("String(invoicePrintFit(")], [true, 1, true, 1, true, true]);
 
   if (failures) { console.log(`\n❌ ${failures} فشل`); process.exit(1); }
   console.log("\n✅ كل فحوص ورقة الفاتورة نجحت");

@@ -15,9 +15,8 @@ import { formatNumber } from "@shared/digits";
 import { intakeHeader } from "@shared/intake_sheet";
 import { branchContactFor } from "@shared/patient_card";
 import { patientPrintFileBase } from "@shared/print_file_name";
-import { refundPrintFit } from "@shared/patient_refunds";
 import { amountInArabicWords } from "@shared/reserve_withdrawals";
-import type { InvoiceDevice } from "@shared/invoice_print";
+import { INVOICE_PAGE_HEIGHT_MM, invoicePrintFit, type InvoiceDevice } from "@shared/invoice_print";
 import bionicLogo from "@/assets/intake/bionic.jpg";
 import warithLogo from "@/assets/intake/warith.jpg";
 
@@ -39,10 +38,10 @@ const Money = ({ n, testid }: { n: number; testid?: string }) => (
   <span className="iv-money"><bdi dir="ltr" data-testid={testid}>{formatNumber(n)}</bdi> <small>د.ع</small></span>
 );
 
-/** ورقةٌ واحدة في طباعة المتصفّح — كاستمارة الاسترداد (§4.gi). */
+/** ورقةٌ واحدة في طباعة المتصفّح، على A4 وLetter معاً (`INVOICE_PAGE_HEIGHT_MM`). */
 function fitInvoiceForPrint() {
   document.querySelectorAll<HTMLElement>(".iv-page").forEach((el) => {
-    el.style.setProperty("--iv-fit", String(refundPrintFit(el.scrollHeight, el.offsetWidth)));
+    el.style.setProperty("--iv-fit", String(invoicePrintFit(el.scrollHeight, el.offsetWidth)));
   });
 }
 
@@ -227,7 +226,7 @@ export default function InvoicePrint() {
 const IV_CSS = `
 @page { size: A4 portrait; margin: 0; }
 .iv-pages { padding:12px 0 40px; }
-.iv-page { width:210mm; min-height:294mm; box-sizing:border-box; padding:14mm 15mm 12mm; margin:0 auto 12px; background:#fff; box-shadow:0 1px 6px rgba(31,42,46,.18);
+.iv-page { width:210mm; min-height:${INVOICE_PAGE_HEIGHT_MM}mm; box-sizing:border-box; padding:14mm 15mm 8mm; margin:0 auto 12px; background:#fff; box-shadow:0 1px 6px rgba(31,42,46,.18);
   display:flex; flex-direction:column; gap:7mm; font-family:'Tajawal',Arial,sans-serif; font-size:14px; line-height:1.6; color:#1f2937; overflow-wrap:anywhere; }
 .iv-page h2 { font-family:inherit; font-size:12.5px; font-weight:700; color:#64748b; margin:0 0 1mm; }
 .iv-page p { margin:0; }
