@@ -234,9 +234,19 @@ export async function invoiceHasFinancialSettlement(
 ): Promise<boolean> {
   //  ما جاء من ملفّ المريض (`file_paid`، §4.ke التكملة) ليس مالاً مربوطاً بالفاتورة: دفعتُه باقيةٌ في الملفّ إن حُذفت.
   const own = (invoice.paidAmount ?? 0) - Number((await tx.execute(sql`SELECT file_paid FROM invoices WHERE id = ${invoice.id}`)).rows?.[0]?.file_paid ?? 0);
-  if (own > 0) return true;
+  //  وكذلك الرصيدُ السابق الذي طُبّق يوم إنشائها: دفعاتُه صفوفٌ في الملفّ (واقعةُ فاتورةٍ مدفوعةٍ كلُّها من الملفّ رُدّ حذفُها، §4.ke التكملة ٣).
+  //  ومقدارُه من سطر تدقيق الإنشاء المكتوب في معاملتها — وما زاد عليه قبضٌ حقيقيّ يمنع كما كان.
+  if (own > 0 && own > await priorCreditOfInvoiceTx(tx, invoice.id)) return true;
   const r = await tx.execute(sql`SELECT 1 FROM payments WHERE invoice_id = ${invoice.id} LIMIT 1`);
   return (r.rows ?? []).length > 0;
+}
+
+/** الرصيدُ السابق الذي طُبّق على الفاتورة يوم إنشائها — صفرٌ حين لا يُثبته سطرُ التدقيق. */
+async function priorCreditOfInvoiceTx(tx: any, invoiceId: number): Promise<number> {
+  const r = await tx.execute(sql`
+    SELECT new_values::jsonb->>'creditApplied' AS credit FROM audit_log
+     WHERE entity_type = 'invoice' AND entity_id = ${invoiceId} AND action = 'create' ORDER BY id LIMIT 1`);
+  return Math.max(0, Number(r.rows?.[0]?.credit) || 0);
 }
 
 /**
@@ -328,7 +338,7 @@ export async function deleteInvoiceIfUntouched(params: {
       }
       if (await invoiceHasFinancialSettlement(tx, invoice)) {
         throw new InvoiceCashError(
-          "لا يمكن حذف فاتورة عليها دفعات. يجب معالجة الدفعات أو إلغاء الفاتورة محاسبياً أولاً.",
+          "لا يمكن حذف هذه الفاتورة: عليها مبلغ قُبض على الفاتورة نفسها، لا من ملفّ المريض. عالج الدفعة أو ألغِ الفاتورة محاسبياً أولاً.",
           409,
         );
       }

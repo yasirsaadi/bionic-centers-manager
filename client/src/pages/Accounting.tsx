@@ -403,6 +403,7 @@ interface PatientFinancialSummary {
   sessionPaid: number;
   invoicePaid: number;
   totalInvoiced: number;
+  activeInvoiceCount?: number;
   paymentCountLifetime: number;
   lastPaymentDate: string | null;
   totalCost: number;
@@ -426,7 +427,7 @@ function usePatientFinancialSummary(patientId: number | null) {
 
 //  «ما دفعه المريض» للقراءة وحدها في نافذة إنشاء الفاتورة (قرارُ المالك ٢٠٢٦-١٢-٢٢، §4.ke) — مكانَ خانةٍ كان الموظّفُ يكتب فيها
 //  ما دفعه المريض سابقاً فتُسجَّل دفعةً ثانية. ولا يقول إنّ المبلغ كلَّه لهذه الخدمة.
-function InvoicePatientPaidLine({ patientId, willApplyCredit }: { patientId: number; willApplyCredit: boolean }) {
+function InvoicePatientPaidLine({ patientId }: { patientId: number }) {
   const { data, isError } = usePatientFinancialSummary(patientId);
   return (
     <div className="rounded-md border bg-muted/30 px-3 py-2.5 space-y-1" data-testid="invoice-patient-paid">
@@ -439,9 +440,7 @@ function InvoicePatientPaidLine({ patientId, willApplyCredit }: { patientId: num
       <p className="text-xs text-muted-foreground leading-5">
         {isError
           ? "تعذّر عرض مدفوعات المريض. قد لا يملك حسابك صلاحية عرض المدفوعات."
-          : willApplyCredit
-          ? "مجموع المدفوعات المسجّلة في ملفّه. ويُحسب على هذه الفاتورة ما لم يُحسب منه على فاتورة أخرى."
-          : "مجموع المدفوعات المسجّلة في ملفّه كلّه، ولا يُحسب على فاتورة الخدمة المحدّدة."}
+          : "مجموع المدفوعات المسجّلة في ملفّه. ويُحسب على هذه الفاتورة ما لم يُحسب منه على فاتورة أخرى."}
         {" "}الدفعة الجديدة تُسجَّل من ملفّ المريض، وتُضاف إلى «المدفوع» في الفاتورة تلقائياً.
       </p>
     </div>
@@ -456,10 +455,8 @@ function InvoicePatientPaidLine({ patientId, willApplyCredit }: { patientId: num
 //   2. Outstanding-invoice warning (only when the patient owes money).
 function PatientFinancialChip({
   patientId,
-  willApplyCredit = false,
 }: {
   patientId: number | null;
-  willApplyCredit?: boolean;
 }) {
   const { data, isLoading } = usePatientFinancialSummary(patientId);
 
@@ -532,11 +529,13 @@ function PatientFinancialChip({
             دفعات سابقة بقيمة{" "}
             <span className="font-bold tabular-nums">{formatCurrency(data.availableCredit)}</span>
             {" "}
-            لم تُربط بأيّ فاتورة بعد.
-            {willApplyCredit
-              ? " سيُطبَّق منها تلقائياً على هذه الفاتورة عند الحفظ."
-              : " لن يُطبَّق على هذه الفاتورة (وضع: خدمة محدّدة). للتطبيق، اختر \"إجمالي الكلفة\" في الأعلى."}
+            لم تُربط بأيّ فاتورة بعد. سيُطبَّق منها تلقائياً على هذه الفاتورة عند الحفظ.
           </div>
+        </div>
+      )}
+      {(data.activeInvoiceCount ?? 0) > 0 && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="invoice-already-issued">
+          صدرت لهذا المريض {data.activeInvoiceCount === 1 ? "فاتورة" : `فواتير (${data.activeInvoiceCount})`} من قبل. إن أردت نسخةً منها فأعد طباعتها من ملفّه، ولا تصدر فاتورة جديدة إلا لخدمة أخرى بسعرها وحده.
         </div>
       )}
       {hasUnpaid && (
@@ -1324,7 +1323,6 @@ export default function Accounting() {
   // Method 1 + Method 3 of the user's requested design — start in
   // "specific" so we don't surprise the accountant, but keep "full" one
   // click away.
-  const [invoiceMode, setInvoiceMode] = useState<"specific" | "full">("specific");
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [deleteType, setDeleteType] = useState<"expense" | "invoice" | "vendor" | "purchase" | null>(null);
   const [isVendorDialogOpen, setIsVendorDialogOpen] = useState(false);
@@ -2209,11 +2207,8 @@ export default function Accounting() {
         total,
         notes,
         items,
-        // Whether to auto-apply the patient's unallocated session
-        // payments to this invoice. ON for "full account" invoices,
-        // OFF for "specific service" invoices — the user's mode
-        // toggle controls this.
-        applyPriorCredit: invoiceMode === "full",
+        //  ما دفعه المريض في ملفّه يُحسب على فاتورته دائماً (§4.ke التكملة ٣).
+        applyPriorCredit: true,
       } as any,
     );
   };
@@ -2222,7 +2217,6 @@ export default function Accounting() {
     setEditingInvoice(null);
     setInvoiceItems([{ description: "", serviceType: "", quantity: 1, unitPrice: 0 }]);
     setInvoicePatientId(null); setInvoicePatient(null);
-    setInvoiceMode("specific");
     setIsInvoiceDialogOpen(true);
   };
 
@@ -4827,79 +4821,19 @@ export default function Accounting() {
                       </div>
                       <PatientFinancialChip
                         patientId={invoicePatientId}
-                        willApplyCredit={invoiceMode === "full"}
                       />
                     </>
                   );
                 })()
               ) : null}
 
-              {/* Invoice mode toggle. Only relevant once a patient is
-                  picked, since both buttons depend on the selected
-                  patient's totalCost. */}
-              {invoicePatientId !== null && (() => {
-                const selectedPatient = invoicePatient;
-                const fullCost = Number(selectedPatient?.totalCost ?? 0);
-                return (
-                  <div className="rounded-lg border p-3 space-y-2 bg-muted/20">
-                    <div className="text-sm font-medium">نوع الفاتورة</div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <Button
-                        type="button"
-                        variant={invoiceMode === "specific" ? "default" : "outline"}
-                        size="sm"
-                        className="justify-start text-right h-auto py-2.5 whitespace-normal"
-                        onClick={() => {
-                          setInvoiceMode("specific");
-                          // Clear the price but keep the auto-filled
-                          // description / serviceType so the accountant
-                          // doesn't lose context.
-                          setInvoiceItems((prev) => prev.map((it) => ({ ...it, unitPrice: 0 })));
-                        }}
-                        data-testid="button-invoice-mode-specific"
-                      >
-                        <div className="flex flex-col items-start gap-0.5 w-full">
-                          <span className="text-xs font-bold">فاتورة لخدمة محدّدة</span>
-                          <span className="text-[11px] opacity-80 leading-tight">
-                            تكتب أنت السعر. لا يُطبَّق رصيد سابق تلقائياً.
-                          </span>
-                        </div>
-                      </Button>
-                      <Button
-                        type="button"
-                        variant={invoiceMode === "full" ? "default" : "outline"}
-                        size="sm"
-                        className="justify-start text-right h-auto py-2.5 whitespace-normal"
-                        onClick={() => {
-                          setInvoiceMode("full");
-                          // Fill the first line's price with the
-                          // patient's full registered cost. Keep any
-                          // additional lines the user added untouched.
-                          setInvoiceItems((prev) => {
-                            if (prev.length === 0) {
-                              return [{ description: "", serviceType: "", quantity: 1, unitPrice: fullCost }];
-                            }
-                            return prev.map((it, idx) =>
-                              idx === 0 ? { ...it, unitPrice: fullCost } : it
-                            );
-                          });
-                        }}
-                        disabled={fullCost === 0}
-                        data-testid="button-invoice-mode-full"
-                      >
-                        <div className="flex flex-col items-start gap-0.5 w-full">
-                          <span className="text-xs font-bold">
-                            فاتورة بإجمالي الكلفة ({formatCurrency(fullCost)})
-                          </span>
-                          <span className="text-[11px] opacity-80 leading-tight">
-                            يملأ السعر بإجمالي الحساب ويطبّق الرصيد السابق تلقائياً.
-                          </span>
-                        </div>
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })()}
+              {/*  لا «نوع فاتورة» يُختار (قرارُ المالك ٢٠٢٦-١٢-٢٢، §4.ke التكملة ٣): السعرُ يبدأ بكلفة المريض المسجّلة ويُعدَّل عند الحاجة،
+                   وما دفعه في ملفّه يُحسب عليها. */}
+              {invoicePatientId !== null && Number(invoicePatient?.totalCost ?? 0) === 0 && (
+                <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="invoice-no-cost">
+                  لا كلفة مسجّلة في ملفّ هذا المريض، فاكتب السعر في البنود.
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2 relative">
@@ -4920,14 +4854,9 @@ export default function Accounting() {
                                       
 
                                       // Auto-fill the description + service type
-                                      // from the patient's clinical record. We
-                                      // intentionally do NOT pre-fill unitPrice
-                                      // anymore: an invoice represents one
-                                      // specific transaction, not the patient's
-                                      // full cumulative account. If the
-                                      // accountant wants the full-account fill
-                                      // they click the "إجمالي الكلفة" toggle
-                                      // above the form.
+                                      // from the patient's clinical record, and the
+                                      // price from the cost registered on the file
+                                      // (editable — §4.ke التكملة ٣).
                                       const inferredType = patient.isAmputee
                                         ? "prosthetic"
                                         : patient.isPhysiotherapy
@@ -4938,7 +4867,7 @@ export default function Accounting() {
                                       const description =
                                         //  رمزُ القسم (`amputee`) لا يُكتب خاماً في الفاتورة — النصُّ الحرّ أو أقسامُه بالعربية (البند ٣١).
                                         patientDepartmentsLabel(patient) || "خدمة طبية";
-                                      const unitPrice = 0;
+                                      const unitPrice = Number(patient.totalCost ?? 0);
                                       setInvoiceItems([
                                         {
                                           description,
@@ -5076,7 +5005,7 @@ export default function Accounting() {
               </div>
 
               {invoicePatientId !== null && (
-                <InvoicePatientPaidLine patientId={invoicePatientId} willApplyCredit={invoiceMode === "full"} />
+                <InvoicePatientPaidLine patientId={invoicePatientId} />
               )}
 
               <div className="space-y-2">

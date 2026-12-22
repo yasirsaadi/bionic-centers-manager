@@ -134,8 +134,17 @@ async function main() {
     same("ب١٢. وتعديلُ الفاتورة لا يكتب المدفوع", await see(svc.id), [100_000, "partial"]);
     const gone = await http("DELETE", `/api/invoices/${svc.id}`);
     same("ب١٣. **وفاتورةٌ لا مالَ عليها إلا من الملفّ تُحذف، وقيدُها يُعكس، والدفعةُ باقية**", [gone.status, (await books())[0], await count()], [200, 0, 4]);
+    //  واقعةُ ٢٠٢٦-١٢-٢٢: فاتورةٌ سدّدها رصيدُ الملفّ كلُّه، والمتبقّي صفر، رُدّ حذفُها.
+    const full = await mk(100_000, true);
+    const withFull = await books();
+    const wipedFull = await http("DELETE", `/api/invoices/${full.id}`);
+    same("ب١٤. **وفاتورةٌ سدّدها رصيدُ الملفّ تُحذف، وقيودُها كلُّها تُعكس، والدفعاتُ باقية**",
+      [full.paidAmount, full.status, wipedFull.status, await books(), await count()], [100_000, "paid", 200, withFull, 4]);
     const own = await mk(100_000, true);
-    same("ب١٤. وما طُبّق عليها رصيداً لا تُحذف كما كان", [(await see(own.id))[0], (await http("DELETE", `/api/invoices/${own.id}`)).status], [100_000, 409]);
+    same("ب١٤ب. والرصيدُ عاد متاحاً فأخذته فاتورةٌ بعدها", await see(own.id), [100_000, "paid"]);
+    await q(`UPDATE invoices SET total=150000, paid_amount=130000 WHERE id=$1`, [own.id]);
+    same("ب١٤ج. **ومبلغٌ فوق رصيد الملفّ يمنع كما كان**", (await http("DELETE", `/api/invoices/${own.id}`)).status, 409);
+    await q(`UPDATE invoices SET total=100000, paid_amount=100000 WHERE id=$1`, [own.id]);
     await http("PATCH", `/api/invoices/${own.id}`, { status: "cancelled" });
     //  دفعةٌ ثمّ فاتورةٌ ثانية في الحال، قبل المطابقة الخلفية.
     const [older, before] = [await mk(1_000_000, false), await q(`SELECT paid_amount n FROM invoices WHERE patient_id=$1`, [pid])];
