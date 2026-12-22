@@ -210,6 +210,24 @@ async function main() {
       physioUnattended({ cost: 350000, paid: 0, state: st({ bought: 14, freeKnown: 4, done: 10 }), source: "plan" }).amount,
       physioUnattended({ cost: 375000, paid: 35000, state: st({ bought: 14, freeKnown: 4, done: 1 }), source: "plan" }).amount], [175000, 0, 0, 315000]);
 
+    const oldBuy = await physio("تشرين", B, { cost: 275_000, plan: 10, attended: 1, paid: 25_000 });
+    await q(`UPDATE cost_entries SET created_at = '2026-10-10 09:00' WHERE patient_id = $1`, [oldBuy]);
+    await q(`UPDATE payments SET date = '2026-10-11 09:00' WHERE patient_id = $1`, [oldBuy]);
+    const mixed = await physio("السعران", B, { cost: 600_000, plan: 20, attended: 10, paid: 250_000 });
+    await q(`UPDATE cost_entries SET amount = 250000, created_at = '2026-10-10 09:00' WHERE patient_id = $1`, [mixed]);
+    await q(`INSERT INTO cost_entries (patient_id, branch_id, amount, source, case_id, created_at) SELECT patient_id, branch_id, 350000, source, case_id, '2026-11-20 09:00' FROM cost_entries WHERE patient_id = $1`, [mixed]);
+    await q(`UPDATE payments SET date = '2026-10-11 09:00', session_count = 10 WHERE patient_id = $1`, [mixed]);
+    const moved = await physio("منقول", B, { cost: 275_000, plan: 10, attended: 1, paid: 25_000 });
+    await q(`UPDATE cost_entries SET source = 'branch_split', created_at = '2026-11-21 09:00' WHERE patient_id = $1`, [moved]);
+    await q(`UPDATE payments SET date = '2026-10-11 09:00' WHERE patient_id = $1`, [moved]);
+    const bare = await physio("بلاقيد", B, { cost: 350_000, plan: 10, attended: 1, paid: 35_000 });
+    await q(`UPDATE cost_entries SET case_id = NULL WHERE patient_id = $1`, [bare]);
+    const ph3 = (await http(API, S.admin)).body, row3 = (n: string, k = "rows") => { const r = ph3.groups.find((x: any) => x.branchId === B)[k].find((x: any) => x.patientName === `${MARK} ${n}`); return r && [r.remaining, r.unattended, r.unattendedSessions]; };
+    same("هـ١٦. **والباقيةُ بسعر يوم شرائها**: خدمةُ ٢٥ ألفاً مع عشرٍ بالسعر القديم تبقى ديناً", row3("تشرين"), [25000, 225000, 9]);
+    same("هـ١٧. وعشرٌ قديمةٌ حضرها ودفعها ثمّ عشرٌ بالسعر الجديد لم يحضرها: لا دين", [row3("السعران"), row3("السعران", "idle")], [undefined, [0, 350000, 10]]);
+
+    same("هـ١٨. وقيدُ نقل الفرع ليس شراءً جديداً، وكلفةٌ بلا قيدٍ على القسم بتاريخ فتحه", [row3("منقول"), row3("بلاقيد"), row3("بلاقيد", "idle")], [[25000, 225000, 9], undefined, [0, 315000, 9]]);
+
     console.log("\n── د. الصلاحية ──");
     const mineB = (await http(`${API}?branchId=${A}`, S.accB)).body;
     same("د١. محاسبُ ب يطلب أ فيرى ب", [mineB.groups.map((x: any) => x.branchId), mineB.filesTotal], [[B], null]);

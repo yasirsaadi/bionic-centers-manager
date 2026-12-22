@@ -2,6 +2,8 @@
 // الحسابُ من `physioSessionStateFrom` (قاعدةُ الاسترجاع نفسُها، §4.hs) و`physioUnattended`؛ وهنا القراءةُ وتوزيعُها على فروع القسم.
 import { sql } from "drizzle-orm";
 import { db } from "./db";
+import { BALANCE_ONLY_COST_SOURCE } from "@shared/cost_ledger";
+import { PHYSIO_PRICE_SWITCH_DAY } from "@shared/patient_refunds";
 import { physioUnattended, type PhysioUnattended } from "@shared/physio_unattended";
 import { physioSessionStateFrom, type PhysioStateInput } from "./patient_refunds/session_state";
 
@@ -41,8 +43,10 @@ export async function loadPhysioUnattended(): Promise<Map<number, PatientUnatten
       SELECT case_id, payment_id, sessions_returned FROM patient_refund_requests
        WHERE case_id IN (${caseIds}) AND status = 'approved' AND payment_id IS NOT NULL AND sessions_returned IS NOT NULL`),
     list(sql`
-      SELECT case_id, branch_id, SUM(amount) AS amt FROM cost_entries
-       WHERE case_id IN (${caseIds}) AND branch_id IS NOT NULL GROUP BY 1, 2`),
+      SELECT case_id, branch_id, SUM(amount) AS amt,
+             COALESCE(SUM(amount) FILTER (WHERE source <> ${BALANCE_ONLY_COST_SOURCE} AND (created_at + interval '3 hours')::date >= ${PHYSIO_PRICE_SWITCH_DAY}::date), 0) AS recent,
+             COALESCE(SUM(amount) FILTER (WHERE source <> ${BALANCE_ONLY_COST_SOURCE}), 0) AS dated
+        FROM cost_entries WHERE case_id IN (${caseIds}) GROUP BY 1, 2`),
   ]);
   const paysOf = groupBy(pays, (r) => Number(r.case_id)), visitsOf = groupBy(visits, (r) => Number(r.patient_id));
   const returnsOf = groupBy(returns, (r) => Number(r.case_id)), costsOf = groupBy(costs, (r) => Number(r.case_id));
@@ -56,11 +60,16 @@ export async function loadPhysioUnattended(): Promise<Map<number, PatientUnatten
       payments, approvedReturns: returnsOf.get(id) ?? [], pending: [],
       visits: (visitsOf.get(pid) ?? []).filter((v) => v.case_id == null || Number(v.case_id) === id),
     });
-    const u = physioUnattended({ cost: Number(c.cost), paid: Number(c.paid), state, source });
+    //  قيدُ فصل المركز رصيدٌ منقولٌ لا بيع، وما لا قيدَ مؤرَّخاً له على القسم يُؤرَّخ بفتح القسم أو أوّل دفعةٍ أيُّهما أسبق.
+    const total = (k: "recent" | "dated") => (costsOf.get(id) ?? []).reduce((s, r) => s + Number(r[k]), 0);
+    const start = [c.opened, payments.find((x) => Number(x.amount) > 0)?.day].filter(Boolean).sort()[0] ?? "";
+    const undated = start >= PHYSIO_PRICE_SWITCH_DAY ? Math.max(0, Number(c.cost) - total("dated")) : 0;
+    const u = physioUnattended({ cost: Number(c.cost), paid: Number(c.paid), state, source,
+      costSinceSwitch: total("recent") + undated });
     if (u.amount <= 0 && !u.unknown) continue;
     const byBranch = new Map<number, number>();
     let left = u.amount;
-    const unpaid = new Map<number, number>((costsOf.get(id) ?? []).map((r) => [Number(r.branch_id), Number(r.amt)]));
+    const unpaid = new Map<number, number>((costsOf.get(id) ?? []).filter((r) => r.branch_id != null).map((r) => [Number(r.branch_id), Number(r.amt)]));
     for (const x of payments) if (x.branch_id != null) unpaid.set(Number(x.branch_id), (unpaid.get(Number(x.branch_id)) ?? 0) - Number(x.amount));
     const own = Number(c.branch_id ?? c.home);
     for (const [br, n] of Array.from(unpaid).sort((a, b) => Number(b[0] === own) - Number(a[0] === own))) {
