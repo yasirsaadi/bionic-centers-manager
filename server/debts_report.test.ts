@@ -271,6 +271,8 @@ async function main() {
     const atA = (n: string) => { const r = ph3.groups.find((x: any) => x.branchId === A).rows.find((x: any) => x.patientName === `${MARK} ${n}`); return r && [r.remaining, r.unattended]; };
     same("هـ٢٦. **وما لم يُحضر على الفرع الذي يحمل كلفتَه**: قيدٌ بلا فرع أو بلا قسم", [atA("بلافرع"), atA("قديمة")], [[35000, 315000], [35000, 315000]]);
     same("هـ٢٧. وتخفيضُ استرجاعٍ بعد التبدّل لجلساتٍ قديمة من كلفة فترتها", [row3("مرجعمتأخر"), row3("مرجعمتأخر", "idle")], [undefined, [0, 750000, 10]]);
+    same("هـ٢٨. **وخدمةٌ في كلّ فترة لا تخترع جلساتٍ قديمة**", physioUnattended({ cost: 1_075_000, paid: 250_000, source: "plan", costSinceSwitch: 775_000, state: [
+      { treatmentType: T, bought: 10, done: 10, price: null, boughtBefore: 10 }, { treatmentType: "روبوت", bought: 10, done: 0, price: null }] }).amount, 750000);
 
     console.log("\n── د. الصلاحية ──");
     const mineB = (await http(`${API}?branchId=${A}`, S.accB)).body;

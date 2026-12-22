@@ -18,9 +18,13 @@ export interface PhysioUnattended {
 /** نوعٌ واحد: ما اشتراه بلا المُهدى المعروف، والباقي منه، وما ثبت شراؤه قبل التبدّل، والسعران. */
 interface Kind { paidFor: number; n: number; before: number; known: number; old: number }
 
+/** ثمنُ نوعٍ مقسومٍ على الفترتين، وثمنُ فترةٍ لا تطابقها جلساتُها — بالدينار. */
+const SPLIT_COST = 100_000, INEXACT_COST = 50_000;
+
 /**
  * قيمةُ الجلسات الباقية والمحضورة: كم من كلّ نوعٍ اشتُري بالسعر الحاليّ؟ — التوزيعُ **الأقربُ إلى ما قُيّد** قبل تبدّل الأسعار وبعده: ما طابق
- * إحدى الفترتين تماماً أوّلاً (الأسعارُ ثابتة)، ثمّ الأقلُّ فرقاً، ثمّ الأقلُّ أنواعاً مقسومةً على الفترتين، ثمّ الأقلُّ قيمة. فنوعٌ قديمٌ اكتمل لا يأخذ كلفةَ نوعٍ جديد (مراجعةُ Codex على #971).
+ * الفترتين تماماً أوّلاً (الأسعارُ ثابتة)، ثمّ الأقلُّ فرقاً ومعه ثمنٌ لكلّ نوعٍ مقسومٍ على الفترتين ولكلّ فترةٍ لم تطابق — فخدمةٌ في كلّ
+ * فترة لا تخترع شراءً قديماً — ثمّ الأقلُّ قيمة. والثمنان اختيرا بمحاكاة شراءٍ بخدماتٍ وخصومات (§4.kg). فنوعٌ قديمٌ اكتمل لا يأخذ كلفةَ نوعٍ جديد (مراجعةُ Codex على #971).
  * وما دُفع أو حُضر قبل التبدّل (`before`) قديمٌ حتماً — فنوعان بالسعر نفسِه لا تتبادل فترتاهما.
  */
 function valueSessions(kinds: readonly Kind[], newCost: number, oldCost: number): { left: number; done: number } {
@@ -47,11 +51,12 @@ function valueSessions(kinds: readonly Kind[], newCost: number, oldCost: number)
   let best: number[] | null = null, all = 0;
   sums.forEach((x) => {
     const gaps = [Math.abs(newCost - x.atNew), Math.abs(oldCost - x.atOld)];
-    const score = [gaps.filter((g) => g > 0).length, gaps[0] + gaps[1], x.split, x.value];
+    const off = gaps.filter((g) => g > 0).length;
+    const score = [Math.min(1, off), gaps[0] + gaps[1] + SPLIT_COST * x.split + INEXACT_COST * off, x.value];
     const at = best ? score.findIndex((v, j) => v !== best![j]) : 0;
     if (at >= 0 && (!best || score[at] < best[at])) { best = score; all = x.atNew + x.atOld; }
   });
-  return { left: best![3], done: all - best![3] };
+  return { left: best![2], done: all - best![2] };
 }
 
 /**
