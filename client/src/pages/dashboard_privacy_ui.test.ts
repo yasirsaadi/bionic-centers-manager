@@ -24,11 +24,11 @@ same("أ.١ **مخفيّاً ⟵ رموزٌ كما في البنوك**، وال�
   [PRIVACY_MASK, `${PRIVACY_MASK} د.ع`, "12", "1,450,000 د.ع"]);
 
 console.log("\n── ب. العينُ بجانب «الوارد المباشر» ──");
-same("ب.١ **زرُّ العين بجانب العنوان**، يقول حالَه، ومبالغُ الفروع ومجموعُها تمرّ بالقناع",
+same("ب.١ **زرُّ العين بجانب العنوان**، يقول حالَه، ومبالغُ الفروع ومجموعُها ومسترجعُهما تمرّ بالقناع",
   [/الوارد المباشر اليوم\s*<\/h3>\s*\{privacy && \(\s*<button[^>]*onClick=\{privacy\.toggle\}[^>]*aria-pressed=\{hidden\}/.test(board),
     /data-testid="button-privacy-mask"/.test(board), (board.match(/<Amount value=\{[^}]+\} hidden=\{hidden\} \/>/g) ?? []).length,
     /hidden \? PRIVACY_MASK : shown\.toLocaleString/.test(board)],
-  [true, true, 2, true]);
+  [true, true, 4, true]);
 
 console.log("\n── ج. اللوحةُ كلُّها ──");
 const statValues = dash.match(/<StatsCard[\s\S]*?value=\{([^}]*\}?[^}]*)\}/g) ?? [];

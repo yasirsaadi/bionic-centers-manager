@@ -1,7 +1,7 @@
 // **تفصيلُ «الوارد المباشر» لفرعٍ واحد** (§4.ic — طلبُ المالك ٢٠٢٦-١٢-٠٣) — حيّاً على Postgres وعلى النقاط الحقيقية.
 // قاعدة محلّية: `npm run test:live-income-detail`.
 //
-// (أ) المصدرُ الواحد: مجموعُ السطور = رقمُ الفرع في اللوح نفسِه بالدينار (والاسترجاعُ سالب، ومريضٌ يدفع في فرعين، ولا أمس ولا «المحذوفات»).
+// (أ) المصدرُ الواحد: مجموعُ ما دخل = رقمُ الفرع في اللوح نفسِه بالدينار (والاسترجاعُ معزولٌ لا يُخصم، ومريضٌ يدفع في فرعين، ولا أمس ولا «المحذوفات»).
 // (ب) ما في السطر: الساعةُ ببغداد، والخدمة، والمريض، ومَن سجّله (سطرُ التدقيق ثمّ كاتبُ الزيارة ثمّ «غير معروف»)، والأحدثُ أوّلاً.
 // (ج) الصلاحية: لوحُ المسؤول للمسؤول، ولوحُ العلاج الطبيعيّ لصاحب مفتاحه وفي فروع لوحه ومالِه وحده.
 // (د) العينُ والمساعدُ والمصدرُ في الشيفرة.
@@ -38,7 +38,8 @@ async function http(path: string, session: any) {
   let json: any = null; try { json = await res.json(); } catch { /* empty */ }
   return { status: res.status, body: json };
 }
-const sum = (rows: any[] | undefined) => (rows ?? []).reduce((s: number, r: any) => s + Number(r.amount), 0);
+const sum = (rows: any[] | undefined) => (rows ?? []).reduce((s: number, r: any) => s + Math.max(0, Number(r.amount)), 0);
+const out = (rows: any[] | undefined) => (rows ?? []).reduce((s: number, r: any) => s + Math.max(0, -Number(r.amount)), 0);
 
 async function main() {
   const { registerRoutes } = await import("./routes");
@@ -115,8 +116,13 @@ async function main() {
     const dB = await as(ADMIN, `/api/dashboard/live-revenue/${B}/details`);
     const dZ = await as(ADMIN, `/api/dashboard/live-revenue/${Z}/details`);
     const dK = await as(ADMIN, `/api/dashboard/live-revenue/${K}/details`);
-    same("أ١. **بغداد**: مجموعُ السطور = رقمُ البطاقة = ٣٥٬٠٠٠ + ٧٠٬٠٠٠ + ٥٠٠٬٠٠٠ + ٩٬٠٠٠ − ٢٠٬٠٠٠ + ٠ (لا أمس ولا «المحذوفات»)، و`total` جمعُها",
-      [dB.status, sum(dB.body?.rows), fig(B), dB.body?.total], [200, 594000, 594000, 594000]);
+    same("أ١. **بغداد**: مجموعُ ما دخل = رقمُ البطاقة = ٣٥٬٠٠٠ + ٧٠٬٠٠٠ + ٥٠٠٬٠٠٠ + ٩٬٠٠٠ بلا خصم الاسترجاع (لا أمس ولا «المحذوفات»)، و`total` جمعُها",
+      [dB.status, sum(dB.body?.rows), fig(B), dB.body?.total], [200, 614000, 614000, 614000]);
+    const fBr = (board?.branches ?? []).find((b: any) => b.id === B);
+    same("أ١ب. **الاسترجاعُ معزولٌ موجباً** (طلبُ المالك ٢٠٢٦-١٢-٢٢): ٢٠٬٠٠٠ في النافذة وفي البطاقة، وصفُّه باقٍ في السطور",
+      [out(dB.body?.rows), dB.body?.refunded, fBr?.refunded, (dB.body?.rows ?? []).some((r: any) => r.id === y5)], [20000, 20000, 20000, true]);
+    same("أ١ج. **ومجموعُ كلّ الفروع بالقاعدة نفسِها**: المجموعُ جمعُ الوارد، والمسترجَعُ وحده",
+      [board?.total === (board?.branches ?? []).reduce((s: number, b: any) => s + b.today, 0), board?.refundedTotal === (board?.branches ?? []).reduce((s: number, b: any) => s + b.refunded, 0), board?.refundedTotal >= 20000], [true, true, true]);
     same("أ٢. **المريضُ نفسُه في ذي قار** يُعدّ في ذي قار وحدها، وكربلاء كذلك — كلٌّ يساوي بطاقتَه",
       [sum(dZ.body?.rows), fig(Z), sum(dK.body?.rows), fig(K)], [25000, 25000, 40000, 40000]);
     same("أ٣. سطورُ بغداد هي الصفوفُ بمبلغٍ وحدها والأحدثُ أوّلاً — **وصفُّ الجلسات المُهداة (صفر) لا يُعرض** (طلبُ المالك ٢٠٢٦-١٢-١٣)", (dB.body?.rows ?? []).map((r: any) => r.id), [y5, y4, y3, y2, y1]);
@@ -140,9 +146,10 @@ async function main() {
     const pB = await as(SAL, `/api/dashboard/live-physio-revenue/${B}/details`);
     const pBoard = (await as(SAL, "/api/dashboard/live-physio-revenue")).body;
     const pFig = (id: number) => (pBoard?.branches ?? []).find((b: any) => b.id === id)?.today;
-    same("ج٢. **لوحُ العلاج الطبيعيّ**: مالُه وحده (لا الطرف ولا ما بلا قسم) ومجموعُه = بطاقتُه: ٣٥٬٠٠٠ + ٧٠٬٠٠٠ − ٢٠٬٠٠٠ + ٠",
-      [pB.status, sum(pB.body?.rows), pFig(B), (pB.body?.rows ?? []).every((r: any) => r.caseType === "physiotherapy"), (pB.body?.rows ?? []).map((r: any) => r.id)],
-      [200, 85000, 85000, true, [y5, y2, y1]]);
+    same("ج٢. **لوحُ العلاج الطبيعيّ**: مالُه وحده (لا الطرف ولا ما بلا قسم) ومجموعُه = بطاقتُه: ٣٥٬٠٠٠ + ٧٠٬٠٠٠، والاسترجاعُ ٢٠٬٠٠٠ معزول",
+      [pB.status, sum(pB.body?.rows), pFig(B), (pB.body?.rows ?? []).every((r: any) => r.caseType === "physiotherapy"), (pB.body?.rows ?? []).map((r: any) => r.id),
+        pB.body?.refunded, (pBoard?.branches ?? []).find((b: any) => b.id === B)?.refunded, pBoard?.refundedTotal],
+      [200, 105000, 105000, true, [y5, y2, y1], 20000, 20000, 20000]);
     same("ج٣. **ذي قار** في لوحه = بطاقتُها", [sum((await as(SAL, `/api/dashboard/live-physio-revenue/${Z}/details`)).body?.rows), pFig(Z)], [25000, 25000]);
     same("ج٤. **فرعٌ لا يعرضه لوحُه ⟵ ٤٠٣**: كربلاء (في حسابه بلا علاجٍ طبيعيّ)، وذي قار لمن حسابُه بغداد وحدها",
       [(await as(SAL, `/api/dashboard/live-physio-revenue/${K}/details`)).status,

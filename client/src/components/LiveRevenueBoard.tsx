@@ -7,12 +7,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatNumber } from "@shared/digits";
-import { liveIncomeServiceText, staffText, type LiveIncomeDetail } from "@shared/live_income_detail";
+import { liveIncomeServiceText, staffText, type LiveIncomeDetail, type LiveIncomeDetailRow } from "@shared/live_income_detail";
 
 interface BranchRow {
   id: number;
   name: string;
+  /** ما دخل وحده — الاسترجاعُ لا يُخصم منه. */
   today: number;
+  refunded: number;
 }
 
 interface LiveRevenue {
@@ -20,6 +22,7 @@ interface LiveRevenue {
   asOf: string;
   branches: BranchRow[];
   total: number;
+  refundedTotal: number;
   /** لوحُ العلاج الطبيعي بلا فروع: فروعُ الحساب ليُقال السبب (§4.hw التكملة). */
   accountBranches?: { id: number; name: string }[];
 }
@@ -29,7 +32,9 @@ interface LiveRevenue {
  *
  * Counts ONLY `payments`: money a patient actually handed over. Not costs, not
  * invoices raised, not what is owed. The day is bounded exactly as the daily
- * report bounds it (Baghdad midnight), so the two screens can never disagree.
+ * report bounds it (Baghdad midnight). Money refunded to patients is NOT deducted
+ * here: it is shown apart, in red (owner's request 2026-12-22) — the cash book
+ * and the reports carry the net.
  *
  * Admin only — the server refuses anyone else, this merely keeps it off screen.
  */
@@ -110,9 +115,32 @@ function LockScreenToggle() {
   );
 }
 
+/** سطرٌ واحد في التفصيل — واردٌ أو استرجاع. */
+function DetailRow({ r, hidden }: { r: LiveIncomeDetailRow; hidden: boolean }) {
+  return (
+    <li className="flex items-start gap-3 px-3 py-2.5" data-testid={`live-revenue-detail-row-${r.id}`}>
+      <span className="shrink-0 w-16 text-xs text-slate-500 tabular-nums pt-0.5" dir="rtl">{r.time}</span>
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <p className="text-sm font-medium text-slate-800 break-words">
+          {hidden
+            ? <span data-testid="detail-patient-masked">{PRIVACY_MASK}</span>
+            : <Link href={`/patients/${r.patientId}`} className="text-primary hover:underline" data-testid={`detail-patient-${r.id}`}>
+                {r.patientName}{r.patientCode ? <span className="text-xs text-slate-500 font-normal"> · <span dir="ltr">{r.patientCode}</span></span> : null}
+              </Link>}
+        </p>
+        <p className="text-xs text-slate-600 break-words">{liveIncomeServiceText(r)}</p>
+        <p className="text-xs text-slate-500">سجّله: {staffText(r.staff)}</p>
+      </div>
+      <span className={`shrink-0 text-sm font-bold tabular-nums ${!hidden && r.amount < 0 ? "text-red-700" : "text-slate-800"}`} dir="ltr">
+        {hidden ? PRIVACY_MASK : `${r.amount < 0 ? "−" : ""}${formatNumber(Math.abs(r.amount))}`}
+      </span>
+    </li>
+  );
+}
+
 /**
  * **تفصيلُ الفرع** (§4.ic — طلبُ المالك ٢٠٢٦-١٢-٠٣): «إذا ضغطتُ على الفرع يظهر تفصيلُ كلّ مبلغ — بأيّ ساعةٍ دخل، ومن أيّ خدمة، ومن أيّ مريض، ومن أيّ موظّف».
- * من نقطة اللوح نفسِه (`…/:branchId/details`) فمجموعُ السطور رقمُ البطاقة، ويتحدّث كاللوح ما دامت النافذةُ مفتوحة، والأحدثُ أوّلاً.
+ * من نقطة اللوح نفسِه (`…/:branchId/details`) فمجموعُ الوارد رقمُ البطاقة والاسترجاعُ معزولٌ تحته بالأحمر، ويتحدّث كاللوح ما دامت النافذةُ مفتوحة، والأحدثُ أوّلاً.
  * **والعينُ تُخفي المبالغَ وأسماءَ المرضى ورموزَهم هنا أيضاً** (§4.df).
  */
 function BranchDetailDialog({ endpoint, branch, hidden, onClose }: { endpoint: string; branch: BranchRow | null; hidden: boolean; onClose: () => void }) {
@@ -132,6 +160,8 @@ function BranchDetailDialog({ endpoint, branch, hidden, onClose }: { endpoint: s
     retry: false,
   });
   const money = (n: number) => (hidden ? PRIVACY_MASK : formatNumber(n));
+  const income = (data?.rows ?? []).filter((r) => r.amount > 0);
+  const refunds = (data?.rows ?? []).filter((r) => r.amount < 0);
   return (
     <Dialog open={Boolean(branch)} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="max-w-2xl" dir="rtl" data-testid="live-revenue-detail">
@@ -146,30 +176,25 @@ function BranchDetailDialog({ endpoint, branch, hidden, onClose }: { endpoint: s
         {data && (
           <div className="space-y-3">
             <div className="flex items-center justify-between rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3" data-testid="live-revenue-detail-total">
-              <span className="text-sm text-emerald-900/80">{data.rows.length ? `عدد المبالغ: ${formatNumber(data.rows.length)}` : "لا مبالغ اليوم بعد"}</span>
+              <span className="text-sm text-emerald-900/80">{income.length ? `عدد المبالغ: ${formatNumber(income.length)}` : "لا مبالغ اليوم بعد"}</span>
               <span className="text-xl font-bold text-emerald-800 tabular-nums">{money(data.total)} <span className="text-sm font-normal">د.ع</span></span>
             </div>
-            <ul className="divide-y rounded-xl border" data-testid="live-revenue-detail-rows">
-              {data.rows.map((r) => (
-                <li key={r.id} className="flex items-start gap-3 px-3 py-2.5" data-testid={`live-revenue-detail-row-${r.id}`}>
-                  <span className="shrink-0 w-16 text-xs text-slate-500 tabular-nums pt-0.5" dir="rtl">{r.time}</span>
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="text-sm font-medium text-slate-800 break-words">
-                      {hidden
-                        ? <span data-testid="detail-patient-masked">{PRIVACY_MASK}</span>
-                        : <Link href={`/patients/${r.patientId}`} className="text-primary hover:underline" data-testid={`detail-patient-${r.id}`}>
-                            {r.patientName}{r.patientCode ? <span className="text-xs text-slate-500 font-normal"> · <span dir="ltr">{r.patientCode}</span></span> : null}
-                          </Link>}
-                    </p>
-                    <p className="text-xs text-slate-600 break-words">{liveIncomeServiceText(r)}</p>
-                    <p className="text-xs text-slate-500">سجّله: {staffText(r.staff)}</p>
-                  </div>
-                  <span className={`shrink-0 text-sm font-bold tabular-nums ${!hidden && r.amount < 0 ? "text-red-700" : "text-slate-800"}`} dir="ltr">
-                    {hidden ? PRIVACY_MASK : `${r.amount < 0 ? "−" : ""}${formatNumber(Math.abs(r.amount))}`}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            {income.length > 0 && (
+              <ul className="divide-y rounded-xl border" data-testid="live-revenue-detail-rows">
+                {income.map((r) => <DetailRow key={r.id} r={r} hidden={hidden} />)}
+              </ul>
+            )}
+            {refunds.length > 0 && (
+              <div className="rounded-xl border border-red-200 overflow-hidden" data-testid="live-revenue-detail-refunds">
+                <div className="flex items-center justify-between bg-red-50 border-b border-red-200 px-4 py-3">
+                  <span className="text-sm text-red-900/80">مسترجع للمرضى: {formatNumber(refunds.length)}</span>
+                  <span className="text-xl font-bold text-red-700 tabular-nums" data-testid="live-revenue-detail-refunded">{money(data.refunded)} <span className="text-sm font-normal">د.ع</span></span>
+                </div>
+                <ul className="divide-y">
+                  {refunds.map((r) => <DetailRow key={r.id} r={r} hidden={hidden} />)}
+                </ul>
+              </div>
+            )}
           </div>
         )}
       </DialogContent>
@@ -281,6 +306,11 @@ export function LiveRevenueBoard({ privacy, variant = "all" }: { privacy?: { hid
               <Amount value={b.today} hidden={hidden} />
               <span className="text-sm font-normal text-muted-foreground mr-1">د.ع</span>
             </p>
+            {b.refunded > 0 && (
+              <p className="mt-1 text-sm font-medium text-red-700 tabular-nums" data-testid={`live-revenue-refunded-${b.id}`}>
+                مسترجع: <Amount value={b.refunded} hidden={hidden} /> د.ع
+              </p>
+            )}
           </Card>
         ))}
       </div>
@@ -303,10 +333,17 @@ export function LiveRevenueBoard({ privacy, variant = "all" }: { privacy?: { hid
               <p className="text-xs text-emerald-900/50">{data.date}</p>
             </div>
           </div>
-          <p className="text-3xl md:text-4xl font-extrabold text-emerald-800 tabular-nums">
-            <Amount value={data.total} hidden={hidden} />
-            <span className="text-base font-normal mr-1">د.ع</span>
-          </p>
+          <div>
+            <p className="text-3xl md:text-4xl font-extrabold text-emerald-800 tabular-nums">
+              <Amount value={data.total} hidden={hidden} />
+              <span className="text-base font-normal mr-1">د.ع</span>
+            </p>
+            {data.refundedTotal > 0 && (
+              <p className="mt-1 text-base font-bold text-red-700 tabular-nums" data-testid="live-revenue-refunded-total">
+                مسترجع: <Amount value={data.refundedTotal} hidden={hidden} /> د.ع
+              </p>
+            )}
+          </div>
         </div>
       </Card>
     </div>

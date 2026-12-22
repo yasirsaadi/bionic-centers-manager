@@ -181,7 +181,23 @@ async function main() {
     const incTitles = calls.filter((c) => c.payload.tag === "live-income").map((c) => String(c.payload.title));
     same("ج١هـ. **نقصُ الوارد (تصحيحٌ أو حذف) ⟵ لا إشعار**، والمبلغُ التالي «وارد جديد» بمقداره وحده",
       [!!dec.body?.id, afterDecrease, incTitles.length, /^وارد جديد: \+2,500 د\.ع · /.test(incTitles[0] ?? "")], [true, 0, 1, true]);
+    //  **الاسترجاعُ لا يُنقص رقمَ شاشة القفل** (طلبُ المالك ٢٠٢٦-١٢-٢٢)، ولا يُرسل.
+    const beforeRef = (await http("GET", "/api/dashboard/live-revenue", sess(ADMIN, true))).body;
     calls.length = 0;
+    const refId = (await q(`INSERT INTO payments (patient_id, branch_id, amount, date) VALUES ($1,$2,-30000,now() at time zone 'utc') RETURNING id`, [pid, BR]))[0].id;
+    await live.pushLiveIncome();
+    const afterRef = (await http("GET", "/api/dashboard/live-revenue", sess(ADMIN, true))).body;
+    same("ج١و. **استرجاعٌ ⟵ لا إشعار والواردُ كما هو** والمسترجَعُ وحده زاد",
+      [calls.length, afterRef.total - beforeRef.total, afterRef.refundedTotal - beforeRef.refundedTotal], [0, 0, 30000]);
+    await q(`DELETE FROM payments WHERE id=$1`, [refId]);
+    //  **أساسٌ محفوظٌ قبل هذا التغيير كان صافياً** ⟵ يُجدَّد بلا إشعارٍ كاذب بمبلغ الاسترجاع.
+    const cur = JSON.parse((await q(`SELECT setting_value FROM system_settings WHERE setting_key='live_income_push_last'`))[0].setting_value);
+    const { basis: _b, ...old } = cur;
+    await q(`UPDATE system_settings SET setting_value=$1 WHERE setting_key='live_income_push_last'`,
+      [JSON.stringify({ ...old, sig: "صافٍ", amounts: { ...old.amounts, [String(BR)]: old.amounts[String(BR)] - 30000 } })]);
+    await live.pushLiveIncome();
+    const renewed = JSON.parse((await q(`SELECT setting_value FROM system_settings WHERE setting_key='live_income_push_last'`))[0].setting_value);
+    same("ج١ز. **الأساسُ الصافي القديم لا يُقرأ «وارداً جديداً»** — يُجدَّد ولا يُرسل", [calls.length, renewed.basis, renewed.sig === cur.sig], [0, "income", true]);
     calls.length = 0;
     await http("PUT", "/api/live-income-push", sess(RECV, false), { enabled: true }); //  كتابةٌ ناجحة؟ لا — ٤٠٣. فكتابةٌ ناجحةٌ لا تمسّ المال:
     await http("POST", "/api/push/subscribe", sess(RECV, false), { endpoint: "https://fcm.googleapis.com/fcm/send/recv", keys: { p256dh: P256, auth: AUTH } });
