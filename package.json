@@ -197,6 +197,7 @@
     "test:today-summary": "tsx server/today_summary.test.ts",
     "test:refunds-report": "tsx server/refunds_report.test.ts",
     "test:invoice-print": "tsx server/invoice_print.test.ts",
+    "test:invoice-follow": "tsx server/invoice_follow.test.ts",
     "test:registry-export-services": "tsx client/src/pages/registry_export_services.test.ts",
     "test:daily-report-scope": "tsx server/daily_report_scope.test.ts",
     "test:daily-report-rows": "tsx client/src/pages/daily_report_rows.test.ts",

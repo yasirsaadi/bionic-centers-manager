@@ -15,6 +15,7 @@ import { startNotificationDispatcher } from "./patient_notifications/dispatcher"
 import { startInstallmentReminders } from "./installments/reminders";
 import { startAppointmentReminders } from "./patient_portal/notify";
 import { startHospitalRatioReconcile } from "./hospital_ratio/scheduler";
+import { startInvoiceFollow } from "./accounting/invoice_follow";
 import { startLiveIncomePush } from "./live_income/push";
 import { startApprovalEscalation } from "./approval_escalation/store";
 import { installJsonParsers } from "./json_body";
@@ -183,6 +184,7 @@ app.use((req, res, next) => {
       startAppointmentReminders();
       //  نسبةُ مستشفى العين تُعزل وحدها (§4.fz): بعد كلّ كتابة، وكلَّ ليلة، وعند الإقلاع.
       startHospitalRatioReconcile();
+      startInvoiceFollow();
       startLiveIncomePush();
       //  §4.jy — تحويلُ الاعتماد المتأخّر إلى مدير الفرع: دورةٌ كلَّ دقيقة (التحويلُ والتذكيرُ وملخّصُ المالك).
       startApprovalEscalation();
