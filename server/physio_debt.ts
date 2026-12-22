@@ -2,7 +2,7 @@
 // الحسابُ من `physioSessionStateFrom` (قاعدةُ الاسترجاع نفسُها، §4.hs) و`physioUnattended`؛ وهنا القراءةُ وتوزيعُها على فروع القسم.
 import { sql } from "drizzle-orm";
 import { db } from "./db";
-import { BALANCE_ONLY_COST_SOURCE } from "@shared/cost_ledger";
+import { BALANCE_ONLY_COST_SOURCE, DEVICE_COST_SOURCES } from "@shared/cost_ledger";
 import { physioSessionRows } from "@shared/physio_sheet_view";
 import { PHYSIO_PRICE_SWITCH_DAY } from "@shared/patient_refunds";
 import { physioUnattended, type PhysioUnattended } from "@shared/physio_unattended";
@@ -33,7 +33,7 @@ export async function loadPhysioUnattended(): Promise<Map<number, PatientUnatten
   if (!cases.length) return out;
   const caseIds = sql.join(cases.map((c) => sql`${Number(c.id)}`), sql`, `);
   const patientIds = sql.join(cases.map((c) => sql`${Number(c.patient_id)}`), sql`, `);
-  const [pays, visits, returns, costs] = await Promise.all([
+  const [pays, visits, returns, costs, loose] = await Promise.all([
     list(sql`
       SELECT id, case_id, branch_id, payment_treatment_type, session_count, is_free_sessions, returned_sessions, amount,
              ((date + interval '3 hours')::date)::text AS day FROM payments WHERE case_id IN (${caseIds}) ORDER BY date, id`),
@@ -48,7 +48,13 @@ export async function loadPhysioUnattended(): Promise<Map<number, PatientUnatten
              COALESCE(SUM(amount) FILTER (WHERE source <> ${BALANCE_ONLY_COST_SOURCE} AND (created_at + interval '3 hours')::date >= ${PHYSIO_PRICE_SWITCH_DAY}::date), 0) AS recent,
              COALESCE(SUM(amount) FILTER (WHERE source <> ${BALANCE_ONLY_COST_SOURCE}), 0) AS dated
         FROM cost_entries WHERE case_id IN (${caseIds}) GROUP BY 1, 2`),
+    //  كلفٌ قديمة بلا قسمٍ ولا جهاز — تحمل ما لم يُقيَّد على القسم.
+    list(sql`
+      SELECT patient_id, branch_id, SUM(amount) AS amt FROM cost_entries
+       WHERE patient_id IN (${patientIds}) AND case_id IS NULL AND device_episode_id IS NULL
+         AND source NOT IN (${sql.join(DEVICE_COST_SOURCES.map((x) => sql`${x}`), sql`, `)}) GROUP BY 1, 2`),
   ]);
+  const looseOf = groupBy(loose, (r) => Number(r.patient_id));
   const paysOf = groupBy(pays, (r) => Number(r.case_id)), visitsOf = groupBy(visits, (r) => Number(r.patient_id));
   const returnsOf = groupBy(returns, (r) => Number(r.case_id)), costsOf = groupBy(costs, (r) => Number(r.case_id));
   for (const c of cases) {
@@ -75,15 +81,23 @@ export async function loadPhysioUnattended(): Promise<Map<number, PatientUnatten
     if (u.amount <= 0 && !u.unknown) continue;
     const byBranch = new Map<number, number>();
     let left = u.amount;
-    const unpaid = new Map<number, number>((costsOf.get(id) ?? []).filter((r) => r.branch_id != null).map((r) => [Number(r.branch_id), Number(r.amt)]));
-    for (const x of payments) if (x.branch_id != null) unpaid.set(Number(x.branch_id), (unpaid.get(Number(x.branch_id)) ?? 0) - Number(x.amount));
+    //  كلُّ مبلغٍ على الفرع الذي يحمله في `getPatientBranchBalances`: القيدُ بلا فرع وما لا قيدَ له على فرع التسجيل.
+    const home = Number(c.home), unpaid = new Map<number, number>();
+    const add = (br: number | null, n: number) => { const k = br == null ? home : Number(br); unpaid.set(k, (unpaid.get(k) ?? 0) + n); };
+    let untagged = Number(c.cost);
+    for (const r of costsOf.get(id) ?? []) { add(r.branch_id, Number(r.amt)); untagged -= Number(r.amt); }
+    for (const r of untagged > 0 ? looseOf.get(pid) ?? [] : []) {
+      const n = Math.min(untagged, Math.max(0, Number(r.amt)));
+      add(r.branch_id, n); untagged -= n;
+    }
+    if (untagged > 0) add(null, untagged);
+    for (const x of payments) if (x.branch_id != null) add(x.branch_id, -Number(x.amount));
     const own = Number(c.branch_id ?? c.home);
     for (const [br, n] of Array.from(unpaid).sort((a, b) => Number(b[0] === own) - Number(a[0] === own))) {
       const k = Math.min(left, Math.max(0, n));
       if (k > 0) { byBranch.set(br, k); left -= k; }
     }
-    //  كلفةٌ قديمة بلا قيدٍ على القسم — على فرع القسم.
-    if (left > 0) byBranch.set(own, (byBranch.get(own) ?? 0) + left);
+    if (left > 0) byBranch.set(home, (byBranch.get(home) ?? 0) + left);
     out.set(pid, { ...u, caseId: id, byBranch });
   }
   return out;

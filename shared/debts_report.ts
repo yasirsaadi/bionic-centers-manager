@@ -3,7 +3,7 @@
 // قاعدةٌ واحدة للشاشة والورقة والخادم. الأرصدةُ من `storage.getPatientBranchBalances` وحدها (§4.bc)، وهنا التاريخُ والملاحظةُ والمجاميع.
 import { formatNumber } from "./digits";
 import { countPhrase } from "./staff_greeting";
-import { BALANCE_ONLY_COST_SOURCE } from "./cost_ledger";
+import { BALANCE_ONLY_COST_SOURCE, DEVICE_COST_SOURCES } from "./cost_ledger";
 
 export const DEBTS_REPORT_API = "/api/accounting/debts-report";
 export const DEBTS_PRINT_PATH = "/accounting/debts/print";
@@ -68,9 +68,6 @@ export interface CostMove {
 }
 
 type Lot = CostMove & { left: number };
-
-/** قيودٌ للأجهزة قطعاً ولو كُتبت قبل أن يحمل القيدُ قسمَه. */
-const DEVICE_COST_SOURCES: readonly string[] = ["assign_manufacturing", "maintenance"];
 
 /**
  *  الكلفُ وما بقي من كلٍّ منها بعد القيود السالبة: السالبُ (إلغاءٌ أو تخفيض) يُطرح من كلفة جهازه، ثمّ من كلفة قسمه، ثمّ من كلفةٍ بلا قسمٍ ولا جهاز، ثمّ من أحدث ما سبقه —

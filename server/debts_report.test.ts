@@ -238,6 +238,11 @@ async function main() {
     await q(`UPDATE payments SET date = '2026-10-11 09:00', session_count = 10 WHERE patient_id = $1`, [back]);
     await q(`INSERT INTO payments (patient_id, branch_id, amount, date, case_id, returned_sessions) SELECT patient_id, branch_id, -125000, '2026-10-20 09:00', case_id, $2::jsonb FROM payments WHERE patient_id = $1`, [back, JSON.stringify([{ treatmentType: T, sessionCount: 5 }])]);
     await q(`INSERT INTO payments (patient_id, branch_id, amount, date, case_id, payment_treatment_type, session_count) SELECT patient_id, branch_id, 35000, '2026-11-21 09:00', case_id, $2, 1 FROM payments WHERE patient_id = $1 AND amount > 0`, [back, T]);
+    //  مسجَّلان في أ وقسمُهما في ب: كلفةٌ بلا فرع (على فرع التسجيل)، وكلفةٌ في أ بلا قسم.
+    for (const [n, set] of [["بلافرع", "branch_id = NULL"], ["قديمة", `case_id = NULL, branch_id = ${A}`]]) {
+      const pid = await physio(n, B, { cost: 350_000, plan: 10, attended: 1, paid: 35_000 });
+      await q(`UPDATE patients SET branch_id = ${A} WHERE id = $1`, [pid]); await q(`UPDATE cost_entries SET ${set} WHERE patient_id = $1`, [pid]);
+    }
     const ph3 = (await http(API, S.admin)).body, row3 = (n: string, k = "rows") => { const r = ph3.groups.find((x: any) => x.branchId === B)[k].find((x: any) => x.patientName === `${MARK} ${n}`); return r && [r.remaining, r.unattended, r.unattendedSessions]; };
     same("هـ١٦. **والباقيةُ بسعر يوم شرائها**: خدمةُ ٢٥ ألفاً مع عشرٍ بالسعر القديم تبقى ديناً", row3("تشرين"), [25000, 225000, 9]);
     same("هـ١٧. وعشرٌ قديمةٌ حضرها ودفعها ثمّ عشرٌ بالسعر الجديد لم يحضرها: لا دين", [row3("السعران"), row3("السعران", "idle")], [undefined, [0, 350000, 10]]);
@@ -257,6 +262,8 @@ async function main() {
     const legacy = (source: string) => debtSince([mv("2026-01-01", 250), mv("2026-11-05", 1000, { caseId: 9, source }), mv("", -225, { caseId: 3 })], 1000);
     const legacyDevice = debtSince([mv("2026-01-01", 250), mv("2026-11-05", 1000, { source: "assign_manufacturing" }), mv("", -225, { caseId: 3 })], 1000);
     same("هـ٢٥. **وكلفةُ جلساتٍ بلا قسم لا تُنقص كلفةَ الجهاز**: يومُ الدين يومُ الجهاز", [legacy("new_service"), legacyDevice], ["2026-11-05", "2026-11-05"]);
+    const atA = (n: string) => { const r = ph3.groups.find((x: any) => x.branchId === A).rows.find((x: any) => x.patientName === `${MARK} ${n}`); return r && [r.remaining, r.unattended]; };
+    same("هـ٢٦. **وما لم يُحضر على الفرع الذي يحمل كلفتَه**: قيدٌ بلا فرع أو بلا قسم", [atA("بلافرع"), atA("قديمة")], [[35000, 315000], [35000, 315000]]);
 
     console.log("\n── د. الصلاحية ──");
     const mineB = (await http(`${API}?branchId=${A}`, S.accB)).body;
