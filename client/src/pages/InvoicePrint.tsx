@@ -1,7 +1,7 @@
 // **فاتورةُ المريض المطبوعة** (§4.ke — طلبُ المالك ٢٠٢٦-١٢-٢٢) — `/invoice/print?id=`.
 //
 // كانت تُرسم بـjsPDF بخطّ «أميري» بلا شعارٍ ولا اسم مركزٍ ولا تفاصيل الجهاز، وحروفُها معكوسة («الإجملاي»). صارت ورقةَ A4 كأوراق المركز
-// الأخرى: ترويسةُ المركز بشعار فرعه وهاتفيه، و«فاتورة إلى»، وتفاصيلُ الجهاز كما سُجّلت، وجدولُ البنود، ومربّعُ المجاميع، والمبلغُ بالكلمات.
+// الأخرى: ترويسةُ المركز بشعار فرعه، وهاتفاه أسفلَ الورقة، و«فاتورة إلى»، وتفاصيلُ الجهاز كما سُجّلت، وجدولُ البنود، ومربّعُ المجاميع، والمبلغُ بالكلمات.
 // **عرضٌ محض**: المبالغُ كما هي في الفاتورة. والفاتورةُ لا تحمل رقمَ جهاز، فإن تعدّدت أجهزةُ المريض اختار الموظّفُ أعلى الصفحة.
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -149,9 +149,6 @@ export default function InvoicePrint() {
                   <div className="n" data-testid="iv-center">{h.centerName}</div>
                   {h.city && <div className="c">{h.city}</div>}
                   {contact?.address && <div className="c">{contact.address}</div>}
-                  {contact && contact.phones.length > 0 && (
-                    <div className="c" data-testid="iv-phones">هاتف: {contact.phones.map((p, i) => <span key={p}>{i ? " · " : ""}<bdi dir="ltr">{p}</bdi></span>)}</div>
-                  )}
                 </div>
                 <div className="iv-title"><div className="ar">فاتورة</div><div className="en" dir="ltr">INVOICE</div></div>
               </header>
@@ -215,10 +212,11 @@ export default function InvoicePrint() {
 
               {inv.notes?.trim() && <div className="iv-notes"><h2>ملاحظات</h2><p>{inv.notes.trim()}</p></div>}
 
-              <div className="iv-sign">
-                <div><span className="line" />توقيع المحاسب</div>
-                <div><span className="line" />توقيع المريض / الجهة</div>
-              </div>
+              {contact && contact.phones.length > 0 && (
+                <footer className="iv-foot" data-testid="iv-phones">
+                  <span>للتواصل</span>{contact.phones.map((p) => <bdi dir="ltr" key={p}>{p}</bdi>)}
+                </footer>
+              )}
             </section>
           </div>
         )}
@@ -269,8 +267,8 @@ const IV_CSS = `
 .iv-money { white-space:nowrap; font-variant-numeric:tabular-nums; }
 .iv-money small { font-size:.75em; }
 .iv-notes p { white-space:pre-wrap; }
-.iv-sign { margin-top:auto; padding-top:14mm; display:grid; grid-template-columns:1fr 1fr; gap:30mm; text-align:center; color:#475569; }
-.iv-sign .line { display:block; border-top:1px solid #64748b; margin-bottom:1.5mm; }
+.iv-foot { margin-top:auto; padding-top:4mm; border-top:2px solid #123a83; display:flex; justify-content:center; align-items:baseline; gap:8mm; font-size:14px; color:#475569; }
+.iv-foot bdi { font-weight:700; color:#123a83; font-variant-numeric:tabular-nums; }
 @media print {
   .no-print { display:none !important; }
   .iv-root { background:#fff !important; }
