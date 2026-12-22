@@ -92,6 +92,9 @@ import { BranchChip } from "@/components/BranchChip";
 //  القائمةُ في ملفٍّ مشترك تقرؤه صفحةُ «دفتر القاصة» أيضاً (§4.ca) — فلا قائمتان تفترقان.
 
 
+//  تبويبُ المحاسبة: الاسمُ تحت الأيقونة على الهاتف، وبجانبها على الشاشات الأوسع — ولا يُخفى على أيّهما.
+const TAB_TRIGGER_CLASS = "relative gap-2 max-md:flex-col max-md:gap-1 max-md:px-1 max-md:py-2 max-md:text-xs";
+
 const CATEGORY_COLORS: Record<string, string> = {
   materials_reserve: "#0f766e",
   payroll_rent: "#1d4ed8",
@@ -1226,7 +1229,7 @@ function ManageExpenseCategories() {
 export default function Accounting() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
   const branchSession = useBranchSession();
   const isAdmin = branchSession?.isAdmin || false;
   //  (كان هنا `isAdminOrManager` — أُزيل في تدقيق لوحة الصلاحيات ٢٠٢٦-٠٩-٣٠: تعديلُ الموردين
@@ -2851,11 +2854,11 @@ export default function Accounting() {
             </div>
           </div>
           
-          {/* Filters */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Filters — على الهاتف صفوفٌ بعرض الشاشة: الفرع · الشهر · من/إلى · التنقّل · التقارير. */}
+          <div className="flex flex-wrap items-center gap-2 max-md:w-full" data-testid="accounting-filters">
             {isAdmin ? (
               <Select value={selectedBranch} onValueChange={setSelectedBranch}>
-                <SelectTrigger className="w-40" data-testid="select-branch">
+                <SelectTrigger className="w-40 max-md:w-full" data-testid="select-branch">
                   <SelectValue placeholder={t.accounting.allBranches} />
                 </SelectTrigger>
                 <SelectContent>
@@ -2868,19 +2871,19 @@ export default function Accounting() {
                 </SelectContent>
               </Select>
             ) : (
-              <Badge variant="outline" className="px-3 py-2 text-sm" data-testid="badge-current-branch">
+              <Badge variant="outline" className="px-3 py-2 text-sm max-md:w-full" data-testid="badge-current-branch">
                 <Building2 className="h-4 w-4 ml-2" />
                 {branchSession?.branchName || t.accounting.branch}
               </Badge>
             )}
             
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 max-md:w-full">
               <label className="text-sm font-medium text-muted-foreground">شهر</label>
               <Select
                 value={pickerMonth}
                 onValueChange={(v) => { setPickerMonth(v); applyMonthRange(pickerYear, v); }}
               >
-                <SelectTrigger className="w-28" data-testid="select-report-month">
+                <SelectTrigger className="w-28 max-md:flex-1" data-testid="select-report-month">
                   <SelectValue placeholder="الشهر" />
                 </SelectTrigger>
                 <SelectContent>
@@ -2893,7 +2896,7 @@ export default function Accounting() {
                 value={pickerYear}
                 onValueChange={(v) => { setPickerYear(v); if (pickerMonth) applyMonthRange(v, pickerMonth); }}
               >
-                <SelectTrigger className="w-24" data-testid="select-report-year">
+                <SelectTrigger className="w-24 max-md:flex-1" data-testid="select-report-year">
                   <SelectValue placeholder="السنة" />
                 </SelectTrigger>
                 <SelectContent>
@@ -2904,23 +2907,23 @@ export default function Accounting() {
               </Select>
             </div>
 
-            <Separator orientation="vertical" className="h-8 mx-1" />
+            <Separator orientation="vertical" className="h-8 mx-1 max-md:hidden" />
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 max-md:min-w-0 max-md:basis-[calc(50%-0.25rem)]">
               <label className="text-sm font-medium text-muted-foreground">من</label>
               <DatePickerIraq
                 value={dateRange.startDate}
                 onChange={(val) => setDateRange(prev => ({ ...prev, startDate: val }))}
-                className="w-36"
+                className="w-36 max-md:w-full max-md:min-w-0 max-md:px-2"
                 data-testid="input-start-date"
               />
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 max-md:min-w-0 max-md:basis-[calc(50%-0.25rem)]">
               <label className="text-sm font-medium text-muted-foreground">إلى</label>
               <DatePickerIraq
                 value={dateRange.endDate}
                 onChange={(val) => setDateRange(prev => ({ ...prev, endDate: val }))}
-                className="w-36"
+                className="w-36 max-md:w-full max-md:min-w-0 max-md:px-2"
                 data-testid="input-end-date"
               />
             </div>
@@ -2935,11 +2938,11 @@ export default function Accounting() {
             </Button>
 
             {/* Day-by-day browsing: RTL — the right arrow goes back in time. */}
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 max-md:basis-[calc(100%-2.75rem)]">
               <Button variant="outline" size="icon" onClick={() => shiftRange(-1)} title="الفترة السابقة" data-testid="button-range-prev">
                 <ChevronRight className="h-4 w-4" />
               </Button>
-              <Button variant="outline" size="sm" onClick={setRangeToToday} data-testid="button-range-today">
+              <Button variant="outline" size="sm" className="max-md:flex-1 max-md:h-9" onClick={setRangeToToday} data-testid="button-range-today">
                 اليوم
               </Button>
               <Button variant="outline" size="icon" onClick={() => shiftRange(1)} title="الفترة التالية" data-testid="button-range-next">
@@ -2947,7 +2950,7 @@ export default function Accounting() {
               </Button>
             </div>
             
-            <Separator orientation="vertical" className="h-8 mx-1" />
+            <Separator orientation="vertical" className="h-8 mx-1 max-md:hidden" />
 
             {/*  الملخّصُ والتقريران من نقاطٍ تشترط «إدارة المحاسبة» — فلا تظهر لموظّف المصاريف وحده (§4.bt). */}
             {fullAccounting && (<>
@@ -2957,18 +2960,18 @@ export default function Accounting() {
                 setDailySummaryDate(new Date().toISOString().split("T")[0]);
                 setIsDailyDialogOpen(true);
               }}
-              className="gap-2"
+              className="gap-2 max-md:flex-auto max-md:gap-1.5 max-md:px-2"
               data-testid="button-daily-summary"
             >
               <Calendar className="h-4 w-4" />
-              <span className="hidden md:inline">ملخص يومي</span>
+              <span>ملخص يومي</span>
             </Button>
 
             <Button
               variant="outline"
               onClick={exportToPDF}
               disabled={!summary}
-              className="gap-2"
+              className="gap-2 max-md:flex-auto max-md:gap-1.5 max-md:px-2"
               data-testid="button-export-pdf"
               title="تصدير التقرير المحاسبي الشامل بصيغة PDF — يشمل الإيرادات والمصاريف والملخّص حسب الفرع"
             >
@@ -2980,7 +2983,7 @@ export default function Accounting() {
               variant="outline"
               onClick={exportToExcel}
               disabled={!summary}
-              className="gap-2"
+              className="gap-2 max-md:flex-auto max-md:gap-1.5 max-md:px-2"
               data-testid="button-export-excel"
               title="تصدير التقرير المحاسبي الشامل بصيغة Excel — للمراجعة أو إرسال للمحاسب الخارجي"
             >
@@ -2992,47 +2995,47 @@ export default function Accounting() {
           </div>
         </div>
 
-        {/* Tabs */}
+        {/* Tabs — الاسمُ ظاهرٌ على كلّ شاشة: تحت الأيقونة على الهاتف وبجانبها على الأوسع؛ وصفّان من أربعةٍ حتى تتّسع الشاشةُ لثمانية. */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className={expensesOnly ? "grid w-full grid-cols-1" : "grid w-full grid-cols-4 md:grid-cols-8 gap-1"}>
+          <TabsList className={expensesOnly ? "grid h-auto w-full grid-cols-1" : `grid h-auto w-full grid-cols-4 gap-1 xl:grid-cols-8 ${dir === "rtl" ? "max-xl:[direction:rtl]" : ""}`}>
             {!expensesOnly && (
-            <TabsTrigger value="dashboard" className="gap-2" data-testid="tab-dashboard">
+            <TabsTrigger value="dashboard" className={TAB_TRIGGER_CLASS} data-testid="tab-dashboard">
               <Calculator className="h-4 w-4" />
-              <span className="hidden md:inline">{t.accounting.tabDashboard}</span>
+              <span>{t.accounting.tabDashboard}</span>
             </TabsTrigger>
             )}
-            <TabsTrigger value="expenses" className="gap-2" data-testid="tab-expenses">
+            <TabsTrigger value="expenses" className={TAB_TRIGGER_CLASS} data-testid="tab-expenses">
               <Receipt className="h-4 w-4" />
-              <span className="hidden md:inline">{t.accounting.tabExpenses}</span>
+              <span>{t.accounting.tabExpenses}</span>
             </TabsTrigger>
             {!expensesOnly && (<>
-            <TabsTrigger value="invoices" className="gap-2" data-testid="tab-invoices">
+            <TabsTrigger value="invoices" className={TAB_TRIGGER_CLASS} data-testid="tab-invoices">
               <FileText className="h-4 w-4" />
-              <span className="hidden md:inline">{t.accounting.tabInvoices}</span>
+              <span>{t.accounting.tabInvoices}</span>
             </TabsTrigger>
-            <TabsTrigger value="reports" className="gap-2" data-testid="tab-reports">
+            <TabsTrigger value="reports" className={TAB_TRIGGER_CLASS} data-testid="tab-reports">
               <PieChart className="h-4 w-4" />
-              <span className="hidden md:inline">{t.accounting.tabReports}</span>
+              <span>{t.accounting.tabReports}</span>
             </TabsTrigger>
-            <TabsTrigger value="analytics" className="gap-2" data-testid="tab-analytics">
+            <TabsTrigger value="analytics" className={TAB_TRIGGER_CLASS} data-testid="tab-analytics">
               <BarChart3 className="h-4 w-4" />
-              <span className="hidden md:inline">{t.accounting.tabAnalytics}</span>
+              <span>{t.accounting.tabAnalytics}</span>
             </TabsTrigger>
-            <TabsTrigger value="debtors" className="gap-2" data-testid="tab-debtors">
+            <TabsTrigger value="debtors" className={TAB_TRIGGER_CLASS} data-testid="tab-debtors">
               <AlertCircle className="h-4 w-4" />
-              <span className="hidden md:inline">{t.accounting.tabDebtors}</span>
+              <span>{t.accounting.tabDebtors}</span>
             </TabsTrigger>
-            <TabsTrigger value="vendors" className="gap-2" data-testid="tab-vendors">
+            <TabsTrigger value="vendors" className={TAB_TRIGGER_CLASS} data-testid="tab-vendors">
               <Building2 className="h-4 w-4" />
-              <span className="hidden md:inline">الموردون</span>
+              <span>الموردون</span>
             </TabsTrigger>
-            <TabsTrigger value="anomalies" className="gap-2" data-testid="tab-anomalies">
+            <TabsTrigger value="anomalies" className={TAB_TRIGGER_CLASS} data-testid="tab-anomalies">
               <AlertCircle className="h-4 w-4" />
-              <span className="hidden md:inline">تنبيهات</span>
+              <span>تنبيهات</span>
               {visibleAnomalies.length > 0 && (
                 <Badge
                   variant={visibleAnomalies.some((a) => a.severity === "high") ? "destructive" : "secondary"}
-                  className="h-5 min-w-[20px] px-1.5 tabular-nums"
+                  className="h-5 min-w-[20px] justify-center px-1.5 tabular-nums max-md:absolute max-md:end-1 max-md:top-1 max-md:h-4 max-md:min-w-4 max-md:px-1 max-md:text-[10px]"
                 >
                   {toArabicIndicDigits(visibleAnomalies.length)}
                 </Badge>
