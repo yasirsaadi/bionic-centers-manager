@@ -1,0 +1,174 @@
+// «المديونيات» بالفرع والفترة (§4.kf). قاعدة محلّية: `npm run test:debts-report`.
+// (١) كلُّ فرعٍ بمدينيه ومجموعُه = «الديون» في لوحة المحاسبة، (٢) والمتبقي في الملفّ = ما تعرضه صفحةُ المريض من نقطتها،
+// (٣) والفترةُ على يوم بداية الدين الباقي، (٤) وغيرُ المسؤول على فرعه وحده.
+
+import express from "express";
+import { createServer } from "http";
+import { pool } from "./db";
+import { registerRoutes } from "./routes";
+import { storage } from "./storage";
+import { branchMoves, debtFileNote, debtSince, type CostMove } from "@shared/debts_report";
+
+const DBURL = process.env.DATABASE_URL || "";
+if (!/test|localhost|127\.0\.0\.1/.test(DBURL)) {
+  console.error("Refusing to run: point DATABASE_URL at a LOCAL TEST database.");
+  process.exit(1);
+}
+
+let failures = 0;
+function check(cond: boolean, msg: string, detail = "") {
+  if (!cond) failures++;
+  console.log(`${cond ? "✅" : "❌ FAIL"}  ${msg}${cond ? "" : `\n      ${detail}`}`);
+}
+function same(msg: string, got: unknown, expected: unknown) {
+  check(JSON.stringify(got) === JSON.stringify(expected), msg,
+    `expected: ${JSON.stringify(expected)}\n      got:      ${JSON.stringify(got)}`);
+}
+
+const PORT = 6781;
+const BASE = `http://127.0.0.1:${PORT}`;
+const MARK = "اختبار-كشف-الديون";
+const A = 9010, B = 9011;            // A مثلُ كربلاء (فرعُ التسجيل) · B مثلُ ذي قار (فرعُ الخدمة والدفع)
+const ADMIN = 9896, ACC_A = 9897, ACC_B = 9898;
+const perms = { canViewPatients: true, canManageAccounting: true };
+const S = {
+  admin: { userId: ADMIN, role: "admin", isAdmin: true, branchId: 0, accessibleBranches: [A, B], displayName: "adm", permissions: perms },
+  accA: { userId: ACC_A, role: "branch_manager", isAdmin: false, branchId: A, accessibleBranches: [A], displayName: "محاسب أ", permissions: perms },
+  accB: { userId: ACC_B, role: "branch_manager", isAdmin: false, branchId: B, accessibleBranches: [B], displayName: "محاسب ب", permissions: perms },
+};
+
+async function q<T = any>(t: string, p: any[] = []): Promise<T[]> {
+  return (await pool.query(t, p)).rows as T[];
+}
+async function http(path: string, session: any) {
+  const res = await fetch(BASE + path, {
+    headers: { "x-test-session": Buffer.from(JSON.stringify(session), "utf8").toString("base64") },
+  });
+  let json: any = null;
+  try { json = await res.json(); } catch { /* empty */ }
+  return { status: res.status, body: json };
+}
+async function cleanup() {
+  const ids = `SELECT id FROM patients WHERE referral_source = '${MARK}'`;
+  await q(`DELETE FROM payments WHERE patient_id IN (${ids})`);
+  await q(`DELETE FROM cost_entries WHERE patient_id IN (${ids})`);
+  await q(`DELETE FROM patient_contacts WHERE patient_id IN (${ids})`);
+  await q(`DELETE FROM patients WHERE referral_source = '${MARK}'`);
+}
+async function mk(label: string, branchId: number, totalCost: number) {
+  const [r] = await q<{ id: number }>(
+    `INSERT INTO patients (name, phone, referral_source, age, height, weight, medical_condition, branch_id,
+       is_amputee, is_medical_support, is_physiotherapy, total_cost, patient_classification)
+     VALUES ($1,'07701234567',$2,'40','170','70','x',$3,true,false,false,$4,'new') RETURNING id`,
+    [`${MARK} ${label}`, MARK, branchId, totalCost]);
+  return r.id;
+}
+const cost = (pid: number, br: number | null, amt: number, day: string, source = "assign_manufacturing") =>
+  q(`INSERT INTO cost_entries (patient_id, branch_id, amount, source, created_at) VALUES ($1,$2,$3,$4,$5)`, [pid, br, amt, source, day]);
+const pay = (pid: number, br: number, amt: number) =>
+  q(`INSERT INTO payments (patient_id, branch_id, amount, date) VALUES ($1,$2,$3, now())`, [pid, br, amt]);
+
+async function main() {
+  await q(`INSERT INTO branches (id,name) VALUES (${A},'كشف-أ'),(${B},'كشف-ب') ON CONFLICT DO NOTHING`);
+  for (const [id, role, br] of [[ADMIN, "admin", A], [ACC_A, "branch_manager", A], [ACC_B, "branch_manager", B]] as any[]) {
+    await q(`INSERT INTO system_users (id,username,password_hash,display_name,role,branch_id,branch_ids,is_active,can_view_patients,can_manage_accounting)
+             VALUES ($1,$2,'x','مستخدم',$3,$4,$5::jsonb,true,true,true)
+             ON CONFLICT (id) DO UPDATE SET role=EXCLUDED.role, branch_id=EXCLUDED.branch_id, branch_ids=EXCLUDED.branch_ids,
+               is_active=true, can_view_patients=true, can_manage_accounting=true`, [id, `dr_u${id}`, role, br, JSON.stringify([br])]);
+  }
+  await cleanup();
+
+  const app = express();
+  app.use(express.json());
+  app.use((r: any, _res, next) => {
+    const h = r.headers["x-test-session"];
+    r.session = h ? { branchSession: JSON.parse(Buffer.from(h, "base64").toString("utf8")) } : {};
+    next();
+  });
+  const realUse = app.use.bind(app);
+  (app as any).use = (...args: any[]) =>
+    (args.length === 1 && typeof args[0] === "function" && args[0].name === "session") ? app : realUse(...(args as [any]));
+  const httpServer = createServer(app);
+  await registerRoutes(httpServer, app);
+  httpServer.listen(PORT);
+  await new Promise((r) => httpServer.once("listening", r));
+
+  try {
+    //  زين: مسجَّلٌ في أ، دَينُه في ب من يناير، ثمّ كلفةٌ ثانية في مايو؛ دفع الأولى وبعضَ الثانية ⟵ الدينُ من مايو.
+    const Z = await mk("زين", A, 1_500_000);
+    await cost(Z, B, 1_000_000, "2026-01-10 09:00"); await cost(Z, B, 500_000, "2026-05-31 22:30"); await pay(Z, B, 1_200_000);
+    //  هدى: في أ من مارس، ولم تدفع.
+    const H = await mk("هدى", A, 400_000); await cost(H, A, 400_000, "2026-03-05 09:00");
+    //  رنا: عليها ٦٠٠ في أ، ودفعت ٦٠٠ في ب — ملفُّها مسدَّد.
+    const R = await mk("رنا", A, 600_000); await cost(R, A, 600_000, "2026-04-01 09:00"); await pay(R, B, 600_000);
+    //  سعاد: عليها في الفرعين.
+    const S2 = await mk("سعاد", A, 300_000); await cost(S2, A, 200_000, "2026-02-01 09:00"); await cost(S2, B, 100_000, "2026-02-02 09:00");
+    //  نور: قيدٌ بلا فرع — على فرع التسجيل، ولا يضيع.
+    const N = await mk("نور", A, 50_000); await cost(N, null, 50_000, "2026-02-01 09:00");
+    //  محذوف: لا يظهر.
+    const X = await mk("محذوف", A, 70_000); await cost(X, A, 70_000, "2026-02-01 09:00"); await q(`UPDATE patients SET deleted_at = now(), deleted_total_cost = 70000, deleted_total_paid = 0, deleted_remaining = 70000, deleted_needed_admin = false, deleted_reason = 'x', restore_until = now() + interval '30 days',
+      deleted_pending_json = '{"pendingCharges":0,"pendingDiscounts":0,"pendingPriceRequests":0,"openFollowups":0,"openSettlements":0}'::jsonb WHERE id = $1`, [X]);
+
+    const API = "/api/accounting/debts-report";
+    const view = (rep: any, br: number) => (rep.groups.find((g: any) => g.branchId === br)?.rows ?? [])
+      .map((r: any) => [r.patientName.replace(`${MARK} `, ""), r.remaining, r.fileRemaining]);
+
+    console.log("── أ. بالفرع ──");
+    const all = (await http(API, S.admin)).body;
+    same("أ١. فرعُ التسجيل", view(all, A), [["رنا", 600000, 0], ["هدى", 400000, 400000], ["سعاد", 200000, 300000], ["نور", 50000, 50000]]);
+    same("أ٢. فرعُ الخدمة", view(all, B), [["زين", 300000, 300000], ["سعاد", 100000, 300000]]);
+    const g = (br: number) => all.groups.find((x: any) => x.branchId === br);
+    same("أ٣. **مجموعُ كلّ فرع = «الديون» في لوحة المحاسبة**", [g(A).total, g(B).total],
+      [(await storage.getAccountingSummary(A)).totalRemaining, (await storage.getAccountingSummary(B)).totalRemaining]);
+    same("أ٤. ومجموعُ الملفّات = «الديون» لكلّ الفروع", all.filesTotal, (await storage.getAccountingSummary()).totalRemaining);
+    same("أ٥. والفرقُ رنا وحدها (دفعت في فرعٍ آخر)", all.total - all.filesTotal, 600000);
+    same("أ٦. والمريضُ في فرعين يُعدّ مرّة", [all.patients, g(A).count + g(B).count], [5, 6]);
+
+    console.log("\n── ب. مطابقةُ ملفّ المريض ──");
+    for (const [name, id] of [["زين", Z], ["هدى", H], ["رنا", R], ["سعاد", S2], ["نور", N]] as [string, number][]) {
+      const p = (await http(`/api/patients/${id}`, S.admin)).body;
+      const page = p.totalCost - (p.payments ?? []).reduce((s: number, x: any) => s + x.amount, 0);
+      const row = all.groups.flatMap((x: any) => x.rows).find((r: any) => r.patientId === id);
+      same(`ب. ${name}: المتبقي في الملفّ كصفحته`, row.fileRemaining, page);
+    }
+    same("ب٦. الملاحظة", [debtFileNote({ remaining: 600000, fileRemaining: 0 }), debtFileNote({ remaining: 200000, fileRemaining: 300000 }), debtFileNote({ remaining: 5, fileRemaining: 5 })],
+      ["ملفُّه الكامل مسدَّد — له رصيدٌ في فرعٍ آخر", "وعليه في فرعٍ آخر 100,000", null]);
+
+    console.log("\n── ج. الفترة ──");
+    const names = async (qs: string) => (await http(`${API}?${qs}`, S.admin)).body.groups.flatMap((x: any) => x.rows.map((r: any) => r.patientName.replace(`${MARK} `, ""))).sort();
+    same("ج١. **يومُ بغداد**: ٢٢:٣٠ بتوقيت UTC في ٣١ مايو هو ١ حزيران، والمبلغُ الباقي كلُّه", [await names("from=2026-06-01&to=2026-06-30"), await names("from=2026-05-01&to=2026-05-31")], [["زين"], []]);
+    same("ج٢. وآذار: هدى وحدها", await names("from=2026-03-01&to=2026-03-31"), ["هدى"]);
+    same("ج٣. وطرفٌ واحد", await names("to=2026-03-04"), ["سعاد", "سعاد"]);
+    same("ج٤. والفرعُ مع الفترة", await names(`branchId=${B}&to=2026-03-04`), ["سعاد"]);
+    same("ج٥. والمقلوبةُ والتالفة ٤٠٠", [(await http(`${API}?from=2026-03-02&to=2026-03-01`, S.admin)).status, (await http(`${API}?from=x`, S.admin)).status], [400, 400]);
+
+    const mv = (day: string, amount: number, o: Partial<CostMove> = {}): CostMove => ({ id: 0, branchId: 1, amount, source: "s", episodeId: null, caseId: null, day, ...o });
+    same("ج٦. بيعٌ أُلغي لا يصير تاريخَ دَين", debtSince([mv("2026-01-01", 100), mv("2026-02-01", 200, { episodeId: 7 }), mv("2026-03-01", 50), mv("2026-04-01", -200, { episodeId: 7 })], 120), "2026-01-01");
+    const split = [mv("2026-01-01", 100, { caseId: 3 }), mv("2026-02-01", 100, { caseId: 4 }), mv("2026-11-21", -100, { caseId: 3, source: "branch_split" }), mv("2026-11-21", 100, { caseId: 3, source: "branch_split", branchId: 6 })];
+    same("ج٧. ودَينٌ انتقل يومَ فصل المركز يحمل تاريخَه الأصليّ", debtSince(branchMoves(split, 6), 100), "2026-01-01");
+    const pack = (paidOff: number) => [mv("2026-01-01", 100, { caseId: 3 }), mv("2026-02-01", 100, { caseId: 3 }), mv("2026-11-21", 200 - paidOff, { caseId: 3, source: "branch_split", branchId: 6 })];
+    same("ج٨. **ورصيدٌ منقولٌ من كلفتين يبدأ من أقدم ما لم يُسدَّد**، وبعد دفعاتٍ في المركز يتقدّم", [
+      debtSince(branchMoves(pack(0), 6), 200), debtSince(branchMoves(pack(0), 6), 80), debtSince(branchMoves(pack(100), 6), 100), debtSince(branchMoves(pack(50), 6), 150),
+    ], ["2026-01-01", "2026-02-01", "2026-02-01", "2026-01-01"]);
+
+    console.log("\n── د. الصلاحية ──");
+    const mineB = (await http(`${API}?branchId=${A}`, S.accB)).body;
+    same("د١. محاسبُ ب يطلب أ فيرى ب", [mineB.groups.map((x: any) => x.branchId), mineB.filesTotal], [[B], null]);
+    //  الجلسةُ تُقرأ من صفّ المستخدم مع كلّ طلب — فالتغييرُ عليه.
+    await q(`UPDATE system_users SET can_manage_accounting = false WHERE id = $1`, [ACC_B]);
+    same("د٢. وبلا «إدارة المحاسبة» ٤٠٣", (await http(API, { ...S.accB, permissions: { canViewPatients: true } })).status, 403);
+  } finally {
+    await cleanup();
+    await q(`UPDATE audit_log SET user_id = NULL WHERE user_id = ANY($1::int[])`, [[ADMIN, ACC_A, ACC_B]]);
+    await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [[ADMIN, ACC_A, ACC_B]]);
+    httpServer.close();
+  }
+  console.log(`\n${failures === 0 ? "✅ كل الاختبارات نجحت" : `❌ ${failures} فشل`}`);
+  await pool.end();
+  process.exit(failures === 0 ? 0 : 1);
+}
+main().catch(async (e) => {
+  console.error(e);
+  try { await cleanup(); await pool.end(); } catch { /* ignore */ }
+  process.exit(1);
+});

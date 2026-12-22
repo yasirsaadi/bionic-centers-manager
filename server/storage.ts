@@ -4571,7 +4571,7 @@ export class DatabaseStorage implements IStorage {
    *  والدفعُ إلى فرع القبض، فمريضٌ مسجَّلٌ في كربلاء خدمتُه ودَينُه ودفعُه في ذي قار (زين العابدين وليد) يظهر ديناً
    *  كاملاً على كربلاء وسالباً على ذي قار.
    *  **وما لا يغطّيه الدفتر** (`total_cost` − مجموعُ قيوده — ملفٌّ واحد على الإنتاج) يُنسَب إلى فرع التسجيل: فلا يختفي
-   *  دَين، ومجموعُ الفروع = مجموعُ `total_cost` كما كان. وبلا فرع (كلُّ الفروع): `total_cost` وكلُّ الدفعات.
+   *  دَين، ومجموعُ الفروع = مجموعُ `total_cost` كما كان. وقيدٌ بلا فرع كذلك (§4.kf). وبلا فرع (كلُّ الفروع): `total_cost` وكلُّ الدفعات.
    *  **مصدرٌ واحد** لـ«الديون» و«نسبة التحصيل» في `getAccountingSummary` ولقائمة المدينين.
    */
   async getPatientBranchBalances(branchId?: number): Promise<PatientBranchBalance[]> {
@@ -4586,7 +4586,7 @@ export class DatabaseStorage implements IStorage {
             FROM patients p
             LEFT JOIN (SELECT patient_id, SUM(amount) AS amt FROM cost_entries WHERE branch_id = ${branchId} GROUP BY 1) l
                    ON l.patient_id = p.id
-            LEFT JOIN (SELECT patient_id, SUM(amount) AS amt FROM cost_entries GROUP BY 1) lt
+            LEFT JOIN (SELECT patient_id, SUM(amount) AS amt FROM cost_entries WHERE branch_id IS NOT NULL GROUP BY 1) lt
                    ON lt.patient_id = p.id
             LEFT JOIN (SELECT patient_id, SUM(amount) AS amt, MAX(date) AS last FROM payments WHERE branch_id = ${branchId} GROUP BY 1) y
                    ON y.patient_id = p.id

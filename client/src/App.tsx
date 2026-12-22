@@ -51,6 +51,7 @@ const PhysioPlanViewPrint = lazy(() => import("@/pages/PhysioPlanViewPrint"));
 const PatientRecordPrint = lazy(() => import("@/pages/PatientRecordPrint"));
 const RefundVoucherPrint = lazy(() => import("@/pages/RefundVoucherPrint"));
 const InvoicePrint = lazy(() => import("@/pages/InvoicePrint"));
+const DebtsPrint = lazy(() => import("@/pages/DebtsPrint"));
 const ExpertOpenOrdersPrint = lazy(() => import("@/pages/ExpertOpenOrdersPrint"));
 const Statistics = lazy(() => import("@/pages/Statistics"));
 const Surveys = lazy(() => import("@/pages/Surveys"));
@@ -303,6 +304,17 @@ function Router() {
       <BranchGate>
         <Suspense fallback={<div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-primary animate-spin" /></div>}>
           <ExpertOpenOrdersPrint />
+        </Suspense>
+      </BranchGate>
+    );
+  }
+
+  //  وكشفُ المديونيات (§4.kf) — الورقةُ وحدها كذلك.
+  if (location.startsWith("/accounting/debts/print")) {
+    return (
+      <BranchGate>
+        <Suspense fallback={<div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-primary animate-spin" /></div>}>
+          <DebtsPrint />
         </Suspense>
       </BranchGate>
     );
