@@ -1,3 +1,4 @@
+import { owedOf } from "@shared/physio_unattended";
 import { BALANCE_ONLY_COST_SOURCE } from "@shared/cost_ledger";
 import { reserveStaffLoginSlot, refundStaffLoginSlot, staffLoginKeys, clearStaffLoginLocks } from "./auth/staff_login_attempts";
 import { STAFF_LOCK_MINUTES, STAFF_LOGIN_MAX_FAILURES, STAFF_ACCOUNT_SLOW_MESSAGE, STAFF_IP_LOCKED_MESSAGE, staffLoginFailedText, staffLoginLockedText } from "@shared/staff_login";
@@ -7710,7 +7711,7 @@ export async function registerRoutes(
     const balances = await storage.getPatientBranchBalances(branchId);
     const min = minAmount ? parseInt(minAmount as string) : 0;
     const owing = balances
-      .map((b) => ({ ...b, remaining: b.cost - b.paid }))
+      .map((b) => ({ ...b, remaining: owedOf(b) }))
       .filter((b) => b.remaining > 0 && (!min || b.remaining >= min));
     const patientRows = owing.length
       ? await db.select().from(patients).where(inArray(patients.id, owing.map((b) => b.patientId)))
@@ -7723,6 +7724,8 @@ export async function registerRoutes(
         totalCost: b.cost,
         totalPaid: b.paid,
         remaining: b.remaining,
+        /** جلساتُ علاجٍ طبيعي لم تُحضر — خارج الدين (§4.kg). */
+        unattended: b.unattended,
         lastPaymentDate: b.lastPaymentDate,
       }));
 

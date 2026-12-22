@@ -1,12 +1,14 @@
 // «المديونيات» (§4.kf) — `GET /api/accounting/debts-report?branchId&from&to`. قراءةٌ محضة.
 //
 // الرصيدُ من `storage.getPatientBranchBalances` نفسِها التي تحسب «الديون» وقائمةَ المدينين (§4.bc): دَينُ المريض على الفرع الذي قُيِّد فيه.
-// ومعه المتبقي في ملفّه كلِّه — ما تعرضه صفحةُ المريض — ليُرى الفرقُ حين يدفع في فرعٍ غير فرع الدين. والفترةُ على يوم بداية الدين
+// وجلساتُ العلاج الطبيعي التي لم تُحضر خارج الدين (§4.kg). ومعه المتبقي في ملفّه كلِّه — ما تعرضه صفحةُ المريض — ليُرى الفرقُ حين يدفع في فرعٍ غير فرع الدين. والفترةُ على يوم بداية الدين
 // (`debtSince`)، والمبلغُ دائماً ما عليه اليوم كاملاً فيطابق الملفّ.
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { storage, type PatientBranchBalance } from "../storage";
+import { loadPhysioUnattended } from "../physio_debt";
+import { owedOf } from "@shared/physio_unattended";
 import { getSession } from "../sessions_module/permissions";
 import {
   branchMoves, debtSince, debtsRangeError, sinceInRange, DEBTS_REPORT_API,
@@ -15,12 +17,13 @@ import {
 
 export async function debtsReport(p: { branchId: number | null; from: string | null; to: string | null }): Promise<DebtsReport> {
   const branches = (await storage.getBranches()).filter((b) => p.branchId === null || b.id === p.branchId);
-  const files = await storage.getPatientBranchBalances();
-  const fileOf = new Map(files.map((f) => [f.patientId, f.cost - f.paid]));
+  const notDue = await loadPhysioUnattended();
+  const files = await storage.getPatientBranchBalances(undefined, notDue);
+  const fileOf = new Map(files.map((f) => [f.patientId, f]));
 
   const owing: { branchId: number; b: PatientBranchBalance }[] = [];
   for (const br of branches) {
-    for (const b of await storage.getPatientBranchBalances(br.id)) if (b.cost - b.paid > 0) owing.push({ branchId: br.id, b });
+    for (const b of await storage.getPatientBranchBalances(br.id, notDue)) if (b.cost - b.paid > 0) owing.push({ branchId: br.id, b });
   }
   const ids = Array.from(new Set(owing.map((o) => o.b.patientId)));
 
@@ -52,28 +55,36 @@ export async function debtsReport(p: { branchId: number | null; from: string | n
 
   const groups: DebtBranchGroup[] = [];
   for (const br of branches) {
-    const rows: DebtRow[] = [];
+    const rows: DebtRow[] = [], idle: DebtRow[] = [];
     for (const { b } of owing.filter((o) => o.branchId === br.id)) {
       const pt = info.get(b.patientId);
       if (!pt) continue;
-      const remaining = b.cost - b.paid;
-      const since = debtSince(branchMoves(moves.get(b.patientId) ?? [], br.id), remaining);
+      const remaining = owedOf(b), u = notDue.get(b.patientId), file = fileOf.get(b.patientId);
+      //  ما لم يُحضر يُطرح من أحدث كلف قسمه، فيبقى يومُ ما حضره.
+      const mine = branchMoves(moves.get(b.patientId) ?? [], br.id);
+      if (u && b.unattended > 0) mine.push({ id: 0, branchId: br.id, amount: -b.unattended, source: "unattended", episodeId: null, caseId: u.caseId, day: "" });
+      const since = debtSince(mine, remaining);
       if (!sinceInRange(since, p.from, p.to)) continue;
-      rows.push({
+      (remaining > 0 ? rows : idle).push({
         patientId: b.patientId, patientName: pt.name ?? "—", patientCode: pt.patient_code ?? null, phone: pt.phone ?? null,
         cost: b.cost, paid: b.paid, remaining, since, lastPaymentDate: b.lastPaymentDate ? new Date(b.lastPaymentDate).toISOString() : null,
-        fileRemaining: fileOf.get(b.patientId) ?? remaining,
+        fileRemaining: file ? file.cost - file.paid : b.cost - b.paid, fileDebt: file ? owedOf(file) : remaining,
+        unattended: b.unattended, sessionsUnknown: Boolean(u?.unknown) && remaining > 0,
+        unattendedSessions: u && u.amount > 0 ? Math.ceil(u.sessions * b.unattended / u.amount) : 0,
       });
     }
-    if (!rows.length) continue;
+    if (!rows.length && !idle.length) continue;
+    idle.sort((x, y) => y.unattended - x.unattended || x.patientId - y.patientId);
     rows.sort((x, y) => y.remaining - x.remaining || x.patientId - y.patientId);
-    groups.push({ branchId: br.id, branchName: br.name, count: rows.length, total: rows.reduce((s, r) => s + r.remaining, 0), rows });
+    groups.push({ branchId: br.id, branchName: br.name, count: rows.length, total: rows.reduce((s, r) => s + r.remaining, 0), rows, idle });
   }
+  const waiting = groups.flatMap((g) => [...g.rows, ...g.idle]).filter((r) => r.unattended > 0);
   return {
     branchId: p.branchId, branchName: p.branchId === null ? null : branches[0]?.name ?? null, from: p.from, to: p.to, groups,
     patients: new Set(groups.flatMap((g) => g.rows.map((r) => r.patientId))).size,
     total: groups.reduce((s, g) => s + g.total, 0),
-    filesTotal: p.branchId === null && !p.from && !p.to ? files.reduce((s, f) => s + Math.max(0, f.cost - f.paid), 0) : null,
+    filesTotal: p.branchId === null && !p.from && !p.to ? files.reduce((s, f) => s + Math.max(0, owedOf(f)), 0) : null,
+    unattended: { patients: new Set(waiting.map((r) => r.patientId)).size, total: waiting.reduce((s, r) => s + r.unattended, 0) },
   };
 }
 

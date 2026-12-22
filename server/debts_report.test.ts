@@ -7,6 +7,7 @@ import { createServer } from "http";
 import { pool } from "./db";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
+import { physioUnattended } from "@shared/physio_unattended";
 import { branchMoves, debtFileNote, debtSince, type CostMove } from "@shared/debts_report";
 
 const DBURL = process.env.DATABASE_URL || "";
@@ -52,6 +53,8 @@ async function cleanup() {
   const ids = `SELECT id FROM patients WHERE referral_source = '${MARK}'`;
   await q(`DELETE FROM payments WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM cost_entries WHERE patient_id IN (${ids})`);
+  await q(`DELETE FROM visits WHERE patient_id IN (${ids})`);
+  await q(`DELETE FROM patient_cases WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM patient_contacts WHERE patient_id IN (${ids})`);
   await q(`DELETE FROM patients WHERE referral_source = '${MARK}'`);
 }
@@ -67,6 +70,20 @@ const cost = (pid: number, br: number | null, amt: number, day: string, source =
   q(`INSERT INTO cost_entries (patient_id, branch_id, amount, source, created_at) VALUES ($1,$2,$3,$4,$5)`, [pid, br, amt, source, day]);
 const pay = (pid: number, br: number, amt: number) =>
   q(`INSERT INTO payments (patient_id, branch_id, amount, date) VALUES ($1,$2,$3, now())`, [pid, br, amt]);
+
+const T = "أجهزة علاج طبيعي"; // ٣٥,٠٠٠ للجلسة
+/** قسمُ علاجٍ طبيعي: خطّةٌ محفوظة (أو `null`)، وما حضره، وما دفعه — والكلفةُ مقيَّدةٌ على القسم في فرعه. */
+async function physio(label: string, br: number, o: { cost: number; plan: number | null; attended: number; paid: number; payBranch?: number; device?: number; other?: number }) {
+  const pid = await mk(label, br, o.cost + (o.device ?? 0));
+  await q(`UPDATE patients SET is_physiotherapy = true, physio_plan = $2::jsonb WHERE id = $1`, [pid, o.plan ? JSON.stringify([{ treatmentType: T, sessionCount: o.plan }]) : null]);
+  const [c] = await q(`INSERT INTO patient_cases (patient_id, case_type, branch_id, cost) VALUES ($1,'physiotherapy',$2,$3)
+    ON CONFLICT (patient_id, case_type) DO UPDATE SET cost = EXCLUDED.cost, branch_id = EXCLUDED.branch_id RETURNING id`, [pid, br, o.cost]);
+  await q(`INSERT INTO cost_entries (patient_id, branch_id, amount, source, case_id, created_at) VALUES ($1,$2,$3,'new_service',$4,'2026-11-10 09:00')`, [pid, br, o.cost, c.id]);
+  if (o.device) await cost(pid, br, o.device, "2026-11-05 09:00");
+  if (o.paid) await q(`INSERT INTO payments (patient_id, branch_id, amount, date, case_id, payment_treatment_type, session_count) VALUES ($1,$2,$3,'2026-11-11 09:00',$4,$5,1)`, [pid, o.payBranch ?? br, o.paid, c.id, T]);
+  for (let i = 0; i < o.attended; i++) await q(`INSERT INTO visits (patient_id, branch_id, visit_date, treatment_type, case_id) VALUES ($1,$2,'2026-11-12 09:00',$3,$4)`, [pid, br, T, c.id]);
+  return pid;
+}
 
 async function main() {
   await q(`INSERT INTO branches (id,name) VALUES (${A},'كشف-أ'),(${B},'كشف-ب') ON CONFLICT DO NOTHING`);
@@ -131,8 +148,8 @@ async function main() {
       const row = all.groups.flatMap((x: any) => x.rows).find((r: any) => r.patientId === id);
       same(`ب. ${name}: المتبقي في الملفّ كصفحته`, row.fileRemaining, page);
     }
-    same("ب٦. الملاحظة", [debtFileNote({ remaining: 600000, fileRemaining: 0 }), debtFileNote({ remaining: 200000, fileRemaining: 300000 }), debtFileNote({ remaining: 5, fileRemaining: 5 })],
-      ["ملفُّه الكامل مسدَّد — له رصيدٌ في فرعٍ آخر", "وعليه في فرعٍ آخر 100,000", null]);
+    same("ب٦. الملاحظة", [debtFileNote({ remaining: 600000, fileDebt: 0 }), debtFileNote({ remaining: 200000, fileDebt: 300000 }), debtFileNote({ remaining: 5, fileDebt: 5 })],
+      ["ملفُّه الكامل بلا دين — له رصيدٌ في فرعٍ آخر", "وعليه في فرعٍ آخر 100,000", null]);
 
     console.log("\n── ج. الفترة ──");
     const names = async (qs: string) => (await http(`${API}?${qs}`, S.admin)).body.groups.flatMap((x: any) => x.rows.map((r: any) => r.patientName.replace(`${MARK} `, ""))).sort();
@@ -150,6 +167,48 @@ async function main() {
     same("ج٨. **ورصيدٌ منقولٌ من كلفتين يبدأ من أقدم ما لم يُسدَّد**، وبعد دفعاتٍ في المركز يتقدّم", [
       debtSince(branchMoves(pack(0), 6), 200), debtSince(branchMoves(pack(0), 6), 80), debtSince(branchMoves(pack(100), 6), 100), debtSince(branchMoves(pack(50), 6), 150),
     ], ["2026-01-01", "2026-02-01", "2026-02-01", "2026-01-01"]);
+
+    console.log("\n── هـ. العلاجُ الطبيعي: الدينُ ما حُضر ولم يُدفع (§4.kg) ──");
+    const before = { b: await storage.getDebtsTotal(B), a: await storage.getDebtsTotal(A) };
+    await physio("منقطع", B, { cost: 350_000, plan: 10, attended: 1, paid: 35_000 });
+    await physio("ثلاث", B, { cost: 350_000, plan: 10, attended: 3, paid: 35_000 });
+    const gift = await physio("هدايا", B, { cost: 350_000, plan: 14, attended: 5, paid: 35_000 });
+    await physio("استشارة", B, { cost: 375_000, plan: 10, attended: 1, paid: 35_000 });
+    await physio("جهاز", B, { cost: 350_000, plan: 10, attended: 1, paid: 35_000, device: 1_000_000 });
+    await physio("مجهول", B, { cost: 340_000, plan: null, attended: 1, paid: 35_000 });
+    await physio("بفرعين", A, { cost: 350_000, plan: 10, attended: 1, paid: 35_000, payBranch: B });
+    const ph = (await http(API, S.admin)).body;
+    const row = (br: number, n: string, k = "rows") => ph.groups.find((x: any) => x.branchId === br)[k].find((r: any) => r.patientName === `${MARK} ${n}`);
+    const three = (n: string, k = "rows", br = B) => { const r = row(br, n, k); return r && [r.remaining, r.unattended, r.unattendedSessions]; };
+    same("هـ١. **حضر واحدةً ودفعها وانقطع: لا دين**، وتسعٌ لم تُحضر بقيمتها", [three("منقطع"), three("منقطع", "idle")], [undefined, [0, 315000, 9]]);
+    same("هـ٢. حضر ثلاثاً ودفع واحدة: دينُه اثنتان", three("ثلاث"), [70000, 245000, 7]);
+    same("هـ٣. والهديةُ لا تُخفي ما حضره: خمسٌ من بكج ١٠+٤ ودفع واحدة", three("هدايا"), [140000, 175000, 5]);
+    same("هـ٤. وكلفةٌ ليست جلساتٍ تبقى ديناً", three("استشارة"), [25000, 315000, 9]);
+    same("هـ٥. **والأطرافُ كما هي**: دينُ الجهاز كلُّه لمن له القسمان", [three("جهاز"), row(B, "جهاز").since], [[1000000, 315000, 9], "2026-11-05"]);
+    same("هـ٦. ومجهولُ العدد على كلفته كلِّها بملاحظة", [three("مجهول"), row(B, "مجهول").sessionsUnknown, row(B, "ثلاث").sessionsUnknown], [[305000, 0, 0], true, false]);
+    same("هـ٧. ودفعُه في فرعٍ آخر: ما حضره دينٌ على فرعه، وملفُّه بلا دين", [three("بفرعين", "rows", A), row(A, "بفرعين").fileDebt], [[35000, 315000, 9], 0]);
+    const sumB = await storage.getAccountingSummary(B);
+    same("هـ٨. **ومجموعُ الفرع = «الديون» في لوحة المحاسبة والرئيسية**", [ph.groups.find((x: any) => x.branchId === B).total, await storage.getDebtsTotal(B), sumB.totalUnattended],
+      [sumB.totalRemaining, before.b + 1_540_000, 315000 + 245000 + 175000 + 315000 + 315000]);
+    const debtors = (await http(`/api/accounting/debtors?branchId=${B}`, S.admin)).body;
+    same("هـ٩. وقائمةُ التصدير بالرقم نفسِه", debtors.reduce((s: number, d: any) => s + d.remaining, 0), sumB.totalRemaining);
+    same("هـ١٠. ومع الفترة: من عليه دينٌ وحده", [(await names("from=2026-11-01&to=2026-11-30")).includes("منقطع"), (await http(`${API}?from=2026-11-01`, S.admin)).body.groups.every((x: any) => x.idle.length === 0)], [false, true]);
+    same("هـ١١. والمتبقي في الملفّ لا يتغيّر", row(B, "منقطع", "idle").fileRemaining, 315000);
+    await q(`INSERT INTO visits (patient_id, branch_id, visit_date, treatment_type) VALUES ($1,$2,'2026-11-13 09:00',$3)`, [gift, B, T]);
+    same("هـ١٢. **وإن عاد وحضر زاد دينُه بجلسته**", (await storage.getDebtsTotal(B)) - sumB.totalRemaining, 35000);
+    const twice = await physio("بكجان", B, { cost: 350_000, plan: 10, attended: 2, paid: 0 });
+    await q(`UPDATE cost_entries SET amount = 70000 WHERE patient_id = $1`, [twice]);
+    await q(`INSERT INTO cost_entries (patient_id, branch_id, amount, source, case_id, created_at) SELECT patient_id, branch_id, 280000, source, case_id, '2026-11-20 09:00' FROM cost_entries WHERE patient_id = $1`, [twice]);
+    const dual = await physio("كلفتان", B, { cost: 350_000, plan: 10, attended: 1, paid: 0 });
+    await q(`UPDATE cost_entries SET amount = 175000 WHERE patient_id = $1`, [dual]);
+    await q(`INSERT INTO cost_entries (patient_id, branch_id, amount, source, case_id, created_at) SELECT patient_id, $2, 175000, source, case_id, created_at FROM cost_entries WHERE patient_id = $1`, [dual, A]);
+    const ph2 = (await http(API, S.admin)).body, row2 = (br: number, n: string, k = "rows") => ph2.groups.find((x: any) => x.branchId === br)[k].find((r: any) => r.patientName === `${MARK} ${n}`);
+    same("هـ١٤. ويومُ الدين يومُ ما حضره لا يومُ جلساتٍ لم يحضرها", [row2(B, "بكجان").remaining, row2(B, "بكجان").since], [70000, "2026-11-10"]);
+    same("هـ١٥. وكلفةُ القسم في فرعين: ما لم يُحضر يُوزَّع عليهما، ومجموعُ دينهما ما حضره", [row2(B, "كلفتان", "idle").unattended, row2(A, "كلفتان").unattended, row2(A, "كلفتان").remaining], [175000, 140000, 35000]);
+    const st = (o: any) => [{ treatmentType: T, bought: 10, done: 0, price: 35000, ...o }];
+    same("هـ١٣. ومن دفع مقدَّماً أو سدّد لا يخرج له إلّا غيرُ المدفوع، والهديةُ الباقية بلا قيمة", [physioUnattended({ cost: 350000, paid: 175000, state: st({ done: 3 }), source: "plan" }).amount, physioUnattended({ cost: 350000, paid: 350000, state: st({ done: 1 }), source: "plan" }).amount,
+      physioUnattended({ cost: 350000, paid: 0, state: st({ bought: 14, freeKnown: 4, done: 10 }), source: "plan" }).amount,
+      physioUnattended({ cost: 375000, paid: 35000, state: st({ bought: 14, freeKnown: 4, done: 1 }), source: "plan" }).amount], [175000, 0, 0, 315000]);
 
     console.log("\n── د. الصلاحية ──");
     const mineB = (await http(`${API}?branchId=${A}`, S.accB)).body;
