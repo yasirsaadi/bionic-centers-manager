@@ -77,6 +77,8 @@ import { registerMedicalReviewRoutes } from "./medical_review/routes";
 import { routeServiceToDoctorReview, classifyFromBody } from "./medical_review/routing";
 import { registerDeviceEpisodeRoutes } from "./device_episodes/routes";
 import { registerIntakeSheetRoutes } from "./intake_sheet/routes";
+import { intakeSheetsFor } from "./intake_sheet/store";
+import { invoiceDevicesFor } from "@shared/invoice_print";
 import { registerPhysioSheetRoutes } from "./physio_sheet/routes";
 import { registerPhysioDropoutRoutes } from "./reports/physio_dropouts";
 import { registerPatientRefundsReportRoutes } from "./reports/patient_refunds_report";
@@ -7981,10 +7983,10 @@ export async function registerRoutes(
   /** اسمُ مرضى الفواتير وهاتفُهم وعنوانُهم وعمرُهم — استعلامٌ واحد لمفاتيح الصفحة (§4.ig). */
   async function invoicePatientNames(ids: Array<number | null | undefined>) {
     const uniq = Array.from(new Set(ids.filter((x): x is number => Number.isFinite(x as number))));
-    const out = new Map<number, { name: string; phone: string | null; address: string | null; age: string | null }>();
+    const out = new Map<number, { name: string; phone: string | null; address: string | null; age: string | null; patientCode: string | null }>();
     if (!uniq.length) return out;
-    const r = await db.execute(sql`SELECT id, name, phone, address, age FROM patients WHERE id IN (${sql.join(uniq.map((x) => sql`${x}`), sql`, `)})`);
-    for (const row of r.rows as any[]) out.set(Number(row.id), { name: row.name, phone: row.phone, address: row.address, age: row.age == null ? null : String(row.age) });
+    const r = await db.execute(sql`SELECT id, name, phone, address, age, patient_code FROM patients WHERE id IN (${sql.join(uniq.map((x) => sql`${x}`), sql`, `)})`);
+    for (const row of r.rows as any[]) out.set(Number(row.id), { name: row.name, phone: row.phone, address: row.address, age: row.age == null ? null : String(row.age), patientCode: row.patient_code ?? null });
     return out;
   }
 
@@ -8062,7 +8064,11 @@ export async function registerRoutes(
     const items = await storage.getInvoiceItems(id);
     //  وبياناتُ المريض لورقة الفاتورة المطبوعة (§4.ig).
     const patient = mayViewPatientsOf(req) ? (await invoicePatientNames([invoice.patientId])).get(invoice.patientId) ?? null : null;
-    res.json({ ...invoice, items, patientName: patient?.name ?? null, patient });
+    //  وترويسةُ الفرع وأجهزةُ المريض المُباعة كما سُجّلت، لورقة الفاتورة (§4.ke) — بصلاحية «عرض المرضى»، وبلا سعرِ جهازٍ في الجواب.
+    const [branch] = await db.select({ name: branches.name }).from(branches).where(eq(branches.id, invoice.branchId));
+    const sheets = patient ? (await intakeSheetsFor(invoice.patientId, { withMoney: true }))?.sheets ?? [] : [];
+    const { devices, suggested } = invoiceDevicesFor(items, sheets);
+    res.json({ ...invoice, items, patientName: patient?.name ?? null, patient, branchName: branch?.name ?? null, devices, suggestedDeviceIds: suggested });
   });
 
   // Generate next invoice number

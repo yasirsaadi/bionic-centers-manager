@@ -18,12 +18,12 @@ same("أ.٥ الاسمُ يكفي بلا احتياط", patientPrintFileBase({ n
 same("أ.٦ الاسمُ الطويل يُقصّ إلى ٨٠", safeFilePart("أ".repeat(200)).length, 80);
 
 console.log("\n── ب. كلُّ صفحة طباعةٍ لمريضٍ تستعمل القاعدة وتجعلها عنوانَ الصفحة ──");
-const pages = ["PatientRecordPrint", "PhysioPlanSheetPrint", "IntakeSheetPrint", "PhysioHomeSheetPrint", "PhysioSheetPrint", "PhysioPlanViewPrint", "RefundVoucherPrint"];
+const pages = ["PatientRecordPrint", "PhysioPlanSheetPrint", "IntakeSheetPrint", "PhysioHomeSheetPrint", "PhysioSheetPrint", "PhysioPlanViewPrint", "RefundVoucherPrint", "InvoicePrint"];
 const bad = pages.filter((f) => {
   const s = readFileSync(`client/src/pages/${f}.tsx`, "utf8");
   return !/fileName: `\$\{patientPrintFileBase\(\{ name: /.test(s) || !/titleFromFileName: true/.test(s);
 });
-same("ب.١ الصفحاتُ السبع", bad, []);
+same("ب.١ الصفحاتُ الثماني", bad, []);
 const hook = readFileSync("client/src/hooks/use-print-action.ts", "utf8");
 same("ب.٢ العنوانُ يُعاد بعد الإغلاق", /document\.title = opts\.fileName\.replace/.test(hook) && /return \(\) => \{ document\.title = before; \}/.test(hook), true);
 

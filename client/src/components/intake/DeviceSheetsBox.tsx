@@ -33,7 +33,7 @@ export function useIntakeSheets(patientId: number, enabled = true) {
  * على الحاسوب في تبويبٍ جديد (ملفُّ المريض باقٍ خلفه). **وعلى الهاتف أو التطبيق المثبَّت في النافذة نفسِها**: التبويبُ الجديد هناك
  * يُفتح داخل التطبيق بلا شريط متصفّحٍ ولا رجوع (ملاحظةُ المالك ٢٠٢٦-١٠-٠٨) — فتُفتح في مكانها و«رجوع» فيها يعيد إلى الملفّ.
  */
-function openPrintPage(url: string) {
+export function openPrintPage(url: string) {
   const mq = (q: string) => typeof window.matchMedia === "function" && window.matchMedia(q).matches;
   const inPlace = mq("(display-mode: standalone)") || (navigator as any).standalone === true || mq("(pointer: coarse)") || mq("(max-width: 767px)");
   if (inPlace) navigate(url);
