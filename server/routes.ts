@@ -7580,9 +7580,9 @@ export async function registerRoutes(
   // Not costs, not invoices issued, not what is owed — cash in hand today.
   //
   // The day is bounded EXACTLY as getDailyCashSummary bounds it (Baghdad
-  // midnight to midnight, +03:00), so this counter and «الوارد» in the daily
-  // report can never disagree — a mismatch between two screens showing the
-  // same money is the fastest way to lose trust in both.
+  // midnight to midnight, +03:00). Refunds are NOT deducted here (owner,
+  // 2026-12-22): `today`/`total` are what came in, `refunded`/`refundedTotal`
+  // what went back to patients — the net stays in the cash book and reports.
   //
   // Admin only, enforced here and not merely hidden in the UI.
   app.get("/api/dashboard/live-revenue", isAuthenticated, async (req: any, res) => {

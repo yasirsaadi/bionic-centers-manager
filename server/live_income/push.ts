@@ -60,7 +60,7 @@ export function seedLiveIncomeBaseline(): Promise<unknown> {
   const run = chain.then(async () => {
     const snap = await computeLiveIncome();
     const amounts = Object.fromEntries(snap.branches.map((b) => [String(b.id), Math.round(Number(b.today) || 0)]));
-    const v = JSON.stringify({ sig: liveIncomeSignature(snap), date: snap.date, amounts });
+    const v = JSON.stringify({ sig: liveIncomeSignature(snap), date: snap.date, amounts, basis: BASIS });
     await db.execute(sql`INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (${LAST_KEY}, ${v}, NOW())
       ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`);
   });
@@ -83,11 +83,13 @@ let chain: Promise<unknown> = Promise.resolve();
 //  **آخرُ ما أُرسل محفوظٌ في القاعدة** (التكملة ٢ — ملاحظةُ المالك ٢٠٢٦-١٢-٠٢ «يعطي إشعاراً دون أن تأتي أيّ دفعة»): كان في ذاكرة الخادم فيُمحى مع كلّ نشرٍ
 //  وإعادة تشغيل، فأوّلُ كتابةٍ بعدها — أيُّ كتابة — ترسل الأرقامَ نفسَها إشعاراً جديداً؛ ونسختان من الخادم ترسلان مرّتين. فصار صفّاً يُحجز بمقارنةٍ ذرّية.
 const LAST_KEY = "live_income_push_last";
-interface LastSent { sig: string; date: string; amounts: Record<string, number> }
+//  `basis`: الأرقامُ المحفوظة قبل ٢٠٢٦-١٢-٢٢ كانت صافيةً من الاسترجاع — ففرقُها عن الوارد بلا خصم ليس مبلغاً دخل. فما بلا الوسم «لا أساس» يُحفظ ولا يُرسل.
+const BASIS = "income";
+interface LastSent { sig: string; date: string; amounts: Record<string, number>; basis: string }
 function parseLast(raw: unknown): LastSent | null {
   try {
     const o = typeof raw === "string" ? JSON.parse(raw) : raw;
-    return o && typeof o.sig === "string" && typeof o.date === "string" && o.amounts && typeof o.amounts === "object" ? o : null;
+    return o && o.basis === BASIS && typeof o.sig === "string" && typeof o.date === "string" && o.amounts && typeof o.amounts === "object" ? o : null;
   } catch { return null; }
 }
 async function readLast(): Promise<{ raw: string | null; last: LastSent | null }> {
@@ -148,12 +150,12 @@ async function pushOnce(opts: { force?: boolean; onlyUser?: number }): Promise<n
     if (opts.onlyUser == null) {
       if (!opts.force && last?.sig === sig) return 0;
       //  **لا أساسَ بعد** (أوّلُ نشرٍ لهذا الإصلاح — مراجعةُ Codex على #853): كلُّ ما قُبض اليوم كان سيُقرأ «وارداً جديداً» مع أوّل كتابة. فيُحفظ أساساً ولا يُرسل.
-      if (!opts.force && !last) { await claimLast(raw, { sig, date: snap.date, amounts }); return 0; }
+      if (!opts.force && !last) { await claimLast(raw, { sig, date: snap.date, amounts, basis: BASIS }); return 0; }
       //  **لا إشعارَ إلّا بمبلغٍ دخل** (طلبُ المالك ٢٠٢٦-١٢-٠٦ «اريده ان ياتي فقط حين يتم تحديث بدخول مبلغ»): فرعٌ زاد واردُه وحده يُرسل.
       //  النقصُ (حذفُ دفعةٍ أو تصحيحُها أو استرجاعٌ أو مريضٌ إلى «المحذوفات») ويومٌ جديد بأصفاره يُحفظان أساساً بلا إشعار — وأوّلُ مبلغٍ بعدهما يحمل المجموعَ الصحيح.
       change = liveIncomeChange(last, snap).filter((c) => c.delta > 0);
-      if (!opts.force && !change.length) { await claimLast(raw, { sig, date: snap.date, amounts }); return 0; }
-      if (!(await claimLast(raw, { sig, date: snap.date, amounts })) && !opts.force) return 0;
+      if (!opts.force && !change.length) { await claimLast(raw, { sig, date: snap.date, amounts, basis: BASIS }); return 0; }
+      if (!(await claimLast(raw, { sig, date: snap.date, amounts, basis: BASIS })) && !opts.force) return 0;
       clearRetry();
       generation++;
     }

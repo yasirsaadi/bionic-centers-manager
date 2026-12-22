@@ -4,8 +4,10 @@ import { formatNumber } from "./digits";
 
 export interface LiveIncomeSnapshot {
   date: string;
-  branches: { id: number; name: string; today: number }[];
+  /** `today` ما دخل وحده، و`refunded` ما رُدّ للمرضى (موجباً) — لا يُخصم منه (§4.ic التكملة ٣). */
+  branches: { id: number; name: string; today: number; refunded?: number }[];
   total: number;
+  refundedTotal?: number;
 }
 
 /** وسمُ الإشعار الثابت — الجديدُ يحلّ محلّ القديم بدل أن تتراكم. */

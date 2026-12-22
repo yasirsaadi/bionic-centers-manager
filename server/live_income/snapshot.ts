@@ -1,6 +1,7 @@
 // **أرقامُ «الوارد المباشر اليوم»** — مصدرٌ واحد للوحة (`GET /api/dashboard/live-revenue`) ولإشعار شاشة القفل (§4.hu):
 // ما قبضه كلُّ فرعٍ اليوم فعلاً (صفوفُ `payments`) بيوم بغداد كما يحدّه `getDailyCashSummary`، بلا مريض «المحذوفات»، وكلُّ فرعٍ
 // له سطرٌ ولو صفراً، بترتيب العرض الواحد (§4.gt)، والمجموعُ جمعُ السطور نفسِها.
+// **والواردُ ما دخل وحده** (طلبُ المالك ٢٠٢٦-١٢-٢٢): الاسترجاعُ (صفٌّ سالب) لا يُخصم منه — يُعزل في `refunded` موجباً. والصافي في دفتر القاصة والتقارير.
 //
 // **وتفصيلُ الفرع** (§4.ic — `computeLiveIncomeDetail`): سطورُ الصفوف نفسِها بشرطٍ واحد (`liveIncomeWhere`) مع المجموع — فمجموعُ السطور رقمُ الفرع بالدينار.
 import { and, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
@@ -29,14 +30,26 @@ function liveIncomeWhere(o: { dayStart: Date; dayEnd: Date; physio: boolean; bra
 }
 
 async function sumsByBranch(where: SQL) {
-  const sums = await db.select({ branchId: payments.branchId, total: sql<string>`COALESCE(SUM(${payments.amount}), 0)` })
+  const sums = await db.select({
+    branchId: payments.branchId,
+    income: sql<string>`COALESCE(SUM(${payments.amount}) FILTER (WHERE ${payments.amount} > 0), 0)`,
+    refunded: sql<string>`COALESCE(-SUM(${payments.amount}) FILTER (WHERE ${payments.amount} < 0), 0)`,
+  })
     .from(payments)
     .leftJoin(patientCases, eq(patientCases.id, payments.caseId))
     .where(where)
     .groupBy(payments.branchId);
-  const byBranch = new Map<number, number>();
-  for (const s of sums) if (s.branchId != null) byBranch.set(s.branchId, Number(s.total) || 0);
+  const byBranch = new Map<number, { today: number; refunded: number }>();
+  for (const s of sums) if (s.branchId != null) byBranch.set(s.branchId, { today: Number(s.income) || 0, refunded: Number(s.refunded) || 0 });
   return byBranch;
+}
+
+function toSnapshot(date: string, now: Date, list: { id: number; name: string }[], byBranch: Awaited<ReturnType<typeof sumsByBranch>>): LiveIncomeSnapshot & { asOf: string } {
+  const rows = list.map((b) => ({ id: b.id, name: b.name, ...(byBranch.get(b.id) ?? { today: 0, refunded: 0 }) }));
+  return {
+    date, asOf: now.toISOString(), branches: rows,
+    total: rows.reduce((s, r) => s + r.today, 0), refundedTotal: rows.reduce((s, r) => s + r.refunded, 0),
+  };
 }
 
 export async function computeLiveIncome(now: Date = new Date()): Promise<LiveIncomeSnapshot & { asOf: string }> {
@@ -45,8 +58,7 @@ export async function computeLiveIncome(now: Date = new Date()): Promise<LiveInc
     db.select({ id: branches.id, name: branches.name, temporarilyClosed: branches.temporarilyClosed }).from(branches).then(sortBranchesForDisplay),
     sumsByBranch(liveIncomeWhere({ dayStart, dayEnd, physio: false, branchIds: null })),
   ]);
-  const rows = allBranches.map((b) => ({ id: b.id, name: b.name, today: byBranch.get(b.id) ?? 0 }));
-  return { date: today, asOf: now.toISOString(), branches: rows, total: rows.reduce((s, r) => s + r.today, 0) };
+  return toSnapshot(today, now, allBranches, byBranch);
 }
 
 /**
@@ -56,15 +68,14 @@ export async function computeLiveIncome(now: Date = new Date()): Promise<LiveInc
  */
 export async function computeLivePhysioIncome(branchIds: readonly number[], now: Date = new Date()): Promise<LiveIncomeSnapshot & { asOf: string }> {
   const { today, dayStart, dayEnd } = baghdadDay(now);
-  if (!branchIds.length) return { date: today, asOf: now.toISOString(), branches: [], total: 0 };
+  if (!branchIds.length) return { date: today, asOf: now.toISOString(), branches: [], total: 0, refundedTotal: 0 };
   const ids = Array.from(new Set(branchIds));
   const [list, byBranch] = await Promise.all([
     db.select({ id: branches.id, name: branches.name, temporarilyClosed: branches.temporarilyClosed }).from(branches)
       .where(inArray(branches.id, ids)).then(sortBranchesForDisplay),
     sumsByBranch(liveIncomeWhere({ dayStart, dayEnd, physio: true, branchIds: ids })),
   ]);
-  const rows = list.map((b) => ({ id: b.id, name: b.name, today: byBranch.get(b.id) ?? 0 }));
-  return { date: today, asOf: now.toISOString(), branches: rows, total: rows.reduce((s, r) => s + r.today, 0) };
+  return toSnapshot(today, now, list, byBranch);
 }
 
 /**
@@ -92,7 +103,7 @@ export async function computeLiveIncomeDetail(branchId: number, opts: { physio: 
     .where(liveIncomeWhere({ dayStart, dayEnd, physio: opts.physio, branchIds: [branchId] }))
     .orderBy(desc(payments.date), desc(payments.id));
   // **الصفُّ الصفريّ لا يُعرض** (طلبُ المالك ٢٠٢٦-١٢-١٣ «لا تعرض الجلسات الصفرية بكل حالاتها»): جلساتُ الباكيت المُهداة وأيُّ صفٍّ بلا مبلغ
-  // ليست وارداً — والمجموعُ لا يتغيّر بحذفها. والاسترجاعُ (سالب) يبقى.
+  // ليست وارداً — والمجموعُ لا يتغيّر بحذفها. والاسترجاعُ (سالب) يبقى صفّاً، ومجموعُه في `refunded` لا في `total`.
   const rows = list.filter((r) => (Number(r.amount) || 0) !== 0).map((r) => {
     const at = r.date ? new Date(r.date) : null;
     return {
@@ -102,5 +113,6 @@ export async function computeLiveIncomeDetail(branchId: number, opts: { physio: 
       staff: r.staff ? String(r.staff) : null,
     };
   });
-  return { date: today, branch: { id: b.id, name: b.name }, rows, total: rows.reduce((s, r) => s + r.amount, 0) };
+  const refunded = rows.reduce((s, r) => s + (r.amount < 0 ? -r.amount : 0), 0);
+  return { date: today, branch: { id: b.id, name: b.name }, rows, total: rows.reduce((s, r) => s + (r.amount > 0 ? r.amount : 0), 0), refunded };
 }
