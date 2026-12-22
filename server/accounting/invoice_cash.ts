@@ -47,6 +47,7 @@
 import { db } from "../db";
 import { storage } from "../storage";
 import { logAudit } from "./ledger";
+import { syncInvoiceFollowJournalTx } from "./auto_journal";
 import { sql } from "drizzle-orm";
 import type { Invoice, InvoiceItem, Payment } from "@shared/schema";
 
@@ -230,7 +231,9 @@ export async function invoiceHasFinancialSettlement(
   tx: any,
   invoice: { id: number; paidAmount: number | null },
 ): Promise<boolean> {
-  if ((invoice.paidAmount ?? 0) > 0) return true;
+  //  ما جاء من ملفّ المريض (`file_paid`، §4.ke التكملة) ليس مالاً مربوطاً بالفاتورة: دفعتُه باقيةٌ في الملفّ إن حُذفت.
+  const own = (invoice.paidAmount ?? 0) - Number((await tx.execute(sql`SELECT file_paid FROM invoices WHERE id = ${invoice.id}`)).rows?.[0]?.file_paid ?? 0);
+  if (own > 0) return true;
   const r = await tx.execute(sql`SELECT 1 FROM payments WHERE invoice_id = ${invoice.id} LIMIT 1`);
   return (r.rows ?? []).length > 0;
 }
@@ -330,6 +333,7 @@ export async function deleteInvoiceIfUntouched(params: {
       }
     }
 
+    if (invoice) await syncInvoiceFollowJournalTx(tx, params.invoiceId, { deleted: true });
     await storage.deleteInvoiceItems(params.invoiceId, tx);
     await storage.deleteInvoice(params.invoiceId, tx);
 
@@ -375,7 +379,10 @@ export async function createInvoiceWithCash(params: {
   actor: InvoiceCashActor;
 }): Promise<{ invoice: Invoice; items: InvoiceItem[]; creditApplied: number; payment: Payment | null }> {
   return await db.transaction(async (tx) => {
-    const invoice = await storage.createInvoice(params.invoiceData, tx);
+    //  الفاتورةُ تتبع ما يُسجَّل في الملفّ بعدها (§4.ke التكملة) — يُقرأ قبل الرصيد السابق: ما دخل بينهما يحسمه السقف، فلا يُعدّ مرّتين.
+    const after = Number((await tx.execute(sql`SELECT COALESCE(MAX(id), 0) AS id FROM payments`)).rows?.[0]?.id ?? 0);
+    const invoice = await storage.createInvoice(
+      { ...params.invoiceData, filePaid: 0, followAfterPaymentId: after, followAll: params.applyPriorCredit }, tx);
 
     const createdItems: InvoiceItem[] = [];
     for (const item of params.items) {

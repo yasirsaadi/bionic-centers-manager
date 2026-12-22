@@ -495,6 +495,26 @@ export async function createJournalForInvoice(
   }
 }
 
+/** حصصُ `amount` على حسابات إيراد الفاتورة كما قيّدتها `createJournalForInvoice` بالضبط: البنودُ بحساباتها، والباقي إلى 4900. */
+function invoiceRevenueShares(
+  items: readonly { serviceType?: string | null; total?: number | null }[], subtotal: number, amount: number,
+): { code: string; amount: number }[] {
+  const byCode = new Map<string, number>();
+  let itemsSum = 0;
+  for (const it of items) {
+    const n = it.total ?? 0;
+    if (n <= 0) continue;
+    const code = revenueTypeToAccountCode(it.serviceType ?? null);
+    byCode.set(code, (byCode.get(code) ?? 0) + n);
+    itemsSum += n;
+  }
+  if (subtotal - itemsSum > 0) byCode.set("4900", (byCode.get("4900") ?? 0) + (subtotal - itemsSum));
+  const codes = Array.from(byCode.keys());
+  if (codes.length === 0) return [];
+  const parts = allocateApprovedCost(codes.map((c) => byCode.get(c)!), amount);
+  return codes.map((code, i) => ({ code, amount: parts[i] })).filter((x) => x.amount > 0);
+}
+
 /**
  * **الرصيدُ السابق المطبَّق على فاتورة ليس إيراداً جديداً** (§4.ar البند ٦).
  *
@@ -517,32 +537,18 @@ export async function createJournalForInvoicePriorCredit(
       console.warn(`[auto-journal] AR account 1130 not found (invoice credit ${invoice.id})`);
       return;
     }
-    //  حصصُ الإيراد كما قيّدتها `createJournalForInvoice` بالضبط: البنودُ بحساباتها، والباقي إلى 4900.
-    const byCode = new Map<string, number>();
-    let itemsSum = 0;
-    for (const it of items ?? []) {
-      const amount = it.total ?? 0;
-      if (amount <= 0) continue;
-      const code = revenueTypeToAccountCode(it.serviceType ?? null);
-      byCode.set(code, (byCode.get(code) ?? 0) + amount);
-      itemsSum += amount;
-    }
-    const subtotal = invoice.subtotal ?? (invoice.total ?? 0) + (invoice.discount ?? 0);
-    if (subtotal - itemsSum > 0) byCode.set("4900", (byCode.get("4900") ?? 0) + (subtotal - itemsSum));
-    const codes = Array.from(byCode.keys());
-    if (codes.length === 0) return;
-    const shares = allocateApprovedCost(codes.map((c) => byCode.get(c)!), credit);
+    const shares = invoiceRevenueShares(items ?? [], invoice.subtotal ?? (invoice.total ?? 0) + (invoice.discount ?? 0), credit);
+    if (shares.length === 0) return;
 
     const lines: JournalLineInput[] = [];
-    for (let i = 0; i < codes.length; i++) {
-      if (!(shares[i] > 0)) continue;
-      const accountId = await getAccountIdByCode(codes[i]);
+    for (const { code, amount } of shares) {
+      const accountId = await getAccountIdByCode(code);
       if (!accountId) {
-        console.warn(`[auto-journal] revenue account ${codes[i]} not found (invoice credit ${invoice.id})`);
+        console.warn(`[auto-journal] revenue account ${code} not found (invoice credit ${invoice.id})`);
         return;
       }
       lines.push({
-        accountId, debit: shares[i],
+        accountId, debit: amount,
         description: `رصيد سابق مقيَّد إيراداً قبل الفاتورة ${invoice.invoiceNumber}`,
         branchId: invoice.branchId, patientId: invoice.patientId,
       });
@@ -1137,3 +1143,47 @@ export async function createJournalForRefundTx(
 }
 
 export { logAudit };
+
+/**
+ * **قيدُ ما تتبعه الفاتورةُ من ملفّ المريض** (§4.ke التكملة) — تحت معاملة المستدعي وقفلِ الفاتورة، فلا يُكتب الفرقُ مرّتين.
+ *
+ * دفعةُ الملفّ قُيّدت مدين صندوق / دائن إيراد، والفاتورةُ مدين ذمم / دائن إيراد: فالجزءُ المشترك إيرادٌ مرّتين ودَينٌ لا يسدّده شيء. فيُكتب **الفرقُ
+ * وحدَه** بين `file_paid` وما سبق قيدُه: مدين الإيراد (بحصص بنود الفاتورة) / دائن الذمم، ومعكوسُه حين ينقص. وبحذف الفاتورة `deleted` ⟵ الهدفُ صفر.
+ */
+export async function syncInvoiceFollowJournalTx(tx: any, invoiceId: number, opts: { deleted?: boolean } = {}): Promise<void> {
+  const inv = (await tx.execute(sql`SELECT * FROM invoices WHERE id = ${invoiceId}`)).rows?.[0] as any;
+  if (!inv) return;
+  const account = async (code: string): Promise<number | null> => {
+    const r = (await tx.execute(sql`SELECT id FROM chart_of_accounts WHERE account_code = ${code} LIMIT 1`)).rows?.[0] as any;
+    return r ? Number(r.id) : null;
+  };
+  const ar = await account("1130");
+  if (!ar) return;
+  const posted = Number(((await tx.execute(sql`
+    SELECT COALESCE(SUM(jl.credit), 0) - COALESCE(SUM(jl.debit), 0) AS n
+      FROM journal_entries je JOIN journal_lines jl ON jl.entry_id = je.id
+     WHERE je.source_type = 'invoice_follow' AND je.source_id = ${invoiceId} AND je.status = 'posted' AND jl.account_id = ${ar}
+  `)).rows?.[0] as any)?.n ?? 0);
+  const delta = (opts.deleted ? 0 : Number(inv.file_paid ?? 0)) - posted;
+  if (delta === 0) return;
+
+  const items = (await tx.execute(sql`SELECT service_type, total FROM invoice_items WHERE invoice_id = ${invoiceId} ORDER BY id`)).rows as any[];
+  const shares = invoiceRevenueShares(
+    items.map((i) => ({ serviceType: i.service_type, total: Number(i.total ?? 0) })),
+    Number(inv.subtotal ?? Number(inv.total ?? 0) + Number(inv.discount ?? 0)), Math.abs(delta));
+  const patientId = Number(inv.patient_id), branchId = Number(inv.branch_id);
+  const text = delta > 0 ? "دفعة من ملفّ المريض على فاتورة" : "نقصان ما دُفع من ملفّ المريض على فاتورة";
+  const side = (amount: number, up: boolean) => (up ? { debit: amount } : { credit: amount });
+  const lines: TxJournalLineInput[] = [];
+  for (const { code, amount } of shares) {
+    const accountId = await account(code);
+    if (!accountId) throw new Error(`revenue account ${code} not found`);
+    lines.push({ accountId, ...side(amount, delta > 0), description: `${text} ${inv.invoice_number}`, branchId, patientId });
+  }
+  if (lines.length === 0) return;
+  lines.push({ accountId: ar, ...side(Math.abs(delta), delta < 0), description: `${text} ${inv.invoice_number}`, branchId, patientId });
+  await createJournalEntryTx(tx, {
+    entryDate: new Date().toISOString().split("T")[0], branchId, description: `${text} ${inv.invoice_number}`,
+    reference: inv.invoice_number, sourceType: "invoice_follow", sourceId: invoiceId, createdBy: null, lines,
+  });
+}

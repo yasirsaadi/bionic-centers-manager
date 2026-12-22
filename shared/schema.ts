@@ -1329,6 +1329,10 @@ export const invoices = pgTable("invoices", {
   discount: integer("discount").default(0), // الخصم
   total: integer("total").notNull(), // المبلغ الإجمالي
   paidAmount: integer("paid_amount").default(0), // المبلغ المدفوع
+  //  ما في `paid_amount` جاء من دفعاتٍ سُجّلت في ملفّ المريض بعد الفاتورة (ترحيل ٢٥٠، §4.ke التكملة) — يكتبه `invoice_follow.ts` وحده.
+  filePaid: integer("file_paid").notNull().default(0),
+  followAfterPaymentId: integer("follow_after_payment_id"),
+  followAll: boolean("follow_all").notNull().default(false),
   status: text("status").default("pending"), // pending, partial, paid, cancelled
   notes: text("notes"),
   createdBy: text("created_by"),

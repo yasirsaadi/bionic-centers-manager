@@ -181,6 +181,7 @@ import {
   reverseJournalForSource,
 } from "./accounting/auto_journal";
 import { collectInvoicePayment, createInvoiceWithCash, deleteInvoiceIfUntouched, InvoiceCashError } from "./accounting/invoice_cash";
+import { followPatientFileSafely } from "./accounting/invoice_follow";
 import { isAiEnabled } from "./ai/provider";
 import { suggestExpenseCategory } from "./ai/categorize";
 import { explainAnomaly } from "./ai/explain_anomaly";
@@ -3884,6 +3885,7 @@ export async function registerRoutes(
       return res.status(403).json({ error: "لا يمكنك الوصول لهذا المريض" });
     }
 
+    await followPatientFileSafely(id);
     const [allInvoices, allPayments] = await Promise.all([
       storage.getInvoices(undefined, undefined, id),
       storage.getPaymentsByPatientId(id),
@@ -8061,6 +8063,9 @@ export async function registerRoutes(
     if (allowedInv !== null && !allowedInv.includes(invoice.branchId)) {
       return res.status(403).json({ error: "غير مصرح لك بهذا الفرع" });
     }
+    //  والمدفوعُ كما في ملفّ المريض لحظةَ الفتح — لا كما كان قبل ثانيتين (§4.ke التكملة).
+    await followPatientFileSafely(invoice.patientId);
+    Object.assign(invoice, await storage.getInvoiceById(id));
     const items = await storage.getInvoiceItems(id);
     //  وبياناتُ المريض لورقة الفاتورة المطبوعة (§4.ig).
     const patient = mayViewPatientsOf(req) ? (await invoicePatientNames([invoice.patientId])).get(invoice.patientId) ?? null : null;
@@ -8195,7 +8200,8 @@ export async function registerRoutes(
       // against an invoice is recorded via /collect below, which writes a
       // real payment row (so الوارد sees it) and updates the invoice
       // atomically. A raw paidAmount edit here would move money invisibly.
-      delete (invoiceData as any).paidAmount;
+      //  وما يتبع ملفَّ المريض لا يكتبه إلا `invoice_follow.ts` (§4.ke).
+      for (const k of ["paidAmount", "filePaid", "followAfterPaymentId", "followAll"]) delete (invoiceData as any)[k];
 
       const invoice = await storage.updateInvoice(id, invoiceData);
 
