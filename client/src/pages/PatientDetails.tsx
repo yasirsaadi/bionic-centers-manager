@@ -128,6 +128,7 @@ import { PhysioPlansSection } from "@/components/physio/PhysioPlansSection";
  *  وتعديلُها وحذفُها للمسؤول والمشرف العام حصراً (طلبُه اللاحق في اليوم نفسِه). */
 const LEGACY_PLANS_ADDABLE = false;
 import { hasRole } from "@shared/user_roles";
+import { PatientInvoicesBox } from "@/components/patient/PatientInvoicesBox";
 import { InstallmentsBox } from "@/components/installments/InstallmentParts";
 import { BranchChip } from "@/components/BranchChip";
 
@@ -1440,6 +1441,9 @@ export default function PatientDetails() {
 
           {/* خططُ الأقساط (§4.ea) — لمن يرى الدفعات؛ ولا تظهر إن لم تكن للمريض خطّة. */}
           {(isAdmin || (permissions.canViewPatients && permissions.canViewPayments)) && <InstallmentsBox patientId={patient.id} />}
+
+          {/* نسخُ فواتيره (§4.ke التكملة ٣) — لمن يدير المحاسبة. */}
+          {(isAdmin || permissions.canManageAccounting) && <PatientInvoicesBox patientId={patient.id} />}
 
           {/* قنوات تواصل المريض — الصلاحية يفرضها الخادم، والبطاقة تصمت
               بلا أزرار حين يردّ 403. */}

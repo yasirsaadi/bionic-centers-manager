@@ -3898,10 +3898,12 @@ export async function registerRoutes(
     let oldestUnpaidDate: string | null = null;
     let totalInvoicePaid = 0; // sum of all invoice.paidAmount
     let totalInvoiced = 0; // sum of all invoice.total
+    let activeInvoiceCount = 0; // ما ليس ملغى — لتنبيه الفاتورة المكرّرة (§4.ke التكملة ٣)
 
     for (const inv of allInvoices) {
       totalInvoicePaid += inv.paidAmount || 0;
       totalInvoiced += inv.total;
+      if (inv.status !== "cancelled") activeInvoiceCount += 1;
       const due = inv.total - (inv.paidAmount || 0);
       if (due <= 0) continue;
       unpaidCount += 1;
@@ -3947,6 +3949,7 @@ export async function registerRoutes(
       sessionPaid,
       invoicePaid: totalInvoicePaid,
       totalInvoiced,
+      activeInvoiceCount,
       paymentCountLifetime: totalPaymentEvents,
       lastPaymentDate,
       totalCost: patient.totalCost ?? 0,
@@ -8319,6 +8322,8 @@ export async function registerRoutes(
       // الفاتورة، فحذفُها ليس عمليةَ عكسٍ ماليّ يحتاج تزامناً مع هذا القيد.
       await reverseJournalForSource("invoice", id, userId, "حذف الفاتورة");
       await reverseJournalForSource("invoice_payment", id, userId, "حذف الفاتورة");
+      //  وقيدُ الرصيد السابق المطبَّق (§4.ke التكملة ٣) — وإلّا بقي يُنقص الإيرادَ والذممَ بلا فاتورة.
+      await reverseJournalForSource("invoice_credit", id, userId, "حذف الفاتورة");
 
       res.json({ success: true });
     } catch (err: any) {

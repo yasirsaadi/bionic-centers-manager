@@ -762,7 +762,7 @@ export async function createJournalForVendorPayment(
  * يعكس القيد المرتبط بالدفعة/المصروف عند حذفها.
  */
 export async function reverseJournalForSource(
-  sourceType: "payment" | "expense" | "invoice" | "invoice_payment" | "purchase" | "vendor_payment",
+  sourceType: "payment" | "expense" | "invoice" | "invoice_payment" | "invoice_credit" | "purchase" | "vendor_payment",
   sourceId: number,
   reversedBy: number | null,
   reason: string
