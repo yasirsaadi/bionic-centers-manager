@@ -973,6 +973,10 @@ async function main() {
       same("ن١٣. **بيعٌ أُلغي وخُفّضت كلفتُه ليس تجديداً**؛ وتجديدٌ لم يُدفع له شيء ⟵ المدفوعُ له صفر",
         [physioRenewalFrom({ caseCost: 350_000, payments: [pr("2026-11-05", 350_000, 10)], visits: [sale("2026-11-05"), sale("2026-11-15")], costs: [...two, { amount: -350_000, source: "case_cost_edit", notes: null, day: "2026-11-16" }] }, st(10, 0)),
          physioRenewalFrom({ caseCost: 700_000, payments: [pr("2026-11-05", 350_000, 10)], visits: [sale("2026-11-05"), sale("2026-11-15")], costs: two }, st(20, 0))?.paid], [null, 0]);
+      const third = physioRenewalFrom({ caseCost: 700_000, payments: [pr("2026-11-05", 350_000, 10), pr("2026-11-15", 350_000, 10)], visits: [sale("2026-11-05"), sale("2026-11-15"), sale("2026-11-20")],
+        costs: [...two, { amount: 350_000, source: "new_service", notes: null, day: "2026-11-20" }, { amount: -350_000, source: "case_cost_edit", notes: null, day: "2026-11-21" }] }, st(20, 0));
+      same("ن١٦. **وتخفيضُ البيع الملغى لا يُطرح من التجديد الذي قبله** ⟵ ثمنُه ٣٥٠ ولا دفعَ زائداً", [third?.items.map((i) => [i.day, i.paid, i.cost]), third?.paid, third?.cost],
+        [[["2026-11-15", 350_000, 350_000]], 350_000, 350_000]);
     }
 
   } finally {

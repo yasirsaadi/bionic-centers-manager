@@ -149,15 +149,22 @@ function settle(input: RenewalInput, purchases: Purchase[]): Purchase {
  */
 export function physioRenewalFrom(input: RenewalInput, state: readonly PhysioSessionState[]): PhysioRenewal | null {
   let purchases = purchasesOf(input);
-  //  **بيعٌ أُلغي** — لا دفعةَ له وخُفّضت الكلفةُ بعده بثمنه: ليس تجديداً.
-  const cut = (day: string) => -input.costs.reduce((s, c) => s + (c.amount < 0 && c.day >= day && c.source !== "branch_split" && c.source !== "refund_cost_reduction" ? c.amount : 0), 0);
-  purchases = purchases.filter((p) => p.money > 0 || p.value <= 0 || cut(p.day) < p.value
-    || input.payments.some((x) => x.amount > 0 && x.day >= p.day));
+  //  **بيعٌ أُلغي** — لا دفعةَ له ولا بعده وخُفّضت الكلفةُ بعده بثمنه: ليس تجديداً. **وتخفيضُه يخرج معه** (مراجعةُ Codex على #973): وإلّا طُرح
+  //  ثانيةً من ثمن الشراء الذي قبله فبدت دفعتُه دفعاً زائداً يُسترجع بلا جلسات. والأحدثُ أوّلاً، وكلُّ تخفيضٍ يُلغي بيعاً واحداً.
+  const costs = input.costs.map((c) => ({ ...c }));
+  for (const p of [...purchases].reverse()) {
+    if (p.money > 0 || p.value <= 0 || input.payments.some((x) => x.amount > 0 && x.day >= p.day)) continue;
+    const cuts = costs.filter((c) => c.amount < 0 && c.day >= p.day && c.source !== "branch_split" && c.source !== "refund_cost_reduction");
+    if (-cuts.reduce((s, c) => s + c.amount, 0) < p.value) continue;
+    let left = p.value;
+    for (const c of cuts) { const k = Math.min(left, -c.amount); c.amount += k; left -= k; }
+    purchases = purchases.filter((x) => x !== p);
+  }
   const last = new Map<string, string>();
   const count = new Map<string, number>();
   for (const p of purchases) { last.set(p.type, p.day); count.set(p.type, (count.get(p.type) ?? 0) + 1); }
   if (!Array.from(count.values()).some((n) => n > 1)) return null;
-  const base = settle(input, purchases);
+  const base = settle({ ...input, costs }, purchases);
   const live = purchases.filter((p) => last.get(p.type) === p.day);
   const renewed = (t: string) => (count.get(t) ?? 0) > 1;
   const latestDay = live.reduce((d, p) => (p.day > d ? p.day : d), "");
