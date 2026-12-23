@@ -1874,7 +1874,8 @@ export class DatabaseStorage implements IStorage {
       if (params.totalCost > 0) {
         await tx.insert(costEntries).values({
           patientId, branchId: params.branchId ?? existing.branchId, amount: params.totalCost,
-          source: "physio_pricing", notes: `الكلفة والجلسات: ${params.treatmentType}`,
+          source: "physio_pricing", //  بأعدادها المدفوعة — فيُعرف آخرُ تجديدٍ من القيد نفسِه (§4.hs التكملة ٦).
+          notes: `الكلفة والجلسات: ${describePhysioPlan(params.entries.filter((e) => e.giftLine !== true)) || params.treatmentType}`,
           caseId: physioCase.id,
         });
       }

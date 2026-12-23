@@ -9,13 +9,14 @@ import { recordRefundPaymentTx } from "../accounting/refund_payment";
 import { CLOSURE_PAYMENT_TAG, type ClosureServiceType } from "@shared/case_closure";
 import { PATIENT_IN_TRASH_ERROR } from "@shared/patient_trash";
 import {
-  REFUND_CASE_LABELS, REFUND_EXCEEDS_ERROR, REFUND_SESSIONS_REQUIRED_ERROR, refundReasonLabel, physioRefundGuide, physioRefundErrors,
-  physioGiftCut, returnedSessionsLine, type ReturnedSessions, type PhysioRefundGuide,
+  REFUND_CASE_LABELS, REFUND_EXCEEDS_ERROR, REFUND_SESSIONS_REQUIRED_ERROR, refundReasonLabel, physioRenewalGuide, physioRefundErrors,
+  physioGiftCut, returnedSessionsLine, type ReturnedSessions, type PhysioRefundGuide, type PhysioRefundSessionRow, type PhysioRenewal,
 } from "@shared/patient_refunds";
 import {
   describePhysioPlan, physioPlanKeyForPayment, type PhysioPlanEntry,
 } from "@shared/pricing";
 import { physioSessionStateFrom, type PhysioSessionState } from "./session_state";
+import { physioRenewalFrom } from "./renewal";
 
 export class RefundError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -109,6 +110,34 @@ export async function physioSessionStateTx(ex: Tx, patientId: number, caseId: nu
 }
 
 /**
+ * **آخرُ تجديدٍ في القسم** (قرارُ المالك ٢٠٢٦-١٢-٢٣، §4.hs التكملة ٦) — صفوفُ القسم إلى `physioRenewalFrom`؛ `null` ⟵ لا تجديد.
+ * والعدّادُ (`physioSessionStateTx`) و«الديون» لا يتغيّران: التجديدُ يحكم ما يجوز استرجاعُه وحده.
+ */
+export async function physioRenewalTx(ex: Tx, patientId: number, caseId: number, state: readonly PhysioSessionState[]): Promise<PhysioRenewal | null> {
+  const [c] = await rows<{ cost: number | null }>(ex, sql`SELECT cost FROM patient_cases WHERE id = ${caseId}`);
+  const payments = await rows<any>(ex, sql`
+    SELECT p.payment_treatment_type AS type, p.session_count AS sessions, COALESCE(p.is_free_sessions, false) AS free, p.amount,
+           COALESCE(r.sessions_returned, p.returned_sessions) AS returned, ((p.date + interval '3 hours')::date)::text AS day, p.date::text AS at
+      FROM payments p
+      LEFT JOIN patient_refund_requests r ON r.payment_id = p.id AND r.status = 'approved'
+     WHERE p.patient_id = ${patientId} AND p.case_id = ${caseId} ORDER BY p.date, p.id`);
+  const visits = await rows<any>(ex, sql`
+    SELECT treatment_type AS "treatmentType", details, notes, ((visit_date + interval '3 hours')::date)::text AS day, visit_date::text AS at FROM visits
+     WHERE patient_id = ${patientId} AND deleted_at IS NULL AND device_episode_id IS NULL AND (case_id = ${caseId} OR case_id IS NULL)`);
+  //  قيدٌ قديمٌ بلا قسم (قبل ترحيل ٠٥٦) يُنسب بمصدره القاطع وحده.
+  const costs = await rows<any>(ex, sql`
+    SELECT amount, source, notes, ((created_at + interval '3 hours')::date)::text AS day, created_at::text AS at FROM cost_entries
+     WHERE patient_id = ${patientId} AND (case_id = ${caseId} OR (case_id IS NULL AND source IN ('physio_pricing', 'session_backfill', 'new_service')))
+     ORDER BY created_at, id`);
+  return physioRenewalFrom({
+    caseCost: Number(c?.cost ?? 0),
+    payments: payments.map((p) => ({ ...p, day: p.day ?? "", amount: Number(p.amount) || 0, sessions: p.sessions == null ? null : Number(p.sessions),
+      returned: Array.isArray(p.returned) ? p.returned : [] })),
+    visits: visits.map((v) => ({ ...v, day: v.day ?? "" })), costs: costs.map((x) => ({ ...x, amount: Number(x.amount) || 0, day: x.day ?? "" })),
+  }, state);
+}
+
+/**
  * **فحصُ الاسترجاع في قسم العلاج الطبيعي — منعٌ لا تنبيه** (قرارُ المالك ٢٠٢٦-١٢-٠٢، §4.hs): لقسم العلاج الطبيعي مصفوفةٌ إلزامية
  * (والفارغةُ «لا جلسات»)، ولغيره لا شيء. وكلُّ نوعٍ من أنواع الحالة، **والمبلغُ لا يتجاوز صافي ما دفعه ناقصاً قيمةَ ما حضره بالسعر الثابت**،
  * والجلساتُ لا تتجاوز الباقي ولا تتجاوز قيمتُها الحدّ — وإلّا ٤٠٩ بأسبابه.
@@ -118,10 +147,11 @@ export async function checkReturnedSessionsTx(ex: Tx, p: {
   patientId: number; caseId: number; caseType: string; list: ReturnedSessions[] | null; exceptRequestId?: number;
   amount: number; net: number; pendingMoney: number; atApproval?: boolean;
   /** كلفةُ القسم — ما فوقها دفعٌ زائد يُسترجع بلا جلسات. */ caseCost: number | null;
-}): Promise<{ list: ReturnedSessions[] | null; hasPlan: boolean; source: string; state: PhysioSessionState[]; guide: PhysioRefundGuide | null }> {
+}): Promise<{ list: ReturnedSessions[] | null; hasPlan: boolean; source: string; state: PhysioSessionState[];
+  /** ما يُحسب عليه الاسترجاع — آخرُ تجديد، أو القسمُ كلُّه بلا تجديد. */ rows: PhysioRefundSessionRow[]; guide: PhysioRefundGuide | null; caseCost: number }> {
   if (p.caseType !== "physiotherapy") {
     if (p.list && p.list.length) throw new RefundError(400, "الجلساتُ تُرجَع مع قسم العلاج الطبيعي وحده");
-    return { list: null, hasPlan: false, source: "none", state: [], guide: null };
+    return { list: null, hasPlan: false, source: "none", state: [], rows: [], guide: null, caseCost: 0 };
   }
   if (!p.list) throw new RefundError(400, REFUND_SESSIONS_REQUIRED_ERROR);
   const { state, hasPlan, source } = await physioSessionStateTx(ex, p.patientId, p.caseId, p.exceptRequestId);
@@ -130,11 +160,13 @@ export async function checkReturnedSessionsTx(ex: Tx, p: {
       throw new RefundError(409, `لا جلساتِ «${x.treatmentType}» في هذا القسم — لم يتغيّر شيء`);
     }
   }
-  const rowsNow = p.atApproval ? state.map((r) => ({ ...r, pending: 0, available: r.remaining })) : state;
-  const guide = physioRefundGuide(p.net, rowsNow, p.atApproval ? 0 : p.pendingMoney, p.caseCost);
+  const renewal = await physioRenewalTx(ex, p.patientId, p.caseId, state);
+  const basis = renewal?.rows ?? state;
+  const rowsNow = p.atApproval ? basis.map((r) => ({ ...r, pending: 0, available: r.remaining })) : basis;
+  const guide = physioRenewalGuide(renewal, p.net, rowsNow, p.atApproval ? 0 : p.pendingMoney, p.caseCost);
   const errors = physioRefundErrors(p.amount, p.list, rowsNow, guide);
   if (errors.length) throw new RefundError(409, errors.join(" — ") + " — لم يتغيّر شيء");
-  return { list: p.list, hasPlan, source, state: rowsNow, guide };
+  return { list: p.list, hasPlan, source, state, rows: [...rowsNow], guide, caseCost: renewal ? renewal.cost : Number(p.caseCost ?? 0) };
 }
 
 /**
@@ -212,15 +244,16 @@ export async function refundOptions(patientId: number) {
     const m = await caseMoneyTx(db as any, c.id);
     const pending = await pendingOnCaseTx(db as any, c.id);
     const physioState = c.case_type === "physiotherapy" ? await physioSessionStateTx(db as any, patientId, c.id) : null;
+    const renewal = physioState ? await physioRenewalTx(db as any, patientId, c.id, physioState.state) : null;
     out.push({
       caseId: c.id, caseType: c.case_type, label: REFUND_CASE_LABELS[c.case_type] ?? c.case_type,
       cost: Number(c.cost ?? 0), netPaid: m.net, refundedBefore: m.refunded, pending,
       available: Math.max(0, m.net - pending),
-      sessions: physioState ? physioState.state : null,
+      sessions: (renewal?.rows ?? physioState?.state ?? null) as readonly PhysioRefundSessionRow[] | null,
     });
     const last = out[out.length - 1];
     //  **ما يجوز استرجاعُه** (§4.hs): صافي ما دفعه − ما حضره بالسعر الثابت − المعلَّق — والنافذةُ تمنع ما فوقه.
-    (last as any).physioGuide = last.sessions ? physioRefundGuide(m.net, last.sessions, pending, Number(c.cost ?? 0)) : null;
+    (last as any).physioGuide = last.sessions ? physioRenewalGuide(renewal, m.net, last.sessions, pending, Number(c.cost ?? 0)) : null;
   }
   return out;
 }
@@ -389,7 +422,8 @@ export async function approveTx(tx: Tx, id: number, p: ApproveInput, after: Afte
   //  **والهديةُ تُلغى مع الاسترجاع** (§4.hs): حين تُرجَع جلساتٌ يبقى للمريض من كلّ أنواع القسم ما يغطّيه الصافي بعد الاسترجاع بالسعر الثابت
   //  (والدَّينُ قبله لمن اشترى بالدَّين) — والزائدُ جلساتٌ مُهداة تُطرح معه. والدفعُ الزائد بلا جلساتٍ لا يمسّ العدّاد.
   const applied = sessions.guide
-    ? physioGiftCut(sessions.state, sessions.list, (m.net - cur.amount) - sessions.guide.consumedValue + Math.max(0, Number(c.cost ?? 0) - m.net), sessions.guide)
+    ? physioGiftCut(sessions.rows, sessions.list,
+        (sessions.guide.netPaid - cur.amount) - sessions.guide.consumedValue + Math.max(0, sessions.caseCost - sessions.guide.netPaid), sessions.guide)
     : [];
   const service = c.case_type as ClosureServiceType;
   const written = await recordRefundPaymentTx(tx, {
