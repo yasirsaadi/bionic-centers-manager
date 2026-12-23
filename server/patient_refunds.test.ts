@@ -881,9 +881,9 @@ async function main() {
       await buy(I, [{ treatmentType: DEV, sessionCount: 10 }], 100_000);
       await age(I, 3); await pay(I, 80_000); await age(I, 2); await pay(I, 70_000); await attend(I, 2);
       const io = await opt(I);
-      same("ن٥. **أقساطُ التجديد تُجمع** (١٠٠ + ٨٠ + ٧٠ = ٢٥٠) ناقصاً جلستين ⟵ ١٨٠، والقسطُ ليس تجديداً",
+      same("ن٥. **أقساطُ التجديد تُجمع** (١٠٠ + ٨٠ + ٧٠ = ٢٥٠) ناقصاً جلستين ⟵ ١٨٠، وثلاثٌ دفعها قبله ١٠٥ ⟵ ٢٨٥، والقسطُ ليس تجديداً",
         [io?.physioGuide?.netPaid, io?.physioGuide?.available, io?.physioGuide?.renewals?.length, io?.physioGuide?.renewals?.[0]?.cost, io?.sessions?.[0]?.olderRemaining],
-        [250_000, 180_000, 1, 350_000, 3]);
+        [250_000, 285_000, 1, 350_000, 3]);
       const ir = await ask(mgr, { patientId: I.id, caseId: I.caseId, amount: 175_000, reason: "stopped_treatment", detail: "خمسٌ من تجديده", sessionsReturned: [{ treatmentType: DEV, sessionCount: 5 }] });
       const ia = await http("POST", `/api/patient-refunds/${ir.body?.id}/approve`, S.admin, { reduceCost: true });
       same("ن٦. **الباقي المدفوعُ من قبل التجديد لا يُلغى**: أُرجعت خمسٌ ⟵ يبقى في العدّاد ثلاثٌ قبله وما اشتراه من التجديد بالدَّين",
@@ -951,11 +951,11 @@ async function main() {
       await age(C, 5); await attend(C, 9); await age(C, 5);
       const c2 = await price(20, 4); await age(C, 1); await pay(C, 700_000); await attend(C, 5);
       const copt = await opt(C);
-      same("ن١٠. **«الكلفة والجلسات» تجديدٌ أيضاً**: عشرون وأربعٌ هدية بـ٧٠٠ ألف حضر خمساً ⟵ ٥٢٥ ألفاً",
+      same("ن١٠. **«الكلفة والجلسات» تجديدٌ أيضاً**: عشرون وأربعٌ هدية بـ٧٠٠ ألف حضر خمساً ⟵ ٥٢٥ ألفاً، وواحدةٌ دفعها قبله ⟵ ٥٦٠",
         [c1.status, c2.status, copt?.physioGuide?.available, copt?.physioGuide?.renewals?.[0]?.sessions, copt?.physioGuide?.renewals?.[0]?.gifts, copt?.sessions?.[0]?.olderRemaining],
-        [200, 200, 525_000, 20, 4, 1]);
+        [200, 200, 560_000, 20, 4, 1]);
       await q(`UPDATE cost_entries SET notes = $2 WHERE patient_id = $1 AND source = 'physio_pricing'`, [C.id, `الكلفة والجلسات: ${DEV}`]);
-      same("ن١١. والقيدُ القديم بلا عدد يُقرأ من كلفته", [(await opt(C))?.physioGuide?.available, (await opt(C))?.physioGuide?.renewals?.[0]?.sessions], [525_000, 20]);
+      same("ن١١. والقيدُ القديم بلا عدد يُقرأ من كلفته", [(await opt(C))?.physioGuide?.available, (await opt(C))?.physioGuide?.renewals?.[0]?.sessions], [560_000, 20]);
 
       //  **قسطٌ قديمٌ يحمل نوعاً وعدداً** (قبل ٢٠٢٦-١١-٣٠) لا يرفع الكلفة ⟵ ليس تجديداً.
       const { physioRenewalFrom } = await import("./patient_refunds/renewal");
@@ -1014,13 +1014,13 @@ async function main() {
       await buy(W, [{ treatmentType: DEV, sessionCount: 10 }]); await age(W, 5);
       await attend(W, 5); await buy(W, [{ treatmentType: DEV, sessionCount: 10 }]); await attend(W, 1);
       const wopt = await opt(W);
-      same("ن٢٠. **خمسُ جلساتٍ سبقت التجديدَ في يومه لا تُخصم منه**، وما بعده يُخصم",
-        [wopt?.physioGuide?.available, wopt?.sessions?.map((r: any) => [r.done, r.remaining, r.olderRemaining])], [315_000, [[1, 9, 5]]]);
+      same("ن٢٠. **خمسُ جلساتٍ سبقت التجديدَ في يومه لا تُخصم منه**، وما بعده يُخصم، والخمسُ الباقية من القديم تُسترجع (٣١٥ + ١٧٥)",
+        [wopt?.physioGuide?.available, wopt?.sessions?.map((r: any) => [r.done, r.remaining, r.olderRemaining])], [490_000, [[1, 14, 5]]]);
       const K = await fresh("خصم لكل نوع");
       await buy(K, [{ treatmentType: DEV, sessionCount: 10 }]);
       await discounted(K, 10, 750_000, 375_000, ROB); await age(K, 5);
       await buy(K, [{ treatmentType: ROB, sessionCount: 10 }]);
-      same("ن٢١. **خصمُ الروبوت لا يُنقص ثمنَ الأجهزة المشتراة في يومه** ⟵ ٣٥٠ + ٧٥٠", [(await opt(K))?.physioGuide?.available], [1_100_000]);
+      same("ن٢١. **خصمُ الروبوت لا يُنقص ثمنَ الأجهزة المشتراة في يومه** ⟵ ٣٥٠ + ٧٥٠، وروبوتُه القديم بما دفعه له ٣٧٥", [(await opt(K))?.physioGuide?.available], [1_475_000]);
       //  **هديةُ الصباح قبل تجديد الظهر من القديم، وهديةُ الحفظ نفسِه من التجديد** (مراجعةُ Codex على #973).
       const free = (at: string) => ({ type: DEV, sessions: 4, free: true, returned: [], amount: 0, day: "2026-11-15", at });
       const gift = (at: string, state: any) => physioRenewalFrom({ caseCost: 700_000, payments: [pr("2026-11-05", 350_000, 10), free(at), { ...pr("2026-11-15", 350_000, 10), at: "2026-11-15 12:00:01" }],
@@ -1028,6 +1028,43 @@ async function main() {
       const g1 = gift("2026-11-15 09:00:00", st(24, 11)); const g2 = gift("2026-11-15 11:59:58", st(24, 11));
       same("ن٢٢. **هديةٌ سبقت التجديدَ في يومه وما حُضر منها لا تُخصم منه**، وما كُتب معه منه",
         [[g1?.bought, g1?.done, g1?.remaining, g1?.olderGifts], [g2?.bought, g2?.freeKnown]], [[10, 0, 10, 3], [14, 4]]);
+      //  ══ التكملة ٧: ما دُفع قبل التجديد ولم يُحضر يُسترجع (قرارُ المالك ٢٠٢٦-١٢-٢٣) ══
+      const O = await fresh("قديمٌ لم يُحضر");
+      await buy(O, [{ treatmentType: DEV, sessionCount: 10 }]);
+      await age(O, 5); await attend(O, 8); await age(O, 5);
+      await buy(O, [{ treatmentType: DEV, sessionCount: 10 }]); await attend(O, 4);
+      const oo = await opt(O);
+      same("ن٢٣. **مثالُ المالك**: جلستان بـ٧٠ ألفاً من قبل، ثمّ عشرٌ بـ٣٥٠ حضر منها ٤ ⟵ ٢٨٠ ألفاً",
+        [oo?.physioGuide?.available, oo?.physioGuide?.olderValue, oo?.sessions?.map((r: any) => [r.bought, r.done, r.remaining, r.olderPaid, r.olderGifts])], [280_000, 70_000, [[10, 4, 8, 2, 0]]]);
+      const oBody = { patientId: O.id, caseId: O.caseId, reason: "stopped_treatment" };
+      const oOver = await ask(mgr, { ...oBody, detail: "فوق الحدّ", amount: 281_000, sessionsReturned: [{ treatmentType: DEV, sessionCount: 8 }] });
+      const o7 = await ask(mgr, { ...oBody, detail: "سبعٌ منها", amount: 245_000, sessionsReturned: [{ treatmentType: DEV, sessionCount: 7 }] });
+      //  بلا تخفيض الكلفة — فلا يُقرأ ما استُرجع دَيناً يأكل الجلسةَ الباقية.
+      const o7a = await http("POST", `/api/patient-refunds/${o7.body?.id}/approve`, S.admin, { reduceCost: false });
+      const o7o = await opt(O);
+      const o1 = await ask(mgr, { ...oBody, detail: "الأخيرة", amount: 35_000, sessionsReturned: [{ treatmentType: DEV, sessionCount: 1 }] });
+      const o1a = await http("POST", `/api/patient-refunds/${o1.body?.id}/approve`, S.admin, { reduceCost: true });
+      const oend = await opt(O);
+      same("ن٢٤. **وتُطلب وتُعتمد على دفعتين**: سبعٌ ثمّ واحدة، ثمّ لا شيء — وفوق الحدّ ٤٠٩ يذكر القديمة",
+        [oOver.status, String(oOver.body?.error).includes("70,000 جلساتٌ دُفعت قبله"), o7.status, o7a.status, o7a.body?.sessionsReturned, o7o?.physioGuide?.available, o7o?.sessions?.[0]?.olderPaid, o1a.status, (await full(O))[0]?.remaining, oend?.physioGuide?.available],
+        [409, true, 201, 200, [{ olderPaid: 1, sessionCount: 7, treatmentType: DEV }], 35_000, 1, 200, 0, 0]);
+      //  هديةُ البكج القديم حُضرت: لا تأكل ثمنَ ما بعدها؛ والقديمُ بالدَّين لا يُسترجع.
+      const y = (o: { pays: any[]; att: [string, number][]; cost: number; days: string[]; state: any }) => {
+        const ren = physioRenewalFrom({ caseCost: o.cost, payments: o.pays, visits: [...o.days.map(sale), ...o.att.flatMap(([d, n]) => vs(d, n))], costs: o.days.map((day) => ({ amount: 350_000, source: "new_service", notes: null, day })) }, o.state);
+        const net = o.pays.reduce((s, x) => s + x.amount, 0);
+        const g = guideOf(ren, net, ren?.rows, 0, o.cost); return [g.available, ren?.rows[0]?.olderPaid, ren?.rows[0]?.olderGifts, ren?.rows[0]?.olderRemaining, g.consumedValue];
+      };
+      const { physioRenewalGuide: guideOf } = await import("@shared/patient_refunds");
+      const gift4 = { type: DEV, sessions: 4, free: true, returned: [], amount: 0, day: "2026-11-05" };
+      same("ن٢٥. **الهديةُ المحضورة من بكجٍ قديم لا تأكل ثمنَ الذي بعده**: ١٤ حُضرت كلُّها، ثمّ عشرٌ لم تُحضر، ثمّ تجديد ⟵ ٧٠٠",
+        y({ pays: [pr("2026-11-05", 350_000, 10), gift4, pr("2026-11-10", 350_000, 10), pr("2026-11-20", 350_000, 10)], att: [["2026-11-06", 10], ["2026-11-07", 4]], cost: 1_050_000,
+          days: ["2026-11-05", "2026-11-10", "2026-11-20"], state: st(34, 14) }), [700_000, 10, 0, 10, 0]);
+      same("ن٢٦. **والهديةُ الباقية لا تُسترجع، والمشترى بالدَّين لا يُسترجع ولا يُلغى**",
+        [y({ pays: [pr("2026-11-05", 350_000, 10), gift4, pr("2026-11-20", 350_000, 10)], att: [["2026-11-06", 8]], cost: 700_000, days: ["2026-11-05", "2026-11-20"], state: st(24, 8) }),
+         y({ pays: [pr("2026-11-05", 175_000, 10), pr("2026-11-20", 350_000, 10)], att: [["2026-11-06", 3]], cost: 700_000, days: ["2026-11-05", "2026-11-20"], state: st(20, 3) })],
+        [[420_000, 2, 4, 6, 0], [420_000, 2, 0, 7, 0]]);
+      same("ن٢٧. **وما حضره بعد التجديد فوق جلساته أُخذ من القديم المدفوع** فلا يُخصم من مال التجديد: ١٢ حضرها بعد عشر التجديد وله خمسٌ قبله ⟵ ١٠٥",
+        y({ pays: [pr("2026-11-05", 350_000, 10), pr("2026-11-20", 350_000, 10)], att: [["2026-11-06", 5], ["2026-11-21", 12]], cost: 700_000, days: ["2026-11-05", "2026-11-20"], state: st(20, 17) }), [105_000, 3, 0, 3, 350_000]);
       const { physioRenewalGuide } = await import("@shared/patient_refunds");
       const fake = { items: [], rows: [], paid: 350_000, cost: 0 };
       same("ن١٩. **لا دفعَ زائداً للتجديد فوق زيادة القسم الحقيقية**", [physioRenewalGuide(fake, 700_000, [], 0, 700_000).overpay, physioRenewalGuide(fake, 750_000, [], 0, 700_000).overpay], [0, 50_000]);

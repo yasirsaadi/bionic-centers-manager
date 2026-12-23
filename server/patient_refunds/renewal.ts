@@ -1,5 +1,5 @@
 // **آخرُ تجديد** (قرارُ المالك ٢٠٢٦-١٢-٢٣، §4.hs التكملة ٦) — حسابٌ محض: من سجلّ القسم يُعرف متى اشترى المريضُ كلَّ نوع، وما دُفع لآخر شراء،
-// وما حضره بعده. فالاسترجاعُ يُحسب عليه وحده: ما بقي قبل التجديد لا يُسترجع، وما حُضر قبله لا يُخصم.
+// وما حضره بعده. فالاسترجاعُ يُحسب عليه، وما حُضر قبله لا يُخصم منه — **ومعه ما دُفع قبله ولم يُحضر** (قرارُ المالك ٢٠٢٦-١٢-٢٣، التكملة ٧).
 //
 // **والتجديدُ شراءٌ لا قسط**: الشراءُ يرفع كلفةَ القسم، والقسطُ يسدّد ديناً قائماً. فصفُّ دفعةٍ يحمل نوعاً وعدداً شراءٌ إن ارتفعت الكلفةُ في
 // يومه أو لم يكن على القسم دينٌ يغطّيه، وإلّا فهو قسطٌ (نافذةُ الدفعة قبل ٢٠٢٦-١١-٣٠ كانت تُلزم القسطَ بنوعٍ وعدد — §4.hm).
@@ -145,14 +145,19 @@ function settle(input: RenewalInput, purchases: Purchase[]): Purchase {
   //  **الاسترجاعُ على أنواع جلساته بقيمتها** — مالاً وكلفةً معاً (مراجعةُ Codex على #973): لو نقصت كلفةُ نوعٍ ومالُ آخر لبدا دفعٌ زائدٌ وهميّ
   //  يُسترجع بلا جلسات. وتخفيضُ كلفته في معاملته نفسِها فلحظتُهما واحدة، والقديمُ بيومه ومبلغه.
   const takeRefund = (field: "value" | "paid", amount: number, e: RenewalInput["payments"][number]) => {
-    const parts = e.returned.map((x) => ({ type: x.treatmentType, w: Math.max(0, (Number(x.sessionCount) || 0) - (Number(x.giftCut) || 0)) * priceFor(x.treatmentType, e.day) }))
-      .filter((x) => x.w > 0);
+    //  وما أُرجع من قبل التجديد ثمنُه من الشراءات السابقة لا من التجديد.
+    const parts = e.returned.flatMap((x) => {
+      const price = priceFor(x.treatmentType, e.day); const older = Math.max(0, Number(x.olderPaid) || 0);
+      const latest = purchases.filter((p) => p.type === x.treatmentType && !precedes(e, p)).pop();
+      return [{ type: x.treatmentType, w: Math.max(0, (Number(x.sessionCount) || 0) - (Number(x.giftCut) || 0) - older) * price, not: undefined as Purchase | undefined },
+        { type: x.treatmentType, w: older * price, not: latest }];
+    }).filter((x) => x.w > 0);
     const total = parts.reduce((s, x) => s + x.w, 0);
     if (!parts.length) { takeNewest(field, amount, e, () => true); return; }
     let left = amount;
     parts.forEach((x, i) => {
       const k = i === parts.length - 1 ? left : Math.round((amount * x.w) / total);
-      takeNewest(field, k, e, (p) => p.type === x.type); left -= k;
+      takeNewest(field, k, e, (p) => p.type === x.type && p !== x.not); left -= k;
     });
   };
   const refunds = input.payments.filter((p) => p.amount < 0);
@@ -187,6 +192,55 @@ function settle(input: RenewalInput, purchases: Purchase[]): Purchase {
   return base;
 }
 
+/** ما بقي من نوعٍ من قبل آخر تجديدٍ له: المدفوعُ (عددُه وقيمتُه ودفعاتُه الأحدثُ أوّلاً) والمُهدى، و`covered` ما حُضر منه بعد التجديد (`since`) وغطّاه مالٌ أو هديةٌ معروفة — فلا يُخصم من التجديد. */
+interface LeftBefore { paid: number; value: number; lots: { n: number; price: number }[]; gifts: number; covered: number }
+/**
+ * **ما دُفع قبل التجديد ولم يُحضر يُسترجع** (قرارُ المالك ٢٠٢٦-١٢-٢٣، §4.hs التكملة ٧: «لم نقدم له خدمة لذلك ليس من حقنا أن نمتنع عن إرجاعها»).
+ * كلُّ بكجٍ سابق جلساتٌ بترتيبها: ما غطّاه ثمنُه بالسعر الثابت مدفوعٌ والباقي مُهدى — فهديةُ بكجٍ حُضرت لا تأكل ثمنَ بكجٍ بعده. والحضورُ من الأقدم،
+ * والمدفوعُ في كلّ بكجٍ قبل هديته. وما اشتُري بالدَّين ولم يُدفع يبقى للمريض ولا يُسترجع. وما لا يُعرف شراؤه ثمنُه من `pool`.
+ */
+function leftBefore(input: RenewalInput, type: string, mine: Purchase[], baseValue: number, pool: { paid: number }, done: number, older: number, since: number): LeftBefore {
+  type Slot = { value: number; pay: number; known: boolean };
+  const layers = mine.map((p, i) => {
+    const next = mine[i + 1];
+    const gifts = input.payments.filter((x) => x.free && String(x.type ?? "").trim() === type && (i === 0 || !giftPrecedes(x, p)) && (!next || giftPrecedes(x, next)))
+      .reduce((s, x) => s + Math.max(0, Number(x.sessions) || 0), 0);
+    return { p, n: p.sessions, gifts, back: 0 };
+  });
+  //  ما أُرجع سابقاً: من البكج القائم يومَها، وما كان من قبله ممّا قبله.
+  for (const e of input.payments) for (const x of e.returned) {
+    if (x.treatmentType !== type) continue;
+    const open = layers.filter((l) => !precedes(e, l.p)).reverse();
+    const old = (Number(x.olderPaid) || 0) + (Number(x.olderGifts) || 0);
+    const cap = (l: typeof layers[number]) => (l.n == null ? Infinity : l.n + l.gifts - l.back);
+    const take = (from: typeof layers, k: number) => { for (const l of from) { const t = Math.max(0, Math.min(k, cap(l))); l.back += t; k -= t; } };
+    take(open, Math.max(0, (Number(x.sessionCount) || 0) - old)); take(open.slice(1), old);
+  }
+  const before = layers.slice(0, -1);
+  const size = (l: typeof layers[number]) => Math.max(0, (l.n ?? 0) + l.gifts - l.back);
+  //  ما في العدّاد ولا يُعرف شراؤه — لبكجٍ لا يقول السجلُّ عددَه إن وُجد.
+  const have = done + older;
+  let unknown = Math.max(0, have - before.reduce((s, l) => s + size(l), 0));
+  const blank = before.find((l) => l.n == null);
+  if (blank) { blank.n = unknown; unknown = 0; }
+  const slotsOf = (n: number, price: number, value: number, paid: number, known: number): Slot[] =>
+    Array.from({ length: n }, (_, i) => {
+      const v = Math.max(0, Math.min(price, value - i * price));
+      return { value: v, pay: Math.max(0, Math.min(v, paid - i * price)), known: v > 0 || i >= n - known };
+    });
+  const freeOf = input.payments.reduce((s, x) => s + (x.free && String(x.type ?? "").trim() === type ? Math.max(0, Number(x.sessions) || 0) : 0), 0);
+  const price = priceFor(type, mine[0]?.day ?? "") || (PHYSIO_KNOWN_TREATMENT_PRICES[type] ?? 0);
+  const loose = slotsOf(unknown, price, baseValue, pool.paid, mine.length ? 0 : freeOf);
+  pool.paid -= loose.reduce((s, x) => s + x.pay, 0);
+  const all = [...loose.filter((x) => x.value > 0), ...before.flatMap((l) => slotsOf(size(l), priceFor(type, l.p.day), l.p.value, l.p.paid, l.gifts)), ...loose.filter((x) => x.value <= 0)];
+  const left = all.slice(Math.max(0, all.length - older));
+  const paid = left.filter((x) => x.pay > 0).reverse();
+  const lots: LeftBefore["lots"] = [];
+  for (const x of paid) { const l = lots[lots.length - 1]; if (l && l.price === x.pay) l.n++; else lots.push({ n: 1, price: x.pay }); }
+  return { paid: paid.length, value: paid.reduce((s, x) => s + x.pay, 0), lots, gifts: left.filter((x) => x.value <= 0).length,
+    covered: all.slice(0, all.length - left.length).slice(since > 0 ? -since : all.length).filter((x) => x.pay > 0 || (x.known && x.value <= 0)).length };
+}
+
 /**
  * **أساسُ الاسترجاع على آخر تجديد** — أو `null` حين لا تجديدَ في القسم (كلُّ نوعٍ اشتُري مرّةً واحدة) فيبقى الحسابُ كما كان.
  * آخرُ شراءٍ **لكلّ نوع**: من جدّد الروبوت وحده تبقى جلساتُ أجهزته بحسابها.
@@ -215,17 +269,10 @@ export function physioRenewalFrom(input: RenewalInput, state: readonly PhysioSes
   //  كلفةٌ بلا يومِ شراءٍ معروف: للنوع الذي لم يُجدَّد إن كان أوّلَ ما اشتُري، وإلّا فهي ممّا قبل التجديد.
   const baseLive = purchases.filter((p) => p.day === purchases[0].day).every((p) => !renewed(p.type));
 
-  /**
-   * **المُهدى ممّا بقي قبل التجديد** (مراجعةُ Codex على #973): سطورُ «مجاني» المعروفة، أو ما لا يغطّيه ثمنُ الشراءات السابقة بالسعر الثابت بعد
-   * محضورها — فهديةٌ سُجّلت خصماً («١٤ جلسة بـ٣٥٠ ألفاً») تُلغى كغيرها. والثمنُ لا المدفوع: ما اشتُري بالدَّين يبقى، وكلفةٌ بلا يومٍ معروف تُحسب للمريض.
-   */
-  const olderGiftsOf = (type: string, older: number, known: number, doneBefore: number): number => {
-    const past = purchases.filter((p) => p.type === type && p.day !== last.get(type));
-    const price = Math.min(...past.map((p) => priceFor(p.type, p.day)));
-    if (!past.length || !(price > 0)) return Math.min(older, known);
-    const covered = Math.floor((past.reduce((s, p) => s + p.value, 0) + base.value) / price);
-    return Math.min(older, Math.max(known, older - Math.max(0, covered - doneBefore)));
-  };
+  //  مالُ الكلفة التي لا يومَ لشرائها — يغطّي جلساتٍ لا يُعرف شراؤها، ما لم يكن محسوباً مع الأحياء أعلاه.
+  const pool = { paid: baseLive ? 0 : base.paid };
+  const past = (type: string, done: number, older: number, since: number) =>
+    leftBefore(input, type, purchases.filter((x) => x.type === type), base.value, pool, done, older, since);
 
   const rows: PhysioRefundSessionRow[] = [];
   const items: PhysioRenewal["items"] = [];
@@ -235,27 +282,33 @@ export function physioRenewalFrom(input: RenewalInput, state: readonly PhysioSes
     const doneSince = (from: { day: string; at?: string }) => input.visits.filter((v) => !isNonSessionVisit(v) && (v.treatmentType || "غير محدد") === r.treatmentType && !precedes(v, from)).length;
     if (p && !renewed(p.type)) { rows.push(r); continue; }
     if (!p) {
-      //  جلساتٌ بلا شراءٍ معروف لنوعها: يُخصم ما حُضر منها منذ آخر تجديد، وما بقي منها سابقٌ له فلا يُسترجع.
-      const done = doneSince({ day: latestDay });
-      rows.push({ treatmentType: r.treatmentType, bought: done, done, remaining: 0, pending: 0, available: 0, price: r.price, doneValue: done * (r.price ?? 0), freeKnown: 0, lots: [],
-        olderRemaining: r.remaining, olderGifts: Math.min(r.remaining, r.freeKnown ?? 0) });
+      //  جلساتٌ بلا شراءٍ معروف لنوعها: ما بقي منها سابقٌ لآخر تجديد، فيُسترجع ما غطّاه المالُ السابق.
+      const since = doneSince({ day: latestDay });
+      const old = past(r.treatmentType, r.done, r.remaining, since);
+      //  وما حضره منذ التجديد من جلساتٍ غطّاها مالٌ سابقٌ أو هديةٌ معروفة لا يُخصم من التجديد.
+      const done = Math.max(0, since - old.covered);
+      rows.push({ treatmentType: r.treatmentType, bought: done, done, remaining: old.paid, pending: r.pending, available: Math.max(0, old.paid - r.pending), price: r.price, doneValue: done * (r.price ?? 0),
+        freeKnown: 0, lots: old.lots, olderRemaining: r.remaining, olderGifts: baseLive ? Math.min(r.remaining, r.freeKnown ?? 0) : old.gifts, olderPaid: old.paid, olderValue: old.value });
       continue;
     }
     const gifts = input.payments.filter((x) => !giftPrecedes(x, p)).reduce((s, x) => s + (x.free && String(x.type ?? "").trim() === r.treatmentType ? Math.max(0, Number(x.sessions) || 0) : 0), 0);
     const back = input.payments.filter((x) => !precedes(x, p)).flatMap((x) => x.returned).filter((x) => x.treatmentType === r.treatmentType);
-    const returned = back.reduce((s, x) => s + Math.max(0, (Number(x.sessionCount) || 0) - (Number(x.olderGifts) || 0)), 0);
+    const returned = back.reduce((s, x) => s + Math.max(0, (Number(x.sessionCount) || 0) - (Number(x.olderGifts) || 0) - (Number(x.olderPaid) || 0)), 0);
     const giftsBack = back.reduce((s, x) => s + Math.max(0, (Number(x.giftCut) || 0) - (Number(x.olderGifts) || 0)), 0);
     const attended = doneSince(p);
     const bought = p.sessions == null ? attended + r.remaining : Math.max(0, p.sessions + gifts - returned);
     //  ولا يُرجَع ما ليس في العدّاد: من حضر أكثرَ ممّا اشترى قبل التجديد فقد أخذ الزائدَ من جلسات تجديده.
     const remaining = Math.min(r.remaining, Math.max(0, bought - attended));
-    const done = Math.max(attended, bought - remaining);
     const price = priceFor(p.type, p.day);
     const older = Math.max(0, r.remaining - remaining);
     const freeKnown = Math.min(bought, Math.max(0, gifts - giftsBack));
-    rows.push({ treatmentType: r.treatmentType, bought, done, remaining, pending: r.pending, available: Math.max(0, remaining - r.pending),
-      price, doneValue: done * price, freeKnown, lots: [],
-      olderRemaining: older, olderGifts: olderGiftsOf(p.type, older, Math.max(0, (r.freeKnown ?? 0) - freeKnown), Math.max(0, r.done - attended)) });
+    //  وما حضره بعده فوق ما اشتراه فيه أُخذ من القديم — وما غطّاه مالُ القديم لا يُخصم من التجديد.
+    const extra = Math.max(0, attended - bought);
+    const old = past(p.type, Math.max(0, r.done - attended) + extra, older, extra);
+    const done = Math.max(attended, bought - remaining) - old.covered;
+    rows.push({ treatmentType: r.treatmentType, bought, done, remaining: remaining + old.paid, pending: r.pending, available: Math.max(0, remaining + old.paid - r.pending),
+      price, doneValue: done * price, freeKnown, lots: remaining > 0 ? [{ n: remaining, price }, ...old.lots] : old.lots,
+      olderRemaining: older, olderGifts: old.gifts, olderPaid: old.paid, olderValue: old.value });
     items.push({ treatmentType: p.type, day: p.day, sessions: p.sessions, gifts, paid: p.paid, cost: p.value });
   }
   return {
