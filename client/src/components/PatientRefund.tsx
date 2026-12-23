@@ -47,7 +47,7 @@ export interface RefundRow {
 interface SessionState {
   treatmentType: string; bought: number; done: number; remaining: number; pending: number; available: number; price: number | null;
   doneValue?: number; freeKnown?: number;
-  /** باقٍ من قبل آخر تجديد — لا يُسترجع (§4.hs التكملة ٦). */ olderRemaining?: number;
+  /** باقٍ من قبل آخر تجديد، ومنه المدفوعُ يُسترجع والمهدى لا (§4.hs التكملة ٧). */ olderRemaining?: number; olderPaid?: number; olderGifts?: number;
 }
 interface CaseOption {
   caseId: number; caseType: string; label: string; cost: number; netPaid: number; refundedBefore: number; pending: number; available: number;
@@ -66,14 +66,17 @@ const Num = ({ n, className = "" }: { n: number | null | undefined; className?: 
 );
 
 /**
- * **التجديدُ الذي حُسب عليه الحدّ** (قرارُ المالك ٢٠٢٦-١٢-٢٣، §4.hs التكملة ٦) — تاريخُه وجلساتُه وما دُفع له، وما بقي من قبله لا يُسترجع.
+ * **التجديدُ الذي حُسب عليه الحدّ** (قرارُ المالك ٢٠٢٦-١٢-٢٣، §4.hs التكملة ٦) — تاريخُه وجلساتُه وما دُفع له، وما دُفع قبله ولم يُحضر يُضاف إليه (التكملة ٧).
  */
 function RenewalNote({ guide, sessions, testid }: { guide: PhysioRefundGuide | null | undefined; sessions: readonly SessionState[] | null | undefined; testid: string }) {
   if (!guide?.renewals?.length) return null;
-  const older = (sessions ?? []).filter((r) => (r.olderRemaining ?? 0) > 0);
+  const list = (of: (r: SessionState) => number) => (sessions ?? []).filter((r) => of(r) > 0).map((r) => `${of(r)} ${r.treatmentType}`).join(" · ");
+  const paid = list((r) => r.olderPaid ?? 0);
+  const gifts = list((r) => r.olderGifts ?? 0);
+  const owed = list((r) => (r.olderRemaining ?? 0) - (r.olderPaid ?? 0) - (r.olderGifts ?? 0));
   return (
     <div className="rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-sm text-blue-950 space-y-0.5" data-testid={testid}>
-      <p className="font-bold">يُحسب الاسترجاع على آخر تجديد وحده</p>
+      <p className="font-bold">{paid ? "يُحسب الاسترجاع على آخر تجديد وما بقي مدفوعاً قبله" : "يُحسب الاسترجاع على آخر تجديد"}</p>
       {guide.renewals.map((r) => (
         <p key={r.treatmentType}>
           {r.treatmentType}: <bdi dir="ltr" className="tabular-nums font-semibold">{r.day.split("-").reverse().join("/")}</bdi>
@@ -81,11 +84,11 @@ function RenewalNote({ guide, sessions, testid }: { guide: PhysioRefundGuide | n
           {" "}· دُفع له <b><Num n={r.paid} /></b>{r.paid < r.cost && <> من <Num n={r.cost} /></>}
         </p>
       ))}
-      {older.length > 0 && (
-        <p className="text-xs" data-testid={`${testid}-older`}>
-          باقٍ من قبل التجديد ولا يُسترجع: {older.map((r) => `${r.olderRemaining} ${r.treatmentType}`).join(" · ")}
-        </p>
+      {paid && (
+        <p data-testid={`${testid}-older`}>دفعها قبل التجديد ولم يحضرها: {paid} · تُسترجع بـ <b><Num n={guide.olderValue ?? 0} /></b></p>
       )}
+      {gifts && <p className="text-xs" data-testid={`${testid}-older-gifts`}>مهداة من قبل التجديد ولا تُسترجع: {gifts}</p>}
+      {owed && <p className="text-xs" data-testid={`${testid}-older-owed`}>من قبل التجديد ولم يُدفع ثمنها فلا تُسترجع: {owed}</p>}
     </div>
   );
 }
@@ -301,7 +304,7 @@ export function RequestRefundDialog({ patientId, patientName, open, onClose }: {
                           <span>
                             {r.treatmentType}
                             <span className="block text-xs text-muted-foreground">
-                              اشترى {r.bought} · حضر {r.done} · الباقي {r.remaining}{r.pending > 0 && <> · معلَّقٌ في طلبٍ آخر {r.pending}</>}
+                              اشترى {r.bought} · حضر {r.done} · الباقي {r.remaining}{(r.olderPaid ?? 0) > 0 && <> (منها {r.olderPaid} من قبل التجديد)</>}{r.pending > 0 && <> · معلَّقٌ في طلبٍ آخر {r.pending}</>}
                             </span>
                           </span>
                           <Input inputMode="numeric" dir="ltr" className={`text-center tabular-nums ${v > r.available ? "border-red-500" : ""}`}
@@ -317,6 +320,7 @@ export function RequestRefundDialog({ patientId, patientName, open, onClose }: {
                   <p className="rounded-md bg-muted px-3 py-2 text-xs" data-testid="refund-physio-guide">
                     يجوز استرجاعه: <b><Num n={guide.netPaid} /></b> {guide.renewals ? "دفعها لآخر تجديد" : "دفعها"} − <b>{guide.done}</b> {guide.done === 1 ? "جلسة" : "جلسات"} حضرها{guide.renewals ? " بعده" : ""} بالسعر الثابت
                     {" "}<b><Num n={guide.consumedValue} /></b>
+                    {(guide.olderValue ?? 0) > 0 && <>{guide.consumedValue > guide.netPaid && " فلا يبقى منه شيء"} + <b><Num n={guide.olderValue} /></b> جلسات دفعها قبله ولم يحضرها</>}
                     {guide.pendingMoney > 0 && <> − <b><Num n={guide.pendingMoney} /></b> معلَّقة في طلبٍ آخر</>}
                     {" "}= <b data-testid="refund-physio-limit"><Num n={guide.available} /></b> دينار.
                     <span className="block text-muted-foreground mt-0.5">الجلساتُ المهداة (البكج) لا تُسترجع، وما بقي منها يُلغى مع الاسترجاع.</span>

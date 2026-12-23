@@ -70,6 +70,10 @@ export interface ReturnedSessions {
   giftCut?: number;
   /** ومن الملغى ما كان باقياً من قبل آخر تجديد — فلا يُطرح من جلسات التجديد في استرجاعٍ لاحق. */
   olderGifts?: number;
+  /** ومن المُرجَع ما كان مدفوعاً باقياً من قبل آخر تجديد (§4.hs التكملة ٧). */
+  olderPaid?: number;
+  /** وثمنُه الذي دُفع له — فيُطرح من البكجات القديمة بسعرها لا بسعر التجديد. */
+  olderPaidValue?: number;
 }
 export const REFUND_SESSIONS_REQUIRED_ERROR = "اكتب كم جلسةً تُرجَع من كلّ نوع — صفرٌ إن لم تُرجَع جلسة";
 
@@ -115,8 +119,11 @@ export interface PhysioRefundSessionRow {
   /** قيمةُ المحضور بالسعر الثابت محسوبةً بدفعات الشراء (القديمُ بسعره والجديدُ بسعره) — وبدونها `done × price`. */ doneValue?: number;
   /** جلساتٌ مُهداة معروفة من سطر «مجاني» — يُلغى نوعُها آخراً. */ freeKnown?: number;
   /** دفعاتُ الشراء الباقية (غيرُ المحضورة ولا المُرجَعة) بأسعارها، الأحدثُ أوّلاً — وما زاد عليها بـ`price`. */ lots?: readonly { n: number; price: number }[];
-  /** باقٍ من قبل آخر تجديد — يبقى للمريض ولا يُسترجع. */ olderRemaining?: number;
-  /** ومنه المُهدى المعروف — يُلغى مع الاسترجاع كغيره. */ olderGifts?: number;
+  /** باقٍ من قبل آخر تجديد كلُّه. */ olderRemaining?: number;
+  /** ومنه المُهدى — يُلغى مع الاسترجاع كغيره. */ olderGifts?: number;
+  /** ومنه المدفوعُ الذي لم يُحضر — **يُسترجع** (§4.hs التكملة ٧)، وهو داخلَ `remaining`. */ olderPaid?: number;
+  /** ما دُفع له. */ olderValue?: number;
+  /** الباقي من آخر تجديدٍ الذي غطّاه مالُه — يُرجَع أوّلاً، ثمّ `olderPaid`، ثمّ ما بقي (هديةٌ أو دَين)؛ و`lots` بهذا الترتيب. */ renewalPaid?: number;
 }
 /** **آخرُ تجديد** (قرارُ المالك ٢٠٢٦-١٢-٢٣، §4.hs التكملة ٦): ما يُحسب عليه الاسترجاع — `server/patient_refunds/renewal.ts`. */
 export interface PhysioRenewal {
@@ -136,6 +143,7 @@ export interface PhysioRefundGuide {
   /** ما يجوز استرجاعُه الآن بعد المعلَّق — **الحدّ**. */ available: number;
   /** الحدُّ نفسُه — اسمُه القديم في الواجهة والبطاقة. */ limit: number;
   /** سعرُ نوعٍ بلا سعرٍ ثابت: ما دفعه ÷ ما اشتراه — و`null` بلا مشترى. */ fallbackPrice: number | null;
+  /** ما يُضاف إلى الحدّ من جلساتٍ دُفعت قبل آخر تجديد ولم تُحضر (داخلَ `refundable`). */ olderValue?: number;
   /** الدفعُ الزائد الحقيقيّ: صافي ما دفعه فوق كلفة القسم — يُسترجع بلا جلسات. */ overpay: number;
 }
 
@@ -181,7 +189,12 @@ export function physioRenewalGuide(renewal: PhysioRenewal | null | undefined, ne
   const g = physioRefundGuide(renewal.paid, rows, pendingMoney, renewal.cost);
   //  **ولا دفعَ زائداً للتجديد فوق دفع القسم الزائد الحقيقيّ** — فتوزيعُ المال على الشراءات لا يفتح مالاً بلا جلساتٍ مهما كان السجلّ.
   const real = caseCost == null ? 0 : Math.max(0, (Number(net) || 0) - Math.max(0, Number(caseCost) || 0));
-  return { ...g, overpay: Math.min(g.overpay, real), renewals: renewal.items };
+  //  **وما دُفع قبله ولم يُحضر يُسترجع معه** (التكملة ٧) — وينقص منه ما حُضر من التجديد بالدَّين ولم يُدفع، لا ما حُضر من هديته.
+  const owed = Math.min(Math.max(0, g.consumedValue - g.netPaid), Math.max(0, renewal.cost - g.netPaid));
+  const olderValue = Math.max(0, (rows ?? []).reduce((s, r) => s + Math.max(0, Number(r.olderValue) || 0), 0) - owed);
+  const refundable = g.refundable + olderValue;
+  const available = Math.max(0, refundable - g.pendingMoney);
+  return { ...g, refundable, available, limit: available, olderValue, overpay: Math.min(g.overpay, real), renewals: renewal.items };
 }
 /** بكم فوق الحدّ. */
 export function refundOverSessionsValue(amount: number, guide: PhysioRefundGuide): number {
@@ -272,6 +285,8 @@ export function physioRefundErrors(amount: number, list: readonly ReturnedSessio
     out.push(guide.refundable <= 0
       ? consumedPaidText(all, guide) ?? `استهلك المريض ما دفعه${forRenewal}: دفع ${fmt(guide.netPaid)} وحضر${guide.renewals ? " بعده" : ""} ${doneText} قيمتها ${fmt(guide.consumedValue)} بالسعر الثابت — ما بقي له جلساتٌ مُهداة لا تُسترجع`
       : `أكثر ما يجوز استرجاعه ${fmt(guide.available)} (دفع ${fmt(guide.netPaid)}${forRenewal} − ${doneText} محضورة${guide.renewals ? " بعده" : ""} بالسعر الثابت ${fmt(guide.consumedValue)}`
+        + (guide.consumedValue > guide.netPaid && guide.olderValue ? " فلا يبقى منه شيء" : "")
+        + (guide.olderValue ? ` + ${fmt(guide.olderValue)} جلساتٌ دُفعت قبله ولم تُحضر` : "")
         + (guide.pendingMoney > 0 ? ` − ${fmt(guide.pendingMoney)} معلَّقة في طلبٍ آخر` : "") + `) والمطلوب ${fmt(a)}`);
   }
   for (const x of sessionsOverRemaining(list, all)) {
@@ -309,18 +324,26 @@ export function physioGiftCut(rows: readonly PhysioRefundSessionRow[] | null | u
     .map((r, i) => ({ r, i }))
     .sort((x, y) => ((x.r.freeKnown ?? 0) > 0 ? 1 : 0) - ((y.r.freeKnown ?? 0) > 0 ? 1 : 0)
       || (asked.has(x.r.treatmentType) ? 0 : 1) - (asked.has(y.r.treatmentType) ? 0 : 1) || x.i - y.i);
-  let left = Math.max(0, Math.round(Number(budget) || 0));
+  //  **المدفوعُ من قبل التجديد خارجَ الحساب** (التكملة ٧): المطلوبُ من مدفوع التجديد أوّلاً ثمّ منه **قبل هدية التجديد** (مراجعةُ Codex على #974)، وثمنُه ليس من مال التجديد فيُعاد إلى الميزانية.
+  const olderOf = (r: PhysioRefundSessionRow) => Math.max(0, Math.floor(Number(r.olderPaid) || 0));
+  const newRem = (r: PhysioRefundSessionRow) => Math.max(0, Math.floor(Number(r.remaining) || 0) - olderOf(r));
+  const newPaid = (r: PhysioRefundSessionRow) => Math.min(newRem(r), Math.max(0, Math.floor(Number(r.renewalPaid ?? newRem(r)) || 0)));
+  const olderAsked = (r: PhysioRefundSessionRow) => Math.min(olderOf(r), Math.max(0, (asked.get(r.treatmentType) ?? 0) - newPaid(r)));
+  const olderCost = (r: PhysioRefundSessionRow) => sessionPrices(all, r, r.treatmentType, guide, newPaid(r) + olderAsked(r)).slice(newPaid(r)).reduce((x, v) => x + v, 0);
+  const olderMoney = all.reduce((s, r) => s + olderCost(r), 0);
+  let left = Math.max(0, Math.round((Number(budget) || 0) + Math.min(olderMoney, guide.olderValue ?? 0)));
   const out: ReturnedSessions[] = [];
   for (const { r } of order) {
-    const rem = Math.max(0, Math.floor(Number(r.remaining) || 0));
-    const a = Math.min(asked.get(r.treatmentType) ?? 0, rem);
+    const rem = newRem(r); const old = olderAsked(r);
+    const a = Math.min((asked.get(r.treatmentType) ?? 0) - old, rem);
     const rest = rem - a;
     //  ما بقي بعد المطلوب: الدفعاتُ الباقية بأسعارها ثمّ ما زاد عليها — يبقى منه ما يغطّيه المالُ الباقي، بالترتيب.
-    const prices = sessionPrices(all, r, r.treatmentType, guide, rem).slice(a);
+    const listed = sessionPrices(all, r, r.treatmentType, guide, rem + olderOf(r));
+    const prices = [...listed.slice(0, newPaid(r)), ...listed.slice(newPaid(r) + olderOf(r))].slice(a);
     let keep = 0;
     while (keep < rest && (prices[keep] <= 0 || prices[keep] <= left)) { left -= Math.max(0, prices[keep]); keep++; }
     const cut = rest - keep;
-    if (a + cut > 0) out.push(cut > 0 ? { treatmentType: r.treatmentType, sessionCount: a + cut, giftCut: cut } : { treatmentType: r.treatmentType, sessionCount: a });
+    if (a + old + cut > 0) out.push({ treatmentType: r.treatmentType, sessionCount: a + old + cut, ...(cut > 0 ? { giftCut: cut } : {}), ...(old > 0 ? { olderPaid: old, olderPaidValue: olderCost(r) } : {}) });
   }
   //  **وما بقي من هدايا ما قبل التجديد يُلغى معها** — والمدفوعُ الباقي من قبله يبقى للمريض.
   for (const r of all) {
