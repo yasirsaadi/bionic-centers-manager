@@ -35,10 +35,11 @@ const priceFor = (type: string, day: string) =>
 const isSessionType = (t: string) => t !== "استشارة طبية" && (PHYSIO_KNOWN_TREATMENT_PRICES[t] ?? 0) > 0;
 
 /** «جلسات علاج إضافية - روبوت (10 جلسة) (تكلفة: …)» — سطرُ «إضافة خدمة جديدة»؛ والهديةُ ليست شراءً، **ولا خدمةٌ أُهديت كلُّها** (كلفتُها صفر بلا كلمة «هدية» — مراجعةُ Codex على #973). */
-function soldOfServiceVisit(v: { details: string | null; notes: string | null }): { type: string; n: number } | null {
+function soldOfServiceVisit(v: { details: string | null; notes: string | null }): { type: string; n: number; cost: number | null } | null {
   if (v.details !== "خدمة جديدة" || !v.notes) return null;
-  const m = v.notes.match(/^.*? - (.+?) \((\d+) جلسة( هدية)?\)( \(تكلفة: 0 د\.ع\))?/);
-  return m && !m[3] && !m[4] && isSessionType(m[1]) && Number(m[2]) > 0 ? { type: m[1], n: Number(m[2]) } : null;
+  const m = v.notes.match(/^.*? - (.+?) \((\d+) جلسة( هدية)?\)(?: \(تكلفة: ([\d,]+) د\.ع\))?/);
+  const cost = m?.[4] == null ? null : Number(m[4].replace(/,/g, ""));
+  return m && !m[3] && cost !== 0 && isSessionType(m[1]) && Number(m[2]) > 0 ? { type: m[1], n: Number(m[2]), cost } : null;
 }
 /** «الكلفة والجلسات: روبوت (10 جلسات)، …» — والقديمُ بلا أعداد: لنوعٍ واحد تُقرأ من الكلفة إن قسمت على سعره، وإلّا مجهولة. */
 function soldOfPricing(c: { amount: number; notes: string | null; day: string }): { type: string; n: number | null }[] {
@@ -51,11 +52,11 @@ function soldOfPricing(c: { amount: number; notes: string | null; day: string })
 }
 
 function purchasesOf(input: RenewalInput): Purchase[] {
-  type Seen = { rows: number | null; service: number | null; pricing: number | null; pricingUnknown: boolean; money: number; at?: string; paidAt?: string };
+  type Seen = { rows: number | null; service: number | null; pricing: number | null; pricingUnknown: boolean; money: number; cost: number; at?: string; paidAt?: string };
   const seen = new Map<string, Seen>();
   const at = (type: string, day: string) => {
     const k = `${day}|${type}`;
-    if (!seen.has(k)) seen.set(k, { rows: null, service: null, pricing: null, pricingUnknown: false, money: 0 });
+    if (!seen.has(k)) seen.set(k, { rows: null, service: null, pricing: null, pricingUnknown: false, money: 0, cost: 0 });
     return seen.get(k)!;
   };
   const sales = input.costs.filter((c) => c.amount > 0 && !NOT_A_SALE.has(c.source));
@@ -63,12 +64,16 @@ function purchasesOf(input: RenewalInput): Purchase[] {
   const sold = (type: string, day: string) => typesSold.set(day, (typesSold.get(day) ?? new Set<string>()).add(type));
   for (const v of input.visits) {
     const s = soldOfServiceVisit(v);
-    if (s) { const e = at(s.type, v.day); e.service = (e.service ?? 0) + s.n; e.at = earliest(e.at, v.at); sold(s.type, v.day); }
+    if (s) { const e = at(s.type, v.day); e.service = (e.service ?? 0) + s.n; e.cost += s.cost ?? 0; e.at = earliest(e.at, v.at); sold(s.type, v.day); }
   }
   for (const c of sales) {
     if (c.source !== "physio_pricing") continue;
-    for (const s of soldOfPricing(c)) {
+    const list = soldOfPricing(c);
+    const weight = (s: { type: string; n: number | null }) => (s.n ?? 1) * priceFor(s.type, c.day);
+    const total = list.reduce((sum, s) => sum + weight(s), 0);
+    for (const s of list) {
       const e = at(s.type, c.day);
+      if (total > 0) e.cost += (c.amount * weight(s)) / total;
       if (s.n == null) e.pricingUnknown = true; else e.pricing = (e.pricing ?? 0) + s.n;
       e.at = earliest(e.at, c.at);
       sold(s.type, c.day);
@@ -99,15 +104,22 @@ function purchasesOf(input: RenewalInput): Purchase[] {
     const sessions = e.service != null ? (entry ?? 0) + (e.pricing ?? 0)
       : e.pricing != null ? Math.max(e.pricing, entry ?? 0) : e.pricingUnknown ? null : entry;
     //  لحظةُ البيع من زيارته أو قيده (ساعةُ الخادم)، وتاريخُ الدفعة احتياطٌ لأنّه يُعدَّل.
-    return { type, day, at: e.at ?? e.paidAt, sessions, value: 0, paid: 0, money: e.money };
+    return { type, day, at: e.at ?? e.paidAt, sessions, value: e.cost, paid: 0, money: e.money };
   }).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
-  //  **ثمنُ كلّ شراء**: كلفةُ يومه موزَّعةً على أنواعه بالسعر الثابت، وبلا قيد كلفةٍ ما دُفع فيه أو سعرُه الثابت.
-  for (const p of out) {
-    const same = out.filter((x) => x.day === p.day);
-    const fixed = (x: Purchase) => (x.sessions ?? 1) * priceFor(x.type, x.day);
-    const cost = sales.filter((c) => c.day === p.day).reduce((s, c) => s + c.amount, 0);
-    const total = same.reduce((s, x) => s + fixed(x), 0);
-    p.value = cost > 0 && total > 0 ? Math.round((cost * fixed(p)) / total) : (p.money || fixed(p));
+  //  **ثمنُ كلّ شراء**: كلفتُه المكتوبة في زيارته أو قيده (فلكلّ نوعٍ خصمُه — مراجعةُ Codex على #973)، وما بقي من كلفة يومه على ما لا كلفةَ
+  //  مكتوبةً له بالسعر الثابت، وبلا قيد كلفةٍ ما دُفع فيه أو سعرُه الثابت.
+  for (const day of Array.from(new Set(out.map((p) => p.day)))) {
+    const same = out.filter((p) => p.day === day);
+    const fixed = (p: Purchase) => (p.sessions ?? 1) * priceFor(p.type, p.day);
+    const cost = sales.filter((c) => c.day === day).reduce((s, c) => s + c.amount, 0);
+    const known = same.reduce((s, p) => s + p.value, 0);
+    if (cost > 0 && known > cost) for (const p of same) p.value *= cost / known;
+    const rest = Math.max(0, cost - known);
+    const bare = same.filter((p) => p.value <= 0);
+    const target = bare.length ? bare : same;
+    const total = target.reduce((s, p) => s + fixed(p), 0);
+    for (const p of target) p.value += rest > 0 && total > 0 ? (rest * fixed(p)) / total : p.value > 0 ? 0 : p.money || fixed(p);
+    for (const p of same) p.value = Math.round(p.value);
   }
   return out;
 }
@@ -214,11 +226,12 @@ export function physioRenewalFrom(input: RenewalInput, state: readonly PhysioSes
   const items: PhysioRenewal["items"] = [];
   for (const r of state) {
     const p = live.find((x) => x.type === r.treatmentType);
-    const doneSince = (day: string) => input.visits.filter((v) => !isNonSessionVisit(v) && (v.treatmentType || "غير محدد") === r.treatmentType && v.day >= day).length;
+    //  والجلسةُ التي سبقت التجديدَ في يومه من البكج القديم.
+    const doneSince = (from: { day: string; at?: string }) => input.visits.filter((v) => !isNonSessionVisit(v) && (v.treatmentType || "غير محدد") === r.treatmentType && !precedes(v, from)).length;
     if (p && !renewed(p.type)) { rows.push(r); continue; }
     if (!p) {
       //  جلساتٌ بلا شراءٍ معروف لنوعها: يُخصم ما حُضر منها منذ آخر تجديد، وما بقي منها سابقٌ له فلا يُسترجع.
-      const done = doneSince(latestDay);
+      const done = doneSince({ day: latestDay });
       rows.push({ treatmentType: r.treatmentType, bought: done, done, remaining: 0, pending: 0, available: 0, price: r.price, doneValue: done * (r.price ?? 0), freeKnown: 0, lots: [],
         olderRemaining: r.remaining, olderGifts: Math.min(r.remaining, r.freeKnown ?? 0) });
       continue;
@@ -228,7 +241,7 @@ export function physioRenewalFrom(input: RenewalInput, state: readonly PhysioSes
     const back = since.filter((x) => !precedes(x, p)).flatMap((x) => x.returned).filter((x) => x.treatmentType === r.treatmentType);
     const returned = back.reduce((s, x) => s + Math.max(0, (Number(x.sessionCount) || 0) - (Number(x.olderGifts) || 0)), 0);
     const giftsBack = back.reduce((s, x) => s + Math.max(0, (Number(x.giftCut) || 0) - (Number(x.olderGifts) || 0)), 0);
-    const attended = doneSince(p.day);
+    const attended = doneSince(p);
     const bought = p.sessions == null ? attended + r.remaining : Math.max(0, p.sessions + gifts - returned);
     //  ولا يُرجَع ما ليس في العدّاد: من حضر أكثرَ ممّا اشترى قبل التجديد فقد أخذ الزائدَ من جلسات تجديده.
     const remaining = Math.min(r.remaining, Math.max(0, bought - attended));

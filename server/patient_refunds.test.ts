@@ -920,9 +920,9 @@ async function main() {
         [mopt?.physioGuide?.available, mopt?.physioGuide?.renewals?.length], [575_000, 1]);
 
       //  **خدمةٌ أُهديت كلُّها ليست تجديداً**، وهديةٌ سُجّلت خصماً تُلغى مع استرجاع ما بعدها (مراجعةُ Codex على #973).
-      const discounted = async (x: X, n: number, price: number, finalPrice: number) => {
+      const discounted = async (x: X, n: number, price: number, finalPrice: number, type = DEV) => {
         const r = await http("POST", `/api/patients/${x.id}/new-service`, adm, { serviceType: "additional_therapy", serviceCost: price, initialPayment: finalPrice,
-          treatmentEntries: [{ treatmentType: DEV, sessionCount: n, cost: price }],
+          treatmentEntries: [{ treatmentType: type, sessionCount: n, cost: price }],
           discount: finalPrice === 0 ? { isFree: true, reason: "humanitarian", note: "هدية" } : { finalPrice, reason: "humanitarian", note: "بكج" } });
         if (r.status >= 300) throw new Error(`discount ${r.status} ${JSON.stringify(r.body)}`);
       };
@@ -1009,6 +1009,18 @@ async function main() {
       same("ن١٨. **استرجاعُ الأجهزة لا ينقص كلفةَ الروبوت** ⟵ ٣٥٠ و٧٥٠ بثمنيهما ولا دفعَ زائداً",
         [v1a.status, vopt?.physioGuide?.available, vopt?.physioGuide?.overpay, vopt?.physioGuide?.renewals?.map((r: any) => [r.treatmentType, r.paid, r.cost]).sort()],
         [200, 1_100_000, 0, [[DEV, 350_000, 350_000], [ROB, 750_000, 750_000]].sort()]);
+      //  **جلسةُ الصباح قبل تجديد الظهر من البكج القديم**، ولكلّ نوعٍ خصمُه في يومه (مراجعةُ Codex على #973).
+      const W = await fresh("جلسة ثم تجديد");
+      await buy(W, [{ treatmentType: DEV, sessionCount: 10 }]); await age(W, 5);
+      await attend(W, 5); await buy(W, [{ treatmentType: DEV, sessionCount: 10 }]); await attend(W, 1);
+      const wopt = await opt(W);
+      same("ن٢٠. **خمسُ جلساتٍ سبقت التجديدَ في يومه لا تُخصم منه**، وما بعده يُخصم",
+        [wopt?.physioGuide?.available, wopt?.sessions?.map((r: any) => [r.done, r.remaining, r.olderRemaining])], [315_000, [[1, 9, 5]]]);
+      const K = await fresh("خصم لكل نوع");
+      await buy(K, [{ treatmentType: DEV, sessionCount: 10 }]);
+      await discounted(K, 10, 750_000, 375_000, ROB); await age(K, 5);
+      await buy(K, [{ treatmentType: ROB, sessionCount: 10 }]);
+      same("ن٢١. **خصمُ الروبوت لا يُنقص ثمنَ الأجهزة المشتراة في يومه** ⟵ ٣٥٠ + ٧٥٠", [(await opt(K))?.physioGuide?.available], [1_100_000]);
       const { physioRenewalGuide } = await import("@shared/patient_refunds");
       const fake = { items: [], rows: [], paid: 350_000, cost: 0 };
       same("ن١٩. **لا دفعَ زائداً للتجديد فوق زيادة القسم الحقيقية**", [physioRenewalGuide(fake, 700_000, [], 0, 700_000).overpay, physioRenewalGuide(fake, 750_000, [], 0, 700_000).overpay], [0, 50_000]);
