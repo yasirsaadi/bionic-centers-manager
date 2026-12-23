@@ -977,6 +977,24 @@ async function main() {
         costs: [...two, { amount: 350_000, source: "new_service", notes: null, day: "2026-11-20" }, { amount: -350_000, source: "case_cost_edit", notes: null, day: "2026-11-21" }] }, st(20, 0));
       same("ن١٦. **وتخفيضُ البيع الملغى لا يُطرح من التجديد الذي قبله** ⟵ ثمنُه ٣٥٠ ولا دفعَ زائداً", [third?.items.map((i) => [i.day, i.paid, i.cost]), third?.paid, third?.cost],
         [[["2026-11-15", 350_000, 350_000]], 350_000, 350_000]);
+
+      //  **استرجاعُ القديم ثمّ شراءُ جديدٍ في اليوم نفسِه** (مراجعةُ Codex على #973): لا يأكل الاسترجاعُ جلساتِ الجديد ولا ثمنَه.
+      const N = await fresh("استرجاع ثم شراء");
+      await buy(N, [{ treatmentType: DEV, sessionCount: 10 }]);
+      await age(N, 5);
+      const nBody = { patientId: N.id, caseId: N.caseId, amount: 350_000, reason: "stopped_treatment" };
+      const back10 = [{ treatmentType: DEV, sessionCount: 10 }];
+      const n1 = await ask(mgr, { ...nBody, detail: "أرجع القديم", sessionsReturned: back10 });
+      const n1a = await http("POST", `/api/patient-refunds/${n1.body?.id}/approve`, S.admin, { reduceCost: true });
+      await buy(N, [{ treatmentType: DEV, sessionCount: 10 }]);
+      const nopt = await opt(N);
+      const n0 = await ask(mgr, { ...nBody, detail: "بلا جلسات", sessionsReturned: [] });
+      const n2 = await ask(mgr, { ...nBody, detail: "أرجع الجديد", sessionsReturned: back10 });
+      const n2a = await http("POST", `/api/patient-refunds/${n2.body?.id}/approve`, S.admin, { reduceCost: true });
+      const nend = await opt(N);
+      same("ن١٧. **استرجاعٌ ثمّ شراءٌ في اليوم نفسِه** ⟵ ٣٥٠ بعشرٍ باقية، وبلا جلساتٍ ٤٠٩، وبعد إرجاعها لا شيء",
+        [n1a.status, nopt?.physioGuide?.available, nopt?.physioGuide?.overpay, nopt?.sessions?.[0]?.remaining, n0.status, n2a.status, (await full(N))[0]?.remaining ?? 0, nend?.physioGuide?.available],
+        [200, 350_000, 0, 10, 409, 200, 0, 0]);
     }
 
   } finally {

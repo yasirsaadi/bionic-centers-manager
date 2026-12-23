@@ -8,17 +8,23 @@ import { PHYSIO_KNOWN_TREATMENT_PRICES, PHYSIO_PRICES_BEFORE_2026_11, parsePlanF
 import { isNonSessionVisit } from "@shared/physio_sheet_view";
 import type { PhysioSessionState } from "./session_state";
 
+/** `at` لحظتُه في يومه (نصٌّ زمنيّ يُقارَن حرفياً) — تفصل استرجاعاً سبق شراءً في اليوم نفسِه. */
 export interface RenewalInput {
   /** كلفةُ القسم الآن. */ caseCost: number;
   /** دفعاتُ القسم بترتيب التاريخ (والاسترجاعُ سالب)؛ `returned` ما أُرجع به من طلبه المعتمَد. */
-  payments: readonly { type: string | null; sessions: number | null; free: boolean; returned: readonly ReturnedSessions[]; amount: number; day: string }[];
-  visits: readonly { treatmentType: string | null; details: string | null; notes: string | null; day: string }[];
+  payments: readonly { type: string | null; sessions: number | null; free: boolean; returned: readonly ReturnedSessions[]; amount: number; day: string; at?: string }[];
+  visits: readonly { treatmentType: string | null; details: string | null; notes: string | null; day: string; at?: string }[];
   /** قيودُ كلفة القسم. */
-  costs: readonly { amount: number; source: string; notes: string | null; day: string }[];
+  costs: readonly { amount: number; source: string; notes: string | null; day: string; at?: string }[];
 }
 
 /** شراءٌ واحد: نوعٌ في يوم (شراءان للنوع نفسِه في اليوم نفسِه تجديدٌ واحد). `sessions = null` حين لا يقول السجلُّ العدد. */
-interface Purchase { type: string; day: string; sessions: number | null; value: number; paid: number; /** ما قُبض في يومه له. */ money: number }
+interface Purchase { type: string; day: string; /** أوّلُ تسجيله. */ at?: string; sessions: number | null; value: number; paid: number; /** ما قُبض في يومه له. */ money: number }
+
+/** أَسبق الاسترجاعُ (أو التخفيض) هذا الشراء؟ — باليوم ثمّ باللحظة، فاسترجاعُ البكج القديم صباحاً لا يأكل بكجاً اشتُري ظهراً (مراجعةُ Codex على #973). */
+const precedes = (e: { day: string; at?: string }, p: { day: string; at?: string }) =>
+  e.day < p.day || (e.day === p.day && !!e.at && !!p.at && e.at < p.at);
+const earliest = (a: string | undefined, b: string | undefined) => (a && b ? (a < b ? a : b) : a || b);
 
 //  القيدُ الافتتاحيّ كلفةٌ قديمة بلا يومٍ حقيقيّ، ونقلُ الفرع رصيدٌ لا بيع، و`session_backfill` دفعةٌ أُعطيت كلفتَها بترحيل ٠٣٤ فلا يُثبت شراءً.
 const NOT_A_SALE = new Set(["opening", "branch_split", "session_backfill"]);
@@ -45,7 +51,7 @@ function soldOfPricing(c: { amount: number; notes: string | null; day: string })
 }
 
 function purchasesOf(input: RenewalInput): Purchase[] {
-  type Seen = { rows: number | null; service: number | null; pricing: number | null; pricingUnknown: boolean; money: number };
+  type Seen = { rows: number | null; service: number | null; pricing: number | null; pricingUnknown: boolean; money: number; at?: string; paidAt?: string };
   const seen = new Map<string, Seen>();
   const at = (type: string, day: string) => {
     const k = `${day}|${type}`;
@@ -57,13 +63,14 @@ function purchasesOf(input: RenewalInput): Purchase[] {
   const sold = (type: string, day: string) => typesSold.set(day, (typesSold.get(day) ?? new Set<string>()).add(type));
   for (const v of input.visits) {
     const s = soldOfServiceVisit(v);
-    if (s) { const e = at(s.type, v.day); e.service = (e.service ?? 0) + s.n; sold(s.type, v.day); }
+    if (s) { const e = at(s.type, v.day); e.service = (e.service ?? 0) + s.n; e.at = earliest(e.at, v.at); sold(s.type, v.day); }
   }
   for (const c of sales) {
     if (c.source !== "physio_pricing") continue;
     for (const s of soldOfPricing(c)) {
       const e = at(s.type, c.day);
       if (s.n == null) e.pricingUnknown = true; else e.pricing = (e.pricing ?? 0) + s.n;
+      e.at = earliest(e.at, c.at);
       sold(s.type, c.day);
     }
   }
@@ -80,7 +87,7 @@ function purchasesOf(input: RenewalInput): Purchase[] {
       if (soldToday || (p.amount > 0 && (!known(type, p.day) || costBefore - paidBefore < p.amount))) {
         const e = at(type, p.day);
         e.rows = (e.rows ?? 0) + Math.floor(Number(p.sessions));
-        e.money += p.amount;
+        e.money += p.amount; e.paidAt = earliest(e.paidAt, p.at);
       }
     }
     paidBefore += p.amount;
@@ -91,7 +98,8 @@ function purchasesOf(input: RenewalInput): Purchase[] {
     const entry = e.rows ?? e.service;
     const sessions = e.service != null ? (entry ?? 0) + (e.pricing ?? 0)
       : e.pricing != null ? Math.max(e.pricing, entry ?? 0) : e.pricingUnknown ? null : entry;
-    return { type, day, sessions, value: 0, paid: 0, money: e.money };
+    //  لحظةُ البيع من زيارته أو قيده (ساعةُ الخادم)، وتاريخُ الدفعة احتياطٌ لأنّه يُعدَّل.
+    return { type, day, at: e.at ?? e.paidAt, sessions, value: 0, paid: 0, money: e.money };
   }).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
   //  **ثمنُ كلّ شراء**: كلفةُ يومه موزَّعةً على أنواعه بالسعر الثابت، وبلا قيد كلفةٍ ما دُفع فيه أو سعرُه الثابت.
   for (const p of out) {
@@ -110,18 +118,18 @@ function settle(input: RenewalInput, purchases: Purchase[]): Purchase {
   const base: Purchase = { type: "", day: "", sessions: null, paid: 0, money: 0,
     value: Math.max(0, input.caseCost - purchases.reduce((s, p) => s + p.value, 0) - reductions.reduce((s, c) => s + c.amount, 0)) };
   const all = [base, ...purchases];
-  const takeNewest = (field: "value" | "paid", amount: number, day: string, prefer: (p: Purchase) => boolean) => {
+  const takeNewest = (field: "value" | "paid", amount: number, e: { day: string; at?: string }, prefer: (p: Purchase) => boolean) => {
     let left = amount;
-    const open = all.filter((p) => p.day <= day).reverse();
+    const open = all.filter((p) => !precedes(e, p)).reverse();
     for (const p of [...open.filter(prefer), ...open.filter((x) => !prefer(x))]) {
       const k = Math.min(left, p[field]); p[field] -= k; left -= k;
     }
   };
-  for (const c of reductions) takeNewest("value", -c.amount, c.day, () => true);
+  for (const c of reductions) takeNewest("value", -c.amount, c, () => true);
   for (const p of input.payments) {
     if (p.amount < 0) {
       const types = new Set(p.returned.map((r) => r.treatmentType));
-      takeNewest("paid", -p.amount, p.day, (x) => types.has(x.type));
+      takeNewest("paid", -p.amount, p, (x) => types.has(x.type));
       continue;
     }
     if (p.amount === 0) continue;
@@ -154,7 +162,7 @@ export function physioRenewalFrom(input: RenewalInput, state: readonly PhysioSes
   const costs = input.costs.map((c) => ({ ...c }));
   for (const p of [...purchases].reverse()) {
     if (p.money > 0 || p.value <= 0 || input.payments.some((x) => x.amount > 0 && x.day >= p.day)) continue;
-    const cuts = costs.filter((c) => c.amount < 0 && c.day >= p.day && c.source !== "branch_split" && c.source !== "refund_cost_reduction");
+    const cuts = costs.filter((c) => c.amount < 0 && !precedes(c, p) && c.source !== "branch_split" && c.source !== "refund_cost_reduction");
     if (-cuts.reduce((s, c) => s + c.amount, 0) < p.value) continue;
     let left = p.value;
     for (const c of cuts) { const k = Math.min(left, -c.amount); c.amount += k; left -= k; }
@@ -198,7 +206,7 @@ export function physioRenewalFrom(input: RenewalInput, state: readonly PhysioSes
     }
     const since = input.payments.filter((x) => x.day >= p.day);
     const gifts = since.reduce((s, x) => s + (x.free && String(x.type ?? "").trim() === r.treatmentType ? Math.max(0, Number(x.sessions) || 0) : 0), 0);
-    const back = since.flatMap((x) => x.returned).filter((x) => x.treatmentType === r.treatmentType);
+    const back = since.filter((x) => !precedes(x, p)).flatMap((x) => x.returned).filter((x) => x.treatmentType === r.treatmentType);
     const returned = back.reduce((s, x) => s + Math.max(0, (Number(x.sessionCount) || 0) - (Number(x.olderGifts) || 0)), 0);
     const giftsBack = back.reduce((s, x) => s + Math.max(0, (Number(x.giftCut) || 0) - (Number(x.olderGifts) || 0)), 0);
     const attended = doneSince(p.day);

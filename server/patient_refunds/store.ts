@@ -117,16 +117,16 @@ export async function physioRenewalTx(ex: Tx, patientId: number, caseId: number,
   const [c] = await rows<{ cost: number | null }>(ex, sql`SELECT cost FROM patient_cases WHERE id = ${caseId}`);
   const payments = await rows<any>(ex, sql`
     SELECT p.payment_treatment_type AS type, p.session_count AS sessions, COALESCE(p.is_free_sessions, false) AS free, p.amount,
-           COALESCE(r.sessions_returned, p.returned_sessions) AS returned, ((p.date + interval '3 hours')::date)::text AS day
+           COALESCE(r.sessions_returned, p.returned_sessions) AS returned, ((p.date + interval '3 hours')::date)::text AS day, p.date::text AS at
       FROM payments p
       LEFT JOIN patient_refund_requests r ON r.payment_id = p.id AND r.status = 'approved'
      WHERE p.patient_id = ${patientId} AND p.case_id = ${caseId} ORDER BY p.date, p.id`);
   const visits = await rows<any>(ex, sql`
-    SELECT treatment_type AS "treatmentType", details, notes, ((visit_date + interval '3 hours')::date)::text AS day FROM visits
+    SELECT treatment_type AS "treatmentType", details, notes, ((visit_date + interval '3 hours')::date)::text AS day, visit_date::text AS at FROM visits
      WHERE patient_id = ${patientId} AND deleted_at IS NULL AND device_episode_id IS NULL AND (case_id = ${caseId} OR case_id IS NULL)`);
   //  قيدٌ قديمٌ بلا قسم (قبل ترحيل ٠٥٦) يُنسب بمصدره القاطع وحده.
   const costs = await rows<any>(ex, sql`
-    SELECT amount, source, notes, ((created_at + interval '3 hours')::date)::text AS day FROM cost_entries
+    SELECT amount, source, notes, ((created_at + interval '3 hours')::date)::text AS day, created_at::text AS at FROM cost_entries
      WHERE patient_id = ${patientId} AND (case_id = ${caseId} OR (case_id IS NULL AND source IN ('physio_pricing', 'session_backfill', 'new_service')))
      ORDER BY created_at, id`);
   return physioRenewalFrom({
