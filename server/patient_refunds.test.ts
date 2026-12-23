@@ -1047,7 +1047,7 @@ async function main() {
       const oend = await opt(O);
       same("ن٢٤. **وتُطلب وتُعتمد على دفعتين**: سبعٌ ثمّ واحدة، ثمّ لا شيء — وفوق الحدّ ٤٠٩ يذكر القديمة",
         [oOver.status, String(oOver.body?.error).includes("70,000 جلساتٌ دُفعت قبله"), o7.status, o7a.status, o7a.body?.sessionsReturned, o7o?.physioGuide?.available, o7o?.sessions?.[0]?.olderPaid, o1a.status, (await full(O))[0]?.remaining, oend?.physioGuide?.available],
-        [409, true, 201, 200, [{ olderPaid: 1, sessionCount: 7, treatmentType: DEV }], 35_000, 1, 200, 0, 0]);
+        [409, true, 201, 200, [{ olderPaid: 1, sessionCount: 7, treatmentType: DEV, olderPaidValue: 35_000 }], 35_000, 1, 200, 0, 0]);
       //  هديةُ البكج القديم حُضرت: لا تأكل ثمنَ ما بعدها؛ والقديمُ بالدَّين لا يُسترجع.
       const y = (o: { pays: any[]; att: [string, number][]; cost: number; days: string[]; state: any }) => {
         const ren = physioRenewalFrom({ caseCost: o.cost, payments: o.pays, visits: [...o.days.map(sale), ...o.att.flatMap(([d, n]) => vs(d, n))], costs: o.days.map((day) => ({ amount: 350_000, source: "new_service", notes: null, day })) }, o.state);
@@ -1065,6 +1065,34 @@ async function main() {
         [[420_000, 2, 4, 6, 0], [420_000, 2, 0, 7, 0]]);
       same("ن٢٧. **وما حضره بعد التجديد فوق جلساته أُخذ من القديم المدفوع** فلا يُخصم من مال التجديد: ١٢ حضرها بعد عشر التجديد وله خمسٌ قبله ⟵ ١٠٥",
         y({ pays: [pr("2026-11-05", 350_000, 10), pr("2026-11-20", 350_000, 10)], att: [["2026-11-06", 5], ["2026-11-21", 12]], cost: 700_000, days: ["2026-11-05", "2026-11-20"], state: st(20, 17) }), [105_000, 3, 0, 3, 350_000]);
+      //  **سعران وهديةُ تجديد** (مراجعةُ Codex على #974).
+      const { physioGiftCut, physioRefundErrors } = await import("@shared/patient_refunds");
+      const twoPrices = (refund: any[], state: any) => {
+        const ren = physioRenewalFrom({ caseCost: 600_000, payments: [pr("2026-10-05", 250_000, 10), pr("2026-11-15", 350_000, 10), ...refund], visits: [sale("2026-10-05"), sale("2026-11-15"), ...vs("2026-10-10", 8), ...vs("2026-11-16", 4)],
+          costs: [{ amount: 250_000, source: "new_service", notes: null, day: "2026-10-05" }, { amount: 350_000, source: "new_service", notes: null, day: "2026-11-15" }] }, state);
+        return { ren, g: guideOf(ren, 600_000 + refund.reduce((s, x) => s + x.amount, 0), ren?.rows, 0, 600_000) };
+      };
+      const t0 = twoPrices([], st(20, 12)); const sevenBack = [{ treatmentType: DEV, sessionCount: 7 }];
+      const cut7 = physioGiftCut(t0.ren?.rows, sevenBack, t0.g.refundable - t0.g.olderValue! - 235_000, t0.g);
+      const t1 = twoPrices([{ ...pr("2026-11-20", -235_000, 0), sessions: null, returned: cut7 }], st(13, 12));
+      same("ن٢٨. **كلُّ جزءٍ بسعر شرائه**: سبعٌ بـ٢٣٥ (ستٌّ بـ٣٥ وقديمةٌ بـ٢٥) ثمّ القديمةُ الأخيرة بـ٢٥ كاملةً",
+        [t0.g.available, physioRefundErrors(235_000, sevenBack, t0.ren?.rows, t0.g), cut7, t1.g.available, physioRefundErrors(25_000, [{ treatmentType: DEV, sessionCount: 1 }], t1.ren?.rows, t1.g)],
+        [260_000, [], [{ treatmentType: DEV, sessionCount: 7, olderPaid: 1, olderPaidValue: 25_000 }], 25_000, []]);
+      const gifted = physioRenewalFrom({ caseCost: 600_000, payments: [pr("2026-10-05", 250_000, 10), pr("2026-11-15", 350_000, 10), { ...gift4, day: "2026-11-15" }], visits: [sale("2026-10-05"), sale("2026-11-15"), ...vs("2026-10-10", 8), ...vs("2026-11-16", 4)],
+        costs: [{ amount: 250_000, source: "new_service", notes: null, day: "2026-10-05" }, { amount: 350_000, source: "new_service", notes: null, day: "2026-11-15" }] }, st(24, 12));
+      const gg = guideOf(gifted, 600_000, gifted?.rows, 0, 600_000); const eightBack = [{ treatmentType: DEV, sessionCount: 8 }];
+      same("ن٢٩. **القديمُ المدفوع قبل هدية التجديد**: ثمانٍ بـ٢٦٠ ⟵ ستٌّ من التجديد واثنتان قديمتان، وتُلغى الهديةُ الأربع فلا يبقى شيء",
+        [gg.available, gifted?.rows[0]?.remaining, physioRefundErrors(260_000, eightBack, gifted?.rows, gg), physioGiftCut(gifted?.rows, eightBack, gg.refundable - gg.olderValue! - 260_000, gg)],
+        [260_000, 12, [], [{ treatmentType: DEV, sessionCount: 12, giftCut: 4, olderPaid: 2, olderPaidValue: 50_000 }]]);
+      //  استرجاعٌ جزئيّ ألغى هديةَ بكجٍ أقدم: تُطرح من بكجها، فالباقي = الحدُّ − ما استُرجع.
+      const three = (extra: any[], cost: number, state: any) => { const pays = [pr("2026-10-05", 275_000, 11), { ...gift4, sessions: 1, day: "2026-10-05" }, pr("2026-11-05", 315_000, 9), pr("2026-12-05", 35_000, 1), ...extra];
+        const ren = physioRenewalFrom({ caseCost: cost, payments: pays, visits: [sale("2026-10-05"), sale("2026-11-05"), sale("2026-12-05"), ...vs("2026-11-09", 1), ...vs("2026-12-09", 9)],
+          costs: [[275_000, "2026-10-05"], [315_000, "2026-11-05"], [35_000, "2026-12-05"]].map(([amount, day]: any) => ({ amount, source: "new_service", notes: null, day })) }, state);
+        return { ren, g: guideOf(ren, pays.reduce((s, x) => s + x.amount, 0), ren?.rows, 0, cost) }; };
+      const h0 = three([], 625_000, st(22, 10)); const hCut = physioGiftCut(h0.ren?.rows, [{ treatmentType: DEV, sessionCount: 5 }], h0.g.netPaid - 175_000 - h0.g.consumedValue, h0.g);
+      const h1 = three([{ ...pr("2026-12-20", -175_000, 0), sessions: null, returned: hCut }], 625_000, st(16, 10));
+      same("ن٣٠. **هديةٌ ملغاة من بكجٍ أقدم لا تُنقص مدفوعَ الذي بعده**: ٣٦٥ ثمّ استُرجع ١٧٥ ⟵ ١٩٠", [h0.g.available, hCut, h1.g.available],
+        [365_000, [{ treatmentType: DEV, sessionCount: 6, olderPaid: 5, olderPaidValue: 175_000, giftCut: 1, olderGifts: 1 }], 190_000]);
       const { physioRenewalGuide } = await import("@shared/patient_refunds");
       const fake = { items: [], rows: [], paid: 350_000, cost: 0 };
       same("ن١٩. **لا دفعَ زائداً للتجديد فوق زيادة القسم الحقيقية**", [physioRenewalGuide(fake, 700_000, [], 0, 700_000).overpay, physioRenewalGuide(fake, 750_000, [], 0, 700_000).overpay], [0, 50_000]);

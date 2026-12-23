@@ -72,6 +72,8 @@ export interface ReturnedSessions {
   olderGifts?: number;
   /** ومن المُرجَع ما كان مدفوعاً باقياً من قبل آخر تجديد (§4.hs التكملة ٧). */
   olderPaid?: number;
+  /** وثمنُه الذي دُفع له — فيُطرح من البكجات القديمة بسعرها لا بسعر التجديد. */
+  olderPaidValue?: number;
 }
 export const REFUND_SESSIONS_REQUIRED_ERROR = "اكتب كم جلسةً تُرجَع من كلّ نوع — صفرٌ إن لم تُرجَع جلسة";
 
@@ -121,6 +123,7 @@ export interface PhysioRefundSessionRow {
   /** ومنه المُهدى — يُلغى مع الاسترجاع كغيره. */ olderGifts?: number;
   /** ومنه المدفوعُ الذي لم يُحضر — **يُسترجع** (§4.hs التكملة ٧)، وهو داخلَ `remaining`. */ olderPaid?: number;
   /** ما دُفع له. */ olderValue?: number;
+  /** الباقي من آخر تجديدٍ الذي غطّاه مالُه — يُرجَع أوّلاً، ثمّ `olderPaid`، ثمّ ما بقي (هديةٌ أو دَين)؛ و`lots` بهذا الترتيب. */ renewalPaid?: number;
 }
 /** **آخرُ تجديد** (قرارُ المالك ٢٠٢٦-١٢-٢٣، §4.hs التكملة ٦): ما يُحسب عليه الاسترجاع — `server/patient_refunds/renewal.ts`. */
 export interface PhysioRenewal {
@@ -321,23 +324,26 @@ export function physioGiftCut(rows: readonly PhysioRefundSessionRow[] | null | u
     .map((r, i) => ({ r, i }))
     .sort((x, y) => ((x.r.freeKnown ?? 0) > 0 ? 1 : 0) - ((y.r.freeKnown ?? 0) > 0 ? 1 : 0)
       || (asked.has(x.r.treatmentType) ? 0 : 1) - (asked.has(y.r.treatmentType) ? 0 : 1) || x.i - y.i);
-  //  **المدفوعُ من قبل التجديد خارجَ الحساب** (التكملة ٧): المطلوبُ من التجديد أوّلاً ثمّ منه، وثمنُه ليس من مال التجديد فيُعاد إلى الميزانية.
+  //  **المدفوعُ من قبل التجديد خارجَ الحساب** (التكملة ٧): المطلوبُ من مدفوع التجديد أوّلاً ثمّ منه **قبل هدية التجديد** (مراجعةُ Codex على #974)، وثمنُه ليس من مال التجديد فيُعاد إلى الميزانية.
   const olderOf = (r: PhysioRefundSessionRow) => Math.max(0, Math.floor(Number(r.olderPaid) || 0));
   const newRem = (r: PhysioRefundSessionRow) => Math.max(0, Math.floor(Number(r.remaining) || 0) - olderOf(r));
-  const olderAsked = (r: PhysioRefundSessionRow) => Math.min(olderOf(r), Math.max(0, (asked.get(r.treatmentType) ?? 0) - newRem(r)));
-  const olderMoney = all.reduce((s, r) => s + sessionPrices(all, r, r.treatmentType, guide, newRem(r) + olderAsked(r)).slice(newRem(r)).reduce((x, v) => x + v, 0), 0);
+  const newPaid = (r: PhysioRefundSessionRow) => Math.min(newRem(r), Math.max(0, Math.floor(Number(r.renewalPaid ?? newRem(r)) || 0)));
+  const olderAsked = (r: PhysioRefundSessionRow) => Math.min(olderOf(r), Math.max(0, (asked.get(r.treatmentType) ?? 0) - newPaid(r)));
+  const olderCost = (r: PhysioRefundSessionRow) => sessionPrices(all, r, r.treatmentType, guide, newPaid(r) + olderAsked(r)).slice(newPaid(r)).reduce((x, v) => x + v, 0);
+  const olderMoney = all.reduce((s, r) => s + olderCost(r), 0);
   let left = Math.max(0, Math.round((Number(budget) || 0) + Math.min(olderMoney, guide.olderValue ?? 0)));
   const out: ReturnedSessions[] = [];
   for (const { r } of order) {
     const rem = newRem(r); const old = olderAsked(r);
-    const a = Math.min(asked.get(r.treatmentType) ?? 0, rem);
+    const a = Math.min((asked.get(r.treatmentType) ?? 0) - old, rem);
     const rest = rem - a;
     //  ما بقي بعد المطلوب: الدفعاتُ الباقية بأسعارها ثمّ ما زاد عليها — يبقى منه ما يغطّيه المالُ الباقي، بالترتيب.
-    const prices = sessionPrices(all, r, r.treatmentType, guide, rem).slice(a);
+    const listed = sessionPrices(all, r, r.treatmentType, guide, rem + olderOf(r));
+    const prices = [...listed.slice(0, newPaid(r)), ...listed.slice(newPaid(r) + olderOf(r))].slice(a);
     let keep = 0;
     while (keep < rest && (prices[keep] <= 0 || prices[keep] <= left)) { left -= Math.max(0, prices[keep]); keep++; }
     const cut = rest - keep;
-    if (a + old + cut > 0) out.push({ treatmentType: r.treatmentType, sessionCount: a + old + cut, ...(cut > 0 ? { giftCut: cut } : {}), ...(old > 0 ? { olderPaid: old } : {}) });
+    if (a + old + cut > 0) out.push({ treatmentType: r.treatmentType, sessionCount: a + old + cut, ...(cut > 0 ? { giftCut: cut } : {}), ...(old > 0 ? { olderPaid: old, olderPaidValue: olderCost(r) } : {}) });
   }
   //  **وما بقي من هدايا ما قبل التجديد يُلغى معها** — والمدفوعُ الباقي من قبله يبقى للمريض.
   for (const r of all) {
