@@ -125,11 +125,30 @@ function settle(input: RenewalInput, purchases: Purchase[]): Purchase {
       const k = Math.min(left, p[field]); p[field] -= k; left -= k;
     }
   };
-  for (const c of reductions) takeNewest("value", -c.amount, c, () => true);
+  //  **الاسترجاعُ على أنواع جلساته بقيمتها** — مالاً وكلفةً معاً (مراجعةُ Codex على #973): لو نقصت كلفةُ نوعٍ ومالُ آخر لبدا دفعٌ زائدٌ وهميّ
+  //  يُسترجع بلا جلسات. وتخفيضُ كلفته في معاملته نفسِها فلحظتُهما واحدة، والقديمُ بيومه ومبلغه.
+  const takeRefund = (field: "value" | "paid", amount: number, e: RenewalInput["payments"][number]) => {
+    const parts = e.returned.map((x) => ({ type: x.treatmentType, w: Math.max(0, (Number(x.sessionCount) || 0) - (Number(x.giftCut) || 0)) * priceFor(x.treatmentType, e.day) }))
+      .filter((x) => x.w > 0);
+    const total = parts.reduce((s, x) => s + x.w, 0);
+    if (!parts.length) { takeNewest(field, amount, e, () => true); return; }
+    let left = amount;
+    parts.forEach((x, i) => {
+      const k = i === parts.length - 1 ? left : Math.round((amount * x.w) / total);
+      takeNewest(field, k, e, (p) => p.type === x.type); left -= k;
+    });
+  };
+  const refunds = input.payments.filter((p) => p.amount < 0);
+  for (const c of reductions) {
+    const i = c.source !== "refund_cost_reduction" ? -1
+      : [(p: typeof refunds[number]) => !!p.at && p.at === c.at, (p: typeof refunds[number]) => p.day === c.day && p.amount === c.amount]
+        .reduce((found, same) => (found >= 0 ? found : refunds.findIndex(same)), -1);
+    if (i >= 0) takeRefund("value", -c.amount, refunds.splice(i, 1)[0]);
+    else takeNewest("value", -c.amount, c, () => true);
+  }
   for (const p of input.payments) {
     if (p.amount < 0) {
-      const types = new Set(p.returned.map((r) => r.treatmentType));
-      takeNewest("paid", -p.amount, p, (x) => types.has(x.type));
+      takeRefund("paid", -p.amount, p);
       continue;
     }
     if (p.amount === 0) continue;

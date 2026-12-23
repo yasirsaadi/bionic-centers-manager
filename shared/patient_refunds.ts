@@ -178,7 +178,10 @@ export function physioRefundGuide(netPaid: number, rows: readonly PhysioRefundSe
 export function physioRenewalGuide(renewal: PhysioRenewal | null | undefined, net: number, rows: readonly PhysioRefundSessionRow[] | null | undefined,
   pendingMoney: number, caseCost: number | null): PhysioRefundGuide {
   if (!renewal) return physioRefundGuide(net, rows, pendingMoney, caseCost);
-  return { ...physioRefundGuide(renewal.paid, rows, pendingMoney, renewal.cost), renewals: renewal.items };
+  const g = physioRefundGuide(renewal.paid, rows, pendingMoney, renewal.cost);
+  //  **ولا دفعَ زائداً للتجديد فوق دفع القسم الزائد الحقيقيّ** — فتوزيعُ المال على الشراءات لا يفتح مالاً بلا جلساتٍ مهما كان السجلّ.
+  const real = caseCost == null ? 0 : Math.max(0, (Number(net) || 0) - Math.max(0, Number(caseCost) || 0));
+  return { ...g, overpay: Math.min(g.overpay, real), renewals: renewal.items };
 }
 /** بكم فوق الحدّ. */
 export function refundOverSessionsValue(amount: number, guide: PhysioRefundGuide): number {

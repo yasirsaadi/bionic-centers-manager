@@ -995,6 +995,23 @@ async function main() {
       same("ن١٧. **استرجاعٌ ثمّ شراءٌ في اليوم نفسِه** ⟵ ٣٥٠ بعشرٍ باقية، وبلا جلساتٍ ٤٠٩، وبعد إرجاعها لا شيء",
         [n1a.status, nopt?.physioGuide?.available, nopt?.physioGuide?.overpay, nopt?.sessions?.[0]?.remaining, n0.status, n2a.status, (await full(N))[0]?.remaining ?? 0, nend?.physioGuide?.available],
         [200, 350_000, 0, 10, 409, 200, 0, 0]);
+
+      //  **استرجاعُ نوعٍ مع تخفيض كلفته لا ينقص كلفةَ نوعٍ أحدث** (مراجعةُ Codex على #973).
+      const V = await fresh("نوعان واسترجاع");
+      await buy(V, [{ treatmentType: DEV, sessionCount: 10 }, { treatmentType: ROB, sessionCount: 10 }]);
+      await age(V, 5); await attend(V, 10); await attend(V, 10, ROB); await age(V, 5);
+      await buy(V, [{ treatmentType: DEV, sessionCount: 10 }]); await age(V, 2);
+      await buy(V, [{ treatmentType: ROB, sessionCount: 10 }]); await age(V, 2);
+      const v1 = await ask(mgr, { patientId: V.id, caseId: V.caseId, amount: 350_000, reason: "stopped_treatment", detail: "أجهزته وحدها", sessionsReturned: back10 });
+      const v1a = await http("POST", `/api/patient-refunds/${v1.body?.id}/approve`, S.admin, { reduceCost: true });
+      await age(V, 2); await buy(V, [{ treatmentType: DEV, sessionCount: 10 }]);
+      const vopt = await opt(V);
+      same("ن١٨. **استرجاعُ الأجهزة لا ينقص كلفةَ الروبوت** ⟵ ٣٥٠ و٧٥٠ بثمنيهما ولا دفعَ زائداً",
+        [v1a.status, vopt?.physioGuide?.available, vopt?.physioGuide?.overpay, vopt?.physioGuide?.renewals?.map((r: any) => [r.treatmentType, r.paid, r.cost]).sort()],
+        [200, 1_100_000, 0, [[DEV, 350_000, 350_000], [ROB, 750_000, 750_000]].sort()]);
+      const { physioRenewalGuide } = await import("@shared/patient_refunds");
+      const fake = { items: [], rows: [], paid: 350_000, cost: 0 };
+      same("ن١٩. **لا دفعَ زائداً للتجديد فوق زيادة القسم الحقيقية**", [physioRenewalGuide(fake, 700_000, [], 0, 700_000).overpay, physioRenewalGuide(fake, 750_000, [], 0, 700_000).overpay], [0, 50_000]);
     }
 
   } finally {
