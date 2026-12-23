@@ -28,11 +28,11 @@ const priceFor = (type: string, day: string) =>
 /** نوعُ جلساتٍ يُشترى — «استشارة طبية» وما لا سعرَ له ليس جلسات. */
 const isSessionType = (t: string) => t !== "استشارة طبية" && (PHYSIO_KNOWN_TREATMENT_PRICES[t] ?? 0) > 0;
 
-/** «جلسات علاج إضافية - روبوت (10 جلسة) (تكلفة: …)» — سطرُ «إضافة خدمة جديدة»؛ والهديةُ ليست شراءً. */
+/** «جلسات علاج إضافية - روبوت (10 جلسة) (تكلفة: …)» — سطرُ «إضافة خدمة جديدة»؛ والهديةُ ليست شراءً، **ولا خدمةٌ أُهديت كلُّها** (كلفتُها صفر بلا كلمة «هدية» — مراجعةُ Codex على #973). */
 function soldOfServiceVisit(v: { details: string | null; notes: string | null }): { type: string; n: number } | null {
   if (v.details !== "خدمة جديدة" || !v.notes) return null;
-  const m = v.notes.match(/^.*? - (.+?) \((\d+) جلسة( هدية)?\)/);
-  return m && !m[3] && isSessionType(m[1]) && Number(m[2]) > 0 ? { type: m[1], n: Number(m[2]) } : null;
+  const m = v.notes.match(/^.*? - (.+?) \((\d+) جلسة( هدية)?\)( \(تكلفة: 0 د\.ع\))?/);
+  return m && !m[3] && !m[4] && isSessionType(m[1]) && Number(m[2]) > 0 ? { type: m[1], n: Number(m[2]) } : null;
 }
 /** «الكلفة والجلسات: روبوت (10 جلسات)، …» — والقديمُ بلا أعداد: لنوعٍ واحد تُقرأ من الكلفة إن قسمت على سعره، وإلّا مجهولة. */
 function soldOfPricing(c: { amount: number; notes: string | null; day: string }): { type: string; n: number | null }[] {
@@ -164,6 +164,18 @@ export function physioRenewalFrom(input: RenewalInput, state: readonly PhysioSes
   //  كلفةٌ بلا يومِ شراءٍ معروف: للنوع الذي لم يُجدَّد إن كان أوّلَ ما اشتُري، وإلّا فهي ممّا قبل التجديد.
   const baseLive = purchases.filter((p) => p.day === purchases[0].day).every((p) => !renewed(p.type));
 
+  /**
+   * **المُهدى ممّا بقي قبل التجديد** (مراجعةُ Codex على #973): سطورُ «مجاني» المعروفة، أو ما لا يغطّيه ثمنُ الشراءات السابقة بالسعر الثابت بعد
+   * محضورها — فهديةٌ سُجّلت خصماً («١٤ جلسة بـ٣٥٠ ألفاً») تُلغى كغيرها. والثمنُ لا المدفوع: ما اشتُري بالدَّين يبقى، وكلفةٌ بلا يومٍ معروف تُحسب للمريض.
+   */
+  const olderGiftsOf = (type: string, older: number, known: number, doneBefore: number): number => {
+    const past = purchases.filter((p) => p.type === type && p.day !== last.get(type));
+    const price = Math.min(...past.map((p) => priceFor(p.type, p.day)));
+    if (!past.length || !(price > 0)) return Math.min(older, known);
+    const covered = Math.floor((past.reduce((s, p) => s + p.value, 0) + base.value) / price);
+    return Math.min(older, Math.max(known, older - Math.max(0, covered - doneBefore)));
+  };
+
   const rows: PhysioRefundSessionRow[] = [];
   const items: PhysioRenewal["items"] = [];
   for (const r of state) {
@@ -192,7 +204,7 @@ export function physioRenewalFrom(input: RenewalInput, state: readonly PhysioSes
     const freeKnown = Math.min(bought, Math.max(0, gifts - giftsBack));
     rows.push({ treatmentType: r.treatmentType, bought, done, remaining, pending: r.pending, available: Math.max(0, remaining - r.pending),
       price, doneValue: done * price, freeKnown, lots: [],
-      olderRemaining: older, olderGifts: Math.min(older, Math.max(0, (r.freeKnown ?? 0) - freeKnown)) });
+      olderRemaining: older, olderGifts: olderGiftsOf(p.type, older, Math.max(0, (r.freeKnown ?? 0) - freeKnown), Math.max(0, r.done - attended)) });
     items.push({ treatmentType: p.type, day: p.day, sessions: p.sessions, gifts, paid: p.paid, cost: p.value });
   }
   return {

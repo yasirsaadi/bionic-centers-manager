@@ -919,6 +919,30 @@ async function main() {
       same("ن٩. من جدّد الأجهزةَ وحدها: ٣٥٠ للتجديد وروبوتُه بحسابه (٣٠٠ − ٧٥) ⟵ ٥٧٥ ألفاً، والتجديدُ المعروض واحد",
         [mopt?.physioGuide?.available, mopt?.physioGuide?.renewals?.length], [575_000, 1]);
 
+      //  **خدمةٌ أُهديت كلُّها ليست تجديداً**، وهديةٌ سُجّلت خصماً تُلغى مع استرجاع ما بعدها (مراجعةُ Codex على #973).
+      const discounted = async (x: X, n: number, price: number, finalPrice: number) => {
+        const r = await http("POST", `/api/patients/${x.id}/new-service`, adm, { serviceType: "additional_therapy", serviceCost: price, initialPayment: finalPrice,
+          treatmentEntries: [{ treatmentType: DEV, sessionCount: n, cost: price }],
+          discount: finalPrice === 0 ? { isFree: true, reason: "humanitarian", note: "هدية" } : { finalPrice, reason: "humanitarian", note: "بكج" } });
+        if (r.status >= 300) throw new Error(`discount ${r.status} ${JSON.stringify(r.body)}`);
+      };
+      const F = await fresh("خدمة مهداة");
+      await buy(F, [{ treatmentType: DEV, sessionCount: 10 }]);
+      await age(F, 5);
+      await discounted(F, 4, 140_000, 0);
+      const fopt = await opt(F);
+      same("ن١٤. **أربعُ جلساتٍ مهداة كلُّها بعد الشراء ليست تجديداً** ⟵ يبقى له ٣٥٠ ألفاً",
+        [fopt?.physioGuide?.renewals ?? null, fopt?.physioGuide?.available, fopt?.sessions?.[0]?.remaining], [null, 350_000, 14]);
+      const G = await fresh("هدية بخصم");
+      await discounted(G, 14, 490_000, 350_000);
+      await age(G, 5); await attend(G, 10); await age(G, 5);
+      await buy(G, [{ treatmentType: DEV, sessionCount: 10 }]);
+      const gr = await ask(mgr, { patientId: G.id, caseId: G.caseId, amount: 350_000, reason: "stopped_treatment", detail: "أرجع التجديد كلَّه", sessionsReturned: [{ treatmentType: DEV, sessionCount: 10 }] });
+      const ga = await http("POST", `/api/patient-refunds/${gr.body?.id}/approve`, S.admin, { reduceCost: true });
+      same("ن١٥. **«١٤ بـ٣٥٠ ألفاً» هديتُها الأربع تُلغى** مع إرجاع التجديد ⟵ لا جلسةَ تبقى",
+        [gr.status, ga.status, ga.body?.sessionsReturned, (await full(G)).map((r) => r.remaining)],
+        [201, 200, [{ giftCut: 4, olderGifts: 4, sessionCount: 14, treatmentType: DEV }], [0]]);
+
       //  «الكلفة والجلسات» ثمّ قسطٌ: القيدُ يحمل العدد، ولا صفَّ دفعةٍ للشراء.
       const C = await fresh("تسعير");
       const price = async (n: number, gift = 0) => http("POST", `/api/patients/${C.id}/price-physio`, adm,
