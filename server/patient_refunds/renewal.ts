@@ -24,6 +24,11 @@ interface Purchase { type: string; day: string; /** أوّلُ تسجيله. */ 
 /** أَسبق الاسترجاعُ (أو التخفيض) هذا الشراء؟ — باليوم ثمّ باللحظة، فاسترجاعُ البكج القديم صباحاً لا يأكل بكجاً اشتُري ظهراً (مراجعةُ Codex على #973). */
 const precedes = (e: { day: string; at?: string }, p: { day: string; at?: string }) =>
   e.day < p.day || (e.day === p.day && !!e.at && !!p.at && e.at < p.at);
+/** وهديةُ الصباح من البكج القديم — **إلّا ما كُتب مع الشراء نفسِه**: صفُّ الهدية قد يسبقه بلحظات (ساعةُ التطبيق غيرُ ساعة القاعدة)، فدقيقتان سماح. */
+const SAME_SAVE_MS = 2 * 60_000;
+const msOf = (at: string) => Date.parse(at.replace(" ", "T") + "Z");
+const giftPrecedes = (e: { day: string; at?: string }, p: { day: string; at?: string }) =>
+  e.day < p.day || (precedes(e, p) && msOf(p.at!) - msOf(e.at!) > SAME_SAVE_MS);
 const earliest = (a: string | undefined, b: string | undefined) => (a && b ? (a < b ? a : b) : a || b);
 
 //  القيدُ الافتتاحيّ كلفةٌ قديمة بلا يومٍ حقيقيّ، ونقلُ الفرع رصيدٌ لا بيع، و`session_backfill` دفعةٌ أُعطيت كلفتَها بترحيل ٠٣٤ فلا يُثبت شراءً.
@@ -192,7 +197,7 @@ export function physioRenewalFrom(input: RenewalInput, state: readonly PhysioSes
   //  ثانيةً من ثمن الشراء الذي قبله فبدت دفعتُه دفعاً زائداً يُسترجع بلا جلسات. والأحدثُ أوّلاً، وكلُّ تخفيضٍ يُلغي بيعاً واحداً.
   const costs = input.costs.map((c) => ({ ...c }));
   for (const p of [...purchases].reverse()) {
-    if (p.money > 0 || p.value <= 0 || input.payments.some((x) => x.amount > 0 && x.day >= p.day)) continue;
+    if (p.money > 0 || p.value <= 0 || input.payments.some((x) => x.amount > 0 && !precedes(x, p))) continue;
     const cuts = costs.filter((c) => c.amount < 0 && !precedes(c, p) && c.source !== "branch_split" && c.source !== "refund_cost_reduction");
     if (-cuts.reduce((s, c) => s + c.amount, 0) < p.value) continue;
     let left = p.value;
@@ -236,9 +241,8 @@ export function physioRenewalFrom(input: RenewalInput, state: readonly PhysioSes
         olderRemaining: r.remaining, olderGifts: Math.min(r.remaining, r.freeKnown ?? 0) });
       continue;
     }
-    const since = input.payments.filter((x) => x.day >= p.day);
-    const gifts = since.reduce((s, x) => s + (x.free && String(x.type ?? "").trim() === r.treatmentType ? Math.max(0, Number(x.sessions) || 0) : 0), 0);
-    const back = since.filter((x) => !precedes(x, p)).flatMap((x) => x.returned).filter((x) => x.treatmentType === r.treatmentType);
+    const gifts = input.payments.filter((x) => !giftPrecedes(x, p)).reduce((s, x) => s + (x.free && String(x.type ?? "").trim() === r.treatmentType ? Math.max(0, Number(x.sessions) || 0) : 0), 0);
+    const back = input.payments.filter((x) => !precedes(x, p)).flatMap((x) => x.returned).filter((x) => x.treatmentType === r.treatmentType);
     const returned = back.reduce((s, x) => s + Math.max(0, (Number(x.sessionCount) || 0) - (Number(x.olderGifts) || 0)), 0);
     const giftsBack = back.reduce((s, x) => s + Math.max(0, (Number(x.giftCut) || 0) - (Number(x.olderGifts) || 0)), 0);
     const attended = doneSince(p);

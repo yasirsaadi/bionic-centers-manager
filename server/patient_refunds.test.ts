@@ -1021,6 +1021,13 @@ async function main() {
       await discounted(K, 10, 750_000, 375_000, ROB); await age(K, 5);
       await buy(K, [{ treatmentType: ROB, sessionCount: 10 }]);
       same("ن٢١. **خصمُ الروبوت لا يُنقص ثمنَ الأجهزة المشتراة في يومه** ⟵ ٣٥٠ + ٧٥٠", [(await opt(K))?.physioGuide?.available], [1_100_000]);
+      //  **هديةُ الصباح قبل تجديد الظهر من القديم، وهديةُ الحفظ نفسِه من التجديد** (مراجعةُ Codex على #973).
+      const free = (at: string) => ({ type: DEV, sessions: 4, free: true, returned: [], amount: 0, day: "2026-11-15", at });
+      const gift = (at: string, state: any) => physioRenewalFrom({ caseCost: 700_000, payments: [pr("2026-11-05", 350_000, 10), free(at), { ...pr("2026-11-15", 350_000, 10), at: "2026-11-15 12:00:01" }],
+        visits: [sale("2026-11-05"), { ...sale("2026-11-15"), at: "2026-11-15 12:00:00" }, ...vs("2026-11-10", 10), ...vs("2026-11-15", 1).map((v) => ({ ...v, at: "2026-11-15 09:30:00" }))], costs: two }, state)?.rows[0];
+      const g1 = gift("2026-11-15 09:00:00", st(24, 11)); const g2 = gift("2026-11-15 11:59:58", st(24, 11));
+      same("ن٢٢. **هديةٌ سبقت التجديدَ في يومه وما حُضر منها لا تُخصم منه**، وما كُتب معه منه",
+        [[g1?.bought, g1?.done, g1?.remaining, g1?.olderGifts], [g2?.bought, g2?.freeKnown]], [[10, 0, 10, 3], [14, 4]]);
       const { physioRenewalGuide } = await import("@shared/patient_refunds");
       const fake = { items: [], rows: [], paid: 350_000, cost: 0 };
       same("ن١٩. **لا دفعَ زائداً للتجديد فوق زيادة القسم الحقيقية**", [physioRenewalGuide(fake, 700_000, [], 0, 700_000).overpay, physioRenewalGuide(fake, 750_000, [], 0, 700_000).overpay], [0, 50_000]);
