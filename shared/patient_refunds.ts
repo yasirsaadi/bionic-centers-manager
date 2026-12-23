@@ -68,6 +68,8 @@ export interface ReturnedSessions {
   treatmentType: string; sessionCount: number;
   /** منها جلساتٌ مُهداة أُلغيت مع الاسترجاع (§4.hs) — داخلَ `sessionCount` فالعدّادُ يُطرح بالمجموع، والسطرُ يقولها منفصلة. */
   giftCut?: number;
+  /** ومن الملغى ما كان باقياً من قبل آخر تجديد — فلا يُطرح من جلسات التجديد في استرجاعٍ لاحق. */
+  olderGifts?: number;
 }
 export const REFUND_SESSIONS_REQUIRED_ERROR = "اكتب كم جلسةً تُرجَع من كلّ نوع — صفرٌ إن لم تُرجَع جلسة";
 
@@ -113,8 +115,19 @@ export interface PhysioRefundSessionRow {
   /** قيمةُ المحضور بالسعر الثابت محسوبةً بدفعات الشراء (القديمُ بسعره والجديدُ بسعره) — وبدونها `done × price`. */ doneValue?: number;
   /** جلساتٌ مُهداة معروفة من سطر «مجاني» — يُلغى نوعُها آخراً. */ freeKnown?: number;
   /** دفعاتُ الشراء الباقية (غيرُ المحضورة ولا المُرجَعة) بأسعارها، الأحدثُ أوّلاً — وما زاد عليها بـ`price`. */ lots?: readonly { n: number; price: number }[];
+  /** باقٍ من قبل آخر تجديد — يبقى للمريض ولا يُسترجع. */ olderRemaining?: number;
+  /** ومنه المُهدى المعروف — يُلغى مع الاسترجاع كغيره. */ olderGifts?: number;
+}
+/** **آخرُ تجديد** (قرارُ المالك ٢٠٢٦-١٢-٢٣، §4.hs التكملة ٦): ما يُحسب عليه الاسترجاع — `server/patient_refunds/renewal.ts`. */
+export interface PhysioRenewal {
+  /** لكلّ نوعٍ جُدّد: يومُه وجلساتُه (`null` حين لا يقول السجلُّ العدد) والهديةُ منذه وما دُفع له وثمنُه. */
+  items: { treatmentType: string; day: string; sessions: number | null; gifts: number; paid: number; cost: number }[];
+  rows: PhysioRefundSessionRow[];
+  /** ما دُفع لآخر شراءٍ من كلّ نوع. */ paid: number;
+  /** ثمنُه. */ cost: number;
 }
 export interface PhysioRefundGuide {
+  /** التجديداتُ التي حُسب عليها الحدّ — غائبةٌ حين لا تجديدَ فالحسابُ على القسم كلِّه. */ renewals?: PhysioRenewal["items"];
   /** صافي ما دفعه في القسم الآن. */ netPaid: number;
   /** الجلساتُ المحضورة كلُّها. */ done: number;
   /** قيمتُها بالسعر الثابت. */ consumedValue: number;
@@ -158,6 +171,14 @@ export function physioRefundGuide(netPaid: number, rows: readonly PhysioRefundSe
   const available = Math.max(0, refundable - pending);
   const overpay = caseCost == null ? 0 : Math.max(0, net - Math.max(0, Number(caseCost) || 0));
   return { netPaid: net, done, consumedValue, refundable, pendingMoney: pending, available, limit: available, fallbackPrice, overpay };
+}
+/**
+ * **الحدُّ على آخر تجديد** (قرارُ المالك ٢٠٢٦-١٢-٢٣): المدفوعُ ما دُفع للتجديد والمخصومُ ما حُضر بعده؛ وبلا تجديدٍ القسمُ كلُّه كما كان.
+ */
+export function physioRenewalGuide(renewal: PhysioRenewal | null | undefined, net: number, rows: readonly PhysioRefundSessionRow[] | null | undefined,
+  pendingMoney: number, caseCost: number | null): PhysioRefundGuide {
+  if (!renewal) return physioRefundGuide(net, rows, pendingMoney, caseCost);
+  return { ...physioRefundGuide(renewal.paid, rows, pendingMoney, renewal.cost), renewals: renewal.items };
 }
 /** بكم فوق الحدّ. */
 export function refundOverSessionsValue(amount: number, guide: PhysioRefundGuide): number {
@@ -227,7 +248,7 @@ function consumedPaidText(rows: readonly PhysioRefundSessionRow[], guide: Physio
   const gift = bought - paid;
   if (paid <= 0 || gift <= 0) return null;
   const u = used == null ? 0 : Math.min(gift, used);
-  return `استهلك المريض ما دفعه ${fmt(guide.netPaid)} لـ ${countPhrase(paid, SESSION_FORMS)}، والبقية (${countPhrase(gift, SESSION_FORMS)}) مهداة من قبل الدكتور ياسر لا تُسترجع`
+  return `استهلك المريض ما دفعه${guide.renewals ? " لآخر تجديد" : ""} ${fmt(guide.netPaid)} لـ ${countPhrase(paid, SESSION_FORMS)}، والبقية (${countPhrase(gift, SESSION_FORMS)}) مهداة من قبل الدكتور ياسر لا تُسترجع`
     + (u > 0 ? `، علماً أنه استهلك منها ${countPhrase(u, SESSION_FORMS)}` : "");
 }
 
@@ -243,10 +264,11 @@ export function physioRefundErrors(amount: number, list: readonly ReturnedSessio
   const all = rows ?? [];
   const a = Math.max(0, Math.round(Number(amount) || 0));
   const doneText = `${guide.done} ${guide.done === 1 ? "جلسة" : "جلسات"}`;
+  const forRenewal = guide.renewals ? " لآخر تجديد" : "";
   if (a > guide.available) {
     out.push(guide.refundable <= 0
-      ? consumedPaidText(all, guide) ?? `استهلك المريض ما دفعه: دفع ${fmt(guide.netPaid)} وحضر ${doneText} قيمتها ${fmt(guide.consumedValue)} بالسعر الثابت — ما بقي له جلساتٌ مُهداة لا تُسترجع`
-      : `أكثر ما يجوز استرجاعه ${fmt(guide.available)} (دفع ${fmt(guide.netPaid)} − ${doneText} محضورة بالسعر الثابت ${fmt(guide.consumedValue)}`
+      ? consumedPaidText(all, guide) ?? `استهلك المريض ما دفعه${forRenewal}: دفع ${fmt(guide.netPaid)} وحضر${guide.renewals ? " بعده" : ""} ${doneText} قيمتها ${fmt(guide.consumedValue)} بالسعر الثابت — ما بقي له جلساتٌ مُهداة لا تُسترجع`
+      : `أكثر ما يجوز استرجاعه ${fmt(guide.available)} (دفع ${fmt(guide.netPaid)}${forRenewal} − ${doneText} محضورة${guide.renewals ? " بعده" : ""} بالسعر الثابت ${fmt(guide.consumedValue)}`
         + (guide.pendingMoney > 0 ? ` − ${fmt(guide.pendingMoney)} معلَّقة في طلبٍ آخر` : "") + `) والمطلوب ${fmt(a)}`);
   }
   for (const x of sessionsOverRemaining(list, all)) {
@@ -296,6 +318,14 @@ export function physioGiftCut(rows: readonly PhysioRefundSessionRow[] | null | u
     while (keep < rest && (prices[keep] <= 0 || prices[keep] <= left)) { left -= Math.max(0, prices[keep]); keep++; }
     const cut = rest - keep;
     if (a + cut > 0) out.push(cut > 0 ? { treatmentType: r.treatmentType, sessionCount: a + cut, giftCut: cut } : { treatmentType: r.treatmentType, sessionCount: a });
+  }
+  //  **وما بقي من هدايا ما قبل التجديد يُلغى معها** — والمدفوعُ الباقي من قبله يبقى للمريض.
+  for (const r of all) {
+    const older = Math.max(0, Math.floor(Number(r.olderGifts) || 0));
+    if (older <= 0) continue;
+    const had = out.find((x) => x.treatmentType === r.treatmentType);
+    if (had) { had.sessionCount += older; had.giftCut = (had.giftCut ?? 0) + older; had.olderGifts = older; }
+    else out.push({ treatmentType: r.treatmentType, sessionCount: older, giftCut: older, olderGifts: older });
   }
   //  بترتيب ما أُرسل ثمّ الباقي — فالسطرُ يبدأ بما طلبه الموظّف.
   return out.sort((x, y) => (asked.has(x.treatmentType) ? 0 : 1) - (asked.has(y.treatmentType) ? 0 : 1));

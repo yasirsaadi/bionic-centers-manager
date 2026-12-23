@@ -30,7 +30,7 @@ import {
   REFUND_CASE_LABELS, REFUND_DETAIL_ERROR, REFUND_DETAIL_MAX, REFUND_DETAIL_MIN, REFUND_STATUS_LABELS,
   canRequestRefund, defaultReduceCost, parseReturnedSessions, refundReasonLabel, refundReasonOf, refundVoucherNo, returnedSessionsLine,
   REFUND_COMPANION_MAX, REFUND_NATIONAL_ID_MAX, REFUND_FORM_FIELD_ERROR, optionalFormText,
-  physioRefundGuide, refundOverSessionsValue, sessionsOverRemaining, physioRefundErrors,
+  physioRenewalGuide, refundOverSessionsValue, sessionsOverRemaining, physioRefundErrors,
   type RefundStatus,
 } from "@shared/patient_refunds";
 import * as store from "./store";
@@ -107,10 +107,11 @@ async function present(row: store.RequestRow) {
   const netNow = money_?.net ?? null;
   const physioNow = pending && row.caseType === "physiotherapy"
     ? await store.physioSessionStateTx(db as any, row.patientId, row.caseId, row.id) : null;
-  const sessionsNow = physioNow?.state ?? null;
+  const renewal = physioNow ? await store.physioRenewalTx(db as any, row.patientId, row.caseId, physioNow.state) : null;
+  const sessionsNow = renewal?.rows ?? physioNow?.state ?? null;
   //  **البطاقةُ تقرأ ما سيقرؤه الاعتماد** (§4.hs): بلا المعلَّق في طلباتٍ أخرى — كلُّ اعتمادٍ يُنقص الصافيَ فيُفحص الذي بعده عليه.
   const rowsNow = sessionsNow ? sessionsNow.map((r) => ({ ...r, pending: 0, available: r.remaining })) : null;
-  const guide = rowsNow && netNow != null ? physioRefundGuide(netNow, rowsNow, 0, kase ? Number(kase.cost ?? 0) : null) : null;
+  const guide = rowsNow && netNow != null ? physioRenewalGuide(renewal, netNow, rowsNow, 0, kase ? Number(kase.cost ?? 0) : null) : null;
   const blockers = rowsNow && guide ? physioRefundErrors(row.amount, row.sessionsReturned, rowsNow, guide) : [];
   return {
     id: row.id, voucherNo: refundVoucherNo(row.id),

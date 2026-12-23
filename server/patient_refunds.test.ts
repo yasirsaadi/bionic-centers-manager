@@ -814,6 +814,143 @@ async function main() {
         (await ask(mgr, { patientId: O.id, caseId: O.cases.physiotherapy, amount: 600_000, reason: "overpaid", detail: "فوق المدفوع", sessionsReturned: [] })).status, 409);
     }
 
+    // ══ ن. الحدُّ على آخر تجديدٍ وحده (قرارُ المالك ٢٠٢٦-١٢-٢٣، §4.hs التكملة ٦) ══════════════════════════════════════════════
+    //  الشراءُ من بابَيه الحقيقيَّين («إضافة خدمة جديدة» و«الكلفة والجلسات») والقسطُ من «سداد من المتبقي»، ثمّ يُعتَّق السجلُّ أيّاماً.
+    console.log("\n── ن. الحدُّ على آخر تجديدٍ وحده (§4.hs التكملة ٦) ──");
+    {
+      const ROB = "روبوت";
+      const adm = { ...S.admin, branchId: BG };
+      const fresh = async (label: string) => {
+        const X = await mkPatient(label, [{ type: "physiotherapy", cost: 0 }], BG);
+        await q(`UPDATE patients SET is_physiotherapy = true WHERE id = $1`, [X.id]);
+        return { id: X.id, caseId: X.cases.physiotherapy };
+      };
+      type X = { id: number; caseId: number };
+      const age = async (x: X, days: number) => {
+        await q(`UPDATE payments SET date = date - make_interval(days => $2) WHERE patient_id = $1`, [x.id, days]);
+        await q(`UPDATE visits SET visit_date = visit_date - make_interval(days => $2) WHERE patient_id = $1`, [x.id, days]);
+        await q(`UPDATE cost_entries SET created_at = created_at - make_interval(days => $2) WHERE patient_id = $1`, [x.id, days]);
+      };
+      const buy = async (x: X, entries: { treatmentType: string; sessionCount: number; isFree?: boolean }[], paid?: number) => {
+        const cost = entries.reduce((s, e) => s + (e.isFree ? 0 : e.sessionCount * (e.treatmentType === ROB ? 75_000 : 35_000)), 0);
+        const r = await http("POST", `/api/patients/${x.id}/new-service`, adm, { serviceType: "additional_therapy", serviceCost: cost, initialPayment: paid ?? cost,
+          treatmentEntries: entries.map((e) => ({ ...e, cost: e.isFree ? 0 : e.sessionCount * (e.treatmentType === ROB ? 75_000 : 35_000) })) });
+        if (r.status >= 300) throw new Error(`new-service ${r.status} ${JSON.stringify(r.body)}`);
+      };
+      const pay = async (x: X, amount: number) => {
+        const r = await http("POST", "/api/payments", adm, { patientId: x.id, branchId: BG, amount, settleCaseId: x.caseId });
+        if (r.status >= 300) throw new Error(`settle ${r.status} ${JSON.stringify(r.body)}`);
+      };
+      const attend = (x: X, n: number, type = DEV) => q(`INSERT INTO visits (patient_id, branch_id, case_id, treatment_type, visit_date)
+        SELECT $1,$2,$3,$4, now() FROM generate_series(1, $5::int)`, [x.id, BG, x.caseId, type, n]);
+      const opt = async (x: X) => (await http("GET", `/api/patients/${x.id}/refund-options`, mgr)).body?.cases?.[0];
+      const today = (await q(`SELECT ((now() + interval '3 hours')::date)::text AS d`))[0].d;
+      const full = async (x: X) => (await (await import("./patient_refunds/store")).physioSessionStateTx(db as any, x.id, x.caseId)).state;
+
+      //  **مثالُ المالك**: عشرون بـ٧٠٠ ألف وأربعٌ هدية حضر منها ٢١، ثمّ جدّد عشراً بـ٣٥٠ ألفاً وحضر أربعاً ⟵ ٢١٠ آلاف.
+      const E = await fresh("تجديد");
+      await buy(E, [{ treatmentType: DEV, sessionCount: 20 }, { treatmentType: DEV, sessionCount: 4, isFree: true }]);
+      await age(E, 5); await attend(E, 21); await age(E, 5);
+      const before = await opt(E);
+      await buy(E, [{ treatmentType: DEV, sessionCount: 10 }]);
+      await attend(E, 4);
+      const eo = await opt(E);
+      same("ن١. **مثالُ المالك**: قبل التجديد الحسابُ كما كان، وبعده ٣٥٠ − ٤ × ٣٥ = ٢١٠ آلاف مهما دُفع قبله",
+        [before?.physioGuide?.renewals ?? null, before?.physioGuide?.available, eo?.physioGuide?.netPaid, eo?.physioGuide?.consumedValue, eo?.physioGuide?.available],
+        [null, 0, 350_000, 140_000, 210_000]);
+      same("ن٢. **النافذةُ تعرض التجديد**: يومُه وعشرُ جلسات و٣٥٠ ألفاً، والباقي ستٌّ منه وثلاثٌ من قبله لا تُسترجع",
+        [eo?.physioGuide?.renewals, eo?.sessions?.map((r: any) => [r.bought, r.done, r.remaining, r.olderRemaining])],
+        [[{ treatmentType: DEV, day: today, sessions: 10, gifts: 0, paid: 350_000, cost: 350_000 }], [[10, 4, 6, 3]]]);
+      const eb = { patientId: E.id, caseId: E.caseId, reason: "stopped_treatment", detail: "توقّف بعد التجديد" };
+      const over = await ask(mgr, { ...eb, amount: 211_000, sessionsReturned: [{ treatmentType: DEV, sessionCount: 6 }] });
+      const seven = await ask(mgr, { ...eb, amount: 210_000, sessionsReturned: [{ treatmentType: DEV, sessionCount: 7 }] });
+      same("ن٣. فوق الحدّ ⟵ ٤٠٩ يقول «لآخر تجديد»، والجلسةُ الباقية من قبله لا تُرجَع ⟵ ٤٠٩",
+        [over.status, String(over.body?.error).includes("210,000") && String(over.body?.error).includes("لآخر تجديد"), seven.status], [409, true, 409]);
+      const er = await ask(mgr, { ...eb, amount: 210_000, sessionsReturned: [{ treatmentType: DEV, sessionCount: 6 }] });
+      const ecard = (await http("GET", `/api/patient-refunds/${er.body?.id}`, S.admin)).body;
+      const ea = await http("POST", `/api/patient-refunds/${er.body?.id}/approve`, S.admin, { reduceCost: true });
+      const after = await opt(E);
+      same("ن٤. **الطلبُ والبطاقةُ والاعتماد**: ٢٠١ ثمّ ٢٠٠، والبطاقةُ بالتجديد؛ والعدّادُ ينقص الستَّ وهدايا ما قبله الثلاث، ولا يبقى ما يُسترجع",
+        [er.status, ecard?.physioGuide?.renewals?.length, ecard?.physioBlocked, ea.status, ea.body?.sessionsReturned, (await full(E)).map((r) => r.remaining), after?.physioGuide?.available],
+        [201, 1, false, 200, [{ giftCut: 3, olderGifts: 3, sessionCount: 9, treatmentType: DEV }], [0], 0]);
+
+      //  التجديدُ بالتقسيط، والباقي المدفوعُ من قبله يبقى للمريض.
+      const I = await fresh("تقسيط التجديد");
+      await buy(I, [{ treatmentType: DEV, sessionCount: 10 }]);
+      await age(I, 5); await attend(I, 7); await age(I, 5);
+      await buy(I, [{ treatmentType: DEV, sessionCount: 10 }], 100_000);
+      await age(I, 3); await pay(I, 80_000); await age(I, 2); await pay(I, 70_000); await attend(I, 2);
+      const io = await opt(I);
+      same("ن٥. **أقساطُ التجديد تُجمع** (١٠٠ + ٨٠ + ٧٠ = ٢٥٠) ناقصاً جلستين ⟵ ١٨٠، والقسطُ ليس تجديداً",
+        [io?.physioGuide?.netPaid, io?.physioGuide?.available, io?.physioGuide?.renewals?.length, io?.physioGuide?.renewals?.[0]?.cost, io?.sessions?.[0]?.olderRemaining],
+        [250_000, 180_000, 1, 350_000, 3]);
+      const ir = await ask(mgr, { patientId: I.id, caseId: I.caseId, amount: 175_000, reason: "stopped_treatment", detail: "خمسٌ من تجديده", sessionsReturned: [{ treatmentType: DEV, sessionCount: 5 }] });
+      const ia = await http("POST", `/api/patient-refunds/${ir.body?.id}/approve`, S.admin, { reduceCost: true });
+      same("ن٦. **الباقي المدفوعُ من قبل التجديد لا يُلغى**: أُرجعت خمسٌ ⟵ يبقى في العدّاد ثلاثٌ قبله وما اشتراه من التجديد بالدَّين",
+        [ia.status, ia.body?.sessionsReturned, (await full(I))[0]?.remaining], [200, [{ sessionCount: 5, treatmentType: DEV }], 6]);
+
+      //  دينٌ قديم: القسطُ يسدّده أوّلاً.
+      const D = await fresh("دين قديم");
+      await buy(D, [{ treatmentType: DEV, sessionCount: 10 }], 200_000);
+      await age(D, 5); await attend(D, 10); await age(D, 5);
+      await buy(D, [{ treatmentType: DEV, sessionCount: 10 }], 100_000);
+      await age(D, 2); await pay(D, 200_000);
+      const dopt = await opt(D);
+      same("ن٧. **القسطُ يسدّد الدَّينَ الأقدم أوّلاً**: ١٥٠ من المئتين للشراء الأوّل والخمسون للتجديد ⟵ ١٥٠ ألفاً",
+        [dopt?.physioGuide?.netPaid, dopt?.physioGuide?.available], [150_000, 150_000]);
+
+      //  نوعان جُدّدا في يومين: آخرُ شراءٍ لكلّ نوع.
+      const T = await fresh("نوعان");
+      await buy(T, [{ treatmentType: DEV, sessionCount: 10 }, { treatmentType: ROB, sessionCount: 5 }]);
+      await age(T, 5); await attend(T, 10); await attend(T, 5, ROB); await age(T, 5);
+      await buy(T, [{ treatmentType: DEV, sessionCount: 10 }]);
+      await age(T, 3);
+      await buy(T, [{ treatmentType: ROB, sessionCount: 5 }]);
+      const topt = await opt(T);
+      same("ن٨. **آخرُ تجديدٍ لكلّ نوع**: أجهزةٌ ٣٥٠ ثمّ روبوت ٣٧٥ ⟵ ٧٢٥ ألفاً بتجديدين",
+        [topt?.physioGuide?.available, topt?.physioGuide?.renewals?.map((r: any) => [r.treatmentType, r.paid]).sort()], [725_000, [[DEV, 350_000], [ROB, 375_000]].sort()]);
+
+      //  ونوعٌ واحدٌ لم يُجدَّد يبقى بحسابه بجانب المجدَّد.
+      const M = await fresh("نوعٌ لم يُجدَّد");
+      await buy(M, [{ treatmentType: DEV, sessionCount: 10 }, { treatmentType: ROB, sessionCount: 4 }]);
+      await age(M, 5); await attend(M, 10); await attend(M, 1, ROB); await age(M, 5);
+      await buy(M, [{ treatmentType: DEV, sessionCount: 10 }]);
+      const mopt = await opt(M);
+      same("ن٩. من جدّد الأجهزةَ وحدها: ٣٥٠ للتجديد وروبوتُه بحسابه (٣٠٠ − ٧٥) ⟵ ٥٧٥ ألفاً، والتجديدُ المعروض واحد",
+        [mopt?.physioGuide?.available, mopt?.physioGuide?.renewals?.length], [575_000, 1]);
+
+      //  «الكلفة والجلسات» ثمّ قسطٌ: القيدُ يحمل العدد، ولا صفَّ دفعةٍ للشراء.
+      const C = await fresh("تسعير");
+      const price = async (n: number, gift = 0) => http("POST", `/api/patients/${C.id}/price-physio`, adm,
+        { entries: [{ treatmentType: DEV, sessionCount: n }, ...(gift ? [{ treatmentType: DEV, sessionCount: gift, isFree: true }] : [])] });
+      const c1 = await price(10); await pay(C, 350_000);
+      await age(C, 5); await attend(C, 9); await age(C, 5);
+      const c2 = await price(20, 4); await age(C, 1); await pay(C, 700_000); await attend(C, 5);
+      const copt = await opt(C);
+      same("ن١٠. **«الكلفة والجلسات» تجديدٌ أيضاً**: عشرون وأربعٌ هدية بـ٧٠٠ ألف حضر خمساً ⟵ ٥٢٥ ألفاً",
+        [c1.status, c2.status, copt?.physioGuide?.available, copt?.physioGuide?.renewals?.[0]?.sessions, copt?.physioGuide?.renewals?.[0]?.gifts, copt?.sessions?.[0]?.olderRemaining],
+        [200, 200, 525_000, 20, 4, 1]);
+      await q(`UPDATE cost_entries SET notes = $2 WHERE patient_id = $1 AND source = 'physio_pricing'`, [C.id, `الكلفة والجلسات: ${DEV}`]);
+      same("ن١١. والقيدُ القديم بلا عدد يُقرأ من كلفته", [(await opt(C))?.physioGuide?.available, (await opt(C))?.physioGuide?.renewals?.[0]?.sessions], [525_000, 20]);
+
+      //  **قسطٌ قديمٌ يحمل نوعاً وعدداً** (قبل ٢٠٢٦-١١-٣٠) لا يرفع الكلفة ⟵ ليس تجديداً.
+      const { physioRenewalFrom } = await import("./patient_refunds/renewal");
+      const st = (bought: number, done: number) => [{ treatmentType: DEV, bought, done, remaining: bought - done, pending: 0, available: bought - done, price: 35_000 }] as any;
+      const pr = (day: string, amount: number, sessions: number | null) => ({ type: DEV, sessions, free: false, returned: [], amount, day });
+      const vs = (day: string, n: number) => Array.from({ length: n }, () => ({ treatmentType: DEV, details: null, notes: null, day }));
+      same("ن١٢. **القسطُ القديم بعددِ جلساتٍ ليس تجديداً** ما دام على القسم دينٌ يغطّيه، ودفعتان بلا دينٍ بينهما شراءان",
+        [physioRenewalFrom({ caseCost: 700_000, payments: [pr("2026-11-05", 350_000, 10), pr("2026-11-15", 350_000, 10)], visits: [], costs: [{ amount: 700_000, source: "new_service", notes: null, day: "2026-11-05" }] }, st(20, 0)),
+         physioRenewalFrom({ caseCost: 700_000, payments: [pr("2026-11-05", 350_000, 10), pr("2026-11-15", 350_000, 10)], visits: vs("2026-11-16", 3),
+           costs: [{ amount: 350_000, source: "session_backfill", notes: DEV, day: "2026-11-05" }, { amount: 350_000, source: "session_backfill", notes: DEV, day: "2026-11-15" }] }, st(20, 3))?.items.map((i) => [i.day, i.sessions, i.paid])],
+        [null, [["2026-11-15", 10, 350_000]]]);
+      //  بيعٌ أُلغي: خُفّضت الكلفةُ بثمنه ولا دفعةَ له.
+      const sale = (day: string) => ({ treatmentType: DEV, details: "خدمة جديدة", notes: `جلسات علاج إضافية - ${DEV} (10 جلسة) (تكلفة: 350,000 د.ع)`, day });
+      const two = [{ amount: 350_000, source: "new_service", notes: null, day: "2026-11-05" }, { amount: 350_000, source: "new_service", notes: null, day: "2026-11-15" }];
+      same("ن١٣. **بيعٌ أُلغي وخُفّضت كلفتُه ليس تجديداً**؛ وتجديدٌ لم يُدفع له شيء ⟵ المدفوعُ له صفر",
+        [physioRenewalFrom({ caseCost: 350_000, payments: [pr("2026-11-05", 350_000, 10)], visits: [sale("2026-11-05"), sale("2026-11-15")], costs: [...two, { amount: -350_000, source: "case_cost_edit", notes: null, day: "2026-11-16" }] }, st(10, 0)),
+         physioRenewalFrom({ caseCost: 700_000, payments: [pr("2026-11-05", 350_000, 10)], visits: [sale("2026-11-05"), sale("2026-11-15")], costs: two }, st(20, 0))?.paid], [null, 0]);
+    }
+
   } finally {
     await cleanup().catch((e) => console.error("cleanup failed", e));
     httpServer.close();

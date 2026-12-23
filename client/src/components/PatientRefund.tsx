@@ -40,12 +40,14 @@ export interface RefundRow {
   /** ما يمنع اعتمادَ المعلَّق في العلاج الطبيعي (§4.hs) — «اعتماد» معطَّلٌ ما دام فيه شيء. */
   physioWarnings?: string[];
   physioBlocked?: boolean;
+  physioGuide?: PhysioRefundGuide | null;
   /** «استمارة استرداد مبلغ» (ترحيل ١٩٥، §4.gi) — غيرُ إلزاميَّين. */
   companionName: string | null; nationalId: string | null;
 }
 interface SessionState {
   treatmentType: string; bought: number; done: number; remaining: number; pending: number; available: number; price: number | null;
   doneValue?: number; freeKnown?: number;
+  /** باقٍ من قبل آخر تجديد — لا يُسترجع (§4.hs التكملة ٦). */ olderRemaining?: number;
 }
 interface CaseOption {
   caseId: number; caseType: string; label: string; cost: number; netPaid: number; refundedBefore: number; pending: number; available: number;
@@ -62,6 +64,31 @@ const errText = (e: any): string => {
 const Num = ({ n, className = "" }: { n: number | null | undefined; className?: string }) => (
   <span className={`tabular-nums ${className}`} dir="ltr">{money(n)}</span>
 );
+
+/**
+ * **التجديدُ الذي حُسب عليه الحدّ** (قرارُ المالك ٢٠٢٦-١٢-٢٣، §4.hs التكملة ٦) — تاريخُه وجلساتُه وما دُفع له، وما بقي من قبله لا يُسترجع.
+ */
+function RenewalNote({ guide, sessions, testid }: { guide: PhysioRefundGuide | null | undefined; sessions: readonly SessionState[] | null | undefined; testid: string }) {
+  if (!guide?.renewals?.length) return null;
+  const older = (sessions ?? []).filter((r) => (r.olderRemaining ?? 0) > 0);
+  return (
+    <div className="rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-sm text-blue-950 space-y-0.5" data-testid={testid}>
+      <p className="font-bold">يُحسب الاسترجاع على آخر تجديد وحده</p>
+      {guide.renewals.map((r) => (
+        <p key={r.treatmentType}>
+          {r.treatmentType}: <bdi dir="ltr" className="tabular-nums font-semibold">{r.day.split("-").reverse().join("/")}</bdi>
+          {r.sessions != null && <> · {r.sessions} جلسة</>}{r.gifts > 0 && <> و{r.gifts} مهداة</>}
+          {" "}· دُفع له <b><Num n={r.paid} /></b>{r.paid < r.cost && <> من <Num n={r.cost} /></>}
+        </p>
+      ))}
+      {older.length > 0 && (
+        <p className="text-xs" data-testid={`${testid}-older`}>
+          باقٍ من قبل التجديد ولا يُسترجع: {older.map((r) => `${r.olderRemaining} ${r.treatmentType}`).join(" · ")}
+        </p>
+      )}
+    </div>
+  );
+}
 
 function invalidate(qc: ReturnType<typeof useQueryClient>, patientId?: number) {
   qc.invalidateQueries({ queryKey: ["/api/patient-refunds"] });
@@ -247,6 +274,7 @@ export function RequestRefundDialog({ patientId, patientName, open, onClose }: {
                     ))}
                   </div>
                 </fieldset>
+                {physio && <RenewalNote guide={guide} sessions={c?.sessions} testid="refund-renewal" />}
                 {c && (
                   <div className="rounded-md bg-muted px-3 py-2 space-y-0.5" data-testid="refund-case-money">
                     <p>دفع في هذا القسم: <b><Num n={c.netPaid + c.refundedBefore} /></b></p>
@@ -287,7 +315,7 @@ export function RequestRefundDialog({ patientId, patientName, open, onClose }: {
                 )}
                 {physio && guide && (
                   <p className="rounded-md bg-muted px-3 py-2 text-xs" data-testid="refund-physio-guide">
-                    يجوز استرجاعه: <b><Num n={guide.netPaid} /></b> دفعها − <b>{guide.done}</b> {guide.done === 1 ? "جلسة" : "جلسات"} حضرها بالسعر الثابت
+                    يجوز استرجاعه: <b><Num n={guide.netPaid} /></b> {guide.renewals ? "دفعها لآخر تجديد" : "دفعها"} − <b>{guide.done}</b> {guide.done === 1 ? "جلسة" : "جلسات"} حضرها{guide.renewals ? " بعده" : ""} بالسعر الثابت
                     {" "}<b><Num n={guide.consumedValue} /></b>
                     {guide.pendingMoney > 0 && <> − <b><Num n={guide.pendingMoney} /></b> معلَّقة في طلبٍ آخر</>}
                     {" "}= <b data-testid="refund-physio-limit"><Num n={guide.available} /></b> دينار.
@@ -419,6 +447,10 @@ export function RefundCard({ r, isAdmin }: { r: RefundRow; isAdmin: boolean }) {
         {r.caseType === "physiotherapy" && r.sessionsLine && (
           <Line label="الجلسات المُرجَعة" testid={`refund-sessions-${r.id}`}>
             <b>{r.sessionsLine}</b>
+            {pending && r.physioGuide && <>
+              <RenewalNote guide={r.physioGuide} sessions={r.sessionsNow} testid={`refund-renewal-${r.id}`} />
+              {r.physioGuide.renewals && <span className="block">الحدّ الأعلى للاسترجاع: <b><Num n={r.physioGuide.available} /></b></span>}
+            </>}
 
           </Line>
         )}
