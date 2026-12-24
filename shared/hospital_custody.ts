@@ -132,3 +132,23 @@ export function refundOwed(items: RefundOwedItem[], collected: number) {
 
 export const refundShareExceeds = (outstanding: number) =>
   `مستحقّ الاسترجاع المكتوب أكبر ممّا بقي على المستشفى (${outstanding.toLocaleString("en-US")})`;
+
+//  ══ يومُ الاسترجاع (قرارُ المالك ٢٠٢٦-١٢-٢٤، §4.jd التكملة ٣) ═══════════════════════════════════════
+//  الاسترجاعُ في ذي قار يُحصر بيوم الاثنين — يومِ التحاسب مع المستشفى. في غيره **تنبيهٌ أصفر لا منع**.
+export const REFUND_WEEKDAY = 1; // الاثنين (getUTCDay)
+
+/** يومُ الأسبوع لتاريخ «YYYY-MM-DD» — ٠ الأحد … ١ الاثنين. */
+export function weekdayOf(day: string): number {
+  return new Date(`${day}T00:00:00Z`).getUTCDay();
+}
+
+/** اليومُ بتوقيت بغداد (UTC+3 ثابتة). */
+export function baghdadToday(now: Date = new Date()): string {
+  return new Date(now.getTime() + 3 * 3600_000).toISOString().slice(0, 10);
+}
+
+/** نصُّ التنبيه الأصفر إن لم يكن اليومُ الاثنين — وإلّا null. */
+export function refundDayWarning(day: string): string | null {
+  return weekdayOf(day) === REFUND_WEEKDAY ? null
+    : "اليوم ليس الاثنين — الاسترجاع في ذي قار يُحصر بيوم الاثنين بعد التحاسب مع المستشفى. يمكنك المتابعة إن كان ضرورياً.";
+}
