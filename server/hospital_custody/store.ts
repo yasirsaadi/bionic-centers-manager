@@ -115,8 +115,8 @@ export async function listSettlements(branchId: number, book: CashBook, limit = 
   return list.map(withWarnings);
 }
 
-export async function getSettlement(id: number): Promise<SettlementRow | null> {
-  return (await rows<SettlementRow>(db as any, sql`${SELECT_SETTLEMENT} WHERE id = ${id} AND deleted_at IS NULL`))[0] ?? null;
+export async function getSettlement(id: number, ex: Tx = db as any): Promise<SettlementRow | null> {
+  return (await rows<SettlementRow>(ex, sql`${SELECT_SETTLEMENT} WHERE id = ${id} AND deleted_at IS NULL`))[0] ?? null;
 }
 
 /** ما أُرسل إلى الذمّة يوماً يوماً في أيّامٍ مؤشَّرة [from, to]. */
@@ -209,7 +209,7 @@ export async function sendToCustody(p: { branchId: number; book: CashBook; day: 
 
 /** الإرسالُ داخل معاملة المُستدعي — ليُكتب مع إغلاق طلبه في المعاملة نفسِها (مراجعةُ Codex على #978). */
 export async function sendToCustodyTx(tx: any, p: { branchId: number; book: CashBook; day: string; amount: number; note: string | null; userId: number | null }) {
-  const b = await branchConfigOf(p.branchId);
+  const b = await branchConfigOf(p.branchId, tx);
   if (!b || !custodyApplies(b.config, p.day)) throw new CashBookError(400, `قاصة ذمة المستشفى لفرع ذي قار من ${HOSPITAL_CUSTODY_START}`);
   //  ترتيبُ الأقفال الواحد في الذمّة كلِّها: الذمّةُ ثمّ اليوم.
   await lockCustody(tx, p.branchId, p.book);
@@ -284,9 +284,9 @@ type SettlementInput = {
 };
 
 /** فحوصُ ما قبل المعاملة — اليومُ والأيّامُ والمجموع. */
-async function settlementPrecheck(p: SettlementInput) {
+async function settlementPrecheck(p: SettlementInput, ex: any = db) {
   const refundShare = p.refundShare ?? 0;
-  const b = await branchConfigOf(p.branchId);
+  const b = await branchConfigOf(p.branchId, ex);
   if (!b || !custodyApplies(b.config, p.settledOn)) throw new CashBookError(400, `قاصة ذمة المستشفى لفرع ذي قار من ${HOSPITAL_CUSTODY_START}`);
   if (p.fromDay < HOSPITAL_CUSTODY_START) throw new CashBookError(400, `أيّامُ التسوية من ${HOSPITAL_CUSTODY_START} فما بعد — وما قبله بالطريقة القديمة («تسليم للمستشفى»)`);
   if (p.fromDay > p.toDay) throw new CashBookError(400, "يومُ «من» بعد يوم «إلى»");
@@ -436,7 +436,7 @@ export async function runAfterCommit(after: AfterCommit) {
 /** تغييرُ أرقام تسويةٍ داخل معاملة المُستدعي — والقيودُ تُضاف إلى `after` لتُنفَّذ بعد التثبيت. يُرجع رقمَ التسوية الجديدة. */
 export async function changeSettlementNumbersTx(tx: any, id: number, expected: { received: number; share: number; refundShare: number },
   next: { received: number; share: number; refundShare: number }, by: { userId: number | null; label: string }, after: AfterCommit): Promise<number> {
-  const cur = await getSettlement(id);
+  const cur = await getSettlement(id, tx);
   if (!cur) throw new CashBookError(409, `التسوية رقم ${id} حُذفت أو تغيّرت منذ الطلب — لا يُنفَّذ`);
   const input: SettlementInput = {
     branchId: cur.branchId, book: cur.book, settledOn: cur.settledOn, fromDay: cur.fromDay, toDay: cur.toDay,
@@ -444,7 +444,7 @@ export async function changeSettlementNumbersTx(tx: any, id: number, expected: {
     note: [cur.note, `${by.label} — بدل التسوية رقم ${id}`].filter(Boolean).join(" — ").slice(0, 1000),
     userId: cur.createdBy, userName: cur.createdByName,
   };
-  const cfg = await settlementPrecheck(input);
+  const cfg = await settlementPrecheck(input, tx);
   await lockCustody(tx, cur.branchId, cur.book);
   await lockDay(tx, cur.branchId, cur.book, cur.settledOn);
   const [now] = await rows<SettlementRow>(tx, sql`${SELECT_SETTLEMENT} WHERE id = ${id} AND deleted_at IS NULL FOR UPDATE`);
@@ -462,8 +462,8 @@ export async function changeSettlementNumbersTx(tx: any, id: number, expected: {
 }
 
 /** سطرُ «نهاية الوارد» القائم — أو null. */
-export async function getCustodyOut(id: number) {
-  return (await rows<{ id: number; branchId: number; book: CashBook; day: string; amount: number; note: string | null }>(db as any, sql`
+export async function getCustodyOut(id: number, ex: Tx = db as any) {
+  return (await rows<{ id: number; branchId: number; book: CashBook; day: string; amount: number; note: string | null }>(ex, sql`
     SELECT id, branch_id AS "branchId", book, entry_date::text AS day, amount, note FROM cash_book_entries
      WHERE id = ${id} AND kind = 'custody_out' AND deleted_at IS NULL`))[0] ?? null;
 }
@@ -485,9 +485,9 @@ export async function changeSendAmount(id: number, expected: number, amount: num
 }
 
 export async function changeSendAmountTx(tx: any, id: number, expected: number, amount: number) {
-  const cur = await getCustodyOut(id);
+  const cur = await getCustodyOut(id, tx);
   if (!cur) throw new CashBookError(409, `سطر «نهاية الوارد» رقم ${id} حُذف منذ الطلب — لا يُنفَّذ`);
-  const b = await branchConfigOf(cur.branchId);
+  const b = await branchConfigOf(cur.branchId, tx);
   if (!b) throw new CashBookError(400, "الفرع غير موجود");
   await lockCustody(tx, cur.branchId, cur.book);
   await lockDay(tx, cur.branchId, cur.book, cur.day);

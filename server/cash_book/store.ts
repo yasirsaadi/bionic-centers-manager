@@ -32,8 +32,9 @@ export class CashBookError extends Error {
   constructor(public status: number, message: string) { super(message); this.name = "CashBookError"; }
 }
 
-export async function branchConfigOf(branchId: number): Promise<{ name: string; config: BranchCashConfig } | null> {
-  const [b] = await db.select({ name: branches.name }).from(branches).where(eq(branches.id, branchId));
+export async function branchConfigOf(branchId: number, ex: any = db): Promise<{ name: string; config: BranchCashConfig } | null> {
+  //  `ex` معاملةُ المُستدعي إن كان داخل واحدة — فلا يطلب اتّصالاً ثانياً من المجمّع وهو يمسك الأوّل.
+  const [b] = await ex.select({ name: branches.name }).from(branches).where(eq(branches.id, branchId));
   return b ? { name: b.name, config: branchCashConfig(b.name) } : null;
 }
 
