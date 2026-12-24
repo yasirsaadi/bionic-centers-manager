@@ -29,6 +29,9 @@ import { amountInArabicWords, canRequestReserveWithdrawal } from "@shared/reserv
 import * as hospital from "../hospital_ratio/store";
 import { HOSPITAL_AUTO_ERROR, hospitalAutoApplies, isAutoHospitalRow } from "@shared/hospital_ratio";
 import * as custody from "../hospital_custody/store";
+import * as custodyChanges from "../hospital_custody/change_requests";
+import { isBranchManagerSession } from "../approval_escalation/authority";
+import { accessibleBranchesFor } from "../sessions_module/permissions";
 import { HOSPITAL_CUSTODY_START, custodyApplies, parseNonNegativeAmount } from "@shared/hospital_custody";
 
 type Req = any;
@@ -532,6 +535,49 @@ export function registerCashBookRoutes(app: Express, isAuthenticated: any) {
       await audit(req, g.s, { entityType: "hospital_custody_settlement", entityId: id, action: "delete", branchId: g.branchId, oldValues: cur,
         notes: "حذف تسوية مع المستشفى — عاد مبلغُها إلى قاصة الذمّة" });
       res.json({ success: true });
+    } catch (e) { fail(res, e); }
+  });
+
+  // ---- طلبُ تغيير رقمٍ في الذمّة (§4.jd التكملة ٤، ترحيل 251) — مديرُ الفرع ثمّ المسؤول ------------------------------
+  const actorOf = (req: Req, s: any): custodyChanges.Actor => ({
+    userId: s?.userId ?? null, name: s?.displayName ?? null, isAdmin: Boolean(s?.isAdmin),
+    isManager: isBranchManagerSession(s), branches: accessibleBranchesFor(req as any) ?? [],
+  });
+
+  /** الإرسالاتُ الأخيرة إلى الذمّة — لسجلّ المربّع. */
+  app.get("/api/cash-book/custody/sends", isAuthenticated, async (req: Req, res) => {
+    const g = await gate(req, res, req.query.branchId, req.query.book);
+    if (!g) return;
+    try { res.json(await custody.listSends(g.branchId, g.book)); } catch (e) { fail(res, e); }
+  });
+
+  app.get("/api/cash-book/custody/change-requests", isAuthenticated, async (req: Req, res) => {
+    const g = await gate(req, res, req.query.branchId, req.query.book);
+    if (!g) return;
+    try { res.json(await custodyChanges.listOpen(g.branchId, g.book, actorOf(req, g.s))); } catch (e) { fail(res, e); }
+  });
+
+  /** طلبُ التغيير (أو تنفيذُه المباشر للمسؤول) — بعد «فهمت» في الواجهة. */
+  app.post("/api/cash-book/custody/change-requests", isAuthenticated, async (req: Req, res) => {
+    try {
+      const type = req.body?.targetType;
+      const t = await custodyChanges.loadTarget(type === "send" ? "send" : "settlement", Number(req.body?.targetId));
+      const g = await gate(req, res, t.branchId, t.book);
+      if (!g) return;
+      res.json(await custodyChanges.requestChange(actorOf(req, g.s), req.body ?? {}));
+    } catch (e) { fail(res, e); }
+  });
+
+  app.post("/api/cash-book/custody/change-requests/:id/:decision", isAuthenticated, async (req: Req, res) => {
+    const id = parseInt(req.params.id);
+    const decision = req.params.decision;
+    if (Number.isNaN(id) || (decision !== "approve" && decision !== "reject")) return res.status(400).json({ error: "طلب غير صالح" });
+    try {
+      const cur = (await custodyChanges.listOpenById(id));
+      if (!cur) return res.status(404).json({ error: "الطلب غير موجود" });
+      const g = await gate(req, res, cur.branchId, cur.book);
+      if (!g) return;
+      res.json(await custodyChanges.decideChange(actorOf(req, g.s), id, decision === "approve", req.body?.note));
     } catch (e) { fail(res, e); }
   });
 

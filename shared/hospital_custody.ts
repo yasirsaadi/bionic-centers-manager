@@ -152,3 +152,52 @@ export function refundDayWarning(day: string): string | null {
   return weekdayOf(day) === REFUND_WEEKDAY ? null
     : "اليوم ليس الاثنين — الاسترجاع في ذي قار يُحصر بيوم الاثنين بعد التحاسب مع المستشفى. يمكنك المتابعة إن كان ضرورياً.";
 }
+
+//  ══ طلبُ تغيير رقمٍ في الذمّة (قرارُ المالك ٢٠٢٦-١٢-٢٤، §4.jd التكملة ٤، ترحيل 251) ════════════════════════════
+//  المحاسبُ يطلب بسبب، ويرى أثرَ التغيير ثمّ «فهمت»، فيعتمده مديرُ الفرع ثمّ المسؤول — ولا يتغيّر رقمٌ قبل الاعتمادين.
+//  وطلبُ مدير الفرع (أو فرعٌ لا مديرَ فيه غيرُ الطالب) يكفيه المسؤول. والمسؤولُ نفسُه يغيّر مباشرةً بالسبب نفسِه.
+export type CustodyChangeTarget = "send" | "settlement";
+export type CustodyChangeStage = "manager" | "admin" | "approved" | "rejected";
+export interface SendNumbers { amount: number }
+export interface SettlementNumbers { received: number; share: number; refundShare: number }
+export const CUSTODY_CHANGE_REASON_MIN = 5;
+
+export const CUSTODY_CHANGE_STAGE_LABELS: Record<CustodyChangeStage, string> = {
+  manager: "بانتظار اعتماد مدير الفرع",
+  admin: "بانتظار اعتماد المسؤول",
+  approved: "اعتُمد ونُفّذ",
+  rejected: "رُفض",
+};
+
+const fmt = (n: number) => n.toLocaleString("en-US");
+const signed = (n: number) => (n > 0 ? `+${fmt(n)}` : n < 0 ? `−${fmt(-n)}` : "0");
+
+/** «قبل ← بعد» لكلّ رقمٍ تغيّر — للبطاقة والإشعار وسجلّ التدقيق. */
+export function custodyChangeLines(type: CustodyChangeTarget, before: any, after: any): string[] {
+  if (type === "send") return [`مبلغ «نهاية الوارد»: ${fmt(before.amount)} ← ${fmt(after.amount)}`];
+  const out: string[] = [];
+  if (before.received !== after.received) out.push(`يدخل قاصة المركز: ${fmt(before.received)} ← ${fmt(after.received)}`);
+  if (before.share !== after.share) out.push(`نسبة المستشفى: ${fmt(before.share)} ← ${fmt(after.share)}`);
+  if (before.refundShare !== after.refundShare) out.push(`مستحقّ الاسترجاع: ${fmt(before.refundShare)} ← ${fmt(after.refundShare)}`);
+  return out;
+}
+
+/** **التنبيهُ قبل «فهمت»**: ما يتغيّر في القاصتين وفي مربّع المستحقّ — بالأرقام. */
+export function custodyChangeImpact(type: CustodyChangeTarget, before: any, after: any, day: string): string[] {
+  const d = day.split("-").reverse().join("/");
+  if (type === "send") {
+    const delta = after.amount - before.amount;
+    return [
+      `قاصة المركز ${signed(-delta)} وقاصة ذمة المستشفى ${signed(delta)} — من يوم ${d} فما بعد.`,
+      "تتغيّر أرصدةُ الدفتر لكلّ الأيّام بعده، وما سُوّي مع المستشفى لا يتغيّر.",
+    ];
+  }
+  const dr = after.received - before.received, ds = after.share - before.share, df = after.refundShare - before.refundShare;
+  const out = [`قاصة المركز ${signed(dr + df)} وقاصة ذمة المستشفى ${signed(-(dr + ds))} — من يوم التسوية ${d} فما بعد.`];
+  if (ds) out.push(`مصروف نسبة المستشفى في الدفتر ${signed(ds)}.`);
+  if (df) out.push(`«مستحقّ على المستشفى عن الاسترجاع» ${signed(-df)}.`);
+  out.push("تُكتب التسوية من جديد بالأرقام الجديدة ونفسِ الأيّام، ويبقى أثرُ القديمة في السجلّ.");
+  return out;
+}
+
+export const CUSTODY_CHANGE_NOTICE = "لا يتغيّر أيُّ رقم قبل اعتماد مدير الفرع ثمّ المسؤول.";

@@ -1070,6 +1070,34 @@ export const hospitalCustodySettlements = pgTable("hospital_custody_settlements"
   index("ix_hcs_branch_book").on(t.branchId, t.book, t.settledOn).where(sql`deleted_at IS NULL`),
 ]);
 
+/** طلبُ تغيير رقمٍ في قاصة ذمّة المستشفى (ترحيل 251، §4.jd التكملة ٤) — مديرُ الفرع ثمّ المسؤول. */
+export const custodyChangeRequests = pgTable("custody_change_requests", {
+  id: serial("id").primaryKey(),
+  branchId: integer("branch_id").references(() => branches.id).notNull(),
+  book: text("book").notNull(),
+  targetType: text("target_type").notNull(), // send | settlement
+  targetId: integer("target_id").notNull(),
+  beforeValues: jsonb("before_values").notNull(),
+  afterValues: jsonb("after_values").notNull(),
+  reason: text("reason").notNull(),
+  stage: text("stage").notNull(), // manager | admin | approved | rejected
+  requestedBy: integer("requested_by"),
+  requestedByName: text("requested_by_name"),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+  managerBy: integer("manager_by"),
+  managerByName: text("manager_by_name"),
+  managerAt: timestamp("manager_at", { withTimezone: true }),
+  managerNote: text("manager_note"),
+  decidedBy: integer("decided_by"),
+  decidedByName: text("decided_by_name"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  decisionNote: text("decision_note"),
+  resultId: integer("result_id"),
+}, (t) => [
+  uniqueIndex("uq_ccr_open_target").on(t.targetType, t.targetId).where(sql`stage IN ('manager', 'admin')`),
+  index("ix_ccr_open_branch").on(t.branchId, t.book).where(sql`stage IN ('manager', 'admin')`),
+]);
+
 /** الرصيدُ الافتتاحيّ لكلّ دفتر — من يومه يبدأ حسابُ «الباقي من أمس» و«المتبقي من نسبة أمس». */
 export const cashBookOpenings = pgTable("cash_book_openings", {
   id: serial("id").primaryKey(),

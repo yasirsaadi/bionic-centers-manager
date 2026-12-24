@@ -9,6 +9,7 @@
 //   • **هـ**: الحذفُ — سطرُ العودة لا يُعدَّل ولا يُحذف، والتسويةُ للمسؤول وحده وتعيد المبلغ، والإرسالُ لا يُحذف إن أنزل الذمّةَ تحت الصفر.
 //   • **و**: دفترُ الأطراف بالإجراء نفسِه.
 //   • **ز** (ترحيل ٢٤٠): مستحقّ على المستشفى عن الاسترجاع — ١٠٪ من كلّ استرجاعٍ «نعم» بأسماء المرضى، والخانةُ الثالثة تحصّله جزئياً والباقي يبقى.
+//   • **ط** (التكملة ٤): طلبُ تغيير رقمٍ في الذمّة — مديرُ الفرع ثمّ المسؤول، وطلبُ المدير يكفيه المسؤول، والانحرافُ ٤٠٩.
 //   • **ح** (التكملة ٢): الواردُ كاملاً إلى الذمّة — الاسترجاعُ لا يُنقص ما يُرسَل، ويُدفع من رصيد قاصة المركز.
 
 export {};
@@ -98,6 +99,7 @@ async function main() {
     http("POST", "/api/cash-book/custody/settlements", s, { branchId: DQ, book, date, from, to, received, share });
 
   async function cleanup() {
+    await q(`DELETE FROM custody_change_requests WHERE branch_id = ANY($1::int[])`, [BRANCHES]).catch(() => undefined);
     await q(`DELETE FROM hospital_custody_settlements WHERE branch_id = ANY($1::int[])`, [BRANCHES]);
     await q(`DELETE FROM hospital_ratio_deliveries WHERE branch_id = ANY($1::int[])`, [BRANCHES]);
     for (const id of (await q<{ id: number }>(`SELECT id FROM patients WHERE referral_source = $1`, [MARK])).map((r) => Number(r.id))) {
@@ -345,6 +347,75 @@ async function main() {
     same("ح٦. **يومُ الاسترجاع**: الاثنين بلا تنبيه، والخميس والأحد بتنبيهٍ أصفر لا يمنع",
       [refundDayWarning("2026-12-28"), /الاثنين/.test(String(refundDayWarning("2026-12-24"))), /الاثنين/.test(String(refundDayWarning("2026-12-27")))], [null, true, true]);
     same("ح٧. يومُ بغداد: ٢٢:٠٠ بتوقيت غرينتش يومُ الغد", baghdadToday(new Date("2026-12-27T22:00:00Z")), "2026-12-28");
+
+    // ══ ط. طلبُ تغيير رقمٍ في الذمّة — مديرُ الفرع ثمّ المسؤول (التكملة ٤، ترحيل 251) ══════════════════════════
+    console.log("\n── ط. طلبُ تغيير رقمٍ في الذمّة ──");
+    const CR = "/api/cash-book/custody/change-requests";
+    const sendsT = (await http("GET", `/api/cash-book/custody/sends?branchId=${DQ}&book=devices`, S.acc)).body ?? [];
+    const sendRow = sendsT.find((x: any) => x.day === TODAY && x.amount >= 100_000);
+    const amt = async (id: number) => Number((await q(`SELECT amount FROM cash_book_entries WHERE id=$1`, [id]))[0]?.amount);
+    const stageOf = async (id: number) => (await q(`SELECT stage FROM custody_change_requests WHERE id=$1`, [id]))[0]?.stage;
+    const before = sendRow?.amount;
+    const tS0 = await sheet("devices", TODAY, S.acc);
+    const c1 = await http("POST", CR, S.acc, { targetType: "send", targetId: sendRow?.id, after: { amount: before - 50_000 }, reason: "أُرسل بالخطأ أكثر" });
+    same("ط١. **المحاسبُ يطلب ⟵ بانتظار مدير الفرع، ولا يتغيّر المبلغ**", [c1.status, c1.body?.stage, c1.body?.executed, await amt(sendRow?.id)],
+      [200, "manager", false, before]);
+    same("ط٢. طلبٌ ثانٍ على الرقم نفسِه ⟵ ٤٠٩، وبلا سبب ⟵ ٤٠٠",
+      [(await http("POST", CR, S.acc, { targetType: "send", targetId: sendRow?.id, after: { amount: 1 }, reason: "سببٌ آخر" })).status,
+       (await http("POST", CR, S.mgr, { targetType: "send", targetId: sendRow?.id, after: { amount: 1 }, reason: "" })).status], [409, 400]);
+    const lst = (await http("GET", `${CR}?branchId=${DQ}&book=devices`, S.mgr)).body ?? [];
+    same("ط٣. القائمةُ للمدير: يعتمد ويرفض، والأثرُ مكتوب", [lst.length, lst[0]?.rights, /قاصة المركز \+50,000/.test(String(lst[0]?.impact?.[0]))],
+      [1, { approve: true, reject: true }, true]);
+    same("ط٤. **المسؤولُ لا يعتمد قبل المدير**، والمحاسبُ لا يعتمد",
+      [(await http("POST", `${CR}/${c1.body?.id}/approve`, S.admin, {})).status, (await http("POST", `${CR}/${c1.body?.id}/approve`, S.acc, {})).status], [403, 403]);
+    //  الجلسةُ تُقرأ أدوارُها من الحساب — فيُرقّى المحاسبُ مديراً في القاعدة لحظةً ثمّ يُعاد.
+    const accRole = (await q(`SELECT role FROM system_users WHERE id=$1`, [ACC]))[0]?.role;
+    await q(`UPDATE system_users SET role='branch_manager' WHERE id=$1`, [ACC]);
+    const selfAppr = await http("POST", `${CR}/${c1.body?.id}/approve`, { ...S.acc, role: "branch_manager" }, {});
+    await q(`UPDATE system_users SET role=$2 WHERE id=$1`, [ACC, accRole]);
+    same("ط٤ب. **الطالبُ لا يعتمد طلبَه ولو صار مديراً**", [selfAppr.status, await stageOf(c1.body?.id)], [403, "manager"]);
+    const m1 = await http("POST", `${CR}/${c1.body?.id}/approve`, S.mgr, { note: "صحيح" });
+    same("ط٥. اعتمادُ المدير ⟵ بانتظار المسؤول، والمبلغُ لم يتغيّر بعد، والمديرُ لا يعتمد ثانيةً",
+      [m1.status, m1.body?.stage, await amt(sendRow?.id), (await http("POST", `${CR}/${c1.body?.id}/approve`, S.mgr, {})).status], [200, "admin", before, 403]);
+    const a1 = await http("POST", `${CR}/${c1.body?.id}/approve`, S.admin, {});
+    const tS1 = await sheet("devices", TODAY, S.acc);
+    same("ط٦. **اعتمادُ المسؤول ينفّذ**: المبلغ −٥٠ ألفاً، وقاصة المركز +٥٠ والذمّة −٥٠",
+      [a1.status, a1.body?.stage, await amt(sendRow?.id), tS1?.totals?.remaining - tS0?.totals?.remaining, tS1?.custodyBox?.remaining - tS0?.custodyBox?.remaining],
+      [200, "approved", before - 50_000, 50_000, -50_000]);
+    //  طلبُ المدير يكفيه المسؤول — تغييرُ مستحقّ الاسترجاع في تسوية ز١٠ (٢٠ ألفاً ⟵ ١٥).
+    const st0 = (await http("GET", `/api/cash-book/custody/settlements?branchId=${DQ}&book=devices`, S.acc)).body ?? [];
+    const sPart = st0.find((x: any) => x.receivedAmount === 0 && x.hospitalShare === 0 && x.refundShareReceived === 20_000);
+    const owed0 = (await sheet("devices", TODAY, S.acc))?.custodyBox?.refundOwed?.outstanding;
+    const c2 = await http("POST", CR, S.mgr, { targetType: "settlement", targetId: sPart?.id, after: { received: 0, share: 0, refundShare: 15_000 }, reason: "استلمنا ١٥ لا ٢٠" });
+    same("ط٧. **طلبُ مدير الفرع يبدأ عند المسؤول**", [c2.status, c2.body?.stage], [200, "admin"]);
+    const a2 = await http("POST", `${CR}/${c2.body?.id}/approve`, S.admin, {});
+    const st1 = (await http("GET", `/api/cash-book/custody/settlements?branchId=${DQ}&book=devices`, S.acc)).body ?? [];
+    same("ط٨. التسوية تُكتب من جديد بالرقم الجديد والقديمةُ تزول، والمستحقُّ +٥ آلاف",
+      [a2.status, a2.body?.resultId !== sPart?.id, st1.some((x: any) => x.id === sPart?.id),
+       st1.find((x: any) => x.id === a2.body?.resultId)?.refundShareReceived,
+       (await sheet("devices", TODAY, S.acc))?.custodyBox?.refundOwed?.outstanding - owed0],
+      [200, true, false, 15_000, 5_000]);
+    //  الرفض: بلا سبب ⟵ ٤٠٠، وبسببٍ ⟵ يُغلق ولا يتغيّر شيء.
+    const c3 = await http("POST", CR, S.acc, { targetType: "send", targetId: sendRow?.id, after: { amount: 10_000 }, reason: "تجربة رفض" });
+    same("ط٩. **الرفضُ بسببٍ إلزاميّ**، ولا يتغيّر المبلغ",
+      [(await http("POST", `${CR}/${c3.body?.id}/reject`, S.mgr, {})).status, (await http("POST", `${CR}/${c3.body?.id}/reject`, S.mgr, { note: "غير صحيح" })).status,
+       await stageOf(c3.body?.id), await amt(sendRow?.id)], [400, 200, "rejected", before - 50_000]);
+    //  الانحراف: تغيّر المبلغُ بعد الطلب ⟵ ٤٠٩ والطلبُ باقٍ عند المسؤول.
+    const c4 = await http("POST", CR, S.acc, { targetType: "send", targetId: sendRow?.id, after: { amount: before - 60_000 }, reason: "تصحيح ثانٍ" });
+    await http("POST", `${CR}/${c4.body?.id}/approve`, S.mgr, {});
+    const direct = await http("POST", CR, S.admin, { targetType: "send", targetId: sendRow?.id, after: { amount: before - 70_000 }, reason: "تغيير مباشر" });
+    same("ط١٠. **المسؤولُ يغيّر مباشرةً** بسببه (صفٌّ معتمَد)", [direct.status, direct.body?.executed, direct.body?.stage, await amt(sendRow?.id)],
+      [200, true, "approved", before - 70_000]);
+    same("ط١١. **الطلبُ الذي تغيّر رقمُه بعده ⟵ ٤٠٩ والطلبُ باقٍ**",
+      [(await http("POST", `${CR}/${c4.body?.id}/approve`, S.admin, {})).status, await stageOf(c4.body?.id), await amt(sendRow?.id)], [409, "admin", before - 70_000]);
+    await http("POST", `${CR}/${c4.body?.id}/reject`, S.admin, { note: "قديم" });
+    //  فوق وارد اليوم ⟵ ٤٠٩ عند التنفيذ.
+    const big = (await sheet("devices", TODAY, S.acc))?.custodyBox;
+    const c5 = await http("POST", CR, S.mgr, { targetType: "send", targetId: sendRow?.id, after: { amount: before - 70_000 + big?.sendable + 1 }, reason: "أكثر من الوارد" });
+    same("ط١٢. **فوق وارد اليوم الذي لم يُرسَل ⟵ ٤٠٩** ولا يتغيّر", [(await http("POST", `${CR}/${c5.body?.id}/approve`, S.admin, {})).status, await amt(sendRow?.id)],
+      [409, before - 70_000]);
+    await http("POST", `${CR}/${c5.body?.id}/reject`, S.admin, { note: "تجاوز" });
+    same("ط١٣. الاستقبالُ لا يطلب", (await http("POST", CR, S.recv, { targetType: "send", targetId: sendRow?.id, after: { amount: 5 }, reason: "لا يحقّ" })).status, 403);
   } finally {
     await cleanup();
     await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [USERS]).catch(() => undefined);

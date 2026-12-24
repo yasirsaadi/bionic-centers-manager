@@ -230,10 +230,13 @@ export async function previewSettlement(branchId: number, cfg: BranchCashConfig,
  * **التسوية** — الرقمان والأيّامُ المؤشَّرة، ويومُها يومُ الورقة. في معاملةٍ واحدة: الصفُّ، وسطرُ العودة إلى قاصة المركز بمجموع الرقمين،
  * ومصروفُ نسبة المستشفى بالرقم الثاني، وتسليمٌ معتمَد للمربّع بالمبلغ نفسِه. والقيدُ المحاسبيّ للمصروف بعد المعاملة.
  */
-export async function createSettlement(p: {
+type SettlementInput = {
   branchId: number; book: CashBook; settledOn: string; fromDay: string; toDay: string;
   received: number; share: number; refundShare?: number; note: string | null; userId: number | null; userName: string | null;
-}) {
+};
+
+/** فحوصُ ما قبل المعاملة — اليومُ والأيّامُ والمجموع. */
+async function settlementPrecheck(p: SettlementInput) {
   const refundShare = p.refundShare ?? 0;
   const b = await branchConfigOf(p.branchId);
   if (!b || !custodyApplies(b.config, p.settledOn)) throw new CashBookError(400, `قاصة ذمة المستشفى لفرع ذي قار من ${HOSPITAL_CUSTODY_START}`);
@@ -241,63 +244,96 @@ export async function createSettlement(p: {
   if (p.fromDay > p.toDay) throw new CashBookError(400, "يومُ «من» بعد يوم «إلى»");
   if (p.toDay > p.settledOn) throw new CashBookError(400, "لا تُسوّى أيّامٌ بعد يوم التسوية");
   if (p.received + p.share + refundShare <= 0) throw new CashBookError(400, "اكتب المبلغ المستلم أو نسبة المستشفى أو مستحقّ الاسترجاع");
-  const cfg = b.config;
+  return b.config;
+}
+
+/**
+ * **كتابةُ التسوية داخل معاملة المُستدعي** (وقفلا الذمّة واليوم عليه): الفحوصُ تحت القفل ثمّ الصفُّ وسطرُ العودة ومصروفُ النسبة وتسليمُها.
+ * يُرجع رقمَ التسوية — والقيدُ المحاسبيّ للمصروف بعد المعاملة (`journalSettlementExpense`).
+ */
+async function insertSettlementTx(tx: any, p: SettlementInput, cfg: BranchCashConfig): Promise<number> {
+  const refundShare = p.refundShare ?? 0;
   const section = BOOK_EXPENSE_SECTION[p.book];
+  //  تسويةٌ بمستحقّ الاسترجاع وحده لا تحجز أيّاماً — فلا تتعارض مع تسويةٍ للذمّة في أيّامها.
+  const clash = p.received + p.share > 0 ? await overlapping(p.branchId, p.book, p.fromDay, p.toDay, tx) : null;
+  if (clash) {
+    throw new CashBookError(409, `هذه الأيّام أو بعضُها في التسوية رقم ${clash.id} (${clash.fromDay} إلى ${clash.toDay}) — لا تُسوّى مرّتين`);
+  }
+  const balance = await custodyBalanceAt(p.branchId, p.book, p.settledOn, tx);
+  const total = p.received + p.share;
+  if (total > balance) {
+    throw new CashBookError(409, `مجموع التسوية ${total.toLocaleString("en-US")} أكبر من رصيد قاصة ذمة المستشفى (${balance.toLocaleString("en-US")})`);
+  }
+  if (refundShare > 0) {
+    const owed = await refundOwedAt(p.branchId, cfg, p.book, p.settledOn, tx);
+    if (refundShare > owed.outstanding) throw new CashBookError(409, refundShareExceeds(owed.outstanding));
+  }
+  const sentInRange = (await sentByDay(p.branchId, p.book, p.fromDay, p.toDay, tx)).reduce((t, d) => t + d.sent, 0);
+  const [s] = await rows<{ id: number }>(tx, sql`
+    INSERT INTO hospital_custody_settlements
+      (branch_id, book, settled_on, from_day, to_day, received_amount, hospital_share, refund_share_received, sent_in_range, pct, note,
+       created_by, created_by_name)
+    VALUES (${p.branchId}, ${p.book}, ${p.settledOn}, ${p.fromDay}, ${p.toDay}, ${p.received}, ${p.share}, ${refundShare}, ${sentInRange},
+            ${cfg.hospitalRatioPct}, ${p.note}, ${p.userId}, ${p.userName}) RETURNING id`);
+  const [entry] = await rows<{ id: number }>(tx, sql`
+    INSERT INTO cash_book_entries (branch_id, book, entry_date, kind, amount, note, created_by)
+    VALUES (${p.branchId}, ${p.book}, ${p.settledOn}, 'custody_return', ${total + refundShare},
+            ${custodySettlementNote(s.id, p.fromDay, p.toDay, p.received, p.share, refundShare)}, ${p.userId}) RETURNING id`);
+  let expenseId: number | null = null;
+  let deliveryId: number | null = null;
+  if (p.share > 0) {
+    const shareNote = custodyShareNote(s.id, p.fromDay, p.toDay);
+    const [x] = await rows<{ id: number }>(tx, sql`
+      INSERT INTO expenses (branch_id, category, section, subcategory, description, amount, expense_date, payment_method, created_by)
+      VALUES (${p.branchId}, ${HOSPITAL_RATIO_CATEGORY}, ${section}, ${CUSTODY_SHARE_SUBCATEGORY}, ${shareNote}, ${p.share}, ${p.settledOn},
+              'نقدي', ${p.userId === null ? "unknown" : String(p.userId)}) RETURNING id`);
+    expenseId = x.id;
+    //  الحصّةُ أخذها المستشفى عند التسوية — فتُسجَّل في مربّع «نسبة مستشفى العين» مسلَّمةً، لا معلَّقةً تنتظر تسليماً.
+    const [d] = await rows<{ id: number }>(tx, sql`
+      INSERT INTO hospital_ratio_deliveries (branch_id, amount, note, status, requested_by, requested_by_name,
+             decided_by, decided_by_name, decided_at, decision_note, delivered_on)
+      VALUES (${p.branchId}, ${p.share}, ${shareNote}, 'approved', ${p.userId}, ${p.userName},
+              ${p.userId}, ${p.userName}, now(), 'خصمها المستشفى عند التسوية', ${p.settledOn}) RETURNING id`);
+    deliveryId = d.id;
+  }
+  await tx.execute(sql`UPDATE hospital_custody_settlements SET return_entry_id = ${entry.id}, share_expense_id = ${expenseId}, delivery_id = ${deliveryId}
+                        WHERE id = ${s.id}`);
+  return s.id;
+}
+
+async function journalSettlementExpense(row: SettlementRow, userId: number | null) {
+  if (!row.shareExpenseId) return;
+  const [x] = await db.select().from(expenses).where(sql`${expenses.id} = ${row.shareExpenseId}`);
+  if (x) await createJournalForExpense(x as any, userId).catch((e) => console.error("[hospital-custody] journal failed:", e));
+}
+
+/**
+ * **التسوية** — الرقمان والأيّامُ المؤشَّرة، ويومُها يومُ الورقة. في معاملةٍ واحدة: الصفُّ، وسطرُ العودة إلى قاصة المركز بمجموع الرقمين،
+ * ومصروفُ نسبة المستشفى بالرقم الثاني، وتسليمٌ معتمَد للمربّع بالمبلغ نفسِه. والقيدُ المحاسبيّ للمصروف بعد المعاملة.
+ */
+export async function createSettlement(p: SettlementInput) {
+  const cfg = await settlementPrecheck(p);
   const out = await db.transaction(async (tx: any) => {
     await lockCustody(tx, p.branchId, p.book);
     await lockDay(tx, p.branchId, p.book, p.settledOn);
-    //  تسويةٌ بمستحقّ الاسترجاع وحده لا تحجز أيّاماً — فلا تتعارض مع تسويةٍ للذمّة في أيّامها.
-    const clash = p.received + p.share > 0 ? await overlapping(p.branchId, p.book, p.fromDay, p.toDay, tx) : null;
-    if (clash) {
-      throw new CashBookError(409, `هذه الأيّام أو بعضُها في التسوية رقم ${clash.id} (${clash.fromDay} إلى ${clash.toDay}) — لا تُسوّى مرّتين`);
-    }
-    const balance = await custodyBalanceAt(p.branchId, p.book, p.settledOn, tx);
-    const total = p.received + p.share;
-    if (total > balance) {
-      throw new CashBookError(409, `مجموع التسوية ${total.toLocaleString("en-US")} أكبر من رصيد قاصة ذمة المستشفى (${balance.toLocaleString("en-US")})`);
-    }
-    if (refundShare > 0) {
-      const owed = await refundOwedAt(p.branchId, cfg, p.book, p.settledOn, tx);
-      if (refundShare > owed.outstanding) throw new CashBookError(409, refundShareExceeds(owed.outstanding));
-    }
-    const sentInRange = (await sentByDay(p.branchId, p.book, p.fromDay, p.toDay, tx)).reduce((t, d) => t + d.sent, 0);
-    const [s] = await rows<{ id: number }>(tx, sql`
-      INSERT INTO hospital_custody_settlements
-        (branch_id, book, settled_on, from_day, to_day, received_amount, hospital_share, refund_share_received, sent_in_range, pct, note,
-         created_by, created_by_name)
-      VALUES (${p.branchId}, ${p.book}, ${p.settledOn}, ${p.fromDay}, ${p.toDay}, ${p.received}, ${p.share}, ${refundShare}, ${sentInRange},
-              ${cfg.hospitalRatioPct}, ${p.note}, ${p.userId}, ${p.userName}) RETURNING id`);
-    const [entry] = await rows<{ id: number }>(tx, sql`
-      INSERT INTO cash_book_entries (branch_id, book, entry_date, kind, amount, note, created_by)
-      VALUES (${p.branchId}, ${p.book}, ${p.settledOn}, 'custody_return', ${total + refundShare},
-              ${custodySettlementNote(s.id, p.fromDay, p.toDay, p.received, p.share, refundShare)}, ${p.userId}) RETURNING id`);
-    let expenseId: number | null = null;
-    let deliveryId: number | null = null;
-    if (p.share > 0) {
-      const shareNote = custodyShareNote(s.id, p.fromDay, p.toDay);
-      const [x] = await rows<{ id: number }>(tx, sql`
-        INSERT INTO expenses (branch_id, category, section, subcategory, description, amount, expense_date, payment_method, created_by)
-        VALUES (${p.branchId}, ${HOSPITAL_RATIO_CATEGORY}, ${section}, ${CUSTODY_SHARE_SUBCATEGORY}, ${shareNote}, ${p.share}, ${p.settledOn},
-                'نقدي', ${p.userId === null ? "unknown" : String(p.userId)}) RETURNING id`);
-      expenseId = x.id;
-      //  الحصّةُ أخذها المستشفى عند التسوية — فتُسجَّل في مربّع «نسبة مستشفى العين» مسلَّمةً، لا معلَّقةً تنتظر تسليماً.
-      const [d] = await rows<{ id: number }>(tx, sql`
-        INSERT INTO hospital_ratio_deliveries (branch_id, amount, note, status, requested_by, requested_by_name,
-               decided_by, decided_by_name, decided_at, decision_note, delivered_on)
-        VALUES (${p.branchId}, ${p.share}, ${shareNote}, 'approved', ${p.userId}, ${p.userName},
-                ${p.userId}, ${p.userName}, now(), 'خصمها المستشفى عند التسوية', ${p.settledOn}) RETURNING id`);
-      deliveryId = d.id;
-    }
-    await tx.execute(sql`UPDATE hospital_custody_settlements SET return_entry_id = ${entry.id}, share_expense_id = ${expenseId}, delivery_id = ${deliveryId}
-                          WHERE id = ${s.id}`);
-    return s.id;
+    return await insertSettlementTx(tx, p, cfg);
   });
   const row = (await getSettlement(out))!;
-  if (row.shareExpenseId) {
-    const [x] = await db.select().from(expenses).where(sql`${expenses.id} = ${row.shareExpenseId}`);
-    if (x) await createJournalForExpense(x as any, p.userId).catch((e) => console.error("[hospital-custody] journal failed:", e));
-  }
+  await journalSettlementExpense(row, p.userId);
   return withWarnings(row);
+}
+
+/** إبطالُ تسويةٍ داخل معاملة المُستدعي — سطرُ العودة يُحذف ناعماً، ومصروفُ النسبة وتسليمُها يُحذفان. */
+async function voidSettlementTx(tx: any, cur: SettlementRow, userId: number | null) {
+  const claimed = await rows(tx, sql`UPDATE hospital_custody_settlements SET deleted_at = now(), deleted_by = ${userId}
+                                      WHERE id = ${cur.id} AND deleted_at IS NULL RETURNING id`);
+  if (!claimed.length) throw new CashBookError(409, "حُذفت هذه التسويةُ قبلُ");
+  if (cur.returnEntryId) {
+    await tx.execute(sql`UPDATE cash_book_entries SET deleted_at = now(), deleted_by = ${userId}, updated_at = now()
+                          WHERE id = ${cur.returnEntryId} AND deleted_at IS NULL`);
+  }
+  if (cur.shareExpenseId) await tx.execute(sql`DELETE FROM expenses WHERE id = ${cur.shareExpenseId}`);
+  if (cur.deliveryId) await tx.execute(sql`DELETE FROM hospital_ratio_deliveries WHERE id = ${cur.deliveryId}`);
 }
 
 /** **حذفُ تسوية** (للمسؤول) — يُعاد مبلغُها إلى الذمّة: سطرُ العودة يُحذف ناعماً، ومصروفُ النسبة وتسليمُها يُحذفان، والقيدُ يُعكَس. */
@@ -307,21 +343,94 @@ export async function deleteSettlement(id: number, userId: number | null) {
   await db.transaction(async (tx: any) => {
     await lockCustody(tx, cur.branchId, cur.book);
     await lockDay(tx, cur.branchId, cur.book, cur.settledOn);
-    const claimed = await rows(tx, sql`UPDATE hospital_custody_settlements SET deleted_at = now(), deleted_by = ${userId}
-                                        WHERE id = ${id} AND deleted_at IS NULL RETURNING id`);
-    if (!claimed.length) throw new CashBookError(409, "حُذفت هذه التسويةُ قبلُ");
-    if (cur.returnEntryId) {
-      await tx.execute(sql`UPDATE cash_book_entries SET deleted_at = now(), deleted_by = ${userId}, updated_at = now()
-                            WHERE id = ${cur.returnEntryId} AND deleted_at IS NULL`);
-    }
-    if (cur.shareExpenseId) await tx.execute(sql`DELETE FROM expenses WHERE id = ${cur.shareExpenseId}`);
-    if (cur.deliveryId) await tx.execute(sql`DELETE FROM hospital_ratio_deliveries WHERE id = ${cur.deliveryId}`);
+    await voidSettlementTx(tx, cur, userId);
   });
   if (cur.shareExpenseId) {
     await reverseJournalForSource("expense", cur.shareExpenseId, userId, `حذف التسوية رقم ${id} مع المستشفى`)
       .catch((e) => console.error("[hospital-custody] reverse journal failed:", e));
   }
   return cur;
+}
+
+export const settlementNumbersOf = (s: SettlementRow) =>
+  ({ received: s.receivedAmount, share: s.hospitalShare, refundShare: s.refundShareReceived });
+
+/**
+ * **تغييرُ أرقام تسوية** (§4.jd التكملة ٤ — بعد اعتماد مدير الفرع والمسؤول، أو المسؤولُ مباشرةً): في معاملةٍ واحدة تُبطَل القديمةُ
+ * وتُكتب جديدةٌ بالأيّام نفسِها ويومِها وكاتبِها، بالأرقام الجديدة وفحوصِ الكتابة كلِّها (الرصيدُ والتداخلُ والمستحقّ).
+ * و`expected` أرقامُها لحظةَ الطلب: تغيّرت أو حُذفت ⟵ ٤٠٩ ولا يتحرّك شيء. يُرجع التسويةَ الجديدة.
+ */
+export async function changeSettlementNumbers(id: number, expected: { received: number; share: number; refundShare: number },
+  next: { received: number; share: number; refundShare: number }, by: { userId: number | null; label: string }) {
+  const cur = await getSettlement(id);
+  if (!cur) throw new CashBookError(409, `التسوية رقم ${id} حُذفت أو تغيّرت منذ الطلب — لا يُنفَّذ`);
+  const input: SettlementInput = {
+    branchId: cur.branchId, book: cur.book, settledOn: cur.settledOn, fromDay: cur.fromDay, toDay: cur.toDay,
+    received: next.received, share: next.share, refundShare: next.refundShare,
+    note: [cur.note, `${by.label} — بدل التسوية رقم ${id}`].filter(Boolean).join(" — ").slice(0, 1000),
+    userId: cur.createdBy, userName: cur.createdByName,
+  };
+  const cfg = await settlementPrecheck(input);
+  const newId = await db.transaction(async (tx: any) => {
+    await lockCustody(tx, cur.branchId, cur.book);
+    await lockDay(tx, cur.branchId, cur.book, cur.settledOn);
+    const [now] = await rows<SettlementRow>(tx, sql`${SELECT_SETTLEMENT} WHERE id = ${id} AND deleted_at IS NULL FOR UPDATE`);
+    const cur2 = now ? settlementNumbersOf(now) : null;
+    if (!cur2 || cur2.received !== Number(expected.received) || cur2.share !== Number(expected.share) || cur2.refundShare !== Number(expected.refundShare)) {
+      throw new CashBookError(409, `أرقام التسوية رقم ${id} تغيّرت منذ الطلب — لا يُنفَّذ`);
+    }
+    await voidSettlementTx(tx, now, by.userId);
+    return await insertSettlementTx(tx, input, cfg);
+  });
+  if (cur.shareExpenseId) {
+    await reverseJournalForSource("expense", cur.shareExpenseId, by.userId, `${by.label} — تغيير التسوية رقم ${id}`)
+      .catch((e) => console.error("[hospital-custody] reverse journal failed:", e));
+  }
+  const row = (await getSettlement(newId))!;
+  await journalSettlementExpense(row, by.userId);
+  return withWarnings(row);
+}
+
+/** سطرُ «نهاية الوارد» القائم — أو null. */
+export async function getCustodyOut(id: number) {
+  return (await rows<{ id: number; branchId: number; book: CashBook; day: string; amount: number; note: string | null }>(db as any, sql`
+    SELECT id, branch_id AS "branchId", book, entry_date::text AS day, amount, note FROM cash_book_entries
+     WHERE id = ${id} AND kind = 'custody_out' AND deleted_at IS NULL`))[0] ?? null;
+}
+
+/** الإرسالاتُ الأخيرة إلى الذمّة — لسجلّ المربّع (منها يُطلب التغيير). */
+export async function listSends(branchId: number, book: CashBook, limit = 120) {
+  return await rows<{ id: number; day: string; amount: number; note: string | null }>(db as any, sql`
+    SELECT id, entry_date::text AS day, amount, note FROM cash_book_entries
+     WHERE branch_id = ${branchId} AND book = ${book} AND kind = 'custody_out' AND deleted_at IS NULL
+     ORDER BY entry_date DESC, id DESC LIMIT ${Math.min(Math.max(limit, 1), 500)}`);
+}
+
+/**
+ * **تغييرُ مبلغ «نهاية الوارد»** (§4.jd التكملة ٤): بقاعدة الإرسال نفسِها — لا يتجاوز واردَ يومه ناقصاً ما أُرسل غيرُه فيه —
+ * ولا يُنزل الذمّةَ تحت ما سُوّي منها. و`expected` المبلغُ لحظةَ الطلب: تغيّر أو حُذف السطر ⟵ ٤٠٩.
+ */
+export async function changeSendAmount(id: number, expected: number, amount: number) {
+  const cur = await getCustodyOut(id);
+  if (!cur) throw new CashBookError(409, `سطر «نهاية الوارد» رقم ${id} حُذف منذ الطلب — لا يُنفَّذ`);
+  const b = await branchConfigOf(cur.branchId);
+  if (!b) throw new CashBookError(400, "الفرع غير موجود");
+  return await db.transaction(async (tx: any) => {
+    await lockDay(tx, cur.branchId, cur.book, cur.day);
+    await lockCustody(tx, cur.branchId, cur.book);
+    const [now] = await rows<{ amount: number }>(tx, sql`SELECT amount FROM cash_book_entries WHERE id = ${id} AND deleted_at IS NULL FOR UPDATE`);
+    if (!now || Number(now.amount) !== expected) throw new CashBookError(409, `مبلغ «نهاية الوارد» رقم ${id} تغيّر منذ الطلب — لا يُنفَّذ`);
+    const { income } = await dayCustodyIncome(cur.branchId, b.config, cur.book, cur.day, tx);
+    const others = (await sentSum(cur.branchId, cur.book, cur.day, addDays(cur.day, 1), tx)) - expected;
+    const available = custodySendable(income, others);
+    if (amount > available) throw new CashBookError(409, custodySendExceeds(available));
+    const balance = await custodyBalanceAll(cur.branchId, cur.book, tx);
+    if (balance - expected + amount < 0) {
+      throw new CashBookError(409, `لا يُنفَّذ — سُوّي من قاصة الذمّة ما يجعل رصيدها ${(balance - expected + amount).toLocaleString("en-US")}. غيّر التسوية أوّلاً`);
+    }
+    const [row] = await rows(tx, sql`UPDATE cash_book_entries SET amount = ${amount}, updated_at = now() WHERE id = ${id} RETURNING *`);
+    return row;
+  });
 }
 
 /** التسويةُ التي كتبت هذا السطر — لا يُعدَّل سطرُ العودة ولا مصروفُ نسبتها إلّا بحذف التسوية نفسِها. */
