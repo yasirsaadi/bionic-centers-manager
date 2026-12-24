@@ -63,6 +63,11 @@ async function sentSum(branchId: number, book: CashBook, from: string, toExclusi
   return Number(r?.t ?? 0);
 }
 
+/** ما أُرسل من وارد يومٍ واحد. */
+export async function sentOnDay(branchId: number, book: CashBook, day: string, ex: Tx = db as any): Promise<number> {
+  return await sentSum(branchId, book, day, addDays(day, 1), ex);
+}
+
 async function settledSum(branchId: number, book: CashBook, from: string, toExclusive: string, ex: Tx = db as any): Promise<number> {
   if (from >= toExclusive) return 0;
   const [r] = await rows<{ t: string }>(ex, sql`

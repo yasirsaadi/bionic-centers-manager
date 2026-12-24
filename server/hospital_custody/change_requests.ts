@@ -12,10 +12,12 @@ import { db } from "../db";
 import { logAudit } from "../accounting/ledger";
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
 import { activeManagers, managersFor } from "../approval_escalation/store";
-import { CashBookError } from "../cash_book/store";
+import { CashBookError, branchConfigOf, getOpening } from "../cash_book/store";
+import { baghdadTodayYmd } from "@shared/visit_date";
 import * as custody from "./store";
 import {
-  CUSTODY_CHANGE_REASON_MIN, CUSTODY_CHANGE_STAGE_LABELS, custodyChangeLines, custodyChangeImpact,
+  CUSTODY_CHANGE_REASON_MIN, CUSTODY_CHANGE_STAGE_LABELS, custodyChangeLines, custodyChangeImpact, custodyApplies, custodySendable,
+  custodySendExceeds, lateSendTargetId, lateSendDayOf, HOSPITAL_CUSTODY_START,
   type CustodyChangeStage, type CustodyChangeTarget,
 } from "@shared/hospital_custody";
 import type { CashBook } from "@shared/cash_book";
@@ -43,6 +45,20 @@ export async function listOpenById(id: number) { return await one(id); }
 async function one(id: number, ex: any = db): Promise<ChangeRequestRow | null> {
   const r = await ex.execute(sql`${SELECT} WHERE id = ${id}`);
   return (r.rows as any[])[0] ?? null;
+}
+
+/** **«نهاية الوارد» ليومٍ فات** (§4.jd التكملة ٥): يومٌ قبل اليوم، من بداية الذمّة والدفتر، وله واردٌ لم يُرسَل يتّسع للمبلغ.
+ *  يُفحص عند الطلب وعند التنفيذ (`sendToCustody` يعيد الفحص تحت القفل) — فما أُرسل بينهما يردّه ٤٠٩. */
+export async function lateSendContext(branchId: number, book: CashBook, day: unknown) {
+  if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new CashBookError(400, "اختر اليوم");
+  const b = await branchConfigOf(branchId);
+  if (!b || !custodyApplies(b.config, day)) throw new CashBookError(400, `قاصة ذمة المستشفى لفرع ذي قار من ${HOSPITAL_CUSTODY_START}`);
+  if (day >= baghdadTodayYmd()) throw new CashBookError(400, "وارد اليوم يُرسَل من «نهاية الوارد» مباشرةً — هذا الطلب ليومٍ فات");
+  const opening = await getOpening(branchId, book);
+  if (!opening || day < opening.openingDate) throw new CashBookError(400, "هذا اليوم قبل بداية الدفتر");
+  const { income } = await custody.dayCustodyIncome(branchId, b.config, book, day);
+  const sent = await custody.sentOnDay(branchId, book, day);
+  return { day, income, sent, sendable: custodySendable(income, sent) };
 }
 
 /** الهدفُ وأرقامُه الآن ويومُه — أو ٤٠٤. */
@@ -74,7 +90,14 @@ function parseAfter(type: CustodyChangeTarget, raw: any) {
 const sameNumbers = (a: any, b: any) => Object.keys(b).every((k) => Number(a[k]) === Number(b[k])) && Object.keys(a).length === Object.keys(b).length;
 
 /** التنفيذ — بأرقام لحظة الطلب. يُرجع رقمَ الهدف بعده (التسويةُ الجديدة تحمل رقماً جديداً). */
-async function execute(r: Pick<ChangeRequestRow, "id" | "targetType" | "targetId" | "beforeValues" | "afterValues">, actor: Actor, label: string): Promise<number> {
+async function execute(r: Pick<ChangeRequestRow, "id" | "targetType" | "targetId" | "beforeValues" | "afterValues"> & { branchId: number; book: CashBook },
+  actor: Actor, label: string): Promise<number> {
+  if (r.targetType === "late_send") {
+    const row: any = await custody.sendToCustody({
+      branchId: r.branchId, book: r.book, day: String(r.afterValues.day), amount: Number(r.afterValues.amount), note: label.slice(0, 500), userId: actor.userId,
+    });
+    return Number(row.id);
+  }
   if (r.targetType === "send") {
     await custody.changeSendAmount(r.targetId, Number(r.beforeValues.amount), Number(r.afterValues.amount));
     return r.targetId;
@@ -84,11 +107,13 @@ async function execute(r: Pick<ChangeRequestRow, "id" | "targetType" | "targetId
 }
 
 const branchName = async (id: number) => ((await db.execute(sql`SELECT name FROM branches WHERE id = ${id}`)).rows as any[])[0]?.name ?? `#${id}`;
-const targetLabel = (t: CustodyChangeTarget, id: number) => (t === "send" ? `«نهاية الوارد» رقم ${id}` : `التسوية رقم ${id}`);
+const targetLabel = (t: CustodyChangeTarget, id: number) =>
+  t === "send" ? `«نهاية الوارد» رقم ${id}` : t === "late_send" ? `«نهاية الوارد» ليوم ${lateSendDayOf(id).split("-").reverse().join("/")}` : `التسوية رقم ${id}`;
 const linkFor = (r: { branchId: number; book: string }) => `/cash-book?branchId=${r.branchId}&book=${r.book}`;
 
 async function notifyStage(r: ChangeRequestRow, managerIds: number[]) {
-  const head = r.stage === "manager" ? "طلب تغيير رقمٍ في قاصة ذمة المستشفى ينتظر اعتمادك (ثمّ المسؤول)" : "طلب تغيير رقمٍ في قاصة ذمة المستشفى ينتظر اعتمادك";
+  const what = r.targetType === "late_send" ? "طلب إرسال وارد يومٍ فات إلى قاصة ذمة المستشفى" : "طلب تغيير رقمٍ في قاصة ذمة المستشفى";
+  const head = r.stage === "manager" ? `${what} ينتظر اعتمادك (ثمّ المسؤول)` : `${what} ينتظر اعتمادك`;
   const text = [
     `🏥 ${head} — فرع ${await branchName(r.branchId)}`,
     `${targetLabel(r.targetType, r.targetId)} — من ${r.requestedByName ?? "—"}`,
@@ -109,7 +134,7 @@ async function notifyDecided(r: ChangeRequestRow) {
   await enqueueStaffEvent(null, {
     event: "hospital_delivery_decided", targetUserIds: [r.requestedBy],
     text: [
-      ok ? `✅ اعتُمد طلبُك #${r.id} لتغيير ${targetLabel(r.targetType, r.targetId)} — ونُفّذ` : `❌ رُفض طلبُك #${r.id} لتغيير ${targetLabel(r.targetType, r.targetId)} — لم يتغيّر شيء`,
+      ok ? `✅ اعتُمد طلبُك #${r.id}: ${targetLabel(r.targetType, r.targetId)} — ونُفّذ` : `❌ رُفض طلبُك #${r.id}: ${targetLabel(r.targetType, r.targetId)} — لم يتغيّر شيء`,
       ...custodyChangeLines(r.targetType, r.beforeValues, r.afterValues),
       !ok && (r.decisionNote || r.managerNote) ? `السبب: ${r.decisionNote ?? r.managerNote}` : "",
     ].filter(Boolean).join("\n"),
@@ -118,32 +143,53 @@ async function notifyDecided(r: ChangeRequestRow) {
 }
 
 /** **طلبٌ جديد** — أو تنفيذٌ مباشر للمسؤول. */
-export async function requestChange(actor: Actor, p: { targetType: unknown; targetId: unknown; after: unknown; reason: unknown }) {
-  const type = p.targetType === "send" || p.targetType === "settlement" ? p.targetType : null;
-  const targetId = Number(p.targetId);
-  if (!type || !Number.isInteger(targetId) || targetId <= 0) throw new CashBookError(400, "اختر السطر أو التسوية");
+export async function requestChange(actor: Actor, p: {
+  targetType: unknown; targetId?: unknown; after: unknown; reason: unknown; branchId?: unknown; book?: unknown; day?: unknown;
+}) {
+  const type = p.targetType === "send" || p.targetType === "settlement" || p.targetType === "late_send" ? p.targetType : null;
+  if (!type) throw new CashBookError(400, "اختر السطر أو التسوية");
   const reason = typeof p.reason === "string" ? p.reason.trim().slice(0, 1000) : "";
-  if (reason.length < CUSTODY_CHANGE_REASON_MIN) throw new CashBookError(400, "اكتب سبب التغيير");
-  const t = await loadTarget(type, targetId);
+  if (reason.length < CUSTODY_CHANGE_REASON_MIN) throw new CashBookError(400, type === "late_send" ? "اكتب سبب الإرسال المتأخّر" : "اكتب سبب التغيير");
+  let targetId: number;
+  let t: { branchId: number; book: CashBook; day: string; before: any };
+  let after: any;
+  if (type === "late_send") {
+    const branchId = Number(p.branchId), book = p.book === "devices" || p.book === "physio" ? p.book : null;
+    if (!Number.isInteger(branchId) || !book) throw new CashBookError(400, "اختر الدفتر");
+    const c = await lateSendContext(branchId, book, p.day);
+    const amount = (parseAfter("send", p.after) as { amount: number }).amount;
+    if (amount > c.sendable) throw new CashBookError(409, custodySendExceeds(c.sendable));
+    targetId = lateSendTargetId(c.day);
+    t = { branchId, book, day: c.day, before: { day: c.day, income: c.income, sent: c.sent } };
+    after = { day: c.day, amount };
+  } else {
+    targetId = Number(p.targetId);
+    if (!Number.isInteger(targetId) || targetId <= 0) throw new CashBookError(400, "اختر السطر أو التسوية");
+    t = await loadTarget(type, targetId);
+    after = parseAfter(type, p.after);
+    if (sameNumbers(after, t.before)) throw new CashBookError(400, "الأرقام الجديدة هي نفسُها — لا تغيير");
+  }
   if (!actor.isAdmin && !actor.branches.includes(t.branchId)) throw new CashBookError(403, "ليس من فروعك");
-  const after = parseAfter(type, p.after);
-  if (sameNumbers(after, t.before)) throw new CashBookError(400, "الأرقام الجديدة هي نفسُها — لا تغيير");
   const audit = (id: number, action: string, notes: string, newValues: any) => logAudit({
     entityType: "custody_change_request", entityId: id, action, userId: actor.userId, userName: actor.name, branchId: t.branchId,
     oldValues: { targetType: type, targetId, ...t.before }, newValues, notes,
   });
 
-  if (actor.isAdmin) {
-    //  المسؤولُ يغيّر مباشرةً — صفٌّ معتمَد للسجلّ بعد أن ينجح التنفيذ.
-    const label = `تغيير المسؤول (${actor.name ?? "—"}): ${reason}`;
-    const resultId = await execute({ id: 0, targetType: type, targetId, beforeValues: t.before, afterValues: after }, actor, label);
+  //  المسؤولُ يغيّر مباشرةً — وإرسالُ وارد يومٍ فات لمدير الفرع مباشرةً أيضاً (طلبُ المالك ٢٠٢٦-١٢-٢٤ «افتحه لمدير الفرع ليعمله»)،
+  //  بعد التنبيه و«فهمت» في الواجهة. وتغييرُ الأرقام القائمة لمدير الفرع يبقى طلباً يعتمده المسؤول.
+  const direct = actor.isAdmin || (type === "late_send" && actor.isManager);
+  if (direct) {
+    //  صفٌّ معتمَد للسجلّ بعد أن ينجح التنفيذ.
+    const who = actor.isAdmin ? "المسؤول" : "مدير الفرع";
+    const label = type === "late_send" ? `إرسالٌ متأخّر من ${who} (${actor.name ?? "—"}): ${reason}` : `تغيير المسؤول (${actor.name ?? "—"}): ${reason}`;
+    const resultId = await execute({ id: 0, targetType: type, targetId, beforeValues: t.before, afterValues: after, branchId: t.branchId, book: t.book }, actor, label);
     const r = await db.execute(sql`
       INSERT INTO custody_change_requests (branch_id, book, target_type, target_id, before_values, after_values, reason, stage,
              requested_by, requested_by_name, decided_by, decided_by_name, decided_at, decision_note, result_id)
       VALUES (${t.branchId}, ${t.book}, ${type}, ${targetId}, ${JSON.stringify(t.before)}::jsonb, ${JSON.stringify(after)}::jsonb, ${reason}, 'approved',
-              ${actor.userId}, ${actor.name}, ${actor.userId}, ${actor.name}, now(), 'تغييرٌ مباشر من المسؤول', ${resultId}) RETURNING id`);
+              ${actor.userId}, ${actor.name}, ${actor.userId}, ${actor.name}, now(), ${`تنفيذٌ مباشر من ${who}`}, ${resultId}) RETURNING id`);
     const id = Number((r.rows as any[])[0].id);
-    await audit(id, "update", `تغيير ${targetLabel(type, targetId)} مباشرةً من المسؤول — ${custodyChangeLines(type, t.before, after).join(" · ")} — السبب: ${reason}`, { ...after, resultId });
+    await audit(id, "update", `${type === "late_send" ? "" : "تغيير "}${targetLabel(type, targetId)} مباشرةً من ${who} — ${custodyChangeLines(type, t.before, after).join(" · ")} — السبب: ${reason}`, { ...after, resultId });
     return { ...(await one(id))!, executed: true };
   }
 
@@ -160,7 +206,7 @@ export async function requestChange(actor: Actor, p: { targetType: unknown; targ
               ${actor.userId}, ${actor.name}, ${note}) RETURNING id`);
     id = Number((r.rows as any[])[0].id);
   } catch (e: any) {
-    if (String(e?.code) === "23505") throw new CashBookError(409, "على هذا الرقم طلبُ تغييرٍ مفتوح — انتظر قراره");
+    if (String(e?.code) === "23505") throw new CashBookError(409, type === "late_send" ? "لهذا اليوم طلبُ إرسالٍ مفتوح — انتظر قراره" : "على هذا الرقم طلبُ تغييرٍ مفتوح — انتظر قراره");
     throw e;
   }
   await audit(id, "request", `طلب تغيير ${targetLabel(type, targetId)} — ${custodyChangeLines(type, t.before, after).join(" · ")} — السبب: ${reason} — ${CUSTODY_CHANGE_STAGE_LABELS[stage]}`, { ...after, stage });
@@ -237,7 +283,8 @@ export async function listOpen(branchId: number, book: CashBook, actor: Actor) {
   const list = r.rows as unknown as ChangeRequestRow[];
   const out = [];
   for (const x of list) {
-    const day = x.targetType === "send" ? (await custody.getCustodyOut(x.targetId))?.day : (await custody.getSettlement(x.targetId))?.settledOn;
+    const day = x.targetType === "late_send" ? String(x.afterValues.day)
+      : x.targetType === "send" ? (await custody.getCustodyOut(x.targetId))?.day : (await custody.getSettlement(x.targetId))?.settledOn;
     out.push({
       ...x, stageLabel: CUSTODY_CHANGE_STAGE_LABELS[x.stage], rights: decideRights(x, actor),
       lines: custodyChangeLines(x.targetType, x.beforeValues, x.afterValues),

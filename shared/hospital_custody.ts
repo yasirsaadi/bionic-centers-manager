@@ -156,7 +156,11 @@ export function refundDayWarning(day: string): string | null {
 //  ══ طلبُ تغيير رقمٍ في الذمّة (قرارُ المالك ٢٠٢٦-١٢-٢٤، §4.jd التكملة ٤، ترحيل 251) ════════════════════════════
 //  المحاسبُ يطلب بسبب، ويرى أثرَ التغيير ثمّ «فهمت»، فيعتمده مديرُ الفرع ثمّ المسؤول — ولا يتغيّر رقمٌ قبل الاعتمادين.
 //  وطلبُ مدير الفرع (أو فرعٌ لا مديرَ فيه غيرُ الطالب) يكفيه المسؤول. والمسؤولُ نفسُه يغيّر مباشرةً بالسبب نفسِه.
-export type CustodyChangeTarget = "send" | "settlement";
+/** `late_send`: «نهاية الوارد» ليومٍ فات (§4.jd التكملة ٥) — لا سطرَ قبله، فالهدفُ اليومُ نفسُه رقماً `yyyymmdd`. */
+export type CustodyChangeTarget = "send" | "settlement" | "late_send";
+/** اليومُ رقماً للهدف — طلبٌ مفتوحٌ واحد لكلّ يومٍ ودفتر. */
+export const lateSendTargetId = (day: string) => Number(day.replace(/-/g, ""));
+export const lateSendDayOf = (id: number) => { const s = String(id); return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`; };
 export type CustodyChangeStage = "manager" | "admin" | "approved" | "rejected";
 export interface SendNumbers { amount: number }
 export interface SettlementNumbers { received: number; share: number; refundShare: number }
@@ -174,6 +178,7 @@ const signed = (n: number) => (n > 0 ? `+${fmt(n)}` : n < 0 ? `−${fmt(-n)}` : 
 
 /** «قبل ← بعد» لكلّ رقمٍ تغيّر — للبطاقة والإشعار وسجلّ التدقيق. */
 export function custodyChangeLines(type: CustodyChangeTarget, before: any, after: any): string[] {
+  if (type === "late_send") return [`«نهاية الوارد» ليوم ${String(after.day).split("-").reverse().join("/")}: ${fmt(after.amount)}`];
   if (type === "send") return [`مبلغ «نهاية الوارد»: ${fmt(before.amount)} ← ${fmt(after.amount)}`];
   const out: string[] = [];
   if (before.received !== after.received) out.push(`يدخل قاصة المركز: ${fmt(before.received)} ← ${fmt(after.received)}`);
@@ -185,6 +190,12 @@ export function custodyChangeLines(type: CustodyChangeTarget, before: any, after
 /** **التنبيهُ قبل «فهمت»**: ما يتغيّر في القاصتين وفي مربّع المستحقّ — بالأرقام. */
 export function custodyChangeImpact(type: CustodyChangeTarget, before: any, after: any, day: string): string[] {
   const d = day.split("-").reverse().join("/");
+  if (type === "late_send") {
+    return [
+      `يومٌ فات: قاصة المركز ${signed(-after.amount)} وقاصة ذمة المستشفى ${signed(after.amount)} — من يوم ${d} فما بعد.`,
+      "تتغيّر أرصدةُ الدفتر لكلّ الأيّام بعده، والأرقامُ المطبوعة لتلك الأيّام لا تطابق بعدها.",
+    ];
+  }
   if (type === "send") {
     const delta = after.amount - before.amount;
     return [
