@@ -63,7 +63,7 @@ async function main() {
   const { registerRoutes } = await import("./routes");
   const { storage } = await import("./storage");
   const hospital = await import("./hospital_ratio/store");
-  const { HOSPITAL_CUSTODY_START, HOSPITAL_CUSTODY_START_DEFAULT, settlementWarnings, rangesOverlap, custodySendable } = await import("@shared/hospital_custody");
+  const { HOSPITAL_CUSTODY_START, HOSPITAL_CUSTODY_START_DEFAULT, settlementWarnings, rangesOverlap, custodySendable, refundDayWarning, baghdadToday } = await import("@shared/hospital_custody");
 
   const q = async <T = any>(text: string, params: any[] = []): Promise<T[]> => (await pool.query(text, params)).rows as T[];
   const http = async (method: string, path: string, session: any, body?: any) => {
@@ -342,6 +342,9 @@ async function main() {
       [hRem0 + 500_000 - 100_000 - hBox1?.sendable, hBox1?.sendable]);
     same("ح٥. ومستحقُّ الاسترجاع على المستشفى +١٠ آلاف كما كان",
       hS2?.custodyBox?.refundOwed?.outstanding - hBox0?.refundOwed?.outstanding, 10_000);
+    same("ح٦. **يومُ الاسترجاع**: الاثنين بلا تنبيه، والخميس والأحد بتنبيهٍ أصفر لا يمنع",
+      [refundDayWarning("2026-12-28"), /الاثنين/.test(String(refundDayWarning("2026-12-24"))), /الاثنين/.test(String(refundDayWarning("2026-12-27")))], [null, true, true]);
+    same("ح٧. يومُ بغداد: ٢٢:٠٠ بتوقيت غرينتش يومُ الغد", baghdadToday(new Date("2026-12-27T22:00:00Z")), "2026-12-28");
   } finally {
     await cleanup();
     await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [USERS]).catch(() => undefined);

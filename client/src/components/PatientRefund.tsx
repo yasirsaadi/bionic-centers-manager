@@ -3,6 +3,7 @@
 //     لحامل المفتاح طلبٌ ينتظر المسؤول؛ وللمسؤول استرجاعٌ مباشرٌ بقراريه في النافذة نفسِها.
 //   • `RefundCard` — البطاقةُ المقروءة؛ وللمسؤول «اعتماد» بقراريه (نسبةُ مستشفى العين في ذي قار · تخفيضُ كلفة الحالة) و«رفض بسبب».
 //   • `PatientRefundsList` (ملفُّ المريض) و`RefundsSection` (صفحة «طلبات التصحيح») — **الطلبُ واحدٌ في المكانين**.
+import { refundDayWarning, baghdadToday } from "@shared/hospital_custody";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -112,6 +113,17 @@ export function openRefundVoucher(id: number) {
   else window.open(url, "_blank");
 }
 
+/** تنبيهٌ أصفر — استرجاعٌ في ذي قار في غير يوم الاثنين (قرارُ المالك، §4.jd التكملة ٣). لا يمنع. */
+export function RefundDayWarning({ custody }: { custody?: boolean }) {
+  const w = custody ? refundDayWarning(baghdadToday()) : null;
+  if (!w) return null;
+  return (
+    <p className="rounded-md bg-yellow-50 border border-yellow-400 px-3 py-2 text-yellow-900 text-xs flex items-start gap-2" data-testid="refund-day-warning">
+      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />{w}
+    </p>
+  );
+}
+
 /** قرارا المسؤول — في نافذة الاعتماد وفي استرجاعه المباشر، وفي اعتماد مدير الفرع بالتفويض (§4.jy). */
 export function DecisionChoices({ askHospital, custody, amount, deduct, setDeduct, reduce, setReduce, caseCost, caseType }: {
   askHospital: boolean; custody?: boolean; amount: number; deduct: boolean | null; setDeduct: (v: boolean) => void;
@@ -119,6 +131,7 @@ export function DecisionChoices({ askHospital, custody, amount, deduct, setDeduc
 }) {
   return (
     <div className="space-y-2">
+      <RefundDayWarning custody={custody} />
       {askHospital && (
         <div className="rounded-lg border-2 border-teal-500 bg-teal-50 p-2 space-y-1.5" data-testid="refund-hospital-choice">
           <p className="font-bold">{custody ? "هل يُطالَب المستشفى بنسبته من هذا الاسترجاع؟" : "هل يُخصم من نسبة مستشفى العين؟"}</p>
@@ -354,6 +367,7 @@ export function RequestRefundDialog({ patientId, patientName, open, onClose }: {
                   <DecisionChoices askHospital={Boolean(opts.data?.askHospital)} custody={Boolean(opts.data?.hospitalCustody)} amount={n} deduct={deduct} setDeduct={setDeduct}
                     reduce={reduce} setReduce={setReduce} caseCost={c.cost} caseType={c.caseType} />
                 )}
+                {!isAdmin && <RefundDayWarning custody={Boolean(opts.data?.hospitalCustody)} />}
                 {!isAdmin && (
                   <p className="rounded-md bg-amber-50 border border-amber-300 px-3 py-2 text-amber-900 text-xs">
                     يُرسل الطلب إلى المسؤول للاعتماد. لا يُسلَّم المبلغ ولا تُطبع الاستمارة قبل الاعتماد.
