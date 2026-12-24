@@ -9,12 +9,14 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { AlertTriangle, History, Trash2 } from "lucide-react";
+import { AlertTriangle, History, Pencil, Trash2 } from "lucide-react";
+import { Textarea } from "@/components/ui/textarea";
 import { useConfirmDelete } from "@/components/ConfirmDelete";
 import { amountInArabicWords } from "@shared/reserve_withdrawals";
 import {
   CUSTODY_BOX_LABEL, CUSTODY_SEND_LABEL, CUSTODY_SETTLE_LABEL, CUSTODY_REFUND_OWED_LABEL, CUSTODY_REFUND_FIELD_LABEL,
   settlementWarnings, type SettlementWarning,
+  CUSTODY_CHANGE_NOTICE, CUSTODY_CHANGE_REASON_MIN, custodyChangeImpact, custodyChangeLines, type CustodyChangeTarget,
 } from "@shared/hospital_custody";
 
 type Book = "devices" | "physio";
@@ -147,6 +149,7 @@ export function CustodyBox({ box, branchId, book, day, canWrite, isAdmin }: {
           لم يُتحاسب عليها بعد: {box.unsettled.map((u) => `${dmy(u.day)} (${money(u.sent)})`).join(" · ")}
         </p>
       )}
+      <ChangeRequests branchId={branchId} book={book} />
       {canWrite && (
         <div className="grid gap-1.5 pt-1">
           <Button size="sm" variant="outline" className="w-full border-amber-700 text-amber-800" onClick={() => setSend(true)} data-testid="custody-send-open">
@@ -300,6 +303,11 @@ function HistoryDialog({ branchId, book, isAdmin, onClose }: { branchId: number;
   const qc = useQueryClient();
   const del = useCustodyWrite(() => qc.invalidateQueries({ queryKey: ["/api/cash-book/custody/settlements"] }));
   const { askDelete, confirmDeleteDialog } = useConfirmDelete();
+  const sends = useQuery<{ id: number; day: string; amount: number; note: string | null }[]>({
+    queryKey: ["/api/cash-book/custody/sends", branchId, book],
+    queryFn: async () => (await apiRequest("GET", `/api/cash-book/custody/sends?branchId=${branchId}&book=${book}`)).json(),
+  });
+  const [change, setChange] = useState<ChangeTargetState | null>(null);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent dir="rtl" className="max-w-xl max-h-[90dvh] overflow-y-auto">
@@ -318,8 +326,14 @@ function HistoryDialog({ branchId, book, isAdmin, onClose }: { branchId: number;
                   {s.note && <div className="text-muted-foreground">{s.note}</div>}
                   {s.createdByName && <div className="text-[11px] text-muted-foreground">سجّلها: {s.createdByName}</div>}
                 </div>
+                <button className="mr-auto p-1 text-slate-500 hover:text-amber-800" aria-label="طلب تغيير أرقام التسوية" data-testid={`custody-change-settlement-${s.id}`}
+                  onClick={() => setChange({ type: "settlement", id: s.id, day: s.settledOn,
+                    before: { received: s.receivedAmount, share: s.hospitalShare, refundShare: s.refundShareReceived },
+                    title: `تسوية رقم ${s.id} (${dmy(s.fromDay)} إلى ${dmy(s.toDay)})` })}>
+                  <Pencil className="w-4 h-4" />
+                </button>
                 {isAdmin && (
-                  <button className="mr-auto p-1 text-slate-500 hover:text-red-700" aria-label="حذف التسوية" data-testid={`custody-delete-${s.id}`}
+                  <button className="p-1 text-slate-500 hover:text-red-700" aria-label="حذف التسوية" data-testid={`custody-delete-${s.id}`}
                     onClick={() => askDelete({
                       title: `حذف التسوية رقم ${s.id}؟`,
                       details: <p>الأيّام {dmy(s.fromDay)} إلى {dmy(s.toDay)} · لقاصة المركز <Num n={s.receivedAmount} /> · نسبة المستشفى <Num n={s.hospitalShare} /></p>,
@@ -334,9 +348,174 @@ function HistoryDialog({ branchId, book, isAdmin, onClose }: { branchId: number;
             </li>
           ))}
         </ul>
+        <h4 className="font-semibold text-sm pt-2">ما أُرسل إلى الذمّة (نهاية الوارد)</h4>
+        {sends.data && !sends.data.length && <p className="text-sm text-muted-foreground">لا إرسال بعد.</p>}
+        <ul className="space-y-1 text-sm" data-testid="custody-sends">
+          {(sends.data ?? []).map((x) => (
+            <li key={x.id} className="border rounded px-2 py-1 flex items-center gap-2" data-testid={`custody-send-row-${x.id}`}>
+              <span>{dmy(x.day)}</span><span className="font-semibold"><Num n={x.amount} /></span>
+              {x.note && <span className="text-xs text-muted-foreground truncate">{x.note}</span>}
+              <button className="mr-auto p-1 text-slate-500 hover:text-amber-800" aria-label="طلب تغيير المبلغ" data-testid={`custody-change-send-${x.id}`}
+                onClick={() => setChange({ type: "send", id: x.id, day: x.day, before: { amount: x.amount }, title: `نهاية الوارد يوم ${dmy(x.day)}` })}>
+                <Pencil className="w-4 h-4" />
+              </button>
+            </li>
+          ))}
+        </ul>
         <DialogFooter><Button variant="outline" onClick={onClose}>إغلاق</Button></DialogFooter>
         {confirmDeleteDialog}
+        {change && <ChangeDialog target={change} isAdmin={isAdmin} onClose={() => setChange(null)} />}
       </DialogContent>
     </Dialog>
+  );
+}
+
+
+//  ══ طلبُ تغيير رقمٍ في الذمّة (§4.jd التكملة ٤) ═════════════════════════════════════════════════════════════
+//  الأرقامُ الجديدة والسبب ⟵ «متابعة» ⟵ التنبيهُ بأثر التغيير ⟵ «فهمت» يرسل الطلب (والمسؤولُ ينفّذ مباشرةً).
+interface ChangeTargetState { type: CustodyChangeTarget; id: number; day: string; before: any; title: string }
+
+function ChangeDialog({ target, isAdmin, onClose }: { target: ChangeTargetState; isAdmin: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
+  const write = useCustodyWrite(() => {
+    qc.invalidateQueries({ queryKey: ["/api/cash-book/custody/change-requests"] });
+    qc.invalidateQueries({ queryKey: ["/api/cash-book/custody/sends"] });
+    qc.invalidateQueries({ queryKey: ["/api/cash-book/custody/settlements"] });
+    onClose();
+  });
+  const b = target.before;
+  const [amount, setAmount] = useState(String(b.amount ?? ""));
+  const [received, setReceived] = useState(String(b.received ?? ""));
+  const [share, setShare] = useState(String(b.share ?? ""));
+  const [refundShare, setRefundShare] = useState(String(b.refundShare ?? ""));
+  const [reason, setReason] = useState("");
+  const [step, setStep] = useState<"edit" | "warn">("edit");
+  const after = target.type === "send"
+    ? { amount: Number(amount || 0) }
+    : { received: Number(received || 0), share: Number(share || 0), refundShare: Number(refundShare || 0) };
+  const lines = custodyChangeLines(target.type, b, after);
+  const valid = lines.length > 0 && reason.trim().length >= CUSTODY_CHANGE_REASON_MIN
+    && (target.type === "send" ? after.amount! > 0 : (after as any).received + (after as any).share + (after as any).refundShare > 0);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent dir="rtl" className="max-w-md max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{isAdmin ? "تغيير" : "طلب تغيير"} — {target.title}</DialogTitle>
+          <DialogDescription>{isAdmin ? "يُنفَّذ بعد «فهمت» ويُكتب في السجلّ بسببه." : CUSTODY_CHANGE_NOTICE}</DialogDescription>
+        </DialogHeader>
+        {step === "edit" ? (
+          <div className="space-y-3 text-sm">
+            {target.type === "send" ? (
+              <AmountField id="custody-change-amount" label={`المبلغ الجديد (الحالي ${money(b.amount)})`} value={amount} onChange={setAmount} />
+            ) : (
+              <>
+                <AmountField id="custody-change-received" label={`يدخل قاصة المركز (الحالي ${money(b.received)})`} value={received} onChange={setReceived} />
+                <AmountField id="custody-change-share" label={`نسبة المستشفى (الحالي ${money(b.share)})`} value={share} onChange={setShare} />
+                <AmountField id="custody-change-refund" label={`مستحقّ الاسترجاع (الحالي ${money(b.refundShare)})`} value={refundShare} onChange={setRefundShare} />
+              </>
+            )}
+            <label className="block space-y-1"><span className="font-medium">سبب التغيير (إلزامي)</span>
+              <Textarea rows={2} value={reason} maxLength={1000} onChange={(e) => setReason(e.target.value)} data-testid="custody-change-reason" />
+            </label>
+          </div>
+        ) : (
+          <div className="space-y-2 text-sm" data-testid="custody-change-warning">
+            <div className="rounded border-2 border-amber-500 bg-amber-50 p-2 space-y-1">
+              <p className="font-bold flex items-center gap-1.5 text-amber-900"><AlertTriangle className="w-4 h-4" />انتبه — هذا ما سيتغيّر</p>
+              {lines.map((l) => <p key={l}>{l}</p>)}
+              {custodyChangeImpact(target.type, b, after, target.day).map((l) => <p key={l} className="text-amber-900">{l}</p>)}
+            </div>
+            <p>السبب: {reason.trim()}</p>
+            {!isAdmin && <p className="text-xs text-muted-foreground">{CUSTODY_CHANGE_NOTICE}</p>}
+          </div>
+        )}
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={step === "warn" ? () => setStep("edit") : onClose}>{step === "warn" ? "رجوع" : "إلغاء"}</Button>
+          {step === "edit" ? (
+            <Button disabled={!valid} onClick={() => setStep("warn")} data-testid="custody-change-next">متابعة</Button>
+          ) : (
+            <Button disabled={write.isPending} data-testid="custody-change-submit"
+              onClick={() => write.mutate({ method: "POST", url: "/api/cash-book/custody/change-requests",
+                body: { targetType: target.type, targetId: target.id, after, reason: reason.trim() } })}>
+              {isAdmin ? "فهمت — نفّذ الآن" : "فهمت — أرسل للاعتماد"}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface OpenChange {
+  id: number; targetType: CustodyChangeTarget; targetId: number; reason: string; stage: string; stageLabel: string;
+  requestedByName: string | null; managerByName: string | null; managerNote: string | null;
+  lines: string[]; impact: string[]; rights: { approve: boolean; reject: boolean };
+}
+
+/** الطلباتُ المفتوحة في المربّع — بمرحلتها، وزرّا القرار لمن يملكه الآن. */
+function ChangeRequests({ branchId, book }: { branchId: number; book: Book }) {
+  const list = useQuery<OpenChange[]>({
+    queryKey: ["/api/cash-book/custody/change-requests", branchId, book],
+    queryFn: async () => (await apiRequest("GET", `/api/cash-book/custody/change-requests?branchId=${branchId}&book=${book}`)).json(),
+  });
+  const qc = useQueryClient();
+  const [deciding, setDeciding] = useState<{ r: OpenChange; approve: boolean } | null>(null);
+  const [note, setNote] = useState("");
+  const write = useCustodyWrite(() => {
+    qc.invalidateQueries({ queryKey: ["/api/cash-book/custody/change-requests"] });
+    qc.invalidateQueries({ queryKey: ["/api/cash-book/custody/settlements"] });
+    qc.invalidateQueries({ queryKey: ["/api/cash-book/custody/sends"] });
+    setDeciding(null); setNote("");
+  });
+  if (!list.data?.length) return null;
+  return (
+    <div className="rounded border-2 border-amber-500 bg-amber-50 px-2 py-1.5 text-xs space-y-1.5" data-testid="custody-change-requests">
+      <p className="font-bold text-sm text-amber-900">طلبات تغيير بانتظار الاعتماد</p>
+      {list.data.map((r) => (
+        <div key={r.id} className="border-t border-amber-300 pt-1 space-y-0.5" data-testid={`custody-change-req-${r.id}`}>
+          <div className="flex items-baseline gap-2">
+            <span className="font-semibold">#{r.id} {r.targetType === "send" ? "نهاية الوارد" : `تسوية رقم ${r.targetId}`}</span>
+            <span className="mr-auto rounded bg-amber-200 px-1.5" data-testid={`custody-change-stage-${r.id}`}>{r.stageLabel}</span>
+          </div>
+          {r.lines.map((l) => <div key={l}>{l}</div>)}
+          <div className="text-muted-foreground">السبب: {r.reason} — من {r.requestedByName ?? "—"}</div>
+          {r.managerByName && <div className="text-muted-foreground">اعتمده مدير الفرع: {r.managerByName}{r.managerNote ? ` — ${r.managerNote}` : ""}</div>}
+          {(r.rights.approve || r.rights.reject) && (
+            <div className="flex gap-1.5 pt-0.5">
+              {r.rights.approve && <Button size="sm" className="h-7" onClick={() => setDeciding({ r, approve: true })} data-testid={`custody-change-approve-${r.id}`}>اعتماد</Button>}
+              {r.rights.reject && <Button size="sm" variant="outline" className="h-7" onClick={() => setDeciding({ r, approve: false })} data-testid={`custody-change-reject-${r.id}`}>رفض</Button>}
+            </div>
+          )}
+        </div>
+      ))}
+      {deciding && (
+        <Dialog open onOpenChange={(o) => !o && setDeciding(null)}>
+          <DialogContent dir="rtl" className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>{deciding.approve ? "اعتماد" : "رفض"} الطلب #{deciding.r.id}</DialogTitle>
+              <DialogDescription>
+                {deciding.approve
+                  ? deciding.r.stage === "manager" ? "ينتقل إلى المسؤول — ولا يتغيّر رقمٌ قبل اعتماده." : "يُنفَّذ التغيير الآن."
+                  : "لا يتغيّر شيء، ويصل السببُ الطالب."}
+              </DialogDescription>
+            </DialogHeader>
+            {deciding.approve && (
+              <div className="rounded border border-amber-400 bg-amber-50 p-2 text-xs space-y-0.5">
+                {deciding.r.lines.concat(deciding.r.impact).map((l) => <p key={l}>{l}</p>)}
+              </div>
+            )}
+            <Input placeholder={deciding.approve ? "ملاحظة (اختيارية)" : "سبب الرفض (إلزامي)"} value={note} onChange={(e) => setNote(e.target.value)} data-testid="custody-change-note" />
+            <DialogFooter className="gap-2">
+              <Button variant="outline" onClick={() => setDeciding(null)}>إلغاء</Button>
+              <Button variant={deciding.approve ? "default" : "destructive"} disabled={write.isPending || (!deciding.approve && note.trim().length < 3)}
+                data-testid="custody-change-decide"
+                onClick={() => write.mutate({ method: "POST", url: `/api/cash-book/custody/change-requests/${deciding.r.id}/${deciding.approve ? "approve" : "reject"}`, body: { note } })}>
+                {deciding.approve ? "اعتماد" : "رفض"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </div>
   );
 }
