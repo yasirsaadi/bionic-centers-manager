@@ -10,6 +10,8 @@
 //   • **و**: دفترُ الأطراف بالإجراء نفسِه.
 //   • **ز** (ترحيل ٢٤٠): مستحقّ على المستشفى عن الاسترجاع — ١٠٪ من كلّ استرجاعٍ «نعم» بأسماء المرضى، والخانةُ الثالثة تحصّله جزئياً والباقي يبقى.
 //   • **ط** (التكملة ٤): طلبُ تغيير رقمٍ في الذمّة — مديرُ الفرع ثمّ المسؤول، وطلبُ المدير يكفيه المسؤول، والانحرافُ ٤٠٩.
+//   • **ي** (التكملة ٥): «نهاية الوارد» ليومٍ فات.
+//   • **ك** (مراجعةُ Codex): التسويةُ الأقدم لا تأخذ ما استهلكته اللاحقة، والاعتمادُ ذرّةٌ واحدة لا يُنفَّذ مرّتين.
 //   • **ح** (التكملة ٢): الواردُ كاملاً إلى الذمّة — الاسترجاعُ لا يُنقص ما يُرسَل، ويُدفع من رصيد قاصة المركز.
 
 export {};
@@ -446,6 +448,63 @@ async function main() {
     same("ي٨. **مديرُ الفرع يرسل مباشرةً** (طلبُ المالك «افتحه لمدير الفرع»)", [lmDirect.status, lmDirect.body?.executed, lmDirect.body?.stage, await sentC3()],
       [200, true, "approved", 300_000]);
     same("ي٩. لا باقٍ من وارد اليوم ⟵ ٤٠٩ للمدير", (await late(S.mgr, C3, 1)).status, 409);
+
+    // ══ ك. مراجعةُ Codex على #977 و#978 ═════════════════════════════════════════════════════════════
+    console.log("\n── ك. التسويةُ الأقدم لا تأخذ ما استهلكته اللاحقة، والاعتمادُ ذرّةٌ واحدة ──");
+    await payOn(A.id, A.caseId, 1_000_000, C2, "علاج طبيعي");
+    const sentOn = async (book: string, day: string) => Number((await q(`SELECT COALESCE(SUM(amount),0) AS s FROM cash_book_entries WHERE branch_id=$1 AND book=$2
+      AND kind='custody_out' AND deleted_at IS NULL AND entry_date=$3`, [DQ, book, day]))[0].s);
+    const lateOn = (s: any, day: string, amount: number, reason: string) =>
+      http("POST", CR, s, { targetType: "late_send", branchId: DQ, book: "physio", day, after: { amount }, reason });
+    const k1 = await lateOn(S.acc, C2, 100_000, "تجربة اعتمادين معاً");
+    await http("POST", `${CR}/${k1.body?.id}/approve`, S.mgr, {});
+    const k0 = await sentOn("physio", C2);
+    const [x1, x2] = await Promise.all([http("POST", `${CR}/${k1.body?.id}/approve`, S.admin, {}), http("POST", `${CR}/${k1.body?.id}/approve`, S.admin, {})]);
+    same("ك١. **اعتمادان متزامنان للطلب نفسِه ⟵ يُرسَل مرّةً واحدة** والثاني ٤٠٩",
+      [[x1.status, x2.status].sort(), (await sentOn("physio", C2)) - k0, await stageOf(k1.body?.id)], [[200, 409], 100_000, "approved"]);
+    const k2 = await lateOn(S.acc, C2, 100_000, "تجربة اعتمادٍ ورفضٍ معاً");
+    await http("POST", `${CR}/${k2.body?.id}/approve`, S.mgr, {});
+    const k1s = await sentOn("physio", C2);
+    const [ap, rj] = await Promise.all([http("POST", `${CR}/${k2.body?.id}/approve`, S.admin, {}), http("POST", `${CR}/${k2.body?.id}/reject`, S.admin, { note: "رفضٌ متزامن" })]);
+    const st2 = await stageOf(k2.body?.id), moved2 = (await sentOn("physio", C2)) - k1s;
+    check((st2 === "approved" && moved2 === 100_000 && ap.status === 200 && rj.status === 409)
+      || (st2 === "rejected" && moved2 === 0 && rj.status === 200 && ap.status === 409),
+      "ك٢. **اعتمادٌ ورفضٌ معاً ⟵ واحدٌ منهما وحده**: لا طلبَ مرفوضٌ نُفّذ", JSON.stringify({ st2, moved2, ap: ap.status, rj: rj.status }));
+
+    //  الرصيدُ في الأيّام اللاحقة: دفترُ العلاج الطبيعي بلا تسويات، ثمّ تسويتان تستنفدان الذمّة.
+    const balP = async (day: string) => Number((await q(`SELECT
+      (SELECT COALESCE(SUM(amount),0) FROM cash_book_entries WHERE branch_id=$1 AND book='physio' AND kind='custody_out' AND deleted_at IS NULL AND entry_date<=$2)
+    - (SELECT COALESCE(SUM(received_amount+hospital_share),0) FROM hospital_custody_settlements WHERE branch_id=$1 AND book='physio' AND deleted_at IS NULL AND settled_on<=$2) AS b`,
+      [DQ, day]))[0].b);
+    for (const x of (await http("GET", `/api/cash-book/custody/settlements?branchId=${DQ}&book=physio`, S.admin)).body ?? []) {
+      await http("DELETE", `/api/cash-book/custody/settlements/${x.id}`, S.admin);
+    }
+    const settleP = (date: string, from: string, to: string, received: number) =>
+      http("POST", "/api/cash-book/custody/settlements", S.admin, { branchId: DQ, book: "physio", date, from, to, received, share: 0, refundShare: 0 });
+    const b2 = await balP(C2);
+    const P1 = await settleP(C2, C1, C1, b2 - 10_000);
+    const P2 = await settleP(TODAY, C2, TODAY, await balP(TODAY));
+    same("ك٣أ. تمهيد: تسويتان تستنفدان الذمّة", [b2 > 10_000, P1.status, P2.status, await balP(TODAY)], [true, 200, 200, 0]);
+    const k3 = await http("POST", CR, S.admin, { targetType: "settlement", targetId: P1.body?.id, after: { received: b2 - 5_000, share: 0, refundShare: 0 }, reason: "تجربة الرصيد اللاحق" });
+    same("ك٣. **رفعُ تسويةٍ أقدم يأخذ ما استهلكته التسويةُ اللاحقة ⟵ ٤٠٩** ولا يتحرّك شيء",
+      [k3.status, await balP(TODAY), (await q(`SELECT deleted_at FROM hospital_custody_settlements WHERE id=$1`, [P1.body?.id]))[0]?.deleted_at === null],
+      [409, 0, true]);
+    const k3b = await http("POST", CR, S.admin, { targetType: "settlement", targetId: P1.body?.id, after: { received: b2 - 20_000, share: 0, refundShare: 0 }, reason: "إنقاصٌ مسموح" });
+    same("ك٣ب. وإنقاصُها يمرّ", [k3b.status, await balP(TODAY)], [200, 10_000]);
+
+    //  مستحقّ الاسترجاع: استرجاعٌ يومَ C2 يُحصَّل نصفُه يومَها، ثمّ يُحصَّل كلُّ الباقي اليوم — فرفعُ الأولى يحصّل مرّتين.
+    const r4 = await refund(B.id, B.caseId, 100_000, true);
+    await q(`UPDATE payments SET date = $1::timestamp WHERE id = (SELECT payment_id FROM patient_refund_requests WHERE id = $2)`, [`${C2} 09:00:00`, r4.body?.id]);
+    const settleR = (date: string, refundShare: number) =>
+      http("POST", "/api/cash-book/custody/settlements", S.admin, { branchId: DQ, book: "devices", date, from: date, to: date, received: 0, share: 0, refundShare });
+    const R1 = await settleR(C2, 5_000);
+    const outT = (await sheet("devices", TODAY, S.admin))?.custodyBox?.refundOwed?.outstanding;
+    const R2 = await settleR(TODAY, outT);
+    const k4 = await http("POST", CR, S.admin, { targetType: "settlement", targetId: R1.body?.id, after: { received: 0, share: 0, refundShare: 10_000 }, reason: "تجربة التحصيل مرّتين" });
+    same("ك٤. **رفعُ مستحقّ الاسترجاع في تسويةٍ أقدم يحصّل ما حُصّل بعدها ⟵ ٤٠٩**",
+      [r4.status, R1.status, R2.status, outT > 0, k4.status, (await sheet("devices", TODAY, S.admin))?.custodyBox?.refundOwed?.collected
+        - (await sheet("devices", TODAY, S.admin))?.custodyBox?.refundOwed?.owedTotal],
+      [201, 200, 200, true, 409, 0]);
   } finally {
     await cleanup();
     await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [USERS]).catch(() => undefined);

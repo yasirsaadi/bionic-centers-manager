@@ -4,7 +4,8 @@
 // • **مرحلتان**: مديرُ الفرع (`manager`) ثمّ المسؤول (`admin`) — ولا يتغيّر رقمٌ قبل اعتماد المسؤول. طلبُ مدير الفرع، أو فرعٌ لا مديرَ فيه
 //   غيرُ الطالب، يبدأ عند المسؤول. والمسؤولُ نفسُه يغيّر مباشرةً (صفٌّ معتمَد للسجلّ).
 // • **خارجَ تحويل الاعتماد المتأخّر** (§4.jy) عمداً: مديرُ الفرع خطوةٌ إلزامية هنا من البداية، فلا يُنفَّذ طلبٌ باعتماد شخصٍ واحد.
-// • **التنفيذ** بكاتبَي الذمّة (`changeSendAmount` · `changeSettlementNumbers`) بأرقام لحظة الطلب: تغيّرت ⟵ ٤٠٩ والطلبُ باقٍ عند المسؤول.
+// • **التنفيذ** بكاتبَي الذمّة (`changeSendAmountTx` · `changeSettlementNumbersTx` · `sendToCustodyTx`) بأرقام لحظة الطلب، في معاملة إغلاق الطلب
+//   نفسِها بعد قفل صفّه: تغيّرت ⟵ ٤٠٩ والطلبُ باقٍ عند المسؤول.
 // • طلبٌ مفتوحٌ واحد لكلّ هدف (`uq_ccr_open_target`). والتنبيهات: المديرُ `approval_escalated` موجَّهاً، والمسؤولُ `money_correction_pending`،
 //   والطالبُ `hospital_delivery_decided` — أنواعٌ قائمة بنصٍّ يقول ما هو، بلا نوعٍ جديد.
 import { sql } from "drizzle-orm";
@@ -89,21 +90,21 @@ function parseAfter(type: CustodyChangeTarget, raw: any) {
 //  بالحقول لا بنصّ JSON — `jsonb` يعيد ترتيب المفاتيح.
 const sameNumbers = (a: any, b: any) => Object.keys(b).every((k) => Number(a[k]) === Number(b[k])) && Object.keys(a).length === Object.keys(b).length;
 
-/** التنفيذ — بأرقام لحظة الطلب. يُرجع رقمَ الهدف بعده (التسويةُ الجديدة تحمل رقماً جديداً). */
-async function execute(r: Pick<ChangeRequestRow, "id" | "targetType" | "targetId" | "beforeValues" | "afterValues"> & { branchId: number; book: CashBook },
-  actor: Actor, label: string): Promise<number> {
+/** التنفيذ — بأرقام لحظة الطلب، **داخل معاملة المُستدعي** فيُكتب مع إغلاق الطلب ذرّةً واحدة (مراجعةُ Codex على #977 و#978).
+ *  يُرجع رقمَ الهدف بعده (التسويةُ الجديدة تحمل رقماً جديداً)، والقيودُ المحاسبية إلى `after` بعد التثبيت. */
+async function execute(tx: any, r: Pick<ChangeRequestRow, "id" | "targetType" | "targetId" | "beforeValues" | "afterValues"> & { branchId: number; book: CashBook },
+  actor: Actor, label: string, after: custody.AfterCommit): Promise<number> {
   if (r.targetType === "late_send") {
-    const row: any = await custody.sendToCustody({
+    const row: any = await custody.sendToCustodyTx(tx, {
       branchId: r.branchId, book: r.book, day: String(r.afterValues.day), amount: Number(r.afterValues.amount), note: label.slice(0, 500), userId: actor.userId,
     });
     return Number(row.id);
   }
   if (r.targetType === "send") {
-    await custody.changeSendAmount(r.targetId, Number(r.beforeValues.amount), Number(r.afterValues.amount));
+    await custody.changeSendAmountTx(tx, r.targetId, Number(r.beforeValues.amount), Number(r.afterValues.amount));
     return r.targetId;
   }
-  const row = await custody.changeSettlementNumbers(r.targetId, r.beforeValues, r.afterValues, { userId: actor.userId, label });
-  return row.id;
+  return await custody.changeSettlementNumbersTx(tx, r.targetId, r.beforeValues, r.afterValues, { userId: actor.userId, label }, after);
 }
 
 const branchName = async (id: number) => ((await db.execute(sql`SELECT name FROM branches WHERE id = ${id}`)).rows as any[])[0]?.name ?? `#${id}`;
@@ -152,7 +153,7 @@ export async function requestChange(actor: Actor, p: {
   if (reason.length < CUSTODY_CHANGE_REASON_MIN) throw new CashBookError(400, type === "late_send" ? "اكتب سبب الإرسال المتأخّر" : "اكتب سبب التغيير");
   let targetId: number;
   let t: { branchId: number; book: CashBook; day: string; before: any };
-  let after: any;
+  let after0: any;
   if (type === "late_send") {
     const branchId = Number(p.branchId), book = p.book === "devices" || p.book === "physio" ? p.book : null;
     if (!Number.isInteger(branchId) || !book) throw new CashBookError(400, "اختر الدفتر");
@@ -161,13 +162,13 @@ export async function requestChange(actor: Actor, p: {
     if (amount > c.sendable) throw new CashBookError(409, custodySendExceeds(c.sendable));
     targetId = lateSendTargetId(c.day);
     t = { branchId, book, day: c.day, before: { day: c.day, income: c.income, sent: c.sent } };
-    after = { day: c.day, amount };
+    after0 = { day: c.day, amount };
   } else {
     targetId = Number(p.targetId);
     if (!Number.isInteger(targetId) || targetId <= 0) throw new CashBookError(400, "اختر السطر أو التسوية");
     t = await loadTarget(type, targetId);
-    after = parseAfter(type, p.after);
-    if (sameNumbers(after, t.before)) throw new CashBookError(400, "الأرقام الجديدة هي نفسُها — لا تغيير");
+    after0 = parseAfter(type, p.after);
+    if (sameNumbers(after0, t.before)) throw new CashBookError(400, "الأرقام الجديدة هي نفسُها — لا تغيير");
   }
   if (!actor.isAdmin && !actor.branches.includes(t.branchId)) throw new CashBookError(403, "ليس من فروعك");
   const audit = (id: number, action: string, notes: string, newValues: any) => logAudit({
@@ -182,14 +183,18 @@ export async function requestChange(actor: Actor, p: {
     //  صفٌّ معتمَد للسجلّ بعد أن ينجح التنفيذ.
     const who = actor.isAdmin ? "المسؤول" : "مدير الفرع";
     const label = type === "late_send" ? `إرسالٌ متأخّر من ${who} (${actor.name ?? "—"}): ${reason}` : `تغيير المسؤول (${actor.name ?? "—"}): ${reason}`;
-    const resultId = await execute({ id: 0, targetType: type, targetId, beforeValues: t.before, afterValues: after, branchId: t.branchId, book: t.book }, actor, label);
-    const r = await db.execute(sql`
-      INSERT INTO custody_change_requests (branch_id, book, target_type, target_id, before_values, after_values, reason, stage,
-             requested_by, requested_by_name, decided_by, decided_by_name, decided_at, decision_note, result_id)
-      VALUES (${t.branchId}, ${t.book}, ${type}, ${targetId}, ${JSON.stringify(t.before)}::jsonb, ${JSON.stringify(after)}::jsonb, ${reason}, 'approved',
-              ${actor.userId}, ${actor.name}, ${actor.userId}, ${actor.name}, now(), ${`تنفيذٌ مباشر من ${who}`}, ${resultId}) RETURNING id`);
-    const id = Number((r.rows as any[])[0].id);
-    await audit(id, "update", `${type === "late_send" ? "" : "تغيير "}${targetLabel(type, targetId)} مباشرةً من ${who} — ${custodyChangeLines(type, t.before, after).join(" · ")} — السبب: ${reason}`, { ...after, resultId });
+    const after: custody.AfterCommit = [];
+    const { id, resultId } = await db.transaction(async (tx: any) => {
+      const resultId = await execute(tx, { id: 0, targetType: type, targetId, beforeValues: t.before, afterValues: after0, branchId: t.branchId, book: t.book }, actor, label, after);
+      const r = await tx.execute(sql`
+        INSERT INTO custody_change_requests (branch_id, book, target_type, target_id, before_values, after_values, reason, stage,
+               requested_by, requested_by_name, decided_by, decided_by_name, decided_at, decision_note, result_id)
+        VALUES (${t.branchId}, ${t.book}, ${type}, ${targetId}, ${JSON.stringify(t.before)}::jsonb, ${JSON.stringify(after0)}::jsonb, ${reason}, 'approved',
+                ${actor.userId}, ${actor.name}, ${actor.userId}, ${actor.name}, now(), ${`تنفيذٌ مباشر من ${who}`}, ${resultId}) RETURNING id`);
+      return { id: Number((r.rows as any[])[0].id), resultId };
+    });
+    await custody.runAfterCommit(after);
+    await audit(id, "update", `${type === "late_send" ? "" : "تغيير "}${targetLabel(type, targetId)} مباشرةً من ${who} — ${custodyChangeLines(type, t.before, after0).join(" · ")} — السبب: ${reason}`, { ...after0, resultId });
     return { ...(await one(id))!, executed: true };
   }
 
@@ -202,14 +207,14 @@ export async function requestChange(actor: Actor, p: {
     const r = await db.execute(sql`
       INSERT INTO custody_change_requests (branch_id, book, target_type, target_id, before_values, after_values, reason, stage,
              requested_by, requested_by_name, manager_note)
-      VALUES (${t.branchId}, ${t.book}, ${type}, ${targetId}, ${JSON.stringify(t.before)}::jsonb, ${JSON.stringify(after)}::jsonb, ${reason}, ${stage},
+      VALUES (${t.branchId}, ${t.book}, ${type}, ${targetId}, ${JSON.stringify(t.before)}::jsonb, ${JSON.stringify(after0)}::jsonb, ${reason}, ${stage},
               ${actor.userId}, ${actor.name}, ${note}) RETURNING id`);
     id = Number((r.rows as any[])[0].id);
   } catch (e: any) {
     if (String(e?.code) === "23505") throw new CashBookError(409, type === "late_send" ? "لهذا اليوم طلبُ إرسالٍ مفتوح — انتظر قراره" : "على هذا الرقم طلبُ تغييرٍ مفتوح — انتظر قراره");
     throw e;
   }
-  await audit(id, "request", `طلب تغيير ${targetLabel(type, targetId)} — ${custodyChangeLines(type, t.before, after).join(" · ")} — السبب: ${reason} — ${CUSTODY_CHANGE_STAGE_LABELS[stage]}`, { ...after, stage });
+  await audit(id, "request", `طلب تغيير ${targetLabel(type, targetId)} — ${custodyChangeLines(type, t.before, after0).join(" · ")} — السبب: ${reason} — ${CUSTODY_CHANGE_STAGE_LABELS[stage]}`, { ...after0, stage });
   const row = (await one(id))!;
   await notifyStage(row, managers.map((m) => m.id)).catch((e) => console.error("[custody-change] notify failed:", e));
   return { ...row, executed: false };
@@ -267,10 +272,18 @@ export async function decideChange(actor: Actor, id: number, approve: boolean, n
 
   //  المسؤول: التنفيذ أوّلاً (بأرقام الطلب)، ثمّ يُغلق الطلب — والانحرافُ ٤٠٩ والطلبُ باقٍ عنده.
   const label = `اعتماد طلب #${id} (من ${r.requestedByName ?? "—"}${r.managerByName ? `، ومدير الفرع ${r.managerByName}` : ""}): ${r.reason}`;
-  const resultId = await execute(r, actor, label);
-  await db.execute(sql`
-    UPDATE custody_change_requests SET stage = 'approved', decided_by = ${actor.userId}, decided_by_name = ${actor.name}, decided_at = now(),
-           decision_note = ${note}, result_id = ${resultId} WHERE id = ${id} AND stage = 'admin'`);
+  //  ذرّةٌ واحدة: قفلُ صفّ الطلب وإعادةُ فحص مرحلته، ثمّ التنفيذ، ثمّ إغلاقُه — فاعتمادان متزامنان لا ينفّذان مرّتين،
+  //  ورفضٌ متزامن ينتظر القفل ثمّ لا يجد الطلبَ مفتوحاً (أو يسبق فلا يُنفَّذ شيء). مراجعةُ Codex على #977 و#978.
+  const after: custody.AfterCommit = [];
+  await db.transaction(async (tx: any) => {
+    const locked = ((await tx.execute(sql`SELECT stage FROM custody_change_requests WHERE id = ${id} FOR UPDATE`)).rows as any[])[0];
+    if (!locked || locked.stage !== "admin") throw new CashBookError(409, "أُغلق هذا الطلب — حدّث الصفحة");
+    const resultId = await execute(tx, r, actor, label, after);
+    await tx.execute(sql`
+      UPDATE custody_change_requests SET stage = 'approved', decided_by = ${actor.userId}, decided_by_name = ${actor.name}, decided_at = now(),
+             decision_note = ${note}, result_id = ${resultId} WHERE id = ${id} AND stage = 'admin'`);
+  });
+  await custody.runAfterCommit(after);
   await audit("approve", `اعتماد المسؤول ونُفّذ: ${targetLabel(r.targetType, r.targetId)} — ${custodyChangeLines(r.targetType, r.beforeValues, r.afterValues).join(" · ")}`);
   const row = (await one(id))!;
   await notifyDecided(row).catch(() => undefined);

@@ -204,21 +204,64 @@ export async function custodyBoxFor(branchId: number, cfg: BranchCashConfig, boo
 
 /** **«نهاية الوارد»** — يُرسَل مبلغٌ من قاصة المركز إلى قاصة الذمّة، لا يتجاوز وارد اليوم الذي لم يُرسَل. */
 export async function sendToCustody(p: { branchId: number; book: CashBook; day: string; amount: number; note: string | null; userId: number | null }) {
+  return await db.transaction(async (tx: any) => await sendToCustodyTx(tx, p));
+}
+
+/** الإرسالُ داخل معاملة المُستدعي — ليُكتب مع إغلاق طلبه في المعاملة نفسِها (مراجعةُ Codex على #978). */
+export async function sendToCustodyTx(tx: any, p: { branchId: number; book: CashBook; day: string; amount: number; note: string | null; userId: number | null }) {
   const b = await branchConfigOf(p.branchId);
   if (!b || !custodyApplies(b.config, p.day)) throw new CashBookError(400, `قاصة ذمة المستشفى لفرع ذي قار من ${HOSPITAL_CUSTODY_START}`);
-  return await db.transaction(async (tx: any) => {
-    await lockDay(tx, p.branchId, p.book, p.day);
-    await lockCustody(tx, p.branchId, p.book);
-    const { income } = await dayCustodyIncome(p.branchId, b.config, p.book, p.day, tx);
-    const sent = await sentSum(p.branchId, p.book, p.day, addDays(p.day, 1), tx);
-    const available = custodySendable(income, sent);
-    if (p.amount > available) throw new CashBookError(409, custodySendExceeds(available));
-    const [row] = await rows(tx, sql`
-      INSERT INTO cash_book_entries (branch_id, book, entry_date, kind, amount, note, created_by)
-      VALUES (${p.branchId}, ${p.book}, ${p.day}, 'custody_out', ${p.amount}, ${p.note}, ${p.userId}) RETURNING *`);
-    return row;
-  });
+  //  ترتيبُ الأقفال الواحد في الذمّة كلِّها: الذمّةُ ثمّ اليوم.
+  await lockCustody(tx, p.branchId, p.book);
+  await lockDay(tx, p.branchId, p.book, p.day);
+  const { income } = await dayCustodyIncome(p.branchId, b.config, p.book, p.day, tx);
+  const sent = await sentSum(p.branchId, p.book, p.day, addDays(p.day, 1), tx);
+  const available = custodySendable(income, sent);
+  if (p.amount > available) throw new CashBookError(409, custodySendExceeds(available));
+  const [row] = await rows(tx, sql`
+    INSERT INTO cash_book_entries (branch_id, book, entry_date, kind, amount, note, created_by)
+    VALUES (${p.branchId}, ${p.book}, ${p.day}, 'custody_out', ${p.amount}, ${p.note}, ${p.userId}) RETURNING *`);
+  return row;
 }
+
+/**
+ * **رصيدُ الذمّة لا ينزل تحت الصفر في أيّ يومٍ من `fromDay` فما بعد** (مراجعةُ Codex على #977): التسويةُ تُفحص برصيد يومها، فتغييرُ
+ * تسويةٍ أقدم أو إرسالٍ أقدم يمسّ ما استهلكته تسوياتٌ لاحقة. أدنى رصيدٍ يقع في يوم تسوية — فتُفحص أيّامُ التسويات من `fromDay`
+ * ومعها `fromDay`. يُرجع أدنى يومٍ سالب أو null. داخل قفل الذمّة.
+ */
+async function firstNegativeCustodyDay(tx: Tx, branchId: number, book: CashBook, fromDay: string): Promise<{ day: string; balance: number } | null> {
+  const all = await rows<{ day: string; bal: string }>(tx, sql`
+    WITH days AS (
+      SELECT DISTINCT settled_on AS d FROM hospital_custody_settlements
+       WHERE branch_id = ${branchId} AND book = ${book} AND deleted_at IS NULL AND settled_on >= ${fromDay}
+      UNION SELECT ${fromDay}::date)
+    SELECT d::text AS day,
+           (SELECT COALESCE(SUM(e.amount), 0) FROM cash_book_entries e
+             WHERE e.branch_id = ${branchId} AND e.book = ${book} AND e.kind = 'custody_out' AND e.deleted_at IS NULL
+               AND e.entry_date >= ${HOSPITAL_CUSTODY_START} AND e.entry_date <= days.d)
+         - (SELECT COALESCE(SUM(s.received_amount + s.hospital_share), 0) FROM hospital_custody_settlements s
+             WHERE s.branch_id = ${branchId} AND s.book = ${book} AND s.deleted_at IS NULL
+               AND s.settled_on >= ${HOSPITAL_CUSTODY_START} AND s.settled_on <= days.d) AS bal
+      FROM days ORDER BY d`);
+  const neg = all.find((x) => Number(x.bal) < 0);
+  return neg ? { day: neg.day, balance: Number(neg.bal) } : null;
+}
+
+/** المحصَّلُ من مستحقّ الاسترجاع لا يتجاوز المستحقَّ حتى أيّ يومِ تسويةٍ من `fromDay` فما بعد — فلا يُحصَّل الشيءُ مرّتين. */
+async function firstOvercollectedRefundDay(tx: Tx, branchId: number, cfg: BranchCashConfig, book: CashBook, fromDay: string) {
+  const days = await rows<{ d: string }>(tx, sql`
+    SELECT DISTINCT settled_on::text AS d FROM hospital_custody_settlements
+     WHERE branch_id = ${branchId} AND book = ${book} AND deleted_at IS NULL AND settled_on >= ${fromDay} AND refund_share_received > 0
+     ORDER BY 1`);
+  for (const { d } of days) {
+    const owed = (await refundOwedItems(branchId, cfg, book, d, tx)).reduce((t, i) => t + i.share, 0);
+    const collected = await refundCollectedSum(branchId, book, d, tx);
+    if (collected > owed) return { day: d, over: collected - owed };
+  }
+  return null;
+}
+
+const fmtDay = (d: string) => d.split("-").reverse().join("/");
 
 /** معاينةُ التسوية قبل الحفظ: ما أُرسل في الأيّام المؤشَّرة يوماً يوماً، والتسويةُ المتداخلة إن وُجدت، ورصيدُ الذمّة. */
 export async function previewSettlement(branchId: number, cfg: BranchCashConfig, book: CashBook, from: string, to: string, settledOn: string) {
@@ -303,6 +346,17 @@ async function insertSettlementTx(tx: any, p: SettlementInput, cfg: BranchCashCo
   }
   await tx.execute(sql`UPDATE hospital_custody_settlements SET return_entry_id = ${entry.id}, share_expense_id = ${expenseId}, delivery_id = ${deliveryId}
                         WHERE id = ${s.id}`);
+  //  تسويةٌ بيومٍ أقدم (أو تغييرُ أرقامها) لا تأخذ ما استهلكته تسوياتٌ بعدها (مراجعةُ Codex على #977) — يُفحص كلُّ يومٍ بعدها.
+  const neg = await firstNegativeCustodyDay(tx, p.branchId, p.book, p.settledOn);
+  if (neg) {
+    throw new CashBookError(409, `لا يُنفَّذ — تصير قاصة ذمة المستشفى ${neg.balance.toLocaleString("en-US")} يوم ${fmtDay(neg.day)} بسبب تسويةٍ بعد هذه. غيّر التسوية اللاحقة أوّلاً`);
+  }
+  if (refundShare > 0) {
+    const over = await firstOvercollectedRefundDay(tx, p.branchId, cfg, p.book, p.settledOn);
+    if (over) {
+      throw new CashBookError(409, `لا يُنفَّذ — يصير المحصَّل من مستحقّ الاسترجاع حتى يوم ${fmtDay(over.day)} أكثر من المستحقّ بـ${over.over.toLocaleString("en-US")} (حُصّل في تسويةٍ لاحقة)`);
+    }
+  }
   return s.id;
 }
 
@@ -367,6 +421,21 @@ export const settlementNumbersOf = (s: SettlementRow) =>
  */
 export async function changeSettlementNumbers(id: number, expected: { received: number; share: number; refundShare: number },
   next: { received: number; share: number; refundShare: number }, by: { userId: number | null; label: string }) {
+  const after: AfterCommit = [];
+  const newId = await db.transaction(async (tx: any) => await changeSettlementNumbersTx(tx, id, expected, next, by, after));
+  await runAfterCommit(after);
+  return withWarnings((await getSettlement(newId))!);
+}
+
+/** ما يُنفَّذ بعد أن تُثبَّت المعاملة — القيودُ المحاسبية تقرأ ما كُتب فيها. */
+export type AfterCommit = Array<() => Promise<void>>;
+export async function runAfterCommit(after: AfterCommit) {
+  for (const f of after) await f().catch((e) => console.error("[hospital-custody] after-commit failed:", e));
+}
+
+/** تغييرُ أرقام تسويةٍ داخل معاملة المُستدعي — والقيودُ تُضاف إلى `after` لتُنفَّذ بعد التثبيت. يُرجع رقمَ التسوية الجديدة. */
+export async function changeSettlementNumbersTx(tx: any, id: number, expected: { received: number; share: number; refundShare: number },
+  next: { received: number; share: number; refundShare: number }, by: { userId: number | null; label: string }, after: AfterCommit): Promise<number> {
   const cur = await getSettlement(id);
   if (!cur) throw new CashBookError(409, `التسوية رقم ${id} حُذفت أو تغيّرت منذ الطلب — لا يُنفَّذ`);
   const input: SettlementInput = {
@@ -376,24 +445,20 @@ export async function changeSettlementNumbers(id: number, expected: { received: 
     userId: cur.createdBy, userName: cur.createdByName,
   };
   const cfg = await settlementPrecheck(input);
-  const newId = await db.transaction(async (tx: any) => {
-    await lockCustody(tx, cur.branchId, cur.book);
-    await lockDay(tx, cur.branchId, cur.book, cur.settledOn);
-    const [now] = await rows<SettlementRow>(tx, sql`${SELECT_SETTLEMENT} WHERE id = ${id} AND deleted_at IS NULL FOR UPDATE`);
-    const cur2 = now ? settlementNumbersOf(now) : null;
-    if (!cur2 || cur2.received !== Number(expected.received) || cur2.share !== Number(expected.share) || cur2.refundShare !== Number(expected.refundShare)) {
-      throw new CashBookError(409, `أرقام التسوية رقم ${id} تغيّرت منذ الطلب — لا يُنفَّذ`);
-    }
-    await voidSettlementTx(tx, now, by.userId);
-    return await insertSettlementTx(tx, input, cfg);
-  });
-  if (cur.shareExpenseId) {
-    await reverseJournalForSource("expense", cur.shareExpenseId, by.userId, `${by.label} — تغيير التسوية رقم ${id}`)
-      .catch((e) => console.error("[hospital-custody] reverse journal failed:", e));
+  await lockCustody(tx, cur.branchId, cur.book);
+  await lockDay(tx, cur.branchId, cur.book, cur.settledOn);
+  const [now] = await rows<SettlementRow>(tx, sql`${SELECT_SETTLEMENT} WHERE id = ${id} AND deleted_at IS NULL FOR UPDATE`);
+  const cur2 = now ? settlementNumbersOf(now) : null;
+  if (!cur2 || cur2.received !== Number(expected.received) || cur2.share !== Number(expected.share) || cur2.refundShare !== Number(expected.refundShare)) {
+    throw new CashBookError(409, `أرقام التسوية رقم ${id} تغيّرت منذ الطلب — لا يُنفَّذ`);
   }
-  const row = (await getSettlement(newId))!;
-  await journalSettlementExpense(row, by.userId);
-  return withWarnings(row);
+  await voidSettlementTx(tx, now, by.userId);
+  const newId = await insertSettlementTx(tx, input, cfg);
+  after.push(async () => {
+    if (cur.shareExpenseId) await reverseJournalForSource("expense", cur.shareExpenseId, by.userId, `${by.label} — تغيير التسوية رقم ${id}`);
+  });
+  after.push(async () => { const row = await getSettlement(newId); if (row) await journalSettlementExpense(row, by.userId); });
+  return newId;
 }
 
 /** سطرُ «نهاية الوارد» القائم — أو null. */
@@ -416,26 +481,33 @@ export async function listSends(branchId: number, book: CashBook, limit = 120) {
  * ولا يُنزل الذمّةَ تحت ما سُوّي منها. و`expected` المبلغُ لحظةَ الطلب: تغيّر أو حُذف السطر ⟵ ٤٠٩.
  */
 export async function changeSendAmount(id: number, expected: number, amount: number) {
+  return await db.transaction(async (tx: any) => await changeSendAmountTx(tx, id, expected, amount));
+}
+
+export async function changeSendAmountTx(tx: any, id: number, expected: number, amount: number) {
   const cur = await getCustodyOut(id);
   if (!cur) throw new CashBookError(409, `سطر «نهاية الوارد» رقم ${id} حُذف منذ الطلب — لا يُنفَّذ`);
   const b = await branchConfigOf(cur.branchId);
   if (!b) throw new CashBookError(400, "الفرع غير موجود");
-  return await db.transaction(async (tx: any) => {
-    await lockDay(tx, cur.branchId, cur.book, cur.day);
-    await lockCustody(tx, cur.branchId, cur.book);
-    const [now] = await rows<{ amount: number }>(tx, sql`SELECT amount FROM cash_book_entries WHERE id = ${id} AND deleted_at IS NULL FOR UPDATE`);
-    if (!now || Number(now.amount) !== expected) throw new CashBookError(409, `مبلغ «نهاية الوارد» رقم ${id} تغيّر منذ الطلب — لا يُنفَّذ`);
-    const { income } = await dayCustodyIncome(cur.branchId, b.config, cur.book, cur.day, tx);
-    const others = (await sentSum(cur.branchId, cur.book, cur.day, addDays(cur.day, 1), tx)) - expected;
-    const available = custodySendable(income, others);
-    if (amount > available) throw new CashBookError(409, custodySendExceeds(available));
-    const balance = await custodyBalanceAll(cur.branchId, cur.book, tx);
-    if (balance - expected + amount < 0) {
-      throw new CashBookError(409, `لا يُنفَّذ — سُوّي من قاصة الذمّة ما يجعل رصيدها ${(balance - expected + amount).toLocaleString("en-US")}. غيّر التسوية أوّلاً`);
-    }
-    const [row] = await rows(tx, sql`UPDATE cash_book_entries SET amount = ${amount}, updated_at = now() WHERE id = ${id} RETURNING *`);
-    return row;
-  });
+  await lockCustody(tx, cur.branchId, cur.book);
+  await lockDay(tx, cur.branchId, cur.book, cur.day);
+  const [now] = await rows<{ amount: number }>(tx, sql`SELECT amount FROM cash_book_entries WHERE id = ${id} AND deleted_at IS NULL FOR UPDATE`);
+  if (!now || Number(now.amount) !== expected) throw new CashBookError(409, `مبلغ «نهاية الوارد» رقم ${id} تغيّر منذ الطلب — لا يُنفَّذ`);
+  const { income } = await dayCustodyIncome(cur.branchId, b.config, cur.book, cur.day, tx);
+  const others = (await sentSum(cur.branchId, cur.book, cur.day, addDays(cur.day, 1), tx)) - expected;
+  const available = custodySendable(income, others);
+  if (amount > available) throw new CashBookError(409, custodySendExceeds(available));
+  const balance = await custodyBalanceAll(cur.branchId, cur.book, tx);
+  if (balance - expected + amount < 0) {
+    throw new CashBookError(409, `لا يُنفَّذ — سُوّي من قاصة الذمّة ما يجعل رصيدها ${(balance - expected + amount).toLocaleString("en-US")}. غيّر التسوية أوّلاً`);
+  }
+  const [row] = await rows(tx, sql`UPDATE cash_book_entries SET amount = ${amount}, updated_at = now() WHERE id = ${id} RETURNING *`);
+  //  إنقاصُ إرسالٍ أقدم يمسّ ما استهلكته تسويةٌ بعده ولو بقي الرصيدُ الآن موجباً.
+  const neg = amount < expected ? await firstNegativeCustodyDay(tx, cur.branchId, cur.book, cur.day) : null;
+  if (neg) {
+    throw new CashBookError(409, `لا يُنفَّذ — تصير قاصة ذمة المستشفى ${neg.balance.toLocaleString("en-US")} يوم ${fmtDay(neg.day)} بسبب تسويةٍ بعد هذا الإرسال. غيّر التسوية أوّلاً`);
+  }
+  return row;
 }
 
 /** التسويةُ التي كتبت هذا السطر — لا يُعدَّل سطرُ العودة ولا مصروفُ نسبتها إلّا بحذف التسوية نفسِها. */
@@ -455,8 +527,12 @@ export async function deleteCustodyOut(entry: { id: number; branchId: number; bo
     if (entry.amount > balance) {
       throw new CashBookError(409, `لا يُحذف — سُوّي من قاصة الذمّة ما يجعل رصيدها ${(balance - entry.amount).toLocaleString("en-US")}. احذف التسوية أوّلاً`);
     }
-    const [row] = await rows(tx, sql`UPDATE cash_book_entries SET deleted_at = now(), deleted_by = ${userId}, updated_at = now()
-                                      WHERE id = ${entry.id} AND deleted_at IS NULL RETURNING *`);
+    const [row] = await rows<any>(tx, sql`UPDATE cash_book_entries SET deleted_at = now(), deleted_by = ${userId}, updated_at = now()
+                                      WHERE id = ${entry.id} AND deleted_at IS NULL RETURNING *, entry_date::text AS day_text`);
+    const neg = row ? await firstNegativeCustodyDay(tx, entry.branchId, entry.book as CashBook, row.day_text) : null;
+    if (neg) {
+      throw new CashBookError(409, `لا يُحذف — تصير قاصة ذمة المستشفى ${neg.balance.toLocaleString("en-US")} يوم ${fmtDay(neg.day)} بسبب تسويةٍ بعد هذا الإرسال. احذف التسوية أوّلاً`);
+    }
     return row ?? null;
   });
 }
