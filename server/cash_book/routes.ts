@@ -135,6 +135,8 @@ export function registerCashBookRoutes(app: Express, isAuthenticated: any) {
         ...sheet, today,
         canWrite: canWriteDay(g.s, day, today, sheet.opening?.date ?? null),
         isAdmin: Boolean(g.s.isAdmin), userId: g.s.userId ?? null,
+        //  «نهاية الوارد» ليومٍ فات (§4.jd التكملة ٥): مديرُ الفرع ينفّذ مباشرةً، وغيرُه يطلب.
+        isBranchManager: isBranchManagerSession(g.s),
         canManageExpenses: Boolean(g.s.isAdmin || g.s.permissions?.canManageAccounting),
         drBoxLines,
         //  سطورٌ عليها «طلب تصحيح» معلَّق (§4.ce) — «expense:12» و«cash_book_entry:7».
@@ -561,7 +563,9 @@ export function registerCashBookRoutes(app: Express, isAuthenticated: any) {
   app.post("/api/cash-book/custody/change-requests", isAuthenticated, async (req: Req, res) => {
     try {
       const type = req.body?.targetType;
-      const t = await custodyChanges.loadTarget(type === "send" ? "send" : "settlement", Number(req.body?.targetId));
+      //  «نهاية الوارد» ليومٍ فات (§4.jd التكملة ٥): الدفترُ من الجسم، ولا سطرَ قبله.
+      const t = type === "late_send" ? { branchId: req.body?.branchId, book: req.body?.book }
+        : await custodyChanges.loadTarget(type === "send" ? "send" : "settlement", Number(req.body?.targetId));
       const g = await gate(req, res, t.branchId, t.book);
       if (!g) return;
       res.json(await custodyChanges.requestChange(actorOf(req, g.s), req.body ?? {}));

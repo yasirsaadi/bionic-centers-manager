@@ -1094,7 +1094,7 @@ export const custodyChangeRequests = pgTable("custody_change_requests", {
   decisionNote: text("decision_note"),
   resultId: integer("result_id"),
 }, (t) => [
-  uniqueIndex("uq_ccr_open_target").on(t.targetType, t.targetId).where(sql`stage IN ('manager', 'admin')`),
+  uniqueIndex("uq_ccr_open_target2").on(t.branchId, t.book, t.targetType, t.targetId).where(sql`stage IN ('manager', 'admin')`),
   index("ix_ccr_open_branch").on(t.branchId, t.book).where(sql`stage IN ('manager', 'admin')`),
 ]);
 

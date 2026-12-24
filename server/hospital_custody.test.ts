@@ -416,6 +416,36 @@ async function main() {
       [409, before - 70_000]);
     await http("POST", `${CR}/${c5.body?.id}/reject`, S.admin, { note: "تجاوز" });
     same("ط١٣. الاستقبالُ لا يطلب", (await http("POST", CR, S.recv, { targetType: "send", targetId: sendRow?.id, after: { amount: 5 }, reason: "لا يحقّ" })).status, 403);
+
+    console.log("\n── ي. «نهاية الوارد» ليومٍ فات بتنبيهٍ ثمّ اعتماد (§4.jd التكملة ٥) ──");
+    await payOn(A.id, A.caseId, 300_000, C3, "علاج طبيعي");
+    const late = (s: any, day: string, amount: number, reason = "نسينا الإرسال في يومه") =>
+      http("POST", CR, s, { targetType: "late_send", branchId: DQ, book: "physio", day, after: { amount }, reason });
+    const sentC3 = async () => Number((await q(`SELECT COALESCE(SUM(amount),0) AS s FROM cash_book_entries WHERE branch_id=$1 AND book='physio'
+      AND kind='custody_out' AND deleted_at IS NULL AND entry_date=$2`, [DQ, C3]))[0].s);
+    same("ي١. الإرسالُ العاديّ ليومٍ فات للمحاسب ⟵ ٤٠٣ كما كان", (await send(S.acc, "physio", C3, 1000)).status, 403);
+    const l1 = await late(S.acc, C3, 200_000);
+    same("ي٢. **المحاسبُ يطلب ⟵ بانتظار مدير الفرع، ولا يُرسَل شيء**", [l1.status, l1.body?.stage, l1.body?.executed, await sentC3()], [200, "manager", false, 0]);
+    same("ي٣. طلبٌ ثانٍ لليوم نفسِه ⟵ ٤٠٩، وبلا سبب ⟵ ٤٠٠، واليومُ نفسُه ⟵ ٤٠٠، وقبل البدء ⟵ ٤٠٠، وفوق الوارد ⟵ ٤٠٩، والاستقبالُ ⟵ ٤٠٣",
+      [(await late(S.acc, C3, 1000)).status, (await late(S.acc, C3, 1000, "")).status, (await late(S.acc, TODAY, 1000)).status,
+       (await late(S.acc, PRE, 1000)).status, (await http("POST", CR, S.acc, { targetType: "late_send", branchId: DQ, book: "devices", day: C3, after: { amount: 999_999_999 }, reason: "تجاوز" })).status,
+       (await late(S.recv, C3, 1000)).status],
+      [409, 400, 400, 400, 409, 403]);
+    const lst2 = ((await http("GET", `${CR}?branchId=${DQ}&book=physio`, S.mgr)).body ?? []).find((x: any) => x.id === l1.body?.id);
+    same("ي٤. في القائمة للمدير بأثره", [lst2?.targetType, lst2?.rights, /قاصة المركز −200,000/.test(String(lst2?.impact?.[0]))], ["late_send", { approve: true, reject: true }, true]);
+    same("ي٥. **المسؤولُ لا يعتمد قبل المدير**", (await http("POST", `${CR}/${l1.body?.id}/approve`, S.admin, {})).status, 403);
+    const lm = await http("POST", `${CR}/${l1.body?.id}/approve`, S.mgr, {});
+    same("ي٦. اعتمادُ المدير ⟵ بانتظار المسؤول، ولم يُرسَل بعد", [lm.body?.stage, await sentC3()], ["admin", 0]);
+    const sh0 = await sheet("physio", TODAY, S.acc);
+    const la = await http("POST", `${CR}/${l1.body?.id}/approve`, S.admin, {});
+    const sh1 = await sheet("physio", TODAY, S.acc);
+    same("ي٧. **اعتمادُ المسؤول يرسل في يومه**: سطرٌ ٢٠٠ ألف في C3، وقاصة المركز اليوم −٢٠٠ والذمّة +٢٠٠",
+      [la.status, la.body?.stage, await sentC3(), sh1?.totals?.remaining - sh0?.totals?.remaining, sh1?.custodyBox?.remaining - sh0?.custodyBox?.remaining],
+      [200, "approved", 200_000, -200_000, 200_000]);
+    const lmDirect = await late({ ...S.mgr }, C3, 100_000, "المدير يرسل الباقي");
+    same("ي٨. **مديرُ الفرع يرسل مباشرةً** (طلبُ المالك «افتحه لمدير الفرع»)", [lmDirect.status, lmDirect.body?.executed, lmDirect.body?.stage, await sentC3()],
+      [200, true, "approved", 300_000]);
+    same("ي٩. لا باقٍ من وارد اليوم ⟵ ٤٠٩ للمدير", (await late(S.mgr, C3, 1)).status, 409);
   } finally {
     await cleanup();
     await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [USERS]).catch(() => undefined);

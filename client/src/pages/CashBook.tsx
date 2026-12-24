@@ -475,7 +475,9 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
         )}
         {/*  «قاصة ذمة المستشفى» (§4.jd) — الزرّان في اليوم الذي يكتب فيه صاحبُ الجلسة. */}
         {sheet.custodyBox && (
-          <CustodyBox box={sheet.custodyBox} branchId={branchId} book={book} day={day} canWrite={sheet.canWrite} isAdmin={sheet.isAdmin} />
+          <CustodyBox box={sheet.custodyBox} branchId={branchId} book={book} day={day} canWrite={sheet.canWrite} isAdmin={sheet.isAdmin}
+            lateSend={!sheet.canWrite && day < sheet.today && Boolean(sheet.opening?.date) && day >= (sheet.opening?.date ?? "")}
+            isBranchManager={Boolean((sheet as any).isBranchManager)} />
         )}
         {!sheet.reserves && <div className="border-4 border-double border-emerald-700 rounded-sm p-3 space-y-2 text-sm" data-testid="ratio-box">
           <h3 className="font-bold text-base text-emerald-800">نسبة العزل للدكتور</h3>

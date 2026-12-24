@@ -117,10 +117,13 @@ function useCustodyWrite(onDone?: () => void) {
 }
 
 /** المربّعُ في الدفتر — ومعه الزرّان لمن يكتب في هذا اليوم. */
-export function CustodyBox({ box, branchId, book, day, canWrite, isAdmin }: {
+export function CustodyBox({ box, branchId, book, day, canWrite, isAdmin, lateSend = false, isBranchManager = false }: {
   box: CustodyBoxState; branchId: number; book: Book; day: string; canWrite: boolean; isAdmin: boolean;
+  /** يومٌ فات والكتابةُ فيه مقفلة — «نهاية الوارد» بتنبيهٍ ثمّ اعتماد (§4.jd التكملة ٥). */
+  lateSend?: boolean; isBranchManager?: boolean;
 }) {
   const [send, setSend] = useState(false);
+  const [late, setLate] = useState(false);
   const [settle, setSettle] = useState(false);
   const [history, setHistory] = useState(false);
   return (
@@ -160,6 +163,14 @@ export function CustodyBox({ box, branchId, book, day, canWrite, isAdmin }: {
           </Button>
         </div>
       )}
+      {lateSend && !canWrite && box.sendable > 0 && (
+        <div className="pt-1">
+          <Button size="sm" variant="outline" className="w-full border-amber-700 text-amber-800" onClick={() => setLate(true)} data-testid="custody-late-send-open">
+            نهاية الوارد لهذا اليوم — {isBranchManager ? "بتنبيه" : "بتنبيهٍ ثمّ اعتماد"}
+          </Button>
+        </div>
+      )}
+      {late && <LateSendDialog box={box} branchId={branchId} book={book} day={day} isBranchManager={isBranchManager} onClose={() => setLate(false)} />}
       {send && <SendDialog box={box} branchId={branchId} book={book} day={day} onClose={() => setSend(false)} />}
       {settle && <SettleDialog box={box} branchId={branchId} book={book} day={day} onClose={() => setSettle(false)} />}
       {history && <HistoryDialog branchId={branchId} book={book} isAdmin={isAdmin} onClose={() => setHistory(false)} />}
@@ -201,6 +212,74 @@ function SendDialog({ box, branchId, book, day, onClose }: { box: CustodyBoxStat
             onClick={() => write.mutate({ method: "POST", url: "/api/cash-book/custody/send", body: { branchId, book, date: day, amount: n, note } })}>
             إرسال إلى قاصة ذمة المستشفى
           </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** **«نهاية الوارد» ليومٍ فات** (§4.jd التكملة ٥): المبلغ والسبب ⟵ «متابعة» ⟵ التنبيه ⟵ «فهمت».
+ *  مديرُ الفرع يُرسَل في الحال، والمحاسبُ يذهب طلبُه لمدير الفرع ثمّ المسؤول. */
+function LateSendDialog({ box, branchId, book, day, isBranchManager, onClose }: {
+  box: CustodyBoxState; branchId: number; book: Book; day: string; isBranchManager: boolean; onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const write = useCustodyWrite(() => {
+    qc.invalidateQueries({ queryKey: ["/api/cash-book/custody/change-requests"] });
+    qc.invalidateQueries({ queryKey: ["/api/cash-book/custody/sends"] });
+    onClose();
+  });
+  const [amount, setAmount] = useState(box.sendable > 0 ? String(box.sendable) : "");
+  const [reason, setReason] = useState("");
+  const [step, setStep] = useState<"edit" | "warn">("edit");
+  const n = Number(amount || 0);
+  const over = n > box.sendable;
+  const after = { day, amount: n };
+  const valid = n > 0 && !over && reason.trim().length >= CUSTODY_CHANGE_REASON_MIN;
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent dir="rtl" className="max-w-md max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{CUSTODY_SEND_LABEL} — يوم {dmy(day)}</DialogTitle>
+          <DialogDescription>{isBranchManager ? "يومٌ فات: يُرسَل بعد «فهمت» ويُكتب في السجلّ بسببه." : CUSTODY_CHANGE_NOTICE}</DialogDescription>
+        </DialogHeader>
+        {step === "edit" ? (
+          <div className="space-y-3 text-sm">
+            <div className="rounded bg-slate-50 border px-3 py-2 space-y-0.5">
+              <div>وارد يوم {dmy(day)}: <Num n={box.dayIncome} /></div>
+              {box.sent > 0 && <div>أُرسل منه قبلُ: <Num n={box.sent} /></div>}
+              <div className="font-semibold">يمكن إرساله: <Num n={box.sendable} /></div>
+            </div>
+            <AmountField id="custody-late-amount" label="المبلغ" value={amount} onChange={setAmount} />
+            {over && <p className="text-xs text-rose-700">المبلغ أكبر من وارد ذلك اليوم الذي لم يُرسَل بعد.</p>}
+            <label className="block space-y-1"><span className="font-medium">لماذا لم يُرسَل في يومه؟ (إلزامي)</span>
+              <Textarea rows={2} value={reason} maxLength={1000} onChange={(e) => setReason(e.target.value)} data-testid="custody-late-reason" />
+            </label>
+          </div>
+        ) : (
+          <div className="space-y-2 text-sm" data-testid="custody-late-warning">
+            <div className="rounded border-2 border-amber-500 bg-amber-50 p-2 space-y-1">
+              <p className="font-bold flex items-center gap-1.5 text-amber-900"><AlertTriangle className="w-4 h-4" />انتبه — هذا ما سيتغيّر</p>
+              {custodyChangeLines("late_send", {}, after).map((l) => <p key={l}>{l}</p>)}
+              {custodyChangeImpact("late_send", {}, after, day).map((l) => <p key={l} className="text-amber-900">{l}</p>)}
+            </div>
+            <p>السبب: {reason.trim()}</p>
+            {!isBranchManager && <p className="text-xs text-muted-foreground">{CUSTODY_CHANGE_NOTICE}</p>}
+          </div>
+        )}
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={step === "warn" ? () => setStep("edit") : onClose}>{step === "warn" ? "رجوع" : "إلغاء"}</Button>
+          {step === "edit" ? (
+            <Button disabled={!valid} onClick={() => setStep("warn")} data-testid="custody-late-next">متابعة</Button>
+          ) : (
+            <Button disabled={write.isPending} data-testid="custody-late-submit"
+              onClick={() => write.mutate({ method: "POST", url: "/api/cash-book/custody/change-requests",
+                body: { targetType: "late_send", branchId, book, day, after: { amount: n }, reason: reason.trim() } },
+                { onSuccess: (r: any) => toast({ title: r?.executed ? "أُرسل إلى قاصة ذمة المستشفى" : "أُرسل الطلب للاعتماد" }) })}>
+              {isBranchManager ? "فهمت — أرسل الآن" : "فهمت — أرسل للاعتماد"}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -474,7 +553,7 @@ function ChangeRequests({ branchId, book }: { branchId: number; book: Book }) {
       {list.data.map((r) => (
         <div key={r.id} className="border-t border-amber-300 pt-1 space-y-0.5" data-testid={`custody-change-req-${r.id}`}>
           <div className="flex items-baseline gap-2">
-            <span className="font-semibold">#{r.id} {r.targetType === "send" ? "نهاية الوارد" : `تسوية رقم ${r.targetId}`}</span>
+            <span className="font-semibold">#{r.id} {r.targetType === "send" ? "نهاية الوارد" : r.targetType === "late_send" ? "نهاية الوارد ليومٍ فات" : `تسوية رقم ${r.targetId}`}</span>
             <span className="mr-auto rounded bg-amber-200 px-1.5" data-testid={`custody-change-stage-${r.id}`}>{r.stageLabel}</span>
           </div>
           {r.lines.map((l) => <div key={l}>{l}</div>)}
