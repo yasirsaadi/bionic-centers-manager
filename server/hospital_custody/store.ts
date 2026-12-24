@@ -1,7 +1,7 @@
 // **قاصةُ ذمّة المستشفى — ذي قار** (طلبُ المالك ٢٠٢٦-١٢-٠٦، §4.jd) — طبقةُ البيانات. القواعدُ والنصوصُ في `shared/hospital_custody.ts`.
 //
-// • **الإرسال** («نهاية الوارد»): سطرُ `custody_out` في جدول الدفتر — لا يتجاوز واردَ يومه الصافي (الدفعاتُ بعد الاسترجاع + «وارد آخر»)
-//   ناقصاً ما أُرسل منه قبلُ، تحت قفل اليوم وقفل الذمّة.
+// • **الإرسال** («نهاية الوارد»): سطرُ `custody_out` في جدول الدفتر — لا يتجاوز واردَ يومه كاملاً (الدفعاتُ الموجبة + «وارد آخر»،
+//   والاسترجاعُ لا يُطرح — يُدفع من رصيد قاصة المركز، التكملة ٢) ناقصاً ما أُرسل منه قبلُ، تحت قفل اليوم وقفل الذمّة.
 // • **التسوية**: صفٌّ في `hospital_custody_settlements` ومعه في معاملةٍ واحدة سطرُ `custody_return` بمجموع الرقمين، ومصروفُ «نسبة المستشفى»
 //   بالرقم الثاني (موسوماً `custody_settlement` فلا يمسّه مطابِقُ العزل)، وتسليمٌ معتمَد لمربّع «نسبة مستشفى العين» بالمبلغ نفسِه.
 //   **لا تتجاوز رصيدَ الذمّة** ولا تتداخل أيّامُها مع تسويةٍ قائمة — والنسبةُ والفرقُ عمّا أُرسل تنبيهٌ لا منع.
@@ -33,11 +33,17 @@ function bookSql(cfg: BranchCashConfig, book: CashBook) {
   return book === "physio" ? sql`pc.case_type = 'physiotherapy'` : sql`(pc.case_type IS NULL OR pc.case_type <> 'physiotherapy')`;
 }
 
-/** **واردُ اليوم الصافي** كما في ورقة الدفتر: الدفعاتُ (والاسترجاعُ سالبٌ فيها) + «وارد آخر» — بلا ما أعادته تسوية. */
-export async function dayNetIncome(branchId: number, cfg: BranchCashConfig, book: CashBook, day: string, ex: Tx = db as any): Promise<number> {
+/**
+ * **واردُ اليوم كاملاً** — الدفعاتُ الموجبة + «وارد آخر»، **بلا طرح الاسترجاع** (قرارُ المالك ٢٠٢٦-١٢-٢٤، §4.jd التكملة ٢):
+ * الواردُ كلُّه يذهب إلى ذمّة المستشفى، والمسترجعُ يُدفع من رصيد قاصة المركز يومَ دفعه (سطرُه في صادر الدفتر كما كان) —
+ * فلا يُنقص ما يُرسَل. ومعه مجموعُ الاسترجاع للعرض وحده.
+ */
+export async function dayCustodyIncome(branchId: number, cfg: BranchCashConfig, book: CashBook, day: string, ex: Tx = db as any): Promise<{ income: number; refunds: number }> {
   const { start, endExclusive } = baghdadDayBounds(day, day);
-  const [p] = await rows<{ t: string }>(ex, sql`
-    SELECT COALESCE(SUM(p.amount), 0)::bigint AS t FROM payments p
+  const [p] = await rows<{ pos: string; neg: string }>(ex, sql`
+    SELECT COALESCE(SUM(p.amount) FILTER (WHERE p.amount > 0), 0)::bigint AS pos,
+           COALESCE(-SUM(p.amount) FILTER (WHERE p.amount < 0), 0)::bigint AS neg
+      FROM payments p
       JOIN patients pt ON pt.id = p.patient_id
       LEFT JOIN patient_cases pc ON pc.id = p.case_id
      WHERE p.branch_id = ${branchId} AND p.date >= ${start!.toISOString()} AND p.date < ${endExclusive!.toISOString()}
@@ -45,7 +51,7 @@ export async function dayNetIncome(branchId: number, cfg: BranchCashConfig, book
   const [o] = await rows<{ t: string }>(ex, sql`
     SELECT COALESCE(SUM(amount), 0)::bigint AS t FROM cash_book_entries
      WHERE branch_id = ${branchId} AND book = ${book} AND kind = 'income_other' AND deleted_at IS NULL AND entry_date = ${day}`);
-  return Number(p?.t ?? 0) + Number(o?.t ?? 0);
+  return { income: Number(p?.pos ?? 0) + Number(o?.t ?? 0), refunds: Number(p?.neg ?? 0) };
 }
 
 async function sentSum(branchId: number, book: CashBook, from: string, toExclusive: string, ex: Tx = db as any): Promise<number> {
@@ -183,10 +189,10 @@ export async function custodyBoxFor(branchId: number, cfg: BranchCashConfig, boo
   const settlements = (await rows<SettlementRow>(db as any, sql`${SELECT_SETTLEMENT}
     WHERE branch_id = ${branchId} AND book = ${book} AND deleted_at IS NULL AND settled_on = ${day} ORDER BY id`)).map(withWarnings);
   const settled = settlements.reduce((t, s) => t + s.receivedAmount + s.hospitalShare, 0);
-  const dayIncome = await dayNetIncome(branchId, cfg, book, day);
+  const { income: dayIncome, refunds: dayRefunds } = await dayCustodyIncome(branchId, cfg, book, day);
   return {
     start: HOSPITAL_CUSTODY_START, pct: cfg.hospitalRatioPct, ...custodyBox(prev, sent, settled),
-    dayIncome, sendable: custodySendable(dayIncome, sent), settlements, unsettled: await unsettledDays(branchId, book, day),
+    dayIncome, dayRefunds, sendable: custodySendable(dayIncome, sent), settlements, unsettled: await unsettledDays(branchId, book, day),
     refundOwed: await refundOwedAt(branchId, cfg, book, day),
   };
 }
@@ -198,7 +204,7 @@ export async function sendToCustody(p: { branchId: number; book: CashBook; day: 
   return await db.transaction(async (tx: any) => {
     await lockDay(tx, p.branchId, p.book, p.day);
     await lockCustody(tx, p.branchId, p.book);
-    const income = await dayNetIncome(p.branchId, b.config, p.book, p.day, tx);
+    const { income } = await dayCustodyIncome(p.branchId, b.config, p.book, p.day, tx);
     const sent = await sentSum(p.branchId, p.book, p.day, addDays(p.day, 1), tx);
     const available = custodySendable(income, sent);
     if (p.amount > available) throw new CashBookError(409, custodySendExceeds(available));

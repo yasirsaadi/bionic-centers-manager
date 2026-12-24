@@ -24,7 +24,7 @@ export interface CustodySettlement {
 }
 export interface CustodyBoxState {
   start: string; pct: number | null; prev: number; sent: number; settled: number; remaining: number;
-  dayIncome: number; sendable: number; settlements: CustodySettlement[]; unsettled: { day: string; sent: number }[];
+  dayIncome: number; dayRefunds?: number; sendable: number; settlements: CustodySettlement[]; unsettled: { day: string; sent: number }[];
   refundOwed?: RefundOwedState;
 }
 export interface RefundOwedState {
@@ -180,6 +180,11 @@ function SendDialog({ box, branchId, book, day, onClose }: { box: CustodyBoxStat
         <div className="space-y-3">
           <div className="text-sm rounded bg-slate-50 border px-3 py-2 space-y-0.5">
             <div>وارد اليوم: <Num n={box.dayIncome} /></div>
+            {(box.dayRefunds ?? 0) > 0 && (
+              <div className="text-xs text-muted-foreground" data-testid="custody-send-refunds">
+                استرجاع اليوم <Num n={box.dayRefunds!} /> — لا يُطرح من الوارد، يُدفع من رصيد قاصة المركز.
+              </div>
+            )}
             {box.sent > 0 && <div>أُرسل منه قبلُ: <Num n={box.sent} /></div>}
             <div className="font-semibold">يمكن إرساله: <Num n={box.sendable} /></div>
           </div>
