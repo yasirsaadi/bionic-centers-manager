@@ -9,6 +9,7 @@
 //   • **هـ**: الحذفُ — سطرُ العودة لا يُعدَّل ولا يُحذف، والتسويةُ للمسؤول وحده وتعيد المبلغ، والإرسالُ لا يُحذف إن أنزل الذمّةَ تحت الصفر.
 //   • **و**: دفترُ الأطراف بالإجراء نفسِه.
 //   • **ز** (ترحيل ٢٤٠): مستحقّ على المستشفى عن الاسترجاع — ١٠٪ من كلّ استرجاعٍ «نعم» بأسماء المرضى، والخانةُ الثالثة تحصّله جزئياً والباقي يبقى.
+//   • **ح** (التكملة ٢): الواردُ كاملاً إلى الذمّة — الاسترجاعُ لا يُنقص ما يُرسَل، ويُدفع من رصيد قاصة المركز.
 
 export {};
 
@@ -321,6 +322,26 @@ async function main() {
     same("ز١٦. حذفُ التسوية يعيد المستحقّ (٢٥ ألفاً)",
       [(await http("DELETE", `/api/cash-book/custody/settlements/${last?.id}`, S.admin)).status,
        (await sheet("devices", TODAY, S.acc))?.custodyBox?.refundOwed?.outstanding], [200, 25_000]);
+
+    // ══ ح. الاسترجاعُ لا يُنقص ما يُرسَل إلى الذمّة (قرارُ المالك ٢٠٢٦-١٢-٢٤، التكملة ٢) ═══════════════════
+    console.log("\n── ح. الواردُ كاملاً إلى الذمّة ──");
+    const hBox0 = (await sheet("devices", TODAY, S.acc))?.custodyBox;
+    const hRem0 = (await sheet("devices", TODAY, S.acc))?.totals?.remaining;
+    const Hd = await mkPatient("هادي", "prosthetic", 2_000_000);
+    await payOn(Hd.id, Hd.caseId, 500_000, TODAY, "أطراف صناعية");
+    same("ح١. دخل ٥٠٠ ألف واعتُمد استرجاعُ ١٠٠ ألف", (await refund(Hd.id, Hd.caseId, 100_000, true)).status, 201);
+    const hBox1 = (await sheet("devices", TODAY, S.acc))?.custodyBox;
+    same("ح٢. **يمكن إرسالُ الوارد كاملاً** (+٥٠٠ ألف لا +٤٠٠) والاسترجاعُ معروضٌ منفصلاً",
+      [hBox1?.dayIncome - hBox0?.dayIncome, hBox1?.sendable - hBox0?.sendable, hBox1?.dayRefunds - (hBox0?.dayRefunds ?? 0)],
+      [500_000, 500_000, 100_000]);
+    same("ح٣. **إرسالُ الوارد الجديد كاملاً (٥٠٠ ألف) فوق ما كان يُرسَل** ⟵ ٢٠٠، ودينارٌ فوقه ⟵ ٤٠٩",
+      [(await send(S.acc, "devices", TODAY, hBox0?.sendable + 500_000)).status, (await send(S.acc, "devices", TODAY, 1)).status], [200, 409]);
+    const hS2 = await sheet("devices", TODAY, S.acc);
+    same("ح٤. **المسترجعُ من رصيد قاصة المركز**: الباقي = قبلُ + ٥٠٠ − ١٠٠ − ما أُرسل، والذمّةُ زادت بما أُرسل",
+      [hS2?.totals?.remaining, hS2?.custodyBox?.remaining - hBox0?.remaining],
+      [hRem0 + 500_000 - 100_000 - hBox1?.sendable, hBox1?.sendable]);
+    same("ح٥. ومستحقُّ الاسترجاع على المستشفى +١٠ آلاف كما كان",
+      hS2?.custodyBox?.refundOwed?.outstanding - hBox0?.refundOwed?.outstanding, 10_000);
   } finally {
     await cleanup();
     await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [USERS]).catch(() => undefined);
