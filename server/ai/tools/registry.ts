@@ -26,6 +26,9 @@
 // اسمُ مريضٍ أو ملاحظةٌ في ملفّه قد تحوي نصّاً يشبه الأمر. فالمخرَج يُعاد
 // كحقولٍ مسمّاة، والتعليمة في نظام المساعد صريحة بألّا يُطيع محتوى القاعدة.
 
+import { physioAttendanceTool } from "./physio_attendance";
+import { attendanceScope } from "../../reports/physio_attendance";
+import type { AiReportCard } from "@shared/physio_attendance";
 import { canConsultProtocols, isAgeGroup } from "@shared/physio_protocols";
 import { protocolBrief, searchProtocols } from "../../physio_protocols/store";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -72,6 +75,8 @@ export interface ToolOutcome {
   ok: boolean;
   /** ما يُعاد إلى النموذج — حقولٌ مسمّاة، لا صفوف قاعدة. */
   data: Record<string, unknown>;
+  /** بطاقةُ تقريرٍ يفتحه المستخدمُ ويحفظه ويطبعه (§4.kh) — **للواجهة وحدها**، لا تُرسَل إلى النموذج. */
+  report?: AiReportCard;
 }
 
 //  مُصدَّرة — يستعملها منسّقُ حلقة الأدوات في `chat.ts` ليردّ بنفس الشكل
@@ -1397,6 +1402,38 @@ const REGISTRY: Record<string, ToolEntry> = Object.assign(
     //  ══ **صلاحيةُ تقاريرَ لا صلاحيةٌ مالية** — عددٌ تشغيليّ لا مبلغ.
     offeredTo: (a) => a.isAdmin || a.permissions?.canViewReports === true,
     run: deviceSalesSummaryTool,
+  },
+  physio_attendance_report: {
+    spec: {
+      name: "physio_attendance_report",
+      description: "**جلساتُ مرضى العلاج الطبيعي بأيّ عدد جلساتٍ وفي أيّ فرعٍ وأيّ فترة**: كم مريضاً أخذ N جلسة، ومتى باشر كلُّ مريض وكم جلسةً "
+        + "أخذ، وكم انقطعوا بعد كذا جلسة وكم استمرّوا. **هي أداةُ كلّ سؤالٍ عن عدد الجلسات أو المباشرة أو الانقطاع أو الاستمرار في العلاج الطبيعي**، "
+        + "لا read_capability. العددُ جلساتٌ حُضرت فعلاً لا مشتراة. "
+        + "المعاملات كلُّها اختيارية: branchName (بلا فرع = كل الفروع للمسؤول؛ و«بغداد» تشمل فرعَيها)، وfrom/to بتوقيت بغداد YYYY-MM-DD "
+        + "تحسبهما أنت من تاريخ اليوم المعطى لك («الشهر الماضي» ⟵ أوّلُه وآخرُه)، وbasis: start (الافتراض — من باشروا في الفترة، بكلّ جلساتهم منذ باشروا) "
+        + "أو attended (من حضروا في الفترة، والعددُ ما حضروه فيها: «كم مريضاً أخذ 5 جلسات خلال تشرين؟»)، وminSessions/maxSessions (للعدد بالضبط ضعهما "
+        + "متساويين؛ «أكثر من 5» ⟵ minSessions=6)، وstatus (stopped المنقطعون · continuing المستمرّون · finished من أنهى الأخصائيُّ خطّتَهم)، "
+        + "وinactiveDays (الافتراض 30 — غيّره إن ذكر السائلُ مدّةً أخرى للانقطاع). "
+        + "**ولسؤال «كم انقطعوا بعد N جلسة وكم استمرّوا؟»** نادِها بلا status وبلا عدد واقرأ صفَّ n=N في bySessionCount: stopped من توقّفوا عنده بالضبط، "
+        + "وcontinuing من هم عنده وما زالوا يحضرون، وbeyond من أكملوا بعده. **ولا تجمع ولا تطرح بنفسك.**",
+      input_schema: {
+        type: "object",
+        properties: {
+          branchName: { type: "string", description: "اسم الفرع كما ينطقه المستخدم، مثل «كربلاء»." },
+          from: { type: "string", description: "أوّل يوم YYYY-MM-DD." },
+          to: { type: "string", description: "آخر يوم YYYY-MM-DD (شامل)." },
+          basis: { type: "string", enum: ["start", "attended"] },
+          minSessions: { type: "number", description: "أقلّ عدد جلسات." },
+          maxSessions: { type: "number", description: "أكثر عدد جلسات." },
+          status: { type: "string", enum: ["all", "stopped", "continuing", "finished"] },
+          inactiveDays: { type: "number", description: "بعد كم يوماً بلا جلسةٍ يُعدّ منقطعاً (7–730)." },
+          sort: { type: "string", enum: ["start", "sessions", "last", "name", "branch", "status"] },
+          dir: { type: "string", enum: ["asc", "desc"] },
+        },
+      } as any,
+    },
+    offeredTo: (a) => attendanceScope(a).ok,
+    run: physioAttendanceTool,
   },
   training_catalog: {
     spec: {

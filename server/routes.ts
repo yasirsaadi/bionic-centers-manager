@@ -82,6 +82,7 @@ import { intakeSheetsFor } from "./intake_sheet/store";
 import { invoiceDevicesFor } from "@shared/invoice_print";
 import { registerPhysioSheetRoutes } from "./physio_sheet/routes";
 import { registerPhysioDropoutRoutes } from "./reports/physio_dropouts";
+import { registerPhysioAttendanceRoutes } from "./reports/physio_attendance";
 import { registerPatientRefundsReportRoutes } from "./reports/patient_refunds_report";
 import { registerDebtsReportRoutes } from "./reports/debts_report";
 import { registerTodaySummaryRoutes } from "./reports/today_summary";
@@ -9714,6 +9715,7 @@ export async function registerRoutes(
   registerPhysioSheetRoutes(app, isAuthenticated);
   //  المنقطعون عن العلاج الطبيعي بعد ١–٣ جلسات (§4.fs) — يقرؤه المساعدُ بجلسة السائل.
   registerPhysioDropoutRoutes(app, isAuthenticated);
+  registerPhysioAttendanceRoutes(app, isAuthenticated); // §4.kh — بأيّ عدد جلساتٍ وفرعٍ وفترة
   //  «المسترجع للمرضى» (§4.kd) — للمسؤول ولمدير الفرع على فروعه، قراءةٌ محضة.
   registerPatientRefundsReportRoutes(app, isAuthenticated);
   registerDebtsReportRoutes(app, isAuthenticated);

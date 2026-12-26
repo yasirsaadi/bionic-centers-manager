@@ -193,10 +193,10 @@ async function main() {
     //  ══ تسعٌ الآن — `device_sales_summary` تتبع `canViewReports` نفسَها ══
     //  (والمحاسبُ أدناه بلا هذا العَلَم فلا تصله — دليلٌ حيٌّ أنها ليست
     //  صلاحيةً مالية.)
-    same("   ومعه canViewReports: إحدى عشرةَ (يضاف operational_summary وdevice_sales_summary)",
+    same("   ومعه canViewReports: اثنتا عشرةَ (يضاف operational_summary وdevice_sales_summary وphysio_attendance_report)",
       seen[0].tools.sort(),
       ["device_sales_summary", "list_capabilities", "my_worklist", "operational_summary",
-        "patient_clinical_summary", "patient_lookup", "patient_search", "read_capability",
+        "patient_clinical_summary", "patient_lookup", "patient_search", "physio_attendance_report", "read_capability",
         "training_catalog", "training_lesson", "training_submit_answer"]);
     runScript([{ text: "تمام." }]);
     await chat(access(S.acc), ask("مرحباً"));

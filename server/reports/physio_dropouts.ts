@@ -79,17 +79,17 @@ export function countBySessions(rows: { sessions: number }[], maxSessions: numbe
   return { bySessions, total: rows.length };
 }
 
-const ymd = (v: unknown): string => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? "").slice(0, 10));
-const daysBetween = (a: string, b: string) =>
+export const ymd = (v: unknown): string => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? "").slice(0, 10));
+export const daysBetween = (a: string, b: string) =>
   Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10)) - Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10))) / 86_400_000);
-const minusDays = (d: string, n: number) =>
+export const minusDays = (d: string, n: number) =>
   new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) - n * 86_400_000).toISOString().slice(0, 10);
 
-/** الحسابُ كلُّه — `branchId` = `null` لكلّ الفروع (المسؤول وحده). */
-export async function physioDropouts(q: DropoutQuery, branchId: number | null, today = baghdadTodayYmd()) {
-  const cutoff = minusDays(today, q.inactiveDays);
-  const r = await db.execute(sql`
-    WITH pcs AS (
+/**
+ * **الجلسةُ — تعريفٌ واحد** يقرؤه هذا التقريرُ و«جلسات العلاج الطبيعي» (§4.kh) معاً: `pcs` قسمُ العلاج الطبيعيّ لكلّ مريضٍ غير محذوف،
+ * و`s` جلساتُه بيوم بغداد (بلا «خدمة جديدة» ولا «استشارة طبية» ولا علامة «إضافة نوع حالة» ولا زيارة جهاز).
+ */
+export const physioSessionsCte = () => sql`pcs AS (
       SELECT pc.id AS case_id, pc.patient_id, pc.cost AS case_cost,
              NOT EXISTS (SELECT 1 FROM patient_cases o WHERE o.patient_id = pc.patient_id AND o.case_type <> 'physiotherapy') AS only_physio
         FROM patient_cases pc
@@ -104,7 +104,43 @@ export async function physioDropouts(q: DropoutQuery, branchId: number | null, t
          AND COALESCE(v.details, '') NOT IN ('خدمة جديدة', 'إضافة نوع حالة')
          AND COALESCE(v.notes, '') NOT LIKE ${"خدمة جديدة:%"}
          AND COALESCE(v.treatment_type, '') <> 'استشارة طبية'
-    ), agg AS (
+    )`;
+
+/** ما اشتراه المريضُ وما بقي له بحساب ملفّه نفسِه — لصفوفٍ فيها `patient_id · case_id · case_cost · types · physio_plan · plan_text · total_cost`. */
+export async function loadPurchasedSessions(rows: Record<string, any>[]) {
+  const pays = new Map<number, { treatmentType: string | null; sessionCount: number | null; isFree: boolean; returned: { treatmentType: string | null; sessionCount: number | null }[] | null }[]>();
+  if (rows.length > 0) {
+    const pr = await db.execute(sql`
+      SELECT patient_id, payment_treatment_type, session_count, is_free_sessions, returned_sessions
+        FROM payments
+       WHERE patient_id IN (${sql.join(rows.map((x) => sql`${Number(x.patient_id)}`), sql`, `)})
+         AND (case_id IN (${sql.join(rows.map((x) => sql`${Number(x.case_id)}`), sql`, `)}) OR case_id IS NULL)
+    `);
+    for (const x of (pr.rows ?? []) as Record<string, any>[]) {
+      const list = pays.get(Number(x.patient_id)) ?? [];
+      list.push({ treatmentType: x.payment_treatment_type ?? null, sessionCount: x.session_count == null ? null : Number(x.session_count), isFree: x.is_free_sessions === true, returned: Array.isArray(x.returned_sessions) ? x.returned_sessions : null });
+      pays.set(Number(x.patient_id), list);
+    }
+  }
+  return (x: Record<string, any>): { purchased: number | null; remaining: number } => {
+    const bought = resolvePurchasedSessions({
+      plan: Array.isArray(x.physio_plan) ? x.physio_plan : null,
+      treatmentTypeText: x.plan_text ?? null,
+      caseCost: x.case_cost != null ? Number(x.case_cost) : Number(x.total_cost ?? 0),
+      paymentSessions: pays.get(Number(x.patient_id)) ?? [],
+    });
+    const types: string[] = Array.isArray(x.types) ? x.types : [];
+    const remaining = physioSessionRows(bought.byType, types.map((t) => ({ treatmentType: t || null })))
+      .reduce((n, row) => n + Math.max(0, row.remaining), 0);
+    return { purchased: bought.source === "none" ? null : bought.total, remaining };
+  };
+}
+
+/** الحسابُ كلُّه — `branchId` = `null` لكلّ الفروع (المسؤول وحده). */
+export async function physioDropouts(q: DropoutQuery, branchId: number | null, today = baghdadTodayYmd()) {
+  const cutoff = minusDays(today, q.inactiveDays);
+  const r = await db.execute(sql`
+    WITH ${physioSessionsCte()}, agg AS (
       SELECT patient_id, case_id, max(case_cost) AS case_cost, count(*)::int AS sessions, min(day) AS first_day, max(day) AS last_day,
              (array_agg(branch_id ORDER BY day DESC, id DESC))[1] AS branch_id,
              array_agg(treatment_type ORDER BY day, id) AS types
@@ -127,32 +163,9 @@ export async function physioDropouts(q: DropoutQuery, branchId: number | null, t
   const closed = rows.filter((x) => x.plan_status && isPlanClosed(String(x.plan_status)));
   const open = rows.filter((x) => !(x.plan_status && isPlanClosed(String(x.plan_status))));
 
-  //  ══ ما اشتراه وما بقي — بحساب ملفّ المريض نفسِه ══ (دفعاتُ القسم والبلا قسم، كاستمارة العلاج الطبيعي)
-  const pays = new Map<number, { treatmentType: string | null; sessionCount: number | null; isFree: boolean; returned: { treatmentType: string | null; sessionCount: number | null }[] | null }[]>();
-  if (open.length > 0) {
-    const pr = await db.execute(sql`
-      SELECT patient_id, payment_treatment_type, session_count, is_free_sessions, returned_sessions
-        FROM payments
-       WHERE patient_id IN (${sql.join(open.map((x) => sql`${Number(x.patient_id)}`), sql`, `)})
-         AND (case_id IN (${sql.join(open.map((x) => sql`${Number(x.case_id)}`), sql`, `)}) OR case_id IS NULL)
-    `);
-    for (const x of (pr.rows ?? []) as Record<string, any>[]) {
-      const list = pays.get(Number(x.patient_id)) ?? [];
-      list.push({ treatmentType: x.payment_treatment_type ?? null, sessionCount: x.session_count == null ? null : Number(x.session_count), isFree: x.is_free_sessions === true, returned: Array.isArray(x.returned_sessions) ? x.returned_sessions : null });
-      pays.set(Number(x.patient_id), list);
-    }
-  }
-
+  const purchasedOf = await loadPurchasedSessions(open);
   const patients: DropoutPatient[] = open.map((x) => {
-    const bought = resolvePurchasedSessions({
-      plan: Array.isArray(x.physio_plan) ? x.physio_plan : null,
-      treatmentTypeText: x.plan_text ?? null,
-      caseCost: x.case_cost != null ? Number(x.case_cost) : Number(x.total_cost ?? 0),
-      paymentSessions: pays.get(Number(x.patient_id)) ?? [],
-    });
-    const types: string[] = Array.isArray(x.types) ? x.types : [];
-    const remaining = physioSessionRows(bought.byType, types.map((t) => ({ treatmentType: t || null })))
-      .reduce((n, row) => n + Math.max(0, row.remaining), 0);
+    const bought = purchasedOf(x);
     const last = ymd(x.last_day);
     return {
       patientId: Number(x.patient_id),
@@ -163,8 +176,8 @@ export async function physioDropouts(q: DropoutQuery, branchId: number | null, t
       firstSessionDay: ymd(x.first_day),
       lastSessionDay: last,
       daysSinceLastSession: daysBetween(last, today),
-      purchasedSessions: bought.source === "none" ? null : bought.total,
-      remainingSessions: remaining,
+      purchasedSessions: bought.purchased,
+      remainingSessions: bought.remaining,
       planStatus: x.plan_status ?? null,
     };
   });

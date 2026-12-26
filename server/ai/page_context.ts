@@ -76,6 +76,7 @@ const PAGE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   "/reports": "التقارير",
   "/reports/daily-patients": "تقرير مرضى اليوم",
   "/reports/today-summary": "ملخص مرضى اليوم",
+  "/reports/physio-attendance": "جلسات مرضى العلاج الطبيعي",
   "/revenues": "إيرادات الفروع",
   "/branches": "الفروع",
   "/branches/:id": "تفاصيل الفرع",
