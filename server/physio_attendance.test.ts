@@ -16,7 +16,7 @@ import { executeTool, toolsFor } from "./ai/tools/registry";
 import { ATTENDANCE_TOOL_ROWS } from "./ai/tools/physio_attendance";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import {
-  attendanceHeadline, attendanceSearch, DEFAULT_ATTENDANCE_QUERY, matchBranchesByName, parseAttendanceQuery, retentionOf, type AttendanceQuery,
+  attendanceHeadline, attendanceSearch, DEFAULT_ATTENDANCE_QUERY, matchBranchesByName, parseAttendanceQuery, retentionAt, retentionOf, type AttendanceQuery,
 } from "@shared/physio_attendance";
 
 const DBURL = process.env.DATABASE_URL || "";
@@ -69,6 +69,10 @@ async function main() {
     retentionOf([{ totalSessions: 1, status: "stopped" }, { totalSessions: 3, status: "stopped" }, { totalSessions: 3, status: "continuing" }, { totalSessions: 7, status: "finished" }]),
     [{ n: 1, reached: 4, exact: 1, stopped: 1, continuing: 0, finished: 0, beyond: 3 }, { n: 3, reached: 3, exact: 2, stopped: 1, continuing: 1, finished: 0, beyond: 1 },
       { n: 7, reached: 1, exact: 1, stopped: 0, continuing: 0, finished: 1, beyond: 0 }]);
+  const long = retentionOf(Array.from({ length: 40 }, (_, i) => ({ totalSessions: (i + 1) * 2, status: i % 2 ? "continuing" as const : "stopped" as const })));
+  same("أ٥ب. **وصفُّ أيّ عددٍ ولو بعد ثلاثين عدداً، أو لم يتوقّف عنده أحد**", [long.length, retentionAt(long, 78), retentionAt(long, 75), retentionAt(long, 99)],
+    [40, { n: 78, reached: 2, exact: 1, stopped: 1, continuing: 0, finished: 0, beyond: 1 }, { n: 75, reached: 3, exact: 0, stopped: 0, continuing: 0, finished: 0, beyond: 3 },
+      { n: 99, reached: 0, exact: 0, stopped: 0, continuing: 0, finished: 0, beyond: 0 }]);
   const BR = [{ id: 1, name: "بغداد" }, { id: 6, name: "مركز بغداد للعلاج الطبيعي" }, { id: 2, name: "كربلاء" }, { id: 3, name: "ذي قار" }];
   const ids = (n: string) => matchBranchesByName(BR, n).map((b) => b.id);
   same("أ٦. **الفرعُ بالاسم**: بغداد فرعاها، والمركزُ وحده باسمه الكامل، و«فرع كربلاء»، والمجهولُ لا شيء",
@@ -197,7 +201,12 @@ async function main() {
     const big = await executeTool(access(S.admin), "physio_attendance_report", {});
     same("هـ٥. والقائمةُ للنموذج مقصوصةٌ بعددها المعلن", [(big.data.patients as any[]).length <= ATTENDANCE_TOOL_ROWS, big.data.patientsTotal], [true, all.counts.total]);
     const after3 = await executeTool(access(S.admin), "physio_attendance_report", { maxSessions: 3 });
-    same("هـ٦. **«بعد ٣ جلسات»**: من أكملوا بعدها جاهزٌ من كلّ مرضى الفترة", (after3.data as any).afterSessions, { n: 3, tookMoreThanN: all.rows.filter((r: any) => r.totalSessions > 3).length });
+    same("هـ٦. **«بعد ٣ جلسات»**: من أكملوا بعدها جاهزٌ من كلّ مرضى الفترة", [(after3.data as any).afterSessions.n, (after3.data as any).afterSessions.beyond], [3, all.rows.filter((r: any) => r.totalSessions > 3).length]);
+    const at = async (n: unknown) => executeTool(access(S.admin), "physio_attendance_report", { afterSessions: n });
+    const at12: any = (await at(12)).data, r12 = all.rows.filter((r: any) => r.totalSessions === 12);
+    same("هـ٦ب. **وصفُّ العدد المسؤول عنه بعينه** من كلّ المرضى بلا ترشيح", [at12.afterSessions.stopped, at12.afterSessions.continuing, at12.afterSessions.beyond, at12.patientsTotal],
+      [r12.filter((r: any) => r.status === "stopped").length, r12.filter((r: any) => r.status === "continuing").length, all.rows.filter((r: any) => r.totalSessions > 12).length, all.counts.total]);
+    same("هـ٦ج. والعددُ غيرُ الصحيح يُردّ", [(await at(0)).ok, (await at(2.5)).ok], [false, false]);
 
     //  مزوّدٌ مزيّف: الجولةُ الأولى تنادي الأداةَ مرّتين بالاختيار نفسِه، والثانيةُ تجيب.
     let round = 0, seen = "";

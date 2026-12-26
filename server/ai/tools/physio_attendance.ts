@@ -4,7 +4,7 @@ import { storage } from "../../storage";
 import { attendanceScope, physioAttendance } from "../../reports/physio_attendance";
 import {
   ATTENDANCE_PATH, ATTENDANCE_PRINT_PATH, ATTENDANCE_STATUS_LABELS, ATTENDANCE_TITLE, attendanceSearch, matchBranchesByName, parseAttendanceQuery,
-  patientsPhrase, type AiReportCard, type AttendanceReport,
+  patientsPhrase, retentionAt, type AiReportCard, type AttendanceReport,
 } from "@shared/physio_attendance";
 import type { AiAccessContext } from "../access";
 
@@ -38,6 +38,8 @@ export async function physioAttendanceTool(access: AiAccessContext, input: any):
     minSessions: input?.minSessions, maxSessions: input?.maxSessions, sort: input?.sort, dir: input?.dir,
   });
   if ("error" in q) return fail(q.error);
+  const askedAfter = input?.afterSessions ?? null;
+  if (askedAfter !== null && (!Number.isInteger(askedAfter) || askedAfter < 1)) return fail("afterSessions عددٌ صحيح من 1 فأكثر.");
 
   const name = typeof input?.branchName === "string" ? input.branchName.trim() : "";
   const allBranches = await storage.getBranches();
@@ -52,7 +54,7 @@ export async function physioAttendanceTool(access: AiAccessContext, input: any):
   }
 
   const r = await physioAttendance(q);
-  const after = q.maxSessions;
+  const after: number | null = askedAfter ?? (q.basis === "start" ? q.maxSessions : null);
   return {
     ok: true,
     report: attendanceCard(r),
@@ -60,8 +62,8 @@ export async function physioAttendanceTool(access: AiAccessContext, input: any):
       asOf: r.asOf, title: r.title, definition: r.rule,
       counts: r.counts, countsText: patientsPhrase(r.counts.total),
       allPatientsOfPeriodBeforeSessionFilter: r.cohort,
-      //  «كم انقطعوا بعد كذا جلسة وكم أكملوا بعدها» — جاهزاً للعدد المسؤول عنه.
-      ...(after !== null && q.basis === "start" ? { afterSessions: { n: after, tookMoreThanN: r.retention.filter((x) => x.n > after).reduce((n, x) => n + x.exact, 0) } } : {}),
+      //  «كم انقطعوا بعد كذا جلسة وكم أكملوا بعدها» — صفُّ العدد المسؤول عنه بعينه، ولو كان خارجَ القائمة المقصوصة.
+      ...(after !== null ? { afterSessions: retentionAt(r.retention, after) } : {}),
       sessionsTakenSum: r.sessionsSum,
       stoppedWhoAttendedAllPurchased: r.stoppedCompletedPurchased,
       stoppedWithUnusedPurchasedSessions: r.stoppedWithRemaining,

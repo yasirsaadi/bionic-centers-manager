@@ -159,6 +159,12 @@ export function retentionOf(rows: Pick<AttendanceRow, "status" | "totalSessions"
   });
 }
 
+/** صفُّ عددٍ بعينه ولو لم يتوقّف عنده أحد — من الصفوف نفسِها. */
+export function retentionAt(retention: RetentionRow[], n: number): RetentionRow {
+  const reached = retention.filter((x) => x.n >= n).reduce((sum, x) => sum + x.exact, 0);
+  return retention.find((x) => x.n === n) ?? { n, reached, exact: 0, stopped: 0, continuing: 0, finished: 0, beyond: reached };
+}
+
 const STATUS_RANK: Record<AttendanceStatus, number> = { continuing: 0, stopped: 1, finished: 2 };
 export function sortAttendance(rows: AttendanceRow[], sort: AttendanceSort, dir: "asc" | "desc", branchRank: (r: AttendanceRow) => number): AttendanceRow[] {
   const text = (a: string, b: string) => a.localeCompare(b, "ar");

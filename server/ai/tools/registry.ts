@@ -1414,7 +1414,7 @@ const REGISTRY: Record<string, ToolEntry> = Object.assign(
         + "أو attended (من حضروا في الفترة، والعددُ ما حضروه فيها: «كم مريضاً أخذ 5 جلسات خلال تشرين؟»)، وminSessions/maxSessions (للعدد بالضبط ضعهما "
         + "متساويين؛ «أكثر من 5» ⟵ minSessions=6)، وstatus (stopped المنقطعون · continuing المستمرّون · finished من أنهى الأخصائيُّ خطّتَهم)، "
         + "وinactiveDays (الافتراض 30 — غيّره إن ذكر السائلُ مدّةً أخرى للانقطاع). "
-        + "**ولسؤال «كم انقطعوا بعد N جلسة وكم استمرّوا؟»** نادِها بلا status وبلا عدد واقرأ صفَّ n=N في bySessionCount: stopped من توقّفوا عنده بالضبط، "
+        + "**ولسؤال «كم انقطعوا بعد N جلسة وكم استمرّوا؟»** نادِها بـafterSessions=N بلا status وبلا minSessions/maxSessions واقرأ afterSessions في الجواب (كاملٌ لأيّ عدد؛ وbySessionCount قد تُقصّ): stopped من توقّفوا عنده بالضبط، "
         + "وcontinuing من هم عنده وما زالوا يحضرون، وbeyond من أكملوا بعده. **ولا تجمع ولا تطرح بنفسك.**",
       input_schema: {
         type: "object",
@@ -1425,6 +1425,7 @@ const REGISTRY: Record<string, ToolEntry> = Object.assign(
           basis: { type: "string", enum: ["start", "attended"] },
           minSessions: { type: "number", description: "أقلّ عدد جلسات." },
           maxSessions: { type: "number", description: "أكثر عدد جلسات." },
+          afterSessions: { type: "number", description: "N في سؤال «كم انقطعوا بعد N جلسة وكم استمرّوا؟»." },
           status: { type: "string", enum: ["all", "stopped", "continuing", "finished"] },
           inactiveDays: { type: "number", description: "بعد كم يوماً بلا جلسةٍ يُعدّ منقطعاً (7–730)." },
           sort: { type: "string", enum: ["start", "sessions", "last", "name", "branch", "status"] },
