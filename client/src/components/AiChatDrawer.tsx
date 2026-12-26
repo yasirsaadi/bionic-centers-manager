@@ -33,6 +33,9 @@ import {
   canOpenAssistant, introTextFor, scopeLabelFor, suggestionsFor,
 } from "@/components/ai_assistant_access";
 import { AssistantMarkdown } from "@/components/AssistantMarkdown";
+import { AiReportCards } from "@/components/AiReportCards";
+import { openPrintPage } from "@/components/intake/DeviceSheetsBox";
+import type { AiReportCard } from "@shared/physio_attendance";
 
 interface KnowledgeProvenance {
   id: number;
@@ -400,6 +403,8 @@ interface ChatMessage {
    * (`server/ai/semantics.ts: toolProvenanceLabels`) ولا يرسل الاسم الخام أصلاً.
    */
   toolsUsed?: string[];
+  /** تقاريرُ تُفتح وتُحفظ وتُطبع (§4.kh) — من الخادم. */
+  reports?: AiReportCard[];
 }
 
 /**
@@ -534,12 +539,13 @@ export function AiChatDrawer() {
         snapshotAt: string;
         knowledge?: KnowledgeProvenance[];
         toolsUsed?: string[];
+        reports?: AiReportCard[];
       }>;
     },
     onSuccess: (data) => {
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", content: data.reply, knowledge: data.knowledge, toolsUsed: data.toolsUsed },
+        { role: "assistant", content: data.reply, knowledge: data.knowledge, toolsUsed: data.toolsUsed, reports: data.reports },
       ]);
       //  **و«محادثاتي» تُبطَل بعد كلّ تبادل** — `staleTime` ستّون ثانية،
       //  فبلا هذا يفتح الموظّفُ اللوحةَ بعد سؤالٍ مباشرةً فلا يجد سؤالَه.
@@ -921,6 +927,9 @@ export function AiChatDrawer() {
 
                     {m.role === "assistant" && (
                       <div className="px-1 space-y-1.5 w-full">
+                        {m.reports && m.reports.length > 0 && (
+                          <AiReportCards reports={m.reports} index={i} onOpen={(path) => { if (openPrintPage(path)) closeDrawer(); }} />
+                        )}
                         {/*  ══ سطرُ التزويد — بطاقاتُ المعرفة **وبيانات الأدوات الحيّة معاً** ══
                             عناوينُ المعرفة (بلا رقمٍ داخليّ) وتسمياتُ الأدوات العربية (بلا اسمٍ
                             تقنيّ ولا وسائط — `toolsUsed` وصلت مُترجَمةً من الخادم أصلاً) في

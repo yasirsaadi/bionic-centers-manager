@@ -32,6 +32,7 @@
 // الأرقام» ليست حراسة — النموذج قد يخالفها، والسجلّ قد يتسرّب. أمّا رقمٌ لم
 // يُقرأ من القاعدة فلا سبيل إلى إفشائه.
 
+import type { AiReportCard } from "@shared/physio_attendance";
 import { storage } from "../storage";
 import {
   aiToolStep, classifyAiError, safeAiComplete,
@@ -245,6 +246,7 @@ const TOOL_TRUST_RULES = `قواعد الأدوات والمعرفة:
 - **وسؤالٌ عن الفرق بين المبيعات والمقبوض** («كم بقي غير محصَّل من مبيعات الفترة؟») يُجاب من uncollectedSalesValue **الجاهز** الذي تُعيده financial_summary — **لا تطرح salesValue−revenue بنفسك مهما بدا الحساب بسيطاً**، ولا تخلطه بـoutstandingLifetime (رصيدٌ إجماليّ حتى الآن، لا رقمَ فترة).
 - **وسؤالٌ عن قسمٍ بعينه** («كم إيراد العلاج الطبيعي؟»، «كم بعنا أطرافاً في آب؟») يُجاب من byDepartment **الجاهز** الذي تُعيده financial_summary مع current وكلّ صفٍّ في byBranch — لكلّ قسمٍ label عربيّ وsalesValue (ما بِيع) وrevenue (ما قُبض) بنفس تفريق الأداة تماماً. **ولا تجمع دلاءه بنفسك ولا تطرحها**: مجموع الخمسة يساوي الإجماليّ أصلاً، ومالُ الأجهزة كلِّه يصل جاهزاً في devicesCombined (تجميعٌ مشتقّ — **لا تجمعه مع دلاء byDepartment** وإلّا حسبتَ مالَ الأجهزة مرّتين). و«أجهزة قديمة — غير مقسَّمة» **مبيعاتٌ فقط**: revenue تصل null — قل «لا نظيرَ مقبوضاً مقاساً له» ولا تقرأها صفراً ولا توزّعها على قسمٍ بالتخمين، وكذلك «غير مبوَّب». **ولا مصاريفَ ولا صافيَ لقسمٍ بعينه**: المصاريف تصل إجماليةً للفترة لا مقسَّمةً هنا، فلا تقل إن قسماً رابحٌ أو خاسر ولا تطرح له مصروفاً.
 - **عددُ الأجهزة ليس مبلغاً — سؤالُ «كم طرف؟» أداتُه device_sales_summary لا financial_summary.** أيُّ سؤالٍ عن **عدد/كمّية** الأطراف الصناعية الكاملة المباعة في فترةٍ أو فرع يُجاب من device_sales_summary وحدها. **ولا تستعمل financial_summary لعددِ أجهزة إطلاقاً** — هي للقيمة المالية للمبيعات والإيراد والمصاريف والتحصيل وسائر المبالغ، لا للكمّيات. مثال: «كم طرف تم بيعه في مركز بغداد خلال آخر عشرة أيام؟» ⟵ device_sales_summary بـdays=10 وbranchName="بغداد".
+- **وجلساتُ مرضى العلاج الطبيعي من physio_attendance_report وحدها** — «كم مريضاً أخذ 6 جلسات في كربلاء؟» · «من باشروا الشهر الماضي وكم جلسةً أخذوا؟» · «كم انقطعوا بعد 3 جلسات وكم استمرّوا؟». أجب بالأعداد أوّلاً، ثمّ جدولٍ صغير حين ينفع، **واذكر معنى «منقطع» بجملةٍ من definition**، وأنّ المدّة تُغيَّر إن أراد. **ولا تسرد كلَّ الأسماء**: قل إنّ الجدول الكامل مفروزاً والطباعةَ والحفظَ في الزرّين تحت جوابك. ولا تكتب رابطاً.
 - **وأسئلةُ الأصناف كلُّها من byCategory في الأداة نفسِها** — «كم إصبعاً سليكونياً؟» · «كم قالباً بِيع؟» · «كم مسنداً طبياً؟» · «كم طرفاً ثنائياً؟». **لا تعتذر عن رقمٍ تحمله الأداة**، ولا تجمع صفوفاً بنفسك (totals جاهزة)، ولا توزّع صنفَ «نوعٌ غير مسجَّل» على الأنواع.
 
 - **وقدراتُ قراءة شاشات النظام (list_capabilities ثمّ read_capability) هي بابُك إلى كلّ ما لا أداةَ مخصَّصةً له.** الطوابيرُ والمتأخّرون والخبراءُ والمصاريفُ والفواتيرُ والأقساطُ والاستطلاعاتُ والشذوذُ وتتبّعُ الجلسات وسلّةُ المرضى وغيرُها — كلُّها شاشاتٌ في الفهرس.
@@ -615,6 +617,9 @@ export const EMPTY_REPLY_FALLBACK =
 const DANGLING_NUDGE =
   "أعلنتَ خطوةً ولم تنفّذها. نفّذها الآن بالأدوات، أو أجب نهائياً بما لديك — ولا تُعلن خطوةً لن تنفّذها.";
 
+/** أكثرُ ما يُعرض من بطاقات التقارير تحت جوابٍ واحد. */
+const MAX_REPORT_CARDS = 3;
+
 export interface ToolRunReport {
   names: string[];
   count: number;
@@ -754,8 +759,11 @@ async function runWithTools(params: {
   //  سياقُ قدرات القراءة — غيابُه يعني أنّ أداتَي القدرات تردّان بلطف،
   //  لا أنّ الحلقةَ تنهار. (المسارُ المحقون في الاختبارات بلا سياق.)
   ctx?: CapabilityContext;
-}): Promise<AiResult<{ reply: string; tools: ToolRunReport }>> {
+}): Promise<AiResult<{ reply: string; tools: ToolRunReport; reports?: AiReportCard[] }>> {
   const { access, system, history, step: stepFn, ctx } = params;
+  //  بطاقاتُ التقارير (§4.kh): الأخيرةُ لكلّ تقريرٍ بعينه، وثلاثٌ على الأكثر — للواجهة، ولا تدخل رسائلَ النموذج.
+  const reports: AiReportCard[] = [];
+  const withReports = () => (reports.length ? { reports: reports.slice(-MAX_REPORT_CARDS) } : {});
   //  ══ نيّةُ التدريب تُحسَب **مرّةً واحدة** من رسالة المستخدم المُطلِقة لهذه
   //  الرسالة — لا من كل جولة، فهي تمثّل ما طلبه الموظّف طوال هذا الردّ.
   const latestQuestion = latestUserQuestion(history);
@@ -856,9 +864,9 @@ async function runWithTools(params: {
             round--;
             continue;
           }
-          return { ok: true, value: { reply: EMPTY_REPLY_FALLBACK, tools: { names: used, count: used.length } } };
+          return { ok: true, value: { reply: EMPTY_REPLY_FALLBACK, tools: { names: used, count: used.length }, ...withReports() } };
         }
-        return { ok: true, value: { reply: step.text, tools: { names: used, count: used.length } } };
+        return { ok: true, value: { reply: step.text, tools: { names: used, count: used.length }, ...withReports() } };
       }
 
       messages.push({ role: "assistant", content: step.blocks });
@@ -873,6 +881,7 @@ async function runWithTools(params: {
         const outcome = refusal ? denied(refusal) : await executeTool(access, call.name, call.input, ctx);
         if (call.name === "training_lesson" && outcome.ok) trainingLessonOpened = true;
         if (call.name === "training_catalog" && outcome.ok) catalogResult = outcome.data;
+        if (outcome.ok && outcome.report && !reports.some((r) => r.path === outcome.report!.path)) reports.push(outcome.report);
         results.push({
           type: "tool_result",
           tool_use_id: call.id,
@@ -898,12 +907,12 @@ async function runWithTools(params: {
     //  **والوعدُ في الجواب الختاميّ لا يُسلَّم مقطوعاً**: لا جولةَ بعده، فيُقال للمستخدم صراحةً إن البحثَ لم يكتمل.
     //  **والختاميُّ الفارغ لا يُسلَّم فارغاً** — لا جولةَ بعده، فالجملةُ الصريحة.
     if (!closing.text.trim()) {
-      return { ok: true, value: { reply: EMPTY_REPLY_FALLBACK, tools: { names: used, count: used.length } } };
+      return { ok: true, value: { reply: EMPTY_REPLY_FALLBACK, tools: { names: used, count: used.length }, ...withReports() } };
     }
     const reply = isDanglingPromise(closing.text)
       ? `${closing.text.trim().replace(/(?:[:：…]|\.\.\.)$/, ".")}\n\nلم يكتمل البحثُ ضمن الخطوات المتاحة لي في هذا السؤال — أعد السؤال بصيغةٍ أدقّ.`
       : closing.text;
-    return { ok: true, value: { reply, tools: { names: used, count: used.length } } };
+    return { ok: true, value: { reply, tools: { names: used, count: used.length }, ...withReports() } };
   } catch (err) {
     return classifyAiError(err);
   }
@@ -945,6 +954,8 @@ export interface ChatOutcome {
    * الواجهة («اعتمدتُ على: …») مع عناوين المعرفة معاً.
    */
   toolsUsed?: string[];
+  /** بطاقاتُ تقاريرَ تُفتح وتُحفظ وتُطبع (§4.kh) — يبنيها الخادم. */
+  reports?: AiReportCard[];
   /**
    * عناوينُ (وهويّاتُ) مقالات المعرفة الموثوقة التي وصلت نصَّ النظام لهذا
    * الردّ — **مصدرٌ خفيف للعرض والتدقيق فقط**، لا محتوًى حسّاس: عنوانٌ
@@ -997,7 +1008,7 @@ export async function aiChat(
       ok: true,
       value: {
         reply: run.value.reply, snapshotAt: null, mode: "general", tools: run.value.tools,
-        toolsUsed: toolProvenanceLabels(run.value.tools.names),
+        toolsUsed: toolProvenanceLabels(run.value.tools.names), ...(run.value.reports ? { reports: run.value.reports } : {}),
         knowledge: knowledge.map((k) => ({ id: k.id, title: k.title })),
       },
     };
@@ -1045,7 +1056,7 @@ ${snapshotJson}
     value: {
       reply: run.value.reply, snapshotAt: snapshot.generatedAt,
       mode: "financial", tools: run.value.tools,
-      toolsUsed: toolProvenanceLabels(run.value.tools.names),
+      toolsUsed: toolProvenanceLabels(run.value.tools.names), ...(run.value.reports ? { reports: run.value.reports } : {}),
       knowledge: knowledge.map((k) => ({ id: k.id, title: k.title })),
     },
   };

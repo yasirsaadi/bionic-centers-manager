@@ -32,12 +32,14 @@ export function useIntakeSheets(patientId: number, enabled = true) {
  * **صفحةُ الطباعة** — الورقةُ وحدها بلا إطار التطبيق.
  * على الحاسوب في تبويبٍ جديد (ملفُّ المريض باقٍ خلفه). **وعلى الهاتف أو التطبيق المثبَّت في النافذة نفسِها**: التبويبُ الجديد هناك
  * يُفتح داخل التطبيق بلا شريط متصفّحٍ ولا رجوع (ملاحظةُ المالك ٢٠٢٦-١٠-٠٨) — فتُفتح في مكانها و«رجوع» فيها يعيد إلى الملفّ.
+ * ويعيد `true` حين فُتحت في مكانها — فيُغلق المناديُ ما فوقها (درجُ المساعد، §4.kh).
  */
-export function openPrintPage(url: string) {
+export function openPrintPage(url: string): boolean {
   const mq = (q: string) => typeof window.matchMedia === "function" && window.matchMedia(q).matches;
   const inPlace = mq("(display-mode: standalone)") || (navigator as any).standalone === true || mq("(pointer: coarse)") || mq("(max-width: 767px)");
   if (inPlace) navigate(url);
   else window.open(url, "_blank");
+  return inPlace;
 }
 
 export function openIntakeSheetPrint(patientId: number, episodeId: number) {
