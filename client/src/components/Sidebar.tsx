@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { SeasonalLogo } from "@/components/SeasonalDecor";
-import { LayoutDashboard, Users, UserPlus, LogOut, FileBarChart, Building2, ShieldCheck, Menu, X, BarChart3, Calculator, Settings, User, Globe, ClipboardCheck, CalendarDays, Activity, Target, ClipboardList, TrendingUp, PhoneCall, Wrench, Bell, Stethoscope, KeyRound, BadgePercent, Wallet, Undo2, Trash2, Banknote, Eye, BookOpen, Dumbbell, CalendarCheck, CalendarClock, ScrollText, ArrowUpDown, ArrowUpToLine, ChevronUp, ChevronDown, ShieldAlert, Coins, Hourglass, Megaphone, Forward } from "lucide-react";
+import { LayoutDashboard, Users, UserPlus, LogOut, FileBarChart, Building2, ShieldCheck, Menu, X, BarChart3, Calculator, Settings, User, Globe, ClipboardCheck, CalendarDays, Activity, Target, ClipboardList, TrendingUp, PhoneCall, Wrench, Bell, Stethoscope, KeyRound, BadgePercent, Wallet, Undo2, Trash2, Banknote, Eye, BookOpen, Dumbbell, CalendarCheck, CalendarClock, ScrollText, ArrowUpDown, ArrowUpToLine, ChevronUp, ChevronDown, ShieldAlert, Coins, Hourglass, Megaphone, Forward, UserRoundCheck } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { cn } from "@/lib/utils";
 import { useBranchSession } from "@/components/BranchGate";
@@ -43,6 +43,7 @@ import { canOperateNoExam } from "@shared/pending_charge";
 import { sidebarToneOf } from "@/components/sidebar_tones";
 import { SidebarClockWeather, TopBarClockWeather } from "@/components/ClockWeather";
 import { InboxBell, InboxWatcher } from "@/components/InboxBell";
+import { NEW_PATIENTS_TITLE } from "@shared/new_patients";
 import { REFUNDS_REPORT_TITLE, canViewRefundsReport } from "@shared/refunds_report";
 
 
@@ -250,6 +251,8 @@ export function Sidebar() {
     { label: language === "ar" ? "التقرير اليومي للمرضى" : "Daily Patient Report", icon: CalendarDays, href: "/reports/daily-patients", adminOnly: false, settingKey: "showPayments" as const, permission: "canViewReports" as const },
     //  «ملخص مرضى اليوم» (§4.gy) — بمفتاحٍ يشعله المالكُ لكلّ موظّف (`canViewTodaySummary`)، كبوّابة الخادم؛ والمسؤولُ بسلطته.
     { label: language === "ar" ? "ملخص مرضى اليوم" : "Today's Patients", icon: ScrollText, href: "/reports/today-summary", adminOnly: false, settingKey: null, permission: "canViewTodaySummary" as const },
+    //  «المرضى الجدد» (§4.kj) — هل باشر كلٌّ منهم وكم دفع ومتى سُجّل؛ بـ«عرض التقارير» كبوّابة الخادم، والمبلغُ لمن يرى المدفوعات.
+    { label: NEW_PATIENTS_TITLE, icon: UserRoundCheck, href: "/reports/new-patients", adminOnly: false, settingKey: null, permission: "canViewReports" as const },
     //  «المسترجع للمرضى» (§4.kd) — المسؤولُ ومديرُ الفرع بـ«عرض المدفوعات»، بقاعدة الخادم نفسِها.
     { label: REFUNDS_REPORT_TITLE, icon: Undo2, href: "/reports/refunds", adminOnly: false, settingKey: null, permission: null, eligible: canViewRefundsReport(branchSession ? { ...branchSession, permissions } : null) },
     { label: t.sidebar.accountingSystem, icon: Calculator, href: "/accounting", adminOnly: false, settingKey: "showAccounting" as const, permission: "canManageAccounting" as const },
