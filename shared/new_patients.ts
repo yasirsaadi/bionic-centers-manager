@@ -2,6 +2,7 @@
 // بكشف الموظّفات بالأسماء. قاعدةٌ واحدة للخادم والمساعد والشاشة والورقة وExcel. المجموعةُ مجموعةُ «كم مريض جديد» عند المساعد بحرفها (§4.ki).
 //
 // **«باشر» لا يعتمد على الدفع**، ويُقال لكلّ قسمٍ وحده: العلاجُ الطبيعيّ بأوّل جلسةٍ حُضرت (تعريفُ §4.kh)، والأطرافُ والمساند ببيعٍ أو أمر عملٍ قائم.
+import { sourceBreakdown, type PatientSource, type SourceCounts } from "./patient_source";
 import { attendanceDmy, sessionsPhrase } from "./physio_attendance";
 
 export const NEW_PATIENTS_API = "/api/reports/new-patients";
@@ -25,6 +26,11 @@ export const timeText = (hhmm: string) => {
   return `${h % 12 || 12}:${hhmm.slice(3, 5)} ${h < 12 ? "ص" : "م"}`;
 };
 
+/** «دفع لأكثر من 3 جلسات» — مثالُ سليم؛ ويُغيَّر من الجدول. و**أكثرُ من 3 أربعٌ فما فوق**. */
+export const PAID_OVER_DEFAULT = 3;
+export const PAID_OVER_MAX = 200;
+export const paidOverText = (n: number) => (n === 0 ? "دفعوا لجلسة فأكثر" : `دفعوا لأكثر من ${n === 1 ? "جلسة" : n === 2 ? "جلستين" : n <= 10 ? `${n} جلسات` : `${n} جلسة`}`);
+
 export const NEW_PATIENT_SORTS = ["registered", "name", "branch", "started", "paid"] as const;
 export type NewPatientSort = (typeof NEW_PATIENT_SORTS)[number];
 export const NEW_PATIENT_SORT_LABELS: Record<NewPatientSort, string> = {
@@ -41,6 +47,7 @@ export interface NewPatientsQuery {
   shift: "all" | RegistrationShift;
   sort: NewPatientSort;
   dir: "asc" | "desc";
+  paidOver: number;
 }
 const DEFAULTS = { department: "all", started: "all", shift: "all", sort: "registered", dir: "asc" } as const;
 
@@ -71,7 +78,9 @@ export function parseNewPatientsQuery(q: Record<string, unknown>, today: string)
   const sort = pick("sort", NEW_PATIENT_SORTS);
   const dir = pick("dir", ["asc", "desc"]);
   if (!department || !started || !shift || !sort || !dir) return { error: "خيارٌ غير معروف في التقرير" };
-  return { branchIds, from, to, department, started, shift, sort, dir };
+  const paidOver = blank(q.paidOver) ? PAID_OVER_DEFAULT : Number(q.paidOver);
+  if (!Number.isInteger(paidOver) || paidOver < 0 || paidOver > PAID_OVER_MAX) return { error: "عددُ الجلسات غير صحيح" };
+  return { branchIds, from, to, department, started, shift, sort, dir, paidOver };
 }
 
 /** الفترةُ مكتوبةٌ دائماً فلا يتبدّل الرابطُ المحفوظ مع الشهر، وغيرُها ما خالف الافتراضَ وحده. */
@@ -81,6 +90,7 @@ export function newPatientsSearch(q: NewPatientsQuery): string {
   p.set("from", q.from);
   p.set("to", q.to);
   for (const k of ["department", "started", "shift", "sort", "dir"] as const) if (q[k] !== DEFAULTS[k]) p.set(k, q[k]);
+  if (q.paidOver !== PAID_OVER_DEFAULT) p.set("paidOver", String(q.paidOver));
   return `?${p.toString().replace(/%2C/g, ",")}`;
 }
 
@@ -96,7 +106,7 @@ export interface DepartmentStart {
   /** أمرُ صيانةٍ وحده بلا شراء جهازٍ أو جزء. */
   maintenanceOnly: boolean;
 }
-export interface NewPatientRow {
+export interface NewPatientRow extends PatientSource {
   patientId: number;
   patientCode: string;
   name: string;
@@ -111,6 +121,8 @@ export interface NewPatientRow {
   startedDay: string | null;
   /** صافي ما دفعه في كلّ الأقسام حتى الآن — `null` لمن لا يملك «عرض المدفوعات». */
   paid: number | null;
+  /** جلساتُ العلاج الطبيعي التي غطّاها ما دفعه (بلا المهداة) — `null` بلا «عرض المدفوعات». */
+  paidSessions: number | null;
 }
 export interface StartCount { total: number; started: number }
 
@@ -127,9 +139,13 @@ export interface NewPatientsReport {
     boughtNotAttended: number;
     /** باشروا وصافي ما دفعوه صفر — `null` بلا «عرض المدفوعات». */
     startedUnpaid: number | null;
+    /** دفعوا لأكثر من `query.paidOver` جلسة. */
+    paidMore: number | null;
     byShift: Record<RegistrationShift, StartCount>;
     byDepartment: ({ department: NewPatientDepartment } & StartCount)[];
   };
+  /** أعدادُ `counts` نفسُها بمصدر المريض — ومجموعُ كلّ عمودٍ هو العددُ أعلاه. */
+  bySource: SourceCounts[];
   byBranch: ({ branchId: number | null; branchName: string } & StartCount)[];
   /** مجموعُ «دفع» في الصفوف المعروضة. */
   paidSum: number | null;
@@ -154,13 +170,15 @@ export function countStarts(rows: Pick<NewPatientRow, "started">[]): StartCount 
 }
 
 /** الأعدادُ من الصفوف نفسِها — فلا يختلف المجموعُ عن الأسماء. */
-export function newPatientCounts(rows: NewPatientRow[]): NewPatientsReport["counts"] {
+export const newPatientSources = (rows: NewPatientRow[], paidOver: number) => sourceBreakdown(rows, paidOver);
+export function newPatientCounts(rows: NewPatientRow[], paidOver: number): NewPatientsReport["counts"] {
   const c = countStarts(rows);
   return {
     ...c,
     notStarted: c.total - c.started,
     boughtNotAttended: rows.filter((r) => !r.started && r.departments.some(boughtNotAttended)).length,
     startedUnpaid: rows.some((r) => r.paid === null) ? null : rows.filter((r) => r.started && r.paid! <= 0).length,
+    paidMore: rows.some((r) => r.paidSessions === null) ? null : rows.filter((r) => r.paidSessions! > paidOver).length,
     byShift: { morning: countStarts(rows.filter((r) => r.shift === "morning")), evening: countStarts(rows.filter((r) => r.shift === "evening")) },
     byDepartment: DEPARTMENTS.map((department) => {
       const of = rows.flatMap((r) => r.departments.filter((d) => d.department === department));
@@ -195,4 +213,6 @@ export function newPatientsFilterText(q: Pick<NewPatientsQuery, "started" | "shi
 
 export const NEW_PATIENTS_RULE = "المريض الجديد: سُجّل ملفّه في الفترة بفرع التسجيل وليس في المحذوفات. "
   + "باشر: في العلاج الطبيعي حضر جلسةً واحدة فأكثر، وفي الأطراف والمساند سُجّل له شراءٌ أو أمرُ عمل — ولو لم يدفع شيئاً. "
-  + "المباشرة والمدفوع حتى اليوم لا حتى نهاية الفترة. صباحي ومسائي من ساعة تسجيل الملفّ (المسائي من الرابعة عصراً)، لا من الوردية.";
+  + "المباشرة والمدفوع حتى اليوم لا حتى نهاية الفترة. صباحي ومسائي من ساعة تسجيل الملفّ (المسائي من الرابعة عصراً)، لا من الوردية. "
+  + "المصدر: «الجهة المحوِّل منها» في استمارة التسجيل، والأطباء مجموعون في سطرٍ واحد. "
+  + "الجلسات المدفوعة: جلسات علاج طبيعي غطّاها ما دفعه المريض، بلا المهداة.";

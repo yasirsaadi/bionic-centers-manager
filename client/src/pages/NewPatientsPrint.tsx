@@ -10,15 +10,25 @@ import { departmentNames, fetchNewPatients, newPatientsFromLocation, startLines 
 import { REPORT_PRINT_CSS } from "@/lib/report_print_css";
 import { formatNumber } from "@shared/digits";
 import { intakeHeader } from "@shared/intake_sheet";
+import { sourceDetailsText, sourceText, type SourceCounts } from "@shared/patient_source";
 import { attendanceDmy } from "@shared/physio_attendance";
 import {
-  NEW_PATIENT_DEPARTMENTS, NEW_PATIENTS_API, NEW_PATIENTS_PATH, NEW_PATIENTS_TITLE, SHIFT_LABELS, newPatientsFilterText, newPatientsSearch, timeText,
+  NEW_PATIENT_DEPARTMENTS, NEW_PATIENTS_API, NEW_PATIENTS_PATH, NEW_PATIENTS_TITLE, SHIFT_LABELS, paidOverText, newPatientsFilterText, newPatientsSearch, timeText,
   type NewPatientRow, type NewPatientsReport,
 } from "@shared/new_patients";
 import bionicLogo from "@/assets/intake/bionic.jpg";
 import warithLogo from "@/assets/intake/warith.jpg";
 
 const Day = ({ d }: { d: string }) => <bdi dir="ltr">{attendanceDmy(d)}</bdi>;
+
+/** ترويسةُ الورقة الأولى محدودة: ما زاد على 14 مصدراً يُجمع في سطرٍ فلا يفيض عن الصفحة. */
+const MAX_SOURCES = 14;
+export function sourcesForPaper(list: SourceCounts[]): SourceCounts[] {
+  if (list.length <= MAX_SOURCES) return list;
+  const rest = list.slice(MAX_SOURCES - 1), sum = (k: "total" | "started") => rest.reduce((n, s) => n + s[k], 0);
+  return [...list.slice(0, MAX_SOURCES - 1), { source: `مصادر أخرى (${rest.length})`, total: sum("total"), started: sum("started"),
+    paidMore: rest.some((s) => s.paidMore === null) ? null : rest.reduce((n, s) => n + s.paidMore!, 0), details: [] }];
+}
 
 export default function NewPatientsPrint() {
   const query = newPatientsFromLocation(window.location.search);
@@ -42,7 +52,7 @@ export default function NewPatientsPrint() {
   const h = intakeHeader(names.length === 1 ? names[0] : null);
   const filter = newPatientsFilterText(query);
   const money = data?.seesMoney === true;
-  const widths = money ? [4, 24, 16, 13, 13, 19, 11] : [4, 26, 18, 14, 14, 24];
+  const widths = money ? [4, 21, 14, 12, 12, 11, 16, 10] : [4, 24, 16, 13, 13, 12, 18];
 
   const page = (chunk: NewPatientRow[], from: number, pi: number, total: number, key: string, cls = "") => (
     <section className={`pa-page ${cls}`} key={key} data-testid={cls ? undefined : "new-patients-page"}>
@@ -60,6 +70,12 @@ export default function NewPatientsPrint() {
             {data.counts.byDepartment.map((d) => <div key={d.department}>{NEW_PATIENT_DEPARTMENTS[d.department]} <b>{d.total}</b> باشر منهم {d.started}</div>)}
             {money && <div>مجموع ما دفعه المعروضون (د.ع) <b>{formatNumber(data.paidSum ?? 0)}</b></div>}
           </div>
+          {data.bySource.length > 0 && <table className="pa-table pa-extra" data-testid="new-patients-print-sources">
+            <colgroup><col style={{ width: money ? "46%" : "60%" }} /><col /><col />{money && <col style={{ width: "24%" }} />}</colgroup>
+            <thead><tr><th>المصدر</th><th>المرضى الجدد</th><th>باشروا</th>{money && <th>{paidOverText(query.paidOver)}</th>}</tr></thead>
+            <tbody>{sourcesForPaper(data.bySource).map((s) => <tr key={s.source}><td><b>{s.source}</b> <span className="sub">{sourceDetailsText(s)}</span></td><td>{s.total}</td><td>{s.started}</td>{money && <td>{s.paidMore}</td>}</tr>)}
+              <tr><td><b>المجموع</b></td><td><b>{data.counts.total}</b></td><td><b>{data.counts.started}</b></td>{money && <td><b>{data.counts.paidMore}</b></td>}</tr></tbody>
+          </table>}
           <p className="pa-rule">{data.rule}</p>
           {filter && <p className="pa-sub"><b>المعروض: {filter} ({rows.length})</b></p>}
         </>
@@ -67,7 +83,7 @@ export default function NewPatientsPrint() {
       {rows.length === 0 ? <p className="pa-empty">لا مرضى بهذا الاختيار.</p> : (
         <table className="pa-table">
           <colgroup>{widths.map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}</colgroup>
-          <thead><tr><th>#</th><th>المريض</th><th>الفرع</th><th>التسجيل</th><th>القسم</th><th>باشر؟</th>{money && <th>دفع (د.ع)</th>}</tr></thead>
+          <thead><tr><th>#</th><th>المريض</th><th>الفرع</th><th>التسجيل</th><th>القسم</th><th>المصدر</th><th>باشر؟</th>{money && <th>دفع (د.ع)</th>}</tr></thead>
           <tbody>{chunk.map((r, i) => (
             <tr key={r.patientId}>
               <td className="num">{from + i + 1}</td>
@@ -75,8 +91,9 @@ export default function NewPatientsPrint() {
               <td>{r.branchName}</td>
               <td><Day d={r.registeredDay} /><br /><span className="sub">{timeText(r.registeredTime)} {SHIFT_LABELS[r.shift]}</span></td>
               <td>{departmentNames(r)}</td>
+              <td>{sourceText(r)}</td>
               <td><b className={r.started ? "continuing" : "stopped"}>{r.started ? "باشر" : "لم يباشر"}</b>{startLines(r).map((l) => <div key={l} className="sub">{l}</div>)}</td>
-              {money && <td><b>{formatNumber(r.paid ?? 0)}</b></td>}
+              {money && <td><b>{formatNumber(r.paid ?? 0)}</b>{r.paidSessions ? <div className="sub">جلسات مدفوعة: {r.paidSessions}</div> : null}</td>}
             </tr>))}</tbody>
         </table>
       )}
