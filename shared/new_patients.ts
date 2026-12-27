@@ -28,7 +28,6 @@ export const timeText = (hhmm: string) => {
 
 /** «دفع لأكثر من 3 جلسات» — مثالُ سليم؛ ويُغيَّر من الجدول. و**أكثرُ من 3 أربعٌ فما فوق**. */
 export const PAID_OVER_DEFAULT = 3;
-export const PAID_OVER_MAX = 200;
 export const paidOverText = (n: number) => (n === 0 ? "دفعوا لجلسة فأكثر" : `دفعوا لأكثر من ${n === 1 ? "جلسة" : n === 2 ? "جلستين" : n <= 10 ? `${n} جلسات` : `${n} جلسة`}`);
 
 export const NEW_PATIENT_SORTS = ["registered", "name", "branch", "started", "paid"] as const;
@@ -79,7 +78,7 @@ export function parseNewPatientsQuery(q: Record<string, unknown>, today: string)
   const dir = pick("dir", ["asc", "desc"]);
   if (!department || !started || !shift || !sort || !dir) return { error: "خيارٌ غير معروف في التقرير" };
   const paidOver = blank(q.paidOver) ? PAID_OVER_DEFAULT : Number(q.paidOver);
-  if (!Number.isInteger(paidOver) || paidOver < 0 || paidOver > PAID_OVER_MAX) return { error: "عددُ الجلسات غير صحيح" };
+  if (!Number.isInteger(paidOver) || paidOver < 0) return { error: "عددُ الجلسات غير صحيح" };
   return { branchIds, from, to, department, started, shift, sort, dir, paidOver };
 }
 

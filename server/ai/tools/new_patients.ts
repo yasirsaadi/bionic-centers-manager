@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 import { db } from "../../db";
 import { storage } from "../../storage";
 import { matchBranchesByName, type AiReportCard } from "@shared/physio_attendance";
-import { NEW_PATIENTS_PATH, NEW_PATIENTS_PRINT_PATH, NEW_PATIENTS_RULE, NEW_PATIENTS_TITLE, PAID_OVER_DEFAULT, PAID_OVER_MAX, newPatientsSearch, type NewPatientsReport } from "@shared/new_patients";
+import { NEW_PATIENTS_PATH, NEW_PATIENTS_PRINT_PATH, NEW_PATIENTS_RULE, NEW_PATIENTS_TITLE, PAID_OVER_DEFAULT, newPatientsSearch, type NewPatientsReport } from "@shared/new_patients";
 import { newPatientsReport } from "../../reports/new_patients";
 import { physioSessionsOf } from "../../reports/paid_sessions";
 import { countBySource, patientSourceOf, sourceText } from "@shared/patient_source";
@@ -114,7 +114,8 @@ export async function newPatientsTool(access: AiAccessContext, input: any): Prom
   //  نطاقٌ فارغ (حسابٌ بلا فرع) لا جدولَ له — والفراغُ في استعلام الجدول معناه «كلُّ الفروع».
   const table = scope?.length === 0 ? null : await newPatientsReport({
     branchIds: [...(scope ?? [])].sort((a, b) => a - b), from: range.start, to: range.end, department: department ?? "all", started: "all", shift: "all", sort: "registered", dir: "asc",
-    paidOver: Math.min(limits.sessions ?? PAID_OVER_DEFAULT, PAID_OVER_MAX),
+    //  عددُ السؤال نفسُه بلا سقف — فلا يخالف الجدولُ الجواب.
+    paidOver: limits.sessions ?? PAID_OVER_DEFAULT,
   }, seesMoney);
   return {
     ok: true,

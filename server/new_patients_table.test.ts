@@ -175,6 +175,9 @@ async function main() {
     const t3: any = await executeTool(admin, "new_patients_report", { from: "2027-06-01", to: "2027-06-30", paidSessionsMoreThan: 2, visitsMoreThan: 0, paidAmountMoreThan: 300_000 });
     same("هـ٦. ومع كلّ شرط، والبطاقةُ تفتح بعدد السؤال", [t3.data.conditions.paidSessions.bySource, t3.data.conditions.paidAmount.bySource, t3.data.conditions.visits.bySource.reduce((n: number, s: any) => n + s.total, 0) === t3.data.conditions.visits.patients, t3.report.path.includes("paidOver=2")],
       [[{ source: "الأطباء", total: 1 }, { source: "فيسبوك", total: 1 }], [{ source: "فيسبوك", total: 1 }], true, true]);
+    const big: any = await executeTool(admin, "new_patients_report", { from: "2027-06-01", to: "2027-06-30", paidSessionsMoreThan: 250 });
+    const bigPage = parseNewPatientsQuery(Object.fromEntries(new URLSearchParams(big.report.path.split("?")[1])), "2027-06-30");
+    same("هـ٧. **والعددُ الكبير يصل الجدولَ كما سُئل**", [big.data.conditions.paidSessions.moreThan, "error" in bigPage ? bigPage.error : bigPage.paidOver], [250, 250]);
     const lost: any = await executeTool({ ...admin, isAdmin: false, role: "reception", permissions: { canViewReports: true }, operationalBranches: [] }, "new_patients_report", { from: "2027-06-01", to: "2027-06-30" });
     same("هـ٣. **وحسابٌ بلا فرعٍ لا جدولَ له** — لا كلُّ الفروع", [lost.data.newPatients, lost.report ?? null, lost.data.started ?? null], [0, null, null]);
     const noMoney: any = await executeTool({ ...admin, isAdmin: false, role: "reception", permissions: { canViewReports: true }, operationalBranches: [1] }, "new_patients_report", { from: "2027-06-01", to: "2027-06-30" });
