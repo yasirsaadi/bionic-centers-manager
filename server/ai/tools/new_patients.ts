@@ -22,15 +22,22 @@ export const NEW_PATIENTS_DEFINITIONS = {
 } as const;
 
 /**
- * كم جلسةً غطّاها المال: الجلساتُ (بلا المهداة) × المدفوع ÷ ثمنها. والثمنُ الأقلُّ من كلفة القسم وسعر جلساته —
- * فالخصمُ يُحسب لصاحبه، وكلفةُ خدمةٍ أخرى في القسم لا تُنقص جلساته.
+ * كم جلسةً غطّاها المال: المدفوعُ يمشي على الجلسات (بلا المهداة) **بترتيب شرائها وبسعر كلّ دفعة** (مراجعةُ Codex على #981) — فمَن اشترى قبل تبدّل
+ * الأسعار وبعده لا تُقيَّم جلساتُه كلُّها بالسعر القديم. والثمنُ الأقلُّ من كلفة القسم وسعر جلساته: الخصمُ يُحسب لصاحبه، وكلفةُ خدمةٍ أخرى لا تُنقص جلساته.
  */
 export function sessionsCoveredByMoney(p: { cost: number; paid: number; sessions: readonly { n: number; price: number | null }[] }): number {
   const total = p.sessions.reduce((s, x) => s + x.n, 0);
   if (total <= 0 || p.paid <= 0) return 0;
   const list = p.sessions.every((x) => x.price != null && x.price > 0) ? p.sessions.reduce((s, x) => s + x.n * x.price!, 0) : 0;
-  const due = Math.min(p.cost > 0 ? p.cost : Infinity, list > 0 ? list : Infinity);
-  return Number.isFinite(due) ? Math.min(total, Math.floor((total * p.paid) / due + 1e-9)) : total;
+  if (list <= 0) return p.cost > 0 ? Math.min(total, Math.floor((total * p.paid) / p.cost + 1e-9)) : total;
+  let money = p.cost > 0 && p.cost < list ? (p.paid * list) / p.cost : p.paid;
+  let covered = 0;
+  for (const x of p.sessions) {
+    const k = Math.min(x.n, Math.floor(money / x.price! + 1e-9));
+    covered += k; money -= k * x.price!;
+    if (k < x.n) break;
+  }
+  return covered;
 }
 
 type Out = { ok: boolean; data: Record<string, unknown> };
@@ -67,7 +74,21 @@ async function physioSessionsOf(ids: number[]): Promise<Map<number, { recorded: 
       payments, approvedReturns: returnsOf.get(Number(c.id)) ?? [], visits: [], pending: [],
     });
     const split = physioPaidGiftSplit(state);
-    const sessions = split.map((r, i) => ({ n: r.paid, price: state[i].price })).filter((x) => x.n > 0);
+    //  دفعاتُ الشراء بأسعارها وبترتيب تواريخها عبر الأنواع، ثمّ ما زاد عليها (خطّةٌ أو كلفة) بسعر القسم.
+    const open = split.map((r, i) => ({ type: r.treatmentType, left: r.paid, price: state[i].price, lots: [...(state[i].lots ?? [])].reverse() }));
+    const sessions: { n: number; price: number | null }[] = [];
+    for (const x of payments) {
+      if (x.is_free_sessions === true || Number(x.amount) <= 0) continue;
+      const o = open.find((r) => r.type === String(x.payment_treatment_type ?? "").trim());
+      let want = Math.min(o?.left ?? 0, Math.max(0, Math.floor(Number(x.session_count) || 0)));
+      while (o && want > 0 && o.lots.length) {
+        const lot = o.lots[0], n = Math.min(want, lot.n);
+        sessions.push({ n, price: lot.price });
+        want -= n; o.left -= n;
+        if (n === lot.n) o.lots.shift(); else o.lots[0] = { ...lot, n: lot.n - n };
+      }
+    }
+    for (const o of open) if (o.left > 0) sessions.push({ n: o.left, price: o.price });
     out.set(Number(c.patient_id), {
       recorded: sessions.reduce((s, x) => s + x.n, 0),
       covered: sessionsCoveredByMoney({ cost: Number(c.cost ?? 0), paid: payments.reduce((s, x) => s + Number(x.amount ?? 0), 0), sessions }),

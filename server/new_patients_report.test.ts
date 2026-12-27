@@ -41,19 +41,21 @@ async function main() {
   same("أ٢. والخصمُ لصاحبه: عشرٌ بـ300 ألف دفعها كلَّها", c(300_000, 300_000, 10), 10);
   same("أ٣. وكلفةُ خدمةٍ أخرى لا تُنقص جلساته، ولا يُعدّ أكثرُ ممّا سُجّل", [c(500_000, 140_000, 4), c(500_000, 500_000, 4)], [4, 4]);
   same("أ٤. وثمنُ جلسةٍ ناقصٌ ليس جلسة", c(350_000, 139_999, 10), 3);
+  const two = (cost: number, paid: number) => sessionsCoveredByMoney({ cost, paid, sessions: [{ n: 10, price: 25_000 }, { n: 10, price: PRICE }] });
+  same("أ٥. **ودفعتان بسعرين**: كلٌّ بسعرها وبترتيب الشراء، والخصمُ لصاحبه", [two(600_000, 600_000), two(600_000, 500_000), two(600_000, 250_000), two(300_000, 300_000)], [20, 17, 10, 20]);
 
   await q(`INSERT INTO branches (id,name) VALUES (1,'بغداد'),(2,'كربلاء') ON CONFLICT DO NOTHING`);
   const B1 = (await q(`SELECT name FROM branches WHERE id=1`))[0].name, B2 = (await q(`SELECT name FROM branches WHERE id=2`))[0].name;
   await cleanup();
-  const mk = async (tag: string, o: { branch?: number; at?: string; type?: string; cost?: number; plan?: number; pays?: [number, number, boolean?][]; visits?: number; admin?: number; removed?: number }) => {
+  const mk = async (tag: string, o: { branch?: number; at?: string; type?: string; cost?: number; plan?: number; pays?: [number, number, boolean?, string?][]; visits?: number; admin?: number; removed?: number }) => {
     const type = o.type ?? "physiotherapy", branch = o.branch ?? 1, at = o.at ?? "2027-03-10 08:00";
     const id = Number((await q(`INSERT INTO patients (name, phone, referral_source, age, medical_condition, branch_id, is_physiotherapy, is_amputee, total_cost, patient_classification, created_at, physio_plan)
       VALUES ($1,'07700000000',$2,'40',$3,$4,$5,$6,$7,'new',$8::timestamp,$9::jsonb) RETURNING id`,
       [`${MARK} ${tag}`, MARK, type, branch, type === "physiotherapy", type === "prosthetic", o.cost ?? 0, at, o.plan ? JSON.stringify([{ treatmentType: T, sessionCount: o.plan }]) : null]))[0].id);
     const caseId = Number((await q(`INSERT INTO patient_cases (patient_id, case_type, branch_id, cost) VALUES ($1,$2,$3,$4) RETURNING id`, [id, type, branch, o.cost ?? 0]))[0].id);
-    for (const [amount, n, free] of o.pays ?? []) {
-      await q(`INSERT INTO payments (patient_id, branch_id, case_id, amount, date, payment_treatment_type, session_count, is_free_sessions) VALUES ($1,$2,$3,$4,'2027-03-10 09:00',$5,$6,$7)`,
-        [id, branch, caseId, amount, n ? T : null, n || null, !!free]);
+    for (const [amount, n, free, day] of o.pays ?? []) {
+      await q(`INSERT INTO payments (patient_id, branch_id, case_id, amount, date, payment_treatment_type, session_count, is_free_sessions) VALUES ($1,$2,$3,$4,$8::timestamp,$5,$6,$7)`,
+        [id, branch, caseId, amount, n ? T : null, n || null, !!free, day ?? "2027-03-10 09:00"]);
     }
     const visit = (details: string | null, del = false) => q(`INSERT INTO visits (patient_id, branch_id, visit_date, case_id, details, treatment_type, deleted_at) VALUES ($1,$2,'2027-04-02 07:00',$3,$4,$5,$6)`,
       [id, branch, caseId, details, T, del ? new Date() : null]);
@@ -95,6 +97,11 @@ async function main() {
     same("ب٦. **والثلاثةُ معاً**: لكلٍّ عددُه ومَن جمعها", [Object.values(both.data.conditions as any).map((x: any) => x.patients), both.data.patientsMeetingAllConditions, names(both)], [[3, 3, 5], 2, "أز"]);
     same("ب٧. والتعريفُ في الجواب", Object.keys(both.data.definitions as any), ["newPatient", "paidSessions", "paidAmount", "visits"]);
     same("ب٨. والقسمُ وحده", (await run(admin, { department: "prosthetic" })).data.newPatients, 1);
+    //  شهرٌ آخر: عشرٌ بـ25 ألفاً قبل تبدّل الأسعار وعشرٌ بـ35 بعده، والمدفوعُ 500 من 600 ألف.
+    await mk("ك-سعران", { at: "2027-05-10 08:00", cost: 600_000, pays: [[250_000, 10, false, "2026-10-05 09:00"], [250_000, 10, false, "2026-12-05 09:00"]] });
+    const lots: any = await run(admin, { from: "2027-05-01", to: "2027-05-31", paidSessionsMoreThan: 17 });
+    const lots16: any = await run(admin, { from: "2027-05-01", to: "2027-05-31", paidSessionsMoreThan: 16 });
+    same("ب٩. **ودفعتان بسعرين من القاعدة**: 17 من 20 لا العشرون", [lots.data.conditions.paidSessions, lots16.data.patients[0]?.paidSessions], [{ moreThan: 17, patients: 0, recordedMoreButPaidLess: 1 }, 17]);
 
     console.log("\n── ج. الفرعُ والصلاحية ──");
     same("ج١. الفرعُ بالاسم", [names(await run(admin, { branchName: B2 })), (await run(admin, { branchName: "أربيل" })).ok], ["ز", false]);
