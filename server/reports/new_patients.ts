@@ -12,9 +12,11 @@ import { baghdadRangeBounds, branchScopeSql } from "../ai/tools/reports";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { branchDisplayRank, sortBranchesForDisplay, sortByBranchDisplay } from "@shared/branch_order";
 import {
-  NEW_PATIENT_DEPARTMENTS, NEW_PATIENTS_API, NEW_PATIENTS_RULE, countStarts, newPatientCounts, newPatientsHeadline, parseNewPatientsQuery, shiftOfTime,
+  NEW_PATIENT_DEPARTMENTS, NEW_PATIENTS_API, NEW_PATIENTS_RULE, countStarts, newPatientCounts, newPatientSources, newPatientsHeadline, parseNewPatientsQuery, shiftOfTime,
   sortNewPatients, type DepartmentStart, type NewPatientDepartment, type NewPatientRow, type NewPatientsQuery, type NewPatientsReport,
 } from "@shared/new_patients";
+import { patientSourceOf } from "@shared/patient_source";
+import { physioSessionsOf } from "./paid_sessions";
 import { loadPurchasedSessions, physioSessionsCte, ymd } from "./physio_dropouts";
 
 const rowsOf = async (q: any): Promise<Record<string, any>[]> => ((await db.execute(q)) as any).rows ?? [];
@@ -26,7 +28,7 @@ export async function newPatientsReport(q: NewPatientsQuery, seesMoney: boolean,
   const isNew = sql`p.deleted_at IS NULL AND ${branchScopeSql("p.branch_id", q.branchIds.length ? q.branchIds : null)}
        AND p.created_at >= ${startTs} AND p.created_at < ${endExclusiveTs} AND ${inDepartment}`;
   const people = await rowsOf(sql`
-    SELECT p.id, p.name, p.patient_code, p.branch_id, b.name AS branch_name, to_char(p.created_at + interval '3 hours', 'YYYY-MM-DD HH24:MI') AS registered
+    SELECT p.id, p.name, p.patient_code, p.branch_id, b.name AS branch_name, p.referral_source, p.referral_sub_source, to_char(p.created_at + interval '3 hours', 'YYYY-MM-DD HH24:MI') AS registered
            ${seesMoney ? sql`, (SELECT COALESCE(SUM(y.amount), 0)::bigint FROM payments y WHERE y.patient_id = p.id) AS paid` : sql``}
       FROM patients p LEFT JOIN branches b ON b.id = p.branch_id WHERE ${isNew}`);
 
@@ -66,6 +68,7 @@ export async function newPatientsReport(q: NewPatientsQuery, seesMoney: boolean,
     }
   }
 
+  const covered = seesMoney && people.length ? await physioSessionsOf(people.map((p) => Number(p.id))) : null;
   const all = people.map((p): NewPatientRow => {
     const of = departments.get(Number(p.id)) ?? [], [registeredDay, registeredTime] = String(p.registered).split(" ");
     return {
@@ -73,7 +76,8 @@ export async function newPatientsReport(q: NewPatientsQuery, seesMoney: boolean,
       branchId: p.branch_id == null ? null : Number(p.branch_id), branchName: p.branch_name ?? null,
       registeredDay, registeredTime, shift: shiftOfTime(registeredTime), departments: of,
       started: of.some((d) => d.started), startedDay: of.flatMap((d) => (d.started && d.day ? [d.day] : [])).sort()[0] ?? null,
-      paid: seesMoney ? Number(p.paid) : null,
+      paid: seesMoney ? Number(p.paid) : null, paidSessions: seesMoney ? covered?.get(Number(p.id))?.covered ?? 0 : null,
+      ...patientSourceOf(p.referral_source, p.referral_sub_source),
     };
   });
   const rows = sortNewPatients(all.filter((r) => (q.started === "all" || r.started === (q.started === "yes")) && (q.shift === "all" || r.shift === q.shift)),
@@ -83,7 +87,7 @@ export async function newPatientsReport(q: NewPatientsQuery, seesMoney: boolean,
   const scopeText = q.branchIds.length ? picked.map((b) => b.name).join(" + ") || "فرع غير معروف" : "كل الفروع";
   return {
     asOf: today, query: q, scopeText, title: newPatientsHeadline(q, scopeText), rule: NEW_PATIENTS_RULE, seesMoney,
-    counts: newPatientCounts(all),
+    counts: newPatientCounts(all, q.paidOver), bySource: newPatientSources(all, q.paidOver),
     byBranch: sortByBranchDisplay(Array.from(new Set(all.map((r) => r.branchId))).map((id) => {
       const of = all.filter((r) => r.branchId === id);
       return { branchId: id, branchName: of[0].branchName ?? "غير محدد", ...countStarts(of) };

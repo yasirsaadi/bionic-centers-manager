@@ -17,10 +17,11 @@ import { departmentNames, exportNewPatientsExcel, fetchNewPatients, newPatientsF
 import type { Branch } from "@shared/schema";
 import { formatNumber } from "@shared/digits";
 import { sortBranchesForDisplay } from "@shared/branch_order";
-import { attendanceDmy } from "@shared/physio_attendance";
+import { sourceDetailsText, sourceText } from "@shared/patient_source";
+import { attendanceDmy, sessionsPhrase } from "@shared/physio_attendance";
 import {
   NEW_PATIENT_DEPARTMENTS, NEW_PATIENT_SORT_LABELS, NEW_PATIENT_SORTS, NEW_PATIENTS_API, NEW_PATIENTS_PATH, NEW_PATIENTS_PRINT_PATH, NEW_PATIENTS_TITLE,
-  SHIFT_LABELS, newPatientsFilterText, newPatientsSearch, parseNewPatientsQuery, timeText,
+  SHIFT_LABELS, paidOverText, newPatientsFilterText, newPatientsSearch, parseNewPatientsQuery, timeText,
   type NewPatientRow, type NewPatientsQuery, type NewPatientSort, type NewPatientsReport as Report,
 } from "@shared/new_patients";
 
@@ -32,6 +33,36 @@ const StartChip = ({ started }: { started: boolean }) => (
 const Day = ({ d }: { d: string }) => <bdi dir="ltr" className="tabular-nums whitespace-nowrap">{attendanceDmy(d)}</bdi>;
 const Time = ({ r }: { r: NewPatientRow }) => <span className="tabular-nums whitespace-nowrap">{timeText(r.registeredTime)}</span>;
 const StartDetail = ({ r }: { r: NewPatientRow }) => <>{startLines(r).map((l) => <span key={l} className="block text-xs text-slate-600">{l}</span>)}</>;
+
+const paidSessionsText = (r: NewPatientRow) => (r.paidSessions ? `غطّى ${sessionsPhrase(r.paidSessions).replace("جلستان", "جلستين")}` : null);
+
+/** الأعدادُ الثلاثة بمصدر المريض (طلبُ سليم) — ومجموعُ كلّ عمودٍ هو العددُ في أعلى الصفحة. */
+function SourceTable({ data, onPaidOver }: { data: Report; onPaidOver: (n: number) => void }) {
+  const over = data.query.paidOver, options = Array.from(new Set([0, 1, 2, 3, 4, 5, 7, 9, 11, over])).sort((a, b) => a - b);
+  const num = "px-2 md:px-3 py-1.5 text-center tabular-nums";
+  return (
+    <Card className="overflow-hidden">
+      <table className="w-full text-sm" data-testid="new-patients-sources">
+        <thead className="bg-muted/50"><tr>
+          <th className="px-3 py-2 text-right font-bold">المصدر</th><th className="px-2 py-2 font-bold">المرضى الجدد</th><th className="px-2 py-2 font-bold">باشروا</th>
+          {data.seesMoney && <th className="px-2 py-1.5 font-bold">
+            <Select value={String(over)} onValueChange={(v) => onPaidOver(Number(v))}>
+              <SelectTrigger className="h-auto min-h-9 w-full max-w-56 mx-auto font-bold text-center [&>span]:line-clamp-none [&>span]:whitespace-normal" aria-label="عدد الجلسات المدفوعة" data-testid="new-patients-paid-over"><SelectValue /></SelectTrigger>
+              <SelectContent>{options.map((n) => <SelectItem key={n} value={String(n)}>{paidOverText(n)}</SelectItem>)}</SelectContent>
+            </Select>
+          </th>}
+        </tr></thead>
+        <tbody>{data.bySource.map((s) => (
+          <tr key={s.source} className="border-t" data-testid={`new-patients-source-${s.source}`}>
+            <td className="px-3 py-1.5"><b>{s.source}</b>{s.details.length > 0 && <span className="block text-xs text-muted-foreground">{sourceDetailsText(s)}</span>}</td>
+            <td className={cn(num, "font-bold")}>{s.total}</td><td className={cn(num, "font-bold text-emerald-700")}>{s.started}</td>
+            {data.seesMoney && <td className={cn(num, "font-bold text-sky-700")}>{s.paidMore}</td>}
+          </tr>))}</tbody>
+        <tfoot><tr className="border-t bg-muted/50 font-bold" data-testid="new-patients-source-sum"><td className="px-3 py-1.5">المجموع</td><td className={num}>{data.counts.total}</td><td className={num}>{data.counts.started}</td>{data.seesMoney && <td className={num}>{data.counts.paidMore}</td>}</tr></tfoot>
+      </table>
+    </Card>
+  );
+}
 
 const monthStart = (d: string) => `${d.slice(0, 8)}01`;
 const prevMonth = (d: string) => {
@@ -137,6 +168,7 @@ export default function NewPatientsReport() {
               {data.byBranch.length > 1 && data.byBranch.map((b) => (
                 <span key={b.branchId ?? 0} className="rounded-lg border bg-card px-3 py-1.5 flex items-center gap-1.5"><BranchChip name={b.branchName} /><b>{b.total}</b> · باشر منهم <b className="text-emerald-700">{b.started}</b></span>))}
             </div>
+            {data.counts.total > 0 && <SourceTable data={data} onPaidOver={(n) => change({ paidOver: n })} />}
             {(data.counts.startedUnpaid ?? 0) > 0 && <p className="text-sm text-slate-600" data-testid="new-patients-unpaid">ممّن باشروا: {data.counts.startedUnpaid} لم يدفعوا شيئاً بعد.</p>}
             {data.counts.boughtNotAttended > 0 && <p className="text-sm text-slate-600" data-testid="new-patients-bought">ممّن لم يباشروا: {data.counts.boughtNotAttended} سُجّلت لهم جلساتُ علاجٍ طبيعي ولم يحضروها بعد.</p>}
             <p className="text-sm text-slate-600" data-testid="new-patients-rule"><b>{data.title}.</b> {data.rule}</p>
@@ -155,7 +187,7 @@ export default function NewPatientsReport() {
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-sm" data-testid="new-patients-table">
                     <thead className="bg-muted/50"><tr>
-                      <Th>#</Th><Th s="name">المريض</Th><Th s="branch">الفرع</Th><Th s="registered">التسجيل</Th><Th>الساعة</Th><Th>القسم</Th><Th s="started">باشر؟</Th>{data.seesMoney && <Th s="paid">دفع (د.ع)</Th>}
+                      <Th>#</Th><Th s="name">المريض</Th><Th s="branch">الفرع</Th><Th s="registered">التسجيل</Th><Th>الساعة</Th><Th>القسم</Th><Th>المصدر</Th><Th s="started">باشر؟</Th>{data.seesMoney && <Th s="paid">دفع (د.ع)</Th>}
                     </tr></thead>
                     <tbody>{data.rows.map((r, i) => (
                       <tr key={r.patientId} className="border-t hover:bg-muted/30 align-top" data-testid={`new-patients-row-${r.patientId}`}>
@@ -165,21 +197,22 @@ export default function NewPatientsReport() {
                         <td className="px-3 py-2"><Day d={r.registeredDay} /></td>
                         <td className="px-3 py-2"><Time r={r} /> <span className="text-xs text-muted-foreground">{SHIFT_LABELS[r.shift]}</span></td>
                         <td className="px-3 py-2">{departmentNames(r)}</td>
+                        <td className="px-3 py-2">{sourceText(r)}</td>
                         <td className="px-3 py-2"><StartChip started={r.started} /><StartDetail r={r} /></td>
-                        {data.seesMoney && <td className="px-3 py-2 font-bold tabular-nums whitespace-nowrap">{formatNumber(r.paid ?? 0)}</td>}
+                        {data.seesMoney && <td className="px-3 py-2 font-bold tabular-nums whitespace-nowrap">{formatNumber(r.paid ?? 0)}{paidSessionsText(r) && <span className="block text-xs font-normal text-slate-600">{paidSessionsText(r)}</span>}</td>}
                       </tr>))}</tbody>
-                    {data.seesMoney && <tfoot><tr className="border-t bg-muted/50 font-bold"><td colSpan={7} className="px-3 py-2">مجموع ما دفعه المعروضون</td><td className="px-3 py-2 tabular-nums whitespace-nowrap" data-testid="new-patients-paid-sum">{formatNumber(data.paidSum ?? 0)}</td></tr></tfoot>}
+                    {data.seesMoney && <tfoot><tr className="border-t bg-muted/50 font-bold"><td colSpan={8} className="px-3 py-2">مجموع ما دفعه المعروضون</td><td className="px-3 py-2 tabular-nums whitespace-nowrap" data-testid="new-patients-paid-sum">{formatNumber(data.paidSum ?? 0)}</td></tr></tfoot>}
                   </table>
                 </div>
                 <div className="md:hidden divide-y">
                   {data.rows.map((r) => (
                     <div key={r.patientId} className="p-3 space-y-1.5" data-testid={`new-patients-card-${r.patientId}`}>
                       <div className="flex items-start gap-2"><a href={`/patients/${r.patientId}`} className="font-bold flex-1 min-w-0">{r.name}</a><StartChip started={r.started} /></div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><bdi dir="ltr">{r.patientCode}</bdi>{r.branchName && <BranchChip name={r.branchName} />}<span>{departmentNames(r)}</span></div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><bdi dir="ltr">{r.patientCode}</bdi>{r.branchName && <BranchChip name={r.branchName} />}<span>{departmentNames(r)}</span><span>المصدر: {sourceText(r)}</span></div>
                       <StartDetail r={r} />
                       <div className="grid grid-cols-2 gap-2 text-sm">
                         <div><span className="block text-xs text-muted-foreground">سُجّل</span><Day d={r.registeredDay} /> <Time r={r} /></div>
-                        {data.seesMoney && <div><span className="block text-xs text-muted-foreground">دفع (د.ع)</span><b className="tabular-nums">{formatNumber(r.paid ?? 0)}</b></div>}
+                        {data.seesMoney && <div><span className="block text-xs text-muted-foreground">دفع (د.ع)</span><b className="tabular-nums">{formatNumber(r.paid ?? 0)}</b>{paidSessionsText(r) && <span className="block text-xs text-slate-600">{paidSessionsText(r)}</span>}</div>}
                       </div>
                     </div>))}
                   {data.seesMoney && <div className="p-3 flex justify-between font-bold bg-muted/50"><span>مجموع ما دفعه المعروضون</span><span className="tabular-nums">{formatNumber(data.paidSum ?? 0)}</span></div>}

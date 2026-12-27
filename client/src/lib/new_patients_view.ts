@@ -1,9 +1,10 @@
 // ما تتشاركه شاشةُ «المرضى الجدد» وورقتُها (§4.kj): القراءةُ من الرابط ومن نقطةٍ واحدة، وأعمدةُ Excel.
 import { getTodayIraq } from "@/lib/utils";
 import {
-  NEW_PATIENT_DEPARTMENTS, NEW_PATIENTS_API, SHIFT_LABELS, departmentStartText, newPatientsFilterText, newPatientsSearch, parseNewPatientsQuery, timeText,
+  NEW_PATIENT_DEPARTMENTS, NEW_PATIENTS_API, SHIFT_LABELS, departmentStartText, paidOverText, newPatientsFilterText, newPatientsSearch, parseNewPatientsQuery, timeText,
   type NewPatientRow, type NewPatientsQuery, type NewPatientsReport,
 } from "@shared/new_patients";
+import { sourceDetailsText, sourceText } from "@shared/patient_source";
 import { attendanceDmy } from "@shared/physio_attendance";
 
 /** الرابطُ المعطوب لا يُسقط الصفحة: يُفتح بهذا الشهر. */
@@ -28,18 +29,22 @@ export const departmentNames = (r: NewPatientRow) => r.departments.map((d) => NE
 export async function exportNewPatientsExcel(r: NewPatientsReport) {
   const XLSX = await import("xlsx");
   const c = r.counts, filter = newPatientsFilterText(r.query);
-  const head = ["#", "المريض", "الرمز", "الفرع", "تاريخ التسجيل", "ساعة التسجيل", "الوقت", "القسم", "باشر", "تفصيل المباشرة", ...(r.seesMoney ? ["دفع (د.ع)"] : [])];
+  const head = ["#", "المريض", "الرمز", "الفرع", "تاريخ التسجيل", "ساعة التسجيل", "الوقت", "القسم", "المصدر", "باشر", "تفصيل المباشرة", ...(r.seesMoney ? ["جلسات مدفوعة", "دفع (د.ع)"] : [])];
   const body = r.rows.map((x, i) => [i + 1, x.name, x.patientCode, x.branchName ?? "", attendanceDmy(x.registeredDay), timeText(x.registeredTime), SHIFT_LABELS[x.shift],
-    departmentNames(x), x.started ? "نعم" : "لا", startLines(x).join(" | "), ...(r.seesMoney ? [x.paid ?? 0] : [])]);
+    departmentNames(x), sourceText(x), x.started ? "نعم" : "لا", startLines(x).join(" | "), ...(r.seesMoney ? [x.paidSessions ?? 0, x.paid ?? 0] : [])]);
   const sheet = XLSX.utils.aoa_to_sheet([
     [r.title],
     [`المرضى الجدد ${c.total} · باشروا ${c.started} · لم يباشروا ${c.notStarted}`],
     [`صباحي ${c.byShift.morning.total} باشر منهم ${c.byShift.morning.started} · مسائي ${c.byShift.evening.total} باشر منهم ${c.byShift.evening.started}`],
     [filter ? `المعروض: ${filter} (${r.rows.length})` : ""],
-    [r.rule], [], head, ...body,
+    [r.rule], [],
+    ["المصدر", "المرضى الجدد", "باشروا", ...(r.seesMoney ? [paidOverText(r.query.paidOver)] : []), "التفصيل"],
+    ...r.bySource.map((s) => [s.source, s.total, s.started, ...(r.seesMoney ? [s.paidMore ?? 0] : []), sourceDetailsText(s)]),
+    ["المجموع", c.total, c.started, ...(r.seesMoney ? [c.paidMore ?? 0] : [])], [],
+    head, ...body,
     ...(r.seesMoney ? [[], ["المجموع", ...Array(head.length - 2).fill(""), r.paidSum ?? 0]] : []),
   ]);
-  sheet["!cols"] = head.map((h) => ({ wch: h === "المريض" ? 28 : h === "تفصيل المباشرة" ? 44 : h === "الفرع" || h === "القسم" ? 24 : 14 }));
+  sheet["!cols"] = head.map((h) => ({ wch: h === "المريض" ? 28 : h === "تفصيل المباشرة" ? 44 : h === "الفرع" || h === "القسم" || h === "المصدر" ? 24 : 14 }));
   const wb = XLSX.utils.book_new();
   wb.Workbook = { Views: [{ RTL: true }] };
   XLSX.utils.book_append_sheet(wb, sheet, "المرضى الجدد");

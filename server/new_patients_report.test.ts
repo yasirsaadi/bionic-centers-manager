@@ -5,7 +5,7 @@ import type * as provider from "./ai/provider";
 import { aiChat } from "./ai/chat";
 import { safeAiComplete } from "./ai/provider";
 import { executeTool, toolsFor } from "./ai/tools/registry";
-import { sessionsCoveredByMoney } from "./ai/tools/new_patients";
+import { sessionsCoveredByMoney } from "./reports/paid_sessions";
 
 const DBURL = process.env.DATABASE_URL || "";
 if (!/test|localhost|127\.0\.0\.1/.test(DBURL)) {
@@ -88,20 +88,20 @@ async function main() {
     same("ب١. **«كم مريض جديد»** يطابق الملخّصَ التشغيليّ — بيوم بغداد، بلا المحذوف", [base.data.newPatients, ops.data.newPatients, names(base)], [8, 8, "أبجحدزهو"]);
     same("ب٢. وبالأقسام", base.data.newPatientsByDepartment, { "علاج طبيعي": 7, "أطراف صناعية": 1, "مساند طبية": 0 });
     const s3 = await run(admin, { paidSessionsMoreThan: 3 });
-    same("ب٣. **دفعوا لأكثر من 3 جلسات**: بما غطّاه المالُ لا بما سُجّل، وبلا الهدية", [names(s3), (s3.data.conditions as any).paidSessions], ["أدز", { moreThan: 3, patients: 3, recordedMoreButPaidLess: 1 }]);
+    same("ب٣. **دفعوا لأكثر من 3 جلسات**: بما غطّاه المالُ لا بما سُجّل، وبلا الهدية", [names(s3), (s3.data.conditions as any).paidSessions], ["أدز", { moreThan: 3, patients: 3, bySource: [{ source: MARK, total: 3 }], recordedMoreButPaidLess: 1 }]);
     const a100 = await run(admin, { paidAmountMoreThan: 100_000 });
-    same("ب٤. **دفعوا أكثر من 100 ألف**: صافياً، والمئةُ بالضبط ليست أكثر", [names(a100), (a100.data.conditions as any).paidAmount], ["أجدزه", { moreThan: 100_000, patients: 5 }]);
+    same("ب٤. **دفعوا أكثر من 100 ألف**: صافياً، والمئةُ بالضبط ليست أكثر", [names(a100), (a100.data.conditions as any).paidAmount], ["أجدزه", { moreThan: 100_000, patients: 5, bySource: [{ source: MARK, total: 5 }] }]);
     const v3 = await run(admin, { visitsMoreThan: 3 });
-    same("ب٥. **قُدّم لهم أكثر من 3 زيارات**: حضورٌ لا شراءٌ ولا محذوف", [names(v3), (v3.data.conditions as any).visits], ["أجز", { moreThan: 3, patients: 3 }]);
+    same("ب٥. **قُدّم لهم أكثر من 3 زيارات**: حضورٌ لا شراءٌ ولا محذوف", [names(v3), (v3.data.conditions as any).visits], ["أجز", { moreThan: 3, patients: 3, bySource: [{ source: MARK, total: 3 }] }]);
     const both = await run(admin, { paidSessionsMoreThan: 3, paidAmountMoreThan: 100_000, visitsMoreThan: 3 });
     same("ب٦. **والثلاثةُ معاً**: لكلٍّ عددُه ومَن جمعها", [Object.values(both.data.conditions as any).map((x: any) => x.patients), both.data.patientsMeetingAllConditions, names(both)], [[3, 3, 5], 2, "أز"]);
-    same("ب٧. والتعريفُ في الجواب", Object.keys(both.data.definitions as any), ["newPatient", "paidSessions", "paidAmount", "visits"]);
+    same("ب٧. والتعريفُ في الجواب", Object.keys(both.data.definitions as any), ["newPatient", "paidSessions", "paidAmount", "source", "visits"]);
     same("ب٨. والقسمُ وحده", (await run(admin, { department: "prosthetic" })).data.newPatients, 1);
     //  شهرٌ آخر: عشرٌ بـ25 ألفاً قبل تبدّل الأسعار وعشرٌ بـ35 بعده، والمدفوعُ 500 من 600 ألف.
     await mk("ك-سعران", { at: "2027-05-10 08:00", cost: 600_000, pays: [[250_000, 10, false, "2026-10-05 09:00"], [250_000, 10, false, "2026-12-05 09:00"]] });
     const lots: any = await run(admin, { from: "2027-05-01", to: "2027-05-31", paidSessionsMoreThan: 17 });
     const lots16: any = await run(admin, { from: "2027-05-01", to: "2027-05-31", paidSessionsMoreThan: 16 });
-    same("ب٩. **ودفعتان بسعرين من القاعدة**: 17 من 20 لا العشرون", [lots.data.conditions.paidSessions, lots16.data.patients[0]?.paidSessions], [{ moreThan: 17, patients: 0, recordedMoreButPaidLess: 1 }, 17]);
+    same("ب٩. **ودفعتان بسعرين من القاعدة**: 17 من 20 لا العشرون", [lots.data.conditions.paidSessions, lots16.data.patients[0]?.paidSessions], [{ moreThan: 17, patients: 0, bySource: [], recordedMoreButPaidLess: 1 }, 17]);
 
     console.log("\n── ج. الفرعُ والصلاحية ──");
     same("ج١. الفرعُ بالاسم", [names(await run(admin, { branchName: B2 })), (await run(admin, { branchName: "أربيل" })).ok], ["ز", false]);
