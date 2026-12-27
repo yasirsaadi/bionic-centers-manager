@@ -52,6 +52,8 @@ const PatientRecordPrint = lazy(() => import("@/pages/PatientRecordPrint"));
 const RefundVoucherPrint = lazy(() => import("@/pages/RefundVoucherPrint"));
 const InvoicePrint = lazy(() => import("@/pages/InvoicePrint"));
 const DebtsPrint = lazy(() => import("@/pages/DebtsPrint"));
+const NewPatientsPrint = lazy(() => import("@/pages/NewPatientsPrint"));
+const NewPatientsReport = lazy(() => import("@/pages/NewPatientsReport"));
 const PhysioAttendancePrint = lazy(() => import("@/pages/PhysioAttendancePrint"));
 const PhysioAttendanceReport = lazy(() => import("@/pages/PhysioAttendanceReport"));
 const ExpertOpenOrdersPrint = lazy(() => import("@/pages/ExpertOpenOrdersPrint"));
@@ -322,6 +324,17 @@ function Router() {
     );
   }
 
+  //  والمرضى الجدد (§4.kj) — الورقةُ وحدها كذلك.
+  if (location.startsWith("/reports/new-patients/print")) {
+    return (
+      <BranchGate>
+        <Suspense fallback={<div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-primary animate-spin" /></div>}>
+          <NewPatientsPrint />
+        </Suspense>
+      </BranchGate>
+    );
+  }
+
   //  وجلساتُ مرضى العلاج الطبيعي (§4.kh) — الورقةُ وحدها كذلك.
   if (location.startsWith("/reports/physio-attendance/print")) {
     return (
@@ -472,6 +485,7 @@ function Router() {
             <Route path="/reports/daily-patients" component={DailyPatientReport} />
             <Route path="/reports/today-summary" component={TodaySummary} />
             <Route path="/reports/refunds" component={RefundsReport} />
+            <Route path="/reports/new-patients" component={NewPatientsReport} />
             <Route path="/reports/physio-attendance" component={PhysioAttendanceReport} />
             <Route path="/revenues" component={BranchRevenues} />
             <Route path="/branches" component={Branches} />

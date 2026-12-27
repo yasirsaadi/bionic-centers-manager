@@ -3,7 +3,9 @@
 import { sql } from "drizzle-orm";
 import { db } from "../../db";
 import { storage } from "../../storage";
-import { matchBranchesByName } from "@shared/physio_attendance";
+import { matchBranchesByName, type AiReportCard } from "@shared/physio_attendance";
+import { NEW_PATIENTS_PATH, NEW_PATIENTS_PRINT_PATH, NEW_PATIENTS_RULE, NEW_PATIENTS_TITLE, newPatientsSearch, type NewPatientsReport } from "@shared/new_patients";
+import { newPatientsReport } from "../../reports/new_patients";
 import { physioPaidGiftSplit } from "@shared/physio_paid_gift";
 import { physioSessionStateFrom } from "../../patient_refunds/session_state";
 import type { AiAccessContext } from "../access";
@@ -40,7 +42,20 @@ export function sessionsCoveredByMoney(p: { cost: number; paid: number; sessions
   return covered;
 }
 
-type Out = { ok: boolean; data: Record<string, unknown> };
+/** بطاقةُ الجدول كاملاً تحت الجواب (§4.kj) — بفترة السؤال وفرعه وقسمه. لا تُرسَل إلى النموذج. */
+export function newPatientsCard(r: NewPatientsReport): AiReportCard {
+  const search = newPatientsSearch(r.query), s = r.counts.byShift;
+  return {
+    title: NEW_PATIENTS_TITLE, subtitle: r.title,
+    lines: [
+      { label: "المرضى الجدد", value: String(r.counts.total) }, { label: "باشروا", value: String(r.counts.started) },
+      { label: "باشروا صباحاً", value: `${s.morning.started}/${s.morning.total}` }, { label: "باشروا مساءً", value: `${s.evening.started}/${s.evening.total}` },
+    ],
+    path: `${NEW_PATIENTS_PATH}${search}`, printPath: `${NEW_PATIENTS_PRINT_PATH}${search}`,
+  };
+}
+
+type Out = { ok: boolean; data: Record<string, unknown>; report?: AiReportCard };
 const fail = (error: string): Out => ({ ok: false, data: { error } });
 const rows = async (q: any): Promise<any[]> => ((await db.execute(q)) as any).rows ?? [];
 
@@ -165,8 +180,13 @@ export async function newPatientsTool(access: AiAccessContext, input: any): Prom
   if (refusedMoney && !checks.length) return { ok: false, data: { error: refusedMoney, newPatients: list.length, from: range.start, to: range.end } };
 
   const matched = list.filter((p) => checks.every((t) => t(p)));
+  //  نطاقٌ فارغ (حسابٌ بلا فرع) لا جدولَ له — والفراغُ في استعلام الجدول معناه «كلُّ الفروع».
+  const table = scope?.length === 0 ? null : await newPatientsReport({
+    branchIds: [...(scope ?? [])].sort((a, b) => a - b), from: range.start, to: range.end, department: department ?? "all", started: "all", shift: "all", sort: "registered", dir: "asc",
+  }, seesMoney);
   return {
     ok: true,
+    ...(table ? { report: newPatientsCard(table) } : {}),
     data: {
       from: range.start, to: range.end,
       branches: scope === null ? "كل الفروع" : scope.map((id) => branchName.get(id) ?? String(id)).join("، "),
@@ -177,6 +197,10 @@ export async function newPatientsTool(access: AiAccessContext, input: any): Prom
       conditions,
       ...(checks.length > 1 ? { patientsMeetingAllConditions: matched.length } : {}),
       ...(refusedMoney ? { notCalculated: refusedMoney } : {}),
+      //  «كم واحد منهم باشر؟» — من الجدول نفسِه، ولا يعتمد على الدفع (§4.kj).
+      ...(table ? { started: { patients: table.counts.started, notStarted: table.counts.notStarted, byRegistrationTime: table.counts.byShift,
+        byDepartment: table.counts.byDepartment.map((d) => ({ department: DEPARTMENTS[d.department], total: d.total, started: d.started })), definition: NEW_PATIENTS_RULE } } : {}),
+      fullTable: "تظهر للمستخدم تحت جوابك بطاقةٌ فيها زرّا «عرض الجدول كاملاً» و«طباعة / حفظ PDF»: كلُّ مرضى الفترة بأسمائهم، هل باشر كلٌّ منهم وساعةُ تسجيله (وما دفعه لمن يرى المدفوعات).",
       definitions: NEW_PATIENTS_DEFINITIONS,
       patients: matched.slice(0, NEW_PATIENTS_ROWS).map((p) => ({
         name: p.name, code: p.patient_code, branch: branchName.get(Number(p.branch_id)) ?? null, registered: p.registered, visits: p.visits,

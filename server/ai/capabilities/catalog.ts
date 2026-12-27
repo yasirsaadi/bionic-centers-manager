@@ -45,6 +45,7 @@ export interface Capability {
  * وُضع. والمفتاحُ مسارٌ حرفيّ.
  */
 export const BLOCKED: Record<string, string> = {
+  "/api/reports/new-patients": "جدولُ المرضى الجدد: هل باشر كلٌّ وكم دفع وساعةُ تسجيله (§4.kj) — لها أداتُها `new_patients_report` بالمجموعة نفسِها ومعها بطاقةُ العرض والطباعة؛ وبابٌ ثانٍ هنا يُسقط البطاقةَ ويقصّ الأسماء.",
   "/api/reports/physio-attendance": "جلساتُ مرضى العلاج الطبيعي بأيّ عددٍ وفرعٍ وفترة (§4.kh) — لها أداتُها `physio_attendance_report` بالأرقام نفسِها ومعها بطاقةُ العرض والطباعة؛ وبابٌ ثانٍ هنا يُسقط البطاقةَ ويقصّ الأرقام.",
   "/api/patients/:id/restorable-deleted-sessions": "اختيارُ «إعادة جلسات الدفعة المحذوفة» في نافذة الدفعة (§4.jx) — عرضٌ للنافذة، والحذفُ نفسُه في سجلّ التدقيق وطلبات التصحيح.",
   "/api/socket-remakes/patient/:patientId/pending": "علامةُ «طلبٌ ينتظر الاعتماد» في نافذة «إعادة قالب» لمريضٍ بعينه — عرضٌ للنافذة، والطلباتُ نفسُها في `/api/socket-remakes`.",
