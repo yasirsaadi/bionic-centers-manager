@@ -185,7 +185,7 @@ export interface OperationalSummaryResult {
   comparison: OperationalPeriodComparison | null;
 }
 
-function branchScopeSql(col: string, scope: number[] | null) {
+export function branchScopeSql(col: string, scope: number[] | null) {
   if (scope === null) return sql`TRUE`;
   if (scope.length === 0) return sql`FALSE`;
   return sql`${sql.raw(col)} IN (${sql.join(scope.map((b) => sql`${b}`), sql`, `)})`;
@@ -210,11 +210,11 @@ function branchScopeSql(col: string, scope: number[] | null) {
  * **الحضورُ لا الشراء** — تعريفُ التقرير اليومي نفسُه (`NON_ATTENDANCE_VISIT_DETAILS`، §4.az): صفوفُ «خدمة جديدة» و«إضافة نوع حالة»
  * قيودُ شراءٍ وإدارة لا حضور. كان المساعدُ يعدّها زيارات فيجيب مديرَ بغداد عن أيلول بـ١٬٠٦٧ والتقريرُ أقلّ (٢٠٢٦-١٠-٠٣).
  */
-function attendanceOnlySql(col: string) {
+export function attendanceOnlySql(col: string) {
   return sql`COALESCE(${sql.raw(col)}, '') <> ALL(${`{${NON_ATTENDANCE_VISIT_DETAILS.map((d) => `"${d}"`).join(",")}}`}::text[])`;
 }
 
-function baghdadRangeBounds(start: string, end: string): { startTs: Date; endExclusiveTs: Date } {
+export function baghdadRangeBounds(start: string, end: string): { startTs: Date; endExclusiveTs: Date } {
   const BAGHDAD_MS = 3 * 60 * 60 * 1000;
   return {
     startTs: new Date(new Date(start).getTime() - BAGHDAD_MS),

@@ -745,9 +745,9 @@ async function main() {
     //  **المغلقُ هو السجلّ لا الرقم**.
     //  ══ وأُضيفت `physio_protocol_lookup` (§4.cj) ══ بروتوكولاتُ العلاج الطبيعي للمستشيرين وحدهم (`canConsultProtocols`) —
     //  قراءةٌ فقط من مكتبةٍ لا تحمل اسمَ مريضٍ ولا مبلغاً. **المغلقُ هو السجلّ لا الرقم.**
-    same("م. سبعَ عشرةَ أداةً لا غير — ومعها أداتا المدقّق (§4.cd) وأداةُ البروتوكولات (§4.cj) وجلساتُ العلاج الطبيعي (§4.kh)", TOOL_NAMES.sort(), [
+    same("م. ثماني عشرةَ أداةً لا غير — ومعها أداتا المدقّق (§4.cd) وأداةُ البروتوكولات (§4.cj) وجلساتُ العلاج الطبيعي (§4.kh) والمرضى الجدد بشروط (§4.ki)", TOOL_NAMES.sort(), [
       "device_sales_summary", "financial_audit", "financial_ledger", "financial_summary", "list_capabilities", "my_worklist",
-      "operational_summary", "patient_clinical_summary", "patient_finance", "patient_lookup",
+      "new_patients_report", "operational_summary", "patient_clinical_summary", "patient_finance", "patient_lookup",
       "patient_search", "physio_attendance_report", "physio_protocol_lookup", "read_capability",
       "training_catalog", "training_lesson", "training_submit_answer",
     ]);

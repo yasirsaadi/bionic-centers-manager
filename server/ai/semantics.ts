@@ -58,6 +58,7 @@ const TOOL_PROVENANCE_LABELS: Record<string, string> = {
   financial_summary: "الملخص المالي",
   device_sales_summary: "عدد الأطراف المباعة",
   physio_attendance_report: "جلسات مرضى العلاج الطبيعي",
+  new_patients_report: "المرضى الجدد وشروطهم",
   training_catalog: "كتالوج التدريب",
   training_lesson: "درس تدريبي",
   training_submit_answer: "تصحيح اختبار تدريبي",

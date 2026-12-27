@@ -27,6 +27,7 @@
 // كحقولٍ مسمّاة، والتعليمة في نظام المساعد صريحة بألّا يُطيع محتوى القاعدة.
 
 import { physioAttendanceTool } from "./physio_attendance";
+import { newPatientsTool } from "./new_patients";
 import { attendanceScope } from "../../reports/physio_attendance";
 import type { AiReportCard } from "@shared/physio_attendance";
 import { canConsultProtocols, isAgeGroup } from "@shared/physio_protocols";
@@ -1435,6 +1436,32 @@ const REGISTRY: Record<string, ToolEntry> = Object.assign(
     },
     offeredTo: (a) => attendanceScope(a).ok,
     run: physioAttendanceTool,
+  },
+  new_patients_report: {
+    spec: {
+      name: "new_patients_report",
+      description: "**المرضى الجدد في فترةٍ وفرع، وكم منهم حقّق شرطاً**: دفع لأكثر من N جلسة علاجٍ طبيعي، أو دفع أكثر من مبلغ، أو قُدّم له أكثر من N زيارة. "
+        + "**هي أداةُ كلّ سؤالِ «كم واحد منهم…» بعد سؤالٍ عن المرضى الجدد** (ومجموعُها يطابق newPatients في operational_summary)، لا read_capability ولا "
+        + "physio_attendance_report. **واحمل الفترةَ والفرعَ والقسمَ من السؤال السابق في المحادثة** ولا تُعد سؤال المستخدم عنها. "
+        + "المعاملات: from/to بتوقيت بغداد YYYY-MM-DD تحسبهما أنت من تاريخ اليوم («هذا الشهر» ⟵ من أوّله إلى اليوم)، وbranchName (بلا فرع = كلّ نطاق السائل)، "
+        + "وdepartment اختياريّ. **والحدودُ «أكثر من» تماماً**: «أكثر من 3» ⟵ 3، و«3 فأكثر» ⟵ 2، و«أكثر من 100 ألف» ⟵ paidAmountMoreThan=100000. "
+        + "وتُمرَّر أكثرُ من واحدةٍ معاً: لكلٍّ عددُه في conditions، ومَن حقّقها كلَّها في patientsMeetingAllConditions.",
+      input_schema: {
+        type: "object",
+        properties: {
+          from: { type: "string", description: "أوّل يوم تسجيل YYYY-MM-DD." },
+          to: { type: "string", description: "آخر يوم تسجيل YYYY-MM-DD (شامل)." },
+          branchName: { type: "string", description: "اسم الفرع كما ينطقه المستخدم." },
+          department: { type: "string", enum: ["physiotherapy", "prosthetic", "medical_support"] },
+          paidSessionsMoreThan: { type: "number", description: "دفع لأكثر من هذا العدد من جلسات العلاج الطبيعي." },
+          paidAmountMoreThan: { type: "number", description: "دفع أكثر من هذا المبلغ بالدينار." },
+          visitsMoreThan: { type: "number", description: "قُدّم له أكثر من هذا العدد من الزيارات." },
+        },
+        required: ["from", "to"],
+      } as any,
+    },
+    offeredTo: (a) => a.isAdmin || a.permissions?.canViewReports === true,
+    run: newPatientsTool,
   },
   training_catalog: {
     spec: {
