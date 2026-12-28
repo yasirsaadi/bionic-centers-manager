@@ -257,6 +257,65 @@ async function main() {
     same("د٤: والبيعُ بالسعر الكامل مباشرٌ بلا اعتماد", [fr.status < 300, (await q(`SELECT total_cost FROM patients WHERE id=$1`, [full.id]))[0].total_cost], [true, 150000]);
     same("د٥: والمسؤولُ ينفّذ مباشرةً", [(await http("DELETE", `/api/visits/${await visit(full, PC)}`, S.admin)).status < 300], [true]);
 
+    // ── ز ── المالُ والتاريخ (قرارُ المالك ٢٠٢٦-١٢-٢٨): الجلساتُ المهداة وتعديلُ الأقساط وتاريخُ التسجيل
+    const supPay = { ...S.sup, permissions: { ...S.sup.permissions, canAddPayments: true } };
+    const g1 = await patient(PC);
+    await q(`UPDATE patients SET total_cost=750000 WHERE id=$1`, [g1.id]); await q(`UPDATE patient_cases SET cost=750000 WHERE id=$1`, [g1.caseId]);
+    const payRows = async (id: number) => (await q(`SELECT amount, session_count n, is_free_sessions f, date::date::text d FROM payments WHERE patient_id=$1 ORDER BY id`, [id]));
+    const paidEntry = { treatmentType: "روبوت", sessionCount: 10, cost: 750000 }, giftEntry = { treatmentType: "روبوت", sessionCount: 4, cost: 0, isFree: true };
+    const payBody = (id: number, entries: any[], extra: any = {}) => ({ patientId: id, branchId: PC, amount: 750000, date: `${TODAY}T10:00:00`, paymentTreatmentType: "روبوت", sessionCount: 14, treatmentEntries: entries, ...extra });
+    const gp = await http("POST", "/api/payments", supPay, payBody(g1.id, [paidEntry, giftEntry]));
+    const gr = await openOf("gift_payment");
+    same("ز١: دفعةٌ معها جلساتٌ مهداة طلبٌ ولا يُكتب منها شيء", [sent(gp), (await payRows(g1.id)).length, gr?.patient_id, gr?.lines], [SENT, 0, g1.id, ["روبوت: 10 جلسة", "روبوت: 4 جلسة (مهداة)", "المدفوع معها: 750,000 د.ع", `تاريخ الدفعة: ${TODAY}`]]);
+    same("ز٢: واعتمادُه يكتب المدفوعَ بتاريخه والهديةَ بلا مبلغ", [(await approve(gr.id)).status, await payRows(g1.id)],
+      [200, [{ amount: 750000, n: 10, f: false, d: TODAY }, { amount: 0, n: 4, f: true, d: TODAY }]]);
+    const g2 = await patient(PC);
+    await q(`UPDATE patients SET total_cost=750000 WHERE id=$1`, [g2.id]); await q(`UPDATE patient_cases SET cost=750000 WHERE id=$1`, [g2.caseId]);
+    const forms = [payBody(g2.id, [giftEntry], { amount: 0 }), payBody(g2.id, [], { amount: 0, isFreeSessions: true }), payBody(g2.id, [paidEntry], { isFreeSessions: true }), payBody(g2.id, [], { amount: 0 }),
+      //  حقلٌ تتجاهله النقطة، وهديةُ جهازٍ مع هدية العلاج الطبيعي — لا يفتحان باباً مباشراً.
+      payBody(g2.id, [giftEntry], { amount: 0, deviceEpisodeId: "ignored" }), payBody(g2.id, [giftEntry, { ...giftEntry, treatmentType: "طرف صناعي" }], { amount: 0 })];
+    const fr2: any[] = []; for (const b of forms) fr2.push(sent(await http("POST", "/api/payments", supPay, b)));
+    same("ز٣: وكلُّ صيغةٍ تكتب هديةً أو جلساتٍ بلا مبلغ كذلك", [fr2, (await payRows(g2.id)).length], [forms.map(() => SENT), 0]);
+    same("ز٤: والدفعةُ بلا هدية مباشرةٌ كما كانت، وهديةُ مديرٍ آخر كذلك",
+      [(await http("POST", "/api/payments", supPay, payBody(g2.id, [{ ...paidEntry, cost: 100000 }], { amount: 100000 }))).status,
+        (await http("POST", "/api/payments", { ...S.mgr, permissions: { ...S.mgr.permissions, canAddPayments: true } }, payBody(g2.id, [giftEntry], { amount: 0 }))).status], [201, 201]);
+    const settle = await http("POST", "/api/payments", supPay, { patientId: g2.id, branchId: PC, amount: 5000, settleCaseId: g2.caseId, isFreeSessions: true });
+    same("ز٥: وسدادُ المتبقي ليس هدية", sent(settle), [400, undefined]);
+    const g3 = await patient(PC);
+    const gs = await http("POST", `/api/patients/${g3.id}/new-service`, S.sup, { serviceType: "additional_therapy", treatmentEntries: [{ treatmentType: "روبوت", sessionCount: 2 }, { treatmentType: "روبوت", sessionCount: 1, isFree: true }], serviceCost: 150000, initialPayment: 150000, submissionToken: `sar-gift-${Date.now()}` });
+    const gsr = await openOf("discount_service");
+    same("ز٦: وجلساتٌ مهداة في «خدمة جديدة» بلا خصم طلب", [sent(gs), await costOf(g3.id), gsr?.lines], [SENT, 0, ["روبوت: 2 جلسة", "روبوت: 1 جلسة (مهداة)", "الكلفة: 150,000 د.ع", "المدفوع الآن: 150,000 د.ع — يُقيَّد يوم الاعتماد"]]);
+    same("ز٧: واعتمادُه يبيعها بهديتها", [(await approve(gsr.id)).status, await costOf(g3.id), (await payRows(g3.id)).map((r) => [r.amount, r.n, r.f])], [200, 150000, [[150000, 2, false], [0, 1, true]]]);
+    const g4 = await patient(PC);
+    same("ز٨: وفي «كلفة العلاج الطبيعي» كذلك", [sent(await http("POST", `/api/patients/${g4.id}/price-physio`, S.sup, { entries: [{ treatmentType: "روبوت", sessionCount: 2 }, { treatmentType: "روبوت", sessionCount: 1, isFree: 1 }] })), await costOf(g4.id)], [SENT, 0]);
+    same("ز٩: والكلفةُ بلا هدية مباشرة", [(await http("POST", `/api/patients/${g4.id}/price-physio`, S.sup, { entries: [{ treatmentType: "روبوت", sessionCount: 2 }] })).status < 300, await costOf(g4.id)], [true, 150000]);
+
+    const inst = async (p: { id: number; caseId: number }, branch: number) => Number((await q(`INSERT INTO installment_plans (patient_id, branch_id, case_id, total_amount, installment_amount, number_of_installments, start_date, status)
+      VALUES ($1,$2,$3,600000,100000,6,$4,'active') RETURNING id`, [p.id, branch, p.caseId, TODAY]))[0].id);
+    const instOf = async (id: number) => { const r = (await q(`SELECT installment_amount a, number_of_installments n FROM installment_plans WHERE id=$1`, [id]))[0]; return [r.a, r.n]; };
+    const i1 = await inst(g1, PC);
+    const edit = { monthlyAmount: 200000, firstDueDate: TODAY, reminderTime: "10:00", guarantorName: "", guarantorPhone: "", notes: "" };
+    same("ز١٠: تعديلُ خطّة الأقساط يُسأل عن سببه ثمّ يُرسَل ولا يتغيّر شيء", [(await http("PATCH", `/api/installments/${i1}`, S.sup, edit)).body?.code, sent(await http("PATCH", `/api/installments/${i1}`, S.sup, edit, "طلب المريض")), await instOf(i1)],
+      ["supervisor_reason_required", SENT, [100000, 6]]);
+    const ir = await openOf("installment_edit");
+    same("ز١١: والطلبُ يقول ما تغيّر وحده، واعتمادُه يكتبه", [ir?.lines, (await approve(ir.id)).status, await instOf(i1)], [["مبلغ الخطّة: 600,000 د.ع", "القسط الشهري: 100,000 د.ع ← 200,000 د.ع", "عدد الأقساط: 6 ← 3"], 200, [200000, 3]]);
+    same("ز١٢: وحفظٌ بلا تغيير وقيمةٌ خاطئة يصلان بابَهما", [(await http("PATCH", `/api/installments/${i1}`, S.sup, edit)).status, (await http("PATCH", `/api/installments/${i1}`, S.sup, { monthlyAmount: 0 })).status], [200, 400]);
+    const lp = await patient(PC, "limb"); const i2 = await inst(lp, PC);
+    same("ز١٣: وأقساطُ الأطراف كما كانت", [(await http("PATCH", `/api/installments/${i2}`, S.sup, edit)).status, await instOf(i2)], [200, [200000, 3]]);
+
+    const createdOf = async (id: number) => (await q(`SELECT (created_at + interval '3 hours')::date::text d FROM patients WHERE id=$1`, [id]))[0].d;
+    const day0 = await createdOf(g4.id);
+    const cd = await http("PUT", `/api/patients/${g4.id}/created-at`, S.sup, { createdAt: `${BEFORE}T01:30:00+03:00` }, "سُجّل متأخراً");
+    const cr = await openOf("registration_date");
+    same("ز١٤: تغييرُ تاريخ التسجيل طلبٌ والتاريخُ كما هو", [sent(cd), await createdOf(g4.id), cr?.reason, cr?.lines?.[0]?.endsWith(`← ${BEFORE} 01:30`)], [SENT, day0, "سُجّل متأخراً", true]);
+    same("ز١٥: واعتمادُه يكتبه", [(await approve(cr.id)).status, await createdOf(g4.id)], [200, BEFORE]);
+    //  ونصٌّ بلا منطقة (صفحةٌ قديمة مفتوحة): ما يقرؤه المسؤول هو ما يُكتب — ولو تبدّل اليوم.
+    await http("PUT", `/api/patients/${g4.id}/created-at`, S.sup, { createdAt: `${BEFORE}T23:30:00` }, "سُجّل متأخراً");
+    const cr2 = await openOf("registration_date"); const shown = String(cr2?.lines?.[0]).split("← ")[1]; await approve(cr2.id);
+    same("ز١٥ب: والمعروضُ على المسؤول هو المكتوبُ بتوقيت بغداد", shown, (await q(`SELECT to_char(created_at + interval '3 hours', 'YYYY-MM-DD HH24:MI') t FROM patients WHERE id=$1`, [g4.id]))[0].t);
+    same("ز١٦: ومريضُ الأطراف ومديرٌ آخر كما كانا", [(await http("PUT", `/api/patients/${lp.id}/created-at`, S.sup, { createdAt: `${BEFORE}T09:30:00` })).status, (await http("PUT", `/api/patients/${g3.id}/created-at`, S.mgr, { createdAt: `${BEFORE}T09:30:00` })).status], [200, 200]);
+    await q(`UPDATE supervisor_action_requests SET status='rejected' WHERE status='pending' AND patient_id=ANY($1)`, [[g1.id, g2.id, g3.id, g4.id, lp.id]]);
+
     // ── هـ ────────────────────────────────────────────────────────────────────────────────────────────
     await q(`UPDATE system_settings SET setting_value=$1 WHERE setting_key='approval_escalation'`, [JSON.stringify({ waitMinutes: 30, disabledBranchIds: [], since: "2020-01-01T00:00:00Z" })]);
     const mk = async (by: number, amount: number) => Number((await q(`INSERT INTO reserve_withdrawal_requests (branch_id, book, reserve, amount, purpose, requested_by, requested_by_name, requested_at)

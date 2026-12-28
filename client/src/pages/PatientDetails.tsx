@@ -954,11 +954,10 @@ export default function PatientDetails() {
                 className="gap-2"
                 onClick={() => {
                   if (patient?.createdAt) {
-                    const d = new Date(patient.createdAt);
-                    const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                    const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-                    setNewCreatedAtDate(dateStr);
-                    setNewCreatedAtTime(timeStr);
+                    //  بتوقيت بغداد كما تعرضه الصفحة — لا بتوقيت الجهاز.
+                    const at = new Date(new Date(patient.createdAt).getTime() + 3 * 3_600_000).toISOString();
+                    setNewCreatedAtDate(at.slice(0, 10));
+                    setNewCreatedAtTime(at.slice(11, 16));
                   }
                 }}
                 data-testid="button-edit-created-at"
@@ -1003,7 +1002,8 @@ export default function PatientDetails() {
                   onClick={() => {
                     if (patient && newCreatedAtDate) {
                       const time = newCreatedAtTime || "00:00";
-                      const createdAt = `${newCreatedAtDate}T${time}:00`;
+                      //  الوقتُ المختار وقتُ بغداد — بلا منطقته يقرؤه الخادمُ بتوقيته فيُحفظ متقدّماً ثلاثَ ساعات.
+                      const createdAt = `${newCreatedAtDate}T${time}:00+03:00`;
                       updateCreatedAtMutation.mutate({ patientId: patient.id, createdAt });
                     }
                   }}

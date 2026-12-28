@@ -8,6 +8,10 @@ import { formatMoney } from "@shared/digits";
 import { DISCOUNT_REASON_LABELS, isDiscountReason } from "@shared/discount";
 import { PHYSIO_TREATMENT_TYPES, physioEntryCost } from "@shared/pricing";
 import { baghdadTodayYmd } from "@shared/visit_date";
+import { installmentCount, parseInstallmentInput } from "@shared/installments";
+import { insertPaymentSchema } from "@shared/schema";
+import { paymentRowBody } from "../payments/request_body";
+import { deviceServiceOfPaymentType } from "@shared/device_attribution";
 import { isPhysioCenterName, isYmd, reserveOfWithdrawKind, RESERVE_LABELS, type ReserveKey } from "@shared/cash_book";
 import { planHasSessions } from "../physio_plans/execution";
 import { planHasAssessments } from "../physio_plans/assessments";
@@ -146,17 +150,53 @@ const caseRule = (key: string, method: "POST" | "DELETE", re: RegExp, title: str
   stamp: ({ m }) => caseStamp(int(m[1])),
 });
 
+/**
+ * **الجلساتُ المهداة في البيع بلا خصم** (قرارُ المالك ٢٠٢٦-١٢-٢٨) — الأسطرُ كما يحسبها كاتبُ النقطة، و`null` حين لا هديةَ فيمرّ البيع كما كان.
+ */
+const giftSaleLines = (body: any, field: SaleField): string[] | null => {
+  const sold = saleEntries(body, field).filter((e) => e.sessionCount > 0);
+  if (!sold.some((e) => e.isFree)) return null;
+  return lines(
+    ...sold.map((e) => `${e.treatmentType}: ${e.sessionCount} جلسة${e.isFree ? " (مهداة)" : ""}`),
+    `الكلفة: ${formatMoney(sold.reduce((n, e) => n + physioEntryCost(e), 0))}`,
+    Number(body?.initialPayment) > 0 && `المدفوع الآن: ${formatMoney(Number(body.initialPayment))} — يُقيَّد يوم الاعتماد`,
+  );
+};
+/**
+ * الهديةُ في «تسجيل دفعة» بقواعد نقطتها: بندٌ `isFree === true`، أو العلَمُ العلويّ، أو جلساتٌ تُسجَّل بلا بنودٍ وبمبلغٍ صفر.
+ * والسدادُ من المتبقي (`settleCaseId`) لا يكتب هديةً أبداً. و`null` = دفعةٌ بلا هدية.
+ */
+function giftInPayment(body: any): { types: string[]; lines: string[] } | null {
+  const settle = body?.settleCaseId;
+  if (settle !== undefined && settle !== null && settle !== "") return null;
+  const entries: any[] = Array.isArray(body?.treatmentEntries) ? body.treatmentEntries : [];
+  const allFree = body?.isFreeSessions === true;
+  const amount = Number(body?.amount) || 0;
+  const rows = (entries.length ? entries : [{ treatmentType: body?.paymentTreatmentType, sessionCount: body?.sessionCount, cost: amount }])
+    .map((e) => ({ type: str(e?.treatmentType), count: Math.floor(Number(e?.sessionCount) || 0), cost: Number(e?.cost) || 0, free: allFree || e?.isFree === true }));
+  if (!entries.length && !allFree) rows[0].free = amount <= 0 && rows[0].count > 0;
+  if (!rows.some((e) => e.free)) return null;
+  const paid = rows.filter((e) => !e.free).reduce((n, e) => n + e.cost, 0);
+  return {
+    types: rows.filter((e) => e.free).map((e) => e.type),
+    lines: lines(...rows.filter((e) => e.count > 0 || e.free).map((e) => `${e.type || "بلا نوع"}: ${e.count} جلسة${e.free ? " (مهداة)" : ""}`),
+      `المدفوع معها: ${formatMoney(paid)}`, paid > 0 && line("تاريخ الدفعة", ymd(body?.date) || "يوم الاعتماد"), line("ملاحظة", str(body?.notes))),
+  };
+}
+/** مفتاحُ طلبِ بيعٍ أو دفعة: الجسمُ كلُّه — طلبان مختلفان للمريض نفسِه لا يحجب أحدُهما الآخر. */
+const bodyTarget = async (patientId: number, body: any): Promise<string> =>
+  `${patientId}:${(await one(sql`SELECT md5(${JSON.stringify(body ?? {})}) AS h`))?.h}`;
+
 const discountRule = (key: string, re: RegExp, title: string, field: SaleField): GateRule => ({
   key, method: "POST", re, title, replay: "requester", needsReason: false,
   scope: async ({ m, body, branchId }) => {
     if (field === "treatmentEntries" && body?.serviceType !== "additional_therapy") return null;
     const d = wantedDiscount(body, field);
-    if (!d) return null;
+    const gift = d ? null : giftSaleLines(body, field);
+    if (!d && !gift) return null;
     const p = await patientOf(int(m[1]), branchId);
     if (!p) return null;
-    //  مفتاحُه الجسمُ كلُّه (ومعه رمزُ الإرسالة) — خصمان مختلفان للمريض نفسِه طلبان.
-    const h = await one(sql`SELECT md5(${JSON.stringify(body ?? {})}) AS h`);
-    return { patientId: p.id, target: `${p.id}:${h?.h}`, lines: discountLines(d, body, field), reason: discountReason(d) || null };
+    return { patientId: p.id, target: await bodyTarget(p.id, body), lines: d ? discountLines(d, body, field) : gift!, reason: d ? discountReason(d) || null : null };
   },
 });
 
@@ -278,10 +318,58 @@ export const GATE_RULES: readonly GateRule[] = [
     },
     stamp: ({ m }) => rowStamp("installment_plans", int(m[1])),
   },
+  // ══ المالُ والتاريخ (قرارُ المالك ٢٠٢٦-١٢-٢٨) ═══════════════════════════════════════════════════════════
+  {
+    key: "installment_edit", method: "PATCH", re: /^\/api\/installments\/(\d+)$/, title: "تعديل خطّة أقساط", replay: "admin", needsReason: true,
+    scope: async ({ m, body, branchId }) => {
+      const r = await one(sql`SELECT i.*, i.start_date::text AS start_ymd, c.case_type FROM installment_plans i LEFT JOIN patient_cases c ON c.id = i.case_id WHERE i.id = ${int(m[1])}`);
+      const p = r && r.status === "active" && Number(r.branch_id) === branchId ? await patientOf(Number(r.patient_id), null) : null;
+      if (!p || !(r.case_type ? r.case_type === "physiotherapy" : p.onlyPhysio)) return null;
+      const parsed = parseInstallmentInput(body, baghdadTodayYmd(), { partial: true });
+      if (!parsed.ok) return null;
+      const v = parsed.value;
+      const change = (label: string, was: unknown, now: unknown): string | null =>
+        now === undefined || (was ?? "") === (now ?? "") ? null : `${label}: ${was || "—"} ← ${now || "—"}`;
+      const changes = lines(
+        v.monthlyAmount !== undefined && change("القسط الشهري", formatMoney(r.installment_amount), formatMoney(v.monthlyAmount)),
+        v.monthlyAmount !== undefined && change("عدد الأقساط", Number(r.number_of_installments), installmentCount(Number(r.total_amount), v.monthlyAmount)),
+        change("تاريخ القسط الأوّل", r.start_ymd, v.firstDueDate), change("ساعة التذكير", r.reminder_time, v.reminderTime),
+        change("الكفيل", r.guarantor_name, v.guarantorName), change("هاتف الكفيل", r.guarantor_phone, v.guarantorPhone), change("الملاحظة", r.notes, v.notes));
+      //  حفظٌ لم يغيّر شيئاً لا يُسأل عنه أحد.
+      if (!changes.length) return null;
+      return { patientId: p.id, target: `${r.id}`, lines: [`مبلغ الخطّة: ${formatMoney(r.total_amount)}`, ...changes] };
+    },
+    stamp: ({ m }) => rowStamp("installment_plans", int(m[1])),
+  },
+  {
+    key: "registration_date", method: "PUT", re: /^\/api\/patients\/(\d+)\/created-at$/, title: "تغيير تاريخ التسجيل", replay: "admin", needsReason: true,
+    scope: async ({ m, body, branchId }) => {
+      const wanted = body?.createdAt ? new Date(body.createdAt) : null;
+      const p = wanted && Number.isFinite(wanted.getTime()) ? await physioPatient(int(m[1]), branchId) : null;
+      if (!p) return null;
+      //  القديمُ والجديدُ كما تعرضهما الشاشة (بتوقيت بغداد) — والجديدُ من اللحظة التي سيكتبها الاعتماد نفسِها، لا من نصّ الجسم.
+      const was = await one(sql`SELECT to_char(created_at + interval '3 hours', 'YYYY-MM-DD HH24:MI') AS at FROM patients WHERE id = ${p.id}`);
+      const now = new Date(wanted!.getTime() + 3 * 3_600_000).toISOString().slice(0, 16).replace("T", " ");
+      return { patientId: p.id, target: `${p.id}`, lines: [`تاريخ التسجيل: ${was?.at ?? "—"} ← ${now}`] };
+    },
+    stamp: ({ m }) => sql`SELECT md5(concat_ws('|', created_at, deleted_at)) AS stamp FROM patients WHERE id = ${int(m[1])}`,
+  },
+  {
+    key: "gift_payment", method: "POST", re: /^\/api\/payments$/, title: "جلسات علاج طبيعي مهداة", replay: "requester", needsReason: false,
+    scope: async ({ body, branchId }) => {
+      const g = giftInPayment(body);
+      //  دفعةُ جهازٍ (طرفٌ أو مسند) ليست جلساتٍ — تمرّ كما كانت.
+      if (!g || g.types.every((t) => deviceServiceOfPaymentType(t))) return null;
+      //  وجسمٌ لا تقبله النقطة (بتحقّقها نفسِه) يصل بابَها فيُردّ الآن — لا يُحفظ طلباً لا يُنفَّذ.
+      if (!insertPaymentSchema.safeParse(paymentRowBody(body)).success) return null;
+      const p = await physioPatient(int(body?.patientId), branchId);
+      return p && { patientId: p.id, target: await bodyTarget(p.id, body), lines: g.lines };
+    },
+  },
 
   // ══ الخصم ═══════════════════════════════════════════════════════════════════════════════════════════════
-  discountRule("discount_service", /^\/api\/patients\/(\d+)\/new-service$/, "خصم أو مجّاني على جلسات علاج طبيعي", "treatmentEntries"),
-  discountRule("discount_price", /^\/api\/patients\/(\d+)\/price-physio$/, "خصم أو مجّاني على كلفة العلاج الطبيعي", "entries"),
+  discountRule("discount_service", /^\/api\/patients\/(\d+)\/new-service$/, "خصم أو جلسات مهداة على العلاج الطبيعي", "treatmentEntries"),
+  discountRule("discount_price", /^\/api\/patients\/(\d+)\/price-physio$/, "خصم أو جلسات مهداة على كلفة العلاج الطبيعي", "entries"),
   {
     key: "discount_decide", method: "POST", re: /^\/api\/discounts\/(\d+)\/decide$/, title: "اعتماد خصم سابق", replay: "admin", needsReason: false,
     scope: async ({ m, body, branchId }) => {
