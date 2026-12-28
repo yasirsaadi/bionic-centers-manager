@@ -1,3 +1,4 @@
+import { paymentRowBody } from "./payments/request_body";
 import { owedOf } from "@shared/physio_unattended";
 import { BALANCE_ONLY_COST_SOURCE } from "@shared/cost_ledger";
 import { reserveStaffLoginSlot, refundStaffLoginSlot, staffLoginKeys, clearStaffLoginLocks } from "./auth/staff_login_attempts";
@@ -5086,9 +5087,8 @@ export async function registerRoutes(
       settleCaseId: rawSettleCaseId,
       //  «إعادة جلسات الدفعة المحذوفة» (§4.jx) — مع `settleCaseId` وحده؛ النوعُ والعددُ من لقطة الحذف في الخادم.
       restoresPaymentId: rawRestoresPaymentId,
-      ...bodyWithoutEntries
     } = req.body ?? {};
-    const input = api.payments.create.input.parse(bodyWithoutEntries);
+    const input = api.payments.create.input.parse(paymentRowBody(req.body));
     let installmentInput: InstallmentInput | null = null;
     if (rawInstallmentPlan) {
       const parsedPlan = parseInstallmentInput(rawInstallmentPlan, baghdadTodayYmd());

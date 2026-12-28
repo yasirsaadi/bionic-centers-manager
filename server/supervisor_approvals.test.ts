@@ -271,9 +271,11 @@ async function main() {
       [200, [{ amount: 750000, n: 10, f: false, d: TODAY }, { amount: 0, n: 4, f: true, d: TODAY }]]);
     const g2 = await patient(PC);
     await q(`UPDATE patients SET total_cost=750000 WHERE id=$1`, [g2.id]); await q(`UPDATE patient_cases SET cost=750000 WHERE id=$1`, [g2.caseId]);
-    const forms = [payBody(g2.id, [giftEntry], { amount: 0 }), payBody(g2.id, [], { amount: 0, isFreeSessions: true }), payBody(g2.id, [paidEntry], { isFreeSessions: true }), payBody(g2.id, [], { amount: 0 })];
+    const forms = [payBody(g2.id, [giftEntry], { amount: 0 }), payBody(g2.id, [], { amount: 0, isFreeSessions: true }), payBody(g2.id, [paidEntry], { isFreeSessions: true }), payBody(g2.id, [], { amount: 0 }),
+      //  حقلٌ تتجاهله النقطة، وهديةُ جهازٍ مع هدية العلاج الطبيعي — لا يفتحان باباً مباشراً.
+      payBody(g2.id, [giftEntry], { amount: 0, deviceEpisodeId: "ignored" }), payBody(g2.id, [giftEntry, { ...giftEntry, treatmentType: "طرف صناعي" }], { amount: 0 })];
     const fr2: any[] = []; for (const b of forms) fr2.push(sent(await http("POST", "/api/payments", supPay, b)));
-    same("ز٣: وكلُّ صيغةٍ تكتب هديةً أو جلساتٍ بلا مبلغ كذلك", [fr2, (await payRows(g2.id)).length], [[SENT, SENT, SENT, SENT], 0]);
+    same("ز٣: وكلُّ صيغةٍ تكتب هديةً أو جلساتٍ بلا مبلغ كذلك", [fr2, (await payRows(g2.id)).length], [forms.map(() => SENT), 0]);
     same("ز٤: والدفعةُ بلا هدية مباشرةٌ كما كانت، وهديةُ مديرٍ آخر كذلك",
       [(await http("POST", "/api/payments", supPay, payBody(g2.id, [{ ...paidEntry, cost: 100000 }], { amount: 100000 }))).status,
         (await http("POST", "/api/payments", { ...S.mgr, permissions: { ...S.mgr.permissions, canAddPayments: true } }, payBody(g2.id, [giftEntry], { amount: 0 }))).status], [201, 201]);

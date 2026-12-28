@@ -10,6 +10,7 @@ import { PHYSIO_TREATMENT_TYPES, physioEntryCost } from "@shared/pricing";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { installmentCount, parseInstallmentInput } from "@shared/installments";
 import { insertPaymentSchema } from "@shared/schema";
+import { paymentRowBody } from "../payments/request_body";
 import { deviceServiceOfPaymentType } from "@shared/device_attribution";
 import { isPhysioCenterName, isYmd, reserveOfWithdrawKind, RESERVE_LABELS, type ReserveKey } from "@shared/cash_book";
 import { planHasSessions } from "../physio_plans/execution";
@@ -165,7 +166,7 @@ const giftSaleLines = (body: any, field: SaleField): string[] | null => {
  * الهديةُ في «تسجيل دفعة» بقواعد نقطتها: بندٌ `isFree === true`، أو العلَمُ العلويّ، أو جلساتٌ تُسجَّل بلا بنودٍ وبمبلغٍ صفر.
  * والسدادُ من المتبقي (`settleCaseId`) لا يكتب هديةً أبداً. و`null` = دفعةٌ بلا هدية.
  */
-function giftInPayment(body: any): { types: string; lines: string[] } | null {
+function giftInPayment(body: any): { types: string[]; lines: string[] } | null {
   const settle = body?.settleCaseId;
   if (settle !== undefined && settle !== null && settle !== "") return null;
   const entries: any[] = Array.isArray(body?.treatmentEntries) ? body.treatmentEntries : [];
@@ -177,7 +178,7 @@ function giftInPayment(body: any): { types: string; lines: string[] } | null {
   if (!rows.some((e) => e.free)) return null;
   const paid = rows.filter((e) => !e.free).reduce((n, e) => n + e.cost, 0);
   return {
-    types: rows.filter((e) => e.free).map((e) => e.type).join("، "),
+    types: rows.filter((e) => e.free).map((e) => e.type),
     lines: lines(...rows.filter((e) => e.count > 0 || e.free).map((e) => `${e.type || "بلا نوع"}: ${e.count} جلسة${e.free ? " (مهداة)" : ""}`),
       `المدفوع معها: ${formatMoney(paid)}`, paid > 0 && line("تاريخ الدفعة", ymd(body?.date) || "يوم الاعتماد"), line("ملاحظة", str(body?.notes))),
   };
@@ -358,9 +359,9 @@ export const GATE_RULES: readonly GateRule[] = [
     scope: async ({ body, branchId }) => {
       const g = giftInPayment(body);
       //  دفعةُ جهازٍ (طرفٌ أو مسند) ليست جلساتٍ — تمرّ كما كانت.
-      if (!g || deviceServiceOfPaymentType(g.types)) return null;
-      //  وجسمٌ لا تقبله النقطة يصل بابَها فيُردّ الآن — لا يُحفظ طلباً لا يُنفَّذ.
-      if (!insertPaymentSchema.safeParse(body).success) return null;
+      if (!g || g.types.every((t) => deviceServiceOfPaymentType(t))) return null;
+      //  وجسمٌ لا تقبله النقطة (بتحقّقها نفسِه) يصل بابَها فيُردّ الآن — لا يُحفظ طلباً لا يُنفَّذ.
+      if (!insertPaymentSchema.safeParse(paymentRowBody(body)).success) return null;
       const p = await physioPatient(int(body?.patientId), branchId);
       return p && { patientId: p.id, target: await bodyTarget(p.id, body), lines: g.lines };
     },
