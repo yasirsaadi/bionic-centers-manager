@@ -24,6 +24,8 @@ type Req = Request & { session: any };
 /** طلبٌ بقي «قيد التنفيذ» أطول من هذا انقطع خادمُه — لا يُعاد تنفيذُه (قد يكون نُفّذ)، ويُرفض بيد المسؤول بعد التحقّق. */
 const STUCK_AFTER_MINUTES = 2;
 const NOTE_MAX = 500;
+/** ما يُعاد جلبُه عند طلبٍ جديد: قائمتا الطلبات — والردُّ ٤٠٩ فلا إشارةَ تلقائية له. */
+export const REQUEST_CREATED_TOPICS: readonly string[] = ["admin"];
 const sessionOf = (req: Req): any => req.session?.branchSession ?? null;
 const adminOnly = (req: Req, res: Response): any | null => {
   const s = sessionOf(req);
@@ -139,7 +141,7 @@ async function supervisorGate(req: Req, res: Response, next: NextFunction) {
     const row = await rowById(id);
     await audit(req, row, "request", s, `طلبُ ${rule.title} — ينتظر اعتماد المسؤول`);
     await notify(row, "pending");
-    notifyChange(null, { topics: ["patients"] });
+    notifyChange(null, { topics: REQUEST_CREATED_TOPICS });
     return res.status(409).json({ ...both(SENT_FOR_APPROVAL_MESSAGE), code: SENT_FOR_APPROVAL_CODE, title: rule.title, requestId: id });
   } catch (err) {
     //  **لا تمريرَ عند العطل** — أمرٌ يجب أن يُعتمد لا يُنفَّذ مباشرةً لأنّ الطلبَ تعذّر حفظُه.

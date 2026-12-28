@@ -13,9 +13,10 @@ import { pool } from "./db";
 import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { runApprovalEscalationOnce } from "./approval_escalation/store";
-import { supervisorRequestsBadge } from "./supervisor_approvals/routes";
+import { REQUEST_CREATED_TOPICS, supervisorRequestsBadge } from "./supervisor_approvals/routes";
 import { hasOddRowId } from "./supervisor_approvals/rules";
 import { baghdadTodayYmd } from "@shared/visit_date";
+import { keyRefreshesForTopics } from "@shared/live_topics";
 import { isSupervisorManager } from "@shared/supervisor_approval";
 
 const DBURL = process.env.DATABASE_URL || "";
@@ -170,6 +171,9 @@ async function main() {
     same("أ١١: وإلغاءُ جلسةِ فرعٍ آخر كذلك", [sent(rs), (await q(`SELECT cancelled_at FROM physio_plan_sessions WHERE id=$1`, [sess]))[0].cancelled_at], [SENT, null]);
     const vx = await visit(pdq, PC);
     same("أ١٢: وزيارةٌ في فرعه لمريضٍ لم يعد يصله طلبٌ كذلك", [sent(await http("DELETE", `/api/visits/${vx}`, S.sup, undefined, "خطأ")), await visitLive(vx)], [SENT, true]);
+
+    same("أ١٣: والطلبُ الجديد يُحدِّث القائمتين المفتوحتين والشارة",
+      ["/api/supervisor-requests", "/api/supervisor-requests/mine", "/api/sidebar/badges"].map((k) => keyRefreshesForTopics([k], REQUEST_CREATED_TOPICS)), [true, true, true]);
 
     // ── ب ─────────────────────────────────────────────────────────────────────────────────────────────
     same("ب١: معاينةُ حذف القسم تُفتح له على العلاج الطبيعي وحده",
