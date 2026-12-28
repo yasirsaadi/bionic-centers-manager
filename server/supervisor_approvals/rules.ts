@@ -6,7 +6,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { formatMoney } from "@shared/digits";
 import { DISCOUNT_REASON_LABELS, isDiscountReason } from "@shared/discount";
-import { physioEntryCost } from "@shared/pricing";
+import { PHYSIO_TREATMENT_TYPES, physioEntryCost } from "@shared/pricing";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { isPhysioCenterName, isYmd, reserveOfWithdrawKind, RESERVE_LABELS, type ReserveKey } from "@shared/cash_book";
 import { planHasSessions } from "../physio_plans/execution";
@@ -84,23 +84,29 @@ const caseStamp = (patientId: number): SQL => sql`
     (SELECT COUNT(*) FROM visits WHERE case_id = c.id AND deleted_at IS NULL))) AS stamp
   FROM patient_cases c WHERE c.patient_id = ${patientId} AND c.case_type = 'physiotherapy' ORDER BY c.id DESC LIMIT 1`;
 
-/** أسطرُ الجلسات: `treatmentEntries` في «إضافة خدمة جديدة» و`entries` في «كلفة العلاج الطبيعي». */
-const saleEntries = (body: any): any[] =>
-  Array.isArray(body?.treatmentEntries) ? body.treatmentEntries : Array.isArray(body?.entries) ? body.entries : [];
+/** أيُّ حقلٍ يقرؤه كاتبُ كلّ نقطة — لا يُنظر في الآخر: جسمٌ يحمل الاثنين لا يُري البوّابةَ أسطراً غيرَ ما يُباع. */
+type SaleField = "treatmentEntries" | "entries";
+interface SaleLine { treatmentType: string; sessionCount: number; isFree: boolean }
+/** أسطرُ البيع كما يحسبها كاتبُ النقطة نفسُه: `new-service` بـ`normalizeEntries`، و`price-physio` بتطبيعه (الهديةُ أيُّ قيمةٍ صادقة). */
+const saleEntries = (body: any, field: SaleField): SaleLine[] =>
+  (Array.isArray(body?.[field]) ? body[field] as any[] : []).map((e: any) => ({
+    treatmentType: field === "entries" ? String(e?.treatmentType || "") : typeof e?.treatmentType === "string" ? e.treatmentType : "",
+    sessionCount: Math.max(0, Math.floor(Number(e?.sessionCount) || 0)),
+    isFree: field === "entries" ? Boolean(e?.isFree) : e?.isFree === true,
+  })).filter((e) => PHYSIO_TREATMENT_TYPES.includes(e.treatmentType));
 /** الخصمُ المطلوب في جسم الحفظ — `null` حين يُباع بالسعر الكامل (فيمرّ بلا اعتماد كما كان). */
-function wantedDiscount(body: any): { original: number; final: number; free: boolean; reason: string; note: string } | null {
+function wantedDiscount(body: any, field: SaleField): { original: number; final: number; free: boolean; reason: string; note: string } | null {
   const d = body?.discount;
   if (!d || typeof d !== "object") return null;
-  const original = saleEntries(body).reduce((s: number, e: any) => s + physioEntryCost({
-    treatmentType: String(e?.treatmentType ?? ""), sessionCount: Number(e?.sessionCount) || 0, isFree: e?.isFree === true } as any), 0);
+  const original = saleEntries(body, field).reduce((s, e) => s + physioEntryCost(e), 0);
   const free = d.isFree === true;
   const hasFinal = d.finalPrice !== undefined && d.finalPrice !== null && d.finalPrice !== "";
   if (!free && (!hasFinal || Number(d.finalPrice) === original)) return null;
   return { original, final: free ? 0 : Number(d.finalPrice), free, reason: str(d.reason), note: str(d.note) };
 }
-const discountLines = (d: NonNullable<ReturnType<typeof wantedDiscount>>, body: any): string[] => [
-  ...saleEntries(body).filter((e: any) => e?.treatmentType)
-    .map((e: any) => `${e.treatmentType}: ${Number(e.sessionCount) || 0} جلسة${e.isFree === true ? " (مهداة)" : ""}`),
+const discountLines = (d: NonNullable<ReturnType<typeof wantedDiscount>>, body: any, field: SaleField): string[] => [
+  ...saleEntries(body, field).filter((e) => e.sessionCount > 0)
+    .map((e) => `${e.treatmentType}: ${e.sessionCount} جلسة${e.isFree ? " (مهداة)" : ""}`),
   `السعر: ${formatMoney(d.original)} ← ${d.free ? "مجّاناً" : formatMoney(d.final)}`,
   ...(!d.free && d.original > d.final ? [`الخصم: ${formatMoney(d.original - d.final)}`] : []),
   ...(body?.initialPayment !== undefined && body?.initialPayment !== null && body?.initialPayment !== ""
@@ -131,17 +137,17 @@ const caseRule = (key: string, method: "POST" | "DELETE", re: RegExp, title: str
   stamp: ({ m }) => caseStamp(int(m[1])),
 });
 
-const discountRule = (key: string, re: RegExp, title: string, physioOnlyType: boolean): GateRule => ({
+const discountRule = (key: string, re: RegExp, title: string, field: SaleField): GateRule => ({
   key, method: "POST", re, title, replay: "requester", needsReason: false,
   scope: async ({ m, body, branchId }) => {
-    if (physioOnlyType && body?.serviceType !== "additional_therapy") return null;
-    const d = wantedDiscount(body);
+    if (field === "treatmentEntries" && body?.serviceType !== "additional_therapy") return null;
+    const d = wantedDiscount(body, field);
     if (!d) return null;
     const p = await patientOf(int(m[1]), branchId);
     if (!p) return null;
     //  مفتاحُه الجسمُ كلُّه (ومعه رمزُ الإرسالة) — خصمان مختلفان للمريض نفسِه طلبان.
     const h = await one(sql`SELECT md5(${JSON.stringify(body ?? {})}) AS h`);
-    return { patientId: p.id, target: `${p.id}:${h?.h}`, lines: discountLines(d, body), reason: discountReason(d) || null };
+    return { patientId: p.id, target: `${p.id}:${h?.h}`, lines: discountLines(d, body, field), reason: discountReason(d) || null };
   },
 });
 
@@ -263,8 +269,8 @@ export const GATE_RULES: readonly GateRule[] = [
   },
 
   // ══ الخصم ═══════════════════════════════════════════════════════════════════════════════════════════════
-  discountRule("discount_service", /^\/api\/patients\/(\d+)\/new-service$/, "خصم أو مجّاني على جلسات علاج طبيعي", true),
-  discountRule("discount_price", /^\/api\/patients\/(\d+)\/price-physio$/, "خصم أو مجّاني على كلفة العلاج الطبيعي", false),
+  discountRule("discount_service", /^\/api\/patients\/(\d+)\/new-service$/, "خصم أو مجّاني على جلسات علاج طبيعي", "treatmentEntries"),
+  discountRule("discount_price", /^\/api\/patients\/(\d+)\/price-physio$/, "خصم أو مجّاني على كلفة العلاج الطبيعي", "entries"),
   {
     key: "discount_decide", method: "POST", re: /^\/api\/discounts\/(\d+)\/decide$/, title: "اعتماد خصم سابق", replay: "admin", needsReason: false,
     scope: async ({ m, body, branchId }) => {

@@ -136,6 +136,16 @@ async function main() {
     const dr = await http("POST", `/api/patients/${pd.id}/new-service`, S.sup, disc);
     const rd = await openOf("discount_service");
     same("أ٧: خصمُ جلسات العلاج الطبيعي طلبٌ بسعرَيه بلا كلفةٍ تُكتب", [sent(dr), rd?.lines.some((l: string) => /150,000.*100,000/.test(l)), (await q(`SELECT total_cost FROM patients WHERE id=$1`, [pd.id]))[0].total_cost], [SENT, true, 0]);
+    //  الجسمُ الذي يحمل الحقلين لا يُري البوّابةَ أسطراً غيرَ ما يبيعه كاتبُ النقطة.
+    const robot = (n: number) => [{ treatmentType: "روبوت", sessionCount: n }];
+    const px = await patient(PC);
+    const costOf = async (id: number) => (await q(`SELECT total_cost FROM patients WHERE id=$1`, [id]))[0].total_cost;
+    const two = await http("POST", `/api/patients/${px.id}/price-physio`, S.sup, { treatmentEntries: robot(1), entries: robot(2), discount: { finalPrice: 75000, reason: "humanitarian", note: "x" } });
+    same("أ٧ب: و«كلفة العلاج الطبيعي» تُقاس بأسطرها هي ولو حمل الجسمُ الحقلَ الآخر", [sent(two), await costOf(px.id)], [SENT, 0]);
+    const rev = await http("POST", `/api/patients/${px.id}/new-service`, S.sup, { ...disc, entries: robot(1), submissionToken: `sar-two-${Date.now()}`, discount: { finalPrice: 75000, reason: "humanitarian", note: "x" } });
+    same("أ٧ج: و«خدمة جديدة» كذلك", [sent(rev), await costOf(px.id)], [SENT, 0]);
+    const gift = await http("POST", `/api/patients/${px.id}/price-physio`, S.sup, { entries: [...robot(2), { ...robot(1)[0], isFree: 1 }], discount: { finalPrice: 225000, reason: "humanitarian", note: "x" } });
+    same("أ٧د: والهديةُ تُحسب كما يحسبها الكاتب", [sent(gift), await costOf(px.id)], [SENT, 0]);
     const close = await http("POST", `/api/patients/${pd.id}/case-type/physiotherapy/close`, S.sup, { reason: "انتهى" });
     same("أ٨: وإغلاقُ القسم طلب", sent(close), SENT);
 
