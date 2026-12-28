@@ -123,6 +123,7 @@ const MERGE_DECISIONS: Record<string, string> = {
   //  الفهرس هو الخطر هنا. والتاريخُ كلُّه (المعلَّقُ المُغلَق والمُقرَّرُ
   //  سلفاً) ينتقل بمعرّفه.
   "financial_correction_requests.patient_id": "إغلاق المعلَّق تلقائياً (رفضٌ بلا تطبيق) ثم repoint — التاريخ كلُّه محفوظ",
+  "supervisor_action_requests.patient_id": "إغلاق المعلَّق تلقائياً (رفضٌ بلا تنفيذ) ثم repoint — وما يُنفَّذ (طلبُ الدمج نفسُه) يبقى لمَن ينفّذه، §4.kk",
   "patient_refund_requests.patient_id": "رفضُ المعلَّق تلقائياً ثم repoint، و`case_id` (بلا مفتاح) يُرمَّم مع الحالات — §4.fz",
 
   // ── تشير إلى patient_cases.id ─────────────────────────────────────────

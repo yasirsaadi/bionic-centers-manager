@@ -1,3 +1,4 @@
+import { isSupervisorManager } from "@shared/supervisor_approval";
 import { Link, useLocation } from "wouter";
 import { SeasonalLogo } from "@/components/SeasonalDecor";
 import { LayoutDashboard, Users, UserPlus, LogOut, FileBarChart, Building2, ShieldCheck, Menu, X, BarChart3, Calculator, Settings, User, Globe, ClipboardCheck, CalendarDays, Activity, Target, ClipboardList, TrendingUp, PhoneCall, Wrench, Bell, Stethoscope, KeyRound, BadgePercent, Wallet, Undo2, Trash2, Banknote, Eye, BookOpen, Dumbbell, CalendarCheck, CalendarClock, ScrollText, ArrowUpDown, ArrowUpToLine, ChevronUp, ChevronDown, ShieldAlert, Coins, Hourglass, Megaphone, Forward, UserRoundCheck } from "lucide-react";
@@ -152,7 +153,7 @@ export function Sidebar() {
   const adminBadges = !!branchSession?.isAdmin;
   const paymentCorrectionsCount = badgeOf(adminBadges, "paymentCorrections") + badgeOf(adminBadges, "moneyCorrections")
     + badgeOf(adminBadges, "reserveWithdrawals") + badgeOf(adminBadges, "refunds") + badgeOf(adminBadges, "hospitalDeliveries") + badgeOf(adminBadges, "socketRemakes") + badgeOf(adminBadges, "lateCap")
-    + badgeOf(adminBadges, "orderCancelRequests");
+    + badgeOf(adminBadges, "orderCancelRequests") + badgeOf(adminBadges, "supervisorRequests");
 
   //  ══ **«طلبات محوّلة إليك»** (§4.jy) — مديرُ الفرع وحده: طلبٌ ماليّ لم يقرّره المسؤولُ خلال المهلة. والخادمُ يحضر المفتاحَ له وحده.
   const escalationsEligible = !branchSession?.isAdmin && hasAnyRole(branchSession, ["branch_manager"]);
@@ -340,7 +341,7 @@ export function Sidebar() {
     { label: "طلبات محوّلة إليك", icon: Forward, href: "/approval-escalations", adminOnly: false, settingKey: null, permission: null, eligible: escalationsEligible, badge: escalationsCount, hideWhenZero: true },
     //  «طلباتي لتصحيح الدفعات والتكلفة» (§4.hh) — لحامل «طلب تصحيح المدفوعات وتكلفة الأقسام» ومعه «عرض المدفوعات» (القاعدةُ المشتركة؛ والمسؤولُ لا يحمله):
     //  طلباتُه وحالُها قراءةً — الدفعاتُ وتكلفةُ الأقسام (التكملة ٣).
-    { label: "طلباتي لتصحيح الدفعات والتكلفة", icon: Hourglass, href: "/payment-corrections/mine", adminOnly: false, settingKey: null, permission: null, eligible: canRequestPaymentCorrection({ isAdmin: Boolean(branchSession?.isAdmin), permissions }) },
+    { label: "طلباتي لتصحيح الدفعات والتكلفة", icon: Hourglass, href: "/payment-corrections/mine", adminOnly: false, settingKey: null, permission: null, eligible: canRequestPaymentCorrection({ isAdmin: Boolean(branchSession?.isAdmin), permissions }) || isSupervisorManager(branchSession) },
     //  الأقساطُ (§4.ea): ظاهرةٌ ولو صفرَ المتأخّر — ففيها المستحقُّ قريباً وكلُّ الخطط.
     { label: "الأقساط", icon: CalendarClock, href: "/installments", adminOnly: false, settingKey: null, permission: null, eligible: installmentsEligible, badge: installmentsOverdue },
     //  سردٌ إشرافيٌّ للقراءة فقط — بلا شارةٍ (ليست طابورَ انتظار).

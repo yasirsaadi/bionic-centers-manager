@@ -8,6 +8,7 @@
 //   ٢. **الإغلاق**: طلبٌ قُرِّر (أو سقط) ⟵ يُغلق صفُّه بمن قرّر، وبالتفويض إن لم يكن المسؤول.
 //   ٣. **التذكير**: ٦٠ دقيقة بعد التحويل بلا قرار ⟵ تذكيرٌ للمسؤول وللمدراء مرّةً واحدة. ولا اعتمادَ تلقائيّاً أبداً.
 //   ٤. **ملخّصُ المالك اليوميّ**: بعد الثامنة صباحاً بتوقيت بغداد — ما قرّره المدراءُ بالتفويض قبل اليوم، مرّةً لكلّ صفّ.
+import { isSupervisorManager } from "@shared/supervisor_approval";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
@@ -131,19 +132,25 @@ function summaryText(kind: EscalationKind, id: number, s: EscalatedSummary | und
 
 // ══ المدراء ═════════════════════════════════════════════════════════════════════════════════════════════════
 
-export interface ManagerRow { id: number; name: string | null; branches: number[] }
+export interface ManagerRow {
+  id: number; name: string | null; branches: number[];
+  /** مديرٌ مشرفٌ عام للعلاج الطبيعي (§4.kk) — طلباتُه للمسؤول وحده فلا تتحوّل إلى مديرٍ آخر. */
+  supervisor?: boolean;
+}
 
 export async function activeManagers(): Promise<ManagerRow[]> {
   const r = await db.execute(sql`
-    SELECT id, display_name, role, extra_roles, branch_id, branch_ids FROM system_users
+    SELECT id, display_name, role, extra_roles, branch_id, branch_ids, can_supervise_physio FROM system_users
      WHERE COALESCE(is_active, true) = true AND role <> 'admin'`);
   return (r.rows as any[])
     .filter((u) => hasRole({ role: u.role, extraRoles: u.extra_roles }, "branch_manager"))
-    .map((u) => ({ id: Number(u.id), name: u.display_name ?? null, branches: accessibleBranchesOf({ branchId: u.branch_id, branchIds: u.branch_ids }) }));
+    .map((u) => ({ id: Number(u.id), name: u.display_name ?? null, branches: accessibleBranchesOf({ branchId: u.branch_id, branchIds: u.branch_ids }),
+      supervisor: isSupervisorManager(u) }));
 }
 
 /** مدراءُ الفرع الذين يقرّرون الطلب — بلا مَن قدّمه. */
 export function managersFor(all: ManagerRow[], branchId: number, requestedBy: number | null): ManagerRow[] {
+  if (requestedBy != null && all.some((m) => m.id === requestedBy && m.supervisor)) return [];
   return all.filter((m) => m.branches.includes(branchId) && (requestedBy == null || m.id !== requestedBy));
 }
 
@@ -158,11 +165,15 @@ export function eligibleBranchSql(all: ManagerRow[], settings: EscalationSetting
     byBranch.get(b)!.add(m.id);
   }
   if (byBranch.size === 0) return null;
-  return sql.join(Array.from(byBranch.entries()).map(([b, ids]) => {
+  const supervisors = all.filter((m) => m.supervisor).map((m) => m.id);
+  const any = sql.join(Array.from(byBranch.entries()).map(([b, ids]) => {
     if (ids.size > 1) return sql`r.branch_id = ${b}`;
     const only = Array.from(ids)[0];
     return sql`(r.branch_id = ${b} AND r.requested_by IS DISTINCT FROM ${only})`;
   }), sql` OR `);
+  if (supervisors.length === 0) return any;
+  //  §4.kk — طلباتُ المشرف العام لا تدخل الاستعلام أصلاً، فلا تحجب غيرَها عند الحدّ.
+  return sql`(${any}) AND (r.requested_by IS NULL OR r.requested_by NOT IN (${sql.join(supervisors.map((n) => sql`${n}`), sql`, `)}))`;
 }
 
 async function activeAdminIds(): Promise<number[]> {

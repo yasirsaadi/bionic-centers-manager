@@ -1,3 +1,4 @@
+import { useSupervisorRequests } from "@/hooks/use-supervisor-requests";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
@@ -54,6 +55,7 @@ export default function SessionEntry() {
   const session = useBranchSession();
   const isReception = onlyRoles(session, ["reception"]); // حصر: استقبالٌ لا دورَ له غيره (§4.ch)
   const isAdmin = Boolean(session?.isAdmin);
+  const supervisorRequests = useSupervisorRequests();
   const today = getTodayIraq();
 
   const { data: branches = [] } = useQuery<Branch[]>({
@@ -308,7 +310,7 @@ export default function SessionEntry() {
       </Card>
 
       {/*  يومُ القفل لكلّ فرع — للمسؤول وحده، ومن الغد فصاعداً (فلا يومَ يختلط فيه اليدويُّ بالتنفيذ). */}
-      {isAdmin && branchId !== null && (
+      {(isAdmin || (supervisorRequests && branchId === session?.branchId)) && branchId !== null && (
         <Card className="p-4 space-y-2" data-testid="counts-from-admin">
           <div className="font-medium text-sm">عدّاداتُ هذا الفرع من تنفيذ الخطط</div>
           <p className="text-xs text-muted-foreground">

@@ -1,3 +1,6 @@
+import {
+  ALREADY_PENDING_MESSAGE, APPROVAL_REASON_MESSAGE, APPROVAL_REASON_REQUIRED_CODE, SENT_FOR_APPROVAL_CODE, SENT_FOR_APPROVAL_MESSAGE,
+} from "@shared/supervisor_approval"
 import * as React from "react"
 
 import type {
@@ -145,8 +148,19 @@ function dispatch(action: Action) {
 
 type Toast = Omit<ToasterToast, "id">
 
+//  «أُرسل للمسؤول» و«اكتب السبب» تقولهما نافذتُهما (§4.kk) — فلا يظهر معها «تعذّر…» أحمرُ من شاشة الزرّ.
+const saysApproval = (v: unknown): boolean => typeof v === "string"
+  && [SENT_FOR_APPROVAL_CODE, APPROVAL_REASON_REQUIRED_CODE, SENT_FOR_APPROVAL_MESSAGE, ALREADY_PENDING_MESSAGE, APPROVAL_REASON_MESSAGE].some((t) => v.includes(t))
+
+let errorsMutedUntil = 0
+/** بعد نافذة الاعتماد: خطأُ شاشة الزرّ العامّ («تعذّر الحذف» بلا سبب) لا يُعرض ثانيتين. */
+function muteErrorToasts() { errorsMutedUntil = Date.now() + 2000 }
+
 function toast({ ...props }: Toast) {
   const id = genId()
+  if (saysApproval(props.description) || saysApproval(props.title) || (props.variant === "destructive" && Date.now() < errorsMutedUntil)) {
+    return { id, dismiss: () => {}, update: (_p: ToasterToast) => {} }
+  }
 
   const update = (props: ToasterToast) =>
     dispatch({
@@ -194,4 +208,4 @@ function useToast() {
   }
 }
 
-export { useToast, toast }
+export { useToast, toast, muteErrorToasts }

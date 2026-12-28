@@ -18,7 +18,7 @@ import { devicePurchaseReason } from "@shared/attendance";
 import {
   patients, payments, documents, visits, branches, users, customStats, expenses, installmentPlans, invoices, invoiceItems, vendors, purchases,
   anomalyDecisions, aiMemoryNotes, followUpCalls, auditLog, journalLines,
-  prostheticWorkOrders, prostheticWorkHistory, prostheticReworkEvents, socketRemakeRequests,
+  prostheticWorkOrders, prostheticWorkHistory, prostheticReworkEvents, socketRemakeRequests, supervisorActionRequests,
   patientCases,
   patientDeviceEpisodes, type PatientCase,
   systemSettings, branchPasswords, branchSettings, systemUsers, treatmentPlans, physioPlans, physioPlanSessions, physioPlanSuggestions, physioAssessments,
@@ -2758,6 +2758,8 @@ export class DatabaseStorage implements IStorage {
         DELETE FROM patient_push_subscriptions
          WHERE device_id IN (SELECT id FROM patient_portal_devices WHERE patient_id = ${id})
       `);
+      //  §4.kk — أوامرُ المشرف العام المنتظرة أو المقرَّرة على هذا الملفّ.
+      await tx.execute(sql`DELETE FROM supervisor_action_requests WHERE patient_id = ${id}`);
       await tx.execute(sql`DELETE FROM patient_portal_devices WHERE patient_id = ${id}`);
       await tx.execute(sql`DELETE FROM patient_portal_access WHERE patient_id = ${id}`);
       await tx.execute(sql`DELETE FROM patient_inbox WHERE patient_id = ${id}`);
@@ -3976,6 +3978,14 @@ export class DatabaseStorage implements IStorage {
       // عبر `repoint("payments", ...)` أعلاه، فيبقى الربطُ صحيحاً بلا لمسة.
       await repoint("financialCorrectionRequests", financialCorrectionRequests,
         financialCorrectionRequests.patientId);
+      //  أوامرُ المشرف العام (§4.kk) — المعلَّقُ على الملفّ المدموج يُرفض تلقائياً (مسارُه يقصد ملفّاً زال)، والمنفَّذُ الآن (`executing` — وقد يكون
+      //  طلبَ هذا الدمج نفسِه) يبقى لمَن ينفّذه، والتاريخُ كلُّه يتبع صاحبَه.
+      await tx.execute(sql`
+        UPDATE supervisor_action_requests
+           SET status = 'rejected', decided_at = NOW(), decision_note = 'أُغلق الطلب تلقائياً بسبب دمج ملف المريض'
+         WHERE patient_id = ${sourceId} AND status = 'pending'
+      `);
+      await repoint("supervisorActionRequests", supervisorActionRequests, supervisorActionRequests.patientId);
       //  طلباتُ الاسترجاع (§4.fz) — المعلَّقُ منها يُرفض تلقائياً (حدُّه صافي مدفوع ملفٍّ تغيّر)، والتاريخُ كلُّه يتبع صاحبَه.
       await tx.execute(sql`
         UPDATE patient_refund_requests

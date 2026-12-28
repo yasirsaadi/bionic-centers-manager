@@ -26,6 +26,7 @@
 // ينادي `fetch` مباشرةً ويقرأ `body.message` صراحةً — نفسُ نمط
 // `useDeletePayment`/`updatePaymentFull` في هذا الملفّ من الجولة السابقة.
 
+import { SupervisorRequestsSection } from "@/components/SupervisorRequests";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -584,6 +585,9 @@ export default function PaymentCorrections() {
           ))}
         </div>
       )}
+
+      {/*  أوامرُ المشرف العام للعلاج الطبيعي (§4.kk) — بالفلتر نفسِه، وقرارُها للمسؤول وحده. */}
+      <SupervisorRequestsSection status={status} />
 
       {/*  طلباتُ «إعادة قالب» (§4.jq) — بالفلتر نفسِه. */}
       <SocketRemakesSection status={status} />

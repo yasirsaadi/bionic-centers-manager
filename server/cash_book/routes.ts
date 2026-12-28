@@ -8,6 +8,7 @@
 //  • وبابا «رواتب» و«إيجارات» تقاعدا: لا مصروفَ جديدٌ بهما ولا يُنقَل إليهما مصروف.
 //  • و«سحب من قاصة الدكتور» يسجّله الفرعُ من دفتره، فيُسحب من قاصة الدكتور لفرعه — لا يمسّ نقدَ القاصة (§4.cb تكملةٌ ثالثة).
 //  • وكلُّ كتابةٍ تكتب سطرَ تدقيق.
+import { supervisorScopeBranch } from "../supervisor_approvals/scope";
 import type { Express } from "express";
 import { logAudit } from "../accounting/ledger";
 import { storage } from "../storage";
@@ -131,9 +132,14 @@ export function registerCashBookRoutes(app: Express, isAuthenticated: any) {
       const drBoxLines = await drBoxLinesForDay(g.branchId, day);
       //  آخرُ طباعةٍ لهذه الورقة، وهل تغيّر ما تطبعه بعدها (بصمةُ ما طُبع ≠ بصمةُ الآن).
       const printed = await lastPrint(g.branchId, g.book, day);
+      //  §4.kk — المشرفُ العام في دفتر العلاج الطبيعي: ما للمسؤول وحده يطلبه، ويُنفَّذ باعتماده.
+      const supervisorRequests = g.book === "physio" && (await supervisorScopeBranch(g.s)) === g.branchId;
       res.json({
         ...sheet, today,
         canWrite: canWriteDay(g.s, day, today, sheet.opening?.date ?? null),
+        supervisorRequests,
+        //  يومٌ مضى: يكتبه المسؤولُ وحده — والمشرفُ العام يطلب السطرَ فيه.
+        canRequestRow: supervisorRequests && canWriteDay({ isAdmin: true }, day, today, sheet.opening?.date ?? null),
         isAdmin: Boolean(g.s.isAdmin), userId: g.s.userId ?? null,
         //  «نهاية الوارد» ليومٍ فات (§4.jd التكملة ٥): مديرُ الفرع ينفّذ مباشرةً، وغيرُه يطلب.
         isBranchManager: isBranchManagerSession(g.s),

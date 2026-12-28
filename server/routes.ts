@@ -56,6 +56,8 @@ import { patients, branches, visits, payments, documents, patientCases, expenseC
 import type { Patient, Payment, SystemUser } from "@shared/schema";
 import { hasRole, onlyRoles, rolesOf, hasPhysioRole, normalizeRoles, isUserRole, writesPhysioExamByRole } from "@shared/user_roles";
 import { accessibleBranchesOf, applyFreshUser } from "./auth/session_refresh";
+import { supervisorRequestsForPatient } from "./supervisor_approvals/scope";
+import { registerSupervisorApprovals } from "./supervisor_approvals/routes";
 import { closedBranchIds, invalidateClosedBranches, BRANCH_CLOSED_MESSAGE } from "./branches/closure";
 import { setupAuth, registerAuthRoutes, isAuthenticated } from "./replit_integrations/auth";
 //  ══ تشخيصٌ مؤقّت (٢٠٢٦-٠٩-١٢) — تعليقُ كتابتين إداريَّتين إلى الأبد ══════
@@ -608,6 +610,8 @@ export async function registerRoutes(
   registerAuthRoutes(app);
   //  اتصالُ الصفحة الدائم (§4.cy) — **بعد** قراءة الحساب حيّاً أعلاه: حسابٌ عُطِّل أو حُذف لا يفتحه.
   registerLiveStream(app, isAuthenticated);
+  //  §4.kk — أوامرُ المشرف العام للعلاج الطبيعي تنتظر اعتمادَ المسؤول: **قبل كلّ النقاط** (بوّابةٌ تحفظ الأمرَ طلباً، واعتمادٌ يعيده إلى نقطته).
+  registerSupervisorApprovals(app, isAuthenticated, buildStoredPermissions);
 
   //  مجلّدُ `/uploads` المفتوح بلا دخول أُزيل (§4.cf): المستنداتُ تُقرأ من `/api/documents/:id/file` بجلسةٍ تصل المريض.
 
@@ -2967,7 +2971,10 @@ export async function registerRoutes(
   };
 
   app.get("/api/patients/:id/case-type/:caseType/removal-preview", isAuthenticated, async (req, res) => {
-    const gate = caseRemovalGate(req, res);
+    //  §4.kk — المشرفُ العام يعاين قسمَ العلاج الطبيعي قبل أن يطلب إغلاقَه أو حذفَه (والتنفيذُ باعتماد المسؤول).
+    const asSupervisor = req.params.caseType === "physiotherapy"
+      && await supervisorRequestsForPatient((req.session as any).branchSession, Number(req.params.id));
+    const gate = asSupervisor ? { patientId: Number(req.params.id), caseType: "physiotherapy" as any } : caseRemovalGate(req, res);
     if (!gate) return;
     try {
       const preview = await db.transaction((tx) =>

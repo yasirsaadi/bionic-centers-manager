@@ -1,0 +1,237 @@
+// **أوامرُ المشرف العام للعلاج الطبيعي باعتماد المسؤول** (§4.kk، ترحيل ٢٥٣) — حيّاً على Postgres وعلى النقاط الحقيقية.
+// قاعدة محلّية: `npm run test:supervisor-approvals`.
+//
+//   • **أ**: ما كان يفعله مباشرةً (حذفٌ وإلغاءٌ وخصم) لا يُنفَّذ ويصير طلباً بسببه؛ والسببُ يُسأل حين لا يصل.
+//   • **ب**: ما كان للمسؤول وحده يصير طلباً — والمعاينةُ قبله تُفتح له. وما يبقى للمسؤول وحده بقراره لا يُفتح.
+//   • **ج**: الاعتمادُ ينفّذ الأمرَ بنقطته مرّةً واحدة، وجلسةُ المسؤول كما هي؛ والرفضُ لا يغيّر شيئاً؛ والتبدّلُ بعد الطلب ٤٠٩.
+//   • **د**: النطاق: مديرٌ آخر، وفرعٌ بلا علاجٍ طبيعيّ، ومريضُ أطراف، والسعرُ الكامل — كما كانت.
+//   • **هـ**: طلباتُه لا تتحوّل إلى مديرٍ آخر بعد المهلة — ولا ما تحوّل قبل هذا القرار.
+//   • **و**: الحذفُ النهائيّ والدمجُ مع صفوف الطلبات.
+import express from "express";
+import { createServer } from "http";
+import { pool } from "./db";
+import { registerRoutes } from "./routes";
+import { storage } from "./storage";
+import { runApprovalEscalationOnce } from "./approval_escalation/store";
+import { supervisorRequestsBadge } from "./supervisor_approvals/routes";
+import { baghdadTodayYmd } from "@shared/visit_date";
+import { isSupervisorManager } from "@shared/supervisor_approval";
+
+const DBURL = process.env.DATABASE_URL || "";
+if (!/test|localhost|127\.0\.0\.1/.test(DBURL)) {
+  console.error("Refusing to run: point DATABASE_URL at a LOCAL TEST database.");
+  process.exit(1);
+}
+let failures = 0;
+function same(msg: string, got: unknown, expected: unknown) {
+  const ok = JSON.stringify(got) === JSON.stringify(expected);
+  if (!ok) failures++;
+  console.log(`${ok ? "✅" : "❌ FAIL"}  ${msg}${ok ? "" : `\n      expected: ${JSON.stringify(expected)}\n      got:      ${JSON.stringify(got)}`}`);
+}
+const check = (c: boolean, msg: string, detail = "") => same(msg, c ? true : `false ${detail}`, true);
+
+const PORT = 6913;
+const BASE = `http://127.0.0.1:${PORT}`;
+//  الدفترُ والمشترياتُ تعرف مركزَ العلاج الطبيعي باسمه.
+const PC = 9761, DQ = 9762, LIMB = 9763;
+const ADMIN = 9981, SUP = 9982, MGR = 9983;
+const TODAY = baghdadTodayYmd();
+const YESTERDAY = new Date(Date.parse(`${TODAY}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+const BEFORE = new Date(Date.parse(`${TODAY}T00:00:00Z`) - 3 * 86_400_000).toISOString().slice(0, 10);
+
+const supPerms = { canSupervisePhysio: true, canDeletePatients: true, canDeleteVisits: true, canAddPatients: true, canEditPatients: true, canViewPatients: true,
+  canViewPayments: true, canApproveDiscount: true, canManageAccounting: true };
+const S: Record<string, any> = {
+  admin: { userId: ADMIN, role: "admin", isAdmin: true, branchId: PC, accessibleBranches: [PC, DQ, LIMB], displayName: "المالك", permissions: {} },
+  sup: { userId: SUP, role: "branch_manager", isAdmin: false, branchId: PC, accessibleBranches: [PC], displayName: "المشرف", permissions: supPerms },
+  mgr: { userId: MGR, role: "branch_manager", isAdmin: false, branchId: PC, accessibleBranches: [PC], displayName: "مديرٌ آخر", permissions: { ...supPerms, canSupervisePhysio: false } },
+};
+S.supLimb = { ...S.sup, branchId: LIMB, accessibleBranches: [LIMB] };
+
+async function q<T = any>(text: string, params: any[] = []): Promise<T[]> { return (await pool.query(text, params)).rows as T[]; }
+let lastSession: any = null;
+async function http(method: string, path: string, session: any, body?: any, reason?: string) {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: { "content-type": "application/json", "x-test-session": Buffer.from(JSON.stringify(session), "utf8").toString("base64"),
+      ...(reason ? { "x-approval-reason": encodeURIComponent(reason) } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let json: any = null;
+  try { json = await res.json(); } catch { /* empty */ }
+  return { status: res.status, body: json };
+}
+const who = () => { const b = lastSession?.branchSession; return { admin: b?.isAdmin, branch: b?.branchId, user: b?.userId, name: b?.displayName }; };
+const sent = (r: any) => [r.status, r.body?.code];
+const SENT = [409, "sent_for_approval"];
+const openOf = async (action: string) => (await q(`SELECT * FROM supervisor_action_requests WHERE action = $1 AND status = 'pending' ORDER BY id DESC LIMIT 1`, [action]))[0] ?? null;
+const statusOf = async (id: number) => (await q(`SELECT status FROM supervisor_action_requests WHERE id = $1`, [id]))[0]?.status;
+const approve = (id: number, s = S.admin, note?: string) => http("POST", `/api/supervisor-requests/${id}/approve`, s, { note });
+
+let seq = 0;
+async function patient(branch: number, kind: "physio" | "limb" = "physio", name = "مريض") {
+  seq++;
+  const [p] = await q(`INSERT INTO patients (name, age, medical_condition, branch_id, is_physiotherapy, is_amputee, is_medical_support, total_cost, referral_source)
+    VALUES ($1, '30', 'x', $2, $3, $4, false, 0, 'اختبار-مشرف') RETURNING id`, [`${name} ${seq}`, branch, kind === "physio", kind === "limb"]);
+  const [c] = await q(`INSERT INTO patient_cases (patient_id, branch_id, case_type, status, cost) VALUES ($1,$2,$3,'active',0) RETURNING id`,
+    [p.id, branch, kind === "physio" ? "physiotherapy" : "prosthetic"]);
+  return { id: Number(p.id), caseId: Number(c.id) };
+}
+const visit = async (p: { id: number; caseId: number }, branch: number, details = "زيارة") =>
+  Number((await q(`INSERT INTO visits (patient_id, branch_id, case_id, details, treatment_type) VALUES ($1,$2,$3,$4,'روبوت') RETURNING id`, [p.id, branch, p.caseId, details]))[0].id);
+const pay = async (p: { id: number; caseId: number }, branch: number, amount: number) =>
+  Number((await q(`INSERT INTO payments (patient_id, branch_id, case_id, amount) VALUES ($1,$2,$3,$4) RETURNING id`, [p.id, branch, p.caseId, amount]))[0].id);
+const visitLive = async (id: number) => (await q(`SELECT deleted_at IS NULL AS live FROM visits WHERE id = $1`, [id]))[0]?.live;
+
+async function main() {
+  await q(`INSERT INTO branches (id, name) VALUES ($1,'مركز بغداد للعلاج الطبيعي'),($2,'ذي قار اختبار'),($3,'كربلاء اختبار') ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name`, [PC, DQ, LIMB]);
+  await q(`DELETE FROM physio_device_branches WHERE branch_id = ANY($1::int[])`, [[PC, DQ, LIMB]]);
+  await q(`INSERT INTO physio_device_branches (device_id, branch_id, available) SELECT d.id, b, true FROM devices d, unnest(ARRAY[${PC},${DQ}]) b`);
+  for (const [id, role, name, sup] of [[ADMIN, "admin", "المالك", false], [SUP, "branch_manager", "المشرف", true], [MGR, "branch_manager", "مديرٌ آخر", false]] as any[]) {
+    await q(`INSERT INTO system_users (id,username,password_hash,display_name,role,branch_id,branch_ids,is_active,can_supervise_physio,can_request_reserve_withdrawal,can_add_patients,can_approve_discount,can_delete_visits,can_delete_patients,can_edit_patients,can_view_payments,can_manage_accounting)
+      VALUES ($1,$2,'x',$3,$4,$5,$6::jsonb,true,$7,true,true,true,true,true,true,true,true) ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role, can_supervise_physio = EXCLUDED.can_supervise_physio`,
+      [id, `sar_u${id}`, name, role, PC, JSON.stringify([PC, DQ, LIMB]), sup]);
+  }
+
+  const app = express();
+  app.use(express.json());
+  app.use((r: any, res, next) => {
+    const h = r.headers["x-test-session"];
+    r.session = h ? { branchSession: JSON.parse(Buffer.from(String(h), "base64").toString("utf8")) } : {};
+    //  كوسيط الجلسات: يقرأ الجلسةَ لحظةَ نهاية الردّ الفعليّة.
+    const end = res.end.bind(res);
+    (res as any).end = (...a: any[]) => { lastSession = r.session; return (end as any)(...a); };
+    next();
+  });
+  const realUse = app.use.bind(app);
+  (app as any).use = (...args: any[]) => (args.length === 1 && typeof args[0] === "function" && args[0].name === "session" ? app : realUse(...(args as [any])));
+  const httpServer = createServer(app);
+  await registerRoutes(httpServer, app);
+  httpServer.listen(PORT);
+  await new Promise((r) => httpServer.once("listening", r));
+
+  try {
+    same("القاعدة: مديرٌ يحمل العلَم وحده — من الجلسة ومن الصفّ، وبدورٍ إضافيّ",
+      [isSupervisorManager(S.sup), isSupervisorManager(S.mgr), isSupervisorManager(S.admin), isSupervisorManager({ role: "branch_manager", can_supervise_physio: true }),
+        isSupervisorManager({ role: "physio_specialist", permissions: { canSupervisePhysio: true } }),
+        isSupervisorManager({ role: "physio_specialist", roles: ["physio_specialist", "branch_manager"], permissions: { canSupervisePhysio: true } })],
+      [true, false, false, true, false, true]);
+
+    // ── أ ─────────────────────────────────────────────────────────────────────────────────────────────
+    const p1 = await patient(PC);
+    const v1 = await visit(p1, PC, "زيارةُ الاختبار");
+    const noReason = await http("DELETE", `/api/visits/${v1}`, S.sup);
+    same("أ١: حذفُ زيارةٍ بلا سبب ⟵ يُسأل عنه، ولا طلبَ يُسجَّل", [sent(noReason), noReason.body?.title, await openOf("visit_delete")], [[409, "supervisor_reason_required"], "حذف زيارة", null]);
+    same("أ٢: ومع السبب يُرسَل ولا يُحذف شيء", [sent(await http("DELETE", `/api/visits/${v1}`, S.sup, undefined, "سُجّلت مرّتين")), await visitLive(v1)], [SENT, true]);
+    const rv = await openOf("visit_delete");
+    same("أ٣: الطلبُ بسببه ومريضه وفرعه وطالبه", [rv.reason, rv.patient_id, rv.branch_id, rv.requested_by, rv.lines.includes("الوصف: زيارةُ الاختبار")], ["سُجّلت مرّتين", p1.id, PC, SUP, true]);
+    const again = await http("DELETE", `/api/visits/${v1}`, S.sup, undefined, "ثانيةً");
+    same("أ٤: والمكرَّرُ لا يفتح طلباً ثانياً", [sent(again), again.body.already, (await q(`SELECT COUNT(*)::int n FROM supervisor_action_requests WHERE action='visit_delete'`))[0].n], [SENT, true, 1]);
+    same("أ٥: ومسارٌ بحالة أحرفٍ أو شرطةٍ مختلفة لا يفوت البوّابة", [sent(await http("DELETE", `/API/Visits/${v1}/`, S.sup, undefined, "التفاف")), await visitLive(v1)], [SENT, true]);
+    const del = await http("DELETE", `/api/patients/${p1.id}`, S.sup, { reason: "ملفٌّ مكرَّر" });
+    same("أ٦: حذفُ ملفّ المريض (وسببُه في جسمه) طلبٌ والملفُّ قائم", [sent(del), (await q(`SELECT deleted_at FROM patients WHERE id=$1`, [p1.id]))[0].deleted_at], [SENT, null]);
+    const disc = { serviceType: "additional_therapy", treatmentEntries: [{ treatmentType: "روبوت", sessionCount: 2 }],
+      serviceCost: 150000, initialPayment: 50000, submissionToken: `sar-${Date.now()}`, discount: { finalPrice: 100000, reason: "humanitarian", note: "حالةٌ صعبة" } };
+    const pd = await patient(PC);
+    const dr = await http("POST", `/api/patients/${pd.id}/new-service`, S.sup, disc);
+    const rd = await openOf("discount_service");
+    same("أ٧: خصمُ جلسات العلاج الطبيعي طلبٌ بسعرَيه بلا كلفةٍ تُكتب", [sent(dr), rd?.lines.some((l: string) => /150,000.*100,000/.test(l)), (await q(`SELECT total_cost FROM patients WHERE id=$1`, [pd.id]))[0].total_cost], [SENT, true, 0]);
+    const close = await http("POST", `/api/patients/${pd.id}/case-type/physiotherapy/close`, S.sup, { reason: "انتهى" });
+    same("أ٨: وإغلاقُ القسم طلب", sent(close), SENT);
+
+    // ── ب ─────────────────────────────────────────────────────────────────────────────────────────────
+    same("ب١: معاينةُ حذف القسم تُفتح له على العلاج الطبيعي وحده",
+      [(await http("GET", `/api/patients/${p1.id}/case-type/physiotherapy/removal-preview`, S.sup)).status, (await http("GET", `/api/patients/${p1.id}/case-type/prosthetic/removal-preview`, S.sup)).status,
+        (await http("GET", `/api/patients/${p1.id}/case-type/physiotherapy/removal-preview`, S.mgr)).status], [200, 403, 403]);
+    same("ب٢: «إتاحة الملفّ» تظهر له ولا تظهر لمديرٍ آخر", [(await http("GET", `/api/patients/${p1.id}/branch-access`, S.sup)).body.canManage, (await http("GET", `/api/patients/${p1.id}/branch-access`, S.mgr)).body.canManage], [true, false]);
+    same("ب٣: ومنحُها طلبٌ بلا صفّ", [sent(await http("POST", `/api/patients/${p1.id}/branch-access`, S.sup, { branchId: DQ })), (await q(`SELECT COUNT(*)::int n FROM patient_branch_access WHERE patient_id=$1`, [p1.id]))[0].n], [SENT, 0]);
+    same("ب٤: وبدايةُ دفتر العلاج الطبيعي طلب", [sent(await http("POST", "/api/cash-book/opening", S.sup, { branchId: PC, book: "physio", openingDate: BEFORE, cash: 1000 })), (await q(`SELECT COUNT(*)::int n FROM cash_book_openings WHERE branch_id=$1`, [PC]))[0].n], [SENT, 0]);
+    same("ب٥: ما يبقى للمسؤول وحده لا يُفتح ولا يصير طلباً — المستخدمون والحذفُ النهائيّ وقاصةُ الدكتور",
+      [(await http("PATCH", `/api/admin/users/${MGR}`, S.sup, { displayName: "x" })).status, (await http("POST", `/api/patient-trash/${p1.id}/purge`, S.sup, {})).body?.code ?? null,
+        (await http("GET", "/api/dr-box", S.sup)).status === 200, (await q(`SELECT COUNT(*)::int n FROM supervisor_action_requests WHERE path ILIKE '%admin/users%' OR path ILIKE '%purge%' OR path ILIKE '%dr%box%'`))[0].n],
+      [403, null, false, 0]);
+
+    // ── ج ─────────────────────────────────────────────────────────────────────────────────────────────
+    same("ج١: لا يقرّر غيرُ المسؤول ولا يقرأ القائمة — وصاحبُها يرى طلباته", [(await approve(rv.id, S.sup)).status, (await approve(rv.id, S.mgr)).status, (await http("GET", "/api/supervisor-requests", S.sup)).status,
+      (await http("GET", "/api/supervisor-requests/mine", S.sup)).body.some((r: any) => r.id === rv.id), (await http("GET", "/api/supervisor-requests/mine", S.mgr)).body.length], [403, 403, 403, true, 0]);
+    check((await supervisorRequestsBadge({ session: { branchSession: S.admin } }))! >= 5, "ج٢: والشارةُ للمسؤول"); 
+    same("ج٢ب: ولا شارةَ لصاحبها", await supervisorRequestsBadge({ session: { branchSession: S.sup } }), null);
+    const [a1, a2] = await Promise.all([approve(rv.id), approve(rv.id)]);
+    same("ج٣: اعتمادان معاً ⟵ تنفيذٌ واحد", [[a1.status, a2.status].sort(), await visitLive(v1), await statusOf(rv.id)], [[200, 409], false, "approved"]);
+    same("ج٤: وجلسةُ المسؤول تعود كما هي", (await approve(999999), who()), { admin: true, branch: PC, user: ADMIN, name: "المالك" });
+    const ap = await approve(rd.id);
+    same("ج٥: اعتمادُ الخصم يكتب الكلفةَ المخفَّضة — وجلسةُ المسؤول كما هي بعده", [ap.status, ap.body, (await q(`SELECT total_cost FROM patients WHERE id=$1`, [pd.id]))[0].total_cost, who()], [200, { ok: true }, 100000, { admin: true, branch: PC, user: ADMIN, name: "المالك" }]);
+    same("ج٦: وإغلاقُ القسم تبدّل بعد الطلب ⟵ ٤٠٩ ويبقى معلَّقاً", [(await approve((await openOf("case_close")).id)).body?.code, (await openOf("case_close"))?.patient_id], ["request_drift", pd.id]);
+    const cc = await openOf("case_close");
+    same("ج٧: والرفضُ يُغلقه بلا أثر، ولا يُقرَّر ثانيةً", [(await http("POST", `/api/supervisor-requests/${cc.id}/reject`, S.admin, { note: "لاحقاً" })).status, await statusOf(cc.id), (await approve(cc.id)).status,
+      (await q(`SELECT status FROM patient_cases WHERE id=$1`, [pd.caseId]))[0].status], [200, "rejected", 409, "active"]);
+    const rp = await openOf("patient_trash");
+    same("ج٨: حذفُ الملفّ تبدّل (حُذفت زيارتُه) ⟵ ٤٠٩ والملفُّ قائم", [(await approve(rp.id)).body?.code, (await q(`SELECT deleted_at FROM patients WHERE id=$1`, [p1.id]))[0].deleted_at], ["request_drift", null]);
+    await http("POST", `/api/supervisor-requests/${rp.id}/reject`, S.admin, {});
+    await http("DELETE", `/api/patients/${p1.id}`, S.sup, { reason: "ملفٌّ مكرَّر" });
+    same("ج٩: وطلبٌ جديد يُعتمد ⟵ الملفُّ في المحذوفات", [(await approve((await openOf("patient_trash")).id)).status, (await q(`SELECT deleted_at IS NOT NULL t FROM patients WHERE id=$1`, [p1.id]))[0].t], [200, true]);
+    const op = await openOf("cash_opening");
+    same("ج١٠: بدايةُ الدفتر باعتماده تُكتب كما طُلبت", [(await approve(op.id)).status, (await q(`SELECT opening_date::text d, cash_balance cash FROM cash_book_openings WHERE branch_id=$1 AND book='physio'`, [PC]))[0]], [200, { d: BEFORE, cash: 1000 }]);
+    const sheet = (await http("GET", `/api/cash-book?branchId=${PC}&book=physio&date=${YESTERDAY}`, S.sup)).body;
+    same("ج١١: وفي يومٍ مضى يطلب السطرَ ولا يكتبه، ومديرٌ آخر لا يطلبه", [sheet.canWrite, sheet.canRequestRow, sheet.supervisorRequests, (await http("GET", `/api/cash-book?branchId=${PC}&book=physio&date=${YESTERDAY}`, S.mgr)).body.canRequestRow], [false, true, true, false]);
+    const row = { branchId: PC, book: "physio", date: YESTERDAY, kind: "income_other", amount: 5000, note: "وارد أمس" };
+    same("ج١٢: السطرُ ليوم أمس طلبٌ يُعتمد فيُكتب", [sent(await http("POST", "/api/cash-book/rows", S.sup, row)), (await approve((await openOf("cash_row")).id)).status,
+      (await q(`SELECT COUNT(*)::int n FROM cash_book_entries WHERE branch_id=$1 AND amount=5000`, [PC]))[0].n], [SENT, 200, 1]);
+    same("ج١٣: وسطرُ اليوم يكتبه مباشرةً كما كان", [(await http("POST", "/api/cash-book/rows", S.sup, { ...row, date: TODAY, amount: 7000 })).status, (await q(`SELECT COUNT(*)::int n FROM cash_book_entries WHERE branch_id=$1 AND amount=7000`, [PC]))[0].n], [200, 1]);
+    //  خطأُ النقطة نفسِها: يعود الطلبُ معلَّقاً بنصّ الخطأ.
+    const pe = await patient(PC); const pyId = await pay(pe, PC, 40000);
+    await http("POST", `/api/patients/${pe.id}/case-type/physiotherapy/close`, S.sup, { reason: "انتهى", refundAmount: 90000, refundReason: "x" });
+    const bad = await approve((await openOf("case_close")).id);
+    const badRow = await openOf("case_close");
+    same("ج١٤: وما يردّه بابُه يبقى معلَّقاً بسببه ولا شيءَ نُفّذ", [bad.status >= 400, bad.body?.code, Boolean(badRow?.last_error), (await q(`SELECT status FROM patient_cases WHERE id=$1`, [pe.caseId]))[0].status], [true, "execution_failed", true, "active"]);
+    same("ج١٥: سطورُ التدقيق: الطلبُ باسم المشرف والاعتمادُ باسم المسؤول",
+      (await q(`SELECT action, user_id FROM audit_log WHERE entity_type='supervisor_request' AND entity_id=$1 ORDER BY id`, [rv.id])).map((r) => [r.action, r.user_id]), [["request", SUP], ["approve", ADMIN]]);
+    same("ج١٦: والتنبيهُ يصل صاحبَ الطلب بقراره", (await q(`SELECT target_user_ids FROM staff_notification_outbox WHERE event_type='payment_correction_decided' AND text LIKE $1`, [`%#${rv.id})%`])).map((r) => r.target_user_ids), [[SUP]]);
+    void pyId;
+
+    // ── د ─────────────────────────────────────────────────────────────────────────────────────────────
+    const pm = await patient(PC); const vm = await visit(pm, PC);
+    same("د١: مديرٌ بلا العلَم يحذف مباشرةً كما كان", [(await http("DELETE", `/api/visits/${vm}`, S.mgr)).status < 300, await visitLive(vm)], [true, false]);
+    const pl = await patient(LIMB); const vl = await visit(pl, LIMB);
+    same("د٢: والمشرفُ في فرعٍ بلا علاجٍ طبيعيّ كما كان", [(await http("DELETE", `/api/visits/${vl}`, S.supLimb)).status < 300, await visitLive(vl)], [true, false]);
+    const limb = await patient(PC, "limb"); const vb = await visit(limb, PC);
+    same("د٣: وزيارةُ مريض أطرافٍ كما كانت", [(await http("DELETE", `/api/visits/${vb}`, S.sup)).status < 300, await visitLive(vb)], [true, false]);
+    const full = await patient(PC);
+    const { discount: _d, ...noDisc } = disc;
+    const fr = await http("POST", `/api/patients/${full.id}/new-service`, S.sup, { ...noDisc, submissionToken: `sar-full-${Date.now()}` });
+    same("د٤: والبيعُ بالسعر الكامل مباشرٌ بلا اعتماد", [fr.status < 300, (await q(`SELECT total_cost FROM patients WHERE id=$1`, [full.id]))[0].total_cost], [true, 150000]);
+    same("د٥: والمسؤولُ ينفّذ مباشرةً", [(await http("DELETE", `/api/visits/${await visit(full, PC)}`, S.admin)).status < 300], [true]);
+
+    // ── هـ ────────────────────────────────────────────────────────────────────────────────────────────
+    await q(`UPDATE system_settings SET setting_value=$1 WHERE setting_key='approval_escalation'`, [JSON.stringify({ waitMinutes: 30, disabledBranchIds: [], since: "2020-01-01T00:00:00Z" })]);
+    const mk = async (by: number, amount: number) => Number((await q(`INSERT INTO reserve_withdrawal_requests (branch_id, book, reserve, amount, purpose, requested_by, requested_by_name, requested_at)
+      VALUES ($1,'physio','materials',$2,'مواد',$3,'x', now() - interval '3 hours') RETURNING id`, [PC, amount, by]))[0].id);
+    //  وطلباتُه المتراكمة الأقدم لا تحجب طلبَ غيره عند حدّ الدورة (٢٠٠).
+    await q(`INSERT INTO reserve_withdrawal_requests (branch_id, book, reserve, amount, purpose, requested_by, requested_by_name, requested_at)
+      SELECT $1,'physio','materials', 100000 + g,'مواد',$2,'x', now() - interval '5 hours' FROM generate_series(1, 205) g`, [PC, SUP]);
+    const wSup = await mk(SUP, 1000), wMgr = await mk(MGR, 2000);
+    await runApprovalEscalationOnce();
+    same("هـ١: بعد المهلة لا يتحوّل طلبُ المشرف، ويتحوّل طلبُ غيره إليه",
+      [(await q(`SELECT COUNT(*)::int n FROM approval_escalations WHERE kind='reserve' AND request_id=$1`, [wSup]))[0].n, (await q(`SELECT manager_user_ids m FROM approval_escalations WHERE kind='reserve' AND request_id=$1`, [wMgr]))[0]?.m], [0, [SUP]]);
+    //  ما تحوّل قبل هذا القرار: المديرُ الآخر لا يقرّره.
+    await q(`INSERT INTO approval_escalations (kind, request_id, branch_id, manager_user_ids, requested_at, requested_by) VALUES ('reserve', $1, $2, $3, now(), $4)`, [wSup, PC, [MGR], SUP]);
+    const byMgr = await http("POST", `/api/reserve-withdrawals/${wSup}/approve`, S.mgr, {});
+    same("هـ٢: وما تحوّل سابقاً لا يقرّره مديرٌ آخر", [byMgr.status, (await q(`SELECT status FROM reserve_withdrawal_requests WHERE id=$1`, [wSup]))[0].status], [403, "pending"]);
+    same("هـ٣: ولا يظهر في قائمته", [JSON.stringify((await http("GET", "/api/approval-escalations", S.mgr)).body).includes(`"requestId":${wSup},`), JSON.stringify((await http("GET", "/api/approval-escalations", S.admin)).body).includes(`"requestId":${wSup},`)], [false, true]);
+
+    // ── و ─────────────────────────────────────────────────────────────────────────────────────────────
+    const dup = await patient(PC, "physio", "مكرَّر"), orig = await patient(PC, "physio", "أصل");
+    const vd = await visit(dup, PC); await http("DELETE", `/api/visits/${vd}`, S.sup, undefined, "قديم");
+    same("و١: الدمجُ طلبٌ والملفّان قائمان", [sent(await http("POST", "/api/admin/patients/merge", S.sup, { sourceId: dup.id, targetId: orig.id }, "شخصٌ واحد")), (await q(`SELECT COUNT(*)::int n FROM patients WHERE id=ANY($1)`, [[dup.id, orig.id]]))[0].n], [SENT, 2]);
+    const mr = await openOf("patient_merge"); const m = await approve(mr.id);
+    same("و٢: واعتمادُه يدمج، وطلباتُ الملفّ الزائل تنتقل مرفوضةً", [m.status, (await q(`SELECT COUNT(*)::int n FROM patients WHERE id=$1`, [dup.id]))[0].n, (await q(`SELECT patient_id, status FROM supervisor_action_requests WHERE action='visit_delete' AND target_key=$1`, [String(vd)]))[0]],
+      [200, 0, { patient_id: orig.id, status: "rejected" }]);
+    await storage.deletePatient(orig.id);
+    same("و٣: والحذفُ النهائيّ لملفٍّ له طلبات يمرّ", [(await q(`SELECT COUNT(*)::int n FROM patients WHERE id=$1`, [orig.id]))[0].n, (await q(`SELECT COUNT(*)::int n FROM supervisor_action_requests WHERE patient_id=$1`, [orig.id]))[0].n], [0, 0]);
+  } finally {
+    httpServer.close();
+  }
+  console.log(failures === 0 ? "\n✅ كلُّها خضراء" : `\n❌ ${failures} سقطت`);
+  process.exit(failures === 0 ? 0 : 1);
+}
+main().catch((e) => { console.error(e); process.exit(1); });

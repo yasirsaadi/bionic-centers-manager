@@ -45,7 +45,10 @@ interface Sheet {
     drRatio: { pct: number; amount: number; recorded: number | null } | null;
     hospitalRatio: { pct: number; amount: number; recorded: number | null } | null;
   };
-  canWrite: boolean; isAdmin: boolean; userId: number | null; canManageExpenses: boolean;
+  canWrite: boolean; isAdmin: boolean;
+  /** المشرفُ العام للعلاج الطبيعي (§4.kk): ما للمسؤول يطلبه، وسطرُ يومٍ مضى كذلك. */
+  supervisorRequests?: boolean; canRequestRow?: boolean;
+  userId: number | null; canManageExpenses: boolean;
   /** سطورٌ عليها «طلب تصحيح» معلَّق — «expense:12» و«cash_book_entry:7» (§4.ce). */
   pendingCorrections?: string[];
   /** ما صُرف من قاصة الدكتور لهذا الفرع في هذا اليوم — البابُ وحده بلا مبلغ (§4.cb)، و«سحب من قاصة الدكتور» بمبلغه وملاحظته (تكملةٌ ثالثة). */
@@ -213,7 +216,7 @@ export default function CashBook() {
         {session && <ReserveWithdrawalsPanel isAdmin={isAdmin} enabled={isAdmin || Boolean(sheet?.canRequestReserveWithdrawal)} />}
         <div className={q.isPlaceholderData ? "opacity-50 pointer-events-none transition-opacity" : "transition-opacity"}
           aria-busy={q.isPlaceholderData} data-testid="cash-sheet-wrap">
-        {sheet && !sheet.opening && (sheet.isAdmin
+        {sheet && !sheet.opening && (sheet.isAdmin || sheet.supervisorRequests
           ? <OpeningCard sheet={sheet} branchId={branchId!} book={book!} onSave={(b) => write.mutate({ method: "POST", url: "/api/cash-book/opening", body: b })} />
           : <p className="border-2 border-dashed rounded-md p-4 text-center text-muted-foreground" data-testid="cash-opening-waiting">
               بانتظار أن يسجّل المسؤول بداية دفتر «{CASH_BOOK_LABELS[book!]}» لهذا الفرع.
@@ -323,7 +326,7 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
   return (
     <div className="space-y-4">
       <PrintBar sheet={sheet} branchId={branchId} book={book} day={day} />
-      {sheet.isAdmin && (
+      {(sheet.isAdmin || sheet.supervisorRequests) && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid="cash-opening-line">
           <span>بداية الدفتر: رصيدُ نهاية {shiftYmd(sheet.opening!.date, -1).split("-").reverse().join("/")} — النقد {fmt(sheet.opening!.cash)}{drRatioApplies(sheet.opening!.date) ? ` · النسبة ${fmt(sheet.opening!.ratio)}` : ""} · والحسابُ من {sheet.opening!.date.split("-").reverse().join("/")}</span>
           <Button size="sm" variant="outline" className="h-7" onClick={() => setEditOpening(true)} data-testid="cash-opening-edit">تعديل بداية الدفتر</Button>
@@ -332,7 +335,7 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
       )}
       {!sheet.canWrite && (
         <p className="text-xs text-muted-foreground bg-slate-50 border rounded px-3 py-1.5">
-          {day < sheet.opening!.date ? "هذا اليوم قبل بداية الدفتر." : "يومٌ ماضٍ — للقراءة. تعديله للمسؤول وحده."}
+          {day < sheet.opening!.date ? "هذا اليوم قبل بداية الدفتر." : sheet.canRequestRow ? "يومٌ ماضٍ — ما تضيفه هنا يذهب طلباً إلى المسؤول." : "يومٌ ماضٍ — للقراءة. تعديله للمسؤول وحده."}
         </p>
       )}
       <div className="overflow-x-auto">
@@ -421,7 +424,7 @@ function SheetBody({ sheet, branchId, book, day, write }: { sheet: Sheet; branch
         </table>
       </div>
 
-      {sheet.canWrite && <AddRow sheet={sheet} branchId={branchId} book={book} day={day} write={write} />}
+      {(sheet.canWrite || sheet.canRequestRow) && <AddRow sheet={sheet} branchId={branchId} book={book} day={day} write={write} />}
       {sheet.canWrite && !sheet.isAdmin && (
         <p className="text-xs text-muted-foreground" data-testid="cash-fix-hint">
           كتبتَ رقماً غلطاً؟ اضغط القلمَ على السطر للتعديل أو السلّةَ للحذف واكتب السبب — يُنفَّذ بعد اعتماد المسؤول.
@@ -600,7 +603,7 @@ function ReserveBox({ k, box, sheet, branchId, book, day, write }: {
     <div className={`border-4 border-double ${tone.split(" ")[0]} rounded-sm p-3 space-y-2 text-sm`} data-testid={`reserve-box-${k}`}>
       <div className="flex items-start justify-between gap-2">
         <h3 className={`font-bold text-base ${tone.split(" ")[1]}`}>{L.box}</h3>
-        {sheet.isAdmin && (
+        {(sheet.isAdmin || sheet.supervisorRequests) && (
           <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" onClick={() => setSettings(true)} data-testid={`reserve-${k}-settings`}
             aria-label={k === "payroll" ? "رصيد البداية والهدف الشهريّ" : "رصيد البداية"} title={k === "payroll" ? "رصيد البداية والهدف الشهريّ" : "رصيد البداية"}>
             <Settings2 className="w-4 h-4" />
@@ -626,7 +629,7 @@ function ReserveBox({ k, box, sheet, branchId, book, day, write }: {
           ))}
         </ul>
       )}
-      {sheet.isAdmin && sheet.canWrite && <WithdrawReserve k={k} branchId={branchId} book={book} day={day} write={write} balance={box.remaining} />}
+      {((sheet.isAdmin && sheet.canWrite) || (sheet.canRequestRow && !(sheet.canRequestReserveWithdrawal && day === sheet.today))) && <WithdrawReserve k={k} branchId={branchId} book={book} day={day} write={write} balance={box.remaining} />}
       {pending.length > 0 && (
         <ul className="text-xs space-y-1" data-testid={`reserve-${k}-pending`}>
           {pending.map((p) => (
@@ -646,7 +649,7 @@ function ReserveBox({ k, box, sheet, branchId, book, day, write }: {
             pendingTotal={pending.reduce((t, p) => t + p.amount, 0)} pendingCount={pending.length} open={ask} onClose={() => setAsk(false)} />
         </>
       )}
-      {sheet.isAdmin && (
+      {(sheet.isAdmin || sheet.supervisorRequests) && (
         <ReserveSettingsDialog k={k} box={box} start={sheet.reserves!.start} branchId={branchId} book={book} write={write}
           open={settings} onClose={() => setSettings(false)} />
       )}

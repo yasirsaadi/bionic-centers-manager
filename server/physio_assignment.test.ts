@@ -154,6 +154,13 @@ async function main() {
     try { json = await r.json(); } catch { /* */ }
     return { status: r.status, json };
   };
+  /** §4.kk — حذفُ المشرف وإلغاؤه طلبٌ (٤٠٩) ينفّذه اعتمادُ المسؤول. */
+  const viaOwner = async (method: string, path: string, body?: unknown) => {
+    const r = await fetch(`${BASE}${path}`, { method, headers: { "content-type": "application/json", "x-test-session": S[SUP], "x-approval-reason": encodeURIComponent("خطأ في الإدخال") },
+      body: body === undefined ? undefined : JSON.stringify(body) });
+    const sent: any = await r.json().catch(() => null);
+    return call("POST", `/api/supervisor-requests/${sent?.requestId}/approve`, S[ADMIN], {});
+  };
   const today = baghdadTodayYmd();
   const dayOff = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
   const yesterday = dayOff(-1);
@@ -396,13 +403,13 @@ async function main() {
     const openP2 = race.find((r) => r.status === 200)!.json;
 
     console.log("\n── ج٢. الإلغاءُ والإكمال ──");
-    const cancelOpen = await call("POST", `/api/physio/sessions/${openP2.id}/cancel`, S[SUP], { reason: "سُجّلت خطأً" });
+    const cancelOpen = await viaOwner("POST", `/api/physio/sessions/${openP2.id}/cancel`, { reason: "سُجّلت خطأً" });
     same("E.21 **الإلغاءُ ثمّ الإكمال** ⟵ ٤٠٩ «أُلغيت»", [cancelOpen.status, (await run(P2, S[T3], { parts: ["exercises"], sessionId: openP2.id, items: items({ exercise: { done: true } }),
       exercises: exs([EX[0], EX[1]]), planVersion: v2 })).json?.code], [200, "session_cancelled"]);
     const before21 = await countsOf("morning");
     const o21 = await run(P2, S[T1], { parts: ["devices"], items: items({ electro: { done: true } }), planVersion: v2 });
     await run(P2, S[T3], { parts: ["exercises"], sessionId: o21.json?.id, items: items({ exercise: { done: true } }), exercises: exs([EX[2]]), planVersion: v2 });
-    await call("POST", `/api/physio/sessions/${o21.json?.id}/cancel`, S[SUP], { reason: "خطأ" });
+    await viaOwner("POST", `/api/physio/sessions/${o21.json?.id}/cancel`, { reason: "خطأ" });
     same("E.21ب والإكمالُ ثمّ الإلغاء ⟵ كلُّ عدّادٍ يعود", [(await countsOf("morning"))[dev.electro], (await countsOf("morning"))[dev.exercise]],
       [before21[dev.electro], before21[dev.exercise]]);
 
@@ -820,7 +827,7 @@ async function main() {
     const PLD = await mkPlan(await mkPatient("حذف الخطّة"), "حذف خطّة", ["electro", "exercise"]);
     await assign(PLD, S[SUP], { devices: T1, exercises: T4 });
     await call("POST", `/api/physio/substitutes`, S[T4], { substituteId: T2, reason: "غياب", planId: PLD, dateFrom: dayOff(1), dateTo: dayOff(1) });
-    same("M.3 **حذفُ الخطّة** (بلا جلسات) يحذف إسنادَها وبدائلَها", [(await call("DELETE", `/api/physio/plans/${PLD}`, S[SUP])).status,
+    same("M.3 **حذفُ الخطّة** (بلا جلسات) يحذف إسنادَها وبدائلَها", [(await viaOwner("DELETE", `/api/physio/plans/${PLD}`)).status,
       Number((await q(`SELECT count(*) FROM physio_plan_part_assignments WHERE plan_id = $1`, [PLD]))[0].count), Number((await q(`SELECT count(*) FROM physio_plan_substitutions WHERE plan_id = $1`, [PLD]))[0].count),
       await (async () => { const o = JSON.parse((await q(`SELECT old_values FROM audit_log WHERE entity_id = $1 AND action = 'delete' AND entity_type = 'physio_plan'`, [PLD]))[0]?.old_values ?? "{}");
         return [o.partAssignments?.length, o.substitutions?.map((x: any) => x.status)]; })()],

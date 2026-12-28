@@ -1900,6 +1900,37 @@ export const socketRemakeRequests = pgTable("socket_remake_requests", {
 ]);
 export type SocketRemakeRequest = typeof socketRemakeRequests.$inferSelect;
 
+/** أوامرُ المشرف العام للعلاج الطبيعي باعتماد المسؤول (ترحيل ٢٥٣، §4.kk) — الأمرُ كما أُرسل، ويُنفَّذ بنقطته نفسِها عند الاعتماد. */
+export const supervisorActionRequests = pgTable("supervisor_action_requests", {
+  id: serial("id").primaryKey(),
+  action: text("action").notNull(),
+  targetKey: text("target_key").notNull(),
+  method: text("method").notNull(),
+  path: text("path").notNull(),
+  body: jsonb("body").$type<Record<string, any>>().notNull().default({}),
+  patientId: integer("patient_id").references(() => patients.id),
+  branchId: integer("branch_id").references(() => branches.id).notNull(),
+  title: text("title").notNull(),
+  lines: jsonb("lines").$type<string[]>().notNull().default([]),
+  reason: text("reason"),
+  /** بصمةُ ما يمسّه الأمر لحظةَ الطلب — اختلافُها عند الاعتماد ⟵ ٤٠٩ ولا يُنفَّذ شيء. */
+  stamp: text("stamp"),
+  status: text("status").notNull().default("pending"), // pending | executing | approved | rejected
+  executingAt: timestamp("executing_at", { withTimezone: true }),
+  requestedBy: integer("requested_by"),
+  requestedByName: text("requested_by_name"),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+  decidedBy: integer("decided_by"),
+  decidedByName: text("decided_by_name"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  decisionNote: text("decision_note"),
+  lastError: text("last_error"),
+}, (t) => [
+  uniqueIndex("uq_sar_one_open").on(t.action, t.targetKey).where(sql`status IN ('pending', 'executing')`),
+  index("ix_sar_status").on(t.status, t.requestedAt),
+  index("ix_sar_patient").on(t.patientId),
+]);
+
 // **سقفُ المتأخّرين لخبراء الأطراف** (§4.jt، ترحيل ٢٤٦) — طلبان يعتمدهما المالك:
 //  `assign` إسنادُ أمرٍ لخبيرٍ عنده أكثرُ من خمسة متأخرين (الأمرُ ينتظر والخبيرُ لا يراه)،
 //  و`exclude` إخراجُ حالةٍ متأخرة من عدّاد الخبير (تبقى بحالها وتذكيرها وموعدها).

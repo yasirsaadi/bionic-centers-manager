@@ -148,6 +148,7 @@ async function legacyBadges(rawSession: any, since: string | null): Promise<Reco
     (b) => (b as any[]).filter((r) => r.callState !== null).length);
   await viaStatus("socketRemakes", "/api/socket-remakes/pending-count", (b) => b.count);
   await viaStatus("lateCap", "/api/late-cap/pending-count", (b) => b.count);
+  await viaStatus("supervisorRequests", "/api/supervisor-requests", (b) => (b as any[]).length);
   await viaStatus("orderCancelRequests", "/api/manufacturing/cancel-requests/pending-count", (b) => b.count);
   //  §4.jy — «طلبات محوّلة إليك»: لمدير الفرع وحده (المسؤولُ يرى القائمةَ قسماً في «طلبات التصحيح» بلا رقمٍ في الشريط).
   if (!session.isAdmin && hasRole(session, "branch_manager")) {
@@ -298,7 +299,7 @@ async function main() {
     const expectedKeys: Record<string, string[]> = {
       admin: ["alertCount", "returned", "trash", "worklist", "returnedFromDoctor", "decisionQueue", "legacyReview",
         "discountHistory", "paymentCorrections", "moneyCorrections", "reserveWithdrawals", "refunds", "hospitalDeliveries",
-        "redFlags", "installmentsOverdue", "trialCalls", "socketRemakes", "orderCancelRequests", "lateCap"],
+        "redFlags", "installmentsOverdue", "trialCalls", "socketRemakes", "orderCancelRequests", "lateCap", "supervisorRequests"],
       reception: ["alertCount", "returned", "trash", "returnedFromDoctor", "decisionQueue", "legacyReview",
         "installmentsOverdue", "trialCalls"],
       reception2: ["alertCount", "returned", "returnedFromDoctor", "legacyReview", "installmentsOverdue", "trialCalls"],

@@ -53,6 +53,7 @@ async function cleanup() {
   await q(`DELETE FROM physio_plan_sessions WHERE patient_id = ANY($1::int[])`, [pts]);
   await q(`DELETE FROM physio_plans WHERE patient_id = ANY($1::int[])`, [pts]);
   await q(`DELETE FROM patient_cases WHERE patient_id = ANY($1::int[])`, [pts]);
+  await q(`DELETE FROM supervisor_action_requests WHERE patient_id = ANY($1::int[])`, [pts]);
   await q(`DELETE FROM patients WHERE id = ANY($1::int[])`, [pts]);
   await q(`DELETE FROM audit_log WHERE user_id = ANY($1::int[])`, [IDS]);
   await q(`DELETE FROM physio_protocols WHERE code = ANY($1::text[])`, [[PCODE, PCODE + "-2"]]);
@@ -135,6 +136,14 @@ async function main() {
     let json: any = null;
     try { json = await r.json(); } catch { /* */ }
     return { status: r.status, json };
+  };
+  /** §4.kk — أمرُ المشرف العام يُحفظ طلباً (٤٠٩) ثمّ ينفّذه اعتمادُ المسؤول: حالُ الاثنين. */
+  const viaOwner = async (method: string, path: string, body: Record<string, unknown> = {}) => {
+    const r = await fetch(`${BASE}${path}`, {
+      method, headers: { "content-type": "application/json", "x-test-session": S.sup, "x-approval-reason": encodeURIComponent("خطأ في الإدخال") }, body: JSON.stringify(body),
+    });
+    const sent: any = await r.json().catch(() => null);
+    return { sent: r.status, code: sent?.code, status: sent?.requestId ? (await call("POST", `/api/supervisor-requests/${sent.requestId}/approve`, S.admin, {})).status : 0 };
   };
   const outbox = async (event: string, planId: number) => (await q(
     `SELECT target_user_ids, exclude_user_id FROM staff_notification_outbox WHERE event_type = $1 AND link_path = $2 ORDER BY id`,
@@ -299,7 +308,7 @@ async function main() {
     const canDel = async (sess: string) => (await call("GET", `/api/patients/${pt}/physio-plans`, sess)).json?.canDelete;
     same("ي.٣ والقائمةُ تقول «حذف» للأخصائيَّين والمشرف، و«لا» للطبيب والمنفّذ",
       [await canDel(S.spec), await canDel(S.spec2), await canDel(S.sup), await canDel(S.doc), await canDel(S.tech)], [true, true, true, false, false]);
-    same("ي.٤ المشرفُ يحذف", (await call("DELETE", `/api/physio/plans/${del1}`, S.sup)).status, 200);
+    same("ي.٤ المشرفُ يحذف باعتماد المسؤول", await viaOwner("DELETE", `/api/physio/plans/${del1}`), { sent: 409, code: "sent_for_approval", status: 200 });
     same("ي.٥ ولا يبقى منها شيء", Number((await q(`SELECT (SELECT count(*) FROM physio_plans WHERE id = $1) + (SELECT count(*) FROM physio_plan_devices WHERE plan_id = $1)
       + (SELECT count(*) FROM physio_plan_assignees WHERE plan_id = $1) AS n`, [del1])).rows[0].n), 0);
     const delAudit = (await q(`SELECT old_values FROM audit_log WHERE entity_type = 'physio_plan' AND entity_id = $1 AND action = 'delete'`, [del1])).rows
@@ -488,7 +497,7 @@ async function main() {
     const delRows = async () => (await q(`SELECT target_user_ids FROM staff_notification_outbox WHERE event_type = 'physio_plan_decided' AND link_path = $1
       AND text LIKE '%حذف المشرفُ%' ORDER BY id`, [`/patients/${pt}`])).rows.map((r) => r.target_user_ids);
     const delBefore = (await delRows()).length;
-    same("ن.٢٣ **المشرفُ يحذف**: ويُنبَّه الأخصائيُّ برابط ملفّ المريض", [(await call("DELETE", `/api/physio/plans/${nc}`, S.sup)).status,
+    same("ن.٢٣ **المشرفُ يحذف**: ويُنبَّه الأخصائيُّ برابط ملفّ المريض", [(await viaOwner("DELETE", `/api/physio/plans/${nc}`)).status,
       (await delRows()).slice(delBefore)], [200, [[SPEC]]]);
     //  والمسارُ القديم باقٍ: المعتمِدُ يعتمد المنتظِرة فتُعدّ مراجَعة، والمشرفُ يبدأ خطّتَه بنفسه بلا مراجعةٍ معلَّقة ولا تنبيهِ مراجعة.
     const submitted = (await call("POST", `/api/patients/${pt}/physio-plans`, S.spec, { protocolId: P })).json.id as number;

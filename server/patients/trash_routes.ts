@@ -10,6 +10,7 @@
  * الذي يعرفه العميلُ والموظّف: الزرُّ نفسُه، والأثرُ صار قابلاً للرجوع.
  */
 
+import { supervisorRequestsForPatient } from "../supervisor_approvals/scope";
 import type { Express, RequestHandler } from "express";
 import {
   TrashError, previewDelete, softDeletePatient, restorePatient,
@@ -58,7 +59,10 @@ export function registerPatientTrashRoutes(app: Express, isAuthenticated: Reques
     const id = Number(req.params.id);
     if (!Number.isFinite(id)) return res.status(400).json({ message: "معرّف غير صالح" });
     try {
-      res.json(await previewDelete(id, trashActor(req)));
+      const preview = await previewDelete(id, trashActor(req));
+      //  §4.kk — حذفُ مريض العلاج الطبيعي من المشرف العام طلبٌ يعتمده المسؤول، فلا يمنعه «يحتاج المسؤول العام».
+      const needsApproval = await supervisorRequestsForPatient(req.session?.branchSession, id);
+      res.json(needsApproval ? { ...preview, mayDelete: true, blockedMessage: null, needsApproval: true } : preview);
     } catch (err) { fail(res, err, "تعذّر قراءة حالة الملف"); }
   });
 
