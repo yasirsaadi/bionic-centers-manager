@@ -301,12 +301,16 @@ async function main() {
     const lp = await patient(PC, "limb"); const i2 = await inst(lp, PC);
     same("ز١٣: وأقساطُ الأطراف كما كانت", [(await http("PATCH", `/api/installments/${i2}`, S.sup, edit)).status, await instOf(i2)], [200, [200000, 3]]);
 
-    const createdOf = async (id: number) => (await q(`SELECT created_at::date::text d FROM patients WHERE id=$1`, [id]))[0].d;
+    const createdOf = async (id: number) => (await q(`SELECT (created_at + interval '3 hours')::date::text d FROM patients WHERE id=$1`, [id]))[0].d;
     const day0 = await createdOf(g4.id);
-    const cd = await http("PUT", `/api/patients/${g4.id}/created-at`, S.sup, { createdAt: `${BEFORE}T09:30:00` }, "سُجّل متأخراً");
+    const cd = await http("PUT", `/api/patients/${g4.id}/created-at`, S.sup, { createdAt: `${BEFORE}T01:30:00+03:00` }, "سُجّل متأخراً");
     const cr = await openOf("registration_date");
-    same("ز١٤: تغييرُ تاريخ التسجيل طلبٌ والتاريخُ كما هو", [sent(cd), await createdOf(g4.id), cr?.reason, cr?.lines?.[0]?.endsWith(`← ${BEFORE} 09:30`)], [SENT, day0, "سُجّل متأخراً", true]);
+    same("ز١٤: تغييرُ تاريخ التسجيل طلبٌ والتاريخُ كما هو", [sent(cd), await createdOf(g4.id), cr?.reason, cr?.lines?.[0]?.endsWith(`← ${BEFORE} 01:30`)], [SENT, day0, "سُجّل متأخراً", true]);
     same("ز١٥: واعتمادُه يكتبه", [(await approve(cr.id)).status, await createdOf(g4.id)], [200, BEFORE]);
+    //  ونصٌّ بلا منطقة (صفحةٌ قديمة مفتوحة): ما يقرؤه المسؤول هو ما يُكتب — ولو تبدّل اليوم.
+    await http("PUT", `/api/patients/${g4.id}/created-at`, S.sup, { createdAt: `${BEFORE}T23:30:00` }, "سُجّل متأخراً");
+    const cr2 = await openOf("registration_date"); const shown = String(cr2?.lines?.[0]).split("← ")[1]; await approve(cr2.id);
+    same("ز١٥ب: والمعروضُ على المسؤول هو المكتوبُ بتوقيت بغداد", shown, (await q(`SELECT to_char(created_at + interval '3 hours', 'YYYY-MM-DD HH24:MI') t FROM patients WHERE id=$1`, [g4.id]))[0].t);
     same("ز١٦: ومريضُ الأطراف ومديرٌ آخر كما كانا", [(await http("PUT", `/api/patients/${lp.id}/created-at`, S.sup, { createdAt: `${BEFORE}T09:30:00` })).status, (await http("PUT", `/api/patients/${g3.id}/created-at`, S.mgr, { createdAt: `${BEFORE}T09:30:00` })).status], [200, 200]);
     await q(`UPDATE supervisor_action_requests SET status='rejected' WHERE status='pending' AND patient_id=ANY($1)`, [[g1.id, g2.id, g3.id, g4.id, lp.id]]);
 

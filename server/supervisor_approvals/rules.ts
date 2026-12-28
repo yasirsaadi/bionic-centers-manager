@@ -346,9 +346,9 @@ export const GATE_RULES: readonly GateRule[] = [
       const wanted = body?.createdAt ? new Date(body.createdAt) : null;
       const p = wanted && Number.isFinite(wanted.getTime()) ? await physioPatient(int(m[1]), branchId) : null;
       if (!p) return null;
-      //  القديمُ كما تعرضه الشاشة (بتوقيت بغداد)، والجديدُ كما اختير فيها.
+      //  القديمُ والجديدُ كما تعرضهما الشاشة (بتوقيت بغداد) — والجديدُ من اللحظة التي سيكتبها الاعتماد نفسِها، لا من نصّ الجسم.
       const was = await one(sql`SELECT to_char(created_at + interval '3 hours', 'YYYY-MM-DD HH24:MI') AS at FROM patients WHERE id = ${p.id}`);
-      const now = typeof body.createdAt === "string" ? body.createdAt.slice(0, 16).replace("T", " ") : wanted!.toISOString().slice(0, 16).replace("T", " ");
+      const now = new Date(wanted!.getTime() + 3 * 3_600_000).toISOString().slice(0, 16).replace("T", " ");
       return { patientId: p.id, target: `${p.id}`, lines: [`تاريخ التسجيل: ${was?.at ?? "—"} ← ${now}`] };
     },
     stamp: ({ m }) => sql`SELECT md5(concat_ws('|', created_at, deleted_at)) AS stamp FROM patients WHERE id = ${int(m[1])}`,
