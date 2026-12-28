@@ -187,10 +187,10 @@ export const GATE_RULES: readonly GateRule[] = [
   {
     key: "document_delete", method: "DELETE", re: /^\/api\/documents\/(\d+)$/, title: "حذف مستند", replay: "admin", needsReason: true,
     scope: async ({ m, branchId }) => {
-      const d = await one(sql`SELECT d.*, EXISTS (SELECT 1 FROM physio_exam_attachments a WHERE a.document_id = d.id) AS attached FROM documents d WHERE d.id = ${int(m[1])}`);
+      const d = await one(sql`SELECT d.*, EXISTS (SELECT 1 FROM physio_exam_attachments a WHERE a.document_id = d.id AND a.removed_at IS NULL) AS attached FROM documents d WHERE d.id = ${int(m[1])}`);
       const p = d ? await physioPatient(Number(d.patient_id), branchId) : null;
       if (!p) return null;
-      //  المرفقُ بمعاينةٍ لا يحذفه أحد — فيمرّ إلى بابه يردّه بنصّه بدل طلبٍ لا يُنفَّذ.
+      //  المرفقُ بمعاينةٍ لا يحذفه أحد — فيمرّ إلى بابه يردّه بنصّه بدل طلبٍ لا يُنفَّذ. **وما أُزيل منها (`removed_at`) يحذفه البابُ كغيره، فهو طلب**.
       if (d.attached) return null;
       return { patientId: p.id, target: `${d.id}`, lines: lines(line("المستند", d.file_name), line("رُفع بتاريخ", ymd(d.uploaded_at))) };
     },

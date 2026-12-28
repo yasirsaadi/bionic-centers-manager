@@ -175,6 +175,17 @@ async function main() {
     same("أ١٣: والطلبُ الجديد يُحدِّث القائمتين المفتوحتين والشارة",
       ["/api/supervisor-requests", "/api/supervisor-requests/mine", "/api/sidebar/badges"].map((k) => keyRefreshesForTopics([k], REQUEST_CREATED_TOPICS)), [true, true, true]);
 
+    const attachedDoc = async (removed: boolean) => {
+      const id = Number((await q(`INSERT INTO documents (patient_id, document_type, file_name, file_url) VALUES ($1,'report','تقرير','/x') RETURNING id`, [p1.id]))[0].id);
+      await q(`INSERT INTO physio_exam_attachments (patient_id, document_id, kind, mime_type, size_bytes, sha256, removed_at) VALUES ($1,$2,'report','application/pdf',1,'x',$3)`, [p1.id, id, removed ? new Date() : null]);
+      return id;
+    };
+    const docLive = async (id: number) => (await q(`SELECT 1 FROM documents WHERE id=$1`, [id])).length;
+    const [dGone, dUsed] = [await attachedDoc(true), await attachedDoc(false)];
+    const rGone = await http("DELETE", `/api/documents/${dGone}`, S.sup, undefined, "مكرّر"), rUsed = await http("DELETE", `/api/documents/${dUsed}`, S.sup);
+    same("أ١٤: مستندٌ أُزيل من المعاينة يُطلب حذفُه، والمرفقُ القائم يردّه بابُه", [sent(rGone), await docLive(dGone), rUsed.status, rUsed.body?.code, await docLive(dUsed)],
+      [SENT, 1, 409, "document_is_exam_attachment", 1]);
+
     // ── ب ─────────────────────────────────────────────────────────────────────────────────────────────
     same("ب١: معاينةُ حذف القسم تُفتح له على العلاج الطبيعي وحده",
       [(await http("GET", `/api/patients/${p1.id}/case-type/physiotherapy/removal-preview`, S.sup)).status, (await http("GET", `/api/patients/${p1.id}/case-type/prosthetic/removal-preview`, S.sup)).status,
