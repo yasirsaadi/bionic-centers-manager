@@ -167,8 +167,8 @@ async function replaySession(rule: GateRule, row: any, admin: any, permissionsOf
   const { revoked } = applyFreshUser(bs, user, permissionsOf(user), await closedBranchIds());
   if (revoked || Number(bs.branchId) !== branchId) return "صاحب الطلب لم يعد يعمل في هذا الفرع — ارفض الطلب.";
   bs.branchName = row.branch_name;
-  //  اعتمادُ المسؤول يغني عن مفتاحَي «إضافة مرضى» و«اعتماد الخصم» لهذا الأمر وحده.
-  bs.permissions = { ...bs.permissions, canAddPatients: true, canApproveDiscount: true };
+  //  اعتمادُ المسؤول يغني عن مفاتيح «إضافة مرضى» و«إضافة مدفوعات» و«اعتماد الخصم» لهذا الأمر وحده.
+  bs.permissions = { ...bs.permissions, canAddPatients: true, canAddPayments: true, canApproveDiscount: true };
   return bs;
 }
 
