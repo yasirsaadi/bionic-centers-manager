@@ -191,6 +191,14 @@ async function main() {
       [(await http("GET", `/api/patients/${p1.id}/case-type/physiotherapy/removal-preview`, S.sup)).status, (await http("GET", `/api/patients/${p1.id}/case-type/prosthetic/removal-preview`, S.sup)).status,
         (await http("GET", `/api/patients/${p1.id}/case-type/physiotherapy/removal-preview`, S.mgr)).status], [200, 403, 403]);
     same("ب٢: «إتاحة الملفّ» تظهر له ولا تظهر لمديرٍ آخر", [(await http("GET", `/api/patients/${p1.id}/branch-access`, S.sup)).body.canManage, (await http("GET", `/api/patients/${p1.id}/branch-access`, S.mgr)).body.canManage], [true, false]);
+    const shared = await patient(LIMB, "physio", "ملفٌّ متاح");
+    const narrow = (x: any) => ({ ...x, accessibleBranches: [PC] });
+    const preview = async (x: any) => { const r = await http("GET", `/api/patient-trash/delete-preview/${shared.id}`, narrow(x)); return [r.status, r.body?.mayDelete ?? null, r.body?.needsApproval ?? null]; };
+    const beforeShare = await preview(S.sup);
+    await q(`INSERT INTO patient_branch_access (patient_id, branch_id) VALUES ($1,$2)`, [shared.id, PC]);
+    same("ب٢ب: ومعاينةُ حذف ملفٍّ سُجّل في فرعٍ آخر وأُتيح لفرعه تُفتح له وحده", [beforeShare, await preview(S.sup), await preview(S.mgr)], [[403, null, null], [200, true, true], [403, null, null]]);
+    same("ب٢ج: وحذفُه طلب", sent(await http("DELETE", `/api/patients/${shared.id}`, narrow(S.sup), { reason: "مكرّر" })), SENT);
+    await q(`DELETE FROM supervisor_action_requests WHERE patient_id=$1`, [shared.id]);
     same("ب٣: ومنحُها طلبٌ بلا صفّ", [sent(await http("POST", `/api/patients/${p1.id}/branch-access`, S.sup, { branchId: DQ })), (await q(`SELECT COUNT(*)::int n FROM patient_branch_access WHERE patient_id=$1`, [p1.id]))[0].n], [SENT, 0]);
     same("ب٤: وبدايةُ دفتر العلاج الطبيعي طلب", [sent(await http("POST", "/api/cash-book/opening", S.sup, { branchId: PC, book: "physio", openingDate: BEFORE, cash: 1000 })), (await q(`SELECT COUNT(*)::int n FROM cash_book_openings WHERE branch_id=$1`, [PC]))[0].n], [SENT, 0]);
     same("ب٥: ما يبقى للمسؤول وحده لا يُفتح ولا يصير طلباً — المستخدمون والحذفُ النهائيّ وقاصةُ الدكتور",
