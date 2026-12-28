@@ -589,6 +589,13 @@ async function main() {
     let json: any = null; try { json = await r.json(); } catch { /* */ }
     return { status: r.status, json };
   };
+  /** §4.kk — حذفُ المشرف طلبٌ (٤٠٩) ينفّذه اعتمادُ المسؤول. */
+  const deleteViaOwner = async (path: string, session: string) => {
+    const r = await fetch(`${BASE}${path}`, { method: "DELETE", headers: { "content-type": "application/json", "x-test-session": session, "x-approval-reason": encodeURIComponent("خطأ في الإدخال") } });
+    const sent: any = await r.json().catch(() => null);
+    const owner = Buffer.from(JSON.stringify({ userId: null, displayName: "المسؤول", role: "admin", branchId: B1, isAdmin: true, permissions: {} })).toString("base64");
+    return call("POST", `/api/supervisor-requests/${sent?.requestId}/approve`, owner, {});
+  };
   let seq = 0;
   async function patient(name: string) {
     seq += 1;
@@ -1040,7 +1047,7 @@ async function main() {
       same("CC.1 **حفظان متزامنان على النسخة نفسِها ⟵ واحدٌ يكتب النسخة ٢ والآخر ٤٠٩ `version_conflict`**",
         [rs.map((r) => r.status).sort(), rs.map((r) => r.json?.code).filter(Boolean), (await versionsOf(planD)).length], [[200, 409], ["version_conflict"], 2]);
     }
-    const dl = await call("DELETE", `/api/physio/plans/${planD}`, S.sup);
+    const dl = await deleteViaOwner(`/api/physio/plans/${planD}`, S.sup);
     const delAudit = (await q(`SELECT old_values FROM audit_log WHERE entity_type = 'physio_plan' AND entity_id = $1 AND action = 'delete' ORDER BY id DESC LIMIT 1`, [planD]))[0]?.old_values;
     same("M.5 **حذفُ خطّة Bionic AI (المعتمِد، بلا جلسات) ⟵ نسخُها في صورة التدقيق، وتُحذف معها** (القادحُ يسمح حين ذهب الأب)",
       [dl.status, (JSON.parse(typeof delAudit === "string" ? delAudit : JSON.stringify(delAudit ?? {})).opusVersions ?? []).length, (await versionsOf(planD)).length], [200, 2, 0]);
@@ -1323,6 +1330,7 @@ async function cleanup() {
   await q(`DELETE FROM audit_log WHERE user_id = ANY($1::int[]) OR branch_id = $2`, [IDS, B1]);
   await q(`DELETE FROM system_users WHERE id = ANY($1::int[])`, [IDS]);
   await q(`DELETE FROM patient_branch_access WHERE branch_id = $1`, [B2]);
+  await q(`DELETE FROM supervisor_action_requests WHERE branch_id = ANY($1::int[])`, [[B1, B2]]);
   await q(`DELETE FROM branches WHERE id = ANY($1::int[])`, [[B1, B2]]);
 }
 

@@ -54,6 +54,7 @@ async function cleanup() {
   await q(`DELETE FROM cost_entries WHERE patient_id = ANY($1::int[])`, [pts]);
   await q(`DELETE FROM payments WHERE patient_id = ANY($1::int[])`, [pts]);
   await q(`DELETE FROM patient_cases WHERE patient_id = ANY($1::int[])`, [pts]);
+  await q(`DELETE FROM supervisor_action_requests WHERE patient_id = ANY($1::int[]) OR branch_id = ANY($2::int[])`, [pts, [B1, B2]]);
   await q(`DELETE FROM patients WHERE id = ANY($1::int[])`, [pts]);
   await q(`DELETE FROM session_counts WHERE daily_session_id IN (SELECT id FROM daily_sessions WHERE branch_id = ANY($1::int[]))`, [[B1, B2]]);
   await q(`DELETE FROM daily_sessions WHERE branch_id = ANY($1::int[])`, [[B1, B2]]);
@@ -153,6 +154,14 @@ async function main() {
     try { json = await r.json(); } catch { /* */ }
     return { status: r.status, json };
   };
+  /** §4.kk — أمرُ المشرف العام يُحفظ طلباً (٤٠٩) ثمّ ينفّذه اعتمادُ المسؤول: حالُ الاثنين. */
+  const viaOwner = async (method: string, path: string, body: Record<string, unknown> = {}) => {
+    const r = await fetch(`${BASE}${path}`, {
+      method, headers: { "content-type": "application/json", "x-test-session": S.sup, "x-approval-reason": encodeURIComponent("خطأ في الإدخال") }, body: JSON.stringify(body),
+    });
+    const sent: any = await r.json().catch(() => null);
+    return { sent: r.status, code: sent?.code, status: sent?.requestId ? (await call("POST", `/api/supervisor-requests/${sent.requestId}/approve`, S.admin, {})).status : 0 };
+  };
   const today = baghdadTodayYmd();
   const dev = Object.fromEntries((await q(`SELECT id, code FROM devices`)).rows.map((r) => [r.code, Number(r.id)]));
   const [ROBOT, LASER, NEEDLE] = [dev.robotik, dev.laser, dev.needle];
@@ -243,7 +252,8 @@ async function main() {
 
     console.log("\n── هـ. يومُ القفل ──");
     const tomorrow = new Date(Date.now() + 3 * 3600 * 1000 + 86400000).toISOString().slice(0, 10);
-    same("هـ.٢ غيرُ المسؤول لا يضبطه", (await call("PUT", `/api/session-tracking/branches/${B1}/counts-from`, S.sup, { date: tomorrow })).status, 403);
+    same("هـ.٢ غيرُ المسؤول لا يضبطه، والمشرفُ العام يرسله لاعتماد المسؤول (§4.kk)", [(await call("PUT", `/api/session-tracking/branches/${B1}/counts-from`, S.spec, { date: tomorrow })).status,
+      (await call("PUT", `/api/session-tracking/branches/${B1}/counts-from`, S.sup, { date: tomorrow })).json?.code], [403, "sent_for_approval"]);
     same("هـ.٣ واليومُ نفسُه ⟵ ٤٠٠", (await call("PUT", `/api/session-tracking/branches/${B1}/counts-from`, S.admin, { date: today })).status, 400);
     same("هـ.٤ والغدُ مقبول", (await call("PUT", `/api/session-tracking/branches/${B1}/counts-from`, S.admin, { date: tomorrow })).status, 200);
     //  يومُ القفل اليوم مباشرةً في القاعدة (القاعدةُ تمنعه من الشاشة) — لنقيس الكتابةَ اليوم.
@@ -260,8 +270,10 @@ async function main() {
 
     console.log("\n── ز. الإلغاء ──");
     same("ز.١ الأخصائيُّ لا يلغي", (await call("POST", `/api/physio/sessions/${r2.json.id}/cancel`, S.spec, { reason: "x" })).status, 403);
-    same("ز.٢ وبلا سبب ⟵ ٤٠٠", (await call("POST", `/api/physio/sessions/${r2.json.id}/cancel`, S.sup, {})).status, 400);
-    same("ز.٣ المشرفُ يلغي", (await call("POST", `/api/physio/sessions/${r2.json.id}/cancel`, S.sup, { reason: "سُجّلت على مريضٍ خطأ" })).status, 200);
+    same("ز.٢ وبلا سبب ⟵ ٤٠٠ للمسؤول، والمشرفُ يُسأل عنه", [(await call("POST", `/api/physio/sessions/${r2.json.id}/cancel`, S.admin, {})).status,
+      (await call("POST", `/api/physio/sessions/${r2.json.id}/cancel`, S.sup, {})).json?.code], [400, "supervisor_reason_required"]);
+    same("ز.٣ المشرفُ يلغي باعتماد المسؤول", await viaOwner("POST", `/api/physio/sessions/${r2.json.id}/cancel`, { reason: "سُجّلت على مريضٍ خطأ" }),
+      { sent: 409, code: "sent_for_approval", status: 200 });
     same("ز.٤ فتُحذف الزيارةُ حذفاً ناعماً ويعود العدّاد", [
       (await q(`SELECT deleted_at IS NOT NULL AS d FROM visits WHERE id = $1`, [r2.json.visitId])).rows[0].d,
       (await countsOf(today))[ROBOT] ?? 0, (await countsOf(today))[LASER] ?? 0],

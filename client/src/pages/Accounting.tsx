@@ -1,3 +1,5 @@
+import { useSupervisorRequests } from "@/hooks/use-supervisor-requests";
+import { isPhysioCenterName } from "@shared/cash_book";
 import { DebtsTab } from "@/components/DebtsTab";
 import { useConfirmDelete } from "@/components/ConfirmDelete";
 import { digitText, toEnglishDigits } from "@shared/digits";
@@ -1233,6 +1235,8 @@ export default function Accounting() {
   const { t, dir } = useTranslation();
   const branchSession = useBranchSession();
   const isAdmin = branchSession?.isAdmin || false;
+  //  المشترياتُ بلا قسم — فالطلبُ في مركز العلاج الطبيعي وحده (§4.kk).
+  const purchaseRequests = useSupervisorRequests() && isPhysioCenterName(branchSession?.branchName ?? "");
   //  (كان هنا `isAdminOrManager` — أُزيل في تدقيق لوحة الصلاحيات ٢٠٢٦-٠٩-٣٠: تعديلُ الموردين
   //  والمشتريات وحذفُهما للمسؤول وحده في الخادم، فكان الزرّ يظهر لمدير الفرع ثمّ يُردّ.)
   const userBranchId = branchSession?.branchId;
@@ -4191,7 +4195,7 @@ export default function Accounting() {
                                     دفع
                                   </Button>
                                 )}
-                                {isAdmin && (
+                                {(isAdmin || purchaseRequests) && (
                                   <>
                                     <Button
                                       size="sm"

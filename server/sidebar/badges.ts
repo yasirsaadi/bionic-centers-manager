@@ -21,12 +21,13 @@ import { hospitalDeliveriesBadge } from "../hospital_ratio/routes";
 import { physioApprovalsBadge, physioApprover } from "../physio_exam_reviews/routes";
 import { installmentsOverdueBadge } from "../installments/routes";
 import { approvalEscalationsBadge } from "../approval_escalation/routes";
+import { supervisorRequestsBadge } from "../supervisor_approvals/routes";
 
 /** مفاتيحُ الردّ — وكلٌّ منها اختياريّ: يحضر لمن هو أهلُه وحده. */
 export type SidebarBadges = Partial<Record<
   | "alertCount" | "returned" | "trash" | "worklist" | "returnedFromDoctor" | "decisionQueue" | "legacyReview"
   | "discountHistory" | "paymentCorrections" | "moneyCorrections" | "reserveWithdrawals" | "refunds"
-  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls" | "socketRemakes" | "orderCancelRequests" | "lateCap" | "approvalEscalations",
+  | "hospitalDeliveries" | "redFlags" | "installmentsOverdue" | "trialCalls" | "socketRemakes" | "orderCancelRequests" | "lateCap" | "approvalEscalations" | "supervisorRequests",
   number
 >>;
 
@@ -58,6 +59,8 @@ export function badgeSources(since: string | null): Record<keyof SidebarBadges, 
     lateCap: lateCapBadge,
     //  §4.jy — «طلبات محوّلة إليك»: لمدير الفرع وحده.
     approvalEscalations: approvalEscalationsBadge,
+    //  §4.kk — أوامرُ المشرف العام للعلاج الطبيعي: للمسؤول وحده.
+    supervisorRequests: supervisorRequestsBadge,
   };
 }
 

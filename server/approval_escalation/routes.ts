@@ -1,5 +1,6 @@
 // **الطلباتُ الماليّة المحوَّلة إلى مدير الفرع** (§4.jy) — القراءةُ وإعدادُ المالك. والقرارُ نفسُه من أبواب كلّ نوعٍ القائمة بحارسها
 // `escalationAuthority` (فلا كاتبَ ثانٍ ينحرف).
+import { isSupervisorManager } from "@shared/supervisor_approval";
 import type { Express } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
@@ -32,8 +33,9 @@ function viewerOf(req: any): Viewer | null {
 async function rowsFor(v: Viewer) {
   const settings = await readEscalationSettings();
   const r = await db.execute(sql`
-    SELECT e.*, b.name AS branch_name FROM approval_escalations e
+    SELECT e.*, b.name AS branch_name, u.role, u.extra_roles, u.can_supervise_physio FROM approval_escalations e
       LEFT JOIN branches b ON b.id = e.branch_id
+      LEFT JOIN system_users u ON u.id = e.requested_by
      WHERE (e.closed_at IS NULL OR e.closed_at >= now() - make_interval(days => ${CLOSED_VISIBLE_DAYS}))
        ${v.branches ? sql`AND e.branch_id = ANY(${`{${v.branches.join(",")}}`}::int[])` : sql``}
      ORDER BY (e.closed_at IS NULL) DESC, e.escalated_at DESC
@@ -41,6 +43,8 @@ async function rowsFor(v: Viewer) {
   const rows = (r.rows as any[]).filter((e) => {
     if (v.admin) return true;
     if (e.requested_by != null && Number(e.requested_by) === Number(v.userId)) return false;
+    //  §4.kk — طلبُ المشرف العام للمسؤول وحده: ما تحوّل منه قبل هذا القرار يغيب عن المدراء ما دام مفتوحاً.
+    if (e.closed_at == null && isSupervisorManager(e)) return false;
     //  الفرعُ المطفأ: المفتوحُ يعود للمسؤول وحده فيغيب؛ والمُغلقُ يبقى ظاهراً بقراره.
     return e.closed_at != null || escalationBranchEnabled(settings, Number(e.branch_id));
   });

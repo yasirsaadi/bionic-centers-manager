@@ -20,6 +20,7 @@ import {
   BranchAccessError,
 } from "./branch_access_store";
 import { listPatientBranchAccess } from "./branch_access";
+import { supervisorRequestsForPatient } from "../supervisor_approvals/scope";
 import type { OperationDecisionInput } from "@shared/branch_access_operations";
 
 type Req = any;
@@ -75,7 +76,8 @@ export function registerPatientBranchAccessRoutes(app: Express, isAuthenticated:
           && !b.temporarilyClosed)
         .map((b: any) => ({ id: b.id, name: b.name })),
       //  ولا يُعرَض زرُّ المنح لمن لا يملكه — والخادمُ هو الحارس.
-      canManage: session(req).isAdmin,
+      //  §4.kk — والمشرفُ العام للعلاج الطبيعي يطلبها على مريض قسمه، والتنفيذُ باعتماد المسؤول.
+      canManage: session(req).isAdmin || await supervisorRequestsForPatient((req.session as any)?.branchSession, patientId),
     });
   });
 
@@ -197,7 +199,7 @@ export function registerPatientBranchAccessRoutes(app: Express, isAuthenticated:
   /** خبراءُ الفرع المضاف — لاختيار خبيرٍ منه عند نقل المسؤولية. */
   app.get("/api/patients/:id/branch-access/:branchId/experts", isAuthenticated,
     async (req: Req, res) => {
-      if (!session(req).isAdmin) return res.status(403).json({ message: "غير مصرح" });
+      if (!session(req).isAdmin && !(await supervisorRequestsForPatient((req.session as any)?.branchSession, Number(req.params.id)))) return res.status(403).json({ message: "غير مصرح" });
       const branchId = parseId(req.params.branchId);
       if (branchId === null) return res.status(400).json({ message: "معرّف غير صالح" });
       const r = await db.execute(sql`

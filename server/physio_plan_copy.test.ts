@@ -61,6 +61,7 @@ async function cleanup() {
   await q(`DELETE FROM physio_plans WHERE patient_id = ANY($1::int[])`, [pts]);
   await q(`DELETE FROM visits WHERE patient_id = ANY($1::int[])`, [pts]);
   await q(`DELETE FROM patient_cases WHERE patient_id = ANY($1::int[])`, [pts]);
+  await q(`DELETE FROM supervisor_action_requests WHERE patient_id = ANY($1::int[])`, [pts]);
   await q(`DELETE FROM patients WHERE id = ANY($1::int[])`, [pts]);
   await q(`DELETE FROM audit_log WHERE user_id = ANY($1::int[])`, [IDS]);
   await q(`DELETE FROM physio_device_branches WHERE branch_id = $1`, [B1]);
@@ -206,6 +207,14 @@ async function main() {
     try { json = await r.json(); } catch { /* */ }
     return { status: r.status, json };
   };
+  /** §4.kk — أمرُ المشرف العام يُحفظ طلباً (٤٠٩) ثمّ ينفّذه اعتمادُ المسؤول: حالُ الاثنين. */
+  const viaOwner = async (method: string, path: string, body: Record<string, unknown> = {}) => {
+    const r = await fetch(`${BASE}${path}`, {
+      method, headers: { "content-type": "application/json", "x-test-session": S.sup, "x-approval-reason": encodeURIComponent("خطأ في الإدخال") }, body: JSON.stringify(body),
+    });
+    const sent: any = await r.json().catch(() => null);
+    return { sent: r.status, code: sent?.code, status: sent?.requestId ? (await call("POST", `/api/supervisor-requests/${sent.requestId}/approve`, S.admin, {})).status : 0 };
+  };
   await q(`INSERT INTO physio_device_branches (device_id, branch_id, available) SELECT id, $1, true FROM devices`, [B1]);
   const exId = async (code: string) => Number((await q(`SELECT id FROM physio_exercises WHERE code = $1`, [code])).rows[0].id);
   const protoLinks = async () => (await q(`SELECT e.code, pe.reps, ph.position FROM physio_protocol_phase_exercises pe JOIN physio_protocol_phases ph ON ph.id = pe.phase_id
@@ -344,7 +353,7 @@ async function main() {
 
     // ══ و. الحذف ══
     console.log("\n── و. الحذف ──");
-    const del = await call("DELETE", `/api/physio/plans/${acc.json?.id}`, S.sup);
+    const del = await viaOwner("DELETE", `/api/physio/plans/${acc.json?.id}`);
     const delAudit = (await q(`SELECT old_values FROM audit_log WHERE entity_type = 'physio_plan' AND entity_id = $1 AND action = 'delete'`, [acc.json?.id])).rows[0];
     same("و.١ **حذفُ الخطّة يأخذ مراحلَها وتمارينَها**، وصورتُها في التدقيق",
       [del.status, await planPhaseCount(Number(acc.json?.id)), (js(delAudit?.old_values)?.phases ?? []).length], [200, { phases: 0, links: 0 }, 3]);

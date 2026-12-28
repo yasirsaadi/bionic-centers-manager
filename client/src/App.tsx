@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar } from "@/components/Sidebar";
 import { DailyGreeting } from "@/components/DailyGreeting";
+import { SupervisorApprovalNotice } from "@/components/SupervisorApprovalNotice";
 import { ExamQueuedNotice } from "@/components/ExamQueuedNotice";
 import { LateExclusionWeeklyNotice } from "@/components/manufacturing/LateExclusionWeeklyNotice";
 import { PortalInviteNotice } from "@/components/PortalInviteNotice";
@@ -518,6 +519,7 @@ function Router() {
       {/*  تحيّةُ الموظّف اليومية (§4.dp) — مرّةً كلَّ يوم، لا تُغلق إلّا بـ«حسناً». */}
       <DailyGreeting />
       {/*  «أصبح المريض في «معايناتي»» لمَن أدخله (§4.em) — لا تُغلق إلّا بـ«حسناً». */}
+      <SupervisorApprovalNotice />
       <ExamQueuedNotice />
       {/*  الحالاتُ المستثناة من عدّاد المتأخرين — لمدير الفرع كلَّ أسبوع حتى تُسلَّم (§4.jt). */}
       <LateExclusionWeeklyNotice />

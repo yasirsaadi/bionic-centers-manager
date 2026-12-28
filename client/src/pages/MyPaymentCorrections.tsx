@@ -12,6 +12,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, AlertCircle, Hourglass } from "lucide-react";
+import { SupervisorRequestsSection } from "@/components/SupervisorRequests";
+import { useBranchSession } from "@/components/BranchGate";
+import { isSupervisorManager } from "@shared/supervisor_approval";
 import { CorrectionCard, type CorrectionRow } from "./PaymentCorrections";
 
 type Status = "pending" | "approved" | "rejected";
@@ -35,6 +38,7 @@ export default function MyPaymentCorrections() {
     },
   });
   const rows = data ?? [];
+  const supervisor = isSupervisorManager(useBranchSession());
 
   return (
     <div className="space-y-4" dir="rtl">
@@ -58,6 +62,8 @@ export default function MyPaymentCorrections() {
           <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100 self-center" data-testid="my-corrections-count">{rows.length}</Badge>
         )}
       </div>
+
+      {supervisor && <SupervisorRequestsSection status={status} mine />}
 
       {isLoading ? (
         <Card><CardContent className="flex justify-center py-10">

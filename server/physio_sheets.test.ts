@@ -90,6 +90,13 @@ async function main() {
     try { json = await r.json(); } catch { /* */ }
     return { status: r.status, json };
   };
+  /** §4.kk — حذفُ المشرف طلبٌ (٤٠٩) ينفّذه اعتمادُ المسؤول. */
+  const deleteViaOwner = async (path: string, session: string) => {
+    const r = await fetch(`${BASE}${path}`, { method: "DELETE", headers: { "content-type": "application/json", "x-test-session": session, "x-approval-reason": encodeURIComponent("خطأ في الإدخال") } });
+    const sent: any = await r.json().catch(() => null);
+    const owner = Buffer.from(JSON.stringify({ userId: null, displayName: "المسؤول", role: "admin", branchId: B1, isAdmin: true, permissions: {} })).toString("base64");
+    return call("POST", `/api/supervisor-requests/${sent?.requestId}/approve`, owner, {});
+  };
   const today = baghdadTodayYmd();
   const dev = Object.fromEntries((await q(`SELECT id, code FROM devices`)).map((r) => [r.code, Number(r.id)]));
   await q(`INSERT INTO physio_device_branches (device_id, branch_id, available) SELECT id, $1, true FROM devices ON CONFLICT DO NOTHING`, [B1]);
@@ -441,7 +448,7 @@ async function main() {
       listRows.filter((r: any) => [P3, P4].includes(r.id)).map((r: any) => [r.id, r.sheetPrinted]).sort((a: any, b: any) => a[0] - b[0])],
       [false, true, true, [[P3, true], [P4, false]]]);
     same("E.1 **ورقةٌ مطبوعة تشير إلى نسخة** ⟵ الخطّةُ لا تُحذف (٤٠٩)، والتي لم تُطبع تُحذف",
-      [(await call("DELETE", `/api/physio/plans/${P3}`, S[SUP])).json?.code, (await call("DELETE", `/api/physio/plans/${P4}`, S[SUP])).status], ["plan_sheet_printed", 200]);
+      [(await call("DELETE", `/api/physio/plans/${P3}`, S[SUP])).json?.code, (await deleteViaOwner(`/api/physio/plans/${P4}`, S[SUP])).status], ["plan_sheet_printed", 200]);
     await storage.deletePatient(PA);
     await storage.deletePatient(PC);
     await storage.deletePatient(PF);

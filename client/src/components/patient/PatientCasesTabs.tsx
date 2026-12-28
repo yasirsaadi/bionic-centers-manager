@@ -1,3 +1,4 @@
+import { useSupervisorRequests } from "@/hooks/use-supervisor-requests";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
@@ -271,7 +272,9 @@ export function PatientCasePanel({ caseRow, patientId }: { caseRow: CaseRow; pat
 
   // ADMIN-ONLY «حذف نوع الحالة» — also cleans ghost cases (flag wiped by the
   // old destructive edit while the case row survived showing a stale cost).
-  const isAdminOnly = !!session?.isAdmin;
+  const supervisorRequests = useSupervisorRequests();
+  //  والمشرفُ العام يطلبها على قسم العلاج الطبيعي وحده (§4.kk) — والتنفيذُ باعتماد المسؤول.
+  const isAdminOnly = !!session?.isAdmin || (supervisorRequests && caseRow.caseType === "physiotherapy");
   //  سببُ السحب — يُكتب مرّةً في النافذة ويُحفَظ في التدقيق وعلى طلبات
   //  المراجعة المسحوبة. اختياريّ عمداً: الخادم يضع نصّاً افتراضياً صادقاً
   //  حين يُترَك فارغاً، فلا يوقف حقلٌ إضافيٌّ تصحيحَ خطأ إدخال.

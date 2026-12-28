@@ -1,3 +1,4 @@
+import { useSupervisorRequests } from "@/hooks/use-supervisor-requests";
 import { PHYSIO_RETIRED_TREATMENT_TYPES, PHYSIO_KNOWN_TREATMENT_PRICES, PHYSIO_PRICES_BEFORE_2026_11 } from "@shared/pricing";
 import { physioRefundPrices } from "@shared/patient_refunds";
 import { physioGiftAllowed, physioGiftError } from "@shared/physio_gift_entry";
@@ -218,6 +219,8 @@ export default function PatientDetails() {
   //  فلا يظهر شيء. ولا حوارَ ثانٍ يُبنى لأجل ذلك.
   const [tab, setTab] = useState("visits");
   const isAdmin = branchSession?.isAdmin || false;
+  //  §4.kk — المشرفُ العام في فرع علاجٍ طبيعيّ: أوامرُ المسؤول تظهر له وتصير طلباً يعتمده.
+  const supervisorRequests = useSupervisorRequests();
   const mayDeleteDocuments = isAdmin || hasRole(branchSession, "branch_manager");
   // Branch managers should be able to perform "admin-style" actions
   // within their own branch (delete visit, edit visit, etc.). The
@@ -913,7 +916,7 @@ export default function PatientDetails() {
     <div className="space-y-8 page-transition pb-12">
       {/* Action Buttons - Print at top */}
       <div className="flex flex-wrap gap-3 items-center justify-end print:hidden">
-        {isAdmin && (
+        {(isAdmin || (supervisorRequests && patient.isPhysiotherapy)) && (
           <MergePatientDialog patientId={patient.id} patientName={patient.name} patientCreatedAt={patient.createdAt as any} />
         )}
         {permissions.canEditPatients && (
@@ -927,7 +930,7 @@ export default function PatientDetails() {
         {/*  ══ **الحذفُ صار سلّةً** (ترحيل ٠٦٨) ═════════════════════════
               والصلاحيةُ مفتاحُ «حذف المرضى» (`canDeletePatients`، §4.ar البند ٢٤)
               أو المسؤول. والنافذةُ تقرأ الأثرَ من الخادم قبل أن تعرض زرّاً.  */}
-        {canTrashPatients(branchSession as any) && (
+        {(canTrashPatients(branchSession as any) || (supervisorRequests && patient.isPhysiotherapy)) && (
           <DeletePatientDialog
             patientId={patient.id}
             patientName={patient.name}
@@ -1697,7 +1700,7 @@ export default function PatientDetails() {
                                 <Pencil className="w-4 h-4" />
                               </Button>
                               )}
-                              {(permissions.canDeleteVisits || isAdmin) && (
+                              {(permissions.canDeleteVisits || isAdmin || supervisorRequests) && (
                                 <AlertDialog>
                                   <AlertDialogTrigger asChild>
                                     <Button
@@ -1891,7 +1894,7 @@ export default function PatientDetails() {
                               ) : (
                               <div className="flex gap-1 justify-center">
                                 {/*  «انسبها إلى قسمها» — للمسؤول العامّ على صفٍّ «بلا قسم» (§4.hh): المبلغُ صحيح، فلا يحتاج تصحيحاً ليعود. */}
-                                {isAdmin && payment.unattributed && (
+                                {(isAdmin || (supervisorRequests && patient.isPhysiotherapy)) && payment.unattributed && (
                                 <Button
                                   variant="ghost"
                                   size="icon"

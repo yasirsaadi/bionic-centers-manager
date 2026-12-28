@@ -39,6 +39,8 @@ export interface LiveWriteRule { id: string; re: RegExp; topics: readonly string
 export const LIVE_WRITE_RULES: readonly LiveWriteRule[] = [
   //  ── تغيّر الصلاحياتِ والفروعَ وأسماءها في كلّ شاشة (نادرة) ⟵ كلُّ شيءٍ لكلّ أحد.
   { id: "admin-scope", re: /^\/api\/admin\/(users|branches|settings|staff-notifications|greeting)(\/|$)/, topics: [LIVE_ALL] },
+  //  §4.kk — الاعتمادُ ينفّذ أيَّ أمرٍ من قائمته (دمجٌ، حذفُ ملفّ، دفترُ القاصة) — كلُّ شيء.
+  { id: "supervisor-requests", re: /^\/api\/supervisor-requests\//, topics: [LIVE_ALL] },
   { id: "admin-reversal", re: /^\/api\/admin\/operation-reversal\/execute$/, topics: [LIVE_ALL] },
   { id: "admin-merge", re: /^\/api\/admin\/patients\/merge$/, topics: [LIVE_ALL] },
   { id: "admin-targets", re: /^\/api\/admin\/performance-targets$/, topics: ["reports", "admin"] },
@@ -127,7 +129,7 @@ export const TOPIC_KEY_PREFIXES: Readonly<Record<LiveTopic, readonly string[]>> 
   admin: [
     "/api/admin/users", "/api/admin/settings", "/api/admin/branches", "/api/admin/greeting", "/api/admin/backup-status",
     "/api/admin/staff-notifications", "/api/admin/performance-targets", "/api/branches", "/api/branch-settings",
-    "/api/admin/patient-broadcasts", "/api/admin/patient-whatsapp", "/api/patient-whatsapp",
+    "/api/admin/patient-broadcasts", "/api/admin/patient-whatsapp", "/api/patient-whatsapp", "/api/supervisor-requests",
   ],
 };
 

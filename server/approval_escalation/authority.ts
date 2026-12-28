@@ -9,6 +9,7 @@ import { db } from "../db";
 import { logAudit } from "../accounting/ledger";
 import { getSession, accessibleBranchesFor } from "../sessions_module/permissions";
 import { hasRole } from "@shared/user_roles";
+import { isSupervisorManager } from "@shared/supervisor_approval";
 import {
   ESCALATION_KIND_LABELS, ESCALATION_SETTINGS_KEY, ESCALATION_TABLES, escalationBranchEnabled, normalizeEscalationSettings,
   type EscalationKind, type EscalationSettings,
@@ -36,9 +37,10 @@ export async function escalationAuthority(req: any, kind: EscalationKind, reques
   if (!isBranchManagerSession(s) || !Number.isInteger(requestId) || requestId <= 0) return { allowed: false, delegated: false };
   const table = sql.raw(ESCALATION_TABLES[kind]);
   const r = await db.execute(sql`
-    SELECT e.branch_id, r.requested_by, r.status
+    SELECT e.branch_id, r.requested_by, r.status, u.role, u.extra_roles, u.can_supervise_physio
       FROM approval_escalations e
       JOIN ${table} r ON r.id = e.request_id
+      LEFT JOIN system_users u ON u.id = r.requested_by
      WHERE e.kind = ${kind} AND e.request_id = ${requestId}`);
   const row = (r.rows as any[])[0];
   if (!row) return { allowed: false, delegated: false };
@@ -51,6 +53,10 @@ export async function escalationAuthority(req: any, kind: EscalationKind, reques
   if (!branches.includes(branchId)) return { allowed: false, delegated: false };
   if (row.requested_by != null && Number(row.requested_by) === Number(s.userId)) {
     return { allowed: false, delegated: false, message: "هذا طلبُك — لا يعتمده إلّا المسؤول." };
+  }
+  //  §4.kk (قرارُ المالك ٢٠٢٦-١٢-٢٨): طلبُ المشرف العام للمسؤول وحده — ولو تحوّل قبل هذا القرار.
+  if (isSupervisorManager(row)) {
+    return { allowed: false, delegated: false, message: "طلبُ المشرف العام للعلاج الطبيعي لا يعتمده إلّا المسؤول." };
   }
   return { allowed: true, delegated: true };
 }

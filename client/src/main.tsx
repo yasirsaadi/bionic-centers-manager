@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
 import { caretAfterConversion, inputDigitConverter } from "./lib/numeric_input";
-import { toast } from "./hooks/use-toast";
+import { muteErrorToasts, toast } from "./hooks/use-toast";
 import { pushExamQueued } from "./components/ExamQueuedNotice";
 import { EXAM_QUEUED_HEADER, decodeExamQueued } from "@shared/exam_queued_notice";
 import { BIG_PAYMENT_HEADER, decodeBigPayment } from "@shared/big_payment";
@@ -11,6 +11,8 @@ import { pushPortalInvite } from "./components/PortalInviteNotice";
 import { pushSessionSeries } from "./components/appointments/SessionSeriesDialog";
 import { SESSION_SERIES_HEADER } from "@shared/appointment_series";
 import { PORTAL_INVITE_HEADER } from "@shared/patient_portal";
+import { askApprovalReason, showSentForApproval } from "./components/SupervisorApprovalNotice";
+import { APPROVAL_REASON_HEADER, APPROVAL_REASON_REQUIRED_CODE, SENT_FOR_APPROVAL_CODE } from "@shared/supervisor_approval";
 import { LATE_CAP_HELD_HEADER, decodeLateCapHeld, lateCapHeldText } from "@shared/late_cap";
 
 // Deploy-safety: after a new release, an app that was ALREADY OPEN still holds
@@ -42,7 +44,23 @@ window.addEventListener("vite:preloadError", (event) => {
   const originalFetch = window.fetch.bind(window);
   let loggingOut = false;
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const res = await originalFetch(input as any, init);
+    let res = await originalFetch(input as any, init);
+    //  **أمرٌ يحتاج اعتماد المسؤول** (§4.kk): يُسأل عن سببه مرّةً إن لزم ويُعاد كما هو، ثمّ يُقال إنّه أُرسل ولم يُنفَّذ — من أيّ زرٍّ كان.
+    try {
+      if (res.status === 409 && res.headers.get("content-type")?.includes("json") && !(input instanceof Request)) {
+        let body = await res.clone().json();
+        if (body?.code === APPROVAL_REASON_REQUIRED_CODE) {
+          const reason = await askApprovalReason(String(body.title ?? ""));
+          if (reason) {
+            const headers = new Headers(init?.headers);
+            headers.set(APPROVAL_REASON_HEADER, encodeURIComponent(reason));
+            res = await originalFetch(input as any, { ...init, headers });
+            body = res.status === 409 ? await res.clone().json() : null;
+          } else muteErrorToasts();
+        }
+        if (body?.code === SENT_FOR_APPROVAL_CODE) { muteErrorToasts(); showSentForApproval(String(body.title ?? ""), String(body.message ?? "")); }
+      }
+    } catch { /* الردُّ يصل شاشتَه كما هو */ }
     try {
       const raw = typeof input === "string" ? input
         : input instanceof Request ? input.url
