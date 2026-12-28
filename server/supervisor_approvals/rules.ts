@@ -39,6 +39,11 @@ export interface GateRule {
   /** يُسأل عن سببٍ مكتوب إن لم يكن في الجسم. */
   needsReason: boolean;
   scope: (c: GateContext) => Promise<GateScope | null>;
+  /**
+   * فرعُ الصفّ — لما تصله نقطتُه في كلّ الفروع بعلَم المشرف (الخططُ والجلسات): يُحكم بفرع الصفّ لا بالفرع النشط، وإلّا نُفّذ مباشرةً من
+   * فرعٍ آخر. وغيابُه = الفرعُ النشط، فنقاطُ ما عداه لا تكتب خارجَه.
+   */
+  branchOf?: (c: Pick<GateContext, "m">) => Promise<number | null>;
   /** بصمةُ ما يمسّه الأمر — `null` حين يتحقّق الكاتبُ نفسُه أو لا شيءَ قائماً يتغيّر. */
   stamp?: (c: GateContext) => SQL;
 }
@@ -51,17 +56,21 @@ const line = (label: string, v: unknown): string | null => (v === null || v === 
 const lines = (...xs: (string | null | undefined | false)[]): string[] => xs.filter((x): x is string => Boolean(x));
 
 interface Pat { id: number; branchId: number | null; name: string; code: string | null; physio: boolean; onlyPhysio: boolean }
-/** مريضٌ قائمٌ يصله الفرع — وإلّا `null` (فيمرّ الأمرُ إلى بابه يردّه بنصّه). */
-async function patientOf(id: number, branchId: number): Promise<Pat | null> {
+/**
+ * مريضٌ قائمٌ يصله الفرع — وإلّا `null` (فيمرّ الأمرُ إلى بابه يردّه بنصّه).
+ * **و`null` بدل الفرع بلا هذين الشرطين**: لصفٍّ تحكم نقطتُه بفرعه وحده — ولو سُحبت إتاحةُ ملفّه، وإلّا مرّ بلا اعتماد.
+ */
+async function patientOf(id: number, branchId: number | null): Promise<Pat | null> {
   if (!id) return null;
   const r = await one(sql`SELECT id, branch_id, name, patient_code, is_physiotherapy, is_amputee, is_medical_support, deleted_at FROM patients WHERE id = ${id}`);
-  if (!r || r.deleted_at) return null;
-  if (!(await scopeReachesPatient([branchId], { id: Number(r.id), branchId: r.branch_id == null ? null : Number(r.branch_id) } as any))) return null;
+  if (!r) return null;
+  if (branchId !== null && r.deleted_at) return null;
+  if (branchId !== null && !(await scopeReachesPatient([branchId], { id: Number(r.id), branchId: r.branch_id == null ? null : Number(r.branch_id) } as any))) return null;
   const physio = r.is_physiotherapy === true;
   return { id: Number(r.id), branchId: r.branch_id, name: String(r.name ?? ""), code: r.patient_code ?? null, physio,
     onlyPhysio: physio && r.is_amputee !== true && r.is_medical_support !== true };
 }
-const physioPatient = async (id: number, branchId: number): Promise<Pat | null> => {
+const physioPatient = async (id: number, branchId: number | null): Promise<Pat | null> => {
   const p = await patientOf(id, branchId);
   return p?.physio ? p : null;
 };
@@ -168,7 +177,7 @@ export const GATE_RULES: readonly GateRule[] = [
     scope: async ({ m, branchId }) => {
       const v = await one(sql`SELECT v.*, c.case_type FROM visits v LEFT JOIN patient_cases c ON c.id = v.case_id WHERE v.id = ${int(m[1])} AND v.deleted_at IS NULL`);
       if (!v) return null;
-      const p = await patientOf(Number(v.patient_id), branchId);
+      const p = await patientOf(Number(v.patient_id), Number(v.branch_id) === branchId ? null : branchId);
       if (!p || !(v.case_type ? v.case_type === "physiotherapy" : p.onlyPhysio || (p.physio && Boolean(v.treatment_type)))) return null;
       return { patientId: p.id, target: `${v.id}`,
         lines: lines(line("تاريخ الزيارة", ymd(v.visit_date)), line("النوع", v.treatment_type), line("الوصف", str(v.details) || str(v.notes))) };
@@ -191,7 +200,7 @@ export const GATE_RULES: readonly GateRule[] = [
     key: "invoice_delete", method: "DELETE", re: /^\/api\/invoices\/(\d+)$/, title: "حذف فاتورة", replay: "admin", needsReason: true,
     scope: async ({ m, branchId }) => {
       const i = await one(sql`SELECT * FROM invoices WHERE id = ${int(m[1])}`);
-      const p = i && Number(i.branch_id) === branchId ? await physioPatient(Number(i.patient_id), branchId) : null;
+      const p = i && Number(i.branch_id) === branchId ? await physioPatient(Number(i.patient_id), null) : null;
       if (!p) return null;
       return { patientId: p.id, target: `${i.id}`,
         lines: lines(line("الفاتورة", i.invoice_number), `المبلغ: ${formatMoney(i.total)}`, `المدفوع عليها: ${formatMoney(i.paid_amount ?? 0)}`) };
@@ -200,9 +209,10 @@ export const GATE_RULES: readonly GateRule[] = [
   },
   {
     key: "plan_delete", method: "DELETE", re: /^\/api\/physio\/plans\/(\d+)$/, title: "حذف خطّة علاج طبيعي", replay: "admin", needsReason: true,
+    branchOf: async ({ m }) => int((await one(sql`SELECT branch_id FROM physio_plans WHERE id = ${int(m[1])}`))?.branch_id) || null,
     scope: async ({ m, branchId }) => {
       const r = await one(sql`SELECT * FROM physio_plans WHERE id = ${int(m[1])}`);
-      const p = r && Number(r.branch_id) === branchId ? await patientOf(Number(r.patient_id), branchId) : null;
+      const p = r && Number(r.branch_id) === branchId ? await patientOf(Number(r.patient_id), null) : null;
       if (!p) return null;
       //  ما نُفّذ أو قيس أو طُبع لا يُمحى لأحد — يمرّ إلى بابه يقول «أوقفها بدل الحذف».
       const id = Number(r.id);
@@ -219,7 +229,7 @@ export const GATE_RULES: readonly GateRule[] = [
     key: "exam_cancel", method: "POST", re: /^\/api\/medical\/exams\/(\d+)\/cancel$/, title: "إلغاء معاينة علاج طبيعي", replay: "admin", needsReason: true,
     scope: async ({ m, body, branchId }) => {
       const e = await one(sql`SELECT * FROM medical_exams WHERE id = ${int(m[1])}`);
-      const p = e && e.case_type === "physiotherapy" && Number(e.branch_id) === branchId ? await patientOf(Number(e.patient_id), branchId) : null;
+      const p = e && e.case_type === "physiotherapy" && Number(e.branch_id) === branchId ? await patientOf(Number(e.patient_id), null) : null;
       if (!p) return null;
       return { patientId: p.id, target: `${e.id}`, reason: str(body?.reason) || null,
         lines: lines(line("كتبها", e.doctor_name), line("بتاريخ", ymd(e.signed_at ?? e.created_at)), line("التشخيص", str(e.diagnosis).slice(0, 200))) };
@@ -231,7 +241,7 @@ export const GATE_RULES: readonly GateRule[] = [
     key: "exam_request_cancel", method: "POST", re: /^\/api\/medical\/worklist\/cancel-request$/, title: "إلغاء طلب معاينة علاج طبيعي",
     replay: "requester", needsReason: true,
     scope: async ({ body, branchId }) => {
-      if (body?.caseType !== "physiotherapy") return null;
+      if (String(body?.caseType ?? "") !== "physiotherapy") return null;
       const p = await patientOf(int(body?.patientId), branchId);
       return p ? { patientId: p.id, target: `${p.id}`, reason: str(body?.reason) || null, lines: ["المريض في «معايناتي» ولم يُعاين بعد"] } : null;
     },
@@ -248,9 +258,10 @@ export const GATE_RULES: readonly GateRule[] = [
   },
   {
     key: "session_cancel", method: "POST", re: /^\/api\/physio\/sessions\/(\d+)\/cancel$/, title: "إلغاء جلسة منفَّذة", replay: "admin", needsReason: true,
+    branchOf: async ({ m }) => int((await one(sql`SELECT branch_id FROM physio_plan_sessions WHERE id = ${int(m[1])}`))?.branch_id) || null,
     scope: async ({ m, body, branchId }) => {
       const r = await one(sql`SELECT * FROM physio_plan_sessions WHERE id = ${int(m[1])} AND cancelled_at IS NULL`);
-      const p = r && Number(r.branch_id) === branchId ? await patientOf(Number(r.patient_id), branchId) : null;
+      const p = r && Number(r.branch_id) === branchId ? await patientOf(Number(r.patient_id), null) : null;
       return p ? { patientId: p.id, target: `${r.id}`, reason: str(body?.reason) || null,
         lines: lines(line("تاريخ الجلسة", ymd(r.session_date)), line("نفّذها", r.executed_by_name)) } : null;
     },
@@ -260,7 +271,7 @@ export const GATE_RULES: readonly GateRule[] = [
     key: "installment_cancel", method: "POST", re: /^\/api\/installments\/(\d+)\/cancel$/, title: "إلغاء خطّة أقساط", replay: "admin", needsReason: true,
     scope: async ({ m, body, branchId }) => {
       const r = await one(sql`SELECT i.*, c.case_type FROM installment_plans i LEFT JOIN patient_cases c ON c.id = i.case_id WHERE i.id = ${int(m[1])}`);
-      const p = r && Number(r.branch_id) === branchId ? await patientOf(Number(r.patient_id), branchId) : null;
+      const p = r && Number(r.branch_id) === branchId ? await patientOf(Number(r.patient_id), null) : null;
       if (!p || !(r.case_type ? r.case_type === "physiotherapy" : p.onlyPhysio)) return null;
       return { patientId: p.id, target: `${r.id}`, reason: str(body?.reason) || null,
         lines: [`المبلغ: ${formatMoney(r.total_amount)}`, `القسط: ${formatMoney(r.installment_amount)} × ${r.number_of_installments}`] };
@@ -276,7 +287,7 @@ export const GATE_RULES: readonly GateRule[] = [
     scope: async ({ m, body, branchId }) => {
       if (body?.decision === "reject") return null;
       const r = await one(sql`SELECT * FROM service_discount_requests WHERE id = ${int(m[1])} AND status = 'pending'`);
-      const p = r && r.department === "physiotherapy" && Number(r.branch_id) === branchId ? await patientOf(Number(r.patient_id), branchId) : null;
+      const p = r && r.department === "physiotherapy" && Number(r.branch_id) === branchId ? await patientOf(Number(r.patient_id), null) : null;
       if (!p) return null;
       const final = body?.finalPrice === undefined || body?.finalPrice === null || body?.finalPrice === "" ? r.proposed_final_price : Number(body.finalPrice);
       return { patientId: p.id, target: `${r.id}`, reason: str(body?.note) || null, lines: [`السعر: ${formatMoney(r.original_price)} ← ${formatMoney(final)}`] };
@@ -385,6 +396,23 @@ export function gateRuleFor(method: string, path: string): { rule: GateRule; m: 
     if (m) return { rule, m };
   }
   return null;
+}
+/**
+ * رقمٌ بصيغةٍ يقبلها كاتبُ النقطة (`Number` أو `parseInt`) ولا تطابقها القواعد — «123.0» و«+123» و«123abc»: يُردّ ولا يمرّ بلا اعتماد.
+ * والكلمةُ (`bulk`) ليست رقماً عند أحدٍ فتمرّ كما كانت.
+ */
+const LOOSE_RULES = GATE_RULES.filter((r) => r.re.source.includes("(\\d+)"))
+  .map((r) => ({ method: r.method, re: new RegExp(r.re.source.replaceAll("(\\d+)", "([^/]+)")) }));
+export function hasOddRowId(method: string, rawPath: string): boolean {
+  const segs = rawPath.toLowerCase().replace(/\/+$/, "").split("/");
+  return LOOSE_RULES.some((r) => {
+    const m = r.method === method ? r.re.exec(segs.join("/")) : null;
+    return Boolean(m && m.slice(1).some((x) => {
+      let id = x;
+      try { id = decodeURIComponent(x); } catch { /* كما هو */ }
+      return !/^\d+$/.test(id) && !(Number.isNaN(Number(id)) && Number.isNaN(parseInt(id, 10)));
+    }));
+  });
 }
 export async function stampOf(rule: GateRule, c: GateContext): Promise<string | null> {
   if (!rule.stamp) return null;

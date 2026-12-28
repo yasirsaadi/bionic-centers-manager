@@ -13,8 +13,8 @@ import { notifyChange } from "../live/updates";
 import { enqueueStaffEvent } from "../staff_telegram/outbox";
 import { closedBranchIds } from "../branches/closure";
 import { applyFreshUser } from "../auth/session_refresh";
-import { supervisorScopeBranch } from "./scope";
-import { gateRuleFor, stampOf, GATE_RULES, type GateContext, type GateRule } from "./rules";
+import { physioBranchOnly, supervisorScopeBranch } from "./scope";
+import { gateRuleFor, hasOddRowId, stampOf, GATE_RULES, type GateContext, type GateRule } from "./rules";
 import {
   ALREADY_PENDING_MESSAGE, APPROVAL_REASON_HEADER, APPROVAL_REASON_MESSAGE, APPROVAL_REASON_MIN, APPROVAL_REASON_REQUIRED_CODE, SENT_FOR_APPROVAL_CODE,
   SENT_FOR_APPROVAL_MESSAGE, SUPERVISOR_DRIFT_MESSAGE, isSupervisorManager, type SupervisorRequestRow,
@@ -104,11 +104,13 @@ async function supervisorGate(req: Req, res: Response, next: NextFunction) {
   const s = sessionOf(req);
   const path = canonicalPath(req.path);
   const hit = gateRuleFor(req.method, path);
-  if (!hit || !isSupervisorManager(s)) return next();
+  if (!isSupervisorManager(s)) return next();
+  if (hasOddRowId(req.method, req.path)) return res.status(400).json({ message: "رقمٌ غير صالح", error: "رقمٌ غير صالح" });
+  if (!hit) return next();
   try {
-    const branchId = await supervisorScopeBranch(s);
-    if (!branchId) return next();
     const { rule, m } = hit;
+    const branchId = rule.branchOf ? await physioBranchOnly(await rule.branchOf({ m })) : await supervisorScopeBranch(s);
+    if (!branchId) return next();
     const body = req.body && typeof req.body === "object" ? { ...req.body } : {};
     const ctx: GateContext = { m, body, branchId };
     const scope = await rule.scope(ctx);

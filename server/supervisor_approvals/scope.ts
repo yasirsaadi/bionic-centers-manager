@@ -7,8 +7,11 @@ import { scopeReachesPatient } from "../patients/branch_access";
 /** الفرعُ النشط إن كانت أوامرُ هذه الجلسة فيه تنتظر الاعتماد، وإلّا `null`. */
 export async function supervisorScopeBranch(s: any): Promise<number | null> {
   if (!isSupervisorManager(s)) return null;
-  const branchId = Number(s.branchId);
-  if (!Number.isInteger(branchId) || branchId <= 0) return null;
+  return physioBranchOnly(Number(s.branchId));
+}
+/** الفرعُ إن كان فيه علاجٌ طبيعيّ، وإلّا `null`. */
+export async function physioBranchOnly(branchId: number | null): Promise<number | null> {
+  if (!branchId || !Number.isInteger(branchId) || branchId <= 0) return null;
   return (await physioOfferingBranchIds()).has(branchId) ? branchId : null;
 }
 

@@ -14,6 +14,7 @@ import { registerRoutes } from "./routes";
 import { storage } from "./storage";
 import { runApprovalEscalationOnce } from "./approval_escalation/store";
 import { supervisorRequestsBadge } from "./supervisor_approvals/routes";
+import { hasOddRowId } from "./supervisor_approvals/rules";
 import { baghdadTodayYmd } from "@shared/visit_date";
 import { isSupervisorManager } from "@shared/supervisor_approval";
 
@@ -148,6 +149,27 @@ async function main() {
     same("أ٧د: والهديةُ تُحسب كما يحسبها الكاتب", [sent(gift), await costOf(px.id)], [SENT, 0]);
     const close = await http("POST", `/api/patients/${pd.id}/case-type/physiotherapy/close`, S.sup, { reason: "انتهى" });
     same("أ٨: وإغلاقُ القسم طلب", sent(close), SENT);
+
+    //  رقمٌ بصيغةٍ تقبلها النقطة ولا تطابقها القواعد لا يمرّ بلا اعتماد.
+    const vo = await visit(px, PC);
+    const odd: number[] = [];
+    for (const id of [`${vo}.0`, `+${vo}`, `0x${vo.toString(16)}`, `${vo}abc`, `%20${vo}`]) odd.push((await http("DELETE", `/api/visits/${id}`, S.sup, undefined, "صيغةٌ أخرى")).status);
+    same("أ٩: ورقمُ الصفّ بصيغةٍ أخرى يُردّ ولا يُحذف شيء", [odd, await visitLive(vo)], [[400, 400, 400, 400, 400], true]);
+    same("أ٩ب: وما ليس رقماً يمرّ إلى بابه", [hasOddRowId("DELETE", "/api/visits/bulk"), hasOddRowId("DELETE", "/api/visits/12"), hasOddRowId("DELETE", "/api/visits/1e2")], [false, false, true]);
+    //  خطّةُ ذي قار وهو في المركز أو في فرعٍ بلا علاجٍ طبيعيّ — نقطةُ الخطط تصلها بعلَمه، فتُحكم بفرعها.
+    const pdq = await patient(DQ);
+    const plan = async (patientId: number, branch: number) => Number((await q(`INSERT INTO physio_plans (patient_id, branch_id, title_ar, status) VALUES ($1,$2,'خطّةٌ مجرّبة','draft') RETURNING id`, [patientId, branch]))[0].id);
+    const planLive = async (id: number) => (await q(`SELECT 1 FROM physio_plans WHERE id=$1`, [id])).length;
+    const pl1 = await plan(pdq.id, DQ), pl2 = await plan(pdq.id, DQ);
+    const rpl = [await http("DELETE", `/api/physio/plans/${pl1}`, S.sup, undefined, "كُتبت خطأً"), await http("DELETE", `/api/physio/plans/${pl2}`, S.supLimb, undefined, "كُتبت خطأً")];
+    same("أ١٠: وخطّةُ فرعٍ آخر طلبٌ من أيّ فرعٍ نشط", [rpl.map(sent), await planLive(pl1), await planLive(pl2)], [[SENT, SENT], 1, 1]);
+    const rq = await openOf("plan_delete");
+    same("أ١٠ب: والطلبُ بفرع الخطّة، واعتمادُه يحذفها", [rq?.branch_id, (await approve(rq.id)).status, await planLive(pl2)], [DQ, 200, 0]);
+    const sess = Number((await q(`INSERT INTO physio_plan_sessions (plan_id, patient_id, branch_id, session_date, shift) VALUES ($1,$2,$3,$4,'morning') RETURNING id`, [pl1, pdq.id, DQ, TODAY]))[0].id);
+    const rs = await http("POST", `/api/physio/sessions/${sess}/cancel`, S.sup, { reason: "سُجّلت خطأً" });
+    same("أ١١: وإلغاءُ جلسةِ فرعٍ آخر كذلك", [sent(rs), (await q(`SELECT cancelled_at FROM physio_plan_sessions WHERE id=$1`, [sess]))[0].cancelled_at], [SENT, null]);
+    const vx = await visit(pdq, PC);
+    same("أ١٢: وزيارةٌ في فرعه لمريضٍ لم يعد يصله طلبٌ كذلك", [sent(await http("DELETE", `/api/visits/${vx}`, S.sup, undefined, "خطأ")), await visitLive(vx)], [SENT, true]);
 
     // ── ب ─────────────────────────────────────────────────────────────────────────────────────────────
     same("ب١: معاينةُ حذف القسم تُفتح له على العلاج الطبيعي وحده",
