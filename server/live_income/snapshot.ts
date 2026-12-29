@@ -11,7 +11,7 @@ import { belongsToActivePatientSql } from "../patients/active_patient";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import type { LiveIncomeSnapshot } from "@shared/live_income_push";
 import { baghdadClock } from "@shared/live_income_push";
-import type { LiveIncomeDetail } from "@shared/live_income_detail";
+import { partialPayment, type LiveIncomeDetail, type PartialCaseFacts } from "@shared/live_income_detail";
 
 function baghdadDay(now: Date) {
   const today = now.toLocaleDateString("en-CA", { timeZone: "Asia/Baghdad" });
@@ -78,6 +78,27 @@ export async function computeLivePhysioIncome(branchIds: readonly number[], now:
   return toSnapshot(today, now, list, byBranch);
 }
 
+/** حالُ أقسام الدفعات الآن (`partialPayment`): الكلفةُ وما دُفع عليها في كلّ الفروع والأيّام، وأفيها استرجاع، وما دفعه المريضُ بلا قسم. */
+async function partialFacts(caseIds: number[]): Promise<Map<number, PartialCaseFacts>> {
+  if (!caseIds.length) return new Map();
+  const cases = await db.select({ id: patientCases.id, patientId: patientCases.patientId, cost: patientCases.cost, status: patientCases.status })
+    .from(patientCases).where(inArray(patientCases.id, caseIds));
+  const sums = await db.select({
+    patientId: payments.patientId, caseId: payments.caseId,
+    paid: sql<string>`COALESCE(SUM(${payments.amount}), 0)`,
+    hasRefund: sql<boolean>`COALESCE(BOOL_OR(${payments.amount} < 0), false)`,
+  }).from(payments).where(inArray(payments.patientId, Array.from(new Set(cases.map((c) => c.patientId)))))
+    .groupBy(payments.patientId, payments.caseId);
+  return new Map(cases.map((c) => {
+    const own = sums.filter((s) => s.caseId === c.id);
+    const loose = sums.find((s) => s.patientId === c.patientId && s.caseId === null);
+    return [c.id, {
+      cost: Number(c.cost) || 0, paid: own.reduce((t, s) => t + (Number(s.paid) || 0), 0), hasRefund: own.some((s) => s.hasRefund === true),
+      unattributedPaid: Number(loose?.paid) || 0, closed: c.status === "closed",
+    }];
+  }));
+}
+
 /**
  * **تفصيلُ فرعٍ واحد** (§4.ic): كلُّ صفٍّ يدخل رقمَ الفرع — ساعتُه ببغداد، ومبلغُه (والاسترجاعُ سالب)، وقسمُه ونوعُ علاجه، ومريضُه، ومَن سجّله
  * (`payments.created_by` — ترحيل ٢٢٥ — ثمّ أوّلُ سطر تدقيق `payment`/`create` ثمّ كاتبُ الزيارة التي أنشأته، وإلّا `null` ⟵ «غير معروف»). الأحدثُ أوّلاً.
@@ -94,7 +115,7 @@ export async function computeLiveIncomeDetail(branchId: number, opts: { physio: 
     (SELECT su.display_name FROM visits v JOIN system_users su ON su.id = v.created_by WHERE v.id = ${payments.visitId}))`;
   const list = await db.select({
     id: payments.id, date: payments.date, amount: payments.amount, patientId: payments.patientId,
-    patientName: patients.name, patientCode: patients.patientCode, caseType: patientCases.caseType,
+    patientName: patients.name, patientCode: patients.patientCode, caseType: patientCases.caseType, caseId: patientCases.id,
     treatmentType: payments.paymentTreatmentType, sessionCount: payments.sessionCount, isFree: payments.isFreeSessions, staff,
   })
     .from(payments)
@@ -104,9 +125,12 @@ export async function computeLiveIncomeDetail(branchId: number, opts: { physio: 
     .orderBy(desc(payments.date), desc(payments.id));
   // **الصفُّ الصفريّ لا يُعرض** (طلبُ المالك ٢٠٢٦-١٢-١٣ «لا تعرض الجلسات الصفرية بكل حالاتها»): جلساتُ الباكيت المُهداة وأيُّ صفٍّ بلا مبلغ
   // ليست وارداً — والمجموعُ لا يتغيّر بحذفها. والاسترجاعُ (سالب) يبقى صفّاً، ومجموعُه في `refunded` لا في `total`.
-  const rows = list.filter((r) => (Number(r.amount) || 0) !== 0).map((r) => {
+  const shown = list.filter((r) => (Number(r.amount) || 0) !== 0);
+  const facts = await partialFacts(Array.from(new Set(shown.flatMap((r) => (r.caseId != null && Number(r.amount) > 0 ? [r.caseId] : [])))));
+  const rows = shown.map((r) => {
     const at = r.date ? new Date(r.date) : null;
     return {
+      partial: partialPayment({ ...r, amount: Number(r.amount) || 0 }, r.caseId != null ? facts.get(r.caseId) : null),
       id: r.id, at: at ? at.toISOString() : "", time: at ? baghdadClock(at) ?? "" : "", amount: Number(r.amount) || 0,
       patientId: r.patientId, patientName: r.patientName, patientCode: r.patientCode ?? null, caseType: r.caseType ?? null,
       treatmentType: r.treatmentType ?? null, sessionCount: r.sessionCount ?? null, isFree: r.isFree === true,
