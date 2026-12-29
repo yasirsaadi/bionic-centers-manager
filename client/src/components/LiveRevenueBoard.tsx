@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatNumber } from "@shared/digits";
-import { liveIncomeServiceText, staffText, type LiveIncomeDetail, type LiveIncomeDetailRow } from "@shared/live_income_detail";
+import { liveIncomeServiceText, partialPaymentText, staffText, type LiveIncomeDetail, type LiveIncomeDetailRow } from "@shared/live_income_detail";
 
 interface BranchRow {
   id: number;
@@ -129,6 +129,9 @@ function DetailRow({ r, hidden }: { r: LiveIncomeDetailRow; hidden: boolean }) {
               </Link>}
         </p>
         <p className="text-xs text-slate-600 break-words">{liveIncomeServiceText(r)}</p>
+        {r.partial && (
+          <p className="text-xs font-bold text-red-700 break-words" data-testid={`detail-partial-${r.id}`}>{partialPaymentText(r.partial, hidden ? PRIVACY_MASK : undefined)}</p>
+        )}
         <p className="text-xs text-slate-500">سجّله: {staffText(r.staff)}</p>
       </div>
       <span className={`shrink-0 text-sm font-bold tabular-nums ${!hidden && r.amount < 0 ? "text-red-700" : "text-slate-800"}`} dir="ltr">

@@ -9,7 +9,7 @@ import express from "express";
 import { createServer } from "http";
 import { readFileSync } from "fs";
 import { pool } from "./db";
-import { liveIncomeServiceText, staffText, UNKNOWN_STAFF } from "@shared/live_income_detail";
+import { liveIncomeServiceText, partialPayment, partialPaymentText, staffText, UNKNOWN_STAFF } from "@shared/live_income_detail";
 import { baghdadClock } from "@shared/live_income_push";
 
 const DBURL = process.env.DATABASE_URL || "";
@@ -180,6 +180,40 @@ async function main() {
     const row2 = (id: number) => (dB2.body?.rows ?? []).find((r: any) => r.id === id);
     same("هـ١. `created_by` أوّلاً (ولو خالفه سطرُ التدقيق)، والصفُّ الذي كان «غير معروف» صار باسمه",
       [row2(y1)?.staff, row2(y4)?.staff], ["علي المحاسب", "زينب الاستقبال"]);
+
+    console.log("\n── و. «دفعة جزئية» — المتبقي الفعليّ الآن، ولا باقيَ غيرَ حقيقيّ (٢٠٢٦-١٢-٢٩) ──");
+    const DEV = "أجهزة علاج طبيعي";
+    const part = async (name: string, cost: number, extra: { status?: string } = {}) => {
+      const p = await patient(B, name); const c = await kase(p.id, B, "physiotherapy");
+      await q(`UPDATE patient_cases SET cost=$2, status=$3 WHERE id=$1`, [c, cost, extra.status ?? "active"]);
+      return { p: p.id, c };
+    };
+    const old = { when: "now() at time zone 'utc' - interval '9 days'" };
+    const h = await part("عشر دفعت نصفها", 350000); const w1 = await pay(h.p, B, h.c, 175000, { type: DEV, sessions: 10 });
+    const f = await part("عشر كاملة", 350000); const w2 = await pay(f.p, B, f.c, 350000, { type: DEV, sessions: 10 });
+    const d = await part("خصم مدفوع", 250000); const w3 = await pay(d.p, B, d.c, 250000, { type: DEV, sessions: 10 });
+    const o = await part("كاملة ودين سابق", 385000); await pay(o.p, B, o.c, 175000, { ...old, type: DEV, sessions: 10 }); const w4 = await pay(o.p, B, o.c, 35000, { type: DEV, sessions: 1 });
+    const n = await part("تجديد", 700000); await pay(n.p, B, n.c, 350000, { ...old, type: DEV, sessions: 10 }); const w5 = await pay(n.p, B, n.c, 175000, { type: DEV, sessions: 10 });
+    const e = await part("أكمل في ذي قار", 350000); const w6 = await pay(e.p, B, e.c, 175000, { type: DEV, sessions: 10 }); await pay(e.p, Z, e.c, 100000);
+    const g = await part("أكمل كلّه", 350000); const w7 = await pay(g.p, B, g.c, 175000, { type: DEV, sessions: 10 }); await pay(g.p, B, g.c, 175000);
+    const rf = await part("استرجاع", 350000); const w8 = await pay(rf.p, B, rf.c, 300000, { type: DEV, sessions: 10 }); await pay(rf.p, B, rf.c, -100000, old);
+    const cl = await part("مغلق", 350000, { status: "closed" }); const w9 = await pay(cl.p, B, cl.c, 175000, { type: DEV, sessions: 10 });
+    const un = await part("بلا قسم", 350000); const w10 = await pay(un.p, B, un.c, 175000, { type: DEV, sessions: 10 }); await pay(un.p, B, null, 175000, old);
+    const dP = (await as(ADMIN, `/api/dashboard/live-revenue/${B}/details`)).body;
+    const pt = (id: number) => { const r = (dP?.rows ?? []).find((x: any) => x.id === id); return r === undefined ? "لا سطر" : r.partial; };
+    same("و١. **نصفُ الثمن**: الباقي 175,000 من 350,000، بالنصّ الذي وافق عليه المالك",
+      [pt(w1), partialPaymentText(pt(w1) as any)], [{ remaining: 175000, of: 350000 }, "دفعة جزئية: الباقي 175,000 من 350,000"]);
+    same("و٢. المدفوعُ كاملاً، والمخصومُ المدفوعُ كاملاً: لا شيء", [pt(w2), pt(w3)], [null, null]);
+    same("و٣. جلسةٌ دُفعت بسعرها وعلى المريض باقٍ من شراءٍ سابق: سطرُها كما هو", pt(w4), null);
+    same("و٤. تجديدٌ بعد شراءٍ مسدَّد: «من» ثمنُ هذا الشراء لا كلفةُ القسم كلُّها", pt(w5), { remaining: 175000, of: 350000 });
+    same("و٥. **الباقي الآن**: قسطٌ في فرعٍ آخر ينقصه، وإكمالُه يُزيله", [pt(w6), pt(w7)], [{ remaining: 75000, of: 350000 }, null]);
+    same("و٦. **لا باقيَ غيرَ مؤكَّد**: استرجاعٌ في القسم · قسمٌ مغلق · مالٌ بلا قسم يغطّيه", [pt(w8), pt(w9), pt(w10)], [null, null, null]);
+    same("و٧. طرفٌ دُفع جزءٌ من ثمنه: الباقي من كلفة قسمه؛ والاسترجاعُ بلا ملاحظة",
+      [pt(y3), pt(y5), partialPayment({ caseType: "prosthetic", treatmentType: null, sessionCount: null, amount: 500000 }, { cost: 1000000, paid: 500000, hasRefund: false, unattributedPaid: 0, closed: false })],
+      [{ remaining: 491000, of: 1000000 }, null, { remaining: 500000, of: 1000000 }]);
+    same("و٨. مجموعُ النافذة = بطاقتُها كما كان", dP?.total, ((await as(ADMIN, "/api/dashboard/live-revenue")).body?.branches ?? []).find((b: any) => b.id === B)?.today);
+    same("و٩. العينُ تُخفي رقمَي الملاحظة", [partialPaymentText({ remaining: 175000, of: 350000 }, "••••"), /partialPaymentText\(r\.partial, hidden \? PRIVACY_MASK : undefined\)/.test(boardSrc)], ["دفعة جزئية: الباقي •••• من ••••", true]);
+
     const { storage } = await import("./storage");
     const { paymentActorMiddleware } = await import("./payments/payment_actor");
     const inReq = await new Promise<number>((resolve, reject) => {
