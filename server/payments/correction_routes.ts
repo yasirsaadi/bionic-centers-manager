@@ -22,6 +22,7 @@ import {
   approveCorrection, rejectCorrection, listCorrectionRequests, countPendingCorrections, listMyCorrectionRequests,
   CorrectionError,
 } from "./correction_store";
+import { parseOldCaseCostInput } from "@shared/old_case_cost";
 
 /**
  * يُفعّل لحامل «طلب تصحيح المدفوعات» تنبيهَ «قرار طلبه» مرّةً حين يُشعَل المفتاح (§4.hh) — وما يطفئه المسؤولُ بعدها من
@@ -105,11 +106,12 @@ export function registerPaymentCorrectionRoutes(app: Express, isAuthenticated: a
         requestId: Number(req.params.id),
         actor: actorOf(req),
         decisionNote: req.body?.decisionNote ?? null,
+        oldCaseCost: parseOldCaseCostInput(req.body?.oldCaseCost), delegated: esc.delegated,
       });
       await noteEscalationDecided(req, "fcr", Number(req.params.id), "approved", esc.delegated);
       res.json(out);
     } catch (err: any) {
-      if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message });
+      if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message, ...(err.data ? { code: err.code, ...err.data } : {}) });
       //  ══ **ولا رفضٌ عارٍ يخرج من معالجٍ غيرِ متزامن** (§4.hh) ══
       //  `throw err` في Express 4 رفضٌ غيرُ ملتقَط: لا يصل الطلبَ ردٌّ وتدور شاشةُ المسؤول بلا نهاية. والاعتمادُ معاملةٌ واحدة ترتدّ
       //  كلُّها (الدفعةُ والقيدُ وحالةُ الطلب) — فـ«لم يتغيّر شيء» صادقة، والطلبُ باقٍ معلَّقاً.

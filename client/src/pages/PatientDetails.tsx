@@ -1,3 +1,5 @@
+import { useOldCaseCost, errorFromBody } from "@/components/OldCaseCostDialog";
+import type { OldCaseCostInput } from "@shared/old_case_cost";
 import { useSupervisorRequests } from "@/hooks/use-supervisor-requests";
 import { PHYSIO_RETIRED_TREATMENT_TYPES, PHYSIO_KNOWN_TREATMENT_PRICES, PHYSIO_PRICES_BEFORE_2026_11 } from "@shared/pricing";
 import { physioRefundPrices } from "@shared/patient_refunds";
@@ -611,7 +613,7 @@ export default function PatientDetails() {
   // الدفعات، القسم ب، 2026-08-29): تغييرٌ محميّ يعود ٢٠٢ («طلبٌ معلَّق») لا
   // يُطبَّق فوراً — **ولا تحديثَ تفاؤليّاً** لبيانات الدفعة في تلك الحالة.
   const updatePaymentFull = useMutation({
-    mutationFn: async (data: {paymentId: number, amount: number, notes: string | null, sessionCount: number | null, paymentTreatmentType: string | null, customDate?: string, isFreeSessions?: boolean, reason?: string, giftCount?: number}) => {
+    mutationFn: async (data: {paymentId: number, amount: number, notes: string | null, sessionCount: number | null, paymentTreatmentType: string | null, customDate?: string, isFreeSessions?: boolean, reason?: string, giftCount?: number, oldCaseCost?: OldCaseCostInput}) => {
       const res = await fetch(`/api/payments/${data.paymentId}`, {
         method: "PATCH",
         headers: {"Content-Type": "application/json"},
@@ -619,13 +621,15 @@ export default function PatientDetails() {
           amount: data.amount, notes: data.notes, sessionCount: data.sessionCount,
           paymentTreatmentType: data.paymentTreatmentType, customDate: data.customDate,
           isFreeSessions: data.isFreeSessions, reason: data.reason,
+          //  نُقلت الدفعةُ إلى قسمٍ آخر وبقيت كلفةُ القديم ⟵ يسأل الخادمُ قبل الحفظ (§4.kl).
+          oldCaseCost: data.oldCaseCost ?? "ask",
           ...(data.giftCount && data.giftCount > 0 ? { giftCount: data.giftCount } : {}),
         }),
         credentials: "include",
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({} as any));
-        throw new Error(err?.message || t.patientDetails.failedToUpdateSession);
+        throw errorFromBody(err, t.patientDetails.failedToUpdateSession);
       }
       return { pending: res.status === 202 };
     },
@@ -636,6 +640,7 @@ export default function PatientDetails() {
     //  كان يُبطل مفتاحين فقط؛ `invalidatePatientData` تضيف السجلَّ وشارةَ
     //  المعاينات والمحاسبةَ — نفسُ الدالّة التي يستعملها كلُّ بابٍ ماليّ آخر.
     onSuccess: ({ pending }) => {
+      oldCost.clear();
       setEditingPayment(null);
       if (pending) {
         //  لم يتغيّر المال — وتغيّر وسمُ الصفّ («بانتظار اعتماد المسؤول»، §4.hh) وقائمةُ «طلباتي»: هذان وحدهما يُجلبان.
@@ -650,10 +655,14 @@ export default function PatientDetails() {
       invalidatePatientData(queryClient, Number(id));
       toast({ title: "تم الحفظ", description: "تم تصحيح الدفعة مباشرةً" });
     },
-    onError: (error: any) => {
+    onError: (error: any, vars) => {
+      if (oldCost.caught(error, vars)) return;
       toast({ title: "خطأ", description: error.message, variant: "destructive" });
     },
   });
+
+  const oldCost = useOldCaseCost<Parameters<typeof updatePaymentFull.mutate>[0]>(
+    (vars, oldCaseCost) => updatePaymentFull.mutate({ ...vars, oldCaseCost }), updatePaymentFull.isPending);
 
   //  «انسبها إلى قسمها» (§4.hh) — للمسؤول العام: دفعةٌ «بلا قسم» تعود إلى قسمها فتعدّها بطاقتُه.
   const rehomePayment = useMutation({
@@ -2800,6 +2809,8 @@ export default function PatientDetails() {
         patientId={patient.id}
         target={{ episodeId: reverseAfterDeleteEpisodeId }}
       />
+
+      {oldCost.dialog}
 
       {/* Session-count correction — counts only, never money. */}
       <PhysioPlanDialog

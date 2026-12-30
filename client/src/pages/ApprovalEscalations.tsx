@@ -1,3 +1,5 @@
+import { useOldCaseCost, errorFromBody } from "@/components/OldCaseCostDialog";
+import type { OldCaseCostInput } from "@shared/old_case_cost";
 // **طلبات محوّلة إليك** (§4.jy — قرارُ المالك ٢٠٢٦-١٢-١٨): طلبٌ ماليّ لم يقرّره المسؤولُ خلال المهلة يتحوّل إلى مدير فرعه.
 // المديرُ يعتمده أو يرفضه من هنا، والقرارُ يمرّ بباب نوعه القائم نفسِه (حارسُه وتدقيقُه وتنبيهُ الطالب). وأوّلُ قرارٍ يُغلق الطلب:
 // ما قرّره المسؤولُ يظهر هنا «أُغلق» باسمه. والمسؤولُ يرى القائمةَ نفسَها قسماً في «طلبات التصحيح».
@@ -56,26 +58,35 @@ export function ApprovalEscalationsList({ owner = false }: { owner?: boolean }) 
   const [warnNegative, setWarnNegative] = useState(false);
 
   const decide = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (v: { oldCaseCost?: OldCaseCostInput }) => {
       if (!pending) return;
       const { item, decision } = pending;
       const body: Record<string, unknown> = { [item.noteKey]: note.trim() || null };
       if (decision === "approve" && item.askHospital) body.deductHospital = deduct;
       //  الاسترجاعُ يُرسل قرارَ الكلفة دائماً — بلاه يقع الخادمُ على الافتراض صامتاً.
       if (decision === "approve" && item.refund) body.reduceCost = reduce;
-      await apiRequest("POST", decision === "approve" ? item.approvePath : item.rejectPath, body);
+      //  اعتمادُ نقل دفعةٍ إلى قسمٍ آخر: الخادمُ يُري ما يبقى على القسم القديم قبل التنفيذ (§4.kl).
+      if (decision === "approve" && item.kind === "fcr") body.oldCaseCost = v.oldCaseCost ?? "ask";
+      const res = await fetch(decision === "approve" ? item.approvePath : item.rejectPath, {
+        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify(body),
+      });
+      if (!res.ok) throw errorFromBody(await res.json().catch(() => null), "حاول مرة أخرى");
     },
     onSuccess: () => {
       toast({ title: pending?.decision === "approve" ? "اعتُمد الطلب" : "رُفض الطلب" });
+      oldCost.clear();
       setPending(null);
       queryClient.invalidateQueries({ queryKey: ESCALATIONS_KEY });
       queryClient.invalidateQueries({ queryKey: ["/api/sidebar/badges"] });
     },
-    onError: (e: Error) => {
+    onError: (e: Error, v) => {
+      if (oldCost.caught(e, v)) return;
       toast({ title: "لم يُنفَّذ القرار", description: e.message, variant: "destructive" });
       queryClient.invalidateQueries({ queryKey: ESCALATIONS_KEY });
     },
   });
+
+  const oldCost = useOldCaseCost<{ oldCaseCost?: OldCaseCostInput }>((_v, oldCaseCost) => decide.mutate({ oldCaseCost }), decide.isPending);
 
   const items = data?.items ?? [];
   const open = items.filter((i) => i.open);
@@ -149,7 +160,7 @@ export function ApprovalEscalationsList({ owner = false }: { owner?: boolean }) 
           <AlertDialogFooter className="gap-2">
             <AlertDialogCancel disabled={decide.isPending}>إلغاء</AlertDialogCancel>
             <Button onClick={() => (pending?.decision === "approve" && pending.item.reserve && pending.item.reserve.amount > pending.item.reserve.balance
-                ? setWarnNegative(true) : decide.mutate())} disabled={decide.isPending || noteMissing || deductMissing}
+                ? setWarnNegative(true) : decide.mutate({}))} disabled={decide.isPending || noteMissing || deductMissing}
               variant={pending?.decision === "reject" ? "destructive" : "default"} data-testid="button-escalation-confirm">
               {decide.isPending && <Loader2 className="h-4 w-4 animate-spin ml-1" />}
               {pending?.decision === "approve" ? "اعتماد" : "رفض"}
@@ -160,8 +171,9 @@ export function ApprovalEscalationsList({ owner = false }: { owner?: boolean }) 
       {pending?.item.reserve && (
         <NegativeReserveConfirm open={warnNegative} boxLabel={pending.item.reserve.boxLabel} balance={pending.item.reserve.balance}
           amount={pending.item.reserve.amount} action="السحب المعتمَد"
-          onBack={() => setWarnNegative(false)} onConfirm={() => { setWarnNegative(false); decide.mutate(); }} />
+          onBack={() => setWarnNegative(false)} onConfirm={() => { setWarnNegative(false); decide.mutate({}); }} />
       )}
+      {oldCost.dialog}
     </div>
   );
 }
