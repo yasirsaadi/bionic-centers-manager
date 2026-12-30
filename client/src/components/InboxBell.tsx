@@ -14,7 +14,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import { armInboxChime, playInboxChime } from "@/lib/inbox_chime";
 import { claimAnnouncement } from "@/lib/inbox_announce";
-import { disablePush, enablePush, pushState, syncPushOnLoad, type PushState } from "@/lib/web_push";
+import { disablePush, enablePush, pushState, syncPushOnLoad, type PushState, type PushSyncResult } from "@/lib/web_push";
 import { formatDateTime, formatNumber } from "@shared/digits";
 import { freshInboxItems, type StaffInboxItem, type StaffInboxPage } from "@shared/staff_inbox";
 
@@ -209,16 +209,19 @@ export function InboxWatcher() {
   toastsRef.current = toasts;
 
   useEffect(() => armInboxChime(), []);
+  //  التكملة ٢ (٢٠٢٦-١٢-٣٠): الاشتراكُ زال على هذا الجهاز ولم يُعَد بلا ضغطة ⟵ شريطٌ أحمر ظاهر.
+  const [pushLost, setPushLost] = useState(false);
+  const onSync = (r: PushSyncResult) => { setPushLost(r === "needs-tap"); };
   //  ترحيل ٢١٢ — جهازٌ مفعَّلٌ يُربط بصاحب الجلسة الحاليّة، والضغطُ على إشعار الهاتف والتطبيقُ مفتوح ينقل إلى صفحته.
   useEffect(() => {
-    void syncPushOnLoad();
+    void syncPushOnLoad().then(onSync);
     //  **وعند العودة إلى التطبيق أيضاً** (طلبُ المالك ٢٠٢٦-١٢-١٩): الآيفونُ يعيد التطبيقَ من الخلفية بلا تحميلٍ جديد، فإن محت خدمةُ الدفع
     //  جهازَه (٤١٠) بقي بلا إشعاراتٍ حتى يُغلَق التطبيقُ ويُفتح. فكلُّ عودةٍ تربطه ثانيةً — مرّةً في عشر دقائق على الأكثر.
     let lastSync = Date.now();
     const onVisible = () => {
       if (document.visibilityState !== "visible" || Date.now() - lastSync < 10 * 60_000) return;
       lastSync = Date.now();
-      void syncPushOnLoad();
+      void syncPushOnLoad().then(onSync);
     };
     document.addEventListener("visibilitychange", onVisible);
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return () => document.removeEventListener("visibilitychange", onVisible);
@@ -267,5 +270,31 @@ export function InboxWatcher() {
     });
   }, [data, visibleTick]);
 
-  return null;
+  return pushLost ? <PushLostBanner onDone={() => setPushLost(false)} /> : null;
+}
+
+/**
+ * **«إشعاراتُ الهاتف توقّفت على هذا الجهاز»** (التكملة ٢ — ٢٠٢٦-١٢-٣٠): صاحبُ الجهاز فعّلها ولم يوقفها، والاشتراكُ زال (الآيفونُ يُسقطه
+ * أحياناً والتطبيقُ مغلق) ولم يقبل المتصفّحُ إعادتَه بلا ضغطة — فلا يبقى بلا إشعاراتٍ وهو لا يعلم. ضغطةٌ واحدة تعيده.
+ */
+export function PushLostBanner({ onDone }: { onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  return (
+    <div dir="rtl" role="alert" data-testid="push-lost-banner"
+      className="fixed inset-x-2 z-[60] mx-auto max-w-md rounded-lg border border-red-300 bg-red-50 text-red-900 shadow-lg px-3 py-2 text-sm flex flex-wrap items-center gap-2"
+      style={{ top: "calc(env(safe-area-inset-top, 0px) + 8px)" }}>
+      <BellRing className="w-4 h-4 shrink-0 text-red-600" />
+      <span className="flex-1 min-w-[180px]">{msg ?? "إشعاراتُ الهاتف توقّفت على هذا الجهاز دون أن توقفها — اضغط لإعادة تفعيلها."}</span>
+      <Button size="sm" className="h-7 text-xs bg-red-600 hover:bg-red-700" disabled={busy} data-testid="button-push-restore"
+        onClick={async () => {
+          setBusy(true); setMsg(null);
+          const r = await enablePush();
+          setBusy(false);
+          if (r.ok) onDone();
+          else setMsg(r.reason === "denied" ? "إذنُ الإشعارات مرفوض — اسمح به من إعدادات الهاتف لتطبيق بايونك ثمّ عُد." : "تعذّرت إعادةُ التفعيل — حاول ثانيةً.");
+        }}>{busy ? "جارٍ التفعيل…" : "أعِد التفعيل"}</Button>
+      <button type="button" aria-label="إغلاق" className="text-red-700 px-1" onClick={onDone} data-testid="button-push-lost-close">✕</button>
+    </div>
+  );
 }
