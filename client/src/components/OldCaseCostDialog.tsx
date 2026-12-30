@@ -5,7 +5,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
-  OLD_CASE_COST_QUESTION, oldCaseCostOptionText, oldCaseCostQuestionText,
+  OLD_CASE_COST_QUESTION, oldCaseCostOptionText, oldCaseCostQuestionText, oldCaseCostStamp,
   type OldCaseCostInput, type OldCaseCostQuestion,
 } from "@shared/old_case_cost";
 import { caseCostCaseLabel } from "@shared/payment_correction_access";
@@ -51,7 +51,7 @@ export function OldCaseCostDialog({ question, busy, onAnswer, onClose }: {
                 return (
                   <Button key={o.action} type="button" variant={i === 0 && o.action !== "keep" ? "default" : "outline"} disabled={busy}
                     className="w-full h-auto min-h-11 flex-col items-start whitespace-normal text-right gap-0.5 py-2"
-                    data-testid={`old-case-cost-${o.action}`} onClick={() => onAnswer({ action: o.action, cost: o.cost })}>
+                    data-testid={`old-case-cost-${o.action}`} onClick={() => onAnswer({ action: o.action, cost: o.cost, seen: oldCaseCostStamp(question) })}>
                     <span className="font-bold">{text.title}</span>
                     <span className="text-xs font-normal opacity-90">{text.hint}</span>
                   </Button>

@@ -13,8 +13,14 @@ export const OLD_CASE_COST_QUESTION = "old_case_cost_question";
 /** `clear`: الكلفةُ = ما بقي مدفوعاً فيه (صفرٌ إن لم يبقَ شيء) · `lower`: يعود المتبقّي كما كان قبل النقل · `keep`: لا تُمسّ. */
 export type OldCaseCostAction = "clear" | "lower" | "keep";
 
-/** `"ask"` = اسألني إن بقي شيء · والجوابُ يحمل الكلفةَ التي رآها صاحبُه، فإن اختلفت عند التطبيق يُسأل من جديد. وبلا الحقل ⟵ السلوكُ القديم. */
-export type OldCaseCostInput = "ask" | { action: OldCaseCostAction; cost: number };
+/** `"ask"` = اسألني إن بقي شيء · والجوابُ يحمل الكلفةَ المختارة و`seen` (بصمةُ الأرقام التي رآها صاحبُه)، فإن اختلفت عند التطبيق يُسأل من
+ *  جديد — «صفّر» كلفتُها صفرٌ دائماً فلا تكشف وحدَها كلفةً زادها غيرُه والنافذةُ مفتوحة. وبلا الحقل ⟵ السلوكُ القديم. */
+export type OldCaseCostInput = "ask" | { action: OldCaseCostAction; cost: number; seen: string };
+
+/** بصمةُ ما عُرض: القسمُ وكلفتُه ومدفوعُه ومتبقّيه قبل النقل. */
+export function oldCaseCostStamp(q: { caseId: number; cost: number; paid: number; remainingBefore: number }): string {
+  return [q.caseId, q.cost, q.paid, q.remainingBefore].join(":");
+}
 
 export interface OldCaseCostOption { action: OldCaseCostAction; cost: number; remaining: number }
 
@@ -56,8 +62,8 @@ export function oldCaseCostOptions(p: {
 export function parseOldCaseCostInput(raw: unknown): OldCaseCostInput | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (raw === "ask") return "ask";
-  const a = (raw as any)?.action, c = (raw as any)?.cost;
-  if ((a === "clear" || a === "lower" || a === "keep") && typeof c === "number" && Number.isFinite(c)) return { action: a, cost: c };
+  const a = (raw as any)?.action, c = (raw as any)?.cost, seen = (raw as any)?.seen;
+  if ((a === "clear" || a === "lower" || a === "keep") && typeof c === "number" && Number.isFinite(c) && typeof seen === "string") return { action: a, cost: c, seen };
   return "ask";
 }
 

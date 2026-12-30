@@ -3,7 +3,7 @@
 import { sql } from "drizzle-orm";
 import { costEntries } from "@shared/schema";
 import {
-  OLD_CASE_COST_QUESTION, oldCaseCostOptions, oldCaseCostQuestionText,
+  OLD_CASE_COST_QUESTION, oldCaseCostOptions, oldCaseCostQuestionText, oldCaseCostStamp,
   type OldCaseCostInput, type OldCaseCostQuestion,
 } from "@shared/old_case_cost";
 import { caseCostCaseLabel } from "@shared/payment_correction_access";
@@ -53,7 +53,8 @@ export async function settleOldCaseCostTx(tx: any, p: {
   }
   const options = oldCaseCostOptions({ ...figures, blocked: blocked !== null })!;
   const input = p.input;
-  const chosen = input === "ask" ? undefined : options.find((o) => o.action === input.action && o.cost === input.cost);
+  const seenNow = oldCaseCostStamp({ caseId: now.id, cost: now.cost, paid: now.paid, remainingBefore: was.cost - was.paid });
+  const chosen = input === "ask" || input.seen !== seenNow ? undefined : options.find((o) => o.action === input.action && o.cost === input.cost);
   const label = caseCostCaseLabel(now.caseType);
 
   if (!chosen) {

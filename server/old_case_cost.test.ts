@@ -13,7 +13,7 @@ import { pool, db } from "./db";
 import { storage } from "./storage";
 import { registerRoutes } from "./routes";
 
-import { oldCaseCostOptions, parseOldCaseCostInput } from "@shared/old_case_cost";
+import { oldCaseCostOptions, oldCaseCostStamp, parseOldCaseCostInput } from "@shared/old_case_cost";
 import { OLD_CASE_COST_DELEGATED_MESSAGE } from "./payments/old_case_cost";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -186,8 +186,11 @@ async function main() {
   const pay = async (pid: number, caseId: number, amount: number, tag: string) => (await q<{ id: number }>(
     `INSERT INTO payments (patient_id, branch_id, amount, case_id, payment_treatment_type, notes) VALUES ($1,1,$2,$3,$4,'دفعة') RETURNING id`,
     [pid, amount, caseId, tag]))[0].id;
-  const move = (id: number, oldCaseCost?: any, tag = "مساند طبية", s = S.admin) =>
-    http("PATCH", `/api/payments/${id}`, s, { paymentTreatmentType: tag, reason: `نُقلت ${MARK}`, ...(oldCaseCost === undefined ? {} : { oldCaseCost }) });
+  /** كالشاشة: الجوابُ يُرسَل ببصمة السؤال الذي عُرض الآن — إلّا إن أُعطيت بصمةٌ بعينها. */
+  const answering = async (send: (c: any) => Promise<any>, c: any) =>
+    send(c?.action && c.seen === undefined ? { ...c, seen: oldCaseCostStamp((await send("ask")).body.question) } : c);
+  const move = (id: number, oldCaseCost?: any, tag = "مساند طبية", s = S.admin) => answering((c) =>
+    http("PATCH", `/api/payments/${id}`, s, { paymentTreatmentType: tag, reason: `نُقلت ${MARK}`, ...(c === undefined ? {} : { oldCaseCost: c }) }), oldCaseCost);
   const tagOf = async (id: number) => (await q<any>(`SELECT payment_treatment_type t FROM payments WHERE id=$1`, [id]))[0].t;
   const caseOf = async (pid: number, t: string) => (await q<any>(`SELECT id, cost FROM patient_cases WHERE patient_id=$1 AND case_type=$2`, [pid, t]))[0] ?? null;
   const ledgerSum = async (pid: number) => Number((await q<any>(`SELECT COALESCE(SUM(amount),0) s FROM cost_entries WHERE patient_id=$1`, [pid]))[0].s);
@@ -199,8 +202,8 @@ async function main() {
       [oldCaseCostOptions({ costBefore: 0, paidBefore: 300, costNow: 0, paidNow: 0, blocked: false }),
        oldCaseCostOptions({ costBefore: 300, paidBefore: 300, costNow: 0, paidNow: 0, blocked: false })], [null, null]);
     same("أ٢. قراءةُ الجواب: غائبٌ ⟵ السلوكُ القديم، والمشوَّه ⟵ يُسأل",
-      [parseOldCaseCostInput(undefined), parseOldCaseCostInput({ action: "clear" }), parseOldCaseCostInput({ action: "keep", cost: 5 })],
-      [undefined, "ask", { action: "keep", cost: 5 }]);
+      [parseOldCaseCostInput(undefined), parseOldCaseCostInput({ action: "clear" }), parseOldCaseCostInput({ action: "keep", cost: 5 }), parseOldCaseCostInput({ action: "keep", cost: 5, seen: "1:2:3:4" })],
+      [undefined, "ask", "ask", { action: "keep", cost: 5, seen: "1:2:3:4" }]);
 
     console.log("\n── ب. واقعةُ المالك: ٣٠٠ ألف على العلاج الطبيعي وهي للمساند ──");
     const mk = async (label: string, cost: number, paid: number[], opt: { support?: number } = {}) => {
@@ -220,6 +223,12 @@ async function main() {
       ["روبوت", 300000, 300000, [], null]);
     const stale = await move(b.ids[0], { action: "clear", cost: 5000 });
     same("ب٣. جوابٌ على رقمٍ تغيّر ⟵ يُسأل من جديد ولا يُطبَّق", [stale.status, stale.body?.code, await caseCost(b.physio)], [409, "old_case_cost_question", 300000]);
+    const bx = await mk("ب كلفةٌ زادت", 300000, [300000]);
+    const seen = oldCaseCostStamp((await move(bx.ids[0], "ask")).body.question);
+    await q(`UPDATE patient_cases SET cost=500000 WHERE id=$1`, [bx.physio]);
+    const grown = await move(bx.ids[0], { action: "clear", cost: 0, seen });
+    same("ب٣ب. **وزادت كلفةُ القديم والنافذةُ مفتوحة** ⟵ «صفّر» لا تمحو ما لم يُرَ، ويُسأل بالرقم الجديد",
+      [grown.status, grown.body?.question?.cost, await caseCost(bx.physio), await tagOf(bx.ids[0])], [409, 500000, 500000, "روبوت"]);
     const ok = await move(b.ids[0], { action: "clear", cost: 0 });
     const supB = await caseOf(b.pid, "medical_support");
     same("ب٤. **«صفّر»** — كلفةُ القديم صفر، والمساندُ بكلفتها ومدفوعِها، **والإجماليُّ باقٍ ٣٠٠ ألف** ومجموعُ حركة الدفتر صفر",
@@ -265,7 +274,8 @@ async function main() {
     const er = await move(e.ids[0], "ask", "مساند طبية", S.recv);
     same("هـ١. **الطالبُ لا يُسأل** — طلبُه معلَّق", [er.status, er.body?.status], [202, "pending"]);
     const rid = (await q<any>(`SELECT id FROM financial_correction_requests WHERE target_id=$1 AND status='pending'`, [e.ids[0]]))[0].id;
-    const decide = (id: number, s: any, oldCaseCost?: any) => http("POST", `/api/admin/payment-corrections/${id}/approve`, s, { decisionNote: null, oldCaseCost });
+    const decide = (id: number, s: any, oldCaseCost?: any) => answering((c) =>
+      http("POST", `/api/admin/payment-corrections/${id}/approve`, s, { decisionNote: null, oldCaseCost: c }), oldCaseCost);
     const ea = await decide(rid, S.admin, "ask");
     const still = (await q<any>(`SELECT status FROM financial_correction_requests WHERE id=$1`, [rid]))[0].status;
     same("هـ٢. **المعتمِدُ يُسأل** والطلبُ باقٍ معلَّقاً", [ea.status, ea.body?.code, still, await tagOf(e.ids[0])], [409, "old_case_cost_question", "pending", "روبوت"]);
