@@ -1,3 +1,5 @@
+import { useOldCaseCost, errorFromBody } from "@/components/OldCaseCostDialog";
+import type { OldCaseCostInput } from "@shared/old_case_cost";
 // طلباتُ التصحيح — قائمةٌ واعتماد (2026-08-30). **وصارت تجمع قسمين** (قرارُ المالك ٢٠٢٦-١٠-١٣، §4.ce التكملة): تصحيحُ الدفعات
 // كما كان، و«تصحيح المصاريف وسطور دفتر القاصة» (`MoneyCorrectionsSection`) — الطلبُ نفسُه الظاهرُ في الدفتر، لا نسخةٌ منه.
 //
@@ -449,23 +451,27 @@ export default function PaymentCorrections() {
   // نداءٌ واحدٌ يخدم الاثنين معاً (`kind` يختار المسار)، فلا منطقَ مكرَّراً.
   const decide = useMutation({
     mutationFn: async (
-      v: { id: number; kind: "approve" | "reject"; decisionNote: string; patientId: number; caseCost?: boolean; manager?: boolean },
+      v: { id: number; kind: "approve" | "reject"; decisionNote: string; patientId: number; caseCost?: boolean; manager?: boolean; oldCaseCost?: OldCaseCostInput },
     ) => {
       const res = await fetch(`/api/admin/payment-corrections/${v.id}/${v.kind}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ decisionNote: v.decisionNote.trim() || null }),
+        body: JSON.stringify({
+          decisionNote: v.decisionNote.trim() || null,
+          ...(v.kind === "approve" ? { oldCaseCost: v.oldCaseCost ?? "ask" } : {}),
+        }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({} as any));
-        throw new Error(body?.message || (v.kind === "approve" ? "تعذّر اعتماد الطلب" : "تعذّر رفض الطلب"));
+        throw errorFromBody(body, v.kind === "approve" ? "تعذّر اعتماد الطلب" : "تعذّر رفض الطلب");
       }
       return res.json();
     },
     // بلا إزالةٍ تفاؤلية للصفّ: النجاحُ يُبطل القائمةَ والعدّادَ معاً فيُعاد
     // الجلبُ من القاعدة — لا حذفَ محلياً يفترض ما سيرجعه الخادم.
     onSuccess: (_data, v) => {
+      oldCost.clear();
       qc.invalidateQueries({ queryKey: ["/api/admin/payment-corrections", "pending"] });
       qc.invalidateQueries({ queryKey: ["/api/admin/payment-corrections", "pending-count"] });
       //  والقرارُ يدخل التاريخ — فيُحدَّث تبويبه.
@@ -494,6 +500,8 @@ export default function PaymentCorrections() {
     // فشلٍ آخر: الصفُّ يبقى ظاهراً (بلا حذفٍ تفاؤليّ أصلاً)، والقائمةُ
     // تُحدَّث من القاعدة فوراً كي لا يبقى معروضاً بحالةٍ تجاوزها الواقع.
     onError: (err: any, v) => {
+      //  سؤالُ «كلفة القسم القديم» (§4.kl) ليس فشلاً — لم يُعتمد شيءٌ بعد، والجوابُ يعيد الاعتماد.
+      if (oldCost.caught(err, v)) return;
       qc.invalidateQueries({ queryKey: ["/api/admin/payment-corrections", "pending"] });
       toast({
         title: v.kind === "approve" ? "تعذّر اعتماد الطلب" : "تعذّر رفض الطلب",
@@ -506,6 +514,9 @@ export default function PaymentCorrections() {
       setNote("");
     },
   });
+
+  const oldCost = useOldCaseCost<Parameters<typeof decide.mutate>[0]>(
+    (v, oldCaseCost) => decide.mutate({ ...v, oldCaseCost }), decide.isPending);
 
   if (!isAdmin) {
     return (
@@ -676,6 +687,7 @@ export default function PaymentCorrections() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {oldCost.dialog}
     </div>
   );
 }

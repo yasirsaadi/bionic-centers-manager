@@ -61,6 +61,8 @@ import { physioGiftAllowed } from "@shared/physio_gift_entry";
 import { storage } from "../storage";
 import { rehomePaymentCaseTx, paymentHomeTx, type RehomeResult } from "./case_home";
 import { snapshotPlanOpeningSumsTx, rebaseFrozenPlansTx, type PlanRebase } from "../installments/store";
+import { settleOldCaseCostTx, caseMoneyTx } from "./old_case_cost";
+import type { OldCaseCostInput } from "@shared/old_case_cost";
 import { CorrectionError, notifyCorrectionDecidedTx, lockRequestPatientTx, PATIENT_IN_TRASH_APPROVAL_MESSAGE } from "./correction_common";
 import { approveCaseCostRequestTx } from "./case_cost_request";
 import { isManagerApprovalTarget } from "@shared/manager_approval";
@@ -372,6 +374,8 @@ export interface CorrectionWriteResult {
   plans: PlanRebase[];
   /** صفُّ «منها مهداة» الذي كُتب بجانب الدفعة (§4.ht التكملة ٣). */
   giftRow?: Payment | null;
+  /** ما فُعل بكلفة القسم القديم بعد نقل الدفعة منه (§4.kl). */
+  oldCaseCost?: string | null;
 }
 
 /** **علامةُ صفّ الهدية في سطر التدقيق** — وقتُ ذلك السطر وقتُ إنشاء الصفّ الذي لا يُعدَّل (`requestIsStaleTx` يقرؤه؛ مراجعةُ Codex على #846). */
@@ -387,6 +391,7 @@ export function correctionSideNotes(r: CorrectionWriteResult): string {
   }
   if (r.giftRow) parts.push(`منها مهداة: ${r.giftRow.sessionCount} جلسة هدية — ${GIFT_ROW_AUDIT_MARK(r.giftRow.id)}`);
   if (r.journalSkipped) parts.push("بلا قيدٍ محاسبيّ جديد: الفرعُ بلا صندوقٍ أو حسابِ إيراد في الدليل");
+  if (r.oldCaseCost) parts.push(r.oldCaseCost);
   for (const p of r.plans) parts.push(`خطّةُ الأقساط #${p.planId}: ${p.totalBefore} ⟵ ${p.totalAfter} (${p.countBefore} ⟵ ${p.countAfter} قسطاً)`);
   return parts.length ? ` — ${parts.join(" · ")}` : "";
 }
@@ -436,6 +441,9 @@ async function applyCorrectionWriteTx(tx: any, params: {
   changed: NormalizedPatch;
   reversedBy: number | null;
   actorName?: string | null;
+  /** كلفةُ القسم القديم إن نُقلت الدفعةُ منه — `ask` أو الجواب (§4.kl). */
+  oldCaseCost?: OldCaseCostInput;
+  delegated?: boolean;
 }): Promise<CorrectionWriteResult> {
   const { before, action, changed } = params;
   //  والحارسُ هنا أيضاً: طلبٌ معلَّقٌ قديم يُعتمَد بعد اليوم يمرّ من هذه الكتابة وحدها.
@@ -462,6 +470,10 @@ async function applyCorrectionWriteTx(tx: any, params: {
   if (touchesJournal) {
     await inOpenPeriod(() => reverseJournalForPaymentTx(tx, before.id, params.reversedBy, "تصحيحٌ ماليّ"));
   }
+
+  //  أقسامُ المريض بكلفتها ومدفوعها قبل النقل — إعادةُ الإسناد أدناه قد تحرّكها (§4.kl).
+  const casesBefore = params.oldCaseCost !== undefined && changed.paymentTreatmentType !== undefined
+    ? await caseMoneyTx(tx, before.patientId) : null;
 
   const setFields: Record<string, unknown> = {};
   if (changed.amount !== undefined) setFields.amount = changed.amount;
@@ -525,8 +537,16 @@ async function applyCorrectionWriteTx(tx: any, params: {
   await storage.reconcileGiftPlanTx(tx, before, final);
   const giftRow = changed.giftSplit && changed.giftSplit > 0 ? await writeGiftSplitRowTx(tx, final, changed.giftSplit) : null;
   const plans = await rebase("تصحيح");
+  //  **ولا تبقى كلفةٌ على القسم القديم بصمت** (§4.kl): بقي عليه متبقٍّ لم يكن ⟵ يُسأل (٤٠٩ يُسقط ما سبق كلَّه) أو يُطبَّق الجواب.
+  const oldCaseCost = casesBefore
+    ? await settleOldCaseCostTx(tx, {
+      patientId: before.patientId, oldCaseId: before.caseId ?? null, newCaseId: final.caseId ?? null, moved: before.amount ?? 0,
+      before: casesBefore, input: params.oldCaseCost, actorUserId: params.reversedBy, actorName: params.actorName ?? null,
+      delegated: params.delegated,
+    })
+    : null;
 
-  return { payment: final, journalRebuilt: touchesJournal && !journalSkipped, journalSkipped, rehome, plans, giftRow };
+  return { payment: final, journalRebuilt: touchesJournal && !journalSkipped, journalSkipped, rehome, plans, giftRow, oldCaseCost };
 }
 
 /**
@@ -674,6 +694,7 @@ export async function applyPaymentCorrectionDirect(params: {
   rawPatch: RawPaymentPatch;
   reason: string;
   actor: CorrectionActor;
+  oldCaseCost?: OldCaseCostInput;
   tx?: any;
 }): Promise<{ payment: Payment | null; before: Payment; result: CorrectionWriteResult }> {
   const reason = String(params.reason ?? "").trim();
@@ -699,6 +720,7 @@ export async function applyPaymentCorrectionDirect(params: {
 
     const result = await applyCorrectionWriteTx(tx, {
       before, action: params.action, changed, reversedBy: params.actor.userId, actorName: params.actor.userName,
+      oldCaseCost: params.oldCaseCost,
     });
 
     await logAudit({
@@ -725,6 +747,9 @@ export async function approveCorrection(params: {
   requestId: number;
   actor: CorrectionActor;
   decisionNote?: string | null;
+  oldCaseCost?: OldCaseCostInput;
+  /** مديرُ الفرع يعتمد بالتفويض (§4.jy). */
+  delegated?: boolean;
   tx?: any;
 }): Promise<{ request: any; payment: Payment | null; case?: any; totalCost?: number; outcome?: unknown }> {
   //  ══ **أوامرُ مدير الفرع باعتماد المسؤول** (§4.jh): «تصحيح سعر البيع» و«تصحيح / إلغاء العملية» — كاتبُ كلٍّ منهما يفتح معاملتَه
@@ -778,6 +803,7 @@ export async function approveCorrection(params: {
     const result = await applyCorrectionWriteTx(tx, {
       before: current, action: reqRow.action as "update" | "delete", changed,
       reversedBy: params.actor.userId, actorName: params.actor.userName,
+      oldCaseCost: params.oldCaseCost, delegated: params.delegated,
     });
 
     const [updatedRequest] = await tx.update(financialCorrectionRequests)

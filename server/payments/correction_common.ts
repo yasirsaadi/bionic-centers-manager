@@ -9,11 +9,14 @@ import { correctionChangeLines } from "@shared/payment_correction_access";
 export class CorrectionError extends Error {
   status: number;
   code?: string;
-  constructor(message: string, status = 400, code?: string) {
+  /** حقولٌ تُدمج في الردّ (أرقامُ سؤال «كلفة القسم القديم» — §4.kl). */
+  data?: Record<string, unknown>;
+  constructor(message: string, status = 400, code?: string, data?: Record<string, unknown>) {
     super(message);
     this.name = "CorrectionError";
     this.status = status;
     if (code) this.code = code;
+    if (data) this.data = data;
   }
 }
 

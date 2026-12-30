@@ -217,6 +217,7 @@ import {
   requestPaymentCorrection, applyPaymentCorrectionDirect, diffPaymentPatch, parseGiftCount, rehomePaymentDirect,
   assertDeviceAttributionCompatible, CorrectionError, pendingCorrectionsForPatient,
 } from "./payments/correction_store";
+import { parseOldCaseCostInput } from "@shared/old_case_cost";
 import { applyCaseCostEditTx, requestCaseCostChange, pendingCaseCostRequestsForPatient } from "./payments/case_cost_request";
 
 /** نصٌّ غيرُ فارغ أو `null` — والفراغُ لا يُحفَظ كسلسلةٍ فارغة. */
@@ -5796,10 +5797,11 @@ export async function registerRoutes(
 
       const result = await applyPaymentCorrectionDirect({
         paymentId: id, action: "update", rawPatch, reason: correctionReason, actor,
+        oldCaseCost: parseOldCaseCostInput(req.body?.oldCaseCost),
       });
       return res.json(result.payment);
     } catch (err: any) {
-      if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message });
+      if (err instanceof CorrectionError) return res.status(err.status).json({ message: err.message, ...(err.data ? { code: err.code, ...err.data } : {}) });
       //  ══ **ولا رفضٌ عارٍ يخرج من معالجٍ غيرِ متزامن** ═══════════════════
       //  `throw err` هنا كان يصير رفضاً غيرَ ملتقَط في Express 4: **فلا يصل
       //  الطلبَ ردٌّ إطلاقاً**، وتخرج العمليةُ نفسُها حيث لا معالجَ لـ
