@@ -263,6 +263,71 @@ async function main() {
           fn.indexOf("await forgetPushOnLogout()") < fn.indexOf('removeItem("branch_session")') && fn.indexOf('removeItem("branch_session")') < fn.indexOf('"/api/logout"')],
         [false, true, true]);
     }
+    // ─── ط. التكملة ٢ (٢٠٢٦-١٢-٣٠): الاشتراكُ يزول على الآيفون والتطبيقُ مغلق ─────────
+    {
+      const warned: string[] = [];
+      const origWarn = console.warn;
+      console.warn = (...x: unknown[]) => { warned.push(x.map(String).join(" ")); };
+      const ok = await http("POST", "/api/push/diag", sess(RECV1), { reason: "lost-needs-tap", permission: "granted" });
+      const bad = await http("POST", "/api/push/diag", sess(RECV1), { reason: "<script>", permission: "granted" });
+      const anon = await http("POST", "/api/push/diag", null, { reason: "lost-needs-tap", permission: "granted" });
+      console.warn = origWarn;
+      same("ط١. **الجهازُ يبلّغ أنّ اشتراكه زال** بسببٍ معروف وإذنه ⟵ سطرٌ في السجلّ؛ والسببُ المجهول ٤٠٠ وبلا جلسة لا يصل",
+        [ok.status, warned.some((w) => w.includes("device not linked reason=lost-needs-tap permission=granted user=9781")), bad.status, anon.status >= 400],
+        [200, true, 400, true]);
+      const { isBroadcastWrite } = await import("./live/updates");
+      same("ط٢. والتبليغُ لا يحرّك شاشاتِ الجميع", isBroadcastWrite("POST", "/api/push/diag"), false);
+
+      //  ط٣–ط٧: `syncPushOnLoad` نفسُها في متصفّحٍ مُحاكى (آيفونٌ من الشاشة الرئيسية).
+      const g: any = globalThis;
+      const saved = { window: g.window, navigator: g.navigator, Notification: g.Notification, localStorage: g.localStorage, fetch: g.fetch };
+      const store = new Map<string, string>();
+      const calls: string[] = [];
+      let current: any = null; let subscribeThrows = false; let subscribeCalls = 0;
+      const pm = {
+        getSubscription: async () => current,
+        subscribe: async () => { subscribeCalls++; if (subscribeThrows) throw new Error("NotAllowedError"); current = { endpoint: "https://web.push.apple.com/new", options: {}, toJSON: () => sub("https://web.push.apple.com/new"), unsubscribe: async () => true }; return current; },
+      };
+      const setEnv = (perm: string) => {
+        Object.defineProperty(g, "window", { value: { matchMedia: () => ({ matches: true }), PushManager: function () {}, Notification: {} }, configurable: true, writable: true });
+        g.window.PushManager = function () {}; g.window.Notification = {};
+        Object.defineProperty(g, "navigator", { value: { userAgent: "iPhone", platform: "iPhone", standalone: true, serviceWorker: { ready: Promise.resolve({ pushManager: pm }) } }, configurable: true, writable: true });
+        g.Notification = { permission: perm };
+        g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
+        g.fetch = async (path: string, init?: any) => {
+          calls.push(`${init?.method ?? "GET"} ${path}${init?.body ? " " + init.body : ""}`);
+          return { ok: true, json: async () => ({ publicKey: P256 }) };
+        };
+      };
+      try {
+        const wp = await import("../client/src/lib/web_push");
+        setEnv("granted"); current = null;
+        same("ط٣. لم يُفعَّل قطّ على هذا الجهاز ⟵ لا شيء (لا اشتراكَ يُنشأ ولا شريط)", [await wp.syncPushOnLoad(), subscribeCalls, calls.length], ["skip", 0, 0]);
+        current = { endpoint: "https://web.push.apple.com/old", options: { applicationServerKey: null }, toJSON: () => sub("https://web.push.apple.com/old"), unsubscribe: async () => true };
+        // مفتاحُ الخادم يطابق ⟵ لا تجديد: نضع المفتاحَ نفسَه
+        const raw = Buffer.from(P256.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+        current.options.applicationServerKey = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length);
+        same("ط٤. **ربطٌ ناجح يكتب علامةَ «فعّلها صاحبُه»**", [await wp.syncPushOnLoad(), wp.wasOn(wp.STAFF_PUSH_BASE)], ["linked", true]);
+        current = null; calls.length = 0;
+        same("ط٥. **زال الاشتراكُ والإذنُ ممنوح ⟵ يُعاد بلا ضغطة** ويصل الخادمَ ويُبلَّغ",
+          [await wp.syncPushOnLoad(), subscribeCalls, calls.some((c) => c.startsWith("POST /api/push/subscribe")), calls.some((c) => c.includes("/api/push/diag") && c.includes("lost-restored"))],
+          ["restored", 1, true, true]);
+        current = null; subscribeThrows = true; calls.length = 0;
+        same("ط٦. **والآيفونُ يرفض الإعادةَ بلا ضغطة ⟵ «needs-tap»** (الشريطُ الأحمر) ويُبلَّغ السبب",
+          [await wp.syncPushOnLoad(), calls.some((c) => c.includes("/api/push/diag") && c.includes("lost-needs-tap"))], ["needs-tap", true]);
+        setEnv("default"); calls.length = 0;
+        same("ط٧. **الإذنُ لم يعد ممنوحاً وصاحبُه فعّلها ⟵ الشريط** (لا يُطلب إذنٌ بلا ضغطة)",
+          [await wp.syncPushOnLoad(), calls.some((c) => c.includes('"reason":"not-granted"'))], ["needs-tap", true]);
+        await wp.disablePush();
+        same("ط٨. **«إيقاف» بيد صاحبه يمحو العلامة ⟵ لا شريطَ بعدها**", [wp.wasOn(wp.STAFF_PUSH_BASE), await wp.syncPushOnLoad()], [false, "skip"]);
+        wp.rememberOn(wp.STAFF_PUSH_BASE, true);
+        Object.defineProperty(g, "navigator", { value: { ...g.navigator, serviceWorker: { ...g.navigator.serviceWorker, getRegistration: async () => undefined } }, configurable: true, writable: true });
+        await wp.forgetPushOnLogout();
+        same("ط٩. **والخروجُ فكٌّ مقصود يمحوها أيضاً**", wp.wasOn(wp.STAFF_PUSH_BASE), false);
+      } finally {
+        for (const [k, v] of Object.entries(saved)) Object.defineProperty(g, k, { value: v, configurable: true, writable: true });
+      }
+    }
   } finally {
     push.setPushSenderForTest(null);
     await cleanup();

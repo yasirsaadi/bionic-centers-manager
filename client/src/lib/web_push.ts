@@ -88,6 +88,7 @@ export async function enablePush(base = STAFF_PUSH_BASE): Promise<{ ok: true } |
     if (!appKey) return { ok: false, reason: "failed" };
     const sub = await currentSubscription(reg, appKey, base);
     const r = await post(`${base}/subscribe`, sub.toJSON());
+    if (r.ok) rememberOn(base, true);
     return r.ok ? { ok: true } : { ok: false, reason: "failed" };
   } catch { return { ok: false, reason: "failed" }; }
 }
@@ -95,22 +96,77 @@ export async function enablePush(base = STAFF_PUSH_BASE): Promise<{ ok: true } |
 export async function disablePush(): Promise<void> {
   const reg = await registration();
   const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+  rememberOn(STAFF_PUSH_BASE, false);
   if (!sub) return;
   await post("/api/push/unsubscribe", { endpoint: sub.endpoint }).catch(() => undefined);
   await sub.unsubscribe().catch(() => undefined);
 }
 
+/**
+ * **علامةُ «فعّلها صاحبُ الجهاز»** (التكملة ٢ — ٢٠٢٦-١٢-٣٠، تكرّر انطفاءُ إشعارات آيفون المالك): تُكتب حين تنجح الربطُ وتُمحى بـ«إيقاف»
+ * أو الخروج — فإن فُتح التطبيقُ والاشتراكُ زال والعلامةُ قائمة فقد أسقطه شيءٌ غيرُ صاحبه (الآيفونُ نفسُه، أو إذنُ الإشعارات).
+ */
+const ON_KEY = (base: string) => (base === STAFF_PUSH_BASE ? "bc_push_on" : `bc_push_on:${base}`);
+export function rememberOn(base: string, on: boolean): void {
+  try { if (on) localStorage.setItem(ON_KEY(base), "1"); else localStorage.removeItem(ON_KEY(base)); } catch { /* */ }
+}
+export function wasOn(base: string): boolean {
+  try { return localStorage.getItem(ON_KEY(base)) === "1"; } catch { return false; }
+}
+
+export type PushDiagReason = "lost-restored" | "lost-needs-tap" | "not-granted" | "no-registration";
+const reported = new Set<string>();
+/** سطرٌ في سجلّ الخادم مرّةً لكلّ سببٍ في الصفحة — متى وبأيّ إذن زال الاشتراك. للموظّفين وحدهم. */
+function reportDiag(base: string, reason: PushDiagReason): void {
+  if (base !== STAFF_PUSH_BASE || reported.has(reason)) return;
+  reported.add(reason);
+  const permission = typeof Notification === "undefined" ? "unsupported" : Notification.permission;
+  void post(`${base}/diag`, { reason, permission }).catch(() => undefined);
+}
+
+/**
+ * نتيجةُ الربط عند الفتح: `linked` رُبط · `skip` لا شيءَ يُربط (لم يُفعَّل قطّ أو أُوقف بيد صاحبه) ·
+ * `restored` زال الاشتراكُ فأُعيد بلا ضغطة · `needs-tap` زال ولم يُعَد — **يُعرض للموظّف شريطٌ بزرّ «أعِد التفعيل»**.
+ */
+export type PushSyncResult = "linked" | "skip" | "restored" | "needs-tap";
+
 /** عند فتح التطبيق: جهازٌ مفعَّلٌ يُربط بصاحب الجلسة الحاليّة (حسابٌ آخر على الجهاز نفسِه يأخذه). لا يطلب إذناً. */
-export async function syncPushOnLoad(base = STAFF_PUSH_BASE): Promise<void> {
-  if (pushSupport() !== "ok" || Notification.permission !== "granted") return;
+export async function syncPushOnLoad(base = STAFF_PUSH_BASE): Promise<PushSyncResult> {
+  if (pushSupport() !== "ok") return "skip";
+  const flagged = wasOn(base);
+  if (Notification.permission !== "granted") {
+    //  الإذنُ لم يعد ممنوحاً وصاحبُه فعّله: لا يُطلب إذنٌ بلا ضغطة — الشريطُ يطلبه.
+    if (!flagged) return "skip";
+    reportDiag(base, "not-granted");
+    return "needs-tap";
+  }
   const reg = await registration();
-  if (!reg || !(await reg.pushManager.getSubscription().catch(() => null))) return;
+  if (!reg) { if (flagged) reportDiag(base, "no-registration"); return "skip"; }
+  const existing = await reg.pushManager.getSubscription().catch(() => null);
+  if (!existing) {
+    if (!flagged) return "skip";
+    //  **زال الاشتراكُ والإذنُ ممنوح** — يُعاد بلا ضغطة إن قبله المتصفّح، وإلّا فالشريط.
+    try {
+      const appKey = await serverKey(base);
+      if (!appKey) return "skip";
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey });
+      const r = await post(`${base}/subscribe`, sub.toJSON());
+      if (!r.ok) throw new Error("subscribe");
+      reportDiag(base, "lost-restored");
+      return "restored";
+    } catch {
+      reportDiag(base, "lost-needs-tap");
+      return "needs-tap";
+    }
+  }
   const appKey = await serverKey(base);
-  if (!appKey) return;
+  if (!appKey) return "skip";
   try {
     const sub = await currentSubscription(reg, appKey, base);
-    await post(`${base}/subscribe`, sub.toJSON());
+    const r = await post(`${base}/subscribe`, sub.toJSON());
+    if (r.ok) { rememberOn(base, true); return "linked"; }
   } catch { /* يُعاد في الفتح التالي */ }
+  return "skip";
 }
 
 /**
@@ -120,6 +176,8 @@ export async function syncPushOnLoad(base = STAFF_PUSH_BASE): Promise<void> {
 export async function forgetPushOnLogout(): Promise<void> {
   try {
     if (pushSupport() !== "ok") return;
+    //  الخروجُ فكٌّ مقصود — فلا يُعرض بعد الدخول التالي شريطُ «توقّفت».
+    rememberOn(STAFF_PUSH_BASE, false);
     const reg = await Promise.race([navigator.serviceWorker.getRegistration(), new Promise<undefined>((r) => setTimeout(() => r(undefined), 2000))]);
     const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
     if (!sub) return;
