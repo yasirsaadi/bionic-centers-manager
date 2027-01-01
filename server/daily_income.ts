@@ -1,7 +1,7 @@
 // Daily income briefing — computed per branch for a given Baghdad-time date,
 // and optionally emailed via the same Gmail transport used by backup.ts.
 import { toEnglishDigits } from "@shared/digits";
-import nodemailer from "nodemailer";
+import { MAIL_MISSING_REASON, mailCredentials, mailFailureReason, ownerMailTransport } from "./mailer";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
 import { storage } from "./storage";
@@ -142,26 +142,22 @@ function buildHtml(data: DailyIncomeData): string {
   </div>`;
 }
 
-export async function sendDailyIncomeEmail(targetDate?: string): Promise<{ success: boolean; error?: string }> {
-  const gmailUser = process.env.GMAIL_USER;
-  const gmailAppPassword = process.env.GMAIL_APP_PASSWORD;
+export async function sendDailyIncomeEmail(targetDate?: string): Promise<{ success: boolean; error?: string; reason?: string }> {
+  const mail = mailCredentials();
 
-  if (!gmailUser || !gmailAppPassword) {
+  if (!mail) {
     console.error("[DailyIncome] Missing GMAIL_USER or GMAIL_APP_PASSWORD");
-    return { success: false, error: "missing_gmail_credentials" };
+    return { success: false, error: "missing_gmail_credentials", reason: MAIL_MISSING_REASON };
   }
 
   try {
     const data = await getDailyIncomeData(targetDate);
     const html = buildHtml(data);
 
-    const transporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: { user: gmailUser, pass: gmailAppPassword },
-    });
+    const transporter = ownerMailTransport(mail);
 
     await transporter.sendMail({
-      from: gmailUser,
+      from: mail.user,
       to: BRIEFING_EMAIL,
       subject: toEnglishDigits(`التقرير اليومي للدخل - ${data.date}`),
       //  الأرقامُ لاتينية في البريد كلّه (§4.hg) — ومنها أسماءٌ وملاحظاتٌ مخزَّنة.
@@ -172,6 +168,6 @@ export async function sendDailyIncomeEmail(targetDate?: string): Promise<{ succe
     return { success: true };
   } catch (error: any) {
     console.error("[DailyIncome] Failed to send briefing email:", error);
-    return { success: false, error: String(error?.message ?? error) };
+    return { success: false, error: String(error?.message ?? error), reason: mailFailureReason(error) };
   }
 }
