@@ -7,6 +7,6 @@ export const name = "254_backup_failed_notify";
 export const sql = `
 INSERT INTO staff_notification_prefs (user_id, event_type)
 SELECT u.id, 'backup_failed' FROM system_users u
- WHERE COALESCE(u.is_active, true) AND u.role = 'admin'
+ WHERE COALESCE(u.is_active, true) AND (u.role = 'admin' OR COALESCE(u.extra_roles, '[]'::jsonb) ? 'admin')
 ON CONFLICT DO NOTHING;
 `;

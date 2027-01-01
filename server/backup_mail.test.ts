@@ -32,10 +32,11 @@ async function main() {
   await q(`DELETE FROM staff_notification_outbox WHERE event_type = 'backup_failed'`);
   const [admin] = await q(`INSERT INTO system_users (username, password_hash, display_name, role, is_active) VALUES ('bk_admin','x','مالك','admin',true) RETURNING id`);
   const [rec] = await q(`INSERT INTO system_users (username, password_hash, display_name, role, is_active) VALUES ('bk_rec','x','استقبال','reception',true) RETURNING id`);
+  const [multi] = await q(`INSERT INTO system_users (username, password_hash, display_name, role, is_active, extra_roles) VALUES ('bk_multi','x','مدير ومسؤول','branch_manager',true,'["admin"]'::jsonb) RETURNING id`);
   try {
     await q(m254.sql); await q(m254.sql);
     const to = (await resolveInboxRecipients({ event_type: "backup_failed", branch_id: null, target_user_ids: null, exclude_user_id: null, specialty: null })).map((r) => r.userId);
-    same("٢. الترحيلُ يُشعله للمسؤول وحده", [to.includes(admin.id), to.includes(rec.id)], [true, false]);
+    same("٢. الترحيلُ يُشعله للمسؤول — ولو كان دورُه الإضافيّ — وحده", [to.includes(admin.id), to.includes(multi.id), to.includes(rec.id)], [true, true, false]);
 
     await runDailyBackupJob();
     const ok1 = await getBackupStatus();
@@ -65,7 +66,7 @@ async function main() {
   } finally {
     await reset();
     await q(`DELETE FROM staff_notification_outbox WHERE event_type = 'backup_failed'`);
-    await q(`DELETE FROM system_users WHERE id = ANY($1)`, [[admin.id, rec.id]]);
+    await q(`DELETE FROM system_users WHERE id = ANY($1)`, [[admin.id, rec.id, multi.id]]);
     await pool.end();
   }
   console.log(failed ? `\n✗ ${failed}` : "\nكلُّها نجحت");
