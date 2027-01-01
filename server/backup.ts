@@ -1,4 +1,5 @@
-import nodemailer from "nodemailer";
+import { MAIL_MISSING_REASON, mailCredentials, mailFailureReason, ownerMailTransport } from "./mailer";
+import { notifyOwnerMailFailed } from "./staff_telegram/notify";
 import { toEnglishDigits } from "@shared/digits";
 import { sortBranchesForDisplay } from "@shared/branch_order";
 import cron from "node-cron";
@@ -64,7 +65,23 @@ async function releaseDailyJob(settingKey: string): Promise<void> {
   }
 }
 
+const LAST_OK_KEY = "last_backup_ok_at";
+
+/** وقتُ آخر نسخةٍ كاملة **قبِلها خادمُ البريد** — مجدولةً أو يدوية. والفشلُ لا يمسّه، فتبقى البطاقةُ تقول متى نجحت آخرَ مرّة. */
+async function recordBackupSent(at: Date): Promise<void> {
+  try {
+    await storage.setSystemSetting(LAST_OK_KEY, at.toISOString());
+  } catch (error) {
+    console.error("[Backup] could not record last successful backup:", error);
+  }
+}
+
 export async function getBackupStatus(): Promise<{ lastBackup: string | null; hoursAgo: number | null }> {
+  const okAt = await storage.getSystemSetting(LAST_OK_KEY);
+  const okMs = okAt ? Date.parse(okAt) : NaN;
+  if (okAt && Number.isFinite(okMs)) {
+    return { lastBackup: okAt, hoursAgo: Math.max(0, Math.round((Date.now() - okMs) / 3_600_000)) };
+  }
   const lastDate = await getLastDailyBackupDate();
   if (!lastDate) return { lastBackup: null, hoursAgo: null };
 
@@ -211,13 +228,12 @@ async function generatePatientCSV(filter: BackupFilter = { type: "all" }): Promi
   return { csv: csvContent, count: allPatients.length, filterDescription };
 }
 
-async function sendBackupEmail(filter: BackupFilter = { type: "all" }): Promise<{ success: boolean; count?: number; filterDescription?: string }> {
-  const gmailUser = process.env.GMAIL_USER;
-  const gmailAppPassword = process.env.GMAIL_APP_PASSWORD;
+async function sendBackupEmail(filter: BackupFilter = { type: "all" }): Promise<{ success: boolean; count?: number; filterDescription?: string; reason?: string }> {
+  const mail = mailCredentials();
 
-  if (!gmailUser || !gmailAppPassword) {
+  if (!mail) {
     console.error("[Backup] Missing GMAIL_USER or GMAIL_APP_PASSWORD");
-    return { success: false };
+    return { success: false, reason: MAIL_MISSING_REASON };
   }
 
   try {
@@ -225,13 +241,10 @@ async function sendBackupEmail(filter: BackupFilter = { type: "all" }): Promise<
     const now = new Date();
     const baghdadDate = getBaghdadDateString();
 
-    const transporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: { user: gmailUser, pass: gmailAppPassword },
-    });
+    const transporter = ownerMailTransport(mail);
 
     await transporter.sendMail({
-      from: gmailUser,
+      from: mail.user,
       to: BACKUP_EMAIL,
       subject: toEnglishDigits(`نسخة احتياطية - ${filterDescription} - ${baghdadDate}`),
       html: toEnglishDigits(`
@@ -254,10 +267,11 @@ async function sendBackupEmail(filter: BackupFilter = { type: "all" }): Promise<
     });
 
     console.log(`[Backup] Email sent to ${BACKUP_EMAIL} at ${formatDate(now)} - ${filterDescription} (${count} patients)`);
+    if (filter.type === "all") await recordBackupSent(now);
     return { success: true, count, filterDescription };
   } catch (error) {
     console.error("[Backup] Failed to send email:", error);
-    return { success: false };
+    return { success: false, reason: mailFailureReason(error) };
   }
 }
 
@@ -408,10 +422,9 @@ async function generateNightlyReportHTML(): Promise<string> {
 }
 
 async function sendNightlyReport(): Promise<void> {
-  const gmailUser = process.env.GMAIL_USER;
-  const gmailAppPassword = process.env.GMAIL_APP_PASSWORD;
+  const mail = mailCredentials();
 
-  if (!gmailUser || !gmailAppPassword) {
+  if (!mail) {
     console.error("[Report] Missing GMAIL_USER or GMAIL_APP_PASSWORD");
     return;
   }
@@ -420,13 +433,10 @@ async function sendNightlyReport(): Promise<void> {
     const html = await generateNightlyReportHTML();
     const baghdadDate = getBaghdadDateString();
 
-    const transporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: { user: gmailUser, pass: gmailAppPassword },
-    });
+    const transporter = ownerMailTransport(mail);
 
     await transporter.sendMail({
-      from: gmailUser,
+      from: mail.user,
       to: BACKUP_EMAIL,
       subject: toEnglishDigits(`التقرير الليلي - ${baghdadDate}`),
       html: toEnglishDigits(html),
@@ -438,50 +448,52 @@ async function sendNightlyReport(): Promise<void> {
   }
 }
 
+/** مهمّةُ النسخة الليلية — مفصولةٌ عن المؤقّت لتُختبَر كما تعمل. */
+export async function runDailyBackupJob(): Promise<void> {
+  const today = getBaghdadDateString();
+
+  // الحجز أولاً: مثيل واحد فقط يرسل مهما تعدّدت الخوادم على القاعدة.
+  if (!(await claimDailyJob("last_daily_backup_date"))) {
+    console.log(`[Backup] Already sent today (${today}) - skipping`);
+    return;
+  }
+
+  console.log(`[Backup] Sending scheduled daily backup for ${today}...`);
+  const result = await sendBackupEmail();
+  if (result.success) {
+    console.log(`[Backup] Daily backup completed (${result.count} patients)`);
+  } else {
+    // فشل الإرسال: نُطلق الحجز كي تعيد المحاولةُ التالية الإرسال — **ويعلم المالك** (§4.km).
+    await releaseDailyJob("last_daily_backup_date");
+    await notifyOwnerMailFailed("backup", today, result.reason);
+  }
+}
+
+/** مهمّةُ تقرير الدخل الليلي. */
+export async function runDailyIncomeJob(): Promise<void> {
+  if (!(await claimDailyJob("last_daily_income_date"))) {
+    console.log("[DailyIncome] Already sent today - skipping");
+    return;
+  }
+  const { sendDailyIncomeEmail } = await import("./daily_income");
+  console.log("[DailyIncome] Sending nightly income briefing...");
+  const result = await sendDailyIncomeEmail();
+  if (!result?.success) {
+    await releaseDailyJob("last_daily_income_date");
+    await notifyOwnerMailFailed("income", getBaghdadDateString(), result?.reason);
+  }
+}
+
 export async function initBackupScheduler(): Promise<void> {
-  cron.schedule(
-    "55 20 * * *",
-    async () => {
-      const today = getBaghdadDateString();
-
-      // الحجز أولاً: مثيل واحد فقط يرسل مهما تعدّدت الخوادم على القاعدة.
-      if (!(await claimDailyJob("last_daily_backup_date"))) {
-        console.log(`[Backup] Already sent today (${today}) - skipping`);
-        return;
-      }
-
-      console.log(`[Backup] Sending scheduled daily backup for ${today}...`);
-      const result = await sendBackupEmail();
-      if (result.success) {
-        console.log(`[Backup] Daily backup completed (${result.count} patients)`);
-      } else {
-        // فشل الإرسال: نُطلق الحجز كي تعيد المحاولةُ التالية الإرسال.
-        await releaseDailyJob("last_daily_backup_date");
-      }
-    },
-    { timezone: "UTC" }
-  );
+  cron.schedule("55 20 * * *", runDailyBackupJob, { timezone: "UTC" });
 
   // Daily income briefing: 23:00 Baghdad time = 20:00 UTC
-  cron.schedule(
-    "0 20 * * *",
-    async () => {
-      if (!(await claimDailyJob("last_daily_income_date"))) {
-        console.log("[DailyIncome] Already sent today - skipping");
-        return;
-      }
-      const { sendDailyIncomeEmail } = await import("./daily_income");
-      console.log("[DailyIncome] Sending nightly income briefing...");
-      const result = await sendDailyIncomeEmail();
-      if (!result?.success) await releaseDailyJob("last_daily_income_date");
-    },
-    { timezone: "UTC" }
-  );
+  cron.schedule("0 20 * * *", runDailyIncomeJob, { timezone: "UTC" });
 
   console.log("[Backup] Scheduler initialized - daily backup at 23:55 and daily income briefing at 23:00 Baghdad time");
 }
 
-export async function sendManualBackup(filter: BackupFilter = { type: "all" }): Promise<{ success: boolean; count?: number; filterDescription?: string }> {
+export async function sendManualBackup(filter: BackupFilter = { type: "all" }): Promise<{ success: boolean; count?: number; filterDescription?: string; reason?: string }> {
   console.log(`[Backup] Sending manual backup (filter: ${filter.type})...`);
   return await sendBackupEmail(filter);
 }

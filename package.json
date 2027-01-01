@@ -226,6 +226,7 @@
     "test:buttons-batch": "tsx server/buttons_batch.test.ts",
     "test:survey-answers-scope": "tsx server/survey_answers_scope.test.ts",
     "test:staff-notifications": "tsx server/staff_notifications.test.ts",
+    "test:backup-mail": "tsx server/backup_mail.test.ts",
     "test:staff-inbox": "tsx server/staff_inbox.test.ts",
     "test:web-push": "tsx server/web_push.test.ts",
     "test:live-income-push": "tsx server/live_income_push.test.ts",

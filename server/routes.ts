@@ -1281,7 +1281,7 @@ export async function registerRoutes(
           message: `تم إرسال النسخة الاحتياطية بنجاح (${result.count} مريض - ${result.filterDescription})` 
         });
       } else {
-        res.status(500).json({ success: false, message: "فشل إرسال النسخة الاحتياطية. تأكد من إعداد GMAIL_USER و GMAIL_APP_PASSWORD" });
+        res.status(500).json({ success: false, message: `فشل إرسال النسخة الاحتياطية. ${result.reason ?? ""}`.trim() });
       }
     } catch (error) {
       console.error("Backup error:", error);

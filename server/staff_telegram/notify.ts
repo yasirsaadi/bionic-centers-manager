@@ -520,6 +520,19 @@ export function notifyNewPatientRegistered(p: {
   });
 }
 
+/** **فشلُ بريد الليل** (§4.km) — النسخةُ الاحتياطية أو تقريرُ الدخل لم يصل: للمسؤول في الجرس والهاتف. بلا اسم مريضٍ ولا نصّ خطأٍ خام. */
+export function notifyOwnerMailFailed(kind: "backup" | "income", day: string, reason?: string) {
+  return safe(null, async () => {
+    await enqueueStaffEvent(null, {
+      event: "backup_failed",
+      text: [
+        kind === "backup" ? `⚠️ لم تُرسل النسخة الاحتياطية اليومية (${day})` : `⚠️ لم يُرسل التقرير اليومي للدخل (${day})`,
+        reason ? `السبب: ${reason}` : "",
+      ].filter(Boolean).join("\n"),
+      linkPath: "/admin?tab=backup",
+    });
+  });
+}
 
 // ══ «إعادة قالب» (§4.jq) ══════════════════════════════════════════════════════════════════════════════════════════
 /** طلبٌ جديد — للمسؤول وحده. والخبيرُ لا يصله شيءٌ قبل الاعتماد (قولُ المالك: «كلا لايصل للخبير تنبيه من موظف الاستعلامات»). */
